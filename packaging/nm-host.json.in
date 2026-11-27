@@ -1,0 +1,7 @@
+{
+  "name": "dev.devtab.companion",
+  "description": "DevTab.Dev companion",
+  "path": @RELAY@,
+  "type": "stdio",
+  "allowed_origins": @ORIGINS@
+}

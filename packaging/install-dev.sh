@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#
+# Development install of the companion for the current user: builds the release binaries, checks the server
+# binary against its pin, and copies everything into the companion's state folder. It does not register
+# anything with launchd or the browsers — `devtab init` does that, when you run it.
+#
+#   packaging/install-dev.sh --server <path to openidea-server> [--no-build] [--dry-run]
+#
+# Writes (all derived from $HOME):
+#   ~/Library/Application Support/DevTab.Dev/bin/{devtabd,devtab-host,devtab,openidea-server}
+#   ~/.local/bin/devtab -> the devtab above
+# Undo: packaging/uninstall-dev.sh
+
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+server=""
+build=1
+dry=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --server) server="${2:?--server needs a path}"; shift 2 ;;
+    --no-build) build=0; shift ;;
+    --dry-run) dry=1; shift ;;
+    -h | --help) sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "install-dev: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+[[ -n "$server" ]] || { echo "install-dev: --server <path to the pinned openidea-server> is required" >&2; exit 2; }
+[[ -n "${HOME:-}" && "$HOME" == /* ]] || { echo "install-dev: HOME must be an absolute path" >&2; exit 2; }
+
+state="$HOME/Library/Application Support/DevTab.Dev"
+bin="$state/bin"
+link="$HOME/.local/bin/devtab"
+want="$(sed -n 's/^binary_sha256 = "\(.*\)"$/\1/p' "$root/pins/openidea-server.toml")"
+have="$(shasum -a 256 "$server" | cut -d' ' -f1)"
+if [[ "$have" != "$want" ]]; then
+  echo "install-dev: $server has SHA-256 $have; pins/openidea-server.toml says $want" >&2
+  exit 1
+fi
+run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
+
+if [[ $build -eq 1 ]]; then
+  run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtabd -p devtab-host -p devtab-cli
+fi
+run mkdir -p "$bin" "$(dirname "$link")"
+run chmod 700 "$state"
+for name in devtabd devtab-host devtab; do
+  run install -m 0755 "$root/target/release/$name" "$bin/$name"
+done
+run install -m 0755 "$server" "$bin/openidea-server"
+run ln -sfn "$bin/devtab" "$link"
+
+echo
+echo "Installed into $bin (and $link)."
+echo "Next, once: devtab init --extension-id <id of the development extension, from chrome://extensions>"
+echo "(If ~/.local/bin is not on your PATH, run $link instead of devtab.)"

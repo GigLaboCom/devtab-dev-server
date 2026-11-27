@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+#
+# Removes a development install: stops the companion, removes the browser host manifests, unloads and removes the
+# launchd agent, the binaries and the devtab link. The state — projects, the server's local history, the journal
+# and logs — stays unless --purge.
+#
+#   packaging/uninstall-dev.sh [--purge] [--dry-run]
+
+set -euo pipefail
+
+purge=0
+dry=0
+for arg in "$@"; do
+  case "$arg" in
+    --purge) purge=1 ;;
+    --dry-run) dry=1 ;;
+    -h | --help) sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "uninstall-dev: unknown argument $arg" >&2; exit 2 ;;
+  esac
+done
+[[ -n "${HOME:-}" && "$HOME" == /* ]] || { echo "uninstall-dev: HOME must be an absolute path" >&2; exit 2; }
+
+state="$HOME/Library/Application Support/DevTab.Dev"
+bin="$state/bin"
+plist="$HOME/Library/LaunchAgents/dev.devtab.companion.plist"
+link="$HOME/.local/bin/devtab"
+label="gui/$(id -u)/dev.devtab.companion"
+run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
+
+if [[ -x "$bin/devtab" ]]; then
+  run "$bin/devtab" stop || true
+  run "$bin/devtab" install-host --remove || true
+fi
+if launchctl print "$label" >/dev/null 2>&1; then
+  run launchctl bootout "$label" || true
+fi
+[[ -f "$plist" ]] && run rm -f "$plist"
+if [[ -L "$link" && "$(readlink "$link")" == "$bin/devtab" ]]; then
+  run rm -f "$link"
+fi
+[[ -d "$bin" ]] && run rm -rf "$bin"
+if [[ $purge -eq 1 ]]; then
+  run rm -rf "$state"
+  echo "Removed the companion and its state."
+else
+  echo "Removed the companion. Its state stays in $state (projects, local history, journal);"
+  echo "delete that folder, or run this script with --purge, to remove it too."
+fi
