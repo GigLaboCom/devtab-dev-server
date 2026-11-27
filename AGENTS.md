@@ -11,11 +11,38 @@ of this one has only this one:
 - **`devtab-dev-extension`** — the Chrome extension: the New Tab page, the developer tools, comparing code.
 - **`devtab-dev-web`** — the product site at `devtab.dev`.
 - **`devtab-dev-docs`** — the developer documents: decisions, the plan, research and the experiments. Private.
-- **This repository — `devtab-dev-server`** — the companion for live review of local changes. No code yet.
+- **This repository — `devtab-dev-server`** — the companion: the supervisor `devtabd`, the Native Messaging relay
+  `devtab-host` and the command line `devtab` (Rust, macOS). It reads local projects for the extension's Projects page.
 
 This repository is public: nothing private is ever committed here (see "Commits"). Nothing is copied here from the
 developer documents — not the experiments, not their recorded output; what code needs from them is written anew for
 this repository. A `spikes` folder or link is refused by `.gitignore` and the pre-commit hook.
+
+## The companion's rules
+
+- **The policy is data; every refusal has a test.** What the browser may call is the table in
+  `crates/devtabd/src/policy/allowlist.rs` (method → who may call it → the only server commands it may send). A new
+  method is a row, its schema in `contract/`, and a test of each refusal in `crates/devtabd/tests/policy.rs`.
+- **The server never trusts.** `openidea-server` always runs in its restricted mode; `project_trust_set` and every
+  command that grants trust, runs code or writes are not in the command enum
+  (`crates/devtab-server-client/src/commands.rs`), so they cannot be sent. The supervisor checks at start that the
+  server's trust list is empty.
+- **No pass-through.** The browser never names a server command, a server window or an absolute path; the
+  supervisor builds every command from its own types after the policy checked the arguments.
+- **Golden answers only on neutral paths** (`<ROOT>`, `<HOME>`), taken again by `script/golden` on the fixture
+  (`tests/fixtures/make-repo.sh`), never copied from elsewhere.
+- **`unsafe` lives in `crates/devtabd/src/sys.rs` only**; every other crate forbids it.
+- **Help is part of a command.** Every command and flag has help with examples, what it changes, how to undo it;
+  `docs/commands.md`, `docs/api.md`, `man/` and `completions/` are generated (`cargo run -p xtask -- gen-docs`) and
+  checked by `script/check`.
+- An extension id is not a secret; an extension's signing key is, and lives outside every repository. Documents of
+  the project's private planning are not linked from here.
+
+## Checks
+
+`script/check` runs what CI runs: rustfmt, clippy (pedantic, warnings as errors), the tests, the generated files,
+`cargo deny`. Set `DEVTAB_TEST_SERVER` to the pinned `openidea-server` to run the tests that need it. Heavy runs
+(the first build, the full tests) one at a time on a shared machine.
 
 ## Dependencies
 

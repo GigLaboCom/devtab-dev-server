@@ -1,24 +1,76 @@
 # devtab-dev-server
 
-The companion of [DevTab.Dev](https://devtab.dev) for live review of local changes: a process on the developer's
-machine that will let the extension show what changed in local repositories, side by side, before it is committed.
+The companion of [DevTab.Dev](https://devtab.dev): a program on the developer's Mac that lets the extension's
+**Projects** page look at local git repositories — the file tree, files, search, status, diffs and local history.
 
-**Status:** not started: no code yet. This repository holds only its rules and git hooks.
+**Status:** reading only. This version never writes to a project and never runs anything from one. Writing files,
+committing and pushing come in later versions, each behind its own review.
+
+## What it is
+
+Three programs, all installed for one user:
+
+- **`devtabd`, the supervisor.** The only process that decides what is allowed. It keeps the list of projects you
+  added, runs the pinned `openidea-server` as its child — always in its restricted mode, trusting nothing — and
+  answers the browser through a small API of its own, never by passing commands or paths through.
+- **`devtab-host`, the relay.** Chrome starts it for the extension (Native Messaging). It checks the extension's
+  origin and forwards frames to the supervisor; it has no policy of its own. If the supervisor is not running, it
+  asks launchd to start it — it never starts it itself.
+- **`devtab`, the command line.** One-time setup (`devtab init`), adding and removing projects, status, diagnosis.
+
+Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
+state (local history), its journal and logs, and the two sockets (`run/browser.sock`, `run/admin.sock`, mode 0600 in
+a 0700 folder). It opens no network port and makes no network request.
+
+## What the browser can and cannot do
+
+- It sees only the projects you added with `devtab add`, by id; paths are relative to the project.
+- It reads files — secrets such as `.env` included, marked read-only — the tree (`.git` is never shown or read),
+  search, git status, diffs and local history.
+- It cannot add projects, write, commit, push, run hooks, or reach the server's commands.
+- Every path is resolved and checked on the canonical file system path, with names compared after Unicode
+  normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
+- Only the relay may use the browser socket; sandboxed processes are refused on both sockets.
+
+The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md).
+
+## Install (development)
+
+Platform: **macOS** (Apple silicon), Chrome or another Chromium browser.
+
+```sh
+packaging/install-dev.sh --server <path to openidea-server 0.1.44>
+devtab init --extension-id <the development extension's id, from chrome://extensions>
+cd ~/code/your-project && devtab add
+```
+
+`devtab init` registers the launchd agent and the browser host; `devtab help init` says exactly what it writes.
+Remove everything with `packaging/uninstall-dev.sh` (add `--purge` to remove the state too). The guide:
+[docs/guide/](docs/guide/README.md); every command: [docs/commands.md](docs/commands.md).
+
+## Build and test
+
+Rust (the version in `rust-toolchain.toml`) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny).
+
+```sh
+script/check                                        # what CI runs
+DEVTAB_TEST_SERVER=<openidea-server> script/check   # also the tests against the pinned server
+```
+
+More in [docs/development.md](docs/development.md).
 
 ## Based on openidea-server
 
-The companion will be built on `openidea-server`, the server of [OpenIDEA](https://github.com/l0ng-ai/openidea),
-licensed under the [Apache License 2.0](https://github.com/l0ng-ai/openidea/blob/main/LICENSE). Whatever here
-includes or installs it will carry its licence and notices.
-
-## Platform
-
-macOS.
+The companion runs `openidea-server`, the server of [OpenIDEA](https://github.com/l0ng-ai/openidea), as a separate,
+pinned binary (`pins/openidea-server.toml`: version 0.1.44 and its SHA-256); its code is not linked. It is licensed
+under the [Apache License 2.0](https://github.com/l0ng-ai/openidea/blob/main/LICENSE). Its licence and notice are
+in [licenses/openidea-server/](licenses/openidea-server/), go with every package that includes the server, and are
+printed by `devtab about --licence`.
 
 ## Without the companion
 
 The extension works without it: the New Tab page, the developer tools and comparing code need nothing installed on
-the machine. Only live review of local changes needs the companion.
+the machine. Only the Projects page needs the companion.
 
 ## Licence
 
