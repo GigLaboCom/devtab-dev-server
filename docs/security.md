@@ -1,9 +1,9 @@
 # Security of the companion
 
-The companion lets a browser page read local repositories. The page is treated as the least trusted part: it may
-be compromised, so everything it asks for is checked by the supervisor `devtabd`, and everything it may do is
-written down here. This version **writes nothing to a project**: it reads, and it keeps which projects are
-read-only ("view") or writable ("mine") for the versions that will write.
+The companion lets a browser page read local repositories and edit files in the ones the person made writable. The
+page is treated as the least trusted part: it may be compromised, so everything it asks for is checked by the
+supervisor `devtabd`, and everything it may do is written down here. It writes only files, only in writable ("mine")
+projects, through the write policy below, after keeping a copy; it commits and pushes nothing in this version.
 
 ## Who may talk to the companion
 
@@ -31,12 +31,14 @@ builds the check becomes a code-signature requirement.
   git configuration), local history.
 - **Secrets** (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …) are readable and marked; nothing writes
   them. A compromised page can read them — that is the price of showing them, accepted on purpose.
-- **Nothing is written and nothing is run.** The server runs in restricted mode: no language servers, no project
-  settings, no hooks; its git runs with options that turn off fsmonitor, hooks, external diff and text conversion.
+- **Writing files** in a writable project only: save, create, create a folder, rename (below, "Writing files").
+- **Nothing is run.** The server runs in restricted mode: no language servers, no hooks; its git runs with options
+  that turn off fsmonitor, hooks, external diff and text conversion. A project's own settings layer that would change
+  what the server keeps or how it writes keeps the project closed (below).
 
 ## Classes and confirmations
 
-A project is **view** (read-only) or **mine** (writable; later versions write only to these). Who decides:
+A project is **view** (read-only) or **mine** (writable: the page may write files there). Who decides:
 
 | Request | From the terminal (`devtab`) | From the page |
 |---|---|---|
@@ -68,6 +70,49 @@ A project is **view** (read-only) or **mine** (writable; later versions write on
   a path with control, invisible or bidirectional characters is refused, not shown; the trusted folder's name; "inside
   the project …"; the branch and other repository strings with invisible characters escaped; the hooks and the
   config keys that name programs (`core.fsmonitor`, `filter.*`, `credential.helper`, …).
+
+## Writing files
+
+The methods `file.save`, `file.create`, `folder.create`, `file.rename` and `file.delete` work only in a writable
+project; in a read-only one they answer `not-mine` before anything else is looked at. Each path — both ends of a
+rename — goes through the write policy (`crates/devtabd/src/policy/write.rs`), on the canonical path:
+
+1. **`.git` at any depth** (`.GIT`, `sub/.git/config`, a folder holding a `.git`) is refused (`protected-path`): a
+   repository of plain files inside the project would run its own configuration (`core.fsmonitor`) when git runs
+   there.
+2. **Symlinks:** the folders on the way are resolved inside the project (`outside-project` otherwise); the entry
+   written, renamed or deleted must not be a symlink (`protected-path`, rule `symlink`), because the server's atomic
+   write follows one. **After** each write the supervisor checks again that the written path resolves inside the
+   project and is a plain file; if not, the page gets `internal` and the journal a line. A folder turned into a
+   symlink between the check and the write — by a local process — is the remaining race; the check after the write
+   names it.
+3. **Secrets** are never written: saving, creating, renaming to or from, deleting, a folder holding one
+   (`secret-file`).
+4. **New names** without control characters, not ending with a space or a dot (`invalid-path`).
+5. **Files that run code** (`policy/protected.toml`: hooks, hook managers' configuration, `package.json`,
+   `pyproject.toml`, `.envrc`, tool and toolchain settings, the folder of `core.hooksPath`) are written like any file
+   — the person made the project writable (decided) — and marked: the answer names the rule and the journal records
+   the write with it.
+
+`file.save` compares `baseHash` with the text on disk; reads the bytes again after the server opened the file and
+once more just before the server writes, and writes nothing if they changed (`conflict`). A text the file's encoding
+cannot hold is refused (`not-encodable`). The server is told the canonical path only after the checks, and only five
+writing commands exist in its enum: `fs_create_file`, `fs_create_dir`, `fs_rename`, `doc_edit` (the whole text),
+`doc_save`. `fs_delete` is not among them: it deletes for good when the Trash fails. Deleting goes through the
+deletion policy (`delete = "trash"`, one value, not changeable) to the Trash or not at all; this version has no
+Trash, so every deletion is refused (`trash-unavailable`) and `file.delete` is not announced.
+
+**EditorConfig is off for the server** (its settings file in its state folder, written at every start): with it on,
+`.editorconfig` files in the project or in any folder above it would decide the line ends of a save. A project's
+`.openidea/settings.toml` that turns it on again — or changes the server's local history (`files.localHistoryDays`,
+`files.localHistoryMaxMb`), exclusions, content roots, line ends or encodings of new files — or a
+`.openidea/workspace.json`, keeps the project from being opened or reopened, with the reason in
+`companion.state.problems` and `devtab doctor`; the page may write that file, so the check runs before every opening.
+
+**A copy before each write** (`snapshots/<project id>/`, 0700/0600, compressed, by SHA-256): one per editing session
+of a file — the supervisor's session, ten minutes without a write, whatever the page sends — and one whenever the file
+is not what the companion last wrote. All copies together have a hard budget (2 GiB); reaching it, or less than 2 GiB
+free on the volume of the state or of the project, refuses the write (`disk-low`) instead of dropping copies.
 
 ## Trusted folders
 
@@ -104,23 +149,25 @@ own `SHELL` or the account's shell, never one named by a request. Names that cha
 
 ## Limits
 
-At most 4 browser connections; 50 reads per second for the whole supervisor; one search per connection; texts up to
-5 MiB; requests up to 8 MiB; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB). See
-[api.md](api.md).
+At most 4 browser connections; 50 reads and 10 writes per second for the whole supervisor; one save of a file per
+half second; one search per connection; texts up to 5 MiB; requests up to 8 MiB; folders renamed or deleted up to
+2000 files; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB). See [api.md](api.md).
 
 ## The server
 
 `openidea-server` is an external binary pinned by version and SHA-256 (`pins/openidea-server.toml`); a binary with
 another hash is not run, and a server reporting another version, lacking a command, or trusting anything is not
 used. It runs with an explicit environment (nothing inherited, no login shell), its own state folder, `umask 077`,
-and sees only file descriptors 0–2 of the supervisor. It is sent only the commands of a fixed enum.
+and sees only file descriptors 0–2 of the supervisor. It is sent only the commands of a fixed enum. Its settings
+file (in its own state folder) is written by the supervisor before every start: EditorConfig off.
 
 ## What the companion keeps
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
 captured environment), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
-included), `journal/` (actions: time, method, project id, outcome; for a change of class: before, after, how it was
-confirmed; for a trusted folder: its id — no paths, no names, no contents), `logs/` (debug log without paths or
+included), `snapshots/` (the copies kept before each write: never secrets), `journal/` (actions: time, method,
+project id, outcome; for a change of class: before, after, how it was confirmed; for a trusted folder: its id; for a
+write: how many files and the rule that marks a file as running code — no paths, no names, no contents), `logs/` (debug log without paths or
 contents; the server's own log may hold paths), `run/` (sockets, lock).
 
 ## Named risks
@@ -128,7 +175,13 @@ contents; the server's own log may hold paths), `run/` (sockets, lock).
 - A compromised extension page can read every added project, secrets included, and could carry what it read away
   by opening a web address.
 - A compromised page can add every repository inside a trusted folder, writable, without asking (it can guess
-  names; `locations.list` shows the folders). Writes come only in later versions.
+  names; `locations.list` shows the folders), and then write files there.
+- A compromised page can change, in a writable project, files that run code — a hook, `.envrc`, a `lint-staged`
+  command in `package.json` — and the person's next commit in a terminal runs it. The write is marked, journaled
+  and kept as a copy before it; it is not refused (the person's decision for writable projects).
+- Between the supervisor's last check of a file and the server's write (milliseconds), a change on disk is
+  overwritten; a folder that turns into a symlink in that moment sends the write out of the project — caught by the
+  check after the write, not prevented.
 - A sandbox that the system cannot recognise, and that lets unix sockets through, can reach the companion; inside the
   project it runs in, it can make that project writable without a confirmation.
 - The server parses every file of an added repository with the person's rights; a vulnerability in it is reachable

@@ -1,11 +1,13 @@
 # devtab-dev-server
 
 The companion of [DevTab.Dev](https://devtab.dev): a program on the developer's Mac that lets the extension's
-**Projects** page look at local git repositories — the file tree, files, search, status, diffs and local history.
+**Projects** page look at local git repositories — the file tree, files, search, status, diffs and local history —
+and edit files in the ones you made writable.
 
-**Status:** reading, with classes and trusted folders. This version never writes to a project and never runs
-anything from one. Projects are read-only ("view") or writable ("mine"); writing files, committing and pushing in
-writable projects come in later versions, each behind its own review.
+**Status:** reading, classes and trusted folders, and writing files. Projects are read-only ("view") or writable
+("mine"); in a writable project the page can save, create and rename files, through the companion's write policy and
+with a copy of each file kept before it is written. Nothing is ever run from a project. Committing and pushing come
+in later versions, each behind its own review.
 
 ## What it is
 
@@ -14,7 +16,8 @@ Three programs, all installed for one user:
 - **`devtabd`, the supervisor.** The only process that decides what is allowed. It keeps the list of projects you
   added with their classes, the folders you trust and the environment captured from your login shell, runs the
   pinned `openidea-server` as its child — always in its restricted mode, trusting nothing — and answers the browser
-  through a small API of its own, never by passing commands or paths through.
+  through a small API of its own, never by passing commands or paths through. Before every write it keeps a copy of
+  the file.
 - **`devtab-host`, the relay.** Chrome starts it for the extension (Native Messaging). It checks the extension's
   origin and forwards frames to the supervisor; it has no policy of its own. If the supervisor is not running, it
   asks launchd to start it — it never starts it itself.
@@ -23,7 +26,8 @@ Three programs, all installed for one user:
   the environment for git hooks (`devtab env capture|show`), status, diagnosis.
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
-state (local history), its journal and logs, and the two sockets (`run/browser.sock`, `run/admin.sock`, mode 0600 in
+state (local history), its copies of files from before each write (`snapshots/`, up to 2 GiB), its journal and logs,
+and the two sockets (`run/browser.sock`, `run/admin.sock`, mode 0600 in
 a 0700 folder). It opens no network port and makes no network request.
 
 ## What the browser can and cannot do
@@ -34,17 +38,24 @@ a 0700 folder). It opens no network port and makes no network request.
 - It can **ask** to add a project or make one writable: inside a folder you trusted (`devtab trust ~/work`) that is
   done at once; anywhere else only the companion's own window could allow it, and this version has none — the page
   shows the command to run in your terminal instead. It can make a project read-only or remove it at once.
-- It can read the list of trusted folders, never change it. It cannot write, commit, push, run hooks, or reach the
-  server's commands.
+- It can read the list of trusted folders, never change it.
+- In a writable project it can save files (compared first with the version it read: a file changed meanwhile is a
+  `conflict`, never overwritten), create files and folders, and rename them. A save keeps the file's encoding, byte
+  order mark and line ends. Never written: secrets, anything under `.git` at any depth, anything through a symlink.
+  Files that run code (hooks, `package.json`, `.envrc`, tool settings) may be written and are marked and journaled.
+  Deleting goes to the Trash or nowhere — and this version has no Trash, so it deletes nothing.
+- It cannot commit, push, run hooks, or reach the server's commands.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
 - Only the relay may use the browser socket; sandboxed processes are refused on both sockets.
 
-The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md).
+The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files, for people:
+[docs/guide/writes.md](docs/guide/writes.md).
 
 ## Install (development)
 
-Platform: **macOS** (Apple silicon), Chrome or another Chromium browser.
+Platform: **macOS** (Apple silicon), Chrome or another Chromium browser. Linux and Windows are planned: what depends on
+the system is kept behind one boundary in the code (see [docs/development.md](docs/development.md)).
 
 ```sh
 packaging/install-dev.sh --server <path to openidea-server 0.1.44>
@@ -72,7 +83,8 @@ More in [docs/development.md](docs/development.md).
 ## Based on openidea-server
 
 The companion runs `openidea-server`, the server of [OpenIDEA](https://github.com/l0ng-ai/openidea), as a separate,
-pinned binary (`pins/openidea-server.toml`: version 0.1.44 and its SHA-256); its code is not linked. It is licensed
+pinned binary (`pins/openidea-server.toml`: version 0.1.44 and the SHA-256 of the binary for each system); its code is
+not linked. It is licensed
 under the [Apache License 2.0](https://github.com/l0ng-ai/openidea/blob/main/LICENSE). Its licence and notice are
 in [licenses/openidea-server/](licenses/openidea-server/), go with every package that includes the server, and are
 printed by `devtab about --licence`.

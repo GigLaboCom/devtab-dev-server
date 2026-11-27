@@ -1,7 +1,7 @@
 # What the companion reads, and what it never does
 
-This version writes nothing to a project, in either class: a writable ("mine") project is one later versions may
-write to.
+In a read-only ("view") project the companion writes nothing. In a writable ("mine") project the page may also save,
+create and rename files — see [Writing files](writes.md); everything below holds for both.
 
 ## Reads
 
@@ -23,7 +23,8 @@ page can show it.
 
 ## Never
 
-- writes, creates, renames or deletes a file;
+- writes to a read-only project, or writes a secret, anything under `.git`, or through a symlink in any project;
+- deletes a file other than through the Trash (and this version has no Trash, so it deletes nothing);
 - runs anything from a project: no hooks, no language servers, no build tools, no project settings (the only
   program it runs besides the server is your login shell, when you capture the environment — in your home folder);
 - reads `.git` or follows a symlink out of the project — not even through the local history (it reads only
@@ -35,5 +36,6 @@ page can show it.
 
 `~/Library/Application Support/DevTab.Dev/`: the projects list with their classes, the trusted folders, the
 environment captured from your login shell (only `PATH`, `LANG`, `LC_CTYPE`, `GNUPGHOME`), the server's local history
-(five working days, up to 512 MB a project — it may contain earlier versions of files, secrets included), the action
-journal, logs and sockets. A command that deletes a project's history comes in a later version.
+(five working days, up to 512 MB a project — it may contain earlier versions of files, secrets included), its own
+copies of files before each write (`snapshots/`, up to 2 GiB in all, never secrets), the action journal, logs and
+sockets. A command that deletes a project's history comes in a later version.

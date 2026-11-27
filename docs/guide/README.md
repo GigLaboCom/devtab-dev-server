@@ -7,5 +7,7 @@
    folders, removing a folder.
 4. [The environment for git hooks](environment.md) — what is taken from your login shell, and when.
 5. [What the companion reads, and what it never does](reads.md).
+6. [Writing files](writes.md) — how a save works, what is refused and why, deleting, the copies kept before each
+   write and the space they may take.
 
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

@@ -11,6 +11,22 @@
 | `crates/devtab-cli` | `devtab` (help texts in `src/help/`) |
 | `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas |
 
+### What depends on the system
+
+The companion is built for macOS today and meant for Linux and Windows later. Everything that depends on the system
+sits behind one boundary, with one implementation per system:
+
+- `crates/devtabd/src/sys/` — the supervisor's calls into the system: `mod.rs` names the interface (peer
+  credentials, sandbox detection, a process's folder and terminal, the login shell, volumes and free space, reading
+  without following a symlink, the system folders that never hold a project, the Trash); `macos.rs` implements it and
+  is the only place with `unsafe`.
+- `crates/devtab-companion-api/src/platform/` — paths and names shared by the three programs: the state folder, the
+  launchd agent's folder and `launchctl`, the browsers' profile folders and their Native Messaging hosts folder.
+- `pins/openidea-server.toml` — one entry per `<os>-<arch>` (`[targets.macos-aarch64]`); a system without an entry
+  runs no server.
+
+A new system is a new file in each of the two folders and an entry in the pin; nothing else should name a system.
+
 Generated, never edited by hand: `docs/commands.md`, `docs/api.md`, `man/`, `completions/`,
 `contract/companion-api-v1/` (`cargo run -p xtask -- gen-docs`; the vectors come from `script/golden`).
 
@@ -26,8 +42,10 @@ rustfmt, clippy (pedantic, `-D warnings`), every test, the generated files, `car
 
 Tests that need `openidea-server` 0.1.44 run when `DEVTAB_TEST_SERVER` names the binary (or `.state/test-server`
 holds its path), and print `SKIPPED` otherwise. Its SHA-256 must match `pins/openidea-server.toml`. They are: the
-golden answers (`crates/devtab-server-client/tests/golden.rs`), the contract vectors
-(`crates/devtabd/tests/contract.rs`) and the end-to-end path through the relay (`crates/devtabd/tests/e2e_browser.rs`).
+golden answers (`crates/devtab-server-client/tests/golden.rs`, the writes of files in `tests/golden/0.1.44-writes/`),
+the EditorConfig probe (`crates/devtab-server-client/tests/editorconfig.rs`), the contract vectors
+(`crates/devtabd/tests/contract.rs`), writing files byte for byte (`crates/devtabd/tests/files_write.rs`) and the
+end-to-end path through the relay (`crates/devtabd/tests/e2e_browser.rs`).
 
 `script/golden` takes the golden answers and the vectors again; run it when the pin is raised and review the diff.
 Raising the pin: a new archive and both hashes in `pins/`, `script/golden`, the contract tests, and a read of what the
@@ -39,6 +57,11 @@ new server allows in restricted mode.
   (a refused request must not reach it).
   Its module `classes`: class × method × channel (`terminal-cwd`, `terminal-other`, `browser`), outside and inside
   trusted folders; one `not-found` for every refusal of `project.requestAdd`; nested roots and worktrees.
+  Its module `writes`: each rule of the write policy against each write method (both ends of a rename), the copies
+  before each write, sessions, conflicts, the race before the write and the check after it, disk and budget, rates,
+  the Trash seam on scripted Trashes, the project's settings layer (S8).
+- `crates/devtabd/tests/files_write.rs` — saving with the pinned server: CRLF, a byte order mark and `windows-1252`
+  kept byte for byte, `not-encodable`, `conflict`, `.editorconfig` ignored, create, folders, rename.
 - `crates/devtabd/tests/locations.rs` — every rule of the trusted folders' guard, symlinks, names, removing a folder.
 - `crates/devtabd/tests/confirm.rs` — confirmations on `ScriptedConfirmer`: answers, limits, cancel, what is shown.
 - `crates/devtabd/tests/env.rs` — capturing the environment with a stand-in login shell.
@@ -48,7 +71,8 @@ new server allows in restricted mode.
 - `crates/devtab-cli/tests/cli.rs` — `devtab` against a temporary `HOME`, a stand-in `launchctl` and a stand-in
   login shell.
 
-Throwaway folders go to `.state/test-tmp/` (ignored by git) and are removed by the tests. No test runs the real login
+Throwaway folders go to `.state/test-tmp/` (ignored by git) and are removed by the tests. No test uses the real
+Trash: `file.delete` is tested on scripted Trashes (`Supervisor::set_trash`). No test runs the real login
 shell: every `devtabd` a test starts gets `SHELL` pointing to a stand-in script, and a supervisor built inside a test
 runs no shell unless given one.
 

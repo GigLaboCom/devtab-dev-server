@@ -24,14 +24,20 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   `crates/devtabd/src/policy/allowlist.rs` (method → who may call it → the only server commands it may send). A new
   method is a row, its schema in `contract/`, and a test of each refusal in `crates/devtabd/tests/policy.rs`.
 - **The server never trusts.** `openidea-server` always runs in its restricted mode; `project_trust_set` and every
-  command that grants trust, runs code or writes are not in the command enum
+  command that grants trust or runs code are not in the command enum, nor any write but the five file writes the
+  write policy guards (`fs_create_file`, `fs_create_dir`, `fs_rename`, `doc_edit`, `doc_save`; never `fs_delete`)
   (`crates/devtab-server-client/src/commands.rs`), so they cannot be sent. The supervisor checks at start that the
   server's trust list is empty.
 - **No pass-through.** The browser never names a server command, a server window or an absolute path; the
   supervisor builds every command from its own types after the policy checked the arguments.
 - **Golden answers only on neutral paths** (`<ROOT>`, `<HOME>`), taken again by `script/golden` on the fixture
   (`tests/fixtures/make-repo.sh`), never copied from elsewhere.
-- **`unsafe` lives in `crates/devtabd/src/sys.rs` only**; every other crate forbids it.
+- **What depends on the operating system sits behind one boundary.** System calls: `crates/devtabd/src/sys/`
+  (`mod.rs` names the interface, `macos.rs` implements it); paths, the launchd agent and the browsers' host
+  manifests: `crates/devtab-companion-api/src/platform/`; the server pin: one entry per `<os>-<arch>` in
+  `pins/openidea-server.toml`. Nothing outside them names a system's paths or calls. Linux and Windows come later
+  as new implementation files (D41).
+- **`unsafe` lives in `crates/devtabd/src/sys/macos.rs` only**; every other crate and module forbids it.
 - **Help is part of a command.** Every command and flag has help with examples, what it changes, how to undo it;
   `docs/commands.md`, `docs/api.md`, `man/` and `completions/` are generated (`cargo run -p xtask -- gen-docs`) and
   checked by `script/check`.

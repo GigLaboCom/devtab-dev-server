@@ -10,7 +10,7 @@ Each project has a class:
 | Class | What the page can do |
 |---|---|
 | **view** (read-only) | read: the tree, files (secrets such as `.env` too, read-only), search, status, diffs, history |
-| **mine** (writable) | the same; later companion versions also let it change and create files, commit and push — a commit runs the repository's hooks. This version writes nothing. |
+| **mine** (writable) | the same, and save, create and rename files ([Writing files](writes.md)) — never secrets or `.git`, a copy kept before each write; later companion versions also commit and push — a commit runs the repository's hooks |
 
 `devtab list` shows each project's class and how it got it:
 

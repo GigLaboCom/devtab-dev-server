@@ -32,7 +32,10 @@ done
 state="$HOME/Library/Application Support/DevTab.Dev"
 bin="$state/bin"
 link="$HOME/.local/bin/devtab"
-want="$(sed -n 's/^binary_sha256 = "\(.*\)"$/\1/p' "$root/pins/openidea-server.toml")"
+# This machine's entry of the pin: [targets.<os>-<arch>] as Rust names them (macos-aarch64).
+target="$(uname -s | tr '[:upper:]' '[:lower:]' | sed 's/^darwin$/macos/')-$(uname -m | sed 's/^arm64$/aarch64/')"
+want="$(awk -v t="[targets.$target]" '$0 == t { in_t = 1; next } /^\[/ { in_t = 0 } in_t && /^binary_sha256 = / { gsub(/"/, "", $3); print $3 }' "$root/pins/openidea-server.toml")"
+[[ -n "$want" ]] || { echo "install-dev: pins/openidea-server.toml pins no server for $target" >&2; exit 1; }
 have="$(shasum -a 256 "$server" | cut -d' ' -f1)"
 if [[ "$have" != "$want" ]]; then
   echo "install-dev: $server has SHA-256 $have; pins/openidea-server.toml says $want" >&2

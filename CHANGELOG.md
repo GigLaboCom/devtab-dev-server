@@ -20,3 +20,32 @@
   no confirmation window: requests that need one answer `confirmation-unavailable` with the command to run instead.
 - Changed: `git.status.diskHash` is now the same hash as `file.read.hash` and `git.hunks.diskHash` (SHA-256 of the
   text as `file.read` returns it), not a hash of the file's bytes.
+- Writing files in writable projects. New API methods (additive, announced in `welcome.methods`): `file.save`
+  (compared with `baseHash` on the decoded text; `conflict` when the file changed, also when it changes just before
+  the write), `file.create`, `folder.create`, `file.rename`. A save keeps the file's encoding, byte order mark and line
+  ends; a character the encoding cannot hold is refused (new error `not-encodable`). New files are UTF-8, no byte order
+  mark, LF.
+- The write policy (`crates/devtabd/src/policy/write.rs`): `.git` at any depth, symlinks (and a check after every
+  write), secrets and names ending with a space or a dot are refused; files that run code (`policy/protected.toml`,
+  the folder of `core.hooksPath`) are written and marked — the answer's `protected` names the rule, the journal
+  records it.
+- A copy before every write, in `snapshots/<project id>/` (compressed, by SHA-256, 0700/0600): one per editing session
+  of a file (the companion's session: ten minutes without a write), and one whenever the file changed outside. A hard
+  budget of 2 GiB and a floor of 2 GiB free space refuse writes with `disk-low`.
+- `file.delete` and the deletion policy (`delete = "trash"`): to the Trash or nothing. This version has no Trash: the
+  method answers `trash-unavailable` and is not announced. The server's `fs_delete` is not in the command enum.
+- New limits: `writesPerSecond` (10), `minSaveIntervalMs` (500), `editSessionMs` (10 minutes), `maxFolderFiles` (2000),
+  `snapshotBudgetBytes` and `diskFloorBytes` (2 GiB each). Error codes now sent: `secret-file`, `conflict`, `exists`,
+  `too-many-files`, `trash-unavailable`, `disk-low` (`data` adds `usedBytes`, `budgetBytes`), `not-encodable`;
+  `protected-path` has the rules `symlink` and `read-only-file` besides `git-dir`.
+- Changed: the companion writes the server's settings file before every start, with EditorConfig off — the pinned
+  server otherwise applies `.editorconfig` files from the project and every folder above it to the line ends of a save.
+- Changed: a project whose `.openidea/settings.toml` changes the server's local history, exclusions, content roots,
+  EditorConfig, line ends or encodings of new files (or that has `.openidea/workspace.json`) is not opened or reopened
+  until the keys are removed; the reason is in `companion.state.problems` and `devtab doctor`.
+- Fixed: `file.read.lineEnding` is counted in the file's bytes; it said the majority (never `mixed`) and could follow
+  an `.editorconfig`.
+- Changed: `devtab doctor` shows the server's settings, the deletion policy, the space the copies take and the free
+  space.
+- Changed: what depends on the operating system is behind one boundary (`crates/devtabd/src/sys/`,
+  `crates/devtab-companion-api/src/platform/`), and the server pin is a table by system and architecture.
