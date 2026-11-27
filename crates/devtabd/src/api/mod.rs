@@ -3,6 +3,7 @@
 //! method) — all before the parameters' paths are looked at and before any server command.
 
 pub mod chunk;
+pub mod classes;
 pub mod conn;
 pub mod events;
 pub mod files;
@@ -241,30 +242,12 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         send_error(conn, Some(id), e);
         return;
     }
-    let project = match rule.scope {
-        Scope::Companion => None,
-        Scope::AnyProject => {
-            let pid = params
-                .get("project")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let Some(pid) = pid else {
-                finish(None, ErrorCode::InvalidParams.as_str());
-                send_error(
-                    conn,
-                    Some(id),
-                    invalid_field("project", "the method needs a project"),
-                );
-                return;
-            };
-            match sup.project(&pid) {
-                Ok(p) => Some(p),
-                Err(e) => {
-                    finish(None, e.code.as_str());
-                    send_error(conn, Some(id), e);
-                    return;
-                }
-            }
+    let project = match project_of(sup, rule, &params) {
+        Ok(project) => project,
+        Err((pid, e)) => {
+            finish(pid.as_deref(), e.code.as_str());
+            send_error(conn, Some(id), e);
+            return;
         }
     };
     let call = Call {
@@ -276,8 +259,9 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         cancel: Arc::new(AtomicBool::new(false)),
         seq: AtomicU64::new(0),
     };
-    if rule.streams {
-        // Streaming calls run on their own thread so that `cancel` frames are read meanwhile.
+    if rule.streams || rule.waits {
+        // Streaming calls and calls that may wait for the person run on their own thread so that `cancel` frames
+        // are read meanwhile.
         let sup = sup.clone();
         let _ = std::thread::Builder::new()
             .name("call-stream".into())
@@ -307,6 +291,32 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok"),
     );
     reply(conn, id, result);
+}
+
+/// The project a call names, checked before its parameters are looked at: it exists, and its class allows the
+/// method. On refusal, the project's id when it was found (for the journal) and the error.
+fn project_of(
+    sup: &Supervisor,
+    rule: &MethodRule,
+    params: &Value,
+) -> Result<Option<ProjectCtx>, (Option<String>, ErrorBody)> {
+    if rule.scope == Scope::Companion {
+        return Ok(None);
+    }
+    let Some(pid) = params.get("project").and_then(Value::as_str) else {
+        return Err((None, invalid_field("project", "the method needs a project")));
+    };
+    let p = sup.project(pid).map_err(|e| (None, e))?;
+    if !crate::policy::classes::method_allowed(rule.scope, p.class) {
+        return Err((
+            Some(p.id),
+            ErrorBody::new(
+                ErrorCode::NotMine,
+                "the project is read-only (view); this needs a writable one",
+            ),
+        ));
+    }
+    Ok(Some(p))
 }
 
 fn reply(conn: &Conn, id: u64, result: Result<Value, ErrorBody>) {

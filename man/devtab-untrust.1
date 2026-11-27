@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-untrust 1  "devtab-untrust " 
+.SH NAME
+devtab\-untrust \- Stop trusting a folder; projects writable only through it become read\-only
+.SH SYNOPSIS
+\fBdevtab untrust\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIFOLDER|NAME\fR> 
+.SH DESCRIPTION
+Removes a trusted folder. Projects that were writable only through it become read\-only at once; projects made writable on their own (`devtab add \-\-write`, the companion\*(Aqs window) stay writable. Nothing is removed from the projects list and nothing in the folder is touched. Lowering needs no confirmation.
+.PP
+What changes on this machine: the folder leaves config.toml.
+.PP
+To undo: `devtab trust <folder>`.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIFOLDER|NAME\fR>
+The trusted folder, or its name
+.SH EXTRA
+Examples:
+  $ devtab untrust ~/work
+  $ devtab untrust Work
+
+Exit codes: 0 done; 1 no such trusted folder; 4 the companion is not running.

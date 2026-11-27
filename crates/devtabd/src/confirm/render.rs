@@ -1,0 +1,378 @@
+//! What the person reads in a confirmation (§3.3, S13, S12) — the same content for the companion's window and the
+//! terminal:
+//! - where the request comes from (the page or the command line) and what it is for;
+//! - the canonical path with `~` for the home folder; a path with control, invisible or bidirectional characters
+//!   is refused rather than shown; a long path is shortened in the middle; the last segment and the trusted
+//!   folder's name on lines of their own;
+//! - "inside the project …" when the root lies inside another added project (S5);
+//! - the branch and every other string from the repository with invisible characters escaped;
+//! - the hooks, and the keys of the repository's own config that name programs (S12);
+//! - what the new class lets the page do, in one sentence.
+//!
+//! The texts are working texts; their final wording is the owner's.
+
+use super::{Asked, Origin};
+use crate::policy::fold::is_deceptive;
+use std::fmt::Write as _;
+use std::path::Path;
+
+/// The content of one confirmation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    pub title: String,
+    pub lines: Vec<String>,
+    /// What the person types on a terminal to confirm: the folder's last segment.
+    pub answer: String,
+}
+
+/// Why a confirmation is not shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotShown(pub &'static str);
+
+/// What a confirmation is about.
+#[derive(Debug, Clone, Default)]
+pub struct Subject {
+    /// The folder, `~`-shortened (`Layout::display` of the canonical path).
+    pub display_path: String,
+    /// The trusted folder it lies in, by name.
+    pub location_name: Option<String>,
+    /// The added project it lies inside (`~`-shortened root).
+    pub nested_in: Option<String>,
+    /// Facts read from the repository, when it is one.
+    pub git: Option<GitFacts>,
+    /// For a request to trust a parent folder: the folder offered, `~`-shortened.
+    pub offer_trust_parent: Option<String>,
+    /// The login shell, for a capture.
+    pub shell: Option<String>,
+}
+
+/// What the supervisor reads from a repository for the person (its own reading of files, git is never run).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitFacts {
+    pub branch: Option<String>,
+    pub worktree: bool,
+    pub hooks: Vec<String>,
+    /// Keys of the repository's config that name programs.
+    pub programs: Vec<String>,
+}
+
+/// The longest path shown whole.
+const MAX_PATH_CHARS: usize = 64;
+
+/// A path for a person: refused with control or invisible characters, shortened in the middle when long.
+pub fn show_path(path: &str) -> Result<String, NotShown> {
+    if path.chars().any(is_deceptive) {
+        return Err(NotShown(
+            "the path has control, invisible or bidirectional characters",
+        ));
+    }
+    let n = path.chars().count();
+    if n <= MAX_PATH_CHARS {
+        return Ok(path.to_owned());
+    }
+    let head = 24;
+    let tail = MAX_PATH_CHARS - head - 1;
+    let start: String = path.chars().take(head).collect();
+    let end: String = path.chars().skip(n - tail).collect();
+    Ok(format!("{start}…{end}"))
+}
+
+/// A string from a repository, invisible characters escaped (`\u{202e}`), at most 80 characters.
+pub fn escape(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars().take(80) {
+        if is_deceptive(c) {
+            let _ = write!(out, "\\u{{{:04x}}}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    if text.chars().count() > 80 {
+        out.push('…');
+    }
+    out
+}
+
+/// Builds the content of a confirmation.
+pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt, NotShown> {
+    let path = show_path(&subject.display_path)?;
+    let last = subject
+        .display_path
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let from = match origin {
+        Origin::Browser => "The extension's Projects page asks",
+        Origin::Terminal => "The command line asks",
+    };
+    let (title, action) = match asked {
+        Asked::AddProject => ("Add a project?", "to add a project"),
+        Asked::MakeWritable => ("Make a project writable?", "to make a project writable"),
+        Asked::TrustFolder => ("Trust a folder?", "to trust a folder"),
+        Asked::CaptureEnv => (
+            "Capture the environment?",
+            "to capture your login shell's environment",
+        ),
+    };
+    let mut lines = vec![format!("{from} {action}.")];
+    if asked == Asked::CaptureEnv {
+        lines.push(format!(
+            "Runs {} once, in your home folder, and keeps only PATH, LANG, LC_CTYPE and GNUPGHOME for git hooks; \
+             everything else it prints is dropped.",
+            escape(subject.shell.as_deref().unwrap_or("your login shell"))
+        ));
+        return Ok(Prompt {
+            title: title.into(),
+            lines,
+            answer: "capture".into(),
+        });
+    }
+    lines.push(format!("  Folder:         {path}"));
+    lines.push(format!("  Name:           {last}"));
+    if let Some(name) = &subject.location_name {
+        lines.push(format!("  Trusted folder: {}", escape(name)));
+    }
+    if let Some(outer) = &subject.nested_in {
+        lines.push(format!("  Inside the project {}", show_path(outer)?));
+    }
+    if let Some(git) = &subject.git {
+        if git.worktree {
+            lines.push("  A worktree: its .git is a file".into());
+        }
+        if let Some(branch) = &git.branch {
+            lines.push(format!("  Branch:         {}", escape(branch)));
+        }
+        if !git.hooks.is_empty() {
+            lines.push(format!("  Hooks:          {}", git.hooks.join(", ")));
+        }
+        if !git.programs.is_empty() {
+            lines.push(format!(
+                "  This repository's config names programs: {}",
+                git.programs.join(", ")
+            ));
+        }
+    }
+    lines.push(match asked {
+        Asked::AddProject => {
+            "Read-only (\"view\"): the page can read every file here, secrets such as .env included, and change \
+             nothing."
+                .to_owned()
+        }
+        Asked::MakeWritable => {
+            "Writable (\"mine\"): companion versions that write let the page change and create files here, commit \
+             and push — a commit runs this repository's hooks; .git and secrets stay closed. This version does not \
+             write yet."
+                .to_owned()
+        }
+        Asked::TrustFolder => {
+            "Every project you or the page add inside this folder becomes writable (\"mine\") without asking."
+                .to_owned()
+        }
+        Asked::CaptureEnv => String::new(),
+    });
+    if let Some(parent) = &subject.offer_trust_parent {
+        lines.push(format!(
+            "  [ ] Trust all projects in {} (not ticked)",
+            show_path(parent)?
+        ));
+    }
+    if last.is_empty() {
+        return Err(NotShown("the folder has no name"));
+    }
+    Ok(Prompt {
+        title: title.into(),
+        lines,
+        answer: last,
+    })
+}
+
+/// Reads, without running git, what a confirmation shows about a repository: the branch, the hooks present, and
+/// the keys of `.git/config` that name programs (`core.fsmonitor`, `core.hooksPath`, `core.sshCommand`,
+/// `filter.*`, `diff.*.textconv` / `.command`, `gpg.program` / `gpg.*.program`, `credential.helper`,
+/// `include.path`, `includeIf.*.path`).
+pub fn git_facts(root: &Path) -> Option<GitFacts> {
+    let dot_git = root.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    if meta.is_file() {
+        return Some(GitFacts {
+            worktree: true,
+            ..GitFacts::default()
+        });
+    }
+    if !meta.is_dir() {
+        return None;
+    }
+    let small = |p: &Path| {
+        std::fs::symlink_metadata(p)
+            .ok()
+            .filter(|m| m.is_file() && m.len() < 1 << 20)
+            .and_then(|_| std::fs::read_to_string(p).ok())
+    };
+    let branch = small(&dot_git.join("HEAD")).map(|head| {
+        let head = head.trim();
+        head.strip_prefix("ref: refs/heads/").map_or_else(
+            || format!("detached at {}", head.chars().take(12).collect::<String>()),
+            str::to_owned,
+        )
+    });
+    let hooks = crate::api::projects::hooks_present(root);
+    let programs = small(&dot_git.join("config"))
+        .map(|text| config_programs(&text))
+        .unwrap_or_default();
+    Some(GitFacts {
+        branch,
+        worktree: false,
+        hooks,
+        programs,
+    })
+}
+
+/// The keys of a git config text that name programs, as `section.key` (subsections as `*`), each once.
+pub fn config_programs(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut section = String::new();
+    let mut sub = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.starts_with(';') || line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('[') {
+            let header = rest.split(']').next().unwrap_or_default();
+            let mut parts = header.splitn(2, [' ', '"', '.']);
+            section = parts.next().unwrap_or_default().to_ascii_lowercase();
+            sub = parts
+                .next()
+                .is_some_and(|s| !s.trim_matches('"').is_empty());
+            continue;
+        }
+        let key = line
+            .split(['=', ' ', '\t'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let named = matches!(
+            (section.as_str(), sub, key.as_str()),
+            (
+                "core",
+                false,
+                "fsmonitor" | "hookspath" | "sshcommand" | "editor" | "pager"
+            ) | ("credential", _, "helper")
+                | ("include", false, "path")
+                | ("includeif", true, "path")
+                | ("gpg", _, "program")
+                | ("filter", true, "clean" | "smudge" | "process")
+                | ("diff", true, "textconv" | "command")
+                | ("merge", true, "driver")
+        );
+        if named {
+            let shown = if sub {
+                format!("{section}.*.{key}")
+            } else {
+                format!("{section}.{key}")
+            };
+            if !out.contains(&shown) {
+                out.push(shown);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_with_invisible_or_bidirectional_characters_are_refused_not_shown() {
+        for bad in [
+            "~/work/a\u{202E}gnp.exe",
+            "~/work/sh\u{200B}op",
+            "~/work/x\u{2066}y",
+            "~/work/new\nline",
+            "~/work/\u{FEFF}x",
+        ] {
+            assert!(show_path(bad).is_err(), "{bad:?}");
+            let subject = Subject {
+                display_path: bad.into(),
+                ..Subject::default()
+            };
+            assert!(prompt(Origin::Browser, Asked::AddProject, &subject).is_err());
+        }
+        assert_eq!(show_path("~/work/shop").unwrap(), "~/work/shop");
+    }
+
+    #[test]
+    fn a_long_path_is_shortened_in_the_middle_keeping_both_ends() {
+        let long = format!("~/work/{}/client/shop", "a".repeat(120));
+        let shown = show_path(&long).unwrap();
+        assert_eq!(shown.chars().count(), MAX_PATH_CHARS);
+        assert!(shown.starts_with("~/work/aaa") && shown.ends_with("/client/shop"));
+        assert!(shown.contains('…'));
+    }
+
+    #[test]
+    fn strings_from_the_repository_are_escaped() {
+        assert_eq!(escape("main\u{202E}txt"), "main\\u{202e}txt");
+        assert_eq!(escape(&"b".repeat(90)).chars().count(), 81);
+    }
+
+    #[test]
+    fn config_keys_that_name_programs_are_listed() {
+        let text = "[core]\n\trepositoryformatversion = 0\n\tfsmonitor = /tmp/x\n\thooksPath = .husky\n\
+                    [filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n[diff \"pdf\"]\n\ttextconv = pdftotext\n\
+                    [credential]\n\thelper = store\n[include]\n\tpath = ../shared\n\
+                    [includeIf \"gitdir:~/w/\"]\n\tpath = x\n[gpg \"ssh\"]\n\tprogram = op-ssh-sign\n\
+                    [remote \"origin\"]\n\turl = https://example.invalid/r.git\n";
+        assert_eq!(
+            config_programs(text),
+            [
+                "core.fsmonitor",
+                "core.hookspath",
+                "filter.*.clean",
+                "diff.*.textconv",
+                "credential.helper",
+                "include.path",
+                "includeif.*.path",
+                "gpg.*.program"
+            ]
+        );
+    }
+
+    /// The text of a confirmation, as a snapshot: what the person reads for a nested root with programs named.
+    #[test]
+    fn the_content_of_a_confirmation() {
+        let subject = Subject {
+            display_path: format!("~/work/{}/mono/packages/ui", "deep".repeat(12)),
+            location_name: Some("Work".into()),
+            nested_in: Some("~/work/mono".into()),
+            git: Some(GitFacts {
+                branch: Some("feat/\u{202E}x".into()),
+                worktree: false,
+                hooks: vec!["pre-commit".into()],
+                programs: vec!["core.fsmonitor".into()],
+            }),
+            offer_trust_parent: Some("~/work/mono/packages".into()),
+            shell: None,
+        };
+        let p = prompt(Origin::Browser, Asked::MakeWritable, &subject).unwrap();
+        let expected = [
+            "The extension's Projects page asks to make a project writable.",
+            "  Folder:         ~/work/deepdeepdeepdeepd…epdeepdeepdeepdeepdeep/mono/packages/ui",
+            "  Name:           ui",
+            "  Trusted folder: Work",
+            "  Inside the project ~/work/mono",
+            "  Branch:         feat/\\u{202e}x",
+            "  Hooks:          pre-commit",
+            "  This repository's config names programs: core.fsmonitor",
+            "Writable (\"mine\"): companion versions that write let the page change and create files here, commit \
+             and push — a commit runs this repository's hooks; .git and secrets stay closed. This version does not \
+             write yet.",
+            "  [ ] Trust all projects in ~/work/mono/packages (not ticked)",
+        ];
+        assert_eq!(p.lines, expected);
+        assert_eq!(p.answer, "ui");
+        assert_eq!(p.title, "Make a project writable?");
+    }
+}

@@ -1,0 +1,36 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-env 1  "devtab-env " 
+.SH NAME
+devtab\-env \- The environment git hooks will run with: capture it, show it
+.SH SYNOPSIS
+\fBdevtab env\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Later companion versions commit with git, and git runs the repository\*(Aqs hooks; hooks need your tools (node, npx, linters) on PATH. The companion takes PATH and a few named variables from your login shell once, when you say so, and keeps them; it never reads your shell in the background.
+.PP
+  devtab env capture   run your login shell now and keep PATH, LANG, LC_CTYPE, GNUPGHOME
+  devtab env show      print what was captured
+.PP
+What changes on this machine: `capture` writes the captured values to config.toml; `show` changes nothing.
+.PP
+To undo: capture again after changing your shell\*(Aqs startup files.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH SUBCOMMANDS
+.TP
+devtab\-env\-capture(1)
+Capture PATH and named variables from your login shell now
+.TP
+devtab\-env\-show(1)
+Print the captured environment
+.TP
+devtab\-env\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH EXTRA
+Examples:
+  $ devtab env capture
+  $ devtab env show
+
+Exit codes: 0 done; 1 the capture failed (the message says why); 4 the companion is not running.

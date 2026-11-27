@@ -27,16 +27,35 @@ pub enum Command {
     Init(InitArgs),
     #[command(about = h::ADD_ABOUT, long_about = h::ADD_LONG, after_long_help = h::ADD_AFTER)]
     Add(AddArgs),
+    #[command(about = h::READ_ONLY_ABOUT, long_about = h::READ_ONLY_LONG, after_long_help = h::READ_ONLY_AFTER)]
+    ReadOnly(ReadOnlyArgs),
     #[command(about = h::REMOVE_ABOUT, long_about = h::REMOVE_LONG, after_long_help = h::REMOVE_AFTER)]
     Remove(RemoveArgs),
     #[command(about = h::LIST_ABOUT, long_about = h::LIST_LONG, after_long_help = h::LIST_AFTER)]
     List,
+    #[command(about = h::TRUST_ABOUT, long_about = h::TRUST_LONG, after_long_help = h::TRUST_AFTER)]
+    Trust(TrustArgs),
+    #[command(about = h::UNTRUST_ABOUT, long_about = h::UNTRUST_LONG, after_long_help = h::UNTRUST_AFTER)]
+    Untrust(UntrustArgs),
+    #[command(
+        about = h::ENV_ABOUT,
+        long_about = h::ENV_LONG,
+        after_long_help = h::ENV_AFTER,
+        subcommand_required = true
+    )]
+    Env(EnvArgs),
     #[command(about = h::STATUS_ABOUT, long_about = h::STATUS_LONG, after_long_help = h::STATUS_AFTER)]
     Status,
     #[command(about = h::DOCTOR_ABOUT, long_about = h::DOCTOR_LONG, after_long_help = h::DOCTOR_AFTER)]
     Doctor(DoctorArgs),
     #[command(about = h::JOURNAL_ABOUT, long_about = h::JOURNAL_LONG, after_long_help = h::JOURNAL_AFTER)]
     Journal(JournalArgs),
+    #[command(
+        about = h::RESUME_REQUESTS_ABOUT,
+        long_about = h::RESUME_REQUESTS_LONG,
+        after_long_help = h::RESUME_REQUESTS_AFTER
+    )]
+    ResumeRequests,
     #[command(about = h::INSTALL_HOST_ABOUT, long_about = h::INSTALL_HOST_LONG, after_long_help = h::INSTALL_HOST_AFTER)]
     InstallHost(InstallHostArgs),
     #[command(about = h::START_ABOUT, long_about = h::START_LONG, after_long_help = h::START_AFTER)]
@@ -57,6 +76,10 @@ pub struct InitArgs {
     /// chrome://extensions)
     #[arg(long, value_name = "ID")]
     pub extension_id: Option<String>,
+    /// Ask nothing: set up the agent, the browser host and the environment, and print the state (for scripts and
+    /// sessions without a terminal)
+    #[arg(long)]
+    pub yes: bool,
     /// Print what would be written and run, and change nothing
     #[arg(long)]
     pub dry_run: bool,
@@ -64,9 +87,20 @@ pub struct InitArgs {
 
 #[derive(Debug, Args)]
 pub struct AddArgs {
-    /// The project's folder: the current folder (the default) or a folder inside it
+    /// The project's folder (default: the current folder)
     #[arg(value_name = "PATH", default_value = ".")]
     pub path: PathBuf,
+    /// Make the project writable ("mine"). Without a window for the current folder or a folder inside it, and
+    /// inside a writable trusted folder; for another folder you type its name to confirm
+    #[arg(long)]
+    pub write: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReadOnlyArgs {
+    /// The project's folder (default: the current folder) or its id from `devtab list`
+    #[arg(value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
 }
 
 #[derive(Debug, Args)]
@@ -74,6 +108,48 @@ pub struct RemoveArgs {
     /// The project's folder (default: the current folder) or its id from `devtab list`
     #[arg(value_name = "PATH|ID", default_value = ".")]
     pub project: String,
+}
+
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("mode").args(["read_only", "writable"])))]
+pub struct TrustArgs {
+    /// The folder to trust, or a trusted folder to change
+    #[arg(value_name = "FOLDER", required_unless_present = "list")]
+    pub folder: Option<PathBuf>,
+    /// The folder's name, shown on the Projects page (1–40 characters; default: the folder's own name)
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+    /// Projects inside are added without a window but stay read-only ("view")
+    #[arg(long)]
+    pub read_only: bool,
+    /// Projects inside are writable ("mine"), the default for a new folder; for a folder other than the current
+    /// one you type its name to confirm
+    #[arg(long)]
+    pub writable: bool,
+    /// List the trusted folders instead
+    #[arg(long, conflicts_with_all = ["folder", "name", "read_only", "writable"])]
+    pub list: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct UntrustArgs {
+    /// The trusted folder, or its name
+    #[arg(value_name = "FOLDER|NAME")]
+    pub location: String,
+}
+
+#[derive(Debug, Args)]
+pub struct EnvArgs {
+    #[command(subcommand)]
+    pub command: EnvCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EnvCommand {
+    #[command(about = h::ENV_CAPTURE_ABOUT, long_about = h::ENV_CAPTURE_LONG, after_long_help = h::ENV_CAPTURE_AFTER)]
+    Capture,
+    #[command(about = h::ENV_SHOW_ABOUT, long_about = h::ENV_SHOW_LONG, after_long_help = h::ENV_SHOW_AFTER)]
+    Show,
 }
 
 #[derive(Debug, Args)]
@@ -113,7 +189,7 @@ pub struct InstallHostArgs {
 
 #[derive(Debug, Args)]
 pub struct AboutArgs {
-    /// Print the server's licence and notices in full
+    /// Print the companion's licence, and the server's licence and notices, in full
     #[arg(long)]
     pub licence: bool,
 }

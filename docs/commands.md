@@ -7,11 +7,18 @@ Every command's help, as `devtab <command> --help` prints it.
 - [`devtab`](#devtab)
 - [`devtab init`](#devtab-init)
 - [`devtab add`](#devtab-add)
+- [`devtab read-only`](#devtab-read-only)
 - [`devtab remove`](#devtab-remove)
 - [`devtab list`](#devtab-list)
+- [`devtab trust`](#devtab-trust)
+- [`devtab untrust`](#devtab-untrust)
+- [`devtab env`](#devtab-env)
+  - [`devtab env capture`](#devtab-env-capture)
+  - [`devtab env show`](#devtab-env-show)
 - [`devtab status`](#devtab-status)
 - [`devtab doctor`](#devtab-doctor)
 - [`devtab journal`](#devtab-journal)
+- [`devtab resume-requests`](#devtab-resume-requests)
 - [`devtab install-host`](#devtab-install-host)
 - [`devtab start`](#devtab-start)
 - [`devtab stop`](#devtab-stop)
@@ -22,8 +29,15 @@ Every command's help, as `devtab <command> --help` prints it.
 
 ```text
 The DevTab.Dev companion lets the extension's Projects page look at local git repositories: the file
-tree, files, search, status, diffs and local history. This version only reads: nothing it does
-writes to a project.
+tree, files, search, status, diffs and local history. Nothing it does writes to a project in this
+version.
+
+Each project you add is read-only ("view") or writable ("mine"); writable projects are what later
+versions let the page write to. You decide in your terminal: `devtab add` in a project's folder adds
+it read-only, `devtab add --write` writable, and `devtab trust <folder>` makes every project you add
+inside a folder writable. The page can only ask; what it asks outside trusted folders needs the
+companion's window, which this version does not have yet (the page then shows the command to run
+instead).
 
 It is three programs: `devtabd`, the supervisor, which runs the pinned openidea-server in its
 restricted mode and decides what the browser may do; `devtab-host`, the relay Chrome starts for the
@@ -31,30 +45,39 @@ extension; and `devtab`, this command line. Everything they keep is in ~/Library
 Support/DevTab.Dev/.
 
 Commands by group:
-  Setting up:    init, install-host
-  Projects:      add, remove, list
-  Running:       start, stop, status
-  Diagnosing:    doctor, journal, about
-  Shell:         completions
+  Setting up:       init, install-host
+  Projects:         add, read-only, remove, list
+  Trusted folders:  trust, untrust
+  Environment:      env capture, env show
+  Running:          start, stop, status, resume-requests
+  Diagnosing:       doctor, journal, about
+  Shell:            completions
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.
 
 Usage: devtab <COMMAND>
 
 Commands:
-  init          Set up the companion once: start its background agent and connect it to the browser
-  add           Add a project for reading: the current folder, or a folder inside it
-  remove        Remove a project from the companion (nothing in the project is touched)
-  list          List the projects with their class, state and folder
-  status        Show whether the companion and its server run, and how many projects it has
-  doctor        Check the installation and the running companion, and say what to fix
-  journal       Print the companion's action journal (no paths, no contents)
-  install-host  Register the companion with the browsers (Native Messaging host manifests)
-  start         Start the companion through launchd
-  stop          Stop the companion and its server
-  about         Print versions, the pinned server, and its licence and notices
-  completions   Print shell completions for devtab
-  help          Print this message or the help of the given subcommand(s)
+  init             Set up the companion once: start its background agent and connect it to the
+                   browser
+  add              Add a project: read-only, or writable with --write; the current folder by default
+  read-only        Make a project read-only ("view") at once
+  remove           Remove a project from the companion (nothing in the project is touched)
+  list             List the projects with their class, state and folder
+  trust            Trust a folder: projects added inside it are writable without asking; or list
+                   trusted folders
+  untrust          Stop trusting a folder; projects writable only through it become read-only
+  env              The environment git hooks will run with: capture it, show it
+  status           Show whether the companion and its server run, and how many projects it has
+  doctor           Check the installation and the running companion, and say what to fix
+  journal          Print the companion's action journal (no paths, no contents)
+  resume-requests  Accept the page's requests for confirmation again after three declines
+  install-host     Register the companion with the browsers (Native Messaging host manifests)
+  start            Start the companion through launchd
+  stop             Stop the companion and its server
+  about            Print versions, licences, and the pinned server's notices
+  completions      Print shell completions for devtab
+  help             Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -66,20 +89,20 @@ Options:
 Examples:
   $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop
   $ cd ~/code/app && devtab add
-  $ devtab status
+  $ devtab trust ~/work --name Work
 
 Exit codes:
   0  done
   1  failed (the message says why and which command fixes it)
   2  wrong usage
-  3  refused by the companion's rules
+  3  refused by the companion's rules, or not confirmed
   4  the companion is not running (`devtab start`, or `devtab init` the first time)
 ```
 
 ## devtab init
 
 ```text
-One-time setup after installing; running it again changes nothing that is already set up.
+One-time setup after installing; every step can be run again, and running init again breaks nothing.
 
 Steps:
   1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and
@@ -87,18 +110,35 @@ Steps:
   2. With --extension-id: registers the Native Messaging host for the extension in every browser
   found
      (the same as `devtab install-host --dev --extension-id <id>`).
-  3. Prints the companion's state, like `devtab doctor`, and what to do in the browser.
+  3. Captures the environment for git hooks from your login shell (the same as `devtab env capture`)
+  and prints
+     the PATH folders it took and the git it found.
+  4. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The
+  answer goes
+     through the same rules as `devtab trust`, and for a folder other than the current one you type
+     its name to
+     confirm.
+  5. When run inside a git repository, offers to add it read-only (`devtab add`).
+  6. Prints the companion's state and what to do in the browser.
+With --yes, or without a terminal, steps 4 and 5 are skipped: nothing is asked.
 
 What changes on this machine:
   ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl
   bootstrap`)
   <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with --extension-id, one per
   browser
-  ~/Library/Application Support/DevTab.Dev/           the companion's state (created by devtabd)
+  ~/Library/Application Support/DevTab.Dev/           the companion's state (created by devtabd);
+  config.toml
+                                                      gets the captured environment, and the trusted
+                                                      folder and
+                                                      project if you answered yes
+Your login shell runs once, in your home folder, to capture the environment; only PATH, LANG,
+LC_CTYPE and GNUPGHOME are kept.
 
-No window asks you anything: the command itself is your consent. Projects are not added by init.
+No window asks you anything: the command itself is your consent.
 
-To undo: `devtab install-host --remove`, then
+To undo: `devtab untrust <folder>` and `devtab remove` for what step 4 and 5 added; `devtab
+install-host --remove`, then
   launchctl bootout gui/$(id -u)/dev.devtab.companion
   rm ~/Library/LaunchAgents/dev.devtab.companion.plist
 (packaging/uninstall-dev.sh does all of it for a development install).
@@ -110,6 +150,10 @@ Options:
           Also register the browser host for this development extension id (32 letters a–p, from
           chrome://extensions)
 
+      --yes
+          Ask nothing: set up the agent, the browser host and the environment, and print the state
+          (for scripts and sessions without a terminal)
+
       --dry-run
           Print what would be written and run, and change nothing
 
@@ -119,6 +163,9 @@ Options:
 Examples:
   Set up with the development build of the extension (its id is on chrome://extensions):
   $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop
+
+  Set up without questions (a script, a session without a terminal):
+  $ devtab init --yes --extension-id abcdefghijklmnopabcdefghijklmnop
 
   See what would be written, without writing anything:
   $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop --dry-run
@@ -132,29 +179,89 @@ Exit codes: 0 set up; 1 a step failed (the others are reported); 2 wrong usage.
 ## devtab add
 
 ```text
-Adds a git repository to the companion as a view project. The extension's Projects page can then
-read it: the file tree (ignored files dimmed, .git never shown), files — secrets such as .env
-included, marked and read-only — search, git status, diffs and local history. Nothing is written to
-the project and nothing in it is run: no hooks, no language servers, no project settings.
+Adds a git repository to the companion. The extension's Projects page can then read it: the file
+tree (ignored files dimmed, .git never shown), files — secrets such as .env included, marked and
+read-only — search, git status, diffs and local history. Nothing in the project is run: no hooks, no
+language servers, no project settings.
 
-The path must be the current folder or inside it (run the command from the project). It must be a
-git repository (a .git folder, or a worktree whose main repository is added), not your home folder
-or a folder above it, not inside ~/Library, ~/.ssh, ~/.gnupg, ~/.config, ~/.aws or ~/.kube or a
-system folder, and on a local volume.
+Classes:
+  view   read-only, the default outside trusted folders: the page reads, nothing more.
+  mine   writable, with --write or inside a writable trusted folder (`devtab trust`). Later
+  companion versions let
+         the page change and create files in writable projects, commit and push — a commit runs the
+         repository's
+         hooks. This version does not write yet.
+An added project with --write becomes writable. A project you made read-only (`devtab read-only`)
+stays read-only inside a trusted folder until you run --write.
+
+Without a window: the current folder or a folder inside it (your home folder as the current folder
+does not count: it says nothing about which project you mean); with --write also a folder inside a
+writable trusted folder. For another folder, --write asks you on this terminal to type the folder's
+name; without a terminal it is refused (another program could run devtab too). A read-only add needs
+no confirmation.
+
+The folder must be a git repository (a .git folder, or a worktree whose main repository is added —
+and writable first, for --write), not your home folder or a folder above it, not inside ~/Library,
+~/.ssh, ~/.gnupg, ~/.config, ~/.aws or ~/.kube or a system folder, and on a local volume.
 
 What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml; the
 server starts keeping a local history of the project's files (in the companion's state folder).
 
-What the browser page can do now: read every file of this project, secrets included (it cannot
-write).
+What the browser page can do now: read every file of this project, secrets included; with --write,
+what later versions allow in writable projects.
 
-To undo: `devtab remove` in the same folder.
+To undo: `devtab read-only` takes writing back; `devtab remove` removes the project.
 
-Usage: devtab add [PATH]
+Usage: devtab add [OPTIONS] [PATH]
 
 Arguments:
   [PATH]
-          The project's folder: the current folder (the default) or a folder inside it
+          The project's folder (default: the current folder)
+          
+          [default: .]
+
+Options:
+      --write
+          Make the project writable ("mine"). Without a window for the current folder or a folder
+          inside it, and inside a writable trusted folder; for another folder you type its name to
+          confirm
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Add the project you are in, read-only:
+  $ cd ~/code/app && devtab add
+
+  Add it writable (or make an added project writable):
+  $ cd ~/code/app && devtab add --write
+
+  Add a repository inside the current folder:
+  $ cd ~/code && devtab add app
+
+  Make a project in another folder writable (you type its name to confirm):
+  $ devtab add --write ~/code/other
+
+Exit codes: 0 added (or already added); 3 refused (the message says which rule) or not confirmed; 4
+the companion is not running.
+```
+
+## devtab read-only
+
+```text
+Makes a project read-only: the page can read it and nothing more. Lowering needs no confirmation,
+from anywhere. The project is remembered as made read-only by you: a trusted folder it lies in does
+not make it writable again, not even after a restart or another `devtab add`.
+
+What changes on this machine: the project's entry in config.toml.
+
+To undo: `devtab add --write` in the project's folder.
+
+Usage: devtab read-only [PATH|ID]
+
+Arguments:
+  [PATH|ID]
+          The project's folder (default: the current folder) or its id from `devtab list`
           
           [default: .]
 
@@ -163,14 +270,10 @@ Options:
           Print help (see a summary with '-h')
 
 Examples:
-  Add the project you are in:
-  $ cd ~/code/app && devtab add
+  $ cd ~/work/shop && devtab read-only
+  $ devtab read-only p_abcdefgh23
 
-  Add a repository inside the current folder:
-  $ cd ~/code && devtab add app
-
-Exit codes: 0 added (or already added); 3 refused (the message says which rule); 4 the companion is
-not running.
+Exit codes: 0 done (or already read-only); 1 no such project; 4 the companion is not running.
 ```
 
 ## devtab remove
@@ -209,8 +312,10 @@ Exit codes: 0 removed; 1 no such project; 4 the companion is not running.
 ## devtab list
 
 ```text
-Prints each added project: its id, its class (view: read-only), how it got that class (terminal),
-its state (open, missing when the folder moved or is gone, error) and its folder.
+Prints each added project: its id, its class (view: read-only; mine: writable), how it got that
+class (terminal, dialog — the companion's window, location — a trusted folder, person — you made it
+read-only), its state (open, missing when the folder moved or is gone, error), its folder and the
+trusted folder it lies in.
 
 Changes nothing.
 
@@ -224,6 +329,192 @@ Examples:
   $ devtab list
 
 Exit codes: 0 listed; 4 the companion is not running.
+```
+
+## devtab trust
+
+```text
+Names a folder of projects you trust: a project you add inside it — with `devtab add`, or the page
+with "Add project" — is added without a window and is writable ("mine"); with --read-only, added
+without a window but read-only. A project counts as inside when its real folder (symlinks resolved)
+lies inside the trusted folder's real folder, at any depth; a symlink inside that leads out does not
+count. Nothing appears on the page by itself: a project shows only after it is added.
+
+Each folder has a name the page groups projects by (default: the folder's own name; 1–40 characters,
+unique). Run trust again on a trusted folder to rename it (--name) or change its mode.
+
+Refused as too broad: /, your home folder and the folders above it, /Users, /Volumes and volume
+roots, system folders, ~/Library, ~/Desktop, ~/Documents, ~/Downloads, the companion's state,
+~/.ssh, ~/.config and the like. A folder with more than 50 repositories or on a network volume is
+trusted with a warning. The page can list trusted folders but never create, change or remove one.
+
+For a folder other than the current one (or a folder inside it; your home folder as the current
+folder does not count), trusting it writable asks you on this terminal to type its name; without a
+terminal it is refused. --read-only and --name need no confirmation.
+
+What changes on this machine: the folder in ~/Library/Application Support/DevTab.Dev/config.toml;
+projects already added inside it become writable (unless you made them read-only).
+
+What the browser page can do now: write, in later versions, to every project added inside the folder
+— including repositories cloned into it later — and add projects inside it without asking you.
+
+To undo: `devtab untrust <folder>`; `devtab trust <folder> --read-only` keeps the folder but takes
+writing back.
+
+Usage: devtab trust [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]
+          The folder to trust, or a trusted folder to change
+
+Options:
+      --name <NAME>
+          The folder's name, shown on the Projects page (1–40 characters; default: the folder's own
+          name)
+
+      --read-only
+          Projects inside are added without a window but stay read-only ("view")
+
+      --writable
+          Projects inside are writable ("mine"), the default for a new folder; for a folder other
+          than the current one you type its name to confirm
+
+      --list
+          List the trusted folders instead
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Trust two folders of projects, each with a name:
+  $ devtab trust ~/work --name Work
+  $ devtab trust ~/self --name Self
+
+  Trust the folder you are in, without being asked:
+  $ cd ~/work && devtab trust .
+
+  Keep projects inside read-only, added without a window:
+  $ devtab trust ~/clients --read-only
+
+  Rename a trusted folder, make it writable again:
+  $ devtab trust ~/clients --name Clients --writable
+
+  List the trusted folders:
+  $ devtab trust --list
+
+Exit codes: 0 done; 3 refused (the message says which rule) or not confirmed; 4 the companion is not
+running.
+```
+
+## devtab untrust
+
+```text
+Removes a trusted folder. Projects that were writable only through it become read-only at once;
+projects made writable on their own (`devtab add --write`, the companion's window) stay writable.
+Nothing is removed from the projects list and nothing in the folder is touched. Lowering needs no
+confirmation.
+
+What changes on this machine: the folder leaves config.toml.
+
+To undo: `devtab trust <folder>`.
+
+Usage: devtab untrust <FOLDER|NAME>
+
+Arguments:
+  <FOLDER|NAME>
+          The trusted folder, or its name
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab untrust ~/work
+  $ devtab untrust Work
+
+Exit codes: 0 done; 1 no such trusted folder; 4 the companion is not running.
+```
+
+## devtab env
+
+```text
+Later companion versions commit with git, and git runs the repository's hooks; hooks need your tools
+(node, npx, linters) on PATH. The companion takes PATH and a few named variables from your login
+shell once, when you say so, and keeps them; it never reads your shell in the background.
+
+  devtab env capture   run your login shell now and keep PATH, LANG, LC_CTYPE, GNUPGHOME
+  devtab env show      print what was captured
+
+What changes on this machine: `capture` writes the captured values to config.toml; `show` changes
+nothing.
+
+To undo: capture again after changing your shell's startup files.
+
+Usage: devtab env <COMMAND>
+
+Commands:
+  capture  Capture PATH and named variables from your login shell now
+  show     Print the captured environment
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab env capture
+  $ devtab env show
+
+Exit codes: 0 done; 1 the capture failed (the message says why); 4 the companion is not running.
+```
+
+### devtab env capture
+
+```text
+The supervisor runs your login shell (SHELL, or your account's shell) as `-ilc`, in your home folder
+— not here: version managers read the current folder's settings — with stdin closed, and gives it 10
+seconds. It keeps only PATH (empty and relative entries dropped), LANG, LC_CTYPE and GNUPGHOME, and
+remembers the first git on that PATH. Everything else your shell prints, tokens and keys included,
+is dropped at once: never stored, never logged.
+
+The page can ask for the same ("capture again"); that needs the companion's window, which this
+version does not have.
+
+What changes on this machine: the captured values and their time in config.toml.
+
+To undo: capture again.
+
+Usage: devtab env capture
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab env capture
+
+Exit codes: 0 captured; 1 the shell did not finish or printed nothing; 4 the companion is not
+running.
+```
+
+### devtab env show
+
+```text
+Prints when the environment was captured, the PATH folders in order, LANG, LC_CTYPE and GNUPGHOME if
+set, the git found and the login shell the companion runs to capture.
+
+Changes nothing.
+
+Usage: devtab env show
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab env show
+
+Exit codes: 0 printed; 4 the companion is not running.
 ```
 
 ## devtab status
@@ -257,7 +548,8 @@ Checks, and prints one line per check (ok, warn or fail):
   - the relay and the supervisor binaries;
   - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the
   server's state, version and pin, that the server trusts nothing, whether sandboxed processes can
-  be recognised, each project's state and its volume.
+  be recognised, that this version has no confirmation window, whether the page's requests are off,
+  the captured environment, trusted folders that moved, each project's state, class and volume.
 
 Project folders are not printed unless --verbose. Changes nothing.
 
@@ -303,6 +595,30 @@ Examples:
   $ devtab journal --lines 200
 
 Exit codes: 0 printed; 4 the companion is not running.
+```
+
+## devtab resume-requests
+
+```text
+When you decline three of the page's requests in the companion's window within ten minutes, the
+companion stops showing the page's requests (the page is told to use the terminal) until you run
+this. It is also reset when the companion restarts.
+
+What changes on this machine: nothing on disk; the running companion accepts the page's requests
+again.
+
+To undo: decline three requests again.
+
+Usage: devtab resume-requests
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab resume-requests
+
+Exit codes: 0 done; 4 the companion is not running.
 ```
 
 ## devtab install-host
@@ -415,8 +731,10 @@ Exit codes: 0 stopped; 4 it was not running.
 ## devtab about
 
 ```text
-Prints the companion's version, the pinned openidea-server's version and SHA-256, and where its
-licence (Apache License 2.0) and notices are; with --licence, prints them in full.
+Prints the companion's version and licence (Fair Core License, Version 1.0, ALv2 Future License:
+FCL-1.0-ALv2), the pinned openidea-server's version and SHA-256, and where the server's licence
+(Apache License 2.0) and notices are; with --licence, prints the companion's licence and the
+server's licence and notices in full.
 
 Changes nothing.
 
@@ -424,7 +742,7 @@ Usage: devtab about [OPTIONS]
 
 Options:
       --licence
-          Print the server's licence and notices in full
+          Print the companion's licence, and the server's licence and notices, in full
 
   -h, --help
           Print help (see a summary with '-h')

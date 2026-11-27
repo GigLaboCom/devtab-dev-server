@@ -1,0 +1,59 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-trust 1  "devtab-trust " 
+.SH NAME
+devtab\-trust \- Trust a folder: projects added inside it are writable without asking; or list trusted folders
+.SH SYNOPSIS
+\fBdevtab trust\fR [\fB\-\-name\fR] [\fB\-\-read\-only\fR] [\fB\-\-writable\fR] [\fB\-\-list\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIFOLDER\fR] 
+.SH DESCRIPTION
+Names a folder of projects you trust: a project you add inside it — with `devtab add`, or the page with "Add project" — is added without a window and is writable ("mine"); with \-\-read\-only, added without a window but read\-only. A project counts as inside when its real folder (symlinks resolved) lies inside the trusted folder\*(Aqs real folder, at any depth; a symlink inside that leads out does not count. Nothing appears on the page by itself: a project shows only after it is added.
+.PP
+Each folder has a name the page groups projects by (default: the folder\*(Aqs own name; 1–40 characters, unique). Run trust again on a trusted folder to rename it (\-\-name) or change its mode.
+.PP
+Refused as too broad: /, your home folder and the folders above it, /Users, /Volumes and volume roots, system folders, ~/Library, ~/Desktop, ~/Documents, ~/Downloads, the companion\*(Aqs state, ~/.ssh, ~/.config and the like. A folder with more than 50 repositories or on a network volume is trusted with a warning. The page can list trusted folders but never create, change or remove one.
+.PP
+For a folder other than the current one (or a folder inside it; your home folder as the current folder does not count), trusting it writable asks you on this terminal to type its name; without a terminal it is refused. \-\-read\-only and \-\-name need no confirmation.
+.PP
+What changes on this machine: the folder in ~/Library/Application Support/DevTab.Dev/config.toml; projects already added inside it become writable (unless you made them read\-only).
+.PP
+What the browser page can do now: write, in later versions, to every project added inside the folder — including repositories cloned into it later — and add projects inside it without asking you.
+.PP
+To undo: `devtab untrust <folder>`; `devtab trust <folder> \-\-read\-only` keeps the folder but takes writing back.
+.SH OPTIONS
+.TP
+\fB\-\-name\fR \fI<NAME>\fR
+The folder\*(Aqs name, shown on the Projects page (1–40 characters; default: the folder\*(Aqs own name)
+.TP
+\fB\-\-read\-only\fR
+Projects inside are added without a window but stay read\-only ("view")
+.TP
+\fB\-\-writable\fR
+Projects inside are writable ("mine"), the default for a new folder; for a folder other than the current one you type its name to confirm
+.TP
+\fB\-\-list\fR
+List the trusted folders instead
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIFOLDER\fR]
+The folder to trust, or a trusted folder to change
+.SH EXTRA
+Examples:
+  Trust two folders of projects, each with a name:
+  $ devtab trust ~/work \-\-name Work
+  $ devtab trust ~/self \-\-name Self
+
+  Trust the folder you are in, without being asked:
+  $ cd ~/work && devtab trust .
+
+  Keep projects inside read\-only, added without a window:
+  $ devtab trust ~/clients \-\-read\-only
+
+  Rename a trusted folder, make it writable again:
+  $ devtab trust ~/clients \-\-name Clients \-\-writable
+
+  List the trusted folders:
+  $ devtab trust \-\-list
+
+Exit codes: 0 done; 3 refused (the message says which rule) or not confirmed; 4 the companion is not running.

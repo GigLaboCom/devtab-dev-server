@@ -68,6 +68,11 @@ impl Companion {
         .unwrap();
         let daemon = Command::new(env!("CARGO_BIN_EXE_devtabd"))
             .env("HOME", &home)
+            // A stand-in login shell: the real one never runs in a test.
+            .env(
+                "SHELL",
+                common::fake_shell(&dir.path().join("shell"), "export LANG=en_US.UTF-8"),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -410,6 +415,130 @@ fn browser_to_server_end_to_end() {
     c.stop();
 }
 
+/// Classes and trusted folders through the real sockets, the real `devtab` and the relay, with the pinned server:
+/// trusting, adding read-only and writable, the page's requests inside and outside a trusted folder, what the page
+/// sees, removing the folder — and the server still trusts nothing (`project_trust_list` empty: no `folder: true`).
+#[test]
+fn classes_and_trusted_folders_end_to_end() {
+    let Some(server) = real_server("classes_and_trusted_folders_end_to_end") else {
+        return;
+    };
+    if bin("devtab-host").is_none() || bin("devtab").is_none() {
+        return;
+    }
+    let c = Companion::start("e2e-classes", &server);
+    let work = c.home.join("work");
+    let git_init = |dir: &Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        let out = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        dir.canonicalize().unwrap()
+    };
+    let shop = git_init(&work.join("shop"));
+    let deep = git_init(&work.join("client/a/site"));
+    let (code, out) = c.devtab(&["trust", ".", "--name", "Work"], &work);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Trusted ~/work as \"Work\" (write)"), "{out}");
+    // Another folder from this test (no terminal): trusting is refused, not asked.
+    let other = git_init(&c.home.join("other/app"));
+    let (code, out) = c.devtab(&["trust", "other"], &c.home);
+    assert_eq!(code, 3, "{out}");
+    let (code, out) = c.devtab(&["add"], &shop);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("writable (mine, via location, in the trusted folder Work)"),
+        "{out}"
+    );
+    let (code, out) = c.devtab(&["add", "--write", other.to_str().unwrap()], &c.home);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("devtab add --write"), "{out}");
+    let (code, out) = c.devtab(&["add"], &c.repo);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("read-only (view, via terminal)"), "{out}");
+
+    let mut port = Port::open(&c.home, ORIGIN);
+    let ServerFrame::Welcome(w) = port.hello() else {
+        panic!()
+    };
+    for m in [
+        "locations.list",
+        "project.requestAdd",
+        "project.requestMine",
+        "project.setView",
+        "project.remove",
+        "env.requestCapture",
+    ] {
+        assert!(w.methods.iter().any(|x| x == m), "{m} is not in welcome");
+    }
+    let added = result(port.call("project.requestAdd", json!({"path": deep})).0);
+    assert_eq!(
+        (added["class"].clone(), added["via"].clone()),
+        (json!("mine"), json!("location"))
+    );
+    let (frame, _) = port.call("project.requestAdd", json!({"path": other}));
+    assert!(
+        matches!(&frame, ServerFrame::Error { error, .. } if error.code == ErrorCode::ConfirmationUnavailable),
+        "{frame:?}"
+    );
+    let locations = result(port.call("locations.list", json!({})).0);
+    assert_eq!(locations[0]["name"], "Work");
+    assert_eq!(locations[0]["projects"], 2);
+    let projects = result(port.call("projects.list", json!({})).0);
+    let by_path = |suffix: &str| {
+        projects
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["displayPath"].as_str().unwrap().ends_with(suffix))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_path("/shop")["location"], "~/work");
+    assert_eq!(by_path("/shop")["locationName"], "Work");
+    assert_eq!(by_path("/site")["via"], "location");
+    assert_eq!(by_path("/repo")["location"], Value::Null);
+    let shop_id = by_path("/shop")["id"].as_str().unwrap().to_owned();
+    let (frame, _) = port.call("project.setView", json!({"project": shop_id}));
+    assert_eq!(result(frame)["class"], "view");
+    let (frame, _) = port.call("project.requestMine", json!({"project": shop_id}));
+    assert!(
+        matches!(&frame, ServerFrame::Error { error, .. } if error.code == ErrorCode::ConfirmationUnavailable),
+        "the person's read-only is not undone by the folder: {frame:?}"
+    );
+    assert_eq!(port.close(), 0);
+
+    let (code, out) = c.devtab(&["trust", "--list"], &c.home);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Work") && out.contains("~/work"), "{out}");
+    let (code, out) = c.devtab(&["untrust", "Work"], &c.home);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("1 project(s) writable only through it are read-only now"),
+        "{out}"
+    );
+    let (_, out) = c.devtab(&["list"], &c.home);
+    assert!(!out.contains("mine"), "{out}");
+    // The server never trusted anything along the way.
+    let (_, out) = c.devtab(&["doctor"], &c.home);
+    assert!(out.contains("ok    server trust list: empty"), "{out}");
+    let journal = c.devtab(&["journal", "--lines", "500"], &c.home).1;
+    assert!(
+        journal.contains(r#""method":"untrust""#) && journal.contains("location:l_"),
+        "{journal}"
+    );
+    assert!(
+        !journal.contains(work.to_str().unwrap()),
+        "a path in the journal"
+    );
+    c.stop();
+}
+
 #[test]
 fn a_server_binary_that_breaks_the_pin_is_refused() {
     if bin("devtab").is_none() {
@@ -441,6 +570,10 @@ impl Companion {
         .unwrap();
         let daemon = Command::new(env!("CARGO_BIN_EXE_devtabd"))
             .env("HOME", &home)
+            .env(
+                "SHELL",
+                common::fake_shell(&dir.path().join("shell"), "export LANG=C"),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

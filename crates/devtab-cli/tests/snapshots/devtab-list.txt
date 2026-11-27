@@ -1,5 +1,7 @@
-Prints each added project: its id, its class (view: read-only), how it got that class (terminal),
-its state (open, missing when the folder moved or is gone, error) and its folder.
+Prints each added project: its id, its class (view: read-only; mine: writable), how it got that
+class (terminal, dialog — the companion's window, location — a trusted folder, person — you made it
+read-only), its state (open, missing when the folder moved or is gone, error), its folder and the
+trusted folder it lies in.
 
 Changes nothing.
 

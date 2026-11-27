@@ -2,12 +2,12 @@
 
 use crate::api::conn::EventHub;
 use crate::clock::Clock;
-use crate::config::{Config, ProjectEntry, RemovedEntry, new_project_id};
+use crate::config::{Config, ProjectEntry};
+use crate::confirm::{self, Confirmer, limits::RequestLimits};
 use crate::journal::{DebugLog, Journal};
+use crate::policy::classes;
 use crate::policy::limits::{RateLimiter, Slots};
-use crate::policy::roots::{self, RootRules};
 use crate::server::{ServerApi, reopen_due};
-use devtab_companion_api::admin::Added;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
@@ -17,6 +17,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+pub use crate::policy::classes::{class_name, via_name};
 
 /// A project as a call sees it.
 #[derive(Debug, Clone)]
@@ -26,6 +29,7 @@ pub struct ProjectCtx {
     pub root: PathBuf,
     pub abs_root: AbsPath,
     pub window: Window,
+    /// The class as it is now (what was granted, else what a trusted folder gives).
     pub class: ProjectClass,
     pub via: Via,
 }
@@ -55,6 +59,14 @@ pub struct Supervisor {
     /// The relay binary `browser.sock` accepts (S2): the `devtab-host` next to this `devtabd`.
     pub relay_path: Option<PathBuf>,
     pub stopping: AtomicBool,
+    /// Limits of confirmations (one at a time, after declines).
+    pub requests: RequestLimits,
+    /// Who confirms the page's requests (the companion's window; none in this version; scripted in tests).
+    browser_confirmer: Mutex<Arc<dyn Confirmer>>,
+    /// The login shell a capture runs (never one named by a request); a stand-in in tests.
+    login_shell: Mutex<Option<PathBuf>>,
+    /// How long a capture may take.
+    pub capture_limit: Mutex<Duration>,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -75,6 +87,7 @@ impl Supervisor {
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
             browser_slots: Slots::new(usize::try_from(limits.max_browser_connections).unwrap_or(4)),
+            requests: RequestLimits::new(clock.clone()),
             layout,
             limits,
             clock,
@@ -87,7 +100,31 @@ impl Supervisor {
             next_request: AtomicU64::new(1),
             relay_path,
             stopping: AtomicBool::new(false),
+            browser_confirmer: Mutex::new(confirm::for_browser()),
+            // `run` sets the person's shell; a supervisor built otherwise (tests) runs none until told.
+            login_shell: Mutex::new(None),
+            capture_limit: Mutex::new(crate::env::capture::LIMIT),
         })
+    }
+
+    /// Who confirms the page's requests.
+    pub fn browser_confirmer(&self) -> Arc<dyn Confirmer> {
+        lock(&self.browser_confirmer).clone()
+    }
+
+    /// Replaces it (tests: a scripted one).
+    pub fn set_browser_confirmer(&self, confirmer: Arc<dyn Confirmer>) {
+        *lock(&self.browser_confirmer) = confirmer;
+    }
+
+    /// The login shell a capture runs.
+    pub fn login_shell(&self) -> Option<PathBuf> {
+        lock(&self.login_shell).clone()
+    }
+
+    /// Replaces it (tests: a stand-in shell; the real login shell never runs in a test).
+    pub fn set_login_shell(&self, shell: Option<PathBuf>) {
+        *lock(&self.login_shell) = shell;
     }
 
     pub fn add_problem(&self, problem: impl Into<String>) {
@@ -105,10 +142,12 @@ impl Supervisor {
     /// The project a call names, or `not-found` (also for a project whose folder is missing).
     pub fn project(&self, id: &str) -> Result<ProjectCtx, ErrorBody> {
         let missing = || ErrorBody::new(ErrorCode::NotFound, "no such project");
-        let entry = lock(&self.config)
-            .project(id)
-            .cloned()
-            .ok_or_else(missing)?;
+        let (entry, class, via) = {
+            let config = lock(&self.config);
+            let entry = config.project(id).cloned().ok_or_else(missing)?;
+            let e = classes::effective(&entry, &config.locations);
+            (entry, e.class, e.via)
+        };
         let state = lock(&self.runtime).get(id).map(|r| r.state);
         if state == Some(ProjectRunState::Missing) {
             return Err(ErrorBody::new(
@@ -127,8 +166,8 @@ impl Supervisor {
             root: entry.root,
             abs_root,
             window,
-            class: entry.class,
-            via: entry.via,
+            class,
+            via,
         })
     }
 
@@ -196,120 +235,18 @@ impl Supervisor {
         }
     }
 
-    /// `devtab add`: a project for reading, from the terminal, for the current folder or one inside it.
-    pub fn add_project(&self, path: &Path, cwd: &Path) -> Result<Added, String> {
-        let cwd = std::fs::canonicalize(cwd)
-            .map_err(|_| "the current folder cannot be resolved".to_owned())?;
-        let wanted = std::fs::canonicalize(path).map_err(|_| "no such folder".to_owned())?;
-        if !wanted.starts_with(&cwd) {
-            return Err(
-                "only the current folder or a folder inside it can be added in this version; \
-                        run `devtab add` from inside the project"
-                    .to_owned(),
-            );
-        }
-        let added_roots: Vec<PathBuf> = lock(&self.config)
-            .projects
-            .iter()
-            .map(|p| p.root.clone())
-            .collect();
-        let rules = RootRules {
-            home: &self.layout.home,
-            state_dir: &self.layout.root,
-            added: &added_roots,
-        };
-        let root = roots::check(&wanted, &rules).map_err(|e| e.0)?;
-        let mut config = lock(&self.config);
-        if let Some(existing) = config.project_by_root(&root) {
-            return Ok(Added {
-                id: existing.id.clone(),
-                class: class_name(existing.class).to_owned(),
-                new: false,
-                display_path: self.display(&root),
-            });
-        }
-        let id = if let Some(id) = config.removed_id(&root) {
-            id
-        } else {
-            let taken: Vec<String> = config
-                .projects
-                .iter()
-                .map(|p| p.id.clone())
-                .chain(config.removed.iter().map(|r| r.id.clone()))
-                .collect();
-            new_project_id(&|id| taken.iter().any(|t| t == id))
-                .map_err(|e| format!("no random source: {e}"))?
-        };
-        config.removed.retain(|r| r.root != root);
-        let entry = ProjectEntry {
-            id: id.clone(),
-            root: root.clone(),
-            class: ProjectClass::View,
-            via: Via::Terminal,
-            added_ms: self.clock.now_ms(),
-        };
-        config.projects.push(entry.clone());
-        config
-            .save(&self.layout)
-            .map_err(|e| format!("config.toml cannot be written: {e}"))?;
-        drop(config);
-        self.open_project(&entry);
-        Ok(Added {
-            id,
-            class: "view".into(),
-            new: true,
-            display_path: self.display(&root),
-        })
-    }
-
-    /// `devtab remove`: by id or by root; its id is remembered for the root.
-    pub fn remove_project(&self, key: &str) -> Result<String, String> {
-        let mut config = lock(&self.config);
-        let root = std::fs::canonicalize(key).ok();
-        let index = config
-            .projects
-            .iter()
-            .position(|p| {
-                p.id == key
-                    || root.as_ref().is_some_and(|r| *r == p.root)
-                    || p.root == Path::new(key)
-            })
-            .ok_or_else(|| "no such project".to_owned())?;
-        let entry = config.projects.remove(index);
-        config.removed.push(RemovedEntry {
-            id: entry.id.clone(),
-            root: entry.root.clone(),
-        });
-        config
-            .save(&self.layout)
-            .map_err(|e| format!("config.toml cannot be written: {e}"))?;
-        drop(config);
-        if let Some(window) = Window::for_project(&entry.id) {
+    /// Closes a removed project in the server and forgets its runtime state and subscriptions.
+    pub fn close_project(&self, id: &str) {
+        if let Some(window) = Window::for_project(id) {
             let _ = self.server.invoke(&window, &Command::CloseProject);
         }
-        lock(&self.runtime).remove(&entry.id);
-        self.hub.forget_project(&entry.id);
-        Ok(entry.id)
+        lock(&self.runtime).remove(id);
+        self.hub.forget_project(id);
     }
 
     /// A new request id for the server's cancellable commands.
     pub fn request_id(&self) -> u64 {
         self.next_request.fetch_add(1, Ordering::SeqCst)
-    }
-}
-
-pub fn class_name(class: ProjectClass) -> &'static str {
-    match class {
-        ProjectClass::View => "view",
-        ProjectClass::Mine => "mine",
-    }
-}
-
-pub fn via_name(via: Via) -> &'static str {
-    match via {
-        Via::Terminal => "terminal",
-        Via::Dialog => "dialog",
-        Via::Location => "location",
     }
 }
 

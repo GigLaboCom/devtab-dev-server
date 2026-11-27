@@ -46,7 +46,7 @@
       "code": "not-mine",
       "data": "—",
       "description": "A method that needs a writable (\"mine\") project, called in a view project.",
-      "since": "write"
+      "since": "classes"
     },
     {
       "code": "paused",
@@ -195,20 +195,20 @@
     {
       "code": "confirmation-declined",
       "data": "—",
-      "description": "The person declined in the companion's window.",
-      "since": "write"
+      "description": "The person declined in the companion's window, or did not answer within 120 seconds.",
+      "since": "classes"
     },
     {
       "code": "confirmation-unavailable",
-      "data": "—",
-      "description": "No graphical session to show the companion's window.",
-      "since": "write"
+      "data": "{reason, command}",
+      "description": "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead.",
+      "since": "classes"
     },
     {
       "code": "confirmation-busy",
       "data": "—",
       "description": "Another confirmation is already waiting.",
-      "since": "write"
+      "since": "classes"
     },
     {
       "code": "rate-limited",

@@ -1,0 +1,37 @@
+[
+  {
+    "request": {
+      "id": 44,
+      "method": "project.setView",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 44,
+      "result": {
+        "class": "view"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 45,
+      "method": "project.setView",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-mine",
+        "message": "the project is read-only (view); this needs a writable one"
+      },
+      "id": 45,
+      "type": "error"
+    }
+  }
+]

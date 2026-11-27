@@ -1,15 +1,21 @@
-//! The command line's requests on `admin.sock`: status, list, add (for reading, the current folder or inside
-//! it), remove, doctor, journal, stop.
+//! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
+//! trusted folders, the environment, resume-requests, doctor, journal, stop. A raise for another folder than the
+//! caller's current one — which the system reports, not the request — is confirmed on the caller's terminal
+//! (`confirm::TtyConfirmer`), or refused without one (§3.3, S2).
 
+use crate::changes::{Caller, ChangeError, Ctx, ProjectOutcome};
+use crate::confirm::Confirmer;
 use crate::dirs::mode;
+use crate::policy::classes;
 use crate::state::{Supervisor, class_name, lock, state_name, via_name};
 use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
-use devtab_companion_api::admin::{AdminRequest, AdminResponse, Check, ProjectLine, Status};
+use devtab_companion_api::admin::{Added, AdminRequest, AdminResponse, Check, ProjectLine, Status};
 use devtab_companion_api::methods::ServerRunState;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 fn ok(value: impl serde::Serialize) -> AdminResponse {
     match serde_json::to_value(value) {
@@ -28,6 +34,16 @@ fn error(code: &str, message: impl Into<String>) -> AdminResponse {
     }
 }
 
+fn changed<T: serde::Serialize>(result: Result<T, ChangeError>) -> AdminResponse {
+    match result {
+        Ok(v) => ok(v),
+        Err(e) => {
+            let (code, message) = e.for_terminal();
+            error(&code, message)
+        }
+    }
+}
+
 pub fn run_state_name(state: ServerRunState) -> &'static str {
     match state {
         ServerRunState::Running => "running",
@@ -36,25 +52,82 @@ pub fn run_state_name(state: ServerRunState) -> &'static str {
     }
 }
 
-pub fn handle(sup: &Arc<Supervisor>, request: &AdminRequest) -> AdminResponse {
+/// Who is on the other end of `admin.sock`, as the system reports it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdminCaller {
+    /// Its current folder.
+    pub cwd: Option<PathBuf>,
+}
+
+fn added(sup: &Supervisor, o: &ProjectOutcome) -> Added {
+    Added {
+        id: o.id.clone(),
+        class: class_name(o.class).into(),
+        via: via_name(o.via).into(),
+        new: o.new,
+        display_path: sup.display(&o.root),
+        location: o.location.clone(),
+        changed: o.changed,
+    }
+}
+
+pub fn handle(
+    sup: &Arc<Supervisor>,
+    request: &AdminRequest,
+    caller: &AdminCaller,
+    confirmer: &dyn Confirmer,
+) -> AdminResponse {
     let started = sup.clock.now_ms();
+    let cancel = AtomicBool::new(false);
+    let ctx = Ctx {
+        caller: Caller::Terminal {
+            cwd: caller.cwd.clone(),
+        },
+        confirmer,
+        cancel: &cancel,
+    };
     let (name, answer) = match request {
         AdminRequest::Status => ("status", ok(status(sup))),
         AdminRequest::List => ("list", ok(list(sup))),
-        AdminRequest::Add { path, cwd } => (
+        AdminRequest::Add { path, write, .. } => (
             "add",
-            match sup.add_project(Path::new(path), Path::new(cwd)) {
-                Ok(added) => ok(added),
-                Err(message) => error("refused", message),
-            },
+            changed(
+                sup.terminal_add(Path::new(path), *write, &ctx)
+                    .map(|o| added(sup, &o)),
+            ),
+        ),
+        AdminRequest::ReadOnly { project } => (
+            "read-only",
+            changed(
+                sup.lower(project, "read-only", &ctx)
+                    .map(|o| added(sup, &o)),
+            ),
         ),
         AdminRequest::Remove { project } => (
             "remove",
-            match sup.remove_project(project) {
-                Ok(id) => ok(json!({ "id": id })),
-                Err(message) => error("not-found", message),
-            },
+            changed(
+                sup.remove(project, "remove", &ctx)
+                    .map(|id| json!({ "id": id })),
+            ),
         ),
+        AdminRequest::Trust {
+            path,
+            name,
+            mode,
+            origin,
+            ..
+        } => (
+            "trust",
+            changed(sup.trust(Path::new(path), name.as_deref(), *mode, *origin, &ctx)),
+        ),
+        AdminRequest::TrustList => ("trust-list", ok(sup.trust_list())),
+        AdminRequest::Untrust { location } => ("untrust", changed(sup.untrust(location, &ctx))),
+        AdminRequest::EnvCapture => ("env-capture", changed(sup.capture_env(&ctx))),
+        AdminRequest::EnvShow => ("env-show", ok(sup.env_shown())),
+        AdminRequest::ResumeRequests => {
+            sup.requests.resume();
+            ("resume-requests", ok(json!({ "resumed": true })))
+        }
         AdminRequest::Doctor => ("doctor", ok(doctor(sup))),
         AdminRequest::Journal { lines } => ("journal", ok(sup.journal.tail((*lines).min(10_000)))),
         AdminRequest::Stop => ("stop", ok(Value::Null)),
@@ -62,6 +135,7 @@ pub fn handle(sup: &Arc<Supervisor>, request: &AdminRequest) -> AdminResponse {
     let outcome = match &answer {
         AdminResponse::Ok { .. } => "ok".to_owned(),
         AdminResponse::Error { code, .. } => code.clone(),
+        AdminResponse::Confirm { .. } => "confirm".to_owned(),
     };
     sup.journal.record(
         "devtab",
@@ -94,15 +168,20 @@ fn status(sup: &Supervisor) -> Status {
 }
 
 fn list(sup: &Supervisor) -> Vec<ProjectLine> {
-    lock(&sup.config)
+    let config = lock(&sup.config);
+    config
         .projects
         .iter()
-        .map(|p| ProjectLine {
-            id: p.id.clone(),
-            class: class_name(p.class).into(),
-            via: via_name(p.via).into(),
-            state: state_name(sup.project_state(&p.id)).into(),
-            display_path: sup.display(&p.root),
+        .map(|p| {
+            let e = classes::effective(p, &config.locations);
+            ProjectLine {
+                id: p.id.clone(),
+                class: class_name(e.class).into(),
+                via: via_name(e.via).into(),
+                state: state_name(sup.project_state(&p.id)).into(),
+                display_path: sup.display(&p.root),
+                location: e.location.map(|l| l.name.clone()),
+            }
         })
         .collect()
 }
@@ -186,7 +265,55 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         )),
         None => checks.push(check("fail", "relay check", "devtab-host is not next to devtabd: the browser socket accepts nothing")),
     }
-    for p in &lock(&sup.config).projects {
+    projects_and_folders(sup, &mut checks);
+    checks
+}
+
+/// The checks of classes, trusted folders, the environment and each project.
+fn projects_and_folders(sup: &Supervisor, checks: &mut Vec<Check>) {
+    checks.push(check(
+        "warn",
+        "confirmation window",
+        "not in this version: the page's requests that need one answer with the command to run in a terminal",
+    ));
+    if sup.requests.requests_off() {
+        checks.push(check(
+            "warn",
+            "page requests",
+            "off after three declines: `devtab resume-requests` turns them on again",
+        ));
+    }
+    let config = lock(&sup.config);
+    match &config.env {
+        Some(env) => checks.push(check(
+            "ok",
+            "environment",
+            format!(
+                "captured: {} PATH folder(s), git {}",
+                env.path.len(),
+                if env.git.is_some() {
+                    "found"
+                } else {
+                    "not found"
+                }
+            ),
+        )),
+        None => checks.push(check(
+            "warn",
+            "environment",
+            "not captured: run `devtab env capture`",
+        )),
+    }
+    for l in &config.locations {
+        if crate::policy::locations::is_lost(l) {
+            checks.push(check(
+                "warn",
+                &format!("trusted folder {}", l.id),
+                "moved or became a symlink: it trusts nothing until `devtab trust` names it again",
+            ));
+        }
+    }
+    for p in &config.projects {
         let state = sup.project_state(&p.id);
         let level = if state == devtab_companion_api::methods::ProjectRunState::Open {
             "ok"
@@ -198,14 +325,20 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
             Some(false) => "case-insensitive volume",
             None => "volume case unknown",
         };
+        let e = classes::effective(p, &config.locations);
         checks.push(check(
             level,
             &format!("project {}", p.id),
-            format!("{} ({}, {case})", state_name(state), class_name(p.class)),
+            format!(
+                "{} ({}, via {}, {case})",
+                state_name(state),
+                class_name(e.class),
+                via_name(e.via)
+            ),
         ));
     }
+    drop(config);
     for problem in lock(&sup.problems).iter() {
         checks.push(check("warn", "problem", problem.clone()));
     }
-    checks
 }

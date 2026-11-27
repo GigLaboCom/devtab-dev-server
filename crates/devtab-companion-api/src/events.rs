@@ -1,7 +1,7 @@
 //! Events (§4.7): sent as `event` frames, for projects the connection subscribed to (`events.subscribe`), or
 //! about the companion itself (`project` null).
 
-use crate::methods::{ProjectClass, ProjectRunState, RelPath};
+use crate::methods::{ProjectClass, ProjectRunState, RelPath, Via};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +33,16 @@ pub struct ProjectChanged {
     pub class: Option<ProjectClass>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ProjectRunState>,
+    /// How the project got its class, sent with `class`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Via>,
 }
+
+/// `projects.changed`: a project was added or removed, a class changed, or a trusted folder was added, changed or
+/// removed; read `projects.list` and `locations.list` again. No data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectsChanged {}
 
 /// The events this companion sends: name, what it means, and the schema of its data.
 pub struct EventInfo {
@@ -62,5 +71,11 @@ pub const EVENTS: &[EventInfo] = &[
         name: "project.changed",
         summary: "The project's class or state changed (for example, its folder went missing).",
         schema: || schemars::schema_for!(ProjectChanged),
+    },
+    EventInfo {
+        name: "projects.changed",
+        summary: "Sent to every connection (`project` null): a project was added or removed, a class changed, or a \
+                  trusted folder changed; read `projects.list` and `locations.list` again.",
+        schema: || schemars::schema_for!(ProjectsChanged),
     },
 ];

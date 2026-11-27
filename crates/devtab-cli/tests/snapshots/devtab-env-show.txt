@@ -1,0 +1,15 @@
+Prints when the environment was captured, the PATH folders in order, LANG, LC_CTYPE and GNUPGHOME if
+set, the git found and the login shell the companion runs to capture.
+
+Changes nothing.
+
+Usage: devtab env show
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab env show
+
+Exit codes: 0 printed; 4 the companion is not running.

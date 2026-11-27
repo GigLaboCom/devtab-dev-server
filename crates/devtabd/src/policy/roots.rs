@@ -85,6 +85,23 @@ pub fn check(path: &Path, rules: &RootRules<'_>) -> Result<PathBuf, RootRefused>
     Ok(root)
 }
 
+/// The main repository's root of a worktree (a root whose `.git` is a file pointing into
+/// `<main>/.git/worktrees/<name>`); `None` for anything else.
+pub fn worktree_main(root: &Path) -> Option<PathBuf> {
+    let dot_git = root.join(".git");
+    if !std::fs::symlink_metadata(&dot_git).ok()?.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let target = text.trim().strip_prefix("gitdir:")?.trim();
+    let target = std::fs::canonicalize(root.join(target)).ok()?;
+    let worktrees = target.parent()?;
+    let main_git = worktrees.parent()?;
+    (worktrees.file_name()? == "worktrees" && main_git.file_name()? == ".git")
+        .then(|| main_git.parent().map(Path::to_path_buf))
+        .flatten()
+}
+
 fn check_git(root: &Path, rules: &RootRules<'_>) -> Result<(), RootRefused> {
     let dot_git = root.join(".git");
     let Ok(meta) = std::fs::symlink_metadata(&dot_git) else {

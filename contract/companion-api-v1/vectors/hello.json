@@ -30,7 +30,13 @@
         "git.hunks",
         "history.file",
         "history.project",
-        "history.content"
+        "history.content",
+        "locations.list",
+        "project.requestAdd",
+        "project.requestMine",
+        "project.setView",
+        "project.remove",
+        "env.requestCapture"
       ],
       "platform": "macos",
       "server": "0.1.44",

@@ -95,9 +95,14 @@ fn methods_outside_the_allowlist_do_not_exist_for_the_browser() {
         "git.push",
         "git.rollback",
         "history.restore",
-        "project.requestAdd",
-        "project.requestMine",
-        "locations.list",
+        // Stage 4 added project.requestAdd, project.requestMine, project.setView, project.remove,
+        // locations.list and env.requestCapture; nothing that trusts a folder or adds without asking exists.
+        "project.add",
+        "project.trust",
+        "project.setMine",
+        "locations.add",
+        "locations.remove",
+        "env.capture",
         "invoke",
         "project_trust_set",
         "fs_read_dir",
@@ -743,5 +748,585 @@ fn a_fake_server_is_only_ever_sent_commands_of_the_enum() {
         assert!(
             !name.contains("trust_set") && !name.starts_with("term_") && !name.contains("save")
         );
+    }
+}
+
+/// Classes (§3.2, §3.3, row 4.2, gate З4): every operation on a project — add, make writable, make read-only,
+/// remove, read — for every class (not added, view, mine) from every channel (`terminal-cwd`: `devtab` in the
+/// project's folder; `terminal-other`: `devtab` elsewhere, without a terminal to confirm on; `browser`: the page,
+/// which has no window to be confirmed in), outside and inside trusted folders. Plus the page's own rules: every
+/// refusal of `project.requestAdd` is the same `not-found` (S7), a nested root and a worktree go through the window
+/// even inside a trusted folder (S5), a worktree pointing at a foreign repository is refused.
+mod classes {
+    use super::common::{self, Harness, PROJECT, repo};
+    use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+    use devtab_companion_api::methods::{CreatedVia, LocationMode};
+    use devtabd::confirm::{Outcome, ScriptedConfirmer};
+    use serde_json::{Value, json};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Ch {
+        TerminalCwd,
+        TerminalOther,
+        Browser,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Op {
+        Add,
+        Write,
+        Lower,
+        Remove,
+        Read,
+    }
+
+    /// What an operation answered: the class afterwards (`view` / `mine`), `ok`, or the error code.
+    fn run(h: &Harness, op: Op, ch: Ch, root: &Path) -> String {
+        let elsewhere = h.dir.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let cwd = match ch {
+            Ch::TerminalCwd => root.to_path_buf(),
+            _ => elsewhere,
+        };
+        let path = root.to_string_lossy().into_owned();
+        let id = h.id_of(root).unwrap_or_else(|| "p_zzzzzzzzzz".into());
+        let terminal = |request: AdminRequest| -> String {
+            match h.admin_no_tty(request, Some(&cwd)) {
+                AdminResponse::Ok { result } => result
+                    .get("class")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ok")
+                    .to_owned(),
+                AdminResponse::Error { code, .. } => code,
+                AdminResponse::Confirm { .. } => "asked".into(),
+            }
+        };
+        let page = |method: &str, params: Value| -> String {
+            match h.call(method, params) {
+                devtab_companion_api::envelope::ServerFrame::Result { result, .. } => result
+                    .get("class")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ok")
+                    .to_owned(),
+                devtab_companion_api::envelope::ServerFrame::Error { error, .. } => {
+                    error.code.as_str().to_owned()
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        match (op, ch) {
+            (Op::Add, Ch::Browser) => page("project.requestAdd", json!({"path": path})),
+            (Op::Add, _) => terminal(AdminRequest::Add {
+                path,
+                write: false,
+                tty: false,
+            }),
+            (Op::Write, Ch::Browser) => page("project.requestMine", json!({"project": id})),
+            (Op::Write, _) => terminal(AdminRequest::Add {
+                path,
+                write: true,
+                tty: false,
+            }),
+            (Op::Lower, Ch::Browser) => page("project.setView", json!({"project": id})),
+            (Op::Lower, _) => terminal(AdminRequest::ReadOnly { project: path }),
+            (Op::Remove, Ch::Browser) => page("project.remove", json!({"project": id})),
+            (Op::Remove, _) => terminal(AdminRequest::Remove { project: path }),
+            (Op::Read, Ch::Browser) => page("tree.list", json!({"project": id, "path": ""})),
+            (Op::Read, _) => terminal(AdminRequest::List),
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Start {
+        NotAdded,
+        View,
+        Mine,
+    }
+
+    /// A harness with a fresh repository in the given state, optionally inside a trusted folder of a mode.
+    fn setup(
+        label: &str,
+        start: Start,
+        folder: Option<LocationMode>,
+    ) -> (Harness, std::path::PathBuf) {
+        let h = Harness::new(label);
+        let work = h.dir.path().join("work");
+        let root = repo(&work, "app");
+        if let Some(mode) = folder {
+            let answer = h.admin_no_tty(
+                AdminRequest::Trust {
+                    path: work.to_string_lossy().into_owned(),
+                    name: Some("Work".into()),
+                    mode: Some(mode),
+                    origin: CreatedVia::Terminal,
+                    tty: false,
+                },
+                Some(&work),
+            );
+            assert_eq!(h.admin_code(&answer), "ok", "{answer:?}");
+        }
+        let add = |write| {
+            let answer = h.admin_no_tty(
+                AdminRequest::Add {
+                    path: root.to_string_lossy().into_owned(),
+                    write,
+                    tty: false,
+                },
+                Some(&root),
+            );
+            assert_eq!(h.admin_code(&answer), "ok", "{answer:?}");
+        };
+        match start {
+            Start::NotAdded => {}
+            Start::View => {
+                add(false);
+                if folder == Some(LocationMode::Write) {
+                    // Inside a writable folder an added project is writable; the person's read-only makes it view.
+                    let a = h.admin_no_tty(
+                        AdminRequest::ReadOnly {
+                            project: root.to_string_lossy().into_owned(),
+                        },
+                        Some(&root),
+                    );
+                    assert_eq!(h.admin_code(&a), "ok");
+                }
+            }
+            Start::Mine => add(true),
+        }
+        h.server.clear();
+        (h, root)
+    }
+
+    const CHANNELS: [Ch; 3] = [Ch::TerminalCwd, Ch::TerminalOther, Ch::Browser];
+
+    fn check(rows: &[(Start, Op, [&str; 3])], folder: Option<LocationMode>, label: &str) {
+        let mut wrong = Vec::new();
+        for (i, (start, op, expected)) in rows.iter().enumerate() {
+            for (ch, want) in CHANNELS.iter().zip(expected) {
+                let (h, root) = setup(&format!("{label}-{i}"), *start, folder);
+                let got = run(&h, *op, *ch, &root);
+                if got != *want {
+                    wrong.push(format!(
+                        "{:?} {op:?} {ch:?}: expected {want}, got {got}",
+                        match start {
+                            Start::NotAdded => "not added",
+                            Start::View => "view",
+                            Start::Mine => "mine",
+                        }
+                    ));
+                }
+                // A refused or unconfirmed raise leaves the project as it was, and reaches the server not at all.
+                if matches!(*want, "confirmation-unavailable" | "not-found" | "not-mine") {
+                    assert!(
+                        h.server.calls().iter().all(|c| c != "open_project"),
+                        "{op:?} {ch:?} opened a project"
+                    );
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "class × method × channel:\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    #[test]
+    fn class_method_channel_outside_trusted_folders() {
+        use Op::{Add, Lower, Read, Remove, Write};
+        use Start::{Mine, NotAdded, View};
+        let unconfirmed = "confirmation-unavailable";
+        check(
+            &[
+                // Adding reads only, needs no window from the terminal; the page needs one.
+                (NotAdded, Add, ["view", "view", unconfirmed]),
+                (View, Add, ["view", "view", "view"]),
+                (Mine, Add, ["mine", "mine", "mine"]),
+                // Writing: the project's own folder only, or a confirmation.
+                (NotAdded, Write, ["mine", unconfirmed, "not-found"]),
+                (View, Write, ["mine", unconfirmed, unconfirmed]),
+                (Mine, Write, ["mine", "mine", "mine"]),
+                // Lowering: from anywhere, at once; the page's setView is for writable projects only.
+                (NotAdded, Lower, ["not-found", "not-found", "not-found"]),
+                (View, Lower, ["view", "view", "not-mine"]),
+                (Mine, Lower, ["view", "view", "view"]),
+                (NotAdded, Remove, ["not-found", "not-found", "not-found"]),
+                (View, Remove, ["ok", "ok", "ok"]),
+                (Mine, Remove, ["ok", "ok", "ok"]),
+                (NotAdded, Read, ["ok", "ok", "not-found"]),
+                (View, Read, ["ok", "ok", "ok"]),
+                (Mine, Read, ["ok", "ok", "ok"]),
+            ],
+            None,
+            "matrix-out",
+        );
+    }
+
+    #[test]
+    fn class_method_channel_inside_a_writable_trusted_folder() {
+        use Op::{Add, Lower, Write};
+        use Start::{Mine, NotAdded, View};
+        let unconfirmed = "confirmation-unavailable";
+        check(
+            &[
+                // Inside a writable folder a project is added writable, from the terminal and the page, no window.
+                (NotAdded, Add, ["mine", "mine", "mine"]),
+                (NotAdded, Write, ["mine", "mine", "not-found"]),
+                // The person's read-only stays: the folder does not raise it; only the person's own folder does.
+                (View, Add, ["view", "view", "view"]),
+                (View, Write, ["mine", unconfirmed, unconfirmed]),
+                (Mine, Lower, ["view", "view", "view"]),
+            ],
+            Some(LocationMode::Write),
+            "matrix-rw",
+        );
+    }
+
+    #[test]
+    fn class_method_channel_inside_a_read_only_trusted_folder() {
+        use Op::{Add, Write};
+        use Start::{NotAdded, View};
+        let unconfirmed = "confirmation-unavailable";
+        check(
+            &[
+                // A read-only folder adds without a window and writes nothing.
+                (NotAdded, Add, ["view", "view", "view"]),
+                (View, Write, ["mine", unconfirmed, unconfirmed]),
+            ],
+            Some(LocationMode::ReadOnly),
+            "matrix-ro",
+        );
+    }
+
+    #[test]
+    fn the_terminal_confirms_another_folder_by_its_name() {
+        let (h, root) = setup("tty", Start::View, None);
+        let elsewhere = h.dir.path();
+        let request = || AdminRequest::Add {
+            path: root.to_string_lossy().into_owned(),
+            write: true,
+            tty: true,
+        };
+        let (wrong, asked) = common::tty(&["yes"]);
+        let answer = h.admin(request(), Some(elsewhere), &wrong);
+        assert_eq!(h.admin_code(&answer), "confirmation-declined");
+        let shown = asked.lock().unwrap().concat().join("\n");
+        assert!(
+            shown.contains("The command line asks to make a project writable.")
+                && shown.contains("Name:           app")
+                && shown.contains("Type app to confirm"),
+            "{shown}"
+        );
+        assert_eq!(h.class_of(&h.id_of(&root).unwrap()).0, "view");
+        let (right, _) = common::tty(&["app"]);
+        let answer = h.admin(request(), Some(elsewhere), &right);
+        assert_eq!(h.admin_code(&answer), "ok", "{answer:?}");
+        assert_eq!(
+            h.class_of(&h.id_of(&root).unwrap()),
+            ("mine".into(), "terminal".into())
+        );
+        let journal = h.journal().join("\n");
+        assert!(journal.contains(r#""by":"tty""#), "{journal}");
+        // In the project's own folder: no question.
+        let (h, root) = setup("tty-cwd", Start::View, None);
+        let answer = h.admin(request_for(&root), Some(&root), &common::tty(&[]).0);
+        assert_eq!(h.admin_code(&answer), "ok");
+        assert!(h.journal().join("\n").contains(r#""by":"terminal-cwd""#));
+    }
+
+    fn request_for(root: &Path) -> AdminRequest {
+        AdminRequest::Add {
+            path: root.to_string_lossy().into_owned(),
+            write: true,
+            tty: true,
+        }
+    }
+
+    #[test]
+    fn the_current_folder_is_a_folder_not_a_prefix_of_a_name() {
+        let (h, root) = setup("prefix", Start::View, None);
+        let sibling = repo(root.parent().unwrap(), "app-other");
+        let answer = h.admin_no_tty(request_for(&sibling), Some(&root));
+        assert_eq!(h.admin_code(&answer), "confirmation-unavailable");
+        let AdminResponse::Error { message, .. } = answer else {
+            panic!()
+        };
+        assert!(
+            message.contains("cd ") && message.contains("devtab add --write"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn every_refusal_of_request_add_is_the_same_not_found() {
+        let h = Harness::new("s7");
+        let work = h.dir.path().join("work");
+        let _ = repo(&work, "app");
+        std::fs::create_dir_all(work.join("plain")).unwrap();
+        std::fs::write(work.join("file.txt"), "x").unwrap();
+        h.admin_no_tty(
+            AdminRequest::Trust {
+                path: work.to_string_lossy().into_owned(),
+                name: None,
+                mode: None,
+                origin: CreatedVia::Terminal,
+                tty: false,
+            },
+            Some(&work),
+        );
+        let home_lib = h.home().join("Library");
+        std::fs::create_dir_all(home_lib.join("x/.git")).unwrap();
+        let w = work.to_string_lossy();
+        // Inside the trusted folder: no such folder, not a repository, a file, a refused folder — one answer.
+        let mut answers = Vec::new();
+        for path in [
+            format!("{w}/missing"),
+            format!("{w}/plain"),
+            format!("{w}/file.txt"),
+            format!("{w}/missing/deeper"),
+        ] {
+            let e = h.error("project.requestAdd", json!({"path": path}));
+            answers.push((e.code, e.message.clone(), e.data.clone()));
+        }
+        for path in ["relative/path", "/w/../etc", "/w/a\u{202E}b", "~/x", ""] {
+            let e = h.error("project.requestAdd", json!({"path": path}));
+            answers.push((e.code, e.message.clone(), e.data.clone()));
+        }
+        let first = answers[0].clone();
+        assert_eq!(first.0.as_str(), "not-found");
+        for a in &answers {
+            assert_eq!(a, &first, "every refusal answers alike");
+        }
+        // Outside trusted folders the answer does not depend on the folder at all: missing, not a repository, a
+        // refused folder and a real repository alike get the window's answer (here: no window).
+        let elsewhere = h.dir.path().join("elsewhere");
+        let real = repo(&elsewhere, "real");
+        std::fs::create_dir_all(elsewhere.join("plain")).unwrap();
+        let mut outside = Vec::new();
+        for path in [
+            real.to_string_lossy().into_owned(),
+            elsewhere.join("plain").to_string_lossy().into_owned(),
+            elsewhere.join("missing").to_string_lossy().into_owned(),
+            home_lib.join("x").to_string_lossy().into_owned(),
+            "/".to_owned(),
+        ] {
+            let e = h.error("project.requestAdd", json!({"path": path}));
+            outside.push((e.code, e.message, e.data.map(|d| d["reason"].clone())));
+        }
+        for o in &outside {
+            assert_eq!(o, &outside[0]);
+        }
+        assert_eq!(outside[0].0.as_str(), "confirmation-unavailable");
+        assert!(h.server.calls().iter().all(|c| c != "open_project"));
+    }
+
+    #[test]
+    fn a_nested_root_and_a_worktree_need_the_window_even_inside_a_trusted_folder() {
+        let h = Harness::new("s5");
+        let work = h.dir.path().join("work");
+        let mono = repo(&work, "mono");
+        let ui = repo(&mono, "packages/ui");
+        h.admin_no_tty(
+            AdminRequest::Trust {
+                path: work.to_string_lossy().into_owned(),
+                name: None,
+                mode: None,
+                origin: CreatedVia::Terminal,
+                tty: false,
+            },
+            Some(&work),
+        );
+        assert_eq!(
+            h.result("project.requestAdd", json!({"path": mono}))["class"],
+            "mine"
+        );
+        let scripted = Arc::new(ScriptedConfirmer::answers([Outcome::YES]));
+        h.script(scripted.clone());
+        let added = h.result("project.requestAdd", json!({"path": ui}));
+        assert_eq!(
+            (added["class"].as_str(), added["via"].as_str()),
+            (Some("mine"), Some("location")),
+            "added after the window; inside the writable folder it is writable"
+        );
+        let shown = scripted.shown();
+        assert_eq!(shown.len(), 1, "the nested root went through the window");
+        let lines = shown[0].prompt.lines.join("\n");
+        assert!(
+            lines.contains("Inside the project ~/") || lines.contains("Inside the project /"),
+            "{lines}"
+        );
+        // The same from the terminal: no window (`cd sub && devtab add --write`).
+        let h2 = Harness::new("s5-terminal");
+        let work2 = h2.dir.path().join("work");
+        let mono2 = repo(&work2, "mono");
+        let ui2 = repo(&mono2, "packages/ui");
+        for r in [&mono2, &ui2] {
+            let a = h2.admin_no_tty(request_for(r), Some(r));
+            assert_eq!(h2.admin_code(&a), "ok");
+        }
+        // A worktree whose .git points into another repository's folder (not its worktrees/): refused.
+        let foreign = repo(&h.dir.path().join("elsewhere"), "foreign");
+        let fake = work.join("fake-worktree");
+        std::fs::create_dir_all(&fake).unwrap();
+        std::fs::write(
+            fake.join(".git"),
+            format!("gitdir: {}/.git\n", foreign.display()),
+        )
+        .unwrap();
+        let e = h.error("project.requestAdd", json!({"path": fake}));
+        assert_eq!(e.code.as_str(), "not-found");
+        let answer = h.admin_no_tty(
+            AdminRequest::Add {
+                path: fake.to_string_lossy().into_owned(),
+                write: false,
+                tty: false,
+            },
+            Some(&fake),
+        );
+        let AdminResponse::Error { code, message } = answer else {
+            panic!()
+        };
+        assert_eq!(code, "refused");
+        assert!(message.contains("worktree"), "{message}");
+    }
+
+    #[test]
+    fn a_worktree_is_writable_only_after_its_main_repository() {
+        let h = Harness::new("worktree");
+        let dir = h.dir.path().join("w");
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main");
+        let git = |args: &[&str], cwd: &Path| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(cwd)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "T")
+                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+                .env("GIT_COMMITTER_NAME", "T")
+                .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        std::fs::create_dir_all(&main).unwrap();
+        git(&["init", "-q", "-b", "main"], &main);
+        git(&["commit", "-q", "--allow-empty", "-m", "x"], &main);
+        git(&["worktree", "add", "-q", "../wt"], &main);
+        let main = main.canonicalize().unwrap();
+        let wt = dir.join("wt").canonicalize().unwrap();
+        let add = |root: &Path, write| {
+            h.admin_no_tty(
+                AdminRequest::Add {
+                    path: root.to_string_lossy().into_owned(),
+                    write,
+                    tty: false,
+                },
+                Some(root),
+            )
+        };
+        assert_eq!(h.admin_code(&add(&main, false)), "ok");
+        assert_eq!(
+            h.admin_code(&add(&wt, false)),
+            "ok",
+            "a worktree of an added repository"
+        );
+        let AdminResponse::Error { code, message } = add(&wt, true) else {
+            panic!("writable before its main repository")
+        };
+        assert_eq!(code, "refused");
+        assert!(message.contains("main repository"), "{message}");
+        assert_eq!(h.admin_code(&add(&main, true)), "ok");
+        assert_eq!(h.admin_code(&add(&wt, true)), "ok");
+    }
+
+    #[test]
+    fn a_method_for_writable_projects_is_refused_for_a_view_one_before_anything_else() {
+        let h = Harness::new("not-mine");
+        let e = h.error("project.setView", json!({"project": PROJECT}));
+        assert_eq!(e.code.as_str(), "not-mine");
+        assert!(h.server.calls().is_empty());
+        let journal = h.journal().join("\n");
+        assert!(journal.contains(r#""method":"project.setView""#) && journal.contains("not-mine"));
+    }
+
+    #[test]
+    fn changes_are_told_to_the_page_and_journaled_without_paths() {
+        let h = Harness::new("events");
+        h.result("events.subscribe", json!({"project": PROJECT}));
+        let a = h.admin_no_tty(request_for(&h.root), Some(&h.root));
+        assert_eq!(h.admin_code(&a), "ok");
+        let mut names = Vec::new();
+        while let Ok(bytes) = h.out.recv_timeout(std::time::Duration::from_millis(300)) {
+            let frame: Value = serde_json::from_slice(&bytes).unwrap();
+            names.push((
+                frame["name"].clone(),
+                frame["project"].clone(),
+                frame["data"].clone(),
+            ));
+        }
+        assert!(
+            names.contains(&(
+                json!("project.changed"),
+                json!(PROJECT),
+                json!({"class": "mine", "via": "terminal"})
+            )),
+            "{names:?}"
+        );
+        assert!(
+            names
+                .iter()
+                .any(|(n, p, _)| *n == "projects.changed" && p.is_null()),
+            "{names:?}"
+        );
+        let journal = h.journal().join("\n");
+        assert!(
+            journal.contains(
+                r#""detail":{"by":"terminal-cwd","class":["view","mine"],"via":"terminal"}"#
+            ),
+            "{journal}"
+        );
+        assert!(
+            !journal.contains(h.root.to_str().unwrap()),
+            "a path in the journal"
+        );
+    }
+
+    #[test]
+    fn removing_and_adding_again_gives_the_same_id_and_nothing_appears_by_itself() {
+        let h = Harness::new("same-id");
+        let work = h.dir.path().join("work");
+        for rel in ["a", "b/c", "d/e/f/g"] {
+            repo(&work, rel);
+        }
+        h.admin_no_tty(
+            AdminRequest::Trust {
+                path: work.to_string_lossy().into_owned(),
+                name: Some("Work".into()),
+                mode: None,
+                origin: CreatedVia::Terminal,
+                tty: false,
+            },
+            Some(&work),
+        );
+        let listed = h.result("projects.list", json!({}));
+        assert_eq!(
+            listed.as_array().unwrap().len(),
+            1,
+            "only the harness's project: {listed}"
+        );
+        let deep = work.join("d/e/f/g");
+        let first = h.result("project.requestAdd", json!({"path": deep}))["id"].clone();
+        h.result("project.remove", json!({"project": first}));
+        assert!(h.id_of(&deep).is_none());
+        let again = h.result("project.requestAdd", json!({"path": deep}))["id"].clone();
+        assert_eq!(first, again);
     }
 }

@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-resume-requests 1  "devtab-resume-requests " 
+.SH NAME
+devtab\-resume\-requests \- Accept the page\*(Aqs requests for confirmation again after three declines
+.SH SYNOPSIS
+\fBdevtab resume\-requests\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+When you decline three of the page\*(Aqs requests in the companion\*(Aqs window within ten minutes, the companion stops showing the page\*(Aqs requests (the page is told to use the terminal) until you run this. It is also reset when the companion restarts.
+.PP
+What changes on this machine: nothing on disk; the running companion accepts the page\*(Aqs requests again.
+.PP
+To undo: decline three requests again.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab resume\-requests
+
+Exit codes: 0 done; 4 the companion is not running.

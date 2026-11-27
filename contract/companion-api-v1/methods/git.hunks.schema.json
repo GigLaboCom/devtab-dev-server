@@ -70,7 +70,7 @@
         "type": "boolean"
       },
       "diskHash": {
-        "description": "SHA-256 (hex) of the text on disk; null when the file is gone.",
+        "description": "SHA-256 (hex) of the text on disk as `file.read` returns it (the same hash as `file.read.hash`); null when\nthe file is gone or binary.",
         "type": [
           "string",
           "null"

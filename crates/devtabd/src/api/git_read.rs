@@ -13,11 +13,8 @@ use devtab_companion_api::methods::{
 };
 use devtab_server_client::commands::{ConfigKey, Rev};
 use devtab_server_client::types::{BranchInfo, LineHunk, StatusEntry};
-use devtab_server_client::{AbsPath, Command, pin::hex};
+use devtab_server_client::{AbsPath, Command};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::io::Read as _;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 fn change(kind: &str) -> Change {
@@ -31,20 +28,20 @@ fn change(kind: &str) -> Change {
     }
 }
 
-/// SHA-256 of a regular file's bytes (`O_NOFOLLOW`), up to the text limit.
-fn disk_bytes_hash(path: &Path, limit: u64) -> Option<String> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.file_type().is_file() || meta.len() > limit {
+/// The version of a changed file on disk: the same hash `file.read` gives (SHA-256 of the text as the server's
+/// document layer decodes it), so that one value means one thing across the API. Only for a regular file inside
+/// the root (by `lstat`), within the text limit; binary files have none.
+fn disk_text_hash(call: &Call, root: &Path, rel: &str) -> Option<String> {
+    let rel = paths::parse(rel, &call.sup.limits).ok()?;
+    let resolved = paths::regular_file_for_history(root, &rel).ok()?;
+    let meta = std::fs::symlink_metadata(resolved.abs.as_path()).ok()?;
+    if meta.len() > call.sup.limits.max_text_bytes {
         return None;
     }
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    Some(hex(&Sha256::digest(&bytes)))
+    match read_disk(call, &resolved.abs).ok()? {
+        Disk::Text(t) => Some(text_hash(&t.text)),
+        Disk::Binary { .. } => None,
+    }
 }
 
 fn status_entries(call: &Call) -> Result<Vec<StatusEntry>, ErrorBody> {
@@ -70,10 +67,7 @@ pub fn status(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             let change = change(&kind);
             let untracked = change == Change::Untracked;
             Some(StatusFile {
-                disk_hash: disk_bytes_hash(
-                    &project.root.join(&path),
-                    call.sup.limits.max_text_bytes,
-                ),
+                disk_hash: disk_text_hash(call, &project.root, &path),
                 path,
                 group: if untracked {
                     StatusGroup::Unversioned

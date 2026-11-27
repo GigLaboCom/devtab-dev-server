@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-read-only 1  "devtab-read-only " 
+.SH NAME
+devtab\-read\-only \- Make a project read\-only ("view") at once
+.SH SYNOPSIS
+\fBdevtab read\-only\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH|ID\fR] 
+.SH DESCRIPTION
+Makes a project read\-only: the page can read it and nothing more. Lowering needs no confirmation, from anywhere. The project is remembered as made read\-only by you: a trusted folder it lies in does not make it writable again, not even after a restart or another `devtab add`.
+.PP
+What changes on this machine: the project\*(Aqs entry in config.toml.
+.PP
+To undo: `devtab add \-\-write` in the project\*(Aqs folder.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIPATH|ID\fR] [default: .]
+The project\*(Aqs folder (default: the current folder) or its id from `devtab list`
+.SH EXTRA
+Examples:
+  $ cd ~/work/shop && devtab read\-only
+  $ devtab read\-only p_abcdefgh23
+
+Exit codes: 0 done (or already read\-only); 1 no such project; 4 the companion is not running.

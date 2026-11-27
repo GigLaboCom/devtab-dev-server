@@ -29,15 +29,34 @@ fn subcommands() -> Vec<clap::Command> {
         .collect()
 }
 
+/// The commands under a group (`env capture`, `env show`), named `<group> <command>`.
+fn nested() -> Vec<(String, clap::Command)> {
+    subcommands()
+        .iter()
+        .flat_map(|group| {
+            group
+                .get_subcommands()
+                .filter(|c| c.get_name() != "help")
+                .map(|c| (format!("{} {}", group.get_name(), c.get_name()), c.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 #[test]
 fn every_command_and_flag_is_described_with_examples() {
     let mut cmd = devtab_cli::command();
     cmd.build();
     let mut problems = Vec::new();
-    let mut all = vec![cmd.clone()];
-    all.extend(subcommands());
-    for c in &all {
-        let name = c.get_name();
+    let mut all = vec![("devtab".to_owned(), cmd.clone())];
+    all.extend(
+        subcommands()
+            .into_iter()
+            .map(|c| (c.get_name().to_owned(), c)),
+    );
+    all.extend(nested());
+    for (name, c) in &all {
+        let name = name.as_str();
         if c.get_about()
             .is_none_or(|a| a.to_string().trim().is_empty())
         {
@@ -104,7 +123,7 @@ fn every_command_and_flag_is_described_with_examples() {
 #[test]
 fn commands_that_grant_access_say_what_the_page_can_do_and_how_to_take_it_back() {
     for c in subcommands() {
-        if matches!(c.get_name(), "add" | "install-host") {
+        if matches!(c.get_name(), "add" | "install-host" | "trust") {
             let long = c.get_long_about().unwrap().to_string();
             assert!(
                 long.contains("browser") || long.contains("page"),
@@ -125,6 +144,18 @@ fn help_texts_match_their_snapshots() {
     for name in subcommands().iter().map(|c| c.get_name().to_owned()) {
         let sub = cmd.find_subcommand_mut(&name).unwrap();
         texts.push((format!("devtab-{name}"), sub.render_long_help().to_string()));
+    }
+    for (name, _) in nested() {
+        let (group, leaf) = name.split_once(' ').unwrap();
+        let sub = cmd
+            .find_subcommand_mut(group)
+            .unwrap()
+            .find_subcommand_mut(leaf)
+            .unwrap();
+        texts.push((
+            format!("devtab-{group}-{leaf}"),
+            sub.render_long_help().to_string(),
+        ));
     }
     let mut drift = Vec::new();
     for (name, text) in texts {
@@ -179,14 +210,57 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "add",
         "completions",
         "doctor",
+        "env",
         "init",
         "install-host",
         "journal",
         "list",
+        "read-only",
         "remove",
+        "resume-requests",
         "start",
         "status",
         "stop",
+        "trust",
+        "untrust",
     ];
     assert_eq!(names, expected);
+    let nested: Vec<String> = nested().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(nested, ["env capture", "env show"]);
+}
+
+#[test]
+fn every_mode_of_add_trust_init_and_env_has_an_example() {
+    let mut cmd = devtab_cli::command();
+    cmd.build();
+    let after = |name: &str| {
+        cmd.find_subcommand(name)
+            .unwrap()
+            .get_after_long_help()
+            .unwrap()
+            .to_string()
+    };
+    for (command, examples) in [
+        (
+            "add",
+            &["$ cd ~/code/app && devtab add\n", "devtab add --write"][..],
+        ),
+        (
+            "trust",
+            &[
+                "--name Work",
+                "devtab trust .",
+                "--read-only",
+                "--writable",
+                "devtab trust --list",
+            ][..],
+        ),
+        ("init", &["--yes", "--dry-run", "$ devtab init\n"][..]),
+        ("env", &["devtab env capture", "devtab env show"][..]),
+    ] {
+        let text = after(command);
+        for e in examples {
+            assert!(text.contains(e), "{command}: no example with {e:?}");
+        }
+    }
 }

@@ -1,5 +1,7 @@
-Prints the companion's version, the pinned openidea-server's version and SHA-256, and where its
-licence (Apache License 2.0) and notices are; with --licence, prints them in full.
+Prints the companion's version and licence (Fair Core License, Version 1.0, ALv2 Future License:
+FCL-1.0-ALv2), the pinned openidea-server's version and SHA-256, and where the server's licence
+(Apache License 2.0) and notices are; with --licence, prints the companion's licence and the
+server's licence and notices in full.
 
 Changes nothing.
 
@@ -7,7 +9,7 @@ Usage: devtab about [OPTIONS]
 
 Options:
       --licence
-          Print the server's licence and notices in full
+          Print the companion's licence, and the server's licence and notices, in full
 
   -h, --help
           Print help (see a summary with '-h')

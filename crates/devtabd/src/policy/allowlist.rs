@@ -2,7 +2,7 @@
 //! only server commands it may send. A method that is not here does not exist for the browser (`unknown-method`);
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
-use crate::api::{Call, events, files, git_read, history_read, projects, search, tree};
+use crate::api::{Call, classes, events, files, git_read, history_read, projects, search, tree};
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
 use serde_json::Value;
@@ -14,7 +14,10 @@ pub struct MethodRule {
     pub scope: Scope,
     /// Runs on its own thread and may send `stream` frames.
     pub streams: bool,
-    /// The server commands this method may send, in the project's window.
+    /// Runs on its own thread without streaming: it may wait for the person, and `cancel` must reach it.
+    pub waits: bool,
+    /// The server commands this method may send, in the project's window (the supervisor's own opening and
+    /// closing of a project it adds or removes included).
     pub commands: &'static [&'static str],
     pub handler: Handler,
 }
@@ -29,12 +32,31 @@ const fn row(
         name,
         scope,
         streams: false,
+        waits: false,
         commands,
         handler,
     }
 }
 
-/// Every method of this companion. All of them read; none writes.
+/// A method that may wait for the person's confirmation.
+const fn waiting(
+    name: &'static str,
+    scope: Scope,
+    commands: &'static [&'static str],
+    handler: Handler,
+) -> MethodRule {
+    MethodRule {
+        name,
+        scope,
+        streams: false,
+        waits: true,
+        commands,
+        handler,
+    }
+}
+
+/// Every method of this companion. They read, or change what the supervisor knows about projects (adding,
+/// removing, classes); none writes to a project, and none creates, changes or removes a trusted folder.
 pub const METHODS: &[MethodRule] = &[
     row(
         "companion.state",
@@ -83,13 +105,20 @@ pub const METHODS: &[MethodRule] = &[
         name: "search.start",
         scope: Scope::AnyProject,
         streams: true,
+        waits: false,
         commands: &["search_start", "cancel_request", "fs_read_dir"],
         handler: search::start,
     },
     row(
         "git.status",
         Scope::AnyProject,
-        &["vcs_status", "vcs_branch_info"],
+        &[
+            "vcs_status",
+            "vcs_branch_info",
+            "fs_probe",
+            "doc_open",
+            "doc_close",
+        ],
         git_read::status,
     ),
     row(
@@ -143,6 +172,42 @@ pub const METHODS: &[MethodRule] = &[
         Scope::AnyProject,
         &["history_list", "history_content", "vcs_file_at"],
         history_read::content,
+    ),
+    row(
+        "locations.list",
+        Scope::Companion,
+        &[],
+        classes::locations_list,
+    ),
+    waiting(
+        "project.requestAdd",
+        Scope::Companion,
+        &["open_project"],
+        classes::request_add,
+    ),
+    waiting(
+        "project.requestMine",
+        Scope::AnyProject,
+        &[],
+        classes::request_mine,
+    ),
+    row(
+        "project.setView",
+        Scope::MineProject,
+        &[],
+        classes::set_view,
+    ),
+    row(
+        "project.remove",
+        Scope::AnyProject,
+        &["close_project"],
+        classes::remove,
+    ),
+    waiting(
+        "env.requestCapture",
+        Scope::Companion,
+        &[],
+        classes::env_request_capture,
     ),
 ];
 

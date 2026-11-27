@@ -35,17 +35,31 @@ impl Home {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let dir = dir.canonicalize().unwrap();
+        // A stand-in login shell for devtabd's captures (the real one never runs in a test): it exports a secret
+        // among the variables, records where it ran, and runs the companion's script.
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let shell = dir.join("bin/fake-shell");
+        std::fs::write(
+            &shell,
+            format!(
+                "#!/bin/sh\npwd -P > '{pwd}'\nexport PATH=\"/opt/fake/bin:$PATH\" LANG=en_US.UTF-8 TOKEN=not-kept-secret\n\
+                 [ \"$1\" = \"-ilc\" ] || exit 9\nexec /bin/sh -c \"$2\"\n",
+                pwd = dir.join("shell-pwd").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
         // The stand-in launchctl: records every call; like launchd, `bootstrap` loads the agent once (and starts
         // devtabd), and `print` answers whether it is loaded.
         let devtabd = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd");
         let stand_in = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  print) [ -e '{loaded}' ] ;;\n  *) exit 0 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  print) [ -e '{loaded}' ] ;;\n  *) exit 0 ;;\nesac\n",
             log = dir.join("launchctl.log").display(),
             loaded = dir.join("loaded").display(),
             home = dir.join("home").display(),
+            shell = shell.display(),
             devtabd = devtabd.display(),
         );
-        std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join("bin/launchctl"), stand_in).unwrap();
         std::fs::set_permissions(
             dir.join("bin/launchctl"),
@@ -240,15 +254,155 @@ fn init_registers_the_agent_through_launchctl_and_the_companion_answers() {
 }
 
 #[test]
-fn add_is_only_for_the_current_folder_and_needs_the_companion() {
+fn init_yes_without_a_terminal_sets_up_captures_asks_nothing_and_is_idempotent() {
+    let h = Home::new("init-yes");
+    let project = h.dir.join("p");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    // Run inside a repository, without a terminal: nothing is asked, nothing is added or trusted.
+    let first = h.devtab(&["init", "--yes"], &project);
+    let t = text(&first);
+    assert!(first.status.success(), "{t}");
+    for step in [
+        "1. Background agent",
+        "3. Environment for git hooks",
+        "4. Trusted folder",
+        "5. This folder",
+        "6. State",
+    ] {
+        assert!(t.contains(step), "{step}: {t}");
+    }
+    assert!(t.contains("/opt/fake/bin") && t.contains("captured"), "{t}");
+    assert!(t.contains("skipped") && !t.contains("Add ~"), "{t}");
+    // The shell ran in the home folder, not in the project's.
+    let pwd = std::fs::read_to_string(h.dir.join("shell-pwd")).unwrap();
+    assert_eq!(
+        pwd.trim(),
+        h.home().canonicalize().unwrap().to_str().unwrap()
+    );
+    let config = std::fs::read_to_string(h.state().join("config.toml")).unwrap();
+    assert!(
+        config.contains("/opt/fake/bin") && !config.contains("not-kept-secret"),
+        "{config}"
+    );
+    assert!(
+        !config.contains("[[locations]]") && !config.contains("[[projects]]"),
+        "{config}"
+    );
+    // Again: the agent is not loaded twice, nothing breaks, the same environment.
+    let second = h.devtab(&["init", "--yes"], &project);
+    assert!(second.status.success(), "{}", text(&second));
+    assert_eq!(h.launchctl_calls().matches("bootstrap").count(), 1);
+    let again = std::fs::read_to_string(h.state().join("config.toml")).unwrap();
+    let path_lines = |c: &str| c.lines().filter(|l| l.contains("/opt/fake/bin")).count();
+    assert_eq!(path_lines(&config), path_lines(&again));
+    // Without --yes and without a terminal: the same, nothing asked.
+    let third = h.devtab(&["init"], &project);
+    assert!(
+        text(&third).contains("4. Trusted folder\n   skipped"),
+        "{}",
+        text(&third)
+    );
+    let env = h.devtab(&["env", "show"], &h.home());
+    assert!(
+        text(&env).contains("PATH       /opt/fake/bin"),
+        "{}",
+        text(&env)
+    );
+}
+
+#[test]
+fn classes_and_trusted_folders_from_the_command_line() {
+    let h = Home::new("classes");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let work = h.home().join("work");
+    for p in ["shop", "blog"] {
+        std::fs::create_dir_all(work.join(p).join(".git")).unwrap();
+    }
+    let other = h.home().join("other");
+    std::fs::create_dir_all(other.join(".git")).unwrap();
+    // Writable in the project's own folder; in another folder it needs a terminal to confirm on.
+    let out = h.devtab(&["add", "--write"], &other);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("writable (mine, via terminal)"),
+        "{}",
+        text(&out)
+    );
+    let out = h.devtab(
+        &["add", "--write", work.join("shop").to_str().unwrap()],
+        &h.home(),
+    );
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(
+        text(&out).contains("no terminal to ask on")
+            && text(&out).contains("cd ~/work/shop && devtab add --write"),
+        "{}",
+        text(&out)
+    );
+    // Trusting another folder needs the terminal too; the folder itself does not.
+    let out = h.devtab(&["trust", work.to_str().unwrap()], &h.home());
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    let out = h.devtab(&["trust", ".", "--name", "Work"], &work);
+    assert!(out.status.success(), "{}", text(&out));
+    let out = h.devtab(&["trust", ".", "--name", "work"], &other);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "a second folder named work: {}",
+        text(&out)
+    );
+    let out = h.devtab(&["trust", "/"], &h.home());
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(text(&out).contains("too broad"), "{}", text(&out));
+    let out = h.devtab(&["add", work.join("shop").to_str().unwrap()], &h.home());
+    assert!(
+        text(&out).contains("in the trusted folder Work"),
+        "{}",
+        text(&out)
+    );
+    let out = h.devtab(&["add"], &work.join("blog"));
+    assert!(
+        text(&out).contains("writable (mine, via location"),
+        "{}",
+        text(&out)
+    );
+    let out = h.devtab(&["read-only"], &work.join("blog"));
+    assert!(out.status.success(), "{}", text(&out));
+    let list = text(&h.devtab(&["list"], &h.home()));
+    assert!(
+        list.contains("view  person") && list.contains("mine  location") && list.contains("[Work]"),
+        "{list}"
+    );
+    let trusted = text(&h.devtab(&["trust", "--list"], &h.home()));
+    assert!(
+        trusted.contains("Work") && trusted.contains("2 project(s), 1 writable through it"),
+        "{trusted}"
+    );
+    let out = h.devtab(&["untrust", "Work"], &h.home());
+    assert!(
+        text(&out).contains("1 project(s) writable only through it"),
+        "{}",
+        text(&out)
+    );
+    let list = text(&h.devtab(&["list"], &h.home()));
+    assert!(
+        list.contains("mine  terminal") && !list.contains("location"),
+        "{list}"
+    );
+    let resumed = h.devtab(&["resume-requests"], &h.home());
+    assert!(resumed.status.success());
+}
+
+#[test]
+fn add_needs_the_companion() {
     let h = Home::new("add");
     let project = h.dir.join("p");
     std::fs::create_dir_all(project.join(".git")).unwrap();
+    // A read-only add of another folder is allowed (stage 4); without the companion it cannot be done.
     let elsewhere = h.devtab(&["add", project.to_str().unwrap()], &h.home());
-    assert_eq!(elsewhere.status.code(), Some(3), "{}", text(&elsewhere));
-    assert!(text(&elsewhere).contains("cd"), "{}", text(&elsewhere));
-    let up = h.devtab(&["add", ".."], &project);
-    assert_eq!(up.status.code(), Some(3), "{}", text(&up));
+    assert_eq!(elsewhere.status.code(), Some(4), "{}", text(&elsewhere));
+    let missing = h.devtab(&["add", "no-such-folder"], &h.home());
+    assert_eq!(missing.status.code(), Some(1), "{}", text(&missing));
     let not_running = h.devtab(&["add"], &project);
     assert_eq!(not_running.status.code(), Some(4), "{}", text(&not_running));
     assert!(
@@ -268,12 +422,16 @@ fn about_and_completions() {
     assert!(
         t.contains("openidea-server 0.1.44")
             && t.contains("95ae453f")
-            && t.contains("Apache License 2.0"),
+            && t.contains("Apache License 2.0")
+            && t.contains("FCL-1.0-ALv2"),
         "{t}"
     );
     let licence = h.devtab(&["about", "--licence"], &h.home());
+    let l = text(&licence);
+    assert!(l.contains("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"));
     assert!(
-        text(&licence).contains("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION")
+        l.contains("Fair Core License"),
+        "the companion's own licence"
     );
     let zsh = h.devtab(&["completions", "zsh"], &h.home());
     assert!(text(&zsh).contains("#compdef devtab"));

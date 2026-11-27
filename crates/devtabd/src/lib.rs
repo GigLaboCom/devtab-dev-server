@@ -1,12 +1,16 @@
 //! `devtabd`, the companion's supervisor (§2): the only process that decides what is allowed. It owns the policy,
-//! the projects, the pinned `openidea-server` (a child it restricts), the sockets of the browser's relay and of
-//! the command line, and its journal. This version only reads: nothing it does writes to a project.
+//! the projects and their classes, the trusted folders, confirmations, the environment captured from the login
+//! shell, the pinned `openidea-server` (a child it restricts), the sockets of the browser's relay and of the
+//! command line, and its journal. Nothing it does writes to a project.
 
 pub mod admin;
 pub mod api;
+pub mod changes;
 pub mod clock;
 pub mod config;
+pub mod confirm;
 pub mod dirs;
+pub mod env;
 pub mod journal;
 pub mod peer;
 pub mod policy;
@@ -70,6 +74,7 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
         peer::relay_next_to_me(),
     );
     let _ = slot.set(Arc::downgrade(&sup));
+    sup.set_login_shell(env::capture::login_shell());
     if let Some(problem) = config_problem {
         log.warn("config.toml was not used; starting without projects");
         sup.add_problem(problem);

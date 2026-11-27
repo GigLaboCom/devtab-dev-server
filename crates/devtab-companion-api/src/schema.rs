@@ -7,10 +7,11 @@ use crate::errors::ErrorCode;
 use crate::events::EVENTS;
 use crate::limits::Limits;
 use crate::methods::{
-    CompanionState, DiffParams, DiffSides, Empty, FileText, FindParams, FoundFile, GitHunks,
-    GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams,
-    NoParams, PathParams, PointParams, ProjectParams, ProjectStateResult, ProjectSummary,
-    SearchDone, SearchFile, SearchParams, TreeList,
+    ClassResult, CompanionState, DiffParams, DiffSides, Empty, EnvCaptured, FileText, FindParams,
+    FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject,
+    HistoryProjectParams, LocationSummary, NoParams, PathParams, PointParams, ProjectParams,
+    ProjectStateResult, ProjectSummary, RequestAddParams, RequestAdded, SearchDone, SearchFile,
+    SearchParams, TreeList,
 };
 use schemars::{Schema, schema_for};
 use serde_json::{Value, json};
@@ -24,6 +25,19 @@ pub enum Scope {
     Companion,
     /// Any added project (view or mine).
     AnyProject,
+    /// A writable ("mine") project only; a view project answers `not-mine`.
+    MineProject,
+}
+
+impl Scope {
+    /// The scope as the contract names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Scope::Companion => "companion",
+            Scope::AnyProject => "project",
+            Scope::MineProject => "mine",
+        }
+    }
 }
 
 /// One method of the API.
@@ -167,6 +181,57 @@ pub const METHODS: &[MethodInfo] = &[
         result: || schema_for!(HistoryContent),
         stream: None,
     },
+    MethodInfo {
+        name: "locations.list",
+        scope: Scope::Companion,
+        summary: "The trusted folders, read-only: no method creates, changes or removes one.",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(Vec<LocationSummary>),
+        stream: None,
+    },
+    MethodInfo {
+        name: "project.requestAdd",
+        scope: Scope::Companion,
+        summary: "Asks to add a folder (an absolute path). Inside a trusted folder: added at once. Elsewhere: only \
+                  after the person confirms in the companion's window; every refusal of the folder is `not-found`.",
+        params: || schema_for!(RequestAddParams),
+        result: || schema_for!(RequestAdded),
+        stream: None,
+    },
+    MethodInfo {
+        name: "project.requestMine",
+        scope: Scope::AnyProject,
+        summary: "Asks to make a project writable (\"mine\"): at once inside a writable trusted folder, otherwise \
+                  only after the person confirms in the companion's window.",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(ClassResult),
+        stream: None,
+    },
+    MethodInfo {
+        name: "project.setView",
+        scope: Scope::MineProject,
+        summary: "Makes a writable project read-only (\"view\") at once; a trusted folder does not raise it again.",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(ClassResult),
+        stream: None,
+    },
+    MethodInfo {
+        name: "project.remove",
+        scope: Scope::AnyProject,
+        summary: "Removes a project from the companion at once; nothing in its folder is touched, its history stays.",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
+        name: "env.requestCapture",
+        scope: Scope::Companion,
+        summary: "Asks to capture the environment from the login shell again; only after the person confirms in the \
+                  companion's window (`devtab env capture` in a terminal needs none).",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(EnvCaptured),
+        stream: None,
+    },
 ];
 
 /// The names of every method, as `welcome.methods` lists them.
@@ -188,7 +253,7 @@ pub fn contract_files() -> BTreeMap<String, String> {
         let mut doc = json!({
             "method": m.name,
             "summary": m.summary,
-            "scope": match m.scope { Scope::Companion => "companion", Scope::AnyProject => "project" },
+            "scope": m.scope.as_str(),
             "params": (m.params)(),
             "result": (m.result)(),
         });
@@ -331,8 +396,40 @@ pub fn api_markdown() -> String {
          `protected-path` and never read or listed. History points are served only for regular files inside the \
          project.\n\n",
     );
+    classes_sections(&mut s);
     reference_tables(&mut s);
     s
+}
+
+/// The sections of `docs/api.md` about versions of a file, classes, trusted folders and confirmations.
+fn classes_sections(s: &mut String) {
+    s.push_str("## Versions of a file\n\n");
+    s.push_str(
+        "`file.read.hash`, `git.hunks.diskHash` and `git.status.diskHash` are one hash: SHA-256 (hex) of the \
+         file's text as `file.read` returns it — decoded from its encoding, without a byte order mark, with `\\n` \
+         line ends. A later write compares it with the file on disk before writing. A change of only the line \
+         ends or the encoding on disk does not change it. Binary files have none (`null`).\n\n",
+    );
+    s.push_str("## Classes, trusted folders and confirmations\n\n");
+    s.push_str(
+        "A project is `view` (read-only) or `mine` (writable; the methods that write come in later versions). \
+         `via` says how it got its class: `terminal` (a command in the person's terminal), `dialog` (the \
+         companion's window), `location` (a trusted folder) or `person` (the person made it read-only; a trusted \
+         folder does not raise it again). The person creates and removes trusted folders in a terminal \
+         (`devtab trust`, `devtab untrust`); the page only reads them (`locations.list`) — no method creates, \
+         changes or removes one.\n\n\
+         `project.requestAdd`, `project.requestMine` and `env.requestCapture` ask the person. Inside a writable \
+         trusted folder `project.requestAdd` and `project.requestMine` need no window (except for a folder inside \
+         another added project or whose `.git` is a file). Otherwise the companion shows its own window — the page \
+         cannot answer it. This version has no window yet: such requests answer `confirmation-unavailable` with \
+         `data.command`, the command to run in a terminal instead. When a window is shown: one at a time \
+         (`confirmation-busy`); no new request about the same folder within 30 seconds of a decline \
+         (`rate-limited`); after three declines in ten minutes the page's requests are refused \
+         (`confirmation-unavailable`, `reason: requests-off`) until `devtab resume-requests`; a window not \
+         answered within 120 seconds is a decline; `cancel` closes it. Every refusal of the folder by \
+         `project.requestAdd` — no such folder, not a repository, not allowed — is the same `not-found`, so that \
+         the answer does not tell whether a path exists.\n\n",
+    );
 }
 
 /// The tables of methods, events and errors of `docs/api.md`.
@@ -342,14 +439,15 @@ fn reference_tables(s: &mut String) {
         let scope = match m.scope {
             Scope::Companion => "companion",
             Scope::AnyProject => "any project",
+            Scope::MineProject => "mine project",
         };
         let stream = if m.stream.is_some() { " Streams." } else { "" };
         let _ = writeln!(s, "| `{}` | {scope} | {}{stream} |", m.name, m.summary);
     }
     s.push_str(
-        "\nA method not in this table — including every method that writes, which later versions of the \
-         companion add — is answered with `unknown-method`. Parameters and results: \
-         `contract/companion-api-v1/methods/<method>.schema.json`.\n\n",
+        "\nA method not in this table — including every method that writes to a project, which later versions of \
+         the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion \
+         offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.\n\n",
     );
     s.push_str("## Events\n\n| Event | When |\n|---|---|\n");
     for e in EVENTS {
@@ -357,10 +455,10 @@ fn reference_tables(s: &mut String) {
     }
     s.push_str("\n## Errors\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n");
     for c in ErrorCode::ALL {
-        let since = if c.since() == "read" {
-            "this version"
-        } else {
+        let since = if c.since() == "write" {
             "later (writes)"
+        } else {
+            "this version"
         };
         let _ = writeln!(
             s,
@@ -398,6 +496,55 @@ mod tests {
                 "trust",
             ] {
                 assert!(!m.name.contains(word), "{} looks like a write", m.name);
+            }
+        }
+    }
+
+    /// Every property name anywhere in a schema (definitions included).
+    fn properties(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(map) => {
+                if let Some(Value::Object(props)) = map.get("properties") {
+                    out.extend(props.keys().cloned());
+                }
+                for child in map.values() {
+                    properties(child, out);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|i| properties(i, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn no_method_creates_changes_or_removes_a_trusted_folder() {
+        // The page reads trusted folders and never changes them (§3.7): the only method about them lists them and
+        // takes nothing; no method's parameters can name a folder to trust, a mode or a name.
+        let about_locations: Vec<&str> = METHODS
+            .iter()
+            .map(|m| m.name)
+            .filter(|n| n.starts_with("location") || n.contains("trust"))
+            .collect();
+        assert_eq!(about_locations, ["locations.list"]);
+        for m in METHODS {
+            let params = serde_json::to_value((m.params)()).unwrap();
+            let mut names = Vec::new();
+            properties(&params, &mut names);
+            for name in &names {
+                let folded = name.to_ascii_lowercase();
+                for word in ["location", "trust", "mode", "name", "folder", "writable"] {
+                    assert!(
+                        !folded.contains(word),
+                        "{} takes `{name}`: a parameter that could change trusted folders",
+                        m.name
+                    );
+                }
+            }
+            if m.name == "locations.list" {
+                assert!(names.is_empty(), "locations.list takes parameters");
+            }
+            if m.name == "project.requestAdd" {
+                assert_eq!(names, ["path"], "project.requestAdd takes only a path");
             }
         }
     }

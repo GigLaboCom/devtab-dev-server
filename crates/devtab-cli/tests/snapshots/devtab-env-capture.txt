@@ -1,0 +1,24 @@
+The supervisor runs your login shell (SHELL, or your account's shell) as `-ilc`, in your home folder
+— not here: version managers read the current folder's settings — with stdin closed, and gives it 10
+seconds. It keeps only PATH (empty and relative entries dropped), LANG, LC_CTYPE and GNUPGHOME, and
+remembers the first git on that PATH. Everything else your shell prints, tokens and keys included,
+is dropped at once: never stored, never logged.
+
+The page can ask for the same ("capture again"); that needs the companion's window, which this
+version does not have.
+
+What changes on this machine: the captured values and their time in config.toml.
+
+To undo: capture again.
+
+Usage: devtab env capture
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab env capture
+
+Exit codes: 0 captured; 1 the shell did not finish or printed nothing; 4 the companion is not
+running.

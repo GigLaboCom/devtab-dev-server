@@ -2,32 +2,50 @@
 .el .ds Aq '
 .TH devtab-add 1  "devtab-add " 
 .SH NAME
-devtab\-add \- Add a project for reading: the current folder, or a folder inside it
+devtab\-add \- Add a project: read\-only, or writable with \-\-write; the current folder by default
 .SH SYNOPSIS
-\fBdevtab add\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH\fR] 
+\fBdevtab add\fR [\fB\-\-write\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH\fR] 
 .SH DESCRIPTION
-Adds a git repository to the companion as a view project. The extension\*(Aqs Projects page can then read it: the file tree (ignored files dimmed, .git never shown), files — secrets such as .env included, marked and read\-only — search, git status, diffs and local history. Nothing is written to the project and nothing in it is run: no hooks, no language servers, no project settings.
+Adds a git repository to the companion. The extension\*(Aqs Projects page can then read it: the file tree (ignored files dimmed, .git never shown), files — secrets such as .env included, marked and read\-only — search, git status, diffs and local history. Nothing in the project is run: no hooks, no language servers, no project settings.
 .PP
-The path must be the current folder or inside it (run the command from the project). It must be a git repository (a .git folder, or a worktree whose main repository is added), not your home folder or a folder above it, not inside ~/Library, ~/.ssh, ~/.gnupg, ~/.config, ~/.aws or ~/.kube or a system folder, and on a local volume.
+Classes:
+  view   read\-only, the default outside trusted folders: the page reads, nothing more.
+  mine   writable, with \-\-write or inside a writable trusted folder (`devtab trust`). Later companion versions let
+         the page change and create files in writable projects, commit and push — a commit runs the repository\*(Aqs
+         hooks. This version does not write yet.
+An added project with \-\-write becomes writable. A project you made read\-only (`devtab read\-only`) stays read\-only inside a trusted folder until you run \-\-write.
+.PP
+Without a window: the current folder or a folder inside it (your home folder as the current folder does not count: it says nothing about which project you mean); with \-\-write also a folder inside a writable trusted folder. For another folder, \-\-write asks you on this terminal to type the folder\*(Aqs name; without a terminal it is refused (another program could run devtab too). A read\-only add needs no confirmation.
+.PP
+The folder must be a git repository (a .git folder, or a worktree whose main repository is added — and writable first, for \-\-write), not your home folder or a folder above it, not inside ~/Library, ~/.ssh, ~/.gnupg, ~/.config, ~/.aws or ~/.kube or a system folder, and on a local volume.
 .PP
 What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml; the server starts keeping a local history of the project\*(Aqs files (in the companion\*(Aqs state folder).
 .PP
-What the browser page can do now: read every file of this project, secrets included (it cannot write).
+What the browser page can do now: read every file of this project, secrets included; with \-\-write, what later versions allow in writable projects.
 .PP
-To undo: `devtab remove` in the same folder.
+To undo: `devtab read\-only` takes writing back; `devtab remove` removes the project.
 .SH OPTIONS
+.TP
+\fB\-\-write\fR
+Make the project writable ("mine"). Without a window for the current folder or a folder inside it, and inside a writable trusted folder; for another folder you type its name to confirm
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .TP
 [\fIPATH\fR] [default: .]
-The project\*(Aqs folder: the current folder (the default) or a folder inside it
+The project\*(Aqs folder (default: the current folder)
 .SH EXTRA
 Examples:
-  Add the project you are in:
+  Add the project you are in, read\-only:
   $ cd ~/code/app && devtab add
+
+  Add it writable (or make an added project writable):
+  $ cd ~/code/app && devtab add \-\-write
 
   Add a repository inside the current folder:
   $ cd ~/code && devtab add app
 
-Exit codes: 0 added (or already added); 3 refused (the message says which rule); 4 the companion is not running.
+  Make a project in another folder writable (you type its name to confirm):
+  $ devtab add \-\-write ~/code/other
+
+Exit codes: 0 added (or already added); 3 refused (the message says which rule) or not confirmed; 4 the companion is not running.

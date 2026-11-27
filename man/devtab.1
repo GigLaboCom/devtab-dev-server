@@ -6,16 +6,20 @@ devtab \- The DevTab.Dev companion: lets the extension\*(Aqs Projects page read 
 .SH SYNOPSIS
 \fBdevtab\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
-The DevTab.Dev companion lets the extension\*(Aqs Projects page look at local git repositories: the file tree, files, search, status, diffs and local history. This version only reads: nothing it does writes to a project.
+The DevTab.Dev companion lets the extension\*(Aqs Projects page look at local git repositories: the file tree, files, search, status, diffs and local history. Nothing it does writes to a project in this version.
+.PP
+Each project you add is read\-only ("view") or writable ("mine"); writable projects are what later versions let the page write to. You decide in your terminal: `devtab add` in a project\*(Aqs folder adds it read\-only, `devtab add \-\-write` writable, and `devtab trust <folder>` makes every project you add inside a folder writable. The page can only ask; what it asks outside trusted folders needs the companion\*(Aqs window, which this version does not have yet (the page then shows the command to run instead).
 .PP
 It is three programs: `devtabd`, the supervisor, which runs the pinned openidea\-server in its restricted mode and decides what the browser may do; `devtab\-host`, the relay Chrome starts for the extension; and `devtab`, this command line. Everything they keep is in ~/Library/Application Support/DevTab.Dev/.
 .PP
 Commands by group:
-  Setting up:    init, install\-host
-  Projects:      add, remove, list
-  Running:       start, stop, status
-  Diagnosing:    doctor, journal, about
-  Shell:         completions
+  Setting up:       init, install\-host
+  Projects:         add, read\-only, remove, list
+  Trusted folders:  trust, untrust
+  Environment:      env capture, env show
+  Running:          start, stop, status, resume\-requests
+  Diagnosing:       doctor, journal, about
+  Shell:            completions
 .PP
 Documentation: docs/guide/ in the companion\*(Aqs repository; `devtab help <command>` for each command.
 .SH OPTIONS
@@ -31,13 +35,25 @@ devtab\-init(1)
 Set up the companion once: start its background agent and connect it to the browser
 .TP
 devtab\-add(1)
-Add a project for reading: the current folder, or a folder inside it
+Add a project: read\-only, or writable with \-\-write; the current folder by default
+.TP
+devtab\-read\-only(1)
+Make a project read\-only ("view") at once
 .TP
 devtab\-remove(1)
 Remove a project from the companion (nothing in the project is touched)
 .TP
 devtab\-list(1)
 List the projects with their class, state and folder
+.TP
+devtab\-trust(1)
+Trust a folder: projects added inside it are writable without asking; or list trusted folders
+.TP
+devtab\-untrust(1)
+Stop trusting a folder; projects writable only through it become read\-only
+.TP
+devtab\-env(1)
+The environment git hooks will run with: capture it, show it
 .TP
 devtab\-status(1)
 Show whether the companion and its server run, and how many projects it has
@@ -47,6 +63,9 @@ Check the installation and the running companion, and say what to fix
 .TP
 devtab\-journal(1)
 Print the companion\*(Aqs action journal (no paths, no contents)
+.TP
+devtab\-resume\-requests(1)
+Accept the page\*(Aqs requests for confirmation again after three declines
 .TP
 devtab\-install\-host(1)
 Register the companion with the browsers (Native Messaging host manifests)
@@ -58,7 +77,7 @@ devtab\-stop(1)
 Stop the companion and its server
 .TP
 devtab\-about(1)
-Print versions, the pinned server, and its licence and notices
+Print versions, licences, and the pinned server\*(Aqs notices
 .TP
 devtab\-completions(1)
 Print shell completions for devtab
@@ -69,13 +88,13 @@ Print this message or the help of the given subcommand(s)
 Examples:
   $ devtab init \-\-extension\-id abcdefghijklmnopabcdefghijklmnop
   $ cd ~/code/app && devtab add
-  $ devtab status
+  $ devtab trust ~/work \-\-name Work
 
 Exit codes:
   0  done
   1  failed (the message says why and which command fixes it)
   2  wrong usage
-  3  refused by the companion\*(Aqs rules
+  3  refused by the companion\*(Aqs rules, or not confirmed
   4  the companion is not running (`devtab start`, or `devtab init` the first time)
 .SH VERSION
 v0.1.0

@@ -1,0 +1,24 @@
+Removes a trusted folder. Projects that were writable only through it become read-only at once;
+projects made writable on their own (`devtab add --write`, the companion's window) stay writable.
+Nothing is removed from the projects list and nothing in the folder is touched. Lowering needs no
+confirmation.
+
+What changes on this machine: the folder leaves config.toml.
+
+To undo: `devtab trust <folder>`.
+
+Usage: devtab untrust <FOLDER|NAME>
+
+Arguments:
+  <FOLDER|NAME>
+          The trusted folder, or its name
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab untrust ~/work
+  $ devtab untrust Work
+
+Exit codes: 0 done; 1 no such trusted folder; 4 the companion is not running.

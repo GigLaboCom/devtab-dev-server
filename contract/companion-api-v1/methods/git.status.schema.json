@@ -36,7 +36,7 @@
             "$ref": "#/$defs/Change"
           },
           "diskHash": {
-            "description": "SHA-256 (hex) of the file's bytes on disk; null when deleted, not a regular file or above the text limit.",
+            "description": "The version of the file on disk: SHA-256 (hex) of its text as `file.read` returns it (decoded, without a\nbyte order mark, `\\n` line ends) — the same hash as `file.read.hash` and `git.hunks.diskHash`. Null when\nthe file is deleted, not a regular file, binary or above the text limit.",
             "type": [
               "string",
               "null"

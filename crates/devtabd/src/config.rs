@@ -1,10 +1,12 @@
 //! `config.toml` (0600): the projects with their canonical roots and classes, the ids of removed projects (a
-//! project added again gets its id back), the server binary and the deletion policy. Versioned.
+//! project added again gets its id back), the trusted folders, the environment captured from the login shell, the
+//! server binary and the deletion policy. Versioned.
 
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
-use devtab_companion_api::methods::{ProjectClass, Via};
+use devtab_companion_api::methods::{CreatedVia, LocationMode, ProjectClass, Via};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const CONFIG_VERSION: u32 = 1;
@@ -21,10 +23,16 @@ pub struct Config {
     /// Overrides of the API limits (the defaults are documented in docs/api.md).
     #[serde(default)]
     pub limits: Limits,
+    /// The environment captured from the person's login shell (`devtab init`, `devtab env capture`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<CapturedEnv>,
     #[serde(default)]
     pub projects: Vec<ProjectEntry>,
     #[serde(default)]
     pub removed: Vec<RemovedEntry>,
+    /// Trusted folders (§3.7): changed only from the command line or the companion's window.
+    #[serde(default)]
+    pub locations: Vec<LocationEntry>,
 }
 
 fn default_delete() -> String {
@@ -39,6 +47,11 @@ pub struct ServerSection {
     pub binary: Option<PathBuf>,
 }
 
+/// A project as stored. `class` and `via` are what was granted to the project itself: `mine` with `terminal` or
+/// `dialog` (writable by the person's command or window), or `view` with how it was added (`terminal`, `dialog`,
+/// `location`) or `person` (made read-only by the person). Being writable through a trusted folder is not stored:
+/// it follows from the folders (`policy::classes::effective`), so removing a folder lowers exactly the projects
+/// that were writable only through it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectEntry {
@@ -48,6 +61,33 @@ pub struct ProjectEntry {
     pub class: ProjectClass,
     pub via: Via,
     pub added_ms: u64,
+}
+
+/// A trusted folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocationEntry {
+    /// `l_` and 10 base32 characters (the journal names folders by id, never by path).
+    pub id: String,
+    /// Canonical path.
+    pub path: PathBuf,
+    pub name: String,
+    pub mode: LocationMode,
+    pub created_ms: u64,
+    pub created_via: CreatedVia,
+}
+
+/// What was taken from the login shell: only `PATH` (cleaned) and the named variables.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapturedEnv {
+    pub captured_ms: u64,
+    pub path: Vec<String>,
+    #[serde(default)]
+    pub vars: BTreeMap<String, String>,
+    /// The first `git` on `path`.
+    #[serde(default)]
+    pub git: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,8 +104,10 @@ impl Default for Config {
             delete: default_delete(),
             server: ServerSection::default(),
             limits: Limits::default(),
+            env: None,
             projects: Vec::new(),
             removed: Vec::new(),
+            locations: Vec::new(),
         }
     }
 }
@@ -96,6 +138,27 @@ impl Config {
                 "config.toml: delete = \"{}\": only \"trash\" is supported in this version",
                 config.delete
             )));
+        }
+        for p in &config.projects {
+            // Writable through a trusted folder is never stored (it follows from the folders).
+            if p.class == ProjectClass::Mine && !matches!(p.via, Via::Terminal | Via::Dialog) {
+                return Err(ConfigError(format!(
+                    "config.toml: project {} is stored writable through {:?}; only terminal or dialog can be",
+                    p.id, p.via
+                )));
+            }
+        }
+        let mut names: Vec<String> = config
+            .locations
+            .iter()
+            .map(|l| crate::policy::fold::fold(&l.name))
+            .collect();
+        names.sort();
+        names.dedup();
+        if names.len() != config.locations.len() {
+            return Err(ConfigError(
+                "config.toml: two trusted folders have the same name".into(),
+            ));
         }
         Ok(config)
     }
@@ -141,13 +204,22 @@ impl Config {
 
 /// A new project id: `p_` and 10 base32 characters from the system's random source.
 pub fn new_project_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("p_", taken)
+}
+
+/// A new trusted folder id: `l_` and 10 base32 characters.
+pub fn new_location_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("l_", taken)
+}
+
+fn new_id(prefix: &str, taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     use std::io::Read as _;
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     let mut random = std::fs::File::open("/dev/urandom")?;
     loop {
         let mut bytes = [0u8; 10];
         random.read_exact(&mut bytes)?;
-        let id: String = std::iter::once("p_".to_owned())
+        let id: String = std::iter::once(prefix.to_owned())
             .chain(
                 bytes
                     .iter()
@@ -179,6 +251,48 @@ mod tests {
                 .contains("only \"trash\" is supported in this version"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_full_configuration_round_trips_and_a_stage_two_one_still_parses() {
+        let mut c = Config::default();
+        c.projects.push(ProjectEntry {
+            id: "p_abcdefgh23".into(),
+            root: "/r/a".into(),
+            class: ProjectClass::Mine,
+            via: Via::Dialog,
+            added_ms: 1,
+        });
+        c.locations.push(LocationEntry {
+            id: "l_abcdefgh23".into(),
+            path: "/r".into(),
+            name: "Work".into(),
+            mode: LocationMode::ReadOnly,
+            created_ms: 2,
+            created_via: CreatedVia::Init,
+        });
+        c.env = Some(CapturedEnv {
+            captured_ms: 3,
+            path: vec!["/usr/bin".into()],
+            vars: [("LANG".to_owned(), "en_US.UTF-8".to_owned())].into(),
+            git: Some("/usr/bin/git".into()),
+        });
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        let old = "version = 1\n\n[[projects]]\nid = \"p_abcdefgh23\"\nroot = \"/r/a\"\nclass = \"view\"\n\
+                   via = \"terminal\"\nadded_ms = 5\n";
+        assert_eq!(Config::parse(old).unwrap().projects.len(), 1);
+    }
+
+    #[test]
+    fn writable_through_a_folder_is_never_stored_and_names_are_unique() {
+        let bad = "version = 1\n\n[[projects]]\nid = \"p_abcdefgh23\"\nroot = \"/r/a\"\nclass = \"mine\"\n\
+                   via = \"location\"\nadded_ms = 5\n";
+        assert!(Config::parse(bad).is_err());
+        let twice = "version = 1\n\n[[locations]]\nid = \"l_a\"\npath = \"/a\"\nname = \"Work\"\nmode = \"write\"\n\
+                     created_ms = 1\ncreated_via = \"terminal\"\n\n[[locations]]\nid = \"l_b\"\npath = \"/b\"\n\
+                     name = \"work\"\nmode = \"write\"\ncreated_ms = 1\ncreated_via = \"terminal\"\n";
+        assert!(Config::parse(twice).is_err());
     }
 
     #[test]

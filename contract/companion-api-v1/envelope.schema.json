@@ -286,12 +286,12 @@
           },
           {
             "const": "confirmation-declined",
-            "description": "The person declined in the companion's window.",
+            "description": "The person declined in the companion's window, or did not answer within 120 seconds.",
             "type": "string"
           },
           {
             "const": "confirmation-unavailable",
-            "description": "No graphical session to show the companion's window.",
+            "description": "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead.",
             "type": "string"
           },
           {

@@ -1,0 +1,24 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-env-capture 1  "devtab-env-capture " 
+.SH NAME
+devtab\-env\-capture \- Capture PATH and named variables from your login shell now
+.SH SYNOPSIS
+\fBdevtab env capture\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+The supervisor runs your login shell (SHELL, or your account\*(Aqs shell) as `\-ilc`, in your home folder — not here: version managers read the current folder\*(Aqs settings — with stdin closed, and gives it 10 seconds. It keeps only PATH (empty and relative entries dropped), LANG, LC_CTYPE and GNUPGHOME, and remembers the first git on that PATH. Everything else your shell prints, tokens and keys included, is dropped at once: never stored, never logged.
+.PP
+The page can ask for the same ("capture again"); that needs the companion\*(Aqs window, which this version does not have.
+.PP
+What changes on this machine: the captured values and their time in config.toml.
+.PP
+To undo: capture again.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab env capture
+
+Exit codes: 0 captured; 1 the shell did not finish or printed nothing; 4 the companion is not running.

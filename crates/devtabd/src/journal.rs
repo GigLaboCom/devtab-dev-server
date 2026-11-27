@@ -24,6 +24,10 @@ pub struct Action {
     /// `ok` or an error code.
     pub outcome: String,
     pub ms: u64,
+    /// For changes of a class or a trusted folder: before, after, how it was confirmed (`terminal-cwd`, `tty`,
+    /// `dialog`, `location:<id>`, `person`), the folder's id — never a path or a name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<serde_json::Value>,
 }
 
 struct RotatingFile {
@@ -79,6 +83,19 @@ impl Journal {
         outcome: &str,
         ms: u64,
     ) {
+        self.record_detail(channel, method, project, outcome, ms, None);
+    }
+
+    /// A line with a detail (see [`Action::detail`]).
+    pub fn record_detail(
+        &self,
+        channel: &'static str,
+        method: &str,
+        project: Option<&str>,
+        outcome: &str,
+        ms: u64,
+        detail: Option<serde_json::Value>,
+    ) {
         let action = Action {
             time_ms: self.clock.now_ms(),
             channel,
@@ -86,6 +103,7 @@ impl Journal {
             project: project.map(str::to_owned),
             outcome: outcome.to_owned(),
             ms,
+            detail,
         };
         if let Ok(line) = serde_json::to_string(&action) {
             self.file.append(&line);

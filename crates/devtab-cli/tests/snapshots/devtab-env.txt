@@ -1,0 +1,28 @@
+Later companion versions commit with git, and git runs the repository's hooks; hooks need your tools
+(node, npx, linters) on PATH. The companion takes PATH and a few named variables from your login
+shell once, when you say so, and keeps them; it never reads your shell in the background.
+
+  devtab env capture   run your login shell now and keep PATH, LANG, LC_CTYPE, GNUPGHOME
+  devtab env show      print what was captured
+
+What changes on this machine: `capture` writes the captured values to config.toml; `show` changes
+nothing.
+
+To undo: capture again after changing your shell's startup files.
+
+Usage: devtab env <COMMAND>
+
+Commands:
+  capture  Capture PATH and named variables from your login shell now
+  show     Print the captured environment
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab env capture
+  $ devtab env show
+
+Exit codes: 0 done; 1 the capture failed (the message says why); 4 the companion is not running.

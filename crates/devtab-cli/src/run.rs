@@ -1,16 +1,20 @@
 //! What each command does.
 
 use crate::cli::{
-    AboutArgs, AddArgs, Cli, Command, CompletionsArgs, DoctorArgs, InitArgs, InstallHostArgs,
-    JournalArgs, RemoveArgs, Shell,
+    AboutArgs, AddArgs, Cli, Command, CompletionsArgs, DoctorArgs, EnvArgs, EnvCommand, InitArgs,
+    InstallHostArgs, JournalArgs, ReadOnlyArgs, RemoveArgs, Shell, TrustArgs, UntrustArgs,
 };
+use crate::elevate;
 use crate::install::{
     companion_binary, found_browsers, manifest, manifest_path, origin_for, plist, read_host_config,
     write_file,
 };
-use devtab_companion_api::admin::{Added, AdminRequest, AdminResponse, Check, ProjectLine, Status};
+use devtab_companion_api::admin::{
+    Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, ProjectLine, Status, Trusted,
+};
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
+use devtab_companion_api::methods::{CreatedVia, LocationMode};
 use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL};
 use serde_json::Value;
 use std::os::unix::fs::MetadataExt;
@@ -26,6 +30,7 @@ pub const EXIT_NOT_RUNNING: u8 = 4;
 const PIN_TOML: &str = include_str!("../../../pins/openidea-server.toml");
 const SERVER_LICENSE: &str = include_str!("../../../licenses/openidea-server/LICENSE");
 const SERVER_NOTICE: &str = include_str!("../../../licenses/openidea-server/NOTICE");
+const COMPANION_LICENSE: &str = include_str!("../../../LICENSE.md");
 
 /// A command's failure: the exit code and the message (which names the command that fixes it).
 pub struct Fail(pub u8, pub String);
@@ -43,9 +48,17 @@ fn not_running() -> Fail {
     )
 }
 
-/// Sends one request on `admin.sock`.
+/// Sends one request on `admin.sock`, answers the confirmation it may ask for on this terminal, and returns the
+/// answer.
 pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
-    let mut stream = connect_in(&layout.run(), ADMIN_SOCKET).map_err(|e| {
+    // The socket is reached by its name inside its folder (a socket path is short); the current folder is then
+    // set back, because the supervisor reads it from the system to tell "this folder" from "another folder".
+    let here = std::env::current_dir().ok();
+    let connected = connect_in(&layout.run(), ADMIN_SOCKET);
+    if let Some(here) = &here {
+        let _ = std::env::set_current_dir(here);
+    }
+    let mut stream = connected.map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             fail(
                 EXIT_REFUSED,
@@ -57,23 +70,41 @@ pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
     })?;
     let body = serde_json::to_vec(request).map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
     write_frame(&mut stream, &body, 1 << 20).map_err(|_| not_running())?;
-    let answer = read_frame(&mut stream, 16 << 20)
-        .map_err(|_| not_running())?
-        .ok_or_else(not_running)?;
-    match serde_json::from_slice::<AdminResponse>(&answer) {
-        Ok(AdminResponse::Ok { result }) => Ok(result),
-        Ok(AdminResponse::Error { code, message }) => {
-            let exit = if code == "refused" || code == "peer-not-allowed" {
-                EXIT_REFUSED
-            } else {
-                EXIT_FAILED
-            };
-            Err(fail(exit, message))
+    loop {
+        let answer = read_frame(&mut stream, 16 << 20)
+            .map_err(|_| not_running())?
+            .ok_or_else(not_running)?;
+        match serde_json::from_slice::<AdminResponse>(&answer) {
+            Ok(AdminResponse::Ok { result }) => return Ok(result),
+            Ok(AdminResponse::Error { code, message }) => {
+                let exit = if matches!(
+                    code.as_str(),
+                    "refused"
+                        | "peer-not-allowed"
+                        | "confirmation-declined"
+                        | "confirmation-unavailable"
+                        | "confirmation-busy"
+                ) {
+                    EXIT_REFUSED
+                } else {
+                    EXIT_FAILED
+                };
+                return Err(fail(exit, message));
+            }
+            Ok(AdminResponse::Confirm { lines, answer }) => {
+                let typed = elevate::ask(&lines, &answer);
+                let reply =
+                    serde_json::to_vec(&devtab_companion_api::admin::ConfirmAnswer { typed })
+                        .map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
+                write_frame(&mut stream, &reply, 1 << 20).map_err(|_| not_running())?;
+            }
+            Err(_) => {
+                return Err(fail(
+                    EXIT_FAILED,
+                    "the companion's answer was not understood; is it the same version? (`devtab about`)",
+                ));
+            }
         }
-        Err(_) => Err(fail(
-            EXIT_FAILED,
-            "the companion's answer was not understood; is it the same version? (`devtab about`)",
-        )),
     }
 }
 
@@ -90,8 +121,13 @@ pub fn run(cli: Cli) -> ExitCode {
     let result = match cli.command {
         Command::Init(a) => init(&layout, &a),
         Command::Add(a) => add(&layout, &a),
+        Command::ReadOnly(a) => read_only(&layout, &a),
         Command::Remove(a) => remove(&layout, &a),
         Command::List => list(&layout),
+        Command::Trust(a) => trust(&layout, &a),
+        Command::Untrust(a) => untrust(&layout, &a),
+        Command::Env(a) => env(&layout, &a),
+        Command::ResumeRequests => resume_requests(&layout),
         Command::Status => status(&layout),
         Command::Doctor(a) => doctor(&layout, &a),
         Command::Journal(a) => journal(&layout, &a),
@@ -115,50 +151,105 @@ fn canonical(path: &Path) -> Result<PathBuf, Fail> {
         .map_err(|_| fail(EXIT_FAILED, format!("no such folder: {}", path.display())))
 }
 
-fn add(layout: &Layout, a: &AddArgs) -> Done {
+fn absolute(path: &Path) -> Result<PathBuf, Fail> {
     let cwd = std::env::current_dir()
-        .and_then(std::fs::canonicalize)
         .map_err(|_| fail(EXIT_FAILED, "the current folder cannot be resolved"))?;
-    let path = canonical(&cwd.join(&a.path))?;
-    if !path.starts_with(&cwd) {
-        return Err(fail(
-            EXIT_REFUSED,
-            "in this version a project is added from inside it: `cd` to the project and run `devtab add`",
-        ));
+    Ok(cwd.join(path))
+}
+
+fn class_words(class: &str) -> &'static str {
+    if class == "mine" {
+        "writable"
+    } else {
+        "read-only"
     }
+}
+
+fn add(layout: &Layout, a: &AddArgs) -> Done {
+    let path = canonical(&absolute(&a.path)?)?;
     let added: Added = parse(admin(
         layout,
         &AdminRequest::Add {
             path: path.to_string_lossy().into_owned(),
-            cwd: cwd.to_string_lossy().into_owned(),
+            write: a.write,
+            tty: elevate::has_terminal(),
         },
     )?)?;
+    let folder = added
+        .location
+        .as_deref()
+        .map(|l| format!(", in the trusted folder {l}"))
+        .unwrap_or_default();
     if added.new {
         println!(
-            "Added {} as {} ({}): the Projects page can now read it.",
-            added.display_path, added.id, added.class
+            "Added {} as {}: {} ({}, via {}{folder}).",
+            added.display_path,
+            added.id,
+            class_words(&added.class),
+            added.class,
+            added.via
         );
-        println!("To undo: devtab remove (in the same folder)");
+    } else if added.changed {
+        println!(
+            "{} ({}) is now {} ({}, via {}{folder}).",
+            added.display_path,
+            added.id,
+            class_words(&added.class),
+            added.class,
+            added.via
+        );
     } else {
         println!(
-            "{} is already added as {} ({}).",
-            added.display_path, added.id, added.class
+            "{} is already added as {}: {} ({}, via {}{folder}).",
+            added.display_path,
+            added.id,
+            class_words(&added.class),
+            added.class,
+            added.via
         );
+    }
+    if added.class == "mine" {
+        println!(
+            "The Projects page can read it, and companion versions that write can write to it. To undo: devtab read-only"
+        );
+    } else {
+        println!("The Projects page can read it. To undo: devtab remove (in the same folder)");
     }
     Ok(())
 }
 
-fn remove(layout: &Layout, a: &RemoveArgs) -> Done {
-    let key = if a.project.starts_with("p_") {
-        a.project.clone()
+fn project_key(project: &str) -> Result<String, Fail> {
+    if project.starts_with("p_") {
+        Ok(project.to_owned())
     } else {
-        let cwd = std::env::current_dir()
-            .map_err(|_| fail(EXIT_FAILED, "the current folder cannot be resolved"))?;
-        canonical(&cwd.join(&a.project))?
+        Ok(canonical(&absolute(Path::new(project))?)?
             .to_string_lossy()
-            .into_owned()
-    };
-    let v = admin(layout, &AdminRequest::Remove { project: key })?;
+            .into_owned())
+    }
+}
+
+fn read_only(layout: &Layout, a: &ReadOnlyArgs) -> Done {
+    let added: Added = parse(admin(
+        layout,
+        &AdminRequest::ReadOnly {
+            project: project_key(&a.project)?,
+        },
+    )?)?;
+    println!(
+        "{} ({}) is read-only: the page can read it, nothing more. A trusted folder does not make it writable again; \
+         `devtab add --write` in its folder does.",
+        added.display_path, added.id
+    );
+    Ok(())
+}
+
+fn remove(layout: &Layout, a: &RemoveArgs) -> Done {
+    let v = admin(
+        layout,
+        &AdminRequest::Remove {
+            project: project_key(&a.project)?,
+        },
+    )?;
     println!(
         "Removed {}. Its history stays; `devtab add` in its folder brings it back.",
         v["id"].as_str().unwrap_or_default()
@@ -172,11 +263,198 @@ fn list(layout: &Layout) -> Done {
         println!("No projects. Add one: cd <project> && devtab add");
     }
     for p in projects {
+        let folder = p.location.map(|l| format!("  [{l}]")).unwrap_or_default();
         println!(
-            "{}  {:<4}  {:<8}  {:<7}  {}",
+            "{}  {:<4}  {:<8}  {:<7}  {}{folder}",
             p.id, p.class, p.via, p.state, p.display_path
         );
     }
+    Ok(())
+}
+
+fn mode_word(mode: LocationMode) -> &'static str {
+    match mode {
+        LocationMode::Write => "write",
+        LocationMode::ReadOnly => "read-only",
+    }
+}
+
+fn print_location(l: &LocationLine) {
+    let lost = if l.lost {
+        "  LOST (moved or became a symlink: run `devtab trust` on it again)"
+    } else {
+        ""
+    };
+    println!(
+        "{:<16}  {:<9}  {}  ({} project(s), {} writable through it; created by {}){lost}",
+        l.name,
+        mode_word(l.mode),
+        l.display_path,
+        l.projects,
+        l.mine_through_it,
+        match l.created_via {
+            CreatedVia::Terminal => "devtab trust",
+            CreatedVia::Dialog => "the companion's window",
+            CreatedVia::Init => "devtab init",
+        }
+    );
+}
+
+fn trust(layout: &Layout, a: &TrustArgs) -> Done {
+    if a.list {
+        let list: Vec<LocationLine> = parse(admin(layout, &AdminRequest::TrustList)?)?;
+        if list.is_empty() {
+            println!("No trusted folders. Trust one: devtab trust ~/work --name Work");
+        }
+        for l in &list {
+            print_location(l);
+        }
+        return Ok(());
+    }
+    let folder = a
+        .folder
+        .as_deref()
+        .ok_or_else(|| fail(EXIT_USAGE, "name a folder, or use --list"))?;
+    let mode = if a.read_only {
+        Some(LocationMode::ReadOnly)
+    } else if a.writable {
+        Some(LocationMode::Write)
+    } else {
+        None
+    };
+    trust_folder(
+        layout,
+        folder,
+        a.name.as_deref(),
+        mode,
+        CreatedVia::Terminal,
+    )
+}
+
+fn trust_folder(
+    layout: &Layout,
+    folder: &Path,
+    name: Option<&str>,
+    mode: Option<LocationMode>,
+    origin: CreatedVia,
+) -> Done {
+    let path = canonical(&absolute(folder)?)?;
+    let t: Trusted = parse(admin(
+        layout,
+        &AdminRequest::Trust {
+            path: path.to_string_lossy().into_owned(),
+            name: name.map(str::to_owned),
+            mode,
+            origin,
+            tty: elevate::has_terminal(),
+        },
+    )?)?;
+    let l = &t.location;
+    match t.action.as_str() {
+        "created" => println!(
+            "Trusted {} as \"{}\" ({}).",
+            l.display_path,
+            l.name,
+            mode_word(l.mode)
+        ),
+        "changed" => println!(
+            "Changed {}: \"{}\" ({}).",
+            l.display_path,
+            l.name,
+            mode_word(l.mode)
+        ),
+        _ => println!(
+            "{} is already trusted as \"{}\" ({}).",
+            l.display_path,
+            l.name,
+            mode_word(l.mode)
+        ),
+    }
+    if l.mode == LocationMode::Write {
+        println!(
+            "Projects you or the page add inside it are writable without asking. {} project(s) became writable.",
+            t.raised
+        );
+    } else {
+        println!(
+            "Projects you or the page add inside it are read-only, without asking. {} project(s) became read-only.",
+            t.lowered
+        );
+    }
+    for w in &t.warnings {
+        println!("warning: {w}");
+    }
+    println!(
+        "To undo: devtab untrust {}",
+        crate::elevate::shell_word(&l.display_path)
+    );
+    Ok(())
+}
+
+fn untrust(layout: &Layout, a: &UntrustArgs) -> Done {
+    // A folder (a path, even one that no longer exists) or a name.
+    let key = if a.location.contains('/') || a.location == "." {
+        let abs = absolute(Path::new(&a.location))?;
+        std::fs::canonicalize(&abs)
+            .unwrap_or(abs)
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        a.location.clone()
+    };
+    let t: Trusted = parse(admin(layout, &AdminRequest::Untrust { location: key })?)?;
+    println!(
+        "{} (\"{}\") is no longer trusted; {} project(s) writable only through it are read-only now.",
+        t.location.display_path, t.location.name, t.lowered
+    );
+    println!(
+        "To undo: devtab trust {}",
+        crate::elevate::shell_word(&t.location.display_path)
+    );
+    Ok(())
+}
+
+fn print_env(e: &EnvShown) {
+    match e.captured_at {
+        Some(ms) => println!("captured   {} (Unix time, seconds)", ms / 1000),
+        None => println!("captured   never: run `devtab env capture`"),
+    }
+    for dir in &e.path {
+        println!("PATH       {dir}");
+    }
+    for (k, v) in &e.vars {
+        println!("{k:<10} {v}");
+    }
+    println!(
+        "git        {}",
+        e.git
+            .as_deref()
+            .unwrap_or("not found on PATH (/usr/bin/git is used)")
+    );
+    println!(
+        "shell      {}",
+        e.shell.as_deref().unwrap_or("unknown (SHELL is not set)")
+    );
+}
+
+fn env(layout: &Layout, a: &EnvArgs) -> Done {
+    match a.command {
+        EnvCommand::Capture => {
+            let e: EnvShown = parse(admin(layout, &AdminRequest::EnvCapture)?)?;
+            println!("Captured from your login shell:");
+            print_env(&e);
+        }
+        EnvCommand::Show => {
+            let e: EnvShown = parse(admin(layout, &AdminRequest::EnvShow)?)?;
+            print_env(&e);
+        }
+    }
+    Ok(())
+}
+
+fn resume_requests(layout: &Layout) -> Done {
+    admin(layout, &AdminRequest::ResumeRequests)?;
+    println!("The companion accepts the page's requests for confirmation again.");
     Ok(())
 }
 
@@ -433,7 +711,8 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
             "   skipped: run `devtab install-host --dev --extension-id <id>` (the id is on chrome://extensions)"
         ),
     }
-    println!("3. State");
+    init_environment_and_questions(layout, a);
+    println!("6. State");
     if a.dry_run {
         println!("   (dry run: nothing was written or started)");
     } else {
@@ -452,6 +731,99 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         "Next: in a project's folder run `devtab add`; then open Projects in the extension and connect."
     );
     Ok(())
+}
+
+/// Steps 3–5 of `init`: the environment, then — only with a terminal and without `--yes` — the questions.
+fn init_environment_and_questions(layout: &Layout, a: &InitArgs) {
+    println!("3. Environment for git hooks");
+    if a.dry_run {
+        println!(
+            "   would run your login shell once, in your home folder, and keep PATH, LANG, LC_CTYPE and GNUPGHOME"
+        );
+    } else {
+        match admin(layout, &AdminRequest::EnvCapture).and_then(parse::<EnvShown>) {
+            Ok(e) => {
+                println!("   captured {} PATH folder(s):", e.path.len());
+                for dir in &e.path {
+                    println!("     {dir}");
+                }
+                println!(
+                    "   git: {}",
+                    e.git
+                        .as_deref()
+                        .unwrap_or("not found on PATH (/usr/bin/git is used)")
+                );
+            }
+            Err(Fail(_, m)) => println!("   not captured: {m}; later: devtab env capture"),
+        }
+    }
+    let ask = !a.yes && !a.dry_run && elevate::has_terminal();
+    println!("4. Trusted folder");
+    if ask {
+        init_trust(layout);
+    } else {
+        println!(
+            "   skipped (nothing is asked with --yes, --dry-run or without a terminal); later: devtab trust <folder>"
+        );
+    }
+    println!("5. This folder");
+    let here = std::env::current_dir().ok();
+    match here.filter(|h| h.join(".git").exists()) {
+        Some(here) if ask => {
+            let shown = layout.display(&here);
+            if elevate::read_line(&format!("   Add {shown} read-only? [y/N] "))
+                .is_some_and(|l| l.trim().eq_ignore_ascii_case("y"))
+            {
+                if let Err(Fail(_, m)) = add(
+                    layout,
+                    &AddArgs {
+                        path: here,
+                        write: false,
+                    },
+                ) {
+                    println!("   not added: {m}");
+                }
+            } else {
+                println!("   not added; later: devtab add");
+            }
+        }
+        Some(_) => {
+            println!("   skipped (nothing is asked); later, in a project's folder: devtab add");
+        }
+        None => println!("   not a git repository; later, in a project's folder: devtab add"),
+    }
+}
+
+/// Step 4 of `init`: the question about a trusted folder; the answer goes through `devtab trust`'s rules.
+fn init_trust(layout: &Layout) {
+    let Some(answer) = elevate::read_line(
+        "   Trust all projects in a folder? (for example ~/work; Enter to skip): ",
+    ) else {
+        return;
+    };
+    let answer = answer.trim();
+    if answer.is_empty() {
+        println!("   skipped; later: devtab trust <folder>");
+        return;
+    }
+    let folder = match answer.strip_prefix("~/") {
+        Some(rest) => layout.home.join(rest),
+        None if answer == "~" => layout.home.clone(),
+        None => PathBuf::from(answer),
+    };
+    let default = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = elevate::read_line(&format!(
+        "   Its name on the Projects page (Enter for {default}): "
+    ))
+    .map(|n| n.trim().to_owned())
+    .filter(|n| !n.is_empty());
+    if let Err(Fail(_, m)) = trust_folder(layout, &folder, name.as_deref(), None, CreatedVia::Init)
+    {
+        println!("   not trusted: {m}");
+    }
 }
 
 fn indent(text: &str) -> String {
@@ -630,7 +1002,13 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
         .and_then(|u| u.get("binary_sha256"))
         .and_then(toml::Value::as_str)
         .unwrap_or("?");
-    println!("devtab {COMPANION_VERSION} (DevTab.Dev companion; this version reads only)");
+    println!(
+        "devtab {COMPANION_VERSION} (DevTab.Dev companion; this version writes nothing to projects)"
+    );
+    println!(
+        "  Licensed under the Fair Core License, Version 1.0, ALv2 Future License (FCL-1.0-ALv2): LICENSE.md of the"
+    );
+    println!("  companion's repository; `devtab about --licence` prints it.");
     println!("openidea-server {version}, SHA-256 {sha}");
     println!(
         "  OpenIDEA's server, licensed under the Apache License 2.0; `devtab about --licence` prints the licence"
@@ -638,7 +1016,8 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
     println!("  and its NOTICE (also in licenses/openidea-server/ of the companion's repository).");
     println!("state folder: {}", layout.display(&layout.root));
     if a.licence {
-        println!("\n{SERVER_NOTICE}\n{SERVER_LICENSE}");
+        println!("\n{COMPANION_LICENSE}");
+        println!("\nopenidea-server:\n\n{SERVER_NOTICE}\n{SERVER_LICENSE}");
     }
     Ok(())
 }

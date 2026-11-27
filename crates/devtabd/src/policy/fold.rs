@@ -29,6 +29,12 @@ fn ignorable(c: char) -> bool {
     )
 }
 
+/// Whether a character must not be shown to a person as part of a path or a name (S13): control characters, and
+/// the invisible and bidirectional ones above (U+202E would show `exe.txt` as `txt.exe`).
+pub fn is_deceptive(c: char) -> bool {
+    c.is_control() || ignorable(c) || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// The folded form of one name.
 pub fn fold(name: &str) -> String {
     let composed: String = name.nfc().filter(|c| !ignorable(*c)).collect();

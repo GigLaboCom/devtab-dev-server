@@ -1,0 +1,1100 @@
+//! Every change of what the supervisor knows: projects added and removed, classes raised and lowered, trusted
+//! folders created, changed and removed, the environment captured. The command line (`admin.rs`) and the page
+//! (`api/classes.rs`) both come here; the rules are `policy::classes`, `policy::roots` and `policy::locations`.
+//!
+//! A change is written to `config.toml` first, then told: `project.changed` to the connections subscribed to a
+//! project whose class changed, `projects.changed` to every connection, and a journal line for each project whose
+//! class changed (before, after, how it was confirmed — never a path).
+
+use crate::config::{
+    Config, LocationEntry, ProjectEntry, RemovedEntry, new_location_id, new_project_id,
+};
+use crate::confirm::render::{self, Subject};
+use crate::confirm::{Asked, Confirmer, Origin, Outcome, Request};
+use crate::env::capture;
+use crate::policy::classes::{self, Channel, Need, RootFacts};
+use crate::policy::locations::{self, FolderRules};
+use crate::policy::roots::{self, RootRules};
+use crate::state::{Supervisor, lock};
+use devtab_companion_api::admin::{EnvShown, LocationLine, Trusted};
+use devtab_companion_api::errors::{ErrorBody, ErrorCode};
+use devtab_companion_api::events::ProjectChanged;
+use devtab_companion_api::methods::{CreatedVia, LocationMode, ProjectClass, Via};
+use serde_json::json;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+/// Why a change was not made.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChangeError {
+    /// The folder cannot be a project or a trusted folder, in words for the terminal. The page is told only
+    /// `not-found`, whatever the reason (S7).
+    Refused(String),
+    /// Something failed (a capture, writing the configuration), in words.
+    Failed(String),
+    /// An answer of the API as it is (confirmations, limits).
+    Api(ErrorBody),
+}
+
+impl From<ErrorBody> for ChangeError {
+    fn from(e: ErrorBody) -> Self {
+        ChangeError::Api(e)
+    }
+}
+
+impl ChangeError {
+    /// The page's error: every refusal of a folder is the same `not-found`.
+    pub fn for_page(self) -> ErrorBody {
+        match self {
+            ChangeError::Refused(_) => ErrorBody::new(ErrorCode::NotFound, "not found"),
+            ChangeError::Failed(m) => ErrorBody::new(ErrorCode::Internal, m),
+            ChangeError::Api(e) => e,
+        }
+    }
+
+    /// The command line's error: a code and a message that says why.
+    pub fn for_terminal(self) -> (String, String) {
+        match self {
+            ChangeError::Refused(m) => ("refused".into(), m),
+            ChangeError::Failed(m) => ("failed".into(), m),
+            ChangeError::Api(e) => (e.code.as_str().to_owned(), e.message),
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, ChangeError>;
+
+/// Who asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    Browser,
+    /// `devtab`; its current folder as the system reports it.
+    Terminal {
+        cwd: Option<PathBuf>,
+    },
+}
+
+/// A request's context: who asks, who confirms, the page's cancellation.
+pub struct Ctx<'a> {
+    pub caller: Caller,
+    pub confirmer: &'a dyn Confirmer,
+    pub cancel: &'a AtomicBool,
+}
+
+impl Ctx<'_> {
+    fn browser(&self) -> bool {
+        self.caller == Caller::Browser
+    }
+
+    fn journal_channel(&self) -> &'static str {
+        if self.browser() { "browser" } else { "devtab" }
+    }
+
+    fn origin(&self) -> Origin {
+        if self.browser() {
+            Origin::Browser
+        } else {
+            Origin::Terminal
+        }
+    }
+
+    fn channel_for(&self, target: &Path, home: &Path) -> Channel {
+        match &self.caller {
+            Caller::Browser => Channel::Browser,
+            Caller::Terminal { cwd } => {
+                let cwd = cwd.as_deref().and_then(|c| std::fs::canonicalize(c).ok());
+                let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+                Channel::terminal_for(target, cwd.as_deref(), &home)
+            }
+        }
+    }
+}
+
+/// A project's class as an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectOutcome {
+    pub id: String,
+    pub class: ProjectClass,
+    pub via: Via,
+    pub new: bool,
+    pub changed: bool,
+    pub root: PathBuf,
+    pub location: Option<String>,
+}
+
+type Snapshot = HashMap<String, (ProjectClass, Via, Option<String>)>;
+
+fn snapshot(config: &Config) -> Snapshot {
+    config
+        .projects
+        .iter()
+        .map(|p| {
+            let e = classes::effective(p, &config.locations);
+            (
+                p.id.clone(),
+                (e.class, e.via, e.location.map(|l| l.id.clone())),
+            )
+        })
+        .collect()
+}
+
+/// A word for a shell: as it is when it needs no quoting, else single-quoted (`~/` kept outside the quotes).
+pub fn shell_word(s: &str) -> String {
+    let plain = |t: &str| {
+        !t.is_empty()
+            && t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_./-+@%:,".contains(c))
+    };
+    let quote = |t: &str| format!("'{}'", t.replace('\'', "'\\''"));
+    if plain(s.trim_start_matches("~/")) {
+        return s.to_owned();
+    }
+    match s.strip_prefix("~/") {
+        Some(rest) => format!("~/{}", quote(rest)),
+        None => quote(s),
+    }
+}
+
+impl Supervisor {
+    fn root_check(&self, path: &Path, config: &Config) -> Result<PathBuf> {
+        let added: Vec<PathBuf> = config.projects.iter().map(|p| p.root.clone()).collect();
+        roots::check(
+            path,
+            &RootRules {
+                home: &self.layout.home,
+                state_dir: &self.layout.root,
+                added: &added,
+            },
+        )
+        .map_err(|e| ChangeError::Refused(e.0))
+    }
+
+    fn folder_rules(&self) -> FolderRules<'_> {
+        FolderRules {
+            home: &self.layout.home,
+            state_dir: &self.layout.root,
+        }
+    }
+
+    /// The effective class of every project, for answers.
+    pub fn project_outcome(&self, id: &str, new: bool, changed: bool) -> Option<ProjectOutcome> {
+        let config = lock(&self.config);
+        let entry = config.project(id)?;
+        let e = classes::effective(entry, &config.locations);
+        Some(ProjectOutcome {
+            id: entry.id.clone(),
+            class: e.class,
+            via: e.via,
+            new,
+            changed,
+            root: entry.root.clone(),
+            location: e.location.map(|l| l.name.clone()),
+        })
+    }
+
+    /// Applies a change to the configuration, saves it, and tells about it (see the module's text).
+    fn change<T>(
+        &self,
+        ctx: &Ctx<'_>,
+        method: &str,
+        by: &str,
+        f: impl FnOnce(&mut Config) -> Result<T>,
+    ) -> Result<T> {
+        let mut config = lock(&self.config);
+        let before = snapshot(&config);
+        let mut next = config.clone();
+        let out = f(&mut next)?;
+        if next == *config {
+            return Ok(out);
+        }
+        next.save(&self.layout)
+            .map_err(|e| ChangeError::Failed(format!("config.toml cannot be written: {e}")))?;
+        let lists_changed = next.projects != config.projects || next.locations != config.locations;
+        let entries: Vec<ProjectEntry> = next.projects.clone();
+        *config = next;
+        let after = snapshot(&config);
+        drop(config);
+        for entry in &entries {
+            if !before.contains_key(&entry.id) {
+                self.open_project(entry);
+            }
+        }
+        let channel = ctx.journal_channel();
+        for (id, (class, ..)) in &before {
+            if !after.contains_key(id) {
+                self.close_project(id);
+                self.journal.record_detail(
+                    channel,
+                    method,
+                    Some(id),
+                    "ok",
+                    0,
+                    Some(json!({"class": [classes::class_name(*class), null], "by": by})),
+                );
+            }
+        }
+        for (id, (class, via, location)) in &after {
+            let was = before.get(id);
+            if was.is_some_and(|(c, v, _)| c == class && v == via) {
+                continue;
+            }
+            let by = match (via, location) {
+                (Via::Location, Some(l)) => format!("location:{l}"),
+                _ => by.to_owned(),
+            };
+            self.journal.record_detail(
+                channel,
+                method,
+                Some(id),
+                "ok",
+                0,
+                Some(json!({
+                    "class": [was.map(|w| classes::class_name(w.0)), classes::class_name(*class)],
+                    "via": classes::via_name(*via),
+                    "by": by,
+                })),
+            );
+            if was.is_some()
+                && let Ok(data) = serde_json::to_value(ProjectChanged {
+                    class: Some(*class),
+                    via: Some(*via),
+                    state: None,
+                })
+            {
+                self.hub.publish(id, "project.changed", data);
+            }
+        }
+        if lists_changed || before != after {
+            self.hub.broadcast("projects.changed", json!({}));
+        }
+        Ok(out)
+    }
+
+    /// Asks the person, after the gate (see [`Self::gate`]) was passed.
+    fn ask(
+        &self,
+        ctx: &Ctx<'_>,
+        asked: Asked,
+        subject: &Subject,
+        key: &str,
+        command: &str,
+    ) -> Result<(bool, bool)> {
+        if ctx.browser() {
+            self.requests.page_may_ask(key)?;
+        }
+        let prompt = render::prompt(ctx.origin(), asked, subject).map_err(|e| {
+            ChangeError::Refused(format!("the folder cannot be shown to you: {}", e.0))
+        })?;
+        let request = Request {
+            origin: ctx.origin(),
+            asked,
+            prompt,
+        };
+        match ctx.confirmer.confirm(&request, ctx.cancel) {
+            Outcome::Yes {
+                trust_parent,
+                capture_env,
+            } => Ok((trust_parent, capture_env)),
+            Outcome::No | Outcome::TimedOut => {
+                if ctx.browser() {
+                    self.requests.page_declined(key);
+                }
+                Err(ErrorBody::new(
+                    ErrorCode::ConfirmationDeclined,
+                    "not confirmed; nothing changed",
+                )
+                .into())
+            }
+            Outcome::Cancelled => {
+                Err(ErrorBody::new(ErrorCode::Cancelled, "the request was cancelled").into())
+            }
+            Outcome::Unavailable => Err(unavailable(ctx, command).into()),
+        }
+    }
+
+    /// Before anything about the folder is looked at: a window or terminal to ask on, the page's requests not
+    /// turned off, no other confirmation waiting. The answer does not depend on the folder (S7).
+    fn gate(&self, ctx: &Ctx<'_>, command: &str) -> Result<crate::confirm::limits::Busy<'_>> {
+        if !ctx.confirmer.available() {
+            return Err(unavailable(ctx, command).into());
+        }
+        if ctx.browser() {
+            self.requests.page_allowed()?;
+        }
+        Ok(self.requests.begin()?)
+    }
+
+    fn subject(&self, root: &Path, config_root_facts: (Option<String>, Option<String>)) -> Subject {
+        let (location_name, nested_in) = config_root_facts;
+        Subject {
+            display_path: self.display(root),
+            location_name,
+            nested_in,
+            git: render::git_facts(root),
+            offer_trust_parent: None,
+            shell: None,
+        }
+    }
+
+    /// The trusted folder's name and the outer project of a root, for a confirmation.
+    fn root_context(
+        &self,
+        root: &Path,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        RootFacts,
+        Option<LocationMode>,
+    ) {
+        let config = lock(&self.config);
+        let location = locations::containing(&config.locations, root);
+        let outer = config
+            .projects
+            .iter()
+            .filter(|p| p.root.as_path() != root && root.starts_with(&p.root))
+            .max_by_key(|p| p.root.components().count());
+        let facts = RootFacts {
+            nested: outer.is_some(),
+            git_file: std::fs::symlink_metadata(root.join(".git")).is_ok_and(|m| m.is_file()),
+        };
+        (
+            location.map(|l| l.name.clone()),
+            outer.map(|p| self.display(&p.root)),
+            facts,
+            location.map(|l| l.mode),
+        )
+    }
+
+    /// The parent folder offered as "trust all projects in …", when it could be trusted and is not yet.
+    fn parent_to_offer(&self, root: &Path) -> Option<PathBuf> {
+        let parent = root.parent()?;
+        let folder = locations::check_folder(parent, &self.folder_rules()).ok()?;
+        let config = lock(&self.config);
+        let already = config.locations.iter().any(|l| folder.starts_with(&l.path));
+        (!already).then_some(folder)
+    }
+
+    /// A worktree is writable only when its main repository is (§5.2).
+    fn worktree_allowed(&self, root: &Path) -> Result<()> {
+        let Some(main) = roots::worktree_main(root) else {
+            return Ok(());
+        };
+        let config = lock(&self.config);
+        let writable = config
+            .project_by_root(&main)
+            .is_some_and(|p| classes::effective(p, &config.locations).class == ProjectClass::Mine);
+        if writable {
+            Ok(())
+        } else {
+            Err(ChangeError::Refused(
+                "a worktree becomes writable only after its main repository: make that writable first".into(),
+            ))
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Projects
+
+    /// `devtab add [--write]`.
+    pub fn terminal_add(&self, path: &Path, write: bool, ctx: &Ctx<'_>) -> Result<ProjectOutcome> {
+        let (root, existing) = {
+            let config = lock(&self.config);
+            let root = self.root_check(path, &config)?;
+            let existing = config.project_by_root(&root).cloned();
+            (root, existing)
+        };
+        let (location_name, nested_in, _, mode) = self.root_context(&root);
+        let channel = ctx.channel_for(&root, &self.layout.home);
+        if !write {
+            if let Some(e) = existing {
+                return self.outcome(&e.id, false, false);
+            }
+            let id = self.change(ctx, "add", channel.as_str(), |c| {
+                insert(
+                    c,
+                    &root,
+                    ProjectClass::View,
+                    Via::Terminal,
+                    self.clock.now_ms(),
+                )
+            })?;
+            return self.outcome(&id, true, true);
+        }
+        if let Some(e) = &existing
+            && e.class == ProjectClass::Mine
+        {
+            return self.outcome(&e.id, false, false);
+        }
+        let person = existing.as_ref().is_some_and(|e| e.via == Via::Person);
+        let need = classes::write_needs(channel, mode, person, RootFacts::default());
+        let mut by = channel.as_str();
+        if need == Need::Confirm {
+            let command = format!(
+                "cd {} && devtab add --write",
+                shell_word(&self.display(&root))
+            );
+            let _busy = self.gate(ctx, &command)?;
+            let subject = self.subject(&root, (location_name, nested_in));
+            self.ask(
+                ctx,
+                Asked::MakeWritable,
+                &subject,
+                &root.to_string_lossy(),
+                &command,
+            )?;
+            by = "tty";
+        }
+        self.worktree_allowed(&root)?;
+        let new = existing.is_none();
+        let id = self.change(ctx, "add", by, |c| {
+            if let Some(p) = c.projects.iter_mut().find(|p| p.root == root) {
+                p.class = ProjectClass::Mine;
+                p.via = Via::Terminal;
+                Ok(p.id.clone())
+            } else {
+                insert(
+                    c,
+                    &root,
+                    ProjectClass::Mine,
+                    Via::Terminal,
+                    self.clock.now_ms(),
+                )
+            }
+        })?;
+        self.outcome(&id, new, true)
+    }
+
+    fn outcome(&self, id: &str, new: bool, changed: bool) -> Result<ProjectOutcome> {
+        self.project_outcome(id, new, changed)
+            .ok_or_else(|| ChangeError::Failed("the project went away meanwhile".into()))
+    }
+
+    /// `project.requestAdd`: an absolute path from the page.
+    pub fn request_add(&self, raw: &str, ctx: &Ctx<'_>) -> Result<ProjectOutcome> {
+        let lexical = absolute_text(raw)?;
+        let canonical = std::fs::canonicalize(&lexical).ok();
+        if let Some(c) = &canonical {
+            let existing = lock(&self.config).project_by_root(c).map(|p| p.id.clone());
+            if let Some(id) = existing {
+                return self.outcome(&id, false, false);
+            }
+        }
+        let in_location = canonical.as_ref().and_then(|c| {
+            let config = lock(&self.config);
+            locations::containing(&config.locations, c).map(|l| l.mode)
+        });
+        if let (Some(c), Some(mode)) = (&canonical, in_location) {
+            let root = {
+                let config = lock(&self.config);
+                self.root_check(c, &config)?
+            };
+            let (_, _, facts, _) = self.root_context(&root);
+            if classes::add_needs(Channel::Browser, Some(mode), facts) == Need::Direct {
+                let id = self.change(ctx, "project.requestAdd", "location", |cfg| {
+                    insert(
+                        cfg,
+                        &root,
+                        ProjectClass::View,
+                        Via::Location,
+                        self.clock.now_ms(),
+                    )
+                })?;
+                return self.outcome(&id, true, true);
+            }
+        } else if canonical.is_none()
+            && locations::lexically_inside(&lock(&self.config).locations, &lexical)
+        {
+            return Err(ChangeError::Refused("no such folder".into()));
+        }
+        // The window. Until the gate, nothing depends on whether the folder exists.
+        let command = format!("cd {} && devtab add", shell_word(&self.display(&lexical)));
+        let _busy = self.gate(ctx, &command)?;
+        let c = canonical.ok_or_else(|| ChangeError::Refused("no such folder".into()))?;
+        let root = {
+            let config = lock(&self.config);
+            self.root_check(&c, &config)?
+        };
+        let (location_name, nested_in, ..) = self.root_context(&root);
+        let mut subject = self.subject(&root, (location_name, nested_in));
+        let offer = self.parent_to_offer(&root);
+        subject.offer_trust_parent = offer.as_ref().map(|p| self.display(p));
+        let (trust_parent, _) = self.ask(
+            ctx,
+            Asked::AddProject,
+            &subject,
+            &root.to_string_lossy(),
+            &command,
+        )?;
+        let now = self.clock.now_ms();
+        let id = self.change(ctx, "project.requestAdd", "dialog", |cfg| {
+            let id = insert(cfg, &root, ProjectClass::View, Via::Dialog, now)?;
+            if trust_parent && let Some(parent) = &offer {
+                add_location(
+                    cfg,
+                    parent,
+                    None,
+                    LocationMode::Write,
+                    CreatedVia::Dialog,
+                    now,
+                )?;
+            }
+            Ok(id)
+        })?;
+        if trust_parent && offer.is_some() {
+            self.journal_location(ctx, "project.requestAdd", &root, "created", "dialog");
+        }
+        self.outcome(&id, true, true)
+    }
+
+    /// `project.requestMine`.
+    pub fn request_mine(&self, id: &str, ctx: &Ctx<'_>) -> Result<ProjectOutcome> {
+        let (entry, class) = {
+            let config = lock(&self.config);
+            let entry = config.project(id).cloned().ok_or_else(|| {
+                ChangeError::Api(ErrorBody::new(ErrorCode::NotFound, "no such project"))
+            })?;
+            let class = classes::effective(&entry, &config.locations).class;
+            (entry, class)
+        };
+        if class == ProjectClass::Mine {
+            return self.outcome(id, false, false);
+        }
+        let root = entry.root.clone();
+        let (location_name, nested_in, facts, mode) = self.root_context(&root);
+        let person = entry.via == Via::Person;
+        if classes::write_needs(Channel::Browser, mode, person, facts) == Need::Direct {
+            return self.outcome(id, false, false);
+        }
+        let command = format!(
+            "cd {} && devtab add --write",
+            shell_word(&self.display(&root))
+        );
+        let _busy = self.gate(ctx, &command)?;
+        let mut subject = self.subject(&root, (location_name, nested_in));
+        let offer = self.parent_to_offer(&root);
+        subject.offer_trust_parent = offer.as_ref().map(|p| self.display(p));
+        let (trust_parent, capture_env) = self.ask(
+            ctx,
+            Asked::MakeWritable,
+            &subject,
+            &root.to_string_lossy(),
+            &command,
+        )?;
+        self.worktree_allowed(&root)?;
+        let now = self.clock.now_ms();
+        self.change(ctx, "project.requestMine", "dialog", |cfg| {
+            let p = cfg
+                .projects
+                .iter_mut()
+                .find(|p| p.id == id)
+                .ok_or_else(|| ChangeError::Failed("the project went away meanwhile".into()))?;
+            p.class = ProjectClass::Mine;
+            p.via = Via::Dialog;
+            if trust_parent && let Some(parent) = &offer {
+                add_location(
+                    cfg,
+                    parent,
+                    None,
+                    LocationMode::Write,
+                    CreatedVia::Dialog,
+                    now,
+                )?;
+            }
+            Ok(())
+        })?;
+        if capture_env && let Err(e) = self.capture_now(ctx) {
+            self.log.warn(&format!(
+                "capture after the window failed: {:?}",
+                e.for_terminal().0
+            ));
+        }
+        self.outcome(id, false, true)
+    }
+
+    /// `project.setView`, `devtab read-only`: the person's read-only, which a trusted folder does not undo.
+    pub fn lower(&self, key: &str, method: &str, ctx: &Ctx<'_>) -> Result<ProjectOutcome> {
+        let id = self.find_project(key)?;
+        let before = self.outcome(&id, false, false)?;
+        self.change(ctx, method, "person", |cfg| {
+            if let Some(p) = cfg.projects.iter_mut().find(|p| p.id == id) {
+                p.class = ProjectClass::View;
+                p.via = Via::Person;
+            }
+            Ok(())
+        })?;
+        let after = self.outcome(&id, false, false)?;
+        let changed = before.class != after.class || before.via != after.via;
+        Ok(ProjectOutcome { changed, ..after })
+    }
+
+    /// `devtab remove`, `project.remove`: by id or root; the id is remembered for the root.
+    pub fn remove(&self, key: &str, method: &str, ctx: &Ctx<'_>) -> Result<String> {
+        let id = self.find_project(key)?;
+        self.change(ctx, method, ctx.journal_channel(), |cfg| {
+            if let Some(i) = cfg.projects.iter().position(|p| p.id == id) {
+                let entry = cfg.projects.remove(i);
+                cfg.removed.retain(|r| r.root != entry.root);
+                cfg.removed.push(RemovedEntry {
+                    id: entry.id,
+                    root: entry.root,
+                });
+            }
+            Ok(())
+        })?;
+        Ok(id)
+    }
+
+    fn find_project(&self, key: &str) -> Result<String> {
+        let config = lock(&self.config);
+        let root = std::fs::canonicalize(key).ok();
+        config
+            .projects
+            .iter()
+            .find(|p| {
+                p.id == key
+                    || root.as_ref().is_some_and(|r| *r == p.root)
+                    || p.root == Path::new(key)
+            })
+            .map(|p| p.id.clone())
+            .ok_or_else(|| ChangeError::Api(ErrorBody::new(ErrorCode::NotFound, "no such project")))
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Trusted folders
+
+    fn location_line(&self, l: &LocationEntry, config: &Config) -> LocationLine {
+        let inside: Vec<&ProjectEntry> = config
+            .projects
+            .iter()
+            .filter(|p| {
+                locations::containing(&config.locations, &p.root).is_some_and(|c| c.id == l.id)
+            })
+            .collect();
+        LocationLine {
+            id: l.id.clone(),
+            name: l.name.clone(),
+            display_path: self.display(&l.path),
+            mode: l.mode,
+            created_via: l.created_via,
+            created_ms: l.created_ms,
+            projects: u32::try_from(inside.len()).unwrap_or(u32::MAX),
+            mine_through_it: u32::try_from(
+                inside
+                    .iter()
+                    .filter(|p| classes::mine_through(p, &config.locations, &l.id))
+                    .count(),
+            )
+            .unwrap_or(u32::MAX),
+            lost: locations::is_lost(l),
+        }
+    }
+
+    /// `devtab trust --list`.
+    pub fn trust_list(&self) -> Vec<LocationLine> {
+        let config = lock(&self.config);
+        config
+            .locations
+            .iter()
+            .map(|l| self.location_line(l, &config))
+            .collect()
+    }
+
+    fn journal_location(&self, ctx: &Ctx<'_>, method: &str, path: &Path, action: &str, by: &str) {
+        let config = lock(&self.config);
+        let id = config
+            .locations
+            .iter()
+            .filter(|l| path.starts_with(&l.path))
+            .max_by_key(|l| l.path.components().count())
+            .map(|l| (l.id.clone(), locations::mode_name(l.mode)));
+        drop(config);
+        if let Some((id, mode)) = id {
+            self.journal.record_detail(
+                ctx.journal_channel(),
+                method,
+                None,
+                "ok",
+                0,
+                Some(json!({"location": id, "action": action, "mode": mode, "by": by})),
+            );
+        }
+    }
+
+    fn counts(before: &Snapshot, after: &Snapshot) -> (u32, u32) {
+        let mut raised = 0;
+        let mut lowered = 0;
+        for (id, (class, ..)) in after {
+            match (before.get(id).map(|b| b.0), class) {
+                (Some(ProjectClass::View), ProjectClass::Mine) => raised += 1,
+                (Some(ProjectClass::Mine), ProjectClass::View) => lowered += 1,
+                _ => {}
+            }
+        }
+        (raised, lowered)
+    }
+
+    /// `devtab trust <folder> [--name] [--read-only | --writable]`.
+    pub fn trust(
+        &self,
+        path: &Path,
+        name: Option<&str>,
+        mode: Option<LocationMode>,
+        origin: CreatedVia,
+        ctx: &Ctx<'_>,
+    ) -> Result<Trusted> {
+        if origin == CreatedVia::Dialog || ctx.browser() {
+            return Err(ChangeError::Refused(
+                "only the companion's window creates trusted folders that way".into(),
+            ));
+        }
+        let folder = locations::check_folder(path, &self.folder_rules())
+            .map_err(|e| ChangeError::Refused(e.0))?;
+        let existing = lock(&self.config)
+            .locations
+            .iter()
+            .find(|l| l.path == folder)
+            .cloned();
+        let name = match (name, &existing) {
+            (Some(n), _) => locations::check_name(n).map_err(|e| ChangeError::Refused(e.0))?,
+            (None, Some(e)) => e.name.clone(),
+            (None, None) => {
+                let base = folder
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                locations::check_name(&base)
+                    .map_err(|e| ChangeError::Refused(format!("{e}; give one with --name")))?
+            }
+        };
+        let mode_after = mode
+            .or(existing.as_ref().map(|e| e.mode))
+            .unwrap_or(LocationMode::Write);
+        let is_raise = mode_after == LocationMode::Write
+            && existing
+                .as_ref()
+                .is_none_or(|e| e.mode == LocationMode::ReadOnly);
+        let channel = ctx.channel_for(&folder, &self.layout.home);
+        let mut by = channel.as_str();
+        if classes::trust_needs(channel, is_raise) == Some(Need::Confirm) {
+            let command = format!(
+                "cd {} && devtab trust .",
+                shell_word(&self.display(&folder))
+            );
+            let _busy = self.gate(ctx, &command)?;
+            let subject = Subject {
+                display_path: self.display(&folder),
+                location_name: Some(name.clone()),
+                ..Subject::default()
+            };
+            self.ask(
+                ctx,
+                Asked::TrustFolder,
+                &subject,
+                &folder.to_string_lossy(),
+                &command,
+            )?;
+            by = "tty";
+        }
+        let before = snapshot(&lock(&self.config));
+        let now = self.clock.now_ms();
+        let what = self.change(ctx, "trust", by, |cfg| {
+            if cfg
+                .locations
+                .iter()
+                .any(|l| l.path != folder && locations::same_name(&l.name, &name))
+            {
+                return Err(ChangeError::Refused(format!(
+                    "another trusted folder is named {name}; choose another with --name"
+                )));
+            }
+            if let Some(l) = cfg.locations.iter_mut().find(|l| l.path == folder) {
+                let changed = l.name != name || l.mode != mode_after;
+                l.name.clone_from(&name);
+                l.mode = mode_after;
+                Ok(if changed { "changed" } else { "unchanged" })
+            } else {
+                add_location(cfg, &folder, Some(&name), mode_after, origin, now)?;
+                Ok("created")
+            }
+        })?;
+        let classes_now = snapshot(&lock(&self.config));
+        let (raised, lowered) = Self::counts(&before, &classes_now);
+        if what != "unchanged" {
+            self.journal_location(ctx, "trust", &folder, what, by);
+        }
+        let config = lock(&self.config);
+        let entry = config
+            .locations
+            .iter()
+            .find(|l| l.path == folder)
+            .ok_or_else(|| ChangeError::Failed("the folder went away meanwhile".into()))?;
+        Ok(Trusted {
+            location: self.location_line(entry, &config),
+            action: what.into(),
+            raised,
+            lowered,
+            warnings: locations::warnings(&folder),
+        })
+    }
+
+    /// `devtab untrust <folder | name>`: the projects writable only through it become read-only.
+    pub fn untrust(&self, key: &str, ctx: &Ctx<'_>) -> Result<Trusted> {
+        let canonical = std::fs::canonicalize(key).ok();
+        let (entry, line) = {
+            let config = lock(&self.config);
+            let entry = config
+                .locations
+                .iter()
+                .find(|l| {
+                    canonical.as_ref().is_some_and(|c| *c == l.path)
+                        || l.path == Path::new(key)
+                        || locations::same_name(&l.name, key)
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    ChangeError::Api(ErrorBody::new(
+                        ErrorCode::NotFound,
+                        "no such trusted folder",
+                    ))
+                })?;
+            let line = self.location_line(&entry, &config);
+            (entry, line)
+        };
+        let before = snapshot(&lock(&self.config));
+        self.change(
+            ctx,
+            "untrust",
+            &format!("location-removed:{}", entry.id),
+            |cfg| {
+                cfg.locations.retain(|l| l.id != entry.id);
+                Ok(())
+            },
+        )?;
+        let after = snapshot(&lock(&self.config));
+        let (raised, lowered) = Self::counts(&before, &after);
+        self.journal.record_detail(
+            ctx.journal_channel(),
+            "untrust",
+            None,
+            "ok",
+            0,
+            Some(json!({"location": entry.id, "action": "removed", "lowered": lowered})),
+        );
+        Ok(Trusted {
+            location: line,
+            action: "removed".into(),
+            raised,
+            lowered,
+            warnings: Vec::new(),
+        })
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // The environment
+
+    /// The captured environment.
+    pub fn env_shown(&self) -> EnvShown {
+        let config = lock(&self.config);
+        let env = config.env.as_ref();
+        EnvShown {
+            captured_at: env.map(|e| e.captured_ms),
+            path: env.map(|e| e.path.clone()).unwrap_or_default(),
+            vars: env
+                .map(|e| e.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default(),
+            git: env
+                .and_then(|e| e.git.as_ref())
+                .map(|g| g.to_string_lossy().into_owned()),
+            shell: self.login_shell().map(|s| s.to_string_lossy().into_owned()),
+        }
+    }
+
+    /// `devtab env capture` (no window: the person typed it) and `env.requestCapture` (after the window).
+    pub fn capture_env(&self, ctx: &Ctx<'_>) -> Result<EnvShown> {
+        if ctx.browser() {
+            let command = "devtab env capture";
+            let _busy = self.gate(ctx, command)?;
+            let subject = Subject {
+                display_path: "~".into(),
+                shell: self.login_shell().map(|s| s.to_string_lossy().into_owned()),
+                ..Subject::default()
+            };
+            self.ask(ctx, Asked::CaptureEnv, &subject, "env", command)?;
+        }
+        self.capture_now(ctx)
+    }
+
+    fn capture_now(&self, ctx: &Ctx<'_>) -> Result<EnvShown> {
+        let shell = self
+            .login_shell()
+            .ok_or_else(|| ChangeError::Failed(capture::CaptureError::NoShell.to_string()))?;
+        let limit = *lock(&self.capture_limit);
+        let started = self.clock.now_ms();
+        let captured = capture::capture(&shell, &self.layout.home, limit)
+            .map_err(|e| ChangeError::Failed(e.to_string()))?;
+        let now = self.clock.now_ms();
+        let names: Vec<String> = captured.vars.keys().cloned().collect();
+        let entries = captured.path.len();
+        self.change(ctx, "env.capture", ctx.journal_channel(), |cfg| {
+            cfg.env = Some(crate::config::CapturedEnv {
+                captured_ms: now,
+                path: captured.path,
+                vars: captured.vars,
+                git: captured.git,
+            });
+            Ok(())
+        })?;
+        self.journal.record_detail(
+            ctx.journal_channel(),
+            "env.capture",
+            None,
+            "ok",
+            now.saturating_sub(started),
+            Some(json!({"pathEntries": entries, "vars": names})),
+        );
+        Ok(self.env_shown())
+    }
+}
+
+/// `confirmation-unavailable`: for the page with the command, for the terminal in words.
+fn unavailable(ctx: &Ctx<'_>, command: &str) -> ErrorBody {
+    if ctx.browser() {
+        crate::confirm::limits::unavailable("no-window", command)
+    } else {
+        ErrorBody::new(
+            ErrorCode::ConfirmationUnavailable,
+            format!(
+                "this needs your confirmation and there is no terminal to ask on; run it in your terminal: {command}"
+            ),
+        )
+        .with_data(json!({"reason": "no-window", "command": command}))
+    }
+}
+
+/// The page's absolute path: text rules only (absolute, no `.`/`..`/empty segments, no control or invisible
+/// characters, at most 4096 bytes). Every refusal is the page's `not-found`.
+fn absolute_text(raw: &str) -> Result<PathBuf> {
+    let refused = || ChangeError::Refused("not an absolute path the companion accepts".into());
+    if !raw.starts_with('/')
+        || raw.len() > 4096
+        || raw.chars().any(crate::policy::fold::is_deceptive)
+    {
+        return Err(refused());
+    }
+    let rest = raw.trim_end_matches('/');
+    for segment in rest.split('/').skip(1) {
+        if segment.is_empty() || segment == "." || segment == ".." || segment.len() > 255 {
+            return Err(refused());
+        }
+    }
+    Ok(PathBuf::from(if rest.is_empty() { "/" } else { rest }))
+}
+
+/// A new project entry (its old id back if the root was removed before).
+fn insert(
+    cfg: &mut Config,
+    root: &Path,
+    class: ProjectClass,
+    via: Via,
+    now: u64,
+) -> Result<String> {
+    if let Some(p) = cfg.project_by_root(root) {
+        return Ok(p.id.clone());
+    }
+    let id = if let Some(id) = cfg.removed_id(root) {
+        id
+    } else {
+        let taken: Vec<String> = cfg
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .chain(cfg.removed.iter().map(|r| r.id.clone()))
+            .collect();
+        new_project_id(&|id| taken.iter().any(|t| t == id))
+            .map_err(|e| ChangeError::Failed(format!("no random source: {e}")))?
+    };
+    cfg.removed.retain(|r| r.root != root);
+    cfg.projects.push(ProjectEntry {
+        id: id.clone(),
+        root: root.to_path_buf(),
+        class,
+        via,
+        added_ms: now,
+    });
+    Ok(id)
+}
+
+/// A new trusted folder; without a name, the folder's own (made unique with a number when taken).
+fn add_location(
+    cfg: &mut Config,
+    folder: &Path,
+    name: Option<&str>,
+    mode: LocationMode,
+    created_via: CreatedVia,
+    now: u64,
+) -> Result<()> {
+    let base = name.map_or_else(
+        || {
+            folder
+                .file_name()
+                .map(|n| n.to_string_lossy().chars().take(36).collect::<String>())
+                .unwrap_or_default()
+        },
+        str::to_owned,
+    );
+    let taken = |n: &str| {
+        cfg.locations
+            .iter()
+            .any(|l| locations::same_name(&l.name, n))
+    };
+    let name = if name.is_some() || !taken(&base) {
+        base
+    } else {
+        (2..100)
+            .map(|i| format!("{base} {i}"))
+            .find(|n| !taken(n))
+            .ok_or_else(|| ChangeError::Refused("no free name for the folder".into()))?
+    };
+    let name = locations::check_name(&name).map_err(|e| ChangeError::Refused(e.0))?;
+    let ids: Vec<String> = cfg.locations.iter().map(|l| l.id.clone()).collect();
+    let id = new_location_id(&|id| ids.iter().any(|t| t == id))
+        .map_err(|e| ChangeError::Failed(format!("no random source: {e}")))?;
+    cfg.locations.push(LocationEntry {
+        id,
+        path: folder.to_path_buf(),
+        name,
+        mode,
+        created_ms: now,
+        created_via,
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_for_the_person_are_quoted_for_a_shell() {
+        assert_eq!(shell_word("~/work/app"), "~/work/app");
+        assert_eq!(shell_word("~/my work/app"), "~/'my work/app'");
+        assert_eq!(shell_word("/opt/it's"), "'/opt/it'\\''s'");
+    }
+
+    #[test]
+    fn the_page_s_paths_follow_the_text_rules() {
+        assert_eq!(absolute_text("/w/app/").unwrap(), PathBuf::from("/w/app"));
+        for bad in [
+            "w/app",
+            "~/app",
+            "/w/../etc",
+            "/w/./a",
+            "/w//a",
+            "/w/a\u{202E}b",
+            "/w/\n",
+        ] {
+            assert!(absolute_text(bad).is_err(), "{bad:?}");
+        }
+    }
+}

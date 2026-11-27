@@ -8,6 +8,11 @@
 //!   **without a public header** (private API), looked up with `dlsym` so that its absence is a known state, not
 //!   a crash;
 //! - a process's executable path: `proc_pidpath` (`<libproc.h>`);
+//! - a process's current folder and whether it has a controlling terminal: `proc_pidinfo` with
+//!   `PROC_PIDVNODEPATHINFO` / `PROC_PIDTBSDINFO` (`<libproc.h>`) — the `devtab` on the other end of `admin.sock`
+//!   is judged by what the system says, not by what it claims;
+//! - the person's login shell from the user database: `getpwuid_r`;
+//! - ending a process group (the login shell and what it started): `kill(-pgid, SIGKILL)`;
 //! - whether a volume is local and case-sensitive: `statfs`, `pathconf(_PC_CASE_SENSITIVE)`;
 //! - the process's file creation mask: `umask`;
 //! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`.
@@ -207,6 +212,79 @@ pub fn uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
+fn pid_info<T: Copy>(pid: i32, flavor: c_int, zeroed: T) -> Option<T> {
+    let mut info = zeroed;
+    let size = c_int::try_from(size_of::<T>()).ok()?;
+    // SAFETY: `info` is a writable `T` of `size` bytes; `proc_pidinfo` writes at most `size` bytes and returns the
+    // number written, which is checked to be the whole structure.
+    let n = unsafe { libc::proc_pidinfo(pid, flavor, 0, (&raw mut info).cast::<c_void>(), size) };
+    (n == size).then_some(info)
+}
+
+/// The current folder of a running process of this user.
+pub fn process_cwd(pid: i32) -> Option<PathBuf> {
+    // SAFETY: `proc_vnodepathinfo` is plain data; zeroed is a valid value that the call overwrites.
+    let zeroed: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let info = pid_info(pid, libc::PROC_PIDVNODEPATHINFO, zeroed)?;
+    let raw: Vec<u8> = info
+        .pvi_cdir
+        .vip_path
+        .iter()
+        .flatten()
+        .map(|&c| c.cast_unsigned())
+        .take_while(|&b| b != 0)
+        .collect();
+    if raw.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(
+        <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(raw),
+    ))
+}
+
+/// Whether a running process of this user has a controlling terminal.
+pub fn has_controlling_tty(pid: i32) -> Option<bool> {
+    // SAFETY: `proc_bsdinfo` is plain data; zeroed is a valid value that the call overwrites.
+    let zeroed: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let info = pid_info(pid, libc::PROC_PIDTBSDINFO, zeroed)?;
+    // `NODEV` (all bits set) when there is none.
+    Some(info.e_tdev != u32::MAX && info.e_tdev != 0)
+}
+
+/// The login shell of this user in the user database.
+pub fn user_shell() -> Option<PathBuf> {
+    // SAFETY: `passwd` is plain data (pointers included); zeroed is a valid value that the call overwrites.
+    let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0 as c_char; 16 * 1024];
+    // SAFETY: `pwd`, `buf` (of the given length) and `result` are writable for the call; on success `result`
+    // points to `pwd`, whose string pointers point into `buf`, which outlives their use below.
+    let rc = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &raw mut pwd,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &raw mut result,
+        )
+    };
+    if rc != 0 || result.is_null() || pwd.pw_shell.is_null() {
+        return None;
+    }
+    // SAFETY: `pw_shell` is a NUL-terminated string inside `buf`, alive here.
+    let shell = unsafe { std::ffi::CStr::from_ptr(pwd.pw_shell) };
+    let path = PathBuf::from(std::ffi::OsStr::from_bytes(shell.to_bytes()));
+    path.is_absolute().then_some(path)
+}
+
+/// Sends SIGKILL to a process group (one the supervisor started with its own group); `pgid` must be positive.
+pub fn kill_group(pgid: i32) {
+    if pgid > 1 {
+        // SAFETY: `kill` with a negative pid signals the group; it only returns an error when there is none.
+        unsafe { libc::kill(-pgid, libc::SIGKILL) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,6 +309,19 @@ mod tests {
         let cred = peer_cred(&a).unwrap();
         // The tests run outside any sandbox; where the private function is missing the answer is "cannot tell".
         assert_ne!(sandboxed(cred.token), Some(true));
+    }
+
+    #[test]
+    fn the_current_folder_and_the_terminal_of_a_process() {
+        let me = i32::try_from(std::process::id()).unwrap();
+        let cwd = process_cwd(me).unwrap();
+        assert_eq!(
+            cwd.canonicalize().unwrap(),
+            std::env::current_dir().unwrap().canonicalize().unwrap()
+        );
+        assert!(has_controlling_tty(me).is_some());
+        assert!(process_cwd(-5).is_none());
+        assert!(user_shell().is_none_or(|s| s.is_absolute()));
     }
 
     #[test]

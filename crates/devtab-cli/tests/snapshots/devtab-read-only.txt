@@ -1,0 +1,25 @@
+Makes a project read-only: the page can read it and nothing more. Lowering needs no confirmation,
+from anywhere. The project is remembered as made read-only by you: a trusted folder it lies in does
+not make it writable again, not even after a restart or another `devtab add`.
+
+What changes on this machine: the project's entry in config.toml.
+
+To undo: `devtab add --write` in the project's folder.
+
+Usage: devtab read-only [PATH|ID]
+
+Arguments:
+  [PATH|ID]
+          The project's folder (default: the current folder) or its id from `devtab list`
+          
+          [default: .]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ cd ~/work/shop && devtab read-only
+  $ devtab read-only p_abcdefgh23
+
+Exit codes: 0 done (or already read-only); 1 no such project; 4 the companion is not running.

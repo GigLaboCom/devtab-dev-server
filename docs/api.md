@@ -50,6 +50,16 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 
 Paths are relative to the project root, with `/` separators; `""` is the root. Refused with `invalid-path`: absolute paths, `.`, `..` or empty segments, `\`, NUL and control characters, more than 4096 bytes or a segment of more than 255 bytes. Every rule is applied to the canonical path (symlinks resolved, names compared after Unicode NFC and case folding): a path that leads out of the project is `outside-project`; any segment that folds to `.git` — `.GIT`, `.Git`, a symlink into `.git` — is `protected-path` and never read or listed. History points are served only for regular files inside the project.
 
+## Versions of a file
+
+`file.read.hash`, `git.hunks.diskHash` and `git.status.diskHash` are one hash: SHA-256 (hex) of the file's text as `file.read` returns it — decoded from its encoding, without a byte order mark, with `\n` line ends. A later write compares it with the file on disk before writing. A change of only the line ends or the encoding on disk does not change it. Binary files have none (`null`).
+
+## Classes, trusted folders and confirmations
+
+A project is `view` (read-only) or `mine` (writable; the methods that write come in later versions). `via` says how it got its class: `terminal` (a command in the person's terminal), `dialog` (the companion's window), `location` (a trusted folder) or `person` (the person made it read-only; a trusted folder does not raise it again). The person creates and removes trusted folders in a terminal (`devtab trust`, `devtab untrust`); the page only reads them (`locations.list`) — no method creates, changes or removes one.
+
+`project.requestAdd`, `project.requestMine` and `env.requestCapture` ask the person. Inside a writable trusted folder `project.requestAdd` and `project.requestMine` need no window (except for a folder inside another added project or whose `.git` is a file). Otherwise the companion shows its own window — the page cannot answer it. This version has no window yet: such requests answer `confirmation-unavailable` with `data.command`, the command to run in a terminal instead. When a window is shown: one at a time (`confirmation-busy`); no new request about the same folder within 30 seconds of a decline (`rate-limited`); after three declines in ten minutes the page's requests are refused (`confirmation-unavailable`, `reason: requests-off`) until `devtab resume-requests`; a window not answered within 120 seconds is a decline; `cancel` closes it. Every refusal of the folder by `project.requestAdd` — no such folder, not a repository, not allowed — is the same `not-found`, so that the answer does not tell whether a path exists.
+
 ## Methods
 
 | Method | Scope | What it does |
@@ -70,8 +80,14 @@ Paths are relative to the project root, with `/` separators; `""` is the root. R
 | `history.file` | any project | The history points of one regular file inside the project. |
 | `history.project` | any project | The history points of the whole project, page by page. |
 | `history.content` | any project | The text of one history point. |
+| `locations.list` | companion | The trusted folders, read-only: no method creates, changes or removes one. |
+| `project.requestAdd` | companion | Asks to add a folder (an absolute path). Inside a trusted folder: added at once. Elsewhere: only after the person confirms in the companion's window; every refusal of the folder is `not-found`. |
+| `project.requestMine` | any project | Asks to make a project writable ("mine"): at once inside a writable trusted folder, otherwise only after the person confirms in the companion's window. |
+| `project.setView` | mine project | Makes a writable project read-only ("view") at once; a trusted folder does not raise it again. |
+| `project.remove` | any project | Removes a project from the companion at once; nothing in its folder is touched, its history stays. |
+| `env.requestCapture` | companion | Asks to capture the environment from the login shell again; only after the person confirms in the companion's window (`devtab env capture` in a terminal needs none). |
 
-A method not in this table — including every method that writes, which later versions of the companion add — is answered with `unknown-method`. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
+A method not in this table — including every method that writes to a project, which later versions of the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
 
 ## Events
 
@@ -81,6 +97,7 @@ A method not in this table — including every method that writes, which later v
 | `git.changed` | Something under .git changed: branch, index, commits. |
 | `server.restarted` | A new server process is ready (sent to every connection); read again what is shown. |
 | `project.changed` | The project's class or state changed (for example, its folder went missing). |
+| `projects.changed` | Sent to every connection (`project` null): a project was added or removed, a class changed, or a trusted folder changed; read `projects.list` and `locations.list` again. |
 
 ## Errors
 
@@ -93,7 +110,7 @@ A method not in this table — including every method that writes, which later v
 | `outside-project` | `—` | this version | After canonicalisation the path lies outside the project root (a symlink leading out). |
 | `protected-path` | `{rule}` | this version | The path is in a protected place: any segment that folds to `.git` is never read, shown or written. |
 | `secret-file` | `—` | later (writes) | A write to a secret file (secrets are readable, never written from the browser). |
-| `not-mine` | `—` | later (writes) | A method that needs a writable ("mine") project, called in a view project. |
+| `not-mine` | `—` | this version | A method that needs a writable ("mine") project, called in a view project. |
 | `paused` | `—` | later (writes) | A write while writing is paused. |
 | `binary` | `{size}` | this version | The file is binary: not read, not edited. |
 | `too-large` | `{size, limit}` | this version | The text is above `limits.maxTextBytes`. |
@@ -118,9 +135,9 @@ A method not in this table — including every method that writes, which later v
 | `push-detached` | `—` | later (writes) | HEAD is detached. |
 | `push-timeout` | `{afterMs?}` | later (writes) | The push ran out of time. |
 | `push-network` | `—` | later (writes) | The network is unreachable. |
-| `confirmation-declined` | `—` | later (writes) | The person declined in the companion's window. |
-| `confirmation-unavailable` | `—` | later (writes) | No graphical session to show the companion's window. |
-| `confirmation-busy` | `—` | later (writes) | Another confirmation is already waiting. |
+| `confirmation-declined` | `—` | this version | The person declined in the companion's window, or did not answer within 120 seconds. |
+| `confirmation-unavailable` | `{reason, command}` | this version | The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead. |
+| `confirmation-busy` | `—` | this version | Another confirmation is already waiting. |
 | `rate-limited` | `{retryAfterMs}` | this version | Too many calls; retry after the given time. |
 | `server-restarting` | `{retryAfterMs}` | this version | The server is restarting; retry after the given time. |
 | `unsupported-version` | `{supported}` | this version | No API version in common (`hello`). |

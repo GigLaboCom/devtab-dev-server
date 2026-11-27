@@ -31,6 +31,7 @@ _devtab() {
             (init)
 _arguments "${_arguments_options[@]}" : \
 '--extension-id=[Also register the browser host for this development extension id (32 letters a–p, from chrome\://extensions)]:ID:_default' \
+'--yes[Ask nothing\: set up the agent, the browser host and the environment, and print the state (for scripts and sessions without a terminal)]' \
 '--dry-run[Print what would be written and run, and change nothing]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
@@ -38,9 +39,17 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (add)
 _arguments "${_arguments_options[@]}" : \
+'--write[Make the project writable ("mine"). Without a window for the current folder or a folder inside it, and inside a writable trusted folder; for another folder you type its name to confirm]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-'::path -- The project'\''s folder\: the current folder (the default) or a folder inside it:_files' \
+'::path -- The project'\''s folder (default\: the current folder):_files' \
+&& ret=0
+;;
+(read-only)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::project -- The project'\''s folder (default\: the current folder) or its id from `devtab list`:_default' \
 && ret=0
 ;;
 (remove)
@@ -55,6 +64,82 @@ _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
+;;
+(trust)
+_arguments "${_arguments_options[@]}" : \
+'--name=[The folder'\''s name, shown on the Projects page (1–40 characters; default\: the folder'\''s own name)]:NAME:_default' \
+'--read-only[Projects inside are added without a window but stay read-only ("view")]' \
+'--writable[Projects inside are writable ("mine"), the default for a new folder; for a folder other than the current one you type its name to confirm]' \
+'(--name --read-only --writable)--list[List the trusted folders instead]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::folder -- The folder to trust, or a trusted folder to change:_files' \
+&& ret=0
+;;
+(untrust)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':location -- The trusted folder, or its name:_default' \
+&& ret=0
+;;
+(env)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+":: :_devtab__subcmd__env_commands" \
+"*::: :->env" \
+&& ret=0
+
+    case $state in
+    (env)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-env-command-$line[1]:"
+        case $line[1] in
+            (capture)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(show)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__env__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-env-help-command-$line[1]:"
+        case $line[1] in
+            (capture)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(show)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
 ;;
 (status)
 _arguments "${_arguments_options[@]}" : \
@@ -72,6 +157,12 @@ _arguments "${_arguments_options[@]}" : \
 (journal)
 _arguments "${_arguments_options[@]}" : \
 '--lines=[How many of the last lines to print]:N:_default' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(resume-requests)
+_arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
@@ -101,7 +192,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (about)
 _arguments "${_arguments_options[@]}" : \
-'--licence[Print the server'\''s licence and notices in full]' \
+'--licence[Print the companion'\''s licence, and the server'\''s licence and notices, in full]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
@@ -133,6 +224,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(read-only)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (remove)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -140,6 +235,38 @@ _arguments "${_arguments_options[@]}" : \
 (list)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
+;;
+(trust)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(untrust)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(env)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help__subcmd__env_commands" \
+"*::: :->env" \
+&& ret=0
+
+    case $state in
+    (env)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-env-command-$line[1]:"
+        case $line[1] in
+            (capture)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(show)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
 ;;
 (status)
 _arguments "${_arguments_options[@]}" : \
@@ -150,6 +277,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (journal)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(resume-requests)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -190,16 +321,21 @@ esac
 _devtab_commands() {
     local commands; commands=(
 'init:Set up the companion once\: start its background agent and connect it to the browser' \
-'add:Add a project for reading\: the current folder, or a folder inside it' \
+'add:Add a project\: read-only, or writable with --write; the current folder by default' \
+'read-only:Make a project read-only ("view") at once' \
 'remove:Remove a project from the companion (nothing in the project is touched)' \
 'list:List the projects with their class, state and folder' \
+'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
+'untrust:Stop trusting a folder; projects writable only through it become read-only' \
+'env:The environment git hooks will run with\: capture it, show it' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
+'resume-requests:Accept the page'\''s requests for confirmation again after three declines' \
 'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
 'start:Start the companion through launchd' \
 'stop:Stop the companion and its server' \
-'about:Print versions, the pinned server, and its licence and notices' \
+'about:Print versions, licences, and the pinned server'\''s notices' \
 'completions:Print shell completions for devtab' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
@@ -225,20 +361,68 @@ _devtab__subcmd__doctor_commands() {
     local commands; commands=()
     _describe -t commands 'devtab doctor commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__env_commands] )) ||
+_devtab__subcmd__env_commands() {
+    local commands; commands=(
+'capture:Capture PATH and named variables from your login shell now' \
+'show:Print the captured environment' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab env commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__env__subcmd__capture_commands] )) ||
+_devtab__subcmd__env__subcmd__capture_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab env capture commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__env__subcmd__help_commands] )) ||
+_devtab__subcmd__env__subcmd__help_commands() {
+    local commands; commands=(
+'capture:Capture PATH and named variables from your login shell now' \
+'show:Print the captured environment' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab env help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__env__subcmd__help__subcmd__capture_commands] )) ||
+_devtab__subcmd__env__subcmd__help__subcmd__capture_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab env help capture commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__env__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__env__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab env help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__env__subcmd__help__subcmd__show_commands] )) ||
+_devtab__subcmd__env__subcmd__help__subcmd__show_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab env help show commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__env__subcmd__show_commands] )) ||
+_devtab__subcmd__env__subcmd__show_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab env show commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__help_commands] )) ||
 _devtab__subcmd__help_commands() {
     local commands; commands=(
 'init:Set up the companion once\: start its background agent and connect it to the browser' \
-'add:Add a project for reading\: the current folder, or a folder inside it' \
+'add:Add a project\: read-only, or writable with --write; the current folder by default' \
+'read-only:Make a project read-only ("view") at once' \
 'remove:Remove a project from the companion (nothing in the project is touched)' \
 'list:List the projects with their class, state and folder' \
+'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
+'untrust:Stop trusting a folder; projects writable only through it become read-only' \
+'env:The environment git hooks will run with\: capture it, show it' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
+'resume-requests:Accept the page'\''s requests for confirmation again after three declines' \
 'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
 'start:Start the companion through launchd' \
 'stop:Stop the companion and its server' \
-'about:Print versions, the pinned server, and its licence and notices' \
+'about:Print versions, licences, and the pinned server'\''s notices' \
 'completions:Print shell completions for devtab' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
@@ -263,6 +447,24 @@ _devtab__subcmd__help__subcmd__completions_commands() {
 _devtab__subcmd__help__subcmd__doctor_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help doctor commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__env_commands] )) ||
+_devtab__subcmd__help__subcmd__env_commands() {
+    local commands; commands=(
+'capture:Capture PATH and named variables from your login shell now' \
+'show:Print the captured environment' \
+    )
+    _describe -t commands 'devtab help env commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__env__subcmd__capture_commands] )) ||
+_devtab__subcmd__help__subcmd__env__subcmd__capture_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help env capture commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__env__subcmd__show_commands] )) ||
+_devtab__subcmd__help__subcmd__env__subcmd__show_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help env show commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__help_commands] )) ||
 _devtab__subcmd__help__subcmd__help_commands() {
@@ -289,10 +491,20 @@ _devtab__subcmd__help__subcmd__list_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help list commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__help__subcmd__read-only_commands] )) ||
+_devtab__subcmd__help__subcmd__read-only_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help read-only commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__help__subcmd__remove_commands] )) ||
 _devtab__subcmd__help__subcmd__remove_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help remove commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__resume-requests_commands] )) ||
+_devtab__subcmd__help__subcmd__resume-requests_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help resume-requests commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__start_commands] )) ||
 _devtab__subcmd__help__subcmd__start_commands() {
@@ -308,6 +520,16 @@ _devtab__subcmd__help__subcmd__status_commands() {
 _devtab__subcmd__help__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help stop commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__trust_commands] )) ||
+_devtab__subcmd__help__subcmd__trust_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help trust commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__untrust_commands] )) ||
+_devtab__subcmd__help__subcmd__untrust_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help untrust commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__init_commands] )) ||
 _devtab__subcmd__init_commands() {
@@ -329,10 +551,20 @@ _devtab__subcmd__list_commands() {
     local commands; commands=()
     _describe -t commands 'devtab list commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__read-only_commands] )) ||
+_devtab__subcmd__read-only_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab read-only commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__remove_commands] )) ||
 _devtab__subcmd__remove_commands() {
     local commands; commands=()
     _describe -t commands 'devtab remove commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__resume-requests_commands] )) ||
+_devtab__subcmd__resume-requests_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab resume-requests commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__start_commands] )) ||
 _devtab__subcmd__start_commands() {
@@ -348,6 +580,16 @@ _devtab__subcmd__status_commands() {
 _devtab__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'devtab stop commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__trust_commands] )) ||
+_devtab__subcmd__trust_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab trust commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__untrust_commands] )) ||
+_devtab__subcmd__untrust_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab untrust commands' commands "$@"
 }
 
 if [ "$funcstack[1]" = "_devtab" ]; then

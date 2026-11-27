@@ -1,5 +1,6 @@
-//! The methods of this companion (read-only): each one's parameters and result. Parameters are strict — an
-//! unknown field is `invalid-params`.
+//! The methods of this companion: each one's parameters and result. Parameters are strict — an unknown field is
+//! `invalid-params`. The methods read, or change what the companion knows about a project (its class, whether it
+//! is added); none writes to a project.
 
 // The structs mirror the wire format, where flags are plain booleans.
 #![allow(clippy::struct_excessive_bools)]
@@ -48,7 +49,7 @@ pub struct CompanionState {
     pub companion: String,
     pub server: ServerState,
     pub env: EnvState,
-    /// Whether writing is paused (always false: this companion does not write).
+    /// Whether writing is paused (always false: this companion does not write to projects).
     pub paused: bool,
     /// Problems the person should know about, as short English sentences; `devtab doctor` explains each.
     pub problems: Vec<String>,
@@ -72,7 +73,8 @@ pub enum ServerRunState {
     Refused,
 }
 
-/// The captured environment for git hooks (captured from stage 4 on; empty here).
+/// The environment captured from the person's login shell for git hooks (`devtab init`, `devtab env capture`):
+/// when, and the folders of its `PATH`. `capturedAt` is null until it is captured.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnvState {
@@ -83,9 +85,9 @@ pub struct EnvState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProjectClass {
-    /// Read-only.
+    /// Read-only: the page reads, nothing more.
     View,
-    /// Writable (from a later stage of the companion).
+    /// Writable: the page may also write files and use git (the methods that do come in later versions).
     Mine,
 }
 
@@ -93,9 +95,16 @@ pub enum ProjectClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Via {
+    /// A command in the person's terminal (`devtab add`, `devtab add --write`).
     Terminal,
+    /// The companion's confirmation window, after the page asked.
     Dialog,
+    /// A trusted folder (`devtab trust`) the project lies in or was added through; `location` names the folder
+    /// (null when it is no longer trusted).
     Location,
+    /// The person made it read-only (`devtab read-only`, `project.setView`); a trusted folder does not make it
+    /// writable again.
+    Person,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -118,7 +127,9 @@ pub struct ProjectSummary {
     pub display_path: String,
     pub class: ProjectClass,
     pub via: Via,
+    /// The trusted folder the project lies in, with `~/` for the home directory; null outside trusted folders.
     pub location: Option<String>,
+    /// That folder's name (`devtab trust --name`).
     pub location_name: Option<String>,
     pub branch: Option<String>,
     pub state: ProjectRunState,
@@ -130,7 +141,10 @@ pub struct ProjectSummary {
 pub struct ProjectStateResult {
     pub class: ProjectClass,
     pub via: Via,
+    /// The trusted folder the project lies in (`~/…`); null outside trusted folders.
     pub location: Option<String>,
+    /// That folder's name.
+    pub location_name: Option<String>,
     pub branch: Option<String>,
     pub upstream: Option<String>,
     pub ahead: u32,
@@ -215,7 +229,8 @@ pub enum LineEnding {
 pub struct FileText {
     /// The text with `\n` line ends.
     pub text: String,
-    /// SHA-256 (hex) of `text`.
+    /// SHA-256 (hex) of `text`: the version of the file that a later write is compared with
+    /// (`git.status.diskHash` and `git.hunks.diskHash` are the same hash).
     pub hash: String,
     pub size: u64,
     pub mtime_ms: f64,
@@ -329,7 +344,9 @@ pub struct StatusFile {
     pub renamed_from: Option<RelPath>,
     /// The index holds a version of this file other than HEAD's (staged from a terminal).
     pub staged_outside: bool,
-    /// SHA-256 (hex) of the file's bytes on disk; null when deleted, not a regular file or above the text limit.
+    /// The version of the file on disk: SHA-256 (hex) of its text as `file.read` returns it (decoded, without a
+    /// byte order mark, `\n` line ends) — the same hash as `file.read.hash` and `git.hunks.diskHash`. Null when
+    /// the file is deleted, not a regular file, binary or above the text limit.
     pub disk_hash: Option<String>,
 }
 
@@ -444,7 +461,8 @@ pub struct GitHunks {
     pub hunks: Vec<IndexedHunk>,
     /// SHA-256 (hex) of HEAD's text; null when the file is not in HEAD.
     pub head_hash: Option<String>,
-    /// SHA-256 (hex) of the text on disk; null when the file is gone.
+    /// SHA-256 (hex) of the text on disk as `file.read` returns it (the same hash as `file.read.hash`); null when
+    /// the file is gone or binary.
     pub disk_hash: Option<String>,
     /// Whether hunks can be selected one by one.
     pub chunkable: bool,
@@ -539,4 +557,75 @@ pub struct PointParams {
 pub struct HistoryContent {
     pub text: String,
     pub secret: bool,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Classes, trusted folders, the environment
+
+/// `project.requestAdd` parameters: the only absolute path the API accepts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequestAddParams {
+    /// The folder to add: an absolute path (`~` is not expanded).
+    pub path: String,
+}
+
+/// `project.requestAdd`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RequestAdded {
+    pub id: ProjectId,
+    pub class: ProjectClass,
+    pub via: Via,
+}
+
+/// `project.requestMine`, `project.setView`: the project's class afterwards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClassResult {
+    pub class: ProjectClass,
+}
+
+/// What a trusted folder gives the projects inside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocationMode {
+    /// Projects inside are writable ("mine") without a window.
+    Write,
+    /// Projects inside are added without a window, read-only ("view").
+    ReadOnly,
+}
+
+/// Who created a trusted folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CreatedVia {
+    /// `devtab trust`.
+    Terminal,
+    /// The box "trust all projects in this folder" of the companion's window.
+    Dialog,
+    /// The question of `devtab init`.
+    Init,
+}
+
+/// One trusted folder of `locations.list`. The list is read-only for the page: no method creates, changes or
+/// removes a trusted folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocationSummary {
+    pub name: String,
+    /// The folder with `~/` for the home directory.
+    pub display_path: String,
+    pub mode: LocationMode,
+    /// How many added projects lie inside it.
+    pub projects: u32,
+    pub created_via: CreatedVia,
+}
+
+/// `env.requestCapture`: when the environment was captured and the folders of its `PATH`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvCaptured {
+    pub captured_at: u64,
+    pub path: Vec<String>,
 }

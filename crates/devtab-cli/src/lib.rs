@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cli;
+pub mod elevate;
 pub mod help;
 pub mod install;
 pub mod run;

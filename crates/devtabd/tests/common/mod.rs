@@ -13,6 +13,7 @@
 )] // test code
 #![allow(dead_code)]
 
+use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{ProjectClass, Via};
@@ -301,4 +302,143 @@ impl Harness {
             other => panic!("{method}: {other:?}"),
         }
     }
+
+    /// The error of a call (panics on a result).
+    pub fn error(&self, method: &str, params: Value) -> devtab_companion_api::errors::ErrorBody {
+        match self.call(method, params) {
+            ServerFrame::Error { error, .. } => error,
+            other => panic!("{method}: expected an error, got {other:?}"),
+        }
+    }
+
+    /// The page's confirmations go to a scripted confirmer.
+    pub fn script(&self, confirmer: Arc<devtabd::confirm::ScriptedConfirmer>) {
+        self.sup.set_browser_confirmer(confirmer);
+    }
+
+    /// A `devtab` request, from `cwd`, confirmed (when it needs it) by `confirmer`.
+    pub fn admin(
+        &self,
+        request: AdminRequest,
+        cwd: Option<&Path>,
+        confirmer: &dyn devtabd::confirm::Confirmer,
+    ) -> AdminResponse {
+        devtabd::admin::handle(
+            &self.sup,
+            &request,
+            &devtabd::admin::AdminCaller {
+                cwd: cwd.map(Path::to_path_buf),
+            },
+            confirmer,
+        )
+    }
+
+    /// The same, without a terminal to confirm on.
+    pub fn admin_no_tty(&self, request: AdminRequest, cwd: Option<&Path>) -> AdminResponse {
+        let none = devtabd::confirm::TtyConfirmer::new(false, Box::new(NoPrompt));
+        self.admin(request, cwd, &none)
+    }
+
+    /// The code of a `devtab` request's answer, or "ok".
+    #[allow(clippy::unused_self)] // a method, so that tests read `h.admin_code(…)`
+    pub fn admin_code(&self, answer: &AdminResponse) -> String {
+        match answer {
+            AdminResponse::Ok { .. } => "ok".into(),
+            AdminResponse::Error { code, .. } => code.clone(),
+            AdminResponse::Confirm { .. } => "confirm".into(),
+        }
+    }
+
+    /// The home folder of the harness's supervisor.
+    pub fn home(&self) -> PathBuf {
+        self.dir.path().join("home")
+    }
+
+    /// The effective class and via of a project, as `projects.list` says.
+    pub fn class_of(&self, id: &str) -> (String, String) {
+        let list = self.result("projects.list", json!({}));
+        let p = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is not listed: {list}"));
+        (
+            p["class"].as_str().unwrap().to_owned(),
+            p["via"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    /// The id of the project at `root`, if added.
+    pub fn id_of(&self, root: &Path) -> Option<String> {
+        devtabd::state::lock(&self.sup.config)
+            .project_by_root(&root.canonicalize().ok()?)
+            .map(|p| p.id.clone())
+    }
+
+    /// The journal's lines.
+    pub fn journal(&self) -> Vec<String> {
+        self.sup.journal.tail(10_000)
+    }
+}
+
+/// A prompter for tests that are never asked.
+pub struct NoPrompt;
+
+impl devtabd::confirm::tty::Prompter for NoPrompt {
+    fn ask(&mut self, _lines: &[String], _answer: &str) -> Option<String> {
+        panic!("asked without a terminal")
+    }
+}
+
+/// A terminal on which the person types the given lines.
+pub struct Types(
+    pub std::collections::VecDeque<&'static str>,
+    pub Arc<Mutex<Vec<Vec<String>>>>,
+);
+
+impl devtabd::confirm::tty::Prompter for Types {
+    fn ask(&mut self, lines: &[String], _answer: &str) -> Option<String> {
+        self.1.lock().unwrap().push(lines.to_vec());
+        self.0.pop_front().map(str::to_owned)
+    }
+}
+
+/// A terminal confirmer typing `lines`; the questions it was asked land in the returned list.
+pub fn tty(
+    lines: &[&'static str],
+) -> (devtabd::confirm::TtyConfirmer, Arc<Mutex<Vec<Vec<String>>>>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    (
+        devtabd::confirm::TtyConfirmer::new(
+            true,
+            Box::new(Types(lines.iter().copied().collect(), asked.clone())),
+        ),
+        asked,
+    )
+}
+
+/// A folder that passes the root rules (a `.git` folder is all they look for), created under `dir`.
+pub fn repo(dir: &Path, rel: &str) -> PathBuf {
+    let root = dir.join(rel);
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    root.canonicalize().unwrap()
+}
+
+/// A stand-in login shell: exports what `rc` holds (a secret among them), records its working folder in
+/// `pwd`, then runs the companion's `-ilc` script — the real login shell never runs in a test.
+pub fn fake_shell(dir: &Path, rc: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).unwrap();
+    let shell = dir.join("fake-shell");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\npwd -P > '{pwd}'\n{rc}\n[ \"$1\" = \"-ilc\" ] || exit 9\nexec /bin/sh -c \"$2\"\n",
+            pwd = dir.join("pwd").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    shell
 }

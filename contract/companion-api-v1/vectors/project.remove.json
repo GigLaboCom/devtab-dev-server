@@ -1,0 +1,35 @@
+[
+  {
+    "request": {
+      "id": 48,
+      "method": "project.remove",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 48,
+      "result": {},
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 49,
+      "method": "project.remove",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-found",
+        "message": "no such project"
+      },
+      "id": 49,
+      "type": "error"
+    }
+  }
+]

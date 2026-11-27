@@ -53,8 +53,9 @@ macro_rules! error_codes {
                 match self { $(ErrorCode::$variant => $data,)* }
             }
 
-            /// When the companion starts sending the code: `"read"` for this read-only companion, otherwise the
-            /// later part of the API that brings it.
+            /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
+            /// trusted folders and confirmations), both sent by this companion; `"write"` for the later part of the
+            /// API that writes to projects.
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
             }
@@ -75,7 +76,7 @@ error_codes! {
     OutsideProject = "outside-project", "—", "read", "After canonicalisation the path lies outside the project root (a symlink leading out).";
     ProtectedPath = "protected-path", "{rule}", "read", "The path is in a protected place: any segment that folds to `.git` is never read, shown or written.";
     SecretFile = "secret-file", "—", "write", "A write to a secret file (secrets are readable, never written from the browser).";
-    NotMine = "not-mine", "—", "write", "A method that needs a writable (\"mine\") project, called in a view project.";
+    NotMine = "not-mine", "—", "classes", "A method that needs a writable (\"mine\") project, called in a view project.";
     Paused = "paused", "—", "write", "A write while writing is paused.";
     Binary = "binary", "{size}", "read", "The file is binary: not read, not edited.";
     TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes`.";
@@ -100,9 +101,9 @@ error_codes! {
     PushDetached = "push-detached", "—", "write", "HEAD is detached.";
     PushTimeout = "push-timeout", "{afterMs?}", "write", "The push ran out of time.";
     PushNetwork = "push-network", "—", "write", "The network is unreachable.";
-    ConfirmationDeclined = "confirmation-declined", "—", "write", "The person declined in the companion's window.";
-    ConfirmationUnavailable = "confirmation-unavailable", "—", "write", "No graphical session to show the companion's window.";
-    ConfirmationBusy = "confirmation-busy", "—", "write", "Another confirmation is already waiting.";
+    ConfirmationDeclined = "confirmation-declined", "—", "classes", "The person declined in the companion's window, or did not answer within 120 seconds.";
+    ConfirmationUnavailable = "confirmation-unavailable", "{reason, command}", "classes", "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead.";
+    ConfirmationBusy = "confirmation-busy", "—", "classes", "Another confirmation is already waiting.";
     RateLimited = "rate-limited", "{retryAfterMs}", "read", "Too many calls; retry after the given time.";
     ServerRestarting = "server-restarting", "{retryAfterMs}", "read", "The server is restarting; retry after the given time.";
     UnsupportedVersion = "unsupported-version", "{supported}", "read", "No API version in common (`hello`).";

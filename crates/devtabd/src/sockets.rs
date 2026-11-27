@@ -4,8 +4,10 @@
 
 use crate::admin;
 use crate::api::{self, Flow, conn::Conn};
+use crate::confirm;
 use crate::peer::{self, Role};
 use crate::state::Supervisor;
+use crate::sys;
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -207,28 +209,31 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
     let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
-/// One command-line connection: one request, one answer.
+/// One command-line connection: one request, the questions of a confirmation if any, one answer.
 pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
     const MAX: usize = 1 << 20;
-    if let Err(refusal) = peer::check(&stream, Role::Admin, None) {
-        sup.log
-            .warn(&format!("admin.sock refused {}", refusal.as_str()));
-        sup.journal.record(
-            "devtab",
-            "connect",
-            None,
-            ErrorCode::PeerNotAllowed.as_str(),
-            0,
-        );
-        let answer = AdminResponse::Error {
-            code: "peer-not-allowed".into(),
-            message: "this process may not use the companion".into(),
-        };
-        if let Ok(bytes) = serde_json::to_vec(&answer) {
-            let _ = write_frame(&mut stream, &bytes, MAX);
+    let peer = match peer::check(&stream, Role::Admin, None) {
+        Ok(peer) => peer,
+        Err(refusal) => {
+            sup.log
+                .warn(&format!("admin.sock refused {}", refusal.as_str()));
+            sup.journal.record(
+                "devtab",
+                "connect",
+                None,
+                ErrorCode::PeerNotAllowed.as_str(),
+                0,
+            );
+            let answer = AdminResponse::Error {
+                code: "peer-not-allowed".into(),
+                message: "this process may not use the companion".into(),
+            };
+            if let Ok(bytes) = serde_json::to_vec(&answer) {
+                let _ = write_frame(&mut stream, &bytes, MAX);
+            }
+            return;
         }
-        return;
-    }
+    };
     let Ok(Some(bytes)) = read_frame(&mut stream, MAX) else {
         return;
     };
@@ -240,7 +245,34 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
             },
             true,
         ),
-        Ok(request) => (admin::handle(sup, &request), false),
+        Ok(request) => {
+            // What the system says about the caller: its current folder, and whether it has a terminal (which
+            // must agree with what `devtab` says about its own input).
+            let says_tty = matches!(
+                request,
+                AdminRequest::Add { tty: true, .. } | AdminRequest::Trust { tty: true, .. }
+            );
+            let tty = says_tty && sys::has_controlling_tty(peer.pid) == Some(true);
+            let caller = admin::AdminCaller {
+                cwd: sys::process_cwd(peer.pid),
+            };
+            let answer = match stream.try_clone() {
+                Ok(question_stream) => {
+                    let confirmer = confirm::for_terminal(confirm::TtyConfirmer::new(
+                        tty,
+                        Box::new(confirm::tty::AdminPrompter {
+                            stream: question_stream,
+                        }),
+                    ));
+                    admin::handle(sup, &request, &caller, confirmer.as_ref())
+                }
+                Err(_) => AdminResponse::Error {
+                    code: "internal".into(),
+                    message: "the connection cannot be used".into(),
+                },
+            };
+            (answer, false)
+        }
         Err(_) => (
             AdminResponse::Error {
                 code: "invalid-params".into(),

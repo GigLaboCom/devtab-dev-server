@@ -18,9 +18,10 @@ mod common;
 use common::{TempDir, real_server, workspace};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
-    CompanionState, DiffSides, Empty, FileText, FoundFile, GitHunks, GitIdentity, GitStatus,
-    HistoryContent, HistoryFile, HistoryProject, ProjectClass, ProjectStateResult, ProjectSummary,
-    SearchDone, SearchFile, ServerRunState, TreeList, Via,
+    ClassResult, CompanionState, CreatedVia, DiffSides, Empty, EnvCaptured, FileText, FoundFile,
+    GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject, LocationMode,
+    LocationSummary, ProjectClass, ProjectStateResult, ProjectSummary, RequestAdded, SearchDone,
+    SearchFile, ServerRunState, TreeList, Via,
 };
 use devtab_server_client::spawn::ServerEnv;
 use devtabd::api::conn::Conn;
@@ -96,6 +97,13 @@ fn check_type(method: &str, frame: &Value) {
         "history.file" => serde_json::from_value::<HistoryFile>(result).is_ok(),
         "history.project" => serde_json::from_value::<HistoryProject>(result).is_ok(),
         "history.content" => serde_json::from_value::<HistoryContent>(result).is_ok(),
+        "locations.list" => serde_json::from_value::<Vec<LocationSummary>>(result).is_ok(),
+        "project.requestAdd" => serde_json::from_value::<RequestAdded>(result).is_ok(),
+        "project.requestMine" | "project.setView" => {
+            serde_json::from_value::<ClassResult>(result).is_ok()
+        }
+        "project.remove" => serde_json::from_value::<Empty>(result).is_ok(),
+        "env.requestCapture" => serde_json::from_value::<EnvCaptured>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -157,6 +165,15 @@ fn contract_vectors_of_every_method() {
         class: ProjectClass::View,
         via: Via::Terminal,
         added_ms: 0,
+    });
+    // The fixture lies in a trusted folder (`~/fx`): the project is writable through it.
+    config.locations.push(devtabd::config::LocationEntry {
+        id: "l_abcdefgh23".into(),
+        path: dir.path().join("fx").canonicalize().unwrap(),
+        name: "fx".into(),
+        mode: LocationMode::Write,
+        created_ms: 0,
+        created_via: CreatedVia::Terminal,
     });
     let server: Arc<dyn ServerApi> = manager.clone();
     let sup = Supervisor::new(layout, config, server, clock, log, None);
@@ -304,19 +321,50 @@ fn contract_vectors_of_every_method() {
         .entry("history.content".into())
         .or_default()
         .push(json!({"request": request, "response": normalise(response)}));
+    // Classes and trusted folders; `project.remove` last.
+    let fx = dir.path().join("fx");
+    let classes: Vec<(&str, Value)> = vec![
+        ("locations.list", json!({})),
+        ("project.requestAdd", json!({"path": root})),
+        ("project.requestAdd", json!({"path": fx.join("outside")})),
+        (
+            "project.requestAdd",
+            json!({"path": fx.join("no-such-folder")}),
+        ),
+        ("project.requestAdd", json!({"path": "/no-such-folder/app"})),
+        ("project.requestAdd", json!({"path": "relative/app"})),
+        ("project.requestMine", json!({"project": PROJECT})),
+        ("project.setView", json!({"project": PROJECT})),
+        ("project.setView", json!({"project": PROJECT})),
+        ("project.requestMine", json!({"project": PROJECT})),
+        ("env.requestCapture", json!({})),
+        ("project.remove", json!({"project": PROJECT})),
+        ("project.remove", json!({"project": PROJECT})),
+    ];
+    for (method, params) in classes {
+        let (request, response, _) = run.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
+    }
     sup.server.stop();
 
     let dir_out = workspace().join("contract/companion-api-v1/vectors");
     let update = std::env::var_os("DEVTAB_UPDATE_VECTORS").is_some();
     let mut drift = Vec::new();
+    // `project.requestAdd` takes an absolute path: the run's home folder becomes `<HOME>`.
+    let home = dir.path().to_str().unwrap().to_owned();
     for (method, list) in &vectors {
         let file = dir_out.join(format!("{method}.json"));
         let text = format!(
             "{}\n",
             serde_json::to_string_pretty(&Value::Array(list.clone())).unwrap()
-        );
+        )
+        .replace(&home, "<HOME>");
         assert!(
-            !text.contains(dir.path().to_str().unwrap()),
+            !text.contains(dir.path().to_str().unwrap()) && !text.contains("/Users/"),
             "a machine path in the vectors of {method}"
         );
         if update {

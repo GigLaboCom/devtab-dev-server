@@ -1,0 +1,19 @@
+When you decline three of the page's requests in the companion's window within ten minutes, the
+companion stops showing the page's requests (the page is told to use the terminal) until you run
+this. It is also reset when the companion restarts.
+
+What changes on this machine: nothing on disk; the running companion accepts the page's requests
+again.
+
+To undo: decline three requests again.
+
+Usage: devtab resume-requests
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab resume-requests
+
+Exit codes: 0 done; 4 the companion is not running.

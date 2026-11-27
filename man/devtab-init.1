@@ -4,24 +4,34 @@
 .SH NAME
 devtab\-init \- Set up the companion once: start its background agent and connect it to the browser
 .SH SYNOPSIS
-\fBdevtab init\fR [\fB\-\-extension\-id\fR] [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBdevtab init\fR [\fB\-\-extension\-id\fR] [\fB\-\-yes\fR] [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-One\-time setup after installing; running it again changes nothing that is already set up.
+One\-time setup after installing; every step can be run again, and running init again breaks nothing.
 .PP
 Steps:
   1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and waits for it.
   2. With \-\-extension\-id: registers the Native Messaging host for the extension in every browser found
      (the same as `devtab install\-host \-\-dev \-\-extension\-id <id>`).
-  3. Prints the companion\*(Aqs state, like `devtab doctor`, and what to do in the browser.
+  3. Captures the environment for git hooks from your login shell (the same as `devtab env capture`) and prints
+     the PATH folders it took and the git it found.
+  4. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The answer goes
+     through the same rules as `devtab trust`, and for a folder other than the current one you type its name to
+     confirm.
+  5. When run inside a git repository, offers to add it read\-only (`devtab add`).
+  6. Prints the companion\*(Aqs state and what to do in the browser.
+With \-\-yes, or without a terminal, steps 4 and 5 are skipped: nothing is asked.
 .PP
 What changes on this machine:
   ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl bootstrap`)
   <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with \-\-extension\-id, one per browser
-  ~/Library/Application Support/DevTab.Dev/           the companion\*(Aqs state (created by devtabd)
+  ~/Library/Application Support/DevTab.Dev/           the companion\*(Aqs state (created by devtabd); config.toml
+                                                      gets the captured environment, and the trusted folder and
+                                                      project if you answered yes
+Your login shell runs once, in your home folder, to capture the environment; only PATH, LANG, LC_CTYPE and GNUPGHOME are kept.
 .PP
-No window asks you anything: the command itself is your consent. Projects are not added by init.
+No window asks you anything: the command itself is your consent.
 .PP
-To undo: `devtab install\-host \-\-remove`, then
+To undo: `devtab untrust <folder>` and `devtab remove` for what step 4 and 5 added; `devtab install\-host \-\-remove`, then
   launchctl bootout gui/$(id \-u)/dev.devtab.companion
   rm ~/Library/LaunchAgents/dev.devtab.companion.plist
 (packaging/uninstall\-dev.sh does all of it for a development install).
@@ -29,6 +39,9 @@ To undo: `devtab install\-host \-\-remove`, then
 .TP
 \fB\-\-extension\-id\fR \fI<ID>\fR
 Also register the browser host for this development extension id (32 letters a–p, from chrome://extensions)
+.TP
+\fB\-\-yes\fR
+Ask nothing: set up the agent, the browser host and the environment, and print the state (for scripts and sessions without a terminal)
 .TP
 \fB\-\-dry\-run\fR
 Print what would be written and run, and change nothing
@@ -39,6 +52,9 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 Examples:
   Set up with the development build of the extension (its id is on chrome://extensions):
   $ devtab init \-\-extension\-id abcdefghijklmnopabcdefghijklmnop
+
+  Set up without questions (a script, a session without a terminal):
+  $ devtab init \-\-yes \-\-extension\-id abcdefghijklmnopabcdefghijklmnop
 
   See what would be written, without writing anything:
   $ devtab init \-\-extension\-id abcdefghijklmnopabcdefghijklmnop \-\-dry\-run
