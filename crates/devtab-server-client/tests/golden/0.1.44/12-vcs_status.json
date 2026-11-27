@@ -1,0 +1,57 @@
+{
+  "answer": {
+    "result": [
+      {
+        "path": "<ROOT>/big.txt",
+        "relPath": "big.txt",
+        "renamedFrom": null,
+        "staged": null,
+        "unstaged": "untracked"
+      },
+      {
+        "path": "<ROOT>/gone.txt",
+        "relPath": "gone.txt",
+        "renamedFrom": null,
+        "staged": null,
+        "unstaged": "deleted"
+      },
+      {
+        "path": "<ROOT>/link-git",
+        "relPath": "link-git",
+        "renamedFrom": null,
+        "staged": null,
+        "unstaged": "untracked"
+      },
+      {
+        "path": "<ROOT>/link-in",
+        "relPath": "link-in",
+        "renamedFrom": null,
+        "staged": null,
+        "unstaged": "untracked"
+      },
+      {
+        "path": "<ROOT>/link-out",
+        "relPath": "link-out",
+        "renamedFrom": null,
+        "staged": null,
+        "unstaged": "untracked"
+      },
+      {
+        "path": "<ROOT>/src/app.txt",
+        "relPath": "src/app.txt",
+        "renamedFrom": null,
+        "staged": null,
+        "unstaged": "modified"
+      },
+      {
+        "path": "<ROOT>/src/new.txt",
+        "relPath": "src/new.txt",
+        "renamedFrom": null,
+        "staged": null,
+        "unstaged": "untracked"
+      }
+    ]
+  },
+  "args": {},
+  "command": "vcs_status"
+}

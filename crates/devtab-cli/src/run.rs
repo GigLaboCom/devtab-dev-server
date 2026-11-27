@@ -1,0 +1,657 @@
+//! What each command does.
+
+use crate::cli::{
+    AboutArgs, AddArgs, Cli, Command, CompletionsArgs, DoctorArgs, InitArgs, InstallHostArgs,
+    JournalArgs, RemoveArgs, Shell,
+};
+use crate::install::{
+    companion_binary, found_browsers, manifest, manifest_path, origin_for, plist, read_host_config,
+    write_file,
+};
+use devtab_companion_api::admin::{Added, AdminRequest, AdminResponse, Check, ProjectLine, Status};
+use devtab_companion_api::frames::{read_frame, write_frame};
+use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
+use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL};
+use serde_json::Value;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+pub const EXIT_FAILED: u8 = 1;
+pub const EXIT_USAGE: u8 = 2;
+pub const EXIT_REFUSED: u8 = 3;
+pub const EXIT_NOT_RUNNING: u8 = 4;
+
+const PIN_TOML: &str = include_str!("../../../pins/openidea-server.toml");
+const SERVER_LICENSE: &str = include_str!("../../../licenses/openidea-server/LICENSE");
+const SERVER_NOTICE: &str = include_str!("../../../licenses/openidea-server/NOTICE");
+
+/// A command's failure: the exit code and the message (which names the command that fixes it).
+pub struct Fail(pub u8, pub String);
+
+type Done = Result<(), Fail>;
+
+fn fail(code: u8, message: impl Into<String>) -> Fail {
+    Fail(code, message.into())
+}
+
+fn not_running() -> Fail {
+    fail(
+        EXIT_NOT_RUNNING,
+        "the companion is not running: start it with `devtab start` (`devtab init` the first time)",
+    )
+}
+
+/// Sends one request on `admin.sock`.
+pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
+    let mut stream = connect_in(&layout.run(), ADMIN_SOCKET).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            fail(
+                EXIT_REFUSED,
+                "this process may not reach the companion's socket (a sandbox?); run devtab from your own terminal",
+            )
+        } else {
+            not_running()
+        }
+    })?;
+    let body = serde_json::to_vec(request).map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
+    write_frame(&mut stream, &body, 1 << 20).map_err(|_| not_running())?;
+    let answer = read_frame(&mut stream, 16 << 20)
+        .map_err(|_| not_running())?
+        .ok_or_else(not_running)?;
+    match serde_json::from_slice::<AdminResponse>(&answer) {
+        Ok(AdminResponse::Ok { result }) => Ok(result),
+        Ok(AdminResponse::Error { code, message }) => {
+            let exit = if code == "refused" || code == "peer-not-allowed" {
+                EXIT_REFUSED
+            } else {
+                EXIT_FAILED
+            };
+            Err(fail(exit, message))
+        }
+        Err(_) => Err(fail(
+            EXIT_FAILED,
+            "the companion's answer was not understood; is it the same version? (`devtab about`)",
+        )),
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, Fail> {
+    serde_json::from_value(v)
+        .map_err(|_| fail(EXIT_FAILED, "the companion's answer was not understood"))
+}
+
+pub fn run(cli: Cli) -> ExitCode {
+    let Some(layout) = Layout::from_env() else {
+        eprintln!("devtab: HOME is not set to an absolute path");
+        return ExitCode::from(EXIT_USAGE);
+    };
+    let result = match cli.command {
+        Command::Init(a) => init(&layout, &a),
+        Command::Add(a) => add(&layout, &a),
+        Command::Remove(a) => remove(&layout, &a),
+        Command::List => list(&layout),
+        Command::Status => status(&layout),
+        Command::Doctor(a) => doctor(&layout, &a),
+        Command::Journal(a) => journal(&layout, &a),
+        Command::InstallHost(a) => install_host(&layout, &a),
+        Command::Start => start(&layout),
+        Command::Stop => stop(&layout),
+        Command::About(a) => about(&layout, &a),
+        Command::Completions(a) => completions(&a),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Fail(code, message)) => {
+            eprintln!("devtab: {message}");
+            ExitCode::from(code)
+        }
+    }
+}
+
+fn canonical(path: &Path) -> Result<PathBuf, Fail> {
+    std::fs::canonicalize(path)
+        .map_err(|_| fail(EXIT_FAILED, format!("no such folder: {}", path.display())))
+}
+
+fn add(layout: &Layout, a: &AddArgs) -> Done {
+    let cwd = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .map_err(|_| fail(EXIT_FAILED, "the current folder cannot be resolved"))?;
+    let path = canonical(&cwd.join(&a.path))?;
+    if !path.starts_with(&cwd) {
+        return Err(fail(
+            EXIT_REFUSED,
+            "in this version a project is added from inside it: `cd` to the project and run `devtab add`",
+        ));
+    }
+    let added: Added = parse(admin(
+        layout,
+        &AdminRequest::Add {
+            path: path.to_string_lossy().into_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
+        },
+    )?)?;
+    if added.new {
+        println!(
+            "Added {} as {} ({}): the Projects page can now read it.",
+            added.display_path, added.id, added.class
+        );
+        println!("To undo: devtab remove (in the same folder)");
+    } else {
+        println!(
+            "{} is already added as {} ({}).",
+            added.display_path, added.id, added.class
+        );
+    }
+    Ok(())
+}
+
+fn remove(layout: &Layout, a: &RemoveArgs) -> Done {
+    let key = if a.project.starts_with("p_") {
+        a.project.clone()
+    } else {
+        let cwd = std::env::current_dir()
+            .map_err(|_| fail(EXIT_FAILED, "the current folder cannot be resolved"))?;
+        canonical(&cwd.join(&a.project))?
+            .to_string_lossy()
+            .into_owned()
+    };
+    let v = admin(layout, &AdminRequest::Remove { project: key })?;
+    println!(
+        "Removed {}. Its history stays; `devtab add` in its folder brings it back.",
+        v["id"].as_str().unwrap_or_default()
+    );
+    Ok(())
+}
+
+fn list(layout: &Layout) -> Done {
+    let projects: Vec<ProjectLine> = parse(admin(layout, &AdminRequest::List)?)?;
+    if projects.is_empty() {
+        println!("No projects. Add one: cd <project> && devtab add");
+    }
+    for p in projects {
+        println!(
+            "{}  {:<4}  {:<8}  {:<7}  {}",
+            p.id, p.class, p.via, p.state, p.display_path
+        );
+    }
+    Ok(())
+}
+
+fn status(layout: &Layout) -> Done {
+    let s: Status = parse(admin(layout, &AdminRequest::Status)?)?;
+    println!(
+        "companion  {} (pid {}, started by {})",
+        s.companion, s.pid, s.started_by
+    );
+    println!(
+        "server     {}{}",
+        s.server_state,
+        s.server_version
+            .map(|v| format!(" (openidea-server {v})"))
+            .unwrap_or_default()
+    );
+    println!("projects   {}", s.projects);
+    println!("browsers   {} connection(s)", s.browser_connections);
+    for p in s.problems {
+        println!("problem    {p}");
+    }
+    Ok(())
+}
+
+fn print_check(c: &Check) {
+    println!("{:<4}  {}: {}", c.level, c.name, c.detail);
+}
+
+fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
+    let check = |level: &str, name: &str, detail: String| Check {
+        level: level.into(),
+        name: name.into(),
+        detail,
+    };
+    let shown = |p: &Path| {
+        if verbose {
+            layout.display(p)
+        } else {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        }
+    };
+    let mut out = Vec::new();
+    let plist_path = layout.launch_agent_plist();
+    if plist_path.is_file() {
+        out.push(check("ok", "launchd agent file", shown(&plist_path)));
+    } else {
+        out.push(check(
+            "warn",
+            "launchd agent file",
+            "missing: run `devtab init`".into(),
+        ));
+    }
+    match launchctl_status(layout) {
+        Some(true) => out.push(check(
+            "ok",
+            "launchd agent",
+            format!("{LAUNCHD_LABEL} is loaded"),
+        )),
+        Some(false) => out.push(check(
+            "warn",
+            "launchd agent",
+            format!("{LAUNCHD_LABEL} is not loaded: run `devtab init`"),
+        )),
+        None => out.push(check(
+            "warn",
+            "launchd agent",
+            "launchctl cannot be run".into(),
+        )),
+    }
+    for name in ["devtabd", "devtab-host"] {
+        match companion_binary(layout, name) {
+            Some(p) => out.push(check("ok", name, shown(&p))),
+            None => out.push(check(
+                "fail",
+                name,
+                "not found next to devtab or in the state folder's bin/".into(),
+            )),
+        }
+    }
+    let host = read_host_config(layout);
+    if host.manifests.is_empty() {
+        out.push(check(
+            "warn",
+            "browser host",
+            "not registered: run `devtab install-host --dev --extension-id <id>`".into(),
+        ));
+    }
+    for path in &host.manifests {
+        match std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        {
+            Some(m) => {
+                let origins = m["allowed_origins"].as_array().map_or(0, Vec::len);
+                out.push(check(
+                    "ok",
+                    "browser host manifest",
+                    format!("{} ({origins} allowed extension id(s))", shown(path)),
+                ));
+            }
+            None => out.push(check(
+                "fail",
+                "browser host manifest",
+                format!("{} is missing or broken", shown(path)),
+            )),
+        }
+    }
+    // S18: the extension has no store id yet, so every allowed id is a development id; a released companion
+    // allows only the store's.
+    if !host.allowed_origins.is_empty() {
+        out.push(check(
+            "warn",
+            "development extension id",
+            "allowed in the browser host: fine for development only".into(),
+        ));
+    }
+    out
+}
+
+fn doctor(layout: &Layout, a: &DoctorArgs) -> Done {
+    let mut failed = false;
+    for c in local_checks(layout, a.verbose) {
+        failed |= c.level == "fail";
+        print_check(&c);
+    }
+    match admin(layout, &AdminRequest::Doctor) {
+        Ok(v) => {
+            let checks: Vec<Check> = parse(v)?;
+            for c in &checks {
+                failed |= c.level == "fail";
+                print_check(c);
+            }
+        }
+        Err(Fail(code, message)) => {
+            println!("fail  companion: {message}");
+            return Err(Fail(code, "the companion is not running".into()));
+        }
+    }
+    if failed {
+        Err(fail(
+            EXIT_FAILED,
+            "some checks failed; the lines above say what to do",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn journal(layout: &Layout, a: &JournalArgs) -> Done {
+    let lines: Vec<String> = parse(admin(layout, &AdminRequest::Journal { lines: a.lines })?)?;
+    for l in lines {
+        println!("{l}");
+    }
+    Ok(())
+}
+
+/// `launchctl` from `PATH` (the person's own), else `/bin/launchctl`.
+fn launchctl() -> PathBuf {
+    std::env::var_os("PATH")
+        .and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|d| d.join("launchctl"))
+                .find(|p| p.is_file())
+        })
+        .unwrap_or_else(|| PathBuf::from("/bin/launchctl"))
+}
+
+fn uid(layout: &Layout) -> Option<u32> {
+    std::fs::metadata(&layout.home).ok().map(|m| m.uid())
+}
+
+fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
+    let status = std::process::Command::new(launchctl())
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| fail(EXIT_FAILED, format!("launchctl cannot be run: {e}")))?;
+    Ok(status.success())
+}
+
+fn launchctl_status(layout: &Layout) -> Option<bool> {
+    let uid = uid(layout)?;
+    run_launchctl(&["print".into(), format!("gui/{uid}/{LAUNCHD_LABEL}")]).ok()
+}
+
+fn wait_for_companion(layout: &Layout, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        if admin(layout, &AdminRequest::Status).is_ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+fn init(layout: &Layout, a: &InitArgs) -> Done {
+    let origin = a
+        .extension_id
+        .as_deref()
+        .map(origin_for)
+        .transpose()
+        .map_err(|m| fail(EXIT_USAGE, m))?;
+    let devtabd = companion_binary(layout, "devtabd").ok_or_else(|| {
+        fail(
+            EXIT_FAILED,
+            "devtabd is not next to devtab or in the state folder's bin/",
+        )
+    })?;
+    let plist_path = layout.launch_agent_plist();
+    let plist_text = plist(layout, &devtabd);
+    let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
+    let domain = format!("gui/{uid}");
+    println!("1. Background agent {LAUNCHD_LABEL}");
+    if a.dry_run {
+        println!(
+            "   would write {}:\n{}",
+            layout.display(&plist_path),
+            indent(&plist_text)
+        );
+        println!(
+            "   would run: launchctl bootstrap {domain} {}",
+            layout.display(&plist_path)
+        );
+    } else {
+        write_file(&plist_path, &plist_text, 0o644)
+            .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
+        println!("   wrote {}", layout.display(&plist_path));
+        if launchctl_status(layout) == Some(true) {
+            println!("   already loaded in launchd");
+        } else if run_launchctl(&[
+            "bootstrap".into(),
+            domain.clone(),
+            plist_path.to_string_lossy().into_owned(),
+        ])? {
+            println!("   loaded: launchctl bootstrap {domain}");
+        } else {
+            println!("   launchctl bootstrap failed; `devtab doctor` will say more");
+        }
+        if wait_for_companion(layout, Duration::from_secs(10)) {
+            println!("   the companion answers");
+        } else {
+            println!("   the companion does not answer yet; check with `devtab doctor`");
+        }
+    }
+    println!("2. Browser host");
+    match origin {
+        Some(origin) => register_host(layout, &[origin], &[], a.dry_run, false)?,
+        None => println!(
+            "   skipped: run `devtab install-host --dev --extension-id <id>` (the id is on chrome://extensions)"
+        ),
+    }
+    println!("3. State");
+    if a.dry_run {
+        println!("   (dry run: nothing was written or started)");
+    } else {
+        match admin(layout, &AdminRequest::Status) {
+            Ok(v) => {
+                let s: Status = parse(v)?;
+                println!(
+                    "   companion {} running; server {}; {} project(s)",
+                    s.companion, s.server_state, s.projects
+                );
+            }
+            Err(_) => println!("   the companion is not running yet: `devtab doctor`"),
+        }
+    }
+    println!(
+        "Next: in a project's folder run `devtab add`; then open Projects in the extension and connect."
+    );
+    Ok(())
+}
+
+fn indent(text: &str) -> String {
+    text.lines()
+        .map(|l| format!("     {l}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn register_host(
+    layout: &Layout,
+    origins: &[String],
+    dirs: &[PathBuf],
+    dry_run: bool,
+    required: bool,
+) -> Done {
+    let relay = companion_binary(layout, "devtab-host").ok_or_else(|| {
+        fail(
+            EXIT_FAILED,
+            "devtab-host is not next to devtab or in the state folder's bin/",
+        )
+    })?;
+    let targets: Vec<(String, PathBuf)> = if dirs.is_empty() {
+        found_browsers(layout)
+    } else {
+        dirs.iter()
+            .map(|d| (d.display().to_string(), d.clone()))
+            .collect()
+    };
+    if targets.is_empty() {
+        if !required {
+            println!(
+                "   no browser found: later, `devtab install-host --dev --extension-id <id>` (or --browser-dir)"
+            );
+            return Ok(());
+        }
+        return Err(fail(
+            EXIT_FAILED,
+            "no browser found; name a profile folder with --browser-dir",
+        ));
+    }
+    let text = manifest(&relay, origins);
+    let mut written = Vec::new();
+    for (name, dir) in &targets {
+        let path = manifest_path(dir);
+        if dry_run {
+            println!(
+                "   would write {} ({name}):\n{}",
+                layout.display(&path),
+                indent(&text)
+            );
+        } else {
+            write_file(&path, &text, 0o644).map_err(|e| {
+                fail(
+                    EXIT_FAILED,
+                    format!("cannot write {}: {e}", layout.display(&path)),
+                )
+            })?;
+            println!("   wrote {} ({name})", layout.display(&path));
+            written.push(path);
+        }
+    }
+    if !dry_run {
+        let mut host = read_host_config(layout);
+        host.allowed_origins = origins.to_vec();
+        for p in written {
+            if !host.manifests.contains(&p) {
+                host.manifests.push(p);
+            }
+        }
+        save_host_config(layout, &host)?;
+        println!("   allowed: {}", origins.join(", "));
+    }
+    Ok(())
+}
+
+fn save_host_config(layout: &Layout, host: &HostConfig) -> Done {
+    let text = toml::to_string_pretty(host).map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
+    write_file(
+        &layout.host_config(),
+        &format!("# Written by `devtab install-host`.\n{text}"),
+        0o600,
+    )
+    .map_err(|e| fail(EXIT_FAILED, format!("cannot write host.toml: {e}")))
+}
+
+fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
+    if a.remove {
+        let host = read_host_config(layout);
+        for path in &host.manifests {
+            let ours = path.file_name().is_some_and(|n| {
+                n == format!("{}.json", devtab_companion_api::NATIVE_HOST_NAME).as_str()
+            });
+            if !ours {
+                continue;
+            }
+            if a.dry_run {
+                println!("would remove {}", layout.display(path));
+            } else if std::fs::remove_file(path).is_ok() {
+                println!("removed {}", layout.display(path));
+            }
+        }
+        if !a.dry_run {
+            let _ = std::fs::remove_file(layout.host_config());
+        }
+        return Ok(());
+    }
+    #[cfg(feature = "dev")]
+    let dev = a.dev;
+    #[cfg(not(feature = "dev"))]
+    let dev = false;
+    let origins = match (&a.extension_id, dev) {
+        (Some(id), true) => vec![origin_for(id).map_err(|m| fail(EXIT_USAGE, m))?],
+        (Some(_), false) => {
+            return Err(fail(
+                EXIT_USAGE,
+                "an extension id is a development id: add --dev",
+            ));
+        }
+        (None, _) => {
+            return Err(fail(
+                EXIT_USAGE,
+                "the extension's store id does not exist yet: use --dev --extension-id <id> with the development build",
+            ));
+        }
+    };
+    register_host(layout, &origins, &a.browser_dir, a.dry_run, true)
+}
+
+fn start(layout: &Layout) -> Done {
+    if admin(layout, &AdminRequest::Status).is_ok() {
+        println!("The companion is already running.");
+        return Ok(());
+    }
+    let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
+    if !run_launchctl(&["kickstart".into(), format!("gui/{uid}/{LAUNCHD_LABEL}")])? {
+        return Err(fail(
+            EXIT_FAILED,
+            "launchd did not start the companion: is it set up? run `devtab init`",
+        ));
+    }
+    if wait_for_companion(layout, Duration::from_secs(10)) {
+        println!("The companion is running.");
+        Ok(())
+    } else {
+        Err(fail(
+            EXIT_FAILED,
+            "the companion did not answer in 10 seconds; see `devtab doctor`",
+        ))
+    }
+}
+
+fn stop(layout: &Layout) -> Done {
+    admin(layout, &AdminRequest::Stop)?;
+    let gone = (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        admin(layout, &AdminRequest::Status).is_err()
+    });
+    if gone {
+        println!("The companion stopped. Start it again with `devtab start`.");
+        Ok(())
+    } else {
+        Err(fail(EXIT_FAILED, "the companion is still answering"))
+    }
+}
+
+#[allow(clippy::unnecessary_wraps)] // every command returns `Done`
+fn about(layout: &Layout, a: &AboutArgs) -> Done {
+    let pin: toml::Table = toml::from_str(PIN_TOML).unwrap_or_default();
+    let version = pin
+        .get("version")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("?");
+    let sha = pin
+        .get("upstream")
+        .and_then(|u| u.get("binary_sha256"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or("?");
+    println!("devtab {COMPANION_VERSION} (DevTab.Dev companion; this version reads only)");
+    println!("openidea-server {version}, SHA-256 {sha}");
+    println!(
+        "  OpenIDEA's server, licensed under the Apache License 2.0; `devtab about --licence` prints the licence"
+    );
+    println!("  and its NOTICE (also in licenses/openidea-server/ of the companion's repository).");
+    println!("state folder: {}", layout.display(&layout.root));
+    if a.licence {
+        println!("\n{SERVER_NOTICE}\n{SERVER_LICENSE}");
+    }
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)] // every command returns `Done`
+fn completions(a: &CompletionsArgs) -> Done {
+    let mut cmd = crate::cli::command();
+    let mut out = std::io::stdout();
+    let shell = match a.shell {
+        Shell::Bash => clap_complete::Shell::Bash,
+        Shell::Zsh => clap_complete::Shell::Zsh,
+        Shell::Fish => clap_complete::Shell::Fish,
+    };
+    clap_complete::generate(shell, &mut cmd, "devtab", &mut out);
+    Ok(())
+}

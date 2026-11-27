@@ -1,0 +1,11 @@
+{
+  "answer": {
+    "result": {
+      "locations": [],
+      "projects": [],
+      "restricted": []
+    }
+  },
+  "args": {},
+  "command": "project_trust_list"
+}

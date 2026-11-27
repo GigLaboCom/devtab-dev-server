@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-start 1  "devtab-start " 
+.SH NAME
+devtab\-start \- Start the companion through launchd
+.SH SYNOPSIS
+\fBdevtab start\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Asks launchd to start the agent dev.devtab.companion (`launchctl kickstart`) and waits until it answers. The agent must be registered first (`devtab init`). The extension starts the companion the same way when it is not running.
+.PP
+Changes nothing on disk.
+.PP
+To undo: `devtab stop`.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab start
+
+Exit codes: 0 running; 1 it did not start (see `devtab doctor`).

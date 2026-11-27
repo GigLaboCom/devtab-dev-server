@@ -1,0 +1,10 @@
+{
+  "answer": {
+    "result": null
+  },
+  "args": {
+    "path": "<ROOT>/src/new.txt",
+    "rev": "HEAD"
+  },
+  "command": "vcs_file_at"
+}

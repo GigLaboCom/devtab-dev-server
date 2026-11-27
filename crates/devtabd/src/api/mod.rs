@@ -1,0 +1,331 @@
+//! The browser's API (§4): the handshake, then calls dispatched through the allowlist. Order of checks for every
+//! call: the method is in the allowlist; the supervisor-wide rate; the project exists (and its class allows the
+//! method) — all before the parameters' paths are looked at and before any server command.
+
+pub mod chunk;
+pub mod conn;
+pub mod events;
+pub mod files;
+pub mod git_read;
+pub mod hello;
+pub mod history_read;
+pub mod projects;
+pub mod search;
+pub mod tree;
+
+use crate::policy::allowlist::{self, MethodRule};
+use crate::state::{ProjectCtx, Supervisor, short_error};
+use conn::{Cancel, Conn};
+use devtab_companion_api::envelope::{ClientFrame, ServerFrame};
+use devtab_companion_api::errors::{ErrorBody, ErrorCode};
+use devtab_companion_api::schema::Scope;
+use devtab_server_client::{Command, ServerError, StreamItem};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, PoisonError};
+
+/// One call being answered.
+pub struct Call {
+    pub sup: Arc<Supervisor>,
+    pub conn: Arc<Conn>,
+    pub id: u64,
+    pub rule: &'static MethodRule,
+    pub project: Option<ProjectCtx>,
+    pub cancel: Arc<AtomicBool>,
+    seq: AtomicU64,
+}
+
+/// Parses parameters strictly; the error names the offending field when serde does.
+pub fn params<T: DeserializeOwned>(value: Value) -> Result<T, ErrorBody> {
+    let value = if value.is_null() { json!({}) } else { value };
+    serde_json::from_value(value).map_err(|e| {
+        let text = e.to_string();
+        let field = text.split('`').nth(1).map(str::to_owned);
+        ErrorBody::new(
+            ErrorCode::InvalidParams,
+            "the parameters do not match the method's schema",
+        )
+        .with_data(json!({ "field": field }))
+    })
+}
+
+pub fn invalid_field(field: &str, message: &str) -> ErrorBody {
+    ErrorBody::new(ErrorCode::InvalidParams, message).with_data(json!({ "field": field }))
+}
+
+pub fn internal() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Internal,
+        "the companion could not answer; see `devtab doctor`",
+    )
+}
+
+impl Call {
+    /// The project of a project method (present by construction for `Scope::AnyProject`).
+    pub fn project(&self) -> Result<&ProjectCtx, ErrorBody> {
+        self.project.as_ref().ok_or_else(internal)
+    }
+
+    fn server_error(&self, e: &ServerError) -> ErrorBody {
+        self.sup.log.warn(&format!(
+            "{}: server error {}",
+            self.rule.name,
+            short_error(e)
+        ));
+        match e {
+            ServerError::Closed => {
+                ErrorBody::new(ErrorCode::ServerRestarting, "the server is restarting")
+                    .with_data(json!({"retryAfterMs": 2000}))
+            }
+            e if e.is_not_found() => ErrorBody::new(ErrorCode::NotFound, "not found"),
+            _ => internal(),
+        }
+    }
+
+    fn allowed(&self, command: &Command) -> Result<(), ErrorBody> {
+        if self.rule.commands.contains(&command.name()) {
+            Ok(())
+        } else {
+            self.sup.log.warn(&format!(
+                "{} tried {} outside its allowlist",
+                self.rule.name,
+                command.name()
+            ));
+            Err(internal())
+        }
+    }
+
+    /// One server command in the project's window, if the method's allowlist names it.
+    pub fn invoke(&self, command: &Command) -> Result<Value, ErrorBody> {
+        self.allowed(command)?;
+        let window = &self.project()?.window;
+        self.sup
+            .server
+            .invoke(window, command)
+            .map_err(|e| self.server_error(&e))
+    }
+
+    /// The same, the answer parsed.
+    pub fn invoke_as<T: DeserializeOwned>(&self, command: &Command) -> Result<T, ErrorBody> {
+        let value = self.invoke(command)?;
+        serde_json::from_value(value).map_err(|_| {
+            self.sup.log.warn(&format!(
+                "{}: unexpected answer to {}",
+                self.rule.name,
+                command.name()
+            ));
+            internal()
+        })
+    }
+
+    /// A streaming server command.
+    pub fn invoke_stream(&self, command: &Command) -> Result<Receiver<StreamItem>, ErrorBody> {
+        self.allowed(command)?;
+        let window = &self.project()?.window;
+        self.sup
+            .server
+            .invoke_stream(window, command)
+            .map_err(|e| self.server_error(&e))
+    }
+
+    /// Sends one `stream` frame of this call.
+    pub fn stream(&self, data: Value) -> bool {
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst);
+        self.conn.send(&ServerFrame::Stream {
+            id: self.id,
+            seq,
+            data,
+        })
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+}
+
+/// What to do with the connection after a frame.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Flow {
+    Continue,
+    Close,
+}
+
+fn send_error(conn: &Conn, id: Option<u64>, error: ErrorBody) {
+    conn.send(&ServerFrame::Error { id, error });
+}
+
+/// Handles one frame from the browser.
+pub fn handle_frame(sup: &Arc<Supervisor>, conn: &Arc<Conn>, bytes: &[u8]) -> Flow {
+    let Ok(frame) = serde_json::from_slice::<ClientFrame>(bytes) else {
+        let greeted = conn.greeted.load(Ordering::SeqCst);
+        send_error(
+            conn,
+            None,
+            ErrorBody::new(ErrorCode::InvalidParams, "the frame is not a valid message"),
+        );
+        return if greeted { Flow::Continue } else { Flow::Close };
+    };
+    if !conn.greeted.load(Ordering::SeqCst) {
+        return hello::handle(sup, conn, frame);
+    }
+    match frame {
+        ClientFrame::Hello { .. } => {
+            send_error(
+                conn,
+                None,
+                ErrorBody::new(ErrorCode::InvalidParams, "hello was already received"),
+            );
+            Flow::Continue
+        }
+        ClientFrame::Cancel { id } => {
+            cancel(sup, conn, id);
+            Flow::Continue
+        }
+        ClientFrame::Call { id, method, params } => {
+            call(sup, conn, id, &method, params);
+            Flow::Continue
+        }
+    }
+}
+
+fn cancel(sup: &Arc<Supervisor>, conn: &Conn, id: u64) {
+    let entry = conn
+        .cancels
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&id);
+    if let Some(Cancel { flag, server }) = entry {
+        flag.store(true, Ordering::SeqCst);
+        if let Some((request, window)) = server {
+            let _ = sup
+                .server
+                .invoke(&window, &Command::CancelRequest { request });
+        }
+    }
+}
+
+fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: Value) {
+    let started = sup.clock.now_ms();
+    let Some(rule) = allowlist::rule(method) else {
+        send_error(
+            conn,
+            Some(id),
+            ErrorBody::new(
+                ErrorCode::UnknownMethod,
+                "this companion does not offer that method",
+            )
+            .with_data(json!({ "method": method.chars().take(64).collect::<String>() })),
+        );
+        sup.journal.record(
+            "browser",
+            "unknown",
+            None,
+            ErrorCode::UnknownMethod.as_str(),
+            0,
+        );
+        return;
+    };
+    let finish = |project: Option<&str>, outcome: &str| {
+        sup.journal.record(
+            "browser",
+            rule.name,
+            project,
+            outcome,
+            sup.clock.now_ms().saturating_sub(started),
+        );
+    };
+    if let Err(e) = sup.reads.take() {
+        finish(None, e.code.as_str());
+        send_error(conn, Some(id), e);
+        return;
+    }
+    let project = match rule.scope {
+        Scope::Companion => None,
+        Scope::AnyProject => {
+            let pid = params
+                .get("project")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let Some(pid) = pid else {
+                finish(None, ErrorCode::InvalidParams.as_str());
+                send_error(
+                    conn,
+                    Some(id),
+                    invalid_field("project", "the method needs a project"),
+                );
+                return;
+            };
+            match sup.project(&pid) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    finish(None, e.code.as_str());
+                    send_error(conn, Some(id), e);
+                    return;
+                }
+            }
+        }
+    };
+    let call = Call {
+        sup: sup.clone(),
+        conn: conn.clone(),
+        id,
+        rule,
+        project,
+        cancel: Arc::new(AtomicBool::new(false)),
+        seq: AtomicU64::new(0),
+    };
+    if rule.streams {
+        // Streaming calls run on their own thread so that `cancel` frames are read meanwhile.
+        let sup = sup.clone();
+        let _ = std::thread::Builder::new()
+            .name("call-stream".into())
+            .spawn(move || {
+                let pid = call.project.as_ref().map(|p| p.id.clone());
+                let result = (call.rule.handler)(&call, params);
+                call.conn
+                    .cancels
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&call.id);
+                let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
+                sup.journal.record(
+                    "browser",
+                    call.rule.name,
+                    pid.as_deref(),
+                    outcome,
+                    sup.clock.now_ms().saturating_sub(started),
+                );
+                reply(&call.conn, call.id, result);
+            });
+        return;
+    }
+    let result = (rule.handler)(&call, params);
+    finish(
+        call.project.as_ref().map(|p| p.id.as_str()),
+        result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok"),
+    );
+    reply(conn, id, result);
+}
+
+fn reply(conn: &Conn, id: u64, result: Result<Value, ErrorBody>) {
+    match result {
+        Ok(result) => conn.send(&ServerFrame::Result { id, result }),
+        Err(error) => conn.send(&ServerFrame::Error {
+            id: Some(id),
+            error,
+        }),
+    };
+}
+
+/// SHA-256 (hex) of a text.
+pub fn text_hash(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    devtab_server_client::pin::hex(&Sha256::digest(text.as_bytes()))
+}
+
+/// Serialises a result.
+pub fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, ErrorBody> {
+    serde_json::to_value(value).map_err(|_| internal())
+}

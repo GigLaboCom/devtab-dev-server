@@ -1,0 +1,20 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-list 1  "devtab-list " 
+.SH NAME
+devtab\-list \- List the projects with their class, state and folder
+.SH SYNOPSIS
+\fBdevtab list\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints each added project: its id, its class (view: read\-only), how it got that class (terminal), its state (open, missing when the folder moved or is gone, error) and its folder.
+.PP
+Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab list
+
+Exit codes: 0 listed; 4 the companion is not running.

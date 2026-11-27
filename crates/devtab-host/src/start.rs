@@ -1,0 +1,75 @@
+//! When the supervisor is not running (S15): the relay never starts `devtabd` itself — that process would inherit
+//! Chrome's environment and, likely, its privacy attribution. It asks launchd to start the registered agent
+//! (`launchctl kickstart gui/<uid>/dev.devtab.companion`), at most once in 10 seconds, and waits for the socket.
+
+use devtab_companion_api::LAUNCHD_LABEL;
+use devtab_companion_api::layout::Layout;
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Asks at most once in this many seconds.
+pub const KICKSTART_EVERY_S: u64 = 10;
+
+/// The launchctl to run: `/bin/launchctl`; debug builds (tests) may name another with `DEVTAB_LAUNCHCTL`.
+pub fn launchctl() -> PathBuf {
+    if cfg!(debug_assertions)
+        && let Some(p) = std::env::var_os("DEVTAB_LAUNCHCTL")
+    {
+        return PathBuf::from(p);
+    }
+    PathBuf::from("/bin/launchctl")
+}
+
+fn now_s() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Whether a kickstart is allowed now, given the time of the last one.
+pub fn may_kickstart(last_s: Option<u64>, now_s: u64) -> bool {
+    last_s.is_none_or(|last| now_s.saturating_sub(last) >= KICKSTART_EVERY_S)
+}
+
+/// Asks launchd to start the agent (if the rate allows); true when launchctl was run.
+pub fn kickstart(layout: &Layout) -> bool {
+    let stamp = layout.kickstart_stamp();
+    let last = std::fs::read_to_string(&stamp)
+        .ok()
+        .and_then(|t| t.trim().parse().ok());
+    let now = now_s();
+    if !may_kickstart(last, now) {
+        return false;
+    }
+    if std::fs::create_dir_all(layout.run()).is_ok() {
+        let _ = std::fs::write(&stamp, now.to_string());
+    }
+    // The user is the owner of the home folder (the relay runs as that user).
+    let Ok(uid) = std::fs::metadata(&layout.home).map(|m| m.uid()) else {
+        return false;
+    };
+    std::process::Command::new(launchctl())
+        .arg("kickstart")
+        .arg(format!("gui/{uid}/{LAUNCHD_LABEL}"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok()
+}
+
+/// How long to wait for the socket after a kickstart.
+pub const WAIT: Duration = Duration::from_secs(5);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kickstarts_are_at_most_one_in_ten_seconds() {
+        assert!(may_kickstart(None, 100));
+        assert!(!may_kickstart(Some(95), 100));
+        assert!(may_kickstart(Some(90), 100));
+    }
+}

@@ -1,0 +1,82 @@
+[workspace]
+members = [
+  "crates/devtab-companion-api",
+  "crates/devtab-server-client",
+  "crates/devtabd",
+  "crates/devtab-host",
+  "crates/devtab-cli",
+  "xtask",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+# No `license` yet: the repository has none chosen.
+publish = false
+
+[workspace.dependencies]
+# Exact versions, each published at least two weeks before it was added (transitive ones too: Cargo.lock).
+devtab-companion-api = { path = "crates/devtab-companion-api" }
+devtab-server-client = { path = "crates/devtab-server-client" }
+devtab-cli = { path = "crates/devtab-cli" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+schemars = "=1.2.3"
+toml = "=1.2.1"
+sha2 = "=0.11.1"
+unicode-normalization = "=0.1.26"
+libc = "=0.2.191"
+clap = { version = "=4.6.7", features = ["derive", "wrap_help", "string"] }
+clap_complete = "=4.6.11"
+clap_mangen = "=0.3.3"
+
+[workspace.lints.rust]
+# Forbidden in every crate but devtabd, which allows it in one audited module (src/sys.rs) for the peer
+# credentials of its sockets; each crate root forbids it again.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Most of these are in pedantic already; listed so that the set is explicit.
+cast_lossless = "warn"
+doc_link_with_quotes = "warn"
+enum_glob_use = "warn"
+explicit_into_iter_loop = "warn"
+filter_map_next = "warn"
+flat_map_option = "warn"
+from_iter_instead_of_collect = "warn"
+implicit_clone = "warn"
+inconsistent_struct_constructor = "warn"
+inefficient_to_string = "warn"
+manual_is_variant_and = "warn"
+manual_let_else = "warn"
+needless_continue = "warn"
+needless_raw_string_hashes = "warn"
+ptr_as_ptr = "warn"
+ref_option_ref = "warn"
+uninlined_format_args = "warn"
+unnecessary_wraps = "warn"
+unused_self = "warn"
+used_underscore_binding = "warn"
+match_wildcard_for_single_variants = "warn"
+needless_pass_by_ref_mut = "warn"
+unused_async = "warn"
+# Pedantic lints that cost more than they help here.
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+# No unwrap or expect outside tests and startup (clippy.toml allows them in tests).
+unwrap_used = "warn"
+expect_used = "warn"
+
+# The supervisor hashes the 140 MB server binary at every start; an unoptimised SHA-256 takes seconds.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

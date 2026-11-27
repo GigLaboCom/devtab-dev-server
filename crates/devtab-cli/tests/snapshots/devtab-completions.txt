@@ -1,0 +1,26 @@
+Prints a completion script for bash, zsh or fish to standard output. Save it where your shell looks
+for completions; nothing is written by the command itself.
+
+  zsh:  a folder in $fpath, as _devtab
+  bash: ~/.local/share/bash-completion/completions/devtab
+  fish: ~/.config/fish/completions/devtab.fish
+
+To undo: delete the saved file.
+
+Usage: devtab completions <SHELL>
+
+Arguments:
+  <SHELL>
+          The shell to print completions for
+          
+          [possible values: bash, zsh, fish]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab completions zsh > ~/.zfunc/_devtab
+  $ devtab completions fish > ~/.config/fish/completions/devtab.fish
+
+Exit codes: 0.

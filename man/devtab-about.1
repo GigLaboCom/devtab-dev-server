@@ -1,0 +1,24 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-about 1  "devtab-about " 
+.SH NAME
+devtab\-about \- Print versions, the pinned server, and its licence and notices
+.SH SYNOPSIS
+\fBdevtab about\fR [\fB\-\-licence\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints the companion\*(Aqs version, the pinned openidea\-server\*(Aqs version and SHA\-256, and where its licence (Apache License 2.0) and notices are; with \-\-licence, prints them in full.
+.PP
+Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-\-licence\fR
+Print the server\*(Aqs licence and notices in full
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab about
+  $ devtab about \-\-licence
+
+Exit codes: 0.

@@ -1,0 +1,40 @@
+# cargo-deny: advisories, licences, bans and sources of the Rust dependencies.
+# Run `cargo deny check` (script/check does).
+
+[graph]
+all-features = false
+
+[advisories]
+# The RustSec advisory database; unmaintained crates reported for direct
+# dependencies of the workspace only. No advisory is ignored.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# Permissive licences only.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+
+# The workspace's own crates are not published and carry no licence yet.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

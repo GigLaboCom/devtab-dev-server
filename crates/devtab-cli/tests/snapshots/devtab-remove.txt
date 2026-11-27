@@ -1,0 +1,28 @@
+Removes a project: the browser page no longer sees it. The project's folder is not touched. Its
+local history stays in the companion's state folder, and adding the same folder again gives the
+project its old id back.
+
+What changes on this machine: the entry leaves config.toml (its id is remembered for that folder).
+
+To undo: `devtab add` in the project's folder.
+
+Usage: devtab remove [PATH|ID]
+
+Arguments:
+  [PATH|ID]
+          The project's folder (default: the current folder) or its id from `devtab list`
+          
+          [default: .]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Remove the project you are in:
+  $ cd ~/code/app && devtab remove
+
+  Remove a project by its id (from `devtab list`):
+  $ devtab remove p_abcdefgh23
+
+Exit codes: 0 removed; 1 no such project; 4 the companion is not running.

@@ -1,0 +1,10 @@
+{
+  "answer": {
+    "result": null
+  },
+  "args": {
+    "key": "user.name",
+    "repo": "<ROOT>"
+  },
+  "command": "vcs_config_get"
+}

@@ -1,0 +1,49 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-init 1  "devtab-init " 
+.SH NAME
+devtab\-init \- Set up the companion once: start its background agent and connect it to the browser
+.SH SYNOPSIS
+\fBdevtab init\fR [\fB\-\-extension\-id\fR] [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+One\-time setup after installing; running it again changes nothing that is already set up.
+.PP
+Steps:
+  1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and waits for it.
+  2. With \-\-extension\-id: registers the Native Messaging host for the extension in every browser found
+     (the same as `devtab install\-host \-\-dev \-\-extension\-id <id>`).
+  3. Prints the companion\*(Aqs state, like `devtab doctor`, and what to do in the browser.
+.PP
+What changes on this machine:
+  ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl bootstrap`)
+  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with \-\-extension\-id, one per browser
+  ~/Library/Application Support/DevTab.Dev/           the companion\*(Aqs state (created by devtabd)
+.PP
+No window asks you anything: the command itself is your consent. Projects are not added by init.
+.PP
+To undo: `devtab install\-host \-\-remove`, then
+  launchctl bootout gui/$(id \-u)/dev.devtab.companion
+  rm ~/Library/LaunchAgents/dev.devtab.companion.plist
+(packaging/uninstall\-dev.sh does all of it for a development install).
+.SH OPTIONS
+.TP
+\fB\-\-extension\-id\fR \fI<ID>\fR
+Also register the browser host for this development extension id (32 letters a–p, from chrome://extensions)
+.TP
+\fB\-\-dry\-run\fR
+Print what would be written and run, and change nothing
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  Set up with the development build of the extension (its id is on chrome://extensions):
+  $ devtab init \-\-extension\-id abcdefghijklmnopabcdefghijklmnop
+
+  See what would be written, without writing anything:
+  $ devtab init \-\-extension\-id abcdefghijklmnopabcdefghijklmnop \-\-dry\-run
+
+  Set up the agent only; register the browser later:
+  $ devtab init
+
+Exit codes: 0 set up; 1 a step failed (the others are reported); 2 wrong usage.

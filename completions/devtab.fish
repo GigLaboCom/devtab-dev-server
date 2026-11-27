@@ -1,0 +1,76 @@
+# Print an optspec for argparse to handle cmd's options that are independent of any subcommand.
+function __fish_devtab_global_optspecs
+    string join \n h/help V/version
+end
+
+function __fish_devtab_needs_command
+    # Figure out if the current invocation already has a command.
+    set -l cmd (commandline -opc)
+    set -e cmd[1]
+    argparse -s (__fish_devtab_global_optspecs) -- $cmd 2>/dev/null
+    or return
+    if set -q argv[1]
+        # Also print the command, so this can be used to figure out what it is.
+        echo $argv[1]
+        return 1
+    end
+    return 0
+end
+
+function __fish_devtab_using_subcommand
+    set -l cmd (__fish_devtab_needs_command)
+    test -z "$cmd"
+    and return 1
+    contains -- $cmd[1] $argv
+end
+
+complete -c devtab -n "__fish_devtab_needs_command" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_needs_command" -s V -l version -d 'Print version'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "init" -d 'Set up the companion once: start its background agent and connect it to the browser'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "add" -d 'Add a project for reading: the current folder, or a folder inside it'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "remove" -d 'Remove a project from the companion (nothing in the project is touched)'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "list" -d 'List the projects with their class, state and folder'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "status" -d 'Show whether the companion and its server run, and how many projects it has'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "doctor" -d 'Check the installation and the running companion, and say what to fix'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "journal" -d 'Print the companion\'s action journal (no paths, no contents)'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "install-host" -d 'Register the companion with the browsers (Native Messaging host manifests)'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "start" -d 'Start the companion through launchd'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "stop" -d 'Stop the companion and its server'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "about" -d 'Print versions, the pinned server, and its licence and notices'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "completions" -d 'Print shell completions for devtab'
+complete -c devtab -n "__fish_devtab_needs_command" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
+complete -c devtab -n "__fish_devtab_using_subcommand init" -l extension-id -d 'Also register the browser host for this development extension id (32 letters a–p, from chrome://extensions)' -r
+complete -c devtab -n "__fish_devtab_using_subcommand init" -l dry-run -d 'Print what would be written and run, and change nothing'
+complete -c devtab -n "__fish_devtab_using_subcommand init" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand add" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand remove" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand list" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand status" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand doctor" -l verbose -d 'Also print project folders and file paths'
+complete -c devtab -n "__fish_devtab_using_subcommand doctor" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand journal" -l lines -d 'How many of the last lines to print' -r
+complete -c devtab -n "__fish_devtab_using_subcommand journal" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand install-host" -l extension-id -d 'The development extension\'s id: 32 letters a–p, as chrome://extensions shows it' -r
+complete -c devtab -n "__fish_devtab_using_subcommand install-host" -l browser-dir -d 'A browser profile folder to register in, instead of the browsers found (repeat for several)' -r -F
+complete -c devtab -n "__fish_devtab_using_subcommand install-host" -l dev -d 'Allow a development (unpacked) extension; needs --extension-id. Only in development builds of the companion'
+complete -c devtab -n "__fish_devtab_using_subcommand install-host" -l remove -d 'Remove every manifest this command wrote, and host.toml'
+complete -c devtab -n "__fish_devtab_using_subcommand install-host" -l dry-run -d 'Print what would be written, and change nothing'
+complete -c devtab -n "__fish_devtab_using_subcommand install-host" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand start" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand stop" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand about" -l licence -d 'Print the server\'s licence and notices in full'
+complete -c devtab -n "__fish_devtab_using_subcommand about" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand completions" -s h -l help -d 'Print help (see more with \'--help\')'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "init" -d 'Set up the companion once: start its background agent and connect it to the browser'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "add" -d 'Add a project for reading: the current folder, or a folder inside it'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "remove" -d 'Remove a project from the companion (nothing in the project is touched)'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "list" -d 'List the projects with their class, state and folder'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "status" -d 'Show whether the companion and its server run, and how many projects it has'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "doctor" -d 'Check the installation and the running companion, and say what to fix'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "journal" -d 'Print the companion\'s action journal (no paths, no contents)'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "install-host" -d 'Register the companion with the browsers (Native Messaging host manifests)'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "start" -d 'Start the companion through launchd'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "stop" -d 'Stop the companion and its server'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "about" -d 'Print versions, the pinned server, and its licence and notices'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "completions" -d 'Print shell completions for devtab'
+complete -c devtab -n "__fish_devtab_using_subcommand help; and not __fish_seen_subcommand_from init add remove list status doctor journal install-host start stop about completions help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'

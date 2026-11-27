@@ -1,0 +1,53 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-install-host 1  "devtab-install-host " 
+.SH NAME
+devtab\-install\-host \- Register the companion with the browsers (Native Messaging host manifests)
+.SH SYNOPSIS
+\fBdevtab install\-host\fR [\fB\-\-dev\fR] [\fB\-\-extension\-id\fR] [\fB\-\-browser\-dir\fR] [\fB\-\-remove\fR] [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Writes the Native Messaging host manifest dev.devtab.companion.json into each browser found (Google Chrome, Chrome Beta, Chrome Canary, Chromium, Brave, Microsoft Edge), so that the extension can reach the relay devtab\-host. The manifest names the relay\*(Aqs path and the extension ids allowed to connect; nothing else can connect.
+.PP
+An unpacked (development) extension has no fixed id unless its manifest has a key: give the id shown on chrome://extensions with \-\-dev \-\-extension\-id. The id is checked: 32 letters a to p.
+.PP
+What changes on this machine:
+  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser found
+  ~/Library/Application Support/DevTab.Dev/host.toml                 the allowed origins and the manifests written
+.PP
+What the browser can do now: the extension with that id can connect to the companion and read the projects you added. Running it again replaces the manifests.
+.PP
+To undo: `devtab install\-host \-\-remove`.
+.SH OPTIONS
+.TP
+\fB\-\-dev\fR
+Allow a development (unpacked) extension; needs \-\-extension\-id. Only in development builds of the companion
+.TP
+\fB\-\-extension\-id\fR \fI<ID>\fR
+The development extension\*(Aqs id: 32 letters a–p, as chrome://extensions shows it
+.TP
+\fB\-\-browser\-dir\fR \fI<DIR>\fR
+A browser profile folder to register in, instead of the browsers found (repeat for several)
+.TP
+\fB\-\-remove\fR
+Remove every manifest this command wrote, and host.toml
+.TP
+\fB\-\-dry\-run\fR
+Print what would be written, and change nothing
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  Register the development extension in every browser found:
+  $ devtab install\-host \-\-dev \-\-extension\-id abcdefghijklmnopabcdefghijklmnop
+
+  Register it for a browser profile folder of your own (a test profile):
+  $ devtab install\-host \-\-dev \-\-extension\-id abcdefghijklmnopabcdefghijklmnop \-\-browser\-dir ~/test\-profile
+
+  See what would be written:
+  $ devtab install\-host \-\-dev \-\-extension\-id abcdefghijklmnopabcdefghijklmnop \-\-dry\-run
+
+  Remove every manifest written:
+  $ devtab install\-host \-\-remove
+
+Exit codes: 0 done; 1 nothing could be written; 2 wrong usage (a bad id).

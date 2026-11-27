@@ -1,0 +1,175 @@
+{
+  "answer": {
+    "result": [
+      {
+        "excluded": true,
+        "hidden": true,
+        "ignored": true,
+        "kind": "dir",
+        "mtimeMs": 0,
+        "name": ".git",
+        "path": "<ROOT>/.git",
+        "size": 0,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": true,
+        "kind": "dir",
+        "mtimeMs": 0,
+        "name": "build",
+        "path": "<ROOT>/build",
+        "size": 0,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "dir",
+        "mtimeMs": 0,
+        "name": "docs",
+        "path": "<ROOT>/docs",
+        "size": 0,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "dir",
+        "mtimeMs": 0,
+        "name": "keys",
+        "path": "<ROOT>/keys",
+        "size": 0,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "dir",
+        "mtimeMs": 0,
+        "name": "src",
+        "path": "<ROOT>/src",
+        "size": 0,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": true,
+        "ignored": true,
+        "kind": "file",
+        "mtimeMs": 0,
+        "name": ".env",
+        "path": "<ROOT>/.env",
+        "size": 32,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": true,
+        "ignored": false,
+        "kind": "file",
+        "mtimeMs": 0,
+        "name": ".gitignore",
+        "path": "<ROOT>/.gitignore",
+        "size": 12,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "file",
+        "mtimeMs": 0,
+        "name": "big.txt",
+        "path": "<ROOT>/big.txt",
+        "size": 6291456,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "file",
+        "mtimeMs": 0,
+        "name": "bom.txt",
+        "path": "<ROOT>/bom.txt",
+        "size": 26,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "file",
+        "mtimeMs": 0,
+        "name": "crlf.txt",
+        "path": "<ROOT>/crlf.txt",
+        "size": 22,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "file",
+        "mtimeMs": 0,
+        "name": "image.bin",
+        "path": "<ROOT>/image.bin",
+        "size": 15,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "file",
+        "mtimeMs": 0,
+        "name": "latin1.txt",
+        "path": "<ROOT>/latin1.txt",
+        "size": 13,
+        "targetKind": null
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "symlink",
+        "mtimeMs": 0,
+        "name": "link-git",
+        "path": "<ROOT>/link-git",
+        "size": 137,
+        "targetKind": "file"
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "symlink",
+        "mtimeMs": 0,
+        "name": "link-in",
+        "path": "<ROOT>/link-in",
+        "size": 611,
+        "targetKind": "file"
+      },
+      {
+        "excluded": false,
+        "hidden": false,
+        "ignored": false,
+        "kind": "symlink",
+        "mtimeMs": 0,
+        "name": "link-out",
+        "path": "<ROOT>/link-out",
+        "size": 33,
+        "targetKind": "file"
+      }
+    ]
+  },
+  "args": {
+    "path": "<ROOT>"
+  },
+  "command": "fs_read_dir"
+}

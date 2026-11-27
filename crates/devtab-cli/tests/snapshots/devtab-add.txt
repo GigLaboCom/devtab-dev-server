@@ -1,0 +1,39 @@
+Adds a git repository to the companion as a view project. The extension's Projects page can then
+read it: the file tree (ignored files dimmed, .git never shown), files — secrets such as .env
+included, marked and read-only — search, git status, diffs and local history. Nothing is written to
+the project and nothing in it is run: no hooks, no language servers, no project settings.
+
+The path must be the current folder or inside it (run the command from the project). It must be a
+git repository (a .git folder, or a worktree whose main repository is added), not your home folder
+or a folder above it, not inside ~/Library, ~/.ssh, ~/.gnupg, ~/.config, ~/.aws or ~/.kube or a
+system folder, and on a local volume.
+
+What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml; the
+server starts keeping a local history of the project's files (in the companion's state folder).
+
+What the browser page can do now: read every file of this project, secrets included (it cannot
+write).
+
+To undo: `devtab remove` in the same folder.
+
+Usage: devtab add [PATH]
+
+Arguments:
+  [PATH]
+          The project's folder: the current folder (the default) or a folder inside it
+          
+          [default: .]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Add the project you are in:
+  $ cd ~/code/app && devtab add
+
+  Add a repository inside the current folder:
+  $ cd ~/code && devtab add app
+
+Exit codes: 0 added (or already added); 3 refused (the message says which rule); 4 the companion is
+not running.

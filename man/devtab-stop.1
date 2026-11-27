@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-stop 1  "devtab-stop " 
+.SH NAME
+devtab\-stop \- Stop the companion and its server
+.SH SYNOPSIS
+\fBdevtab stop\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Stops devtabd: it closes the server\*(Aqs input (the server\*(Aqs normal stop), waits for it, removes its sockets and exits. launchd does not restart it after a clean stop; it starts again at the next login, by `devtab start`, or when the extension connects.
+.PP
+Changes nothing on disk except the removed sockets.
+.PP
+To undo: `devtab start`.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab stop
+
+Exit codes: 0 stopped; 4 it was not running.

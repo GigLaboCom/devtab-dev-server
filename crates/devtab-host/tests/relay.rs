@@ -1,0 +1,106 @@
+//! The relay as Chrome starts it, with no supervisor running: it asks launchd to start the agent (S15: it never
+//! starts `devtabd` itself), at most once in 10 seconds, waits, and tells the page `not-running` before it exits.
+//! A wrong origin is refused before anything else. `launchctl` is a stand-in that records its arguments (debug
+//! builds only take `DEVTAB_LAUNCHCTL`).
+
+#![allow(clippy::unwrap_used, clippy::expect_used)] // test code
+
+use devtab_companion_api::envelope::ServerFrame;
+use devtab_companion_api::errors::ErrorCode;
+use devtab_companion_api::frames::read_frame;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+
+fn scratch(label: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.state/test-tmp")
+        .join(format!("relay-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let state = dir.join("home/Library/Application Support/DevTab.Dev");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("host.toml"),
+        format!("allowed_origins = [\"{ORIGIN}\"]\n"),
+    )
+    .unwrap();
+    let launchctl = dir.join("launchctl");
+    std::fs::write(
+        &launchctl,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\n",
+            dir.join("calls").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&launchctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn relay(dir: &Path, origin: &str) -> (i32, ServerFrame) {
+    let out = Command::new(env!("CARGO_BIN_EXE_devtab-host"))
+        .arg(origin)
+        .env("HOME", dir.join("home"))
+        .env("DEVTAB_LAUNCHCTL", dir.join("launchctl"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let frame = read_frame(&mut out.stdout.as_slice(), 1 << 20)
+        .unwrap()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        serde_json::from_slice(&frame).unwrap(),
+    )
+}
+
+#[test]
+fn without_a_supervisor_the_relay_asks_launchd_and_then_says_not_running() {
+    let dir = scratch("down");
+    let (code, frame) = relay(&dir, ORIGIN);
+    assert_eq!(code, 1);
+    assert!(
+        matches!(&frame, ServerFrame::Error { id: None, error } if error.code == ErrorCode::NotRunning),
+        "{frame:?}"
+    );
+    let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+    let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(dir.join("home")).unwrap());
+    assert_eq!(
+        calls.trim(),
+        format!("kickstart gui/{uid}/dev.devtab.companion")
+    );
+    // A second port within 10 seconds does not ask again.
+    let (code, _) = relay(&dir, ORIGIN);
+    assert_eq!(code, 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_wrong_origin_is_refused_before_anything_else() {
+    let dir = scratch("origin");
+    for origin in [
+        "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/",
+        "https://example.com/",
+        "",
+    ] {
+        let (code, frame) = relay(&dir, origin);
+        assert_eq!(code, 3, "{origin}");
+        assert!(
+            matches!(&frame, ServerFrame::Error { error, .. } if error.code == ErrorCode::PeerNotAllowed)
+        );
+    }
+    assert!(
+        !dir.join("calls").exists(),
+        "launchd was asked for a refused origin"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

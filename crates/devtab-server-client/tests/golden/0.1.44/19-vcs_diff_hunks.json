@@ -1,0 +1,27 @@
+{
+  "answer": {
+    "result": [
+      {
+        "kind": "modified",
+        "lines": 1,
+        "oldLines": 1,
+        "oldStart": 1,
+        "oldText": "b\n",
+        "start": 1
+      },
+      {
+        "kind": "added",
+        "lines": 1,
+        "oldLines": 0,
+        "oldStart": 3,
+        "oldText": "",
+        "start": 3
+      }
+    ]
+  },
+  "args": {
+    "newText": "a\nB\nc\nd\n",
+    "oldText": "a\nb\nc\n"
+  },
+  "command": "vcs_diff_hunks"
+}

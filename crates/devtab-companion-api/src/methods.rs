@@ -1,0 +1,542 @@
+//! The methods of this companion (read-only): each one's parameters and result. Parameters are strict — an
+//! unknown field is `invalid-params`.
+
+// The structs mirror the wire format, where flags are plain booleans.
+#![allow(clippy::struct_excessive_bools)]
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// A project's id: `p_` and 10 base32 characters, given by the supervisor when the project is added.
+pub type ProjectId = String;
+
+/// A path relative to the project root: POSIX separators, `""` for the root, no `.`/`..`/empty segments.
+pub type RelPath = String;
+
+/// No parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoParams {}
+
+/// An empty result.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Empty {}
+
+/// Parameters naming a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectParams {
+    pub project: ProjectId,
+}
+
+/// Parameters naming a path in a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PathParams {
+    pub project: ProjectId,
+    pub path: RelPath,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Companion and projects
+
+/// `companion.state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompanionState {
+    pub companion: String,
+    pub server: ServerState,
+    pub env: EnvState,
+    /// Whether writing is paused (always false: this companion does not write).
+    pub paused: bool,
+    /// Problems the person should know about, as short English sentences; `devtab doctor` explains each.
+    pub problems: Vec<String>,
+    /// How deletions from the browser happen; the only value is `trash`.
+    pub delete_policy: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServerState {
+    pub state: ServerRunState,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerRunState {
+    Running,
+    Restarting,
+    /// The server binary does not match its pin or broke an invariant; it is not run.
+    Refused,
+}
+
+/// The captured environment for git hooks (captured from stage 4 on; empty here).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvState {
+    pub captured_at: Option<u64>,
+    pub path: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectClass {
+    /// Read-only.
+    View,
+    /// Writable (from a later stage of the companion).
+    Mine,
+}
+
+/// How the project got its class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Via {
+    Terminal,
+    Dialog,
+    Location,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectRunState {
+    Open,
+    /// The folder is gone or moved.
+    Missing,
+    Error,
+}
+
+/// One entry of `projects.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectSummary {
+    pub id: ProjectId,
+    /// The folder's name.
+    pub name: String,
+    /// The root with `~/` for the home directory.
+    pub display_path: String,
+    pub class: ProjectClass,
+    pub via: Via,
+    pub location: Option<String>,
+    pub location_name: Option<String>,
+    pub branch: Option<String>,
+    pub state: ProjectRunState,
+}
+
+/// `project.state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectStateResult {
+    pub class: ProjectClass,
+    pub via: Via,
+    pub location: Option<String>,
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub detached: bool,
+    /// Hooks present in the repository's hook folder (`pre-commit`, `commit-msg`, …).
+    pub hooks: Vec<String>,
+    /// Whether the repository sets `core.hooksPath`.
+    pub hooks_path: bool,
+    pub history_gaps: Vec<Gap>,
+}
+
+/// A stretch of time without history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Gap {
+    pub from: u64,
+    pub to: u64,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reading
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum EntryKind {
+    File,
+    Dir,
+    Symlink,
+}
+
+/// Where a symlink leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkKind {
+    /// To an entry inside the project.
+    Inside,
+    /// Out of the project (or nowhere): shown as a leaf, never followed.
+    Outside,
+}
+
+/// One entry of `tree.list`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TreeEntry {
+    pub name: String,
+    pub path: RelPath,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub mtime_ms: f64,
+    /// Ignored by git (shown dimmed).
+    pub ignored: bool,
+    pub hidden: bool,
+    pub link: Option<LinkKind>,
+    /// A file that runs code or changes what git runs (hooks, tool settings): marked, not refused.
+    pub protected: bool,
+    /// A secret (`.env`, keys): readable, never written from the browser.
+    pub secret: bool,
+}
+
+/// `tree.list`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TreeList {
+    pub entries: Vec<TreeEntry>,
+    pub truncated: bool,
+    /// Entries left out because their names are not valid UTF-8 or contain control characters.
+    pub skipped_names: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+    Mixed,
+}
+
+/// `file.read`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileText {
+    /// The text with `\n` line ends.
+    pub text: String,
+    /// SHA-256 (hex) of `text`.
+    pub hash: String,
+    pub size: u64,
+    pub mtime_ms: f64,
+    pub encoding: String,
+    pub bom: bool,
+    pub line_ending: LineEnding,
+    pub large: bool,
+    pub secret: bool,
+    pub protected: bool,
+}
+
+/// `files.find` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FindParams {
+    pub project: ProjectId,
+    pub query: String,
+    /// At most 100; 100 when absent.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// One result of `files.find`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FoundFile {
+    pub path: RelPath,
+    pub score: f64,
+    /// Matched character indices in `path`.
+    pub indices: Vec<u32>,
+    pub ignored: bool,
+}
+
+/// `search.start` parameters. The scope is always the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchParams {
+    pub project: ProjectId,
+    pub pattern: String,
+    #[serde(default)]
+    pub is_regex: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub whole_word: bool,
+    /// Also return ignored files outside ignored folders (ignored folders are never searched).
+    #[serde(default)]
+    pub include_ignored: bool,
+    /// File masks such as `*.rs`, `src/**/*.ts`.
+    #[serde(default)]
+    pub include: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    /// At most 5000; 5000 when absent.
+    #[serde(default)]
+    pub max_matches: Option<u32>,
+}
+
+/// One `stream` frame of `search.start`: the matches in one file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchFile {
+    pub path: RelPath,
+    pub matches: Vec<SearchMatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchMatch {
+    /// 0-based line.
+    pub line: u32,
+    pub text: String,
+    /// UTF-16 column ranges within `text`.
+    pub ranges: Vec<[u32; 2]>,
+}
+
+/// The `result` that ends `search.start`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchDone {
+    pub files: u32,
+    pub matches: u32,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum StatusGroup {
+    Changes,
+    Unversioned,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Change {
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Conflicted,
+    Untracked,
+}
+
+/// One changed file of `git.status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StatusFile {
+    pub path: RelPath,
+    pub group: StatusGroup,
+    pub change: Change,
+    pub renamed_from: Option<RelPath>,
+    /// The index holds a version of this file other than HEAD's (staged from a terminal).
+    pub staged_outside: bool,
+    /// SHA-256 (hex) of the file's bytes on disk; null when deleted, not a regular file or above the text limit.
+    pub disk_hash: Option<String>,
+}
+
+/// `git.status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitStatus {
+    pub head_sha: Option<String>,
+    pub branch: Option<String>,
+    pub files: Vec<StatusFile>,
+}
+
+/// `git.identity`: only `user.name`, `user.email`, `commit.gpgsign` and `gpg.format` are read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitIdentity {
+    pub name: Option<String>,
+    pub email: Option<String>,
+    pub signing: Signing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Signing {
+    pub enabled: bool,
+    pub format: Option<String>,
+}
+
+/// What `diff.sides` compares the file on disk with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum DiffBase {
+    /// `"HEAD"` or `"index"`.
+    Named(NamedBase),
+    /// A commit: 7 to 64 hexadecimal characters.
+    Rev { rev: String },
+    /// A history point from `history.file` / `history.project`.
+    Point { point: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum NamedBase {
+    #[serde(rename = "HEAD")]
+    Head,
+    #[serde(rename = "index")]
+    Index,
+}
+
+/// `diff.sides` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DiffParams {
+    pub project: ProjectId,
+    pub path: RelPath,
+    pub base: DiffBase,
+}
+
+/// One side of a diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Side {
+    /// Null when the side does not exist or is binary.
+    pub text: Option<String>,
+    pub exists: bool,
+}
+
+/// A changed range: `old*` in the old side, `start`/`lines` in the new one; 0-based lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Hunk {
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub start: u32,
+    pub lines: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffFlags {
+    pub crlf: bool,
+    pub binary: bool,
+    pub renamed_from: Option<RelPath>,
+    pub conflicted: bool,
+    pub utf8: bool,
+}
+
+/// `diff.sides`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffSides {
+    pub old: Side,
+    pub new: Side,
+    pub hunks: Vec<Hunk>,
+    pub flags: DiffFlags,
+}
+
+/// One hunk of `git.hunks`, HEAD → disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IndexedHunk {
+    pub index: u32,
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub start: u32,
+    pub lines: u32,
+}
+
+/// `git.hunks`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitHunks {
+    pub hunks: Vec<IndexedHunk>,
+    /// SHA-256 (hex) of HEAD's text; null when the file is not in HEAD.
+    pub head_hash: Option<String>,
+    /// SHA-256 (hex) of the text on disk; null when the file is gone.
+    pub disk_hash: Option<String>,
+    /// Whether hunks can be selected one by one.
+    pub chunkable: bool,
+    /// Why not, when `chunkable` is false: `binary`, `not-utf8`, `conflicted`, `renamed`, `deleted`.
+    pub reason: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// History
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PointSource {
+    /// The server's local history.
+    Server,
+    /// The companion's own snapshots (from a later stage).
+    Companion,
+    /// A commit that changed the file.
+    Commit,
+}
+
+/// One point of `history.file`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryPoint {
+    /// Opaque to the extension; pass it to `history.content` or `diff.sides`.
+    pub point: String,
+    /// `External change`, `Saved`, `Deleted`, a commit's summary, …
+    pub label: String,
+    pub source: PointSource,
+    pub size: u64,
+    pub time_ms: u64,
+}
+
+/// `history.file`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryFile {
+    pub points: Vec<HistoryPoint>,
+    pub gaps: Vec<Gap>,
+}
+
+/// `history.project` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryProjectParams {
+    pub project: ProjectId,
+    /// Only points at or after this time (ms since the epoch).
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// `next` of the previous page.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// At most 500; 500 when absent.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// One point of `history.project`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectPoint {
+    pub point: String,
+    pub path: RelPath,
+    pub label: String,
+    pub source: PointSource,
+    pub size: u64,
+    pub time_ms: u64,
+}
+
+/// `history.project`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryProject {
+    pub points: Vec<ProjectPoint>,
+    pub next: Option<String>,
+    /// Files with history that no longer exist (empty until the companion keeps its own record of them).
+    pub deleted: Vec<RelPath>,
+}
+
+/// `history.content` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PointParams {
+    pub project: ProjectId,
+    pub point: String,
+}
+
+/// `history.content`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryContent {
+    pub text: String,
+    pub secret: bool,
+}

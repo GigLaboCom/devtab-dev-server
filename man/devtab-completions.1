@@ -1,0 +1,40 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-completions 1  "devtab-completions " 
+.SH NAME
+devtab\-completions \- Print shell completions for devtab
+.SH SYNOPSIS
+\fBdevtab completions\fR [\fB\-h\fR|\fB\-\-help\fR] <\fISHELL\fR> 
+.SH DESCRIPTION
+Prints a completion script for bash, zsh or fish to standard output. Save it where your shell looks for completions; nothing is written by the command itself.
+.PP
+  zsh:  a folder in $fpath, as _devtab
+  bash: ~/.local/share/bash\-completion/completions/devtab
+  fish: ~/.config/fish/completions/devtab.fish
+.PP
+To undo: delete the saved file.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fISHELL\fR>
+The shell to print completions for
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+bash
+.IP \(bu 2
+zsh
+.IP \(bu 2
+fish
+.RE
+.SH EXTRA
+Examples:
+  $ devtab completions zsh > ~/.zfunc/_devtab
+  $ devtab completions fish > ~/.config/fish/completions/devtab.fish
+
+Exit codes: 0.

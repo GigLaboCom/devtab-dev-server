@@ -1,0 +1,21 @@
+{
+  "answer": {
+    "result": [
+      {
+        "indices": [
+          4,
+          5,
+          6
+        ],
+        "path": "<ROOT>/src/app.txt",
+        "relPath": "src/app.txt",
+        "score": 1052164
+      }
+    ]
+  },
+  "args": {
+    "limit": 10,
+    "query": "app"
+  },
+  "command": "find_files"
+}

@@ -1,0 +1,18 @@
+Asks launchd to start the agent dev.devtab.companion (`launchctl kickstart`) and waits until it
+answers. The agent must be registered first (`devtab init`). The extension starts the companion the
+same way when it is not running.
+
+Changes nothing on disk.
+
+To undo: `devtab stop`.
+
+Usage: devtab start
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab start
+
+Exit codes: 0 running; 1 it did not start (see `devtab doctor`).

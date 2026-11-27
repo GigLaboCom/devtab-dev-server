@@ -1,0 +1,484 @@
+//! Golden answers of the pinned server (§11.1): every command of the enum, run on the fixture repository, its
+//! answer normalised (`<ROOT>`, `<OUTSIDE>`, `<HOME>`, times and content ids) and compared with
+//! `tests/golden/0.1.44/`. A change in the shape of an answer fails here before it reaches the supervisor.
+//! `DEVTAB_UPDATE_GOLDEN=1` (script/golden) writes them again. Also: what the restricted server refuses, and
+//! that it snapshots a symlink's target (the gap S6 closes in the supervisor). Needs `DEVTAB_TEST_SERVER`.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::items_after_statements,
+    clippy::needless_pass_by_value,
+    clippy::too_many_lines,
+    clippy::unnecessary_wraps,
+    clippy::match_same_arms
+)] // test code
+
+use devtab_server_client::commands::{ConfigKey, Rev, SearchQuery};
+use devtab_server_client::handshake::handshake;
+use devtab_server_client::pin::Pin;
+use devtab_server_client::rpc::{read_message, write_message};
+use devtab_server_client::spawn::{ServerEnv, spawn};
+use devtab_server_client::{AbsPath, Command, StreamItem, Window};
+use serde_json::{Map, Value, json};
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+
+fn workspace() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn server() -> Option<PathBuf> {
+    let p = std::env::var_os("DEVTAB_TEST_SERVER")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file());
+    if p.is_none() {
+        eprintln!("SKIPPED golden tests: set DEVTAB_TEST_SERVER to the pinned openidea-server");
+    }
+    p
+}
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(label: &str) -> (Scratch, PathBuf, PathBuf) {
+    let dir = workspace()
+        .join(".state/test-tmp")
+        .join(format!("{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let out = std::process::Command::new("bash")
+        .arg(workspace().join("tests/fixtures/make-repo.sh"))
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let repo = dir.join("repo");
+    (Scratch(dir.clone()), dir, repo)
+}
+
+fn env_for(dir: &Path, binary: &Path) -> ServerEnv {
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    ServerEnv {
+        binary: binary.to_path_buf(),
+        home: dir.join("home"),
+        tmpdir: std::env::temp_dir(),
+        server_home: dir.join("server-home"),
+        stderr_log: dir.join("server.log"),
+    }
+}
+
+/// Replaces machine-specific values with placeholders.
+fn normalise(v: Value, dir: &Path) -> Value {
+    let root = dir.join("repo").to_string_lossy().into_owned();
+    let outside = dir.join("outside").to_string_lossy().into_owned();
+    let home = dir.join("home").to_string_lossy().into_owned();
+    let server_home = dir.join("server-home").to_string_lossy().into_owned();
+    fn walk(v: Value, f: &dyn Fn(&str, Value) -> Value) -> Value {
+        match v {
+            Value::Object(m) => Value::Object(
+                m.into_iter()
+                    .map(|(k, v)| {
+                        let v = walk(v, f);
+                        let v = f(&k, v);
+                        (k, v)
+                    })
+                    .collect(),
+            ),
+            Value::Array(a) => Value::Array(a.into_iter().map(|v| walk(v, f)).collect()),
+            other => other,
+        }
+    }
+    let replace = |s: &str| {
+        s.replace(&root, "<ROOT>")
+            .replace(&outside, "<OUTSIDE>")
+            .replace(&server_home, "<SERVER_HOME>")
+            .replace(&home, "<HOME>")
+    };
+    let v = walk(v, &|key, v| match (key, v) {
+        ("mtimeMs" | "timestampMs" | "elapsedMs", Value::Number(_)) => json!(0),
+        ("id", Value::String(s)) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            json!("<ID>")
+        }
+        (_, Value::String(s)) => Value::String(replace(&s)),
+        (_, other) => other,
+    });
+    match v {
+        Value::String(s) => Value::String(replace(&s)),
+        other => other,
+    }
+}
+
+struct Recorder {
+    dir: PathBuf,
+    golden: PathBuf,
+    update: bool,
+    n: usize,
+    failures: Vec<String>,
+}
+
+impl Recorder {
+    fn record(&mut self, name: &str, args: Value, answer: Value) {
+        self.n += 1;
+        let doc = json!({"command": name, "args": normalise(args, &self.dir), "answer": normalise(answer, &self.dir)});
+        let file = self.golden.join(format!("{:02}-{name}.json", self.n));
+        let text = format!("{}\n", serde_json::to_string_pretty(&doc).unwrap());
+        if self.update {
+            std::fs::write(&file, text).unwrap();
+        } else if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+            self.failures
+                .push(format!("{} differs:\n{text}", file.display()));
+        }
+    }
+}
+
+fn abs(p: impl Into<PathBuf>) -> AbsPath {
+    AbsPath::new(p).unwrap()
+}
+
+/// The settings blob of `open_project` changes with every server version and holds nothing the supervisor reads:
+/// only its keys are kept.
+fn trim_project(v: Value) -> Value {
+    let Value::Object(mut m) = v else { return v };
+    if let Some(Value::Object(settings)) = m.remove("settings") {
+        let keys: Vec<Value> = settings.keys().map(|k| json!(k)).collect();
+        m.insert("settingsKeys".into(), Value::Array(keys));
+    }
+    Value::Object(m)
+}
+
+fn result_or_error(r: Result<Value, devtab_server_client::ServerError>) -> Value {
+    match r {
+        Ok(v) => json!({"result": v}),
+        Err(devtab_server_client::ServerError::Ide { kind, .. }) => {
+            json!({"error": {"kind": kind}})
+        }
+        Err(e) => json!({"error": e.to_string()}),
+    }
+}
+
+#[test]
+fn golden_answers_of_the_pinned_server() {
+    let Some(binary) = server() else { return };
+    let (_keep, dir, repo) = scratch("golden");
+    let update = std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(Pin::pinned().version);
+    if update {
+        let _ = std::fs::remove_dir_all(&golden);
+        std::fs::create_dir_all(&golden).unwrap();
+    }
+    let (events_tx, events_rx) = mpsc::channel::<Value>();
+    let running = spawn(
+        &env_for(&dir, &binary),
+        &Pin::pinned(),
+        Box::new(move |_, e| {
+            let _ = events_tx.send(e);
+        }),
+        Box::new(|| {}),
+    )
+    .unwrap();
+    let client = running.client.clone();
+    assert_eq!(handshake(&client, &Pin::pinned()).unwrap(), "0.1.44");
+    let w = Window::for_project("p_abcdefgh23").unwrap();
+    let t = Duration::from_secs(30);
+    let mut rec = Recorder {
+        dir: dir.clone(),
+        golden,
+        update,
+        n: 0,
+        failures: Vec::new(),
+    };
+    let run = |rec: &mut Recorder, c: Command, trim: bool| -> Value {
+        let r = client.invoke(&w, &c, t);
+        let shown = match &r {
+            Ok(v) if trim => json!({"result": trim_project(v.clone())}),
+            _ => result_or_error(r.clone()),
+        };
+        rec.record(c.name(), c.args(Some(0)), shown);
+        r.unwrap_or(Value::Null)
+    };
+    run(&mut rec, Command::OpenProject { path: abs(&repo) }, true);
+    run(&mut rec, Command::ProjectTrustList, false);
+    run(&mut rec, Command::FsReadDir { path: abs(&repo) }, false);
+    run(
+        &mut rec,
+        Command::FsReadDir {
+            path: abs(repo.join("link-out")),
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::FsProbe {
+            path: abs(repo.join("src/app.txt")),
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::FsProbe {
+            path: abs(repo.join("image.bin")),
+        },
+        false,
+    );
+    let doc = run(
+        &mut rec,
+        Command::DocOpen {
+            path: abs(repo.join("crlf.txt")),
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::DocClose {
+            doc: doc["id"].as_u64().unwrap(),
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::DocOpen {
+            path: abs(repo.join("latin1.txt")),
+        },
+        false,
+    );
+    run(&mut rec, Command::DocClose { doc: 999_999 }, false);
+    run(
+        &mut rec,
+        Command::FindFiles {
+            query: "app".into(),
+            limit: 10,
+        },
+        false,
+    );
+    run(&mut rec, Command::VcsStatus, false);
+    run(&mut rec, Command::VcsBranchInfo { repo: abs(&repo) }, false);
+    run(
+        &mut rec,
+        Command::VcsConfigGet {
+            repo: abs(&repo),
+            key: ConfigKey::UserName,
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::VcsFileAt {
+            path: abs(repo.join("src/app.txt")),
+            rev: Rev::Head,
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::VcsFileAt {
+            path: abs(repo.join("src/app.txt")),
+            rev: Rev::Index,
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::VcsFileAt {
+            path: abs(repo.join("src/new.txt")),
+            rev: Rev::Head,
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::VcsLineHunks {
+            path: abs(repo.join("src/app.txt")),
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::VcsDiffHunks {
+            old_text: "a\nb\nc\n".into(),
+            new_text: "a\nB\nc\nd\n".into(),
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::VcsLog {
+            repo: abs(&repo),
+            path: abs(repo.join("docs/readme.md")),
+            limit: 10,
+        },
+        false,
+    );
+    // A change on disk while the project is open makes a history point.
+    std::thread::sleep(Duration::from_millis(500));
+    std::fs::write(repo.join("docs/readme.md"), "# Readme\n\nchanged on disk\n").unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if let Ok(e) = events_rx.recv_timeout(Duration::from_millis(200))
+            && e["type"] == "fsChanged"
+        {
+            break;
+        }
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let list = run(
+        &mut rec,
+        Command::HistoryList {
+            path: abs(repo.join("docs/readme.md")),
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::HistoryListDir { path: abs(&repo) },
+        false,
+    );
+    let id = list[0]["id"].as_str().unwrap_or_default().to_owned();
+    run(&mut rec, Command::HistoryContent { id }, false);
+    let query = SearchQuery {
+        pattern: "line 0".into(),
+        is_regex: false,
+        case_sensitive: false,
+        whole_word: false,
+        include: vec![],
+        exclude: vec![],
+        max_matches: 3,
+    };
+    let search = Command::SearchStart { request: 7, query };
+    let rx = client.invoke_stream(&w, &search).unwrap();
+    let mut values = Vec::new();
+    for item in rx {
+        match item {
+            StreamItem::Data(v) => values.push(v),
+            StreamItem::Done(r) => values.push(json!({"done": r.unwrap()})),
+        }
+    }
+    rec.record("search_start", search.args(Some(0)), Value::Array(values));
+    run(&mut rec, Command::CancelRequest { request: 7 }, false);
+    run(&mut rec, Command::CloseProject, false);
+    run(&mut rec, Command::ProjectTrustList, false);
+    client.close_input();
+    let mut child = running.child;
+    assert!(
+        child.wait().unwrap().success(),
+        "the server exits 0 when its stdin closes"
+    );
+    assert!(
+        rec.failures.is_empty(),
+        "golden answers drifted (script/golden writes them again):\n{}",
+        rec.failures.join("\n")
+    );
+}
+
+/// A raw JSON-RPC session — only here, in a test — to show what the restricted server refuses and what it does
+/// with a symlink (commands the supervisor's enum cannot send).
+struct Raw {
+    child: std::process::Child,
+    reader: BufReader<std::process::ChildStdout>,
+    stdin: std::process::ChildStdin,
+    id: u64,
+}
+
+impl Raw {
+    fn start(dir: &Path, binary: &Path) -> Self {
+        let env = env_for(dir, binary);
+        let stderr = std::fs::File::create(dir.join("raw-server.log")).unwrap();
+        let mut child = devtab_server_client::spawn::child_command(binary, &env.vars(), stderr)
+            .arg("--stdio")
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let reader = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            reader,
+            stdin,
+            id: 0,
+        }
+    }
+
+    fn invoke(&mut self, cmd: &str, args: Value) -> Value {
+        self.id += 1;
+        let id = self.id;
+        write_message(&mut self.stdin, &json!({"jsonrpc": "2.0", "id": id, "method": "invoke", "params": {"window": "w", "cmd": cmd, "args": args}})).unwrap();
+        loop {
+            let m: Value =
+                serde_json::from_slice(&read_message(&mut self.reader).unwrap().unwrap()).unwrap();
+            if m.get("id").and_then(Value::as_u64) == Some(id) && m.get("method").is_none() {
+                return m;
+            }
+        }
+    }
+
+    fn kind(m: &Value) -> String {
+        let text = m["error"]["message"].as_str().unwrap_or_default();
+        serde_json::from_str::<Map<String, Value>>(text)
+            .ok()
+            .and_then(|e| e.get("kind").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_default()
+    }
+}
+
+#[test]
+fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
+    let Some(binary) = server() else { return };
+    let (_keep, dir, repo) = scratch("raw");
+    let mut raw = Raw::start(&dir, &binary);
+    let root = repo.to_string_lossy().into_owned();
+    assert!(raw.invoke("open_project", json!({"path": root}))["result"]["root"].is_string());
+    // Git writes are refused while the project is not trusted — and the companion never trusts it.
+    for (cmd, args) in [
+        (
+            "vcs_stage",
+            json!({"repo": root, "paths": [format!("{root}/src/app.txt")]}),
+        ),
+        (
+            "vcs_commit",
+            json!({"repo": root, "message": "x", "options": {"amend": false, "signOff": false, "author": null, "runHooks": true}}),
+        ),
+        (
+            "vcs_discard",
+            json!({"repo": root, "paths": [format!("{root}/src/app.txt")]}),
+        ),
+    ] {
+        let m = raw.invoke(cmd, args);
+        assert_eq!(Raw::kind(&m), "unavailable", "{cmd}: {m}");
+    }
+    // The gap S6 closes in the supervisor: a symlink to a file outside becomes a history point of that file.
+    std::thread::sleep(Duration::from_millis(500));
+    std::os::unix::fs::symlink("../../outside/secret.txt", repo.join("docs/k")).unwrap();
+    let mut content = String::new();
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(250));
+        let list = raw.invoke("history_list", json!({"path": format!("{root}/docs/k")}));
+        if let Some(id) = list["result"][0]["id"].as_str() {
+            content = raw.invoke("history_content", json!({"id": id}))["result"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            break;
+        }
+    }
+    assert_eq!(
+        content, "outside secret: not for the page\n",
+        "the pinned server's behaviour changed: re-read S6"
+    );
+    let trust = raw.invoke("project_trust_list", json!({}));
+    assert_eq!(trust["result"]["locations"], json!([]));
+    assert_eq!(trust["result"]["projects"], json!([]));
+    drop(raw.stdin);
+    assert!(raw.child.wait().unwrap().success());
+}

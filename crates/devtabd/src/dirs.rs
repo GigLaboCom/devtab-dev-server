@@ -1,0 +1,127 @@
+//! The state directory (§2.5): created 0700 (and tightened to 0700 if it exists looser), files 0600, the whole
+//! process under `umask 077`, one supervisor per user through a lock.
+
+use devtab_companion_api::layout::Layout;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::Path;
+
+/// Creates `dir` and its parents as needed and makes `dir` 0700.
+pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "not a directory",
+        ));
+    }
+    if meta.permissions().mode() & 0o777 != 0o700 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Every directory of the state, 0700.
+pub fn prepare(layout: &Layout) -> io::Result<()> {
+    for dir in [
+        layout.root.clone(),
+        layout.run(),
+        layout.server_home(),
+        layout.journal(),
+        layout.logs(),
+    ] {
+        ensure_private_dir(&dir)?;
+    }
+    Ok(())
+}
+
+/// Opens a file for appending, created 0600.
+pub fn open_private_append(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)
+}
+
+/// Writes a file atomically (temporary file, then rename), 0600.
+pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    {
+        let mut f = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(contents)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// The supervisor's lock: held for the life of the process (the kernel releases it on exit).
+pub struct Lock {
+    _file: File,
+}
+
+/// Takes the lock, or fails when another supervisor holds it.
+pub fn lock(layout: &Layout) -> io::Result<Lock> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(layout.lock())?;
+    match file.try_lock() {
+        Ok(()) => Ok(Lock { _file: file }),
+        Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "another devtabd is running for this user",
+        )),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// The permission bits of a path, for `devtab doctor`.
+pub fn mode(path: &Path) -> Option<u32> {
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|m| m.permissions().mode() & 0o777)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_dirs_are_tightened_to_0700() {
+        let dir = std::env::temp_dir().join(format!("devtabd-dirs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_private_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), Some(0o700));
+        let f = dir.join("a.toml");
+        write_private(&f, b"x").unwrap();
+        assert_eq!(mode(&f), Some(0o600));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_lock_is_refused() {
+        let home = std::env::temp_dir().join(format!("devtabd-lock-{}", std::process::id()));
+        let layout = Layout::for_home(&home);
+        prepare(&layout).unwrap();
+        let first = lock(&layout).unwrap();
+        assert_eq!(
+            lock(&layout).err().map(|e| e.kind()),
+            Some(io::ErrorKind::WouldBlock)
+        );
+        drop(first);
+        assert!(lock(&layout).is_ok());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}

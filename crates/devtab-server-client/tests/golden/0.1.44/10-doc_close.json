@@ -1,0 +1,9 @@
+{
+  "answer": {
+    "result": null
+  },
+  "args": {
+    "doc": 999999
+  },
+  "command": "doc_close"
+}

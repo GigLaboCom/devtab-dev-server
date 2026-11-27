@@ -1,0 +1,127 @@
+//! Frames between the extension and the supervisor (§4.2–§4.4 of the design): the handshake, calls, results,
+//! errors, streams, cancellation, events and chunks. Each frame is one JSON object with a `type`.
+
+use crate::errors::ErrorBody;
+use crate::limits::AnnouncedLimits;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// A frame from the extension.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ClientFrame {
+    /// The first frame of every connection: the extension's version and the API versions it speaks.
+    Hello { extension: String, api: Vec<u32> },
+    /// A method call; `id` is chosen by the extension and echoed in the answer.
+    Call {
+        id: u64,
+        method: String,
+        #[serde(default)]
+        params: Value,
+    },
+    /// Cancels a running call (`search.start`); the call ends with `error {code: "cancelled"}`.
+    Cancel { id: u64 },
+}
+
+/// A frame from the supervisor (or, for `error` with code `not-running` / `peer-not-allowed`, from the relay).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ServerFrame {
+    /// The answer to `hello`.
+    Welcome(Welcome),
+    /// The result of a call.
+    Result { id: u64, result: Value },
+    /// A failed call; `id` is null when the error is not about a call (handshake, connection).
+    Error { id: Option<u64>, error: ErrorBody },
+    /// One part of a streaming method's answer; a `result` with the same `id` ends the stream.
+    Stream { id: u64, seq: u64, data: Value },
+    /// An event about a project the connection subscribed to, or about the companion (`project` null).
+    Event {
+        name: String,
+        project: Option<String>,
+        data: Value,
+    },
+    /// One piece of a message longer than the frame limit: the message as a JSON string, cut at character
+    /// boundaries; join `data` by `seq` until `last` and parse the joined string as a frame.
+    Chunk {
+        id: Option<u64>,
+        seq: u64,
+        last: bool,
+        data: String,
+    },
+}
+
+/// The answer to `hello`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Welcome {
+    /// The companion's version.
+    pub companion: String,
+    /// The API version chosen: the highest both sides speak.
+    pub api: u32,
+    /// The version of the pinned server the companion runs.
+    pub server: String,
+    /// Always `macos`.
+    pub platform: String,
+    /// The methods this companion offers; the extension hides what is missing.
+    pub methods: Vec<String>,
+    pub limits: AnnouncedLimits,
+}
+
+/// Picks the highest API version both sides speak.
+pub fn negotiate(offered: &[u32], supported: &[u32]) -> Option<u32> {
+    offered
+        .iter()
+        .copied()
+        .filter(|v| supported.contains(v))
+        .max()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_parse_strictly() {
+        let f: ClientFrame =
+            serde_json::from_str(r#"{"type":"call","id":3,"method":"tree.list","params":{}}"#)
+                .unwrap();
+        assert_eq!(
+            f,
+            ClientFrame::Call {
+                id: 3,
+                method: "tree.list".into(),
+                params: serde_json::json!({})
+            }
+        );
+        assert!(
+            serde_json::from_str::<ClientFrame>(r#"{"type":"call","id":3,"method":"x","extra":1}"#)
+                .is_err()
+        );
+        assert!(serde_json::from_str::<ClientFrame>(r#"{"type":"invoke","id":3}"#).is_err());
+        let h: ClientFrame =
+            serde_json::from_str(r#"{"type":"hello","extension":"1.4.0","api":[1]}"#).unwrap();
+        assert!(matches!(h, ClientFrame::Hello { .. }));
+    }
+
+    #[test]
+    fn negotiation_takes_the_highest_common_version() {
+        assert_eq!(negotiate(&[1, 2], &[1]), Some(1));
+        assert_eq!(negotiate(&[2, 3], &[1]), None);
+        assert_eq!(negotiate(&[], &[1]), None);
+    }
+
+    #[test]
+    fn server_frames_serialise_with_their_type() {
+        let e = ServerFrame::Event {
+            name: "git.changed".into(),
+            project: Some("p_x".into()),
+            data: serde_json::json!({}),
+        };
+        assert_eq!(
+            serde_json::to_string(&e).unwrap(),
+            r#"{"type":"event","name":"git.changed","project":"p_x","data":{}}"#
+        );
+    }
+}

@@ -1,0 +1,11 @@
+{
+  "answer": {
+    "error": {
+      "kind": "invalidInput"
+    }
+  },
+  "args": {
+    "path": "<ROOT>/link-out"
+  },
+  "command": "fs_read_dir"
+}

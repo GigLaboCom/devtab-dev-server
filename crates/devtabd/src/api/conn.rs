@@ -1,0 +1,136 @@
+//! A browser connection's outgoing side and the event hub. Frames are serialised, chunked (§4.3) and queued for
+//! the connection's writer thread, so a slow page never blocks the server's reader.
+
+use devtab_companion_api::chunk::split;
+use devtab_companion_api::envelope::ServerFrame;
+use devtab_server_client::Window;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+/// A cancellable call in progress.
+pub struct Cancel {
+    pub flag: Arc<AtomicBool>,
+    /// The server's request id and window, to cancel the command there too.
+    pub server: Option<(u64, Window)>,
+}
+
+pub struct Conn {
+    pub id: u64,
+    tx: SyncSender<Vec<u8>>,
+    max_frame: usize,
+    pub greeted: AtomicBool,
+    pub subscriptions: Mutex<HashSet<String>>,
+    pub searches: AtomicUsize,
+    pub cancels: Mutex<HashMap<u64, Cancel>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn frame_id(frame: &ServerFrame) -> Option<u64> {
+    match frame {
+        ServerFrame::Result { id, .. } | ServerFrame::Stream { id, .. } => Some(*id),
+        ServerFrame::Error { id, .. } => *id,
+        _ => None,
+    }
+}
+
+impl Conn {
+    pub fn new(id: u64, tx: SyncSender<Vec<u8>>, max_frame: usize) -> Self {
+        Self {
+            id,
+            tx,
+            max_frame,
+            greeted: AtomicBool::new(false),
+            subscriptions: Mutex::new(HashSet::new()),
+            searches: AtomicUsize::new(0),
+            cancels: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn pieces(&self, frame: &ServerFrame) -> Vec<String> {
+        let json = serde_json::to_string(frame).unwrap_or_default();
+        split(&json, frame_id(frame), self.max_frame)
+    }
+
+    /// Queues a frame (waits if the queue is full). False once the connection is gone.
+    pub fn send(&self, frame: &ServerFrame) -> bool {
+        self.pieces(frame)
+            .into_iter()
+            .all(|p| self.tx.send(p.into_bytes()).is_ok())
+    }
+
+    /// Queues an event without waiting; a full queue drops it (the page reads again on the next event).
+    pub fn send_event(&self, frame: &ServerFrame) -> bool {
+        self.pieces(frame)
+            .into_iter()
+            .all(|p| match self.tx.try_send(p.into_bytes()) {
+                Ok(()) => true,
+                Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
+            })
+    }
+
+    pub fn subscribed(&self, project: &str) -> bool {
+        lock(&self.subscriptions).contains(project)
+    }
+}
+
+/// Every live browser connection, for events.
+#[derive(Default)]
+pub struct EventHub {
+    conns: Mutex<Vec<Weak<Conn>>>,
+}
+
+impl EventHub {
+    pub fn register(&self, conn: &Arc<Conn>) {
+        let mut conns = lock(&self.conns);
+        conns.retain(|c| c.strong_count() > 0);
+        conns.push(Arc::downgrade(conn));
+    }
+
+    fn live(&self) -> Vec<Arc<Conn>> {
+        lock(&self.conns).iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// An event about a project, to the connections subscribed to it.
+    pub fn publish(&self, project: &str, name: &str, data: Value) {
+        let frame = ServerFrame::Event {
+            name: name.to_owned(),
+            project: Some(project.to_owned()),
+            data,
+        };
+        for conn in self.live().into_iter().filter(|c| c.subscribed(project)) {
+            conn.send_event(&frame);
+        }
+    }
+
+    /// An event about the companion, to every connection that finished the handshake.
+    pub fn broadcast(&self, name: &str, data: Value) {
+        let frame = ServerFrame::Event {
+            name: name.to_owned(),
+            project: None,
+            data,
+        };
+        for conn in self
+            .live()
+            .into_iter()
+            .filter(|c| c.greeted.load(Ordering::SeqCst))
+        {
+            conn.send_event(&frame);
+        }
+    }
+
+    pub fn forget_project(&self, project: &str) {
+        for conn in self.live() {
+            lock(&conn.subscriptions).remove(project);
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.live().len()
+    }
+}

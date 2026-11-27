@@ -1,0 +1,33 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-add 1  "devtab-add " 
+.SH NAME
+devtab\-add \- Add a project for reading: the current folder, or a folder inside it
+.SH SYNOPSIS
+\fBdevtab add\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH\fR] 
+.SH DESCRIPTION
+Adds a git repository to the companion as a view project. The extension\*(Aqs Projects page can then read it: the file tree (ignored files dimmed, .git never shown), files — secrets such as .env included, marked and read\-only — search, git status, diffs and local history. Nothing is written to the project and nothing in it is run: no hooks, no language servers, no project settings.
+.PP
+The path must be the current folder or inside it (run the command from the project). It must be a git repository (a .git folder, or a worktree whose main repository is added), not your home folder or a folder above it, not inside ~/Library, ~/.ssh, ~/.gnupg, ~/.config, ~/.aws or ~/.kube or a system folder, and on a local volume.
+.PP
+What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml; the server starts keeping a local history of the project\*(Aqs files (in the companion\*(Aqs state folder).
+.PP
+What the browser page can do now: read every file of this project, secrets included (it cannot write).
+.PP
+To undo: `devtab remove` in the same folder.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIPATH\fR] [default: .]
+The project\*(Aqs folder: the current folder (the default) or a folder inside it
+.SH EXTRA
+Examples:
+  Add the project you are in:
+  $ cd ~/code/app && devtab add
+
+  Add a repository inside the current folder:
+  $ cd ~/code && devtab add app
+
+Exit codes: 0 added (or already added); 3 refused (the message says which rule); 4 the companion is not running.

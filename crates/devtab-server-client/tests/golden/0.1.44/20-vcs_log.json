@@ -1,0 +1,64 @@
+{
+  "answer": {
+    "result": [
+      {
+        "author": "Fixture",
+        "commitTimeMs": 1767312000000.0,
+        "committer": "Fixture",
+        "committerEmail": "fixture@example.invalid",
+        "dashed": [],
+        "email": "fixture@example.invalid",
+        "graphDashed": [
+          false
+        ],
+        "graphParents": [
+          "0c7a861fca255928ca618426f5393578e9d2d984"
+        ],
+        "id": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "message": "Second commit",
+        "messageTruncated": false,
+        "onCurrentBranch": true,
+        "parents": [
+          "0c7a861fca255928ca618426f5393578e9d2d984"
+        ],
+        "refs": [
+          "HEAD",
+          "main"
+        ],
+        "shortId": "a5c8a8f3",
+        "summary": "Second commit",
+        "timeMs": 1767312000000.0
+      },
+      {
+        "author": "Fixture",
+        "commitTimeMs": 1767225600000.0,
+        "committer": "Fixture",
+        "committerEmail": "fixture@example.invalid",
+        "dashed": [],
+        "email": "fixture@example.invalid",
+        "graphParents": [],
+        "id": "0c7a861fca255928ca618426f5393578e9d2d984",
+        "message": "First commit",
+        "messageTruncated": false,
+        "onCurrentBranch": true,
+        "parents": [],
+        "refs": [],
+        "shortId": "0c7a861f",
+        "summary": "First commit",
+        "timeMs": 1767225600000.0
+      }
+    ]
+  },
+  "args": {
+    "query": {
+      "author": null,
+      "branch": null,
+      "limit": 10,
+      "path": "<ROOT>/docs/readme.md",
+      "skip": 0,
+      "text": null
+    },
+    "repo": "<ROOT>"
+  },
+  "command": "vcs_log"
+}

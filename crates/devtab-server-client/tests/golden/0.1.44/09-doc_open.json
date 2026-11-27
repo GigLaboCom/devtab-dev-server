@@ -1,0 +1,25 @@
+{
+  "answer": {
+    "result": {
+      "canReloadEncoding": true,
+      "dirty": false,
+      "editorconfig": null,
+      "encoding": "windows-1252",
+      "hasBom": false,
+      "id": 2,
+      "language": "plaintext",
+      "large": false,
+      "lineEnding": "lf",
+      "path": "<ROOT>/latin1.txt",
+      "readOnly": false,
+      "text": "café au lait\n",
+      "uiMode": null,
+      "uri": null,
+      "version": 0
+    }
+  },
+  "args": {
+    "path": "<ROOT>/latin1.txt"
+  },
+  "command": "doc_open"
+}

@@ -1,0 +1,18 @@
+{
+  "answer": {
+    "result": [
+      {
+        "id": "<ID>",
+        "kind": "snapshot",
+        "label": "External change",
+        "path": "<ROOT>/docs/readme.md",
+        "size": 26,
+        "timestampMs": 0
+      }
+    ]
+  },
+  "args": {
+    "path": "<ROOT>/docs/readme.md"
+  },
+  "command": "history_list"
+}

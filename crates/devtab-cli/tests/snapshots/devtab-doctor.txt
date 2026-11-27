@@ -1,0 +1,26 @@
+Checks, and prints one line per check (ok, warn or fail):
+  - the launchd agent's file and whether launchd has it loaded;
+  - the Native Messaging host manifests in each browser and the extension ids they allow (a
+  development id is a warning);
+  - the relay and the supervisor binaries;
+  - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the
+  server's state, version and pin, that the server trusts nothing, whether sandboxed processes can
+  be recognised, each project's state and its volume.
+
+Project folders are not printed unless --verbose. Changes nothing.
+
+Usage: devtab doctor [OPTIONS]
+
+Options:
+      --verbose
+          Also print project folders and file paths
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab doctor
+  $ devtab doctor --verbose
+
+Exit codes: 0 nothing failed; 1 a check failed; 4 the companion is not running (the local checks are
+still printed).

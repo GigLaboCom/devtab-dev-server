@@ -1,0 +1,18 @@
+Stops devtabd: it closes the server's input (the server's normal stop), waits for it, removes its
+sockets and exits. launchd does not restart it after a clean stop; it starts again at the next
+login, by `devtab start`, or when the extension connects.
+
+Changes nothing on disk except the removed sockets.
+
+To undo: `devtab start`.
+
+Usage: devtab stop
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab stop
+
+Exit codes: 0 stopped; 4 it was not running.

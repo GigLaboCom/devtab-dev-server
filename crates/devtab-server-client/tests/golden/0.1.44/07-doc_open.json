@@ -1,0 +1,25 @@
+{
+  "answer": {
+    "result": {
+      "canReloadEncoding": true,
+      "dirty": false,
+      "editorconfig": null,
+      "encoding": "utf-8",
+      "hasBom": false,
+      "id": 1,
+      "language": "plaintext",
+      "large": false,
+      "lineEnding": "crLf",
+      "path": "<ROOT>/crlf.txt",
+      "readOnly": false,
+      "text": "first\nsecond\nthird\n",
+      "uiMode": null,
+      "uri": null,
+      "version": 0
+    }
+  },
+  "args": {
+    "path": "<ROOT>/crlf.txt"
+  },
+  "command": "doc_open"
+}

@@ -1,0 +1,34 @@
+{
+  "answer": {
+    "result": [
+      {
+        "kind": "modified",
+        "lines": 1,
+        "oldLines": 1,
+        "oldStart": 2,
+        "oldText": "line 03 of the app\n",
+        "start": 2
+      },
+      {
+        "kind": "modified",
+        "lines": 1,
+        "oldLines": 1,
+        "oldStart": 14,
+        "oldText": "line 15 of the app\n",
+        "start": 14
+      },
+      {
+        "kind": "added",
+        "lines": 1,
+        "oldLines": 0,
+        "oldStart": 30,
+        "oldText": "",
+        "start": 30
+      }
+    ]
+  },
+  "args": {
+    "path": "<ROOT>/src/app.txt"
+  },
+  "command": "vcs_line_hunks"
+}

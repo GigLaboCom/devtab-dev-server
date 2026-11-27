@@ -1,0 +1,13 @@
+{
+  "answer": {
+    "result": {
+      "binary": false,
+      "size": 611,
+      "tooLarge": false
+    }
+  },
+  "args": {
+    "path": "<ROOT>/src/app.txt"
+  },
+  "command": "fs_probe"
+}

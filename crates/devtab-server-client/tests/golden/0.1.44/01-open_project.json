@@ -1,0 +1,47 @@
+{
+  "answer": {
+    "result": {
+      "displayName": "repo",
+      "isGit": true,
+      "name": "repo",
+      "root": "<ROOT>",
+      "settingsKeys": [
+        "actionsOnSave",
+        "agentSecurity",
+        "agents",
+        "appearance",
+        "cmake",
+        "console",
+        "customKeymaps",
+        "debugger",
+        "deployment",
+        "editor",
+        "externalTools",
+        "files",
+        "general",
+        "inspections",
+        "keymap",
+        "keymapOverrides",
+        "languageServers",
+        "languages",
+        "mcpServer",
+        "notifications",
+        "plugins",
+        "projectStructure",
+        "proxy",
+        "run",
+        "runTargets",
+        "spelling",
+        "ssh",
+        "terminal",
+        "tools",
+        "vcs"
+      ],
+      "trusted": false
+    }
+  },
+  "args": {
+    "path": "<ROOT>"
+  },
+  "command": "open_project"
+}

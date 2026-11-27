@@ -1,0 +1,20 @@
+[package]
+name = "devtabd"
+description = "The companion's supervisor: owns the policy, the projects and the pinned server; serves the browser and the command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+devtab-companion-api.workspace = true
+devtab-server-client.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+unicode-normalization.workspace = true
+libc.workspace = true
+
+[lints]
+workspace = true

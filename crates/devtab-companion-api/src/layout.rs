@@ -1,0 +1,144 @@
+//! Where the companion keeps its state, derived from the home directory only (§2.5). Every part of the companion
+//! — supervisor, relay, command line — takes its paths from here, so a temporary `HOME` moves all of them.
+
+use std::path::{Path, PathBuf};
+
+/// The browser socket's file name inside `run/`.
+pub const BROWSER_SOCKET: &str = "browser.sock";
+/// The command line's socket file name inside `run/`.
+pub const ADMIN_SOCKET: &str = "admin.sock";
+
+/// The state directory and what is in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    /// `~/Library/Application Support/DevTab.Dev`.
+    pub root: PathBuf,
+    pub home: PathBuf,
+}
+
+impl Layout {
+    pub fn for_home(home: &Path) -> Self {
+        Self {
+            root: home.join("Library/Application Support/DevTab.Dev"),
+            home: home.to_path_buf(),
+        }
+    }
+
+    /// From `$HOME`; `None` when it is unset, empty or relative.
+    pub fn from_env() -> Option<Self> {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        home.is_absolute().then(|| Self::for_home(&home))
+    }
+
+    /// `config.toml`: projects and settings (0600).
+    pub fn config(&self) -> PathBuf {
+        self.root.join("config.toml")
+    }
+    /// `host.toml`: what `devtab install-host` registered (origins the relay accepts, manifests written).
+    pub fn host_config(&self) -> PathBuf {
+        self.root.join("host.toml")
+    }
+    /// `run/`: sockets and the lock (0700).
+    pub fn run(&self) -> PathBuf {
+        self.root.join("run")
+    }
+    pub fn browser_socket(&self) -> PathBuf {
+        self.run().join(BROWSER_SOCKET)
+    }
+    pub fn admin_socket(&self) -> PathBuf {
+        self.run().join(ADMIN_SOCKET)
+    }
+    pub fn lock(&self) -> PathBuf {
+        self.run().join("devtabd.lock")
+    }
+    /// When the relay last asked launchd to start the supervisor.
+    pub fn kickstart_stamp(&self) -> PathBuf {
+        self.run().join("kickstart.stamp")
+    }
+    /// `server-home/`: the server's own state (`OPENIDEA_SERVER_HOME`).
+    pub fn server_home(&self) -> PathBuf {
+        self.root.join("server-home")
+    }
+    /// `journal/`: the action journal.
+    pub fn journal(&self) -> PathBuf {
+        self.root.join("journal")
+    }
+    /// `logs/`: the debug log and the server's stderr.
+    pub fn logs(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+    /// `bin/`: the installed binaries (development install).
+    pub fn bin(&self) -> PathBuf {
+        self.root.join("bin")
+    }
+    /// The launchd agent's property list.
+    pub fn launch_agent_plist(&self) -> PathBuf {
+        self.home
+            .join("Library/LaunchAgents")
+            .join(format!("{}.plist", crate::LAUNCHD_LABEL))
+    }
+
+    /// `path` with `~/` for the home directory (paths outside it unchanged).
+    pub fn display(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.home) {
+            Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => path.display().to_string(),
+        }
+    }
+}
+
+/// Connects to a socket in `dir` by its file name: `sun_path` holds only 104 bytes, and a state directory under a
+/// long home path is longer. The process's working directory is changed to `dir`: call this only from a
+/// single-threaded process (the relay, the command line) or before other threads start.
+pub fn connect_in(dir: &Path, name: &str) -> std::io::Result<std::os::unix::net::UnixStream> {
+    std::env::set_current_dir(dir)?;
+    std::os::unix::net::UnixStream::connect(name)
+}
+
+/// `host.toml`, written by `devtab install-host`: the origins the relay accepts and the manifests written.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostConfig {
+    /// `chrome-extension://<id>/` for each allowed extension.
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+    /// The Native Messaging manifests written, to remove them later.
+    #[serde(default)]
+    pub manifests: Vec<PathBuf>,
+}
+
+/// Whether `id` is a Chrome extension id: 32 letters `a`–`p`.
+pub fn valid_extension_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
+
+/// The origin of an extension id.
+pub fn extension_origin(id: &str) -> String {
+    format!("chrome-extension://{id}/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_ids_are_32_letters_a_to_p() {
+        assert!(valid_extension_id("abcdefghijklmnopabcdefghijklmnop"));
+        assert!(!valid_extension_id("abcdefghijklmnopabcdefghijklmnoq"));
+        assert!(!valid_extension_id("abc"));
+        assert!(!valid_extension_id("ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP"));
+    }
+
+    #[test]
+    fn everything_lives_under_the_home() {
+        let l = Layout::for_home(Path::new("/h/someone"));
+        assert_eq!(
+            l.browser_socket(),
+            Path::new("/h/someone/Library/Application Support/DevTab.Dev/run/browser.sock")
+        );
+        assert_eq!(l.display(Path::new("/h/someone/work/app")), "~/work/app");
+        assert_eq!(l.display(Path::new("/opt/x")), "/opt/x");
+        assert_eq!(l.display(Path::new("/h/someone")), "~");
+    }
+}

@@ -1,0 +1,24 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-journal 1  "devtab-journal " 
+.SH NAME
+devtab\-journal \- Print the companion\*(Aqs action journal (no paths, no contents)
+.SH SYNOPSIS
+\fBdevtab journal\fR [\fB\-\-lines\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints the last lines of the action journal: time, channel (browser or devtab), method, project id, outcome and duration. The journal never holds paths, file contents, git output or identities. It lives in ~/Library/Application Support/DevTab.Dev/journal/ and rotates at 1 MiB (five files).
+.PP
+Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-\-lines\fR \fI<N>\fR [default: 50]
+How many of the last lines to print
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab journal
+  $ devtab journal \-\-lines 200
+
+Exit codes: 0 printed; 4 the companion is not running.

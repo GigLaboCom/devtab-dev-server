@@ -1,0 +1,138 @@
+//! What `devtab init` and `devtab install-host` write: the launchd agent's property list and the Native Messaging
+//! host manifests, every path derived from `HOME`.
+
+use devtab_companion_api::NATIVE_HOST_NAME;
+use devtab_companion_api::layout::{HostConfig, Layout, extension_origin, valid_extension_id};
+use std::path::{Path, PathBuf};
+
+/// The agent with autostart on.
+pub const PLIST_TEMPLATE: &str =
+    include_str!("../../../packaging/launchd/dev.devtab.companion.plist.in");
+/// The Native Messaging host manifest.
+pub const MANIFEST_TEMPLATE: &str = include_str!("../../../packaging/nm-host.json.in");
+
+/// Browsers whose profile folders are under `~/Library/Application Support/`.
+pub const BROWSERS: &[(&str, &str)] = &[
+    ("Google Chrome", "Google/Chrome"),
+    ("Google Chrome Beta", "Google/Chrome Beta"),
+    ("Google Chrome Canary", "Google/Chrome Canary"),
+    ("Chromium", "Chromium"),
+    ("Brave", "BraveSoftware/Brave-Browser"),
+    ("Microsoft Edge", "Microsoft Edge"),
+];
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The agent's property list for `devtabd` at `devtabd`.
+pub fn plist(layout: &Layout, devtabd: &Path) -> String {
+    PLIST_TEMPLATE
+        .replace("@DEVTABD@", &xml_escape(&devtabd.to_string_lossy()))
+        .replace("@LOGS@", &xml_escape(&layout.logs().to_string_lossy()))
+}
+
+/// The host manifest for the relay at `relay`, allowing `origins`.
+pub fn manifest(relay: &Path, origins: &[String]) -> String {
+    let path = serde_json::to_string(&relay.to_string_lossy()).unwrap_or_default();
+    let origins = serde_json::to_string(origins).unwrap_or_default();
+    MANIFEST_TEMPLATE
+        .replace("@RELAY@", &path)
+        .replace("@ORIGINS@", &origins)
+}
+
+/// The profile folders of the browsers installed for this user.
+pub fn found_browsers(layout: &Layout) -> Vec<(String, PathBuf)> {
+    let support = layout.home.join("Library/Application Support");
+    BROWSERS
+        .iter()
+        .map(|(name, dir)| ((*name).to_owned(), support.join(dir)))
+        .filter(|(_, dir)| dir.is_dir())
+        .collect()
+}
+
+/// The manifest's file inside a browser profile folder.
+pub fn manifest_path(profile: &Path) -> PathBuf {
+    profile
+        .join("NativeMessagingHosts")
+        .join(format!("{NATIVE_HOST_NAME}.json"))
+}
+
+/// A binary of the companion: in the state folder's `bin/` (a development install), else next to `devtab`.
+pub fn companion_binary(layout: &Layout, name: &str) -> Option<PathBuf> {
+    let installed = layout.bin().join(name);
+    if installed.is_file() {
+        return Some(installed);
+    }
+    let me = std::env::current_exe().ok()?;
+    let sibling = me.parent()?.join(name);
+    std::fs::canonicalize(sibling).ok().filter(|p| p.is_file())
+}
+
+/// Checks an extension id and gives its origin.
+pub fn origin_for(id: &str) -> Result<String, String> {
+    if valid_extension_id(id) {
+        Ok(extension_origin(id))
+    } else {
+        Err(format!(
+            "`{id}` is not an extension id: it must be 32 letters a to p, as chrome://extensions shows it"
+        ))
+    }
+}
+
+pub fn read_host_config(layout: &Layout) -> HostConfig {
+    std::fs::read_to_string(layout.host_config())
+        .ok()
+        .and_then(|t| toml::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Writes a file 0600 (creating its folder), replacing it atomically.
+pub fn write_file(path: &Path, contents: &str, mode: u32) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("devtab-tmp");
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(mode)
+            .open(&tmp)?;
+        f.write_all(contents.as_bytes())?;
+    }
+    std::fs::rename(tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manifest_is_json_with_exactly_the_given_origins() {
+        let m = manifest(
+            Path::new("/x/dev \"tab\"/devtab-host"),
+            &["chrome-extension://abcdefghijklmnopabcdefghijklmnop/".into()],
+        );
+        let v: serde_json::Value = serde_json::from_str(&m).unwrap();
+        assert_eq!(v["name"], "dev.devtab.companion");
+        assert_eq!(v["type"], "stdio");
+        assert_eq!(v["path"], "/x/dev \"tab\"/devtab-host");
+        assert_eq!(v["allowed_origins"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_plist_names_the_supervisor_and_escapes_it() {
+        let layout = Layout::for_home(Path::new("/h/a&b"));
+        let p = plist(&layout, Path::new("/h/a&b/devtabd"));
+        assert!(p.contains("<string>/h/a&amp;b/devtabd</string>"));
+        assert!(p.contains("<key>RunAtLoad</key>"));
+        assert!(!p.contains('@'));
+    }
+}

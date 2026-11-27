@@ -1,0 +1,241 @@
+//! The only module of the companion with `unsafe` code: thin, audited calls into the C library that the standard
+//! library does not offer. Each function checks its arguments and the call's result; nothing here keeps raw
+//! pointers past the call.
+//!
+//! - peer credentials of a unix socket: `getsockopt(SOL_LOCAL, LOCAL_PEERCRED | LOCAL_PEERPID | LOCAL_PEERTOKEN)`
+//!   (public API, `<sys/un.h>`);
+//! - whether the peer is sandboxed: `sandbox_check_by_audit_token`, an exported symbol of `libsystem_sandbox`
+//!   **without a public header** (private API), looked up with `dlsym` so that its absence is a known state, not
+//!   a crash;
+//! - a process's executable path: `proc_pidpath` (`<libproc.h>`);
+//! - whether a volume is local and case-sensitive: `statfs`, `pathconf(_PC_CASE_SENSITIVE)`;
+//! - the process's file creation mask: `umask`;
+//! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`.
+
+#![allow(unsafe_code)]
+
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+const SOL_LOCAL: c_int = 0;
+const LOCAL_PEERCRED: c_int = 0x001;
+const LOCAL_PEERPID: c_int = 0x002;
+const LOCAL_PEERTOKEN: c_int = 0x006;
+const PC_CASE_SENSITIVE: c_int = 11;
+const PROC_PIDPATHINFO_MAXSIZE: usize = 4096;
+
+/// `audit_token_t`: eight 32-bit words; word 5 is the pid, word 7 the pid version.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AuditToken {
+    pub val: [u32; 8],
+}
+
+/// What the kernel says about the other end of a unix socket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerCred {
+    pub uid: u32,
+    pub pid: i32,
+    pub token: AuditToken,
+}
+
+fn getsockopt_into<T: Copy + Default>(stream: &UnixStream, option: c_int) -> io::Result<T> {
+    let mut value = T::default();
+    let mut len = libc::socklen_t::try_from(size_of::<T>())
+        .map_err(|_| io::Error::other("option too large"))?;
+    // SAFETY: `value` is a valid, writable `T` of `len` bytes for the duration of the call; the kernel writes at
+    // most `len` bytes and reports how many in `len`, which is checked below.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            SOL_LOCAL,
+            option,
+            (&raw mut value).cast::<c_void>(),
+            &raw mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if len as usize != size_of::<T>() {
+        return Err(io::Error::other("short socket option"));
+    }
+    Ok(value)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XuCred {
+    version: u32,
+    uid: u32,
+    ngroups: i16,
+    groups: [u32; 16],
+}
+
+impl Default for XuCred {
+    fn default() -> Self {
+        Self {
+            version: 0,
+            uid: u32::MAX,
+            ngroups: 0,
+            groups: [0; 16],
+        }
+    }
+}
+
+/// The peer's user id, pid and audit token.
+pub fn peer_cred(stream: &UnixStream) -> io::Result<PeerCred> {
+    let cred: XuCred = getsockopt_into(stream, LOCAL_PEERCRED)?;
+    let pid: i32 = getsockopt_into(stream, LOCAL_PEERPID)?;
+    let token: AuditToken = getsockopt_into(stream, LOCAL_PEERTOKEN)?;
+    Ok(PeerCred {
+        uid: cred.uid,
+        pid,
+        token,
+    })
+}
+
+type SandboxCheckByAuditToken =
+    unsafe extern "C" fn(AuditToken, *const c_char, c_int, ...) -> c_int;
+
+fn sandbox_check_fn() -> Option<SandboxCheckByAuditToken> {
+    static FN: OnceLock<Option<usize>> = OnceLock::new();
+    let addr = *FN.get_or_init(|| {
+        let name = c"sandbox_check_by_audit_token";
+        // SAFETY: `RTLD_DEFAULT` searches the loaded images; `name` is a valid NUL-terminated string.
+        let ptr = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+        (!ptr.is_null()).then_some(ptr as usize)
+    });
+    // SAFETY: the address is that of the exported function `sandbox_check_by_audit_token`, whose C signature is
+    // `int (audit_token_t, const char *, enum sandbox_filter_type, ...)`.
+    addr.map(|a| unsafe { std::mem::transmute::<usize, SandboxCheckByAuditToken>(a) })
+}
+
+/// Whether the process behind `token` runs in a sandbox (App Sandbox or a `sandbox-exec` profile). `None` when
+/// the private function is missing or fails: the state "cannot tell".
+pub fn sandboxed(token: AuditToken) -> Option<bool> {
+    let check = sandbox_check_fn()?;
+    // SAFETY: a null operation with filter type 0 (`SANDBOX_FILTER_NONE`) asks only whether the process is
+    // sandboxed; no variadic arguments follow.
+    let rc = unsafe { check(token, std::ptr::null(), 0) };
+    match rc {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// Whether sandbox detection is available on this system.
+pub fn sandbox_detection_available() -> bool {
+    sandbox_check_fn().is_some()
+}
+
+/// The executable of a running process.
+pub fn process_path(pid: i32) -> Option<PathBuf> {
+    let mut buf = vec![0u8; PROC_PIDPATHINFO_MAXSIZE];
+    let size = u32::try_from(buf.len()).ok()?;
+    // SAFETY: `buf` is writable for `size` bytes; `proc_pidpath` writes at most that many and returns the length.
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast::<c_void>(), size) };
+    let n = usize::try_from(n)
+        .ok()
+        .filter(|&n| n > 0 && n <= buf.len())?;
+    buf.truncate(n);
+    Some(PathBuf::from(
+        <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(buf),
+    ))
+}
+
+fn c_path(path: &Path) -> io::Result<CString> {
+    CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"))
+}
+
+/// Whether `path` is on a local volume (`MNT_LOCAL`): file events (`FSEvents`), and so history, need one.
+pub fn is_local_volume(path: &Path) -> io::Result<bool> {
+    let c = c_path(path)?;
+    // SAFETY: `statfs` is plain data; zeroed is a valid value that the call overwrites.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is NUL-terminated and `st` is writable.
+    let rc = unsafe { libc::statfs(c.as_ptr(), &raw mut st) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(st.f_flags & (libc::MNT_LOCAL as u32) != 0)
+}
+
+/// Whether names on the volume of `path` are case-sensitive; `None` when the system cannot tell.
+pub fn case_sensitive(path: &Path) -> Option<bool> {
+    let c = c_path(path).ok()?;
+    // SAFETY: `c` is NUL-terminated.
+    let rc = unsafe { libc::pathconf(c.as_ptr(), PC_CASE_SENSITIVE) };
+    match rc {
+        0 => Some(false),
+        r if r > 0 => Some(true),
+        _ => None,
+    }
+}
+
+/// Sets the file creation mask of the process (inherited by the server) and returns the previous one.
+pub fn set_umask(mask: u16) -> u16 {
+    // SAFETY: `umask` cannot fail.
+    unsafe { libc::umask(libc::mode_t::from(mask)) }
+}
+
+/// Marks every descriptor above 2 close-on-exec: whatever the process inherited (from launchd, a terminal, a test
+/// runner) is not passed on to the server or any other child. Called first thing at start.
+pub fn close_inherited_on_exec() {
+    // SAFETY: `getdtablesize` cannot fail.
+    let max = unsafe { libc::getdtablesize() };
+    for fd in 3..max.min(65_536) {
+        // SAFETY: `fcntl` on a descriptor number that may not be open only returns an error (EBADF).
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+            // SAFETY: as above; sets a flag on an open descriptor.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+        }
+    }
+}
+
+/// The real user id of this process.
+pub fn uid() -> u32 {
+    // SAFETY: `getuid` cannot fail.
+    unsafe { libc::getuid() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_socket_pair_reports_this_process() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        let cred = peer_cred(&a).unwrap();
+        assert_eq!(cred.uid, uid());
+        assert_eq!(cred.pid, i32::try_from(std::process::id()).unwrap());
+        assert_eq!(cred.token.val[5], std::process::id());
+        let exe = process_path(cred.pid).unwrap();
+        assert_eq!(
+            exe.canonicalize().unwrap(),
+            std::env::current_exe().unwrap().canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn the_test_process_is_not_sandboxed() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        let cred = peer_cred(&a).unwrap();
+        // The tests run outside any sandbox; where the private function is missing the answer is "cannot tell".
+        assert_ne!(sandboxed(cred.token), Some(true));
+    }
+
+    #[test]
+    fn volume_queries_answer_for_the_temporary_directory() {
+        assert!(is_local_volume(&std::env::temp_dir()).unwrap());
+        assert!(case_sensitive(&std::env::temp_dir()).is_some());
+    }
+}

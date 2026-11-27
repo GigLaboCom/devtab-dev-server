@@ -1,0 +1,264 @@
+//! The two sockets (§2.4): the role is given by the socket, not by the message. `browser.sock` speaks only the
+//! browser's API and takes only the relay; `admin.sock` speaks only the command line's protocol. Both in `run/`
+//! (0700), both 0600, both refuse other users and sandboxed processes. No TCP port exists.
+
+use crate::admin;
+use crate::api::{self, Flow, conn::Conn};
+use crate::peer::{self, Role};
+use crate::state::Supervisor;
+use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+use devtab_companion_api::envelope::ServerFrame;
+use devtab_companion_api::errors::{ErrorBody, ErrorCode};
+use devtab_companion_api::frames::{is_too_large, read_frame, write_frame};
+use devtab_companion_api::layout::{ADMIN_SOCKET, BROWSER_SOCKET, Layout};
+use serde_json::json;
+use std::io;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+
+/// The bound sockets.
+pub struct Sockets {
+    pub browser: UnixListener,
+    pub admin: UnixListener,
+}
+
+fn bind_one(name: &str) -> io::Result<UnixListener> {
+    // A socket left by a supervisor that died is replaced (the lock says none is running); anything else is not.
+    match std::fs::symlink_metadata(name) {
+        Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(name)?,
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{name} exists and is not a socket"),
+            ));
+        }
+        Err(_) => {}
+    }
+    let listener = UnixListener::bind(name)?;
+    std::fs::set_permissions(name, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+/// Binds both sockets by name inside `run/` (a socket path holds only 104 bytes). Changes the working directory to
+/// `run/`: call before other threads start.
+pub fn bind(layout: &Layout) -> io::Result<Sockets> {
+    std::env::set_current_dir(layout.run())?;
+    Ok(Sockets {
+        browser: bind_one(BROWSER_SOCKET)?,
+        admin: bind_one(ADMIN_SOCKET)?,
+    })
+}
+
+/// Removes the socket files (on a clean stop).
+pub fn remove(layout: &Layout) {
+    for name in [BROWSER_SOCKET, ADMIN_SOCKET] {
+        let path = layout.run().join(name);
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_socket()) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Accept loops, one thread per socket and one per connection.
+pub fn serve(sup: &Arc<Supervisor>, sockets: Sockets) {
+    let browser_sup = sup.clone();
+    let _ = std::thread::Builder::new()
+        .name("browser-accept".into())
+        .spawn(move || {
+            let ids = AtomicU64::new(1);
+            for stream in sockets.browser.incoming().flatten() {
+                let sup = browser_sup.clone();
+                let id = ids.fetch_add(1, Ordering::SeqCst);
+                let _ = std::thread::Builder::new()
+                    .name("browser-conn".into())
+                    .spawn(move || browser(&sup, stream, id));
+            }
+        });
+    let admin_sup = sup.clone();
+    let _ = std::thread::Builder::new()
+        .name("admin-accept".into())
+        .spawn(move || {
+            for stream in sockets.admin.incoming().flatten() {
+                let sup = admin_sup.clone();
+                let _ = std::thread::Builder::new()
+                    .name("admin-conn".into())
+                    .spawn(move || admin_conn(&sup, stream));
+            }
+        });
+}
+
+fn refuse_frame(
+    stream: &mut UnixStream,
+    code: ErrorCode,
+    message: &str,
+    data: Option<serde_json::Value>,
+    max: usize,
+) {
+    let mut error = ErrorBody::new(code, message);
+    if let Some(d) = data {
+        error = error.with_data(d);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&ServerFrame::Error { id: None, error }) {
+        let _ = write_frame(stream, &bytes, max);
+    }
+}
+
+/// One browser connection (through the relay).
+pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
+    let out_max = usize::try_from(sup.limits.relay_max_out_bytes).unwrap_or(1 << 20);
+    if let Err(refusal) = peer::check(&stream, Role::Browser, sup.relay_path.as_deref()) {
+        sup.log
+            .warn(&format!("browser.sock refused {}", refusal.as_str()));
+        sup.journal.record(
+            "browser",
+            "connect",
+            None,
+            ErrorCode::PeerNotAllowed.as_str(),
+            0,
+        );
+        refuse_frame(
+            &mut stream,
+            ErrorCode::PeerNotAllowed,
+            "this process may not use the browser socket",
+            None,
+            out_max,
+        );
+        return;
+    }
+    let Some(_slot) = sup.browser_slots.try_take() else {
+        sup.journal.record(
+            "browser",
+            "connect",
+            None,
+            ErrorCode::TooManyConnections.as_str(),
+            0,
+        );
+        refuse_frame(
+            &mut stream,
+            ErrorCode::TooManyConnections,
+            "the companion already serves as many browser connections as it allows",
+            Some(json!({"limit": sup.limits.max_browser_connections})),
+            out_max,
+        );
+        return;
+    };
+    let Ok(mut writer) = stream.try_clone() else {
+        return;
+    };
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(256);
+    let writer_thread = std::thread::Builder::new()
+        .name("browser-write".into())
+        .spawn(move || {
+            for bytes in rx {
+                if write_frame(&mut writer, &bytes, out_max).is_err() {
+                    break;
+                }
+            }
+        });
+    let frame_max = usize::try_from(sup.limits.max_frame_bytes).unwrap_or(900 * 1024);
+    let conn = Arc::new(Conn::new(id, tx, frame_max));
+    let in_max = usize::try_from(sup.limits.max_request_bytes).unwrap_or(8 << 20);
+    loop {
+        match read_frame(&mut stream, in_max) {
+            Ok(Some(bytes)) => {
+                if api::handle_frame(sup, &conn, &bytes) == Flow::Close {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                if is_too_large(&e) {
+                    conn.send(&ServerFrame::Error {
+                        id: None,
+                        error: ErrorBody::new(
+                            ErrorCode::InvalidParams,
+                            "the request is larger than the companion accepts",
+                        )
+                        .with_data(json!({"field": null})),
+                    });
+                }
+                break;
+            }
+        }
+    }
+    // Stop what this connection still runs, let its queued frames go out, then close.
+    for (_, cancel) in conn
+        .cancels
+        .lock()
+        .map(|mut c| c.drain().collect::<Vec<_>>())
+        .unwrap_or_default()
+    {
+        cancel.flag.store(true, Ordering::SeqCst);
+        if let Some((request, window)) = cancel.server {
+            let _ = sup.server.invoke(
+                &window,
+                &devtab_server_client::Command::CancelRequest { request },
+            );
+        }
+    }
+    drop(conn);
+    if let Ok(handle) = writer_thread {
+        let _ = handle.join();
+    }
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
+/// One command-line connection: one request, one answer.
+pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
+    const MAX: usize = 1 << 20;
+    if let Err(refusal) = peer::check(&stream, Role::Admin, None) {
+        sup.log
+            .warn(&format!("admin.sock refused {}", refusal.as_str()));
+        sup.journal.record(
+            "devtab",
+            "connect",
+            None,
+            ErrorCode::PeerNotAllowed.as_str(),
+            0,
+        );
+        let answer = AdminResponse::Error {
+            code: "peer-not-allowed".into(),
+            message: "this process may not use the companion".into(),
+        };
+        if let Ok(bytes) = serde_json::to_vec(&answer) {
+            let _ = write_frame(&mut stream, &bytes, MAX);
+        }
+        return;
+    }
+    let Ok(Some(bytes)) = read_frame(&mut stream, MAX) else {
+        return;
+    };
+    let request: Result<AdminRequest, _> = serde_json::from_slice(&bytes);
+    let (answer, stop) = match request {
+        Ok(AdminRequest::Stop) => (
+            AdminResponse::Ok {
+                result: json!({"stopping": true}),
+            },
+            true,
+        ),
+        Ok(request) => (admin::handle(sup, &request), false),
+        Err(_) => (
+            AdminResponse::Error {
+                code: "invalid-params".into(),
+                message: "not a request of this companion".into(),
+            },
+            false,
+        ),
+    };
+    if let Ok(bytes) = serde_json::to_vec(&answer) {
+        let _ = write_frame(&mut stream, &bytes, MAX);
+    }
+    if stop {
+        sup.journal.record("devtab", "stop", None, "ok", 0);
+        crate::shutdown(sup);
+    }
+}
+
+/// The mode of a path, for `devtab doctor`.
+pub fn mode_of(path: &Path) -> Option<u32> {
+    crate::dirs::mode(path)
+}

@@ -1,0 +1,78 @@
+{
+  "answer": [
+    {
+      "file": {
+        "matches": [
+          {
+            "line": 0,
+            "ranges": [
+              [
+                0,
+                6
+              ]
+            ],
+            "text": "line 01 of the app",
+            "textOffset": 0
+          },
+          {
+            "line": 1,
+            "ranges": [
+              [
+                0,
+                6
+              ]
+            ],
+            "text": "line 02 of the app",
+            "textOffset": 0
+          },
+          {
+            "line": 2,
+            "ranges": [
+              [
+                0,
+                6
+              ]
+            ],
+            "text": "line 03 changed of the app",
+            "textOffset": 0
+          }
+        ],
+        "path": "<ROOT>/src/app.txt",
+        "relPath": "src/app.txt"
+      },
+      "type": "file"
+    },
+    {
+      "summary": {
+        "cancelled": false,
+        "elapsedMs": 0,
+        "files": 1,
+        "limitHit": true,
+        "matches": 3
+      },
+      "type": "done"
+    },
+    {
+      "done": null
+    }
+  ],
+  "args": {
+    "onEvent": {
+      "$channel": 0
+    },
+    "query": {
+      "caseSensitive": false,
+      "exclude": [],
+      "include": [],
+      "isRegex": false,
+      "maxMatches": 3,
+      "pattern": "line 0",
+      "scope": {
+        "kind": "project"
+      },
+      "wholeWord": false
+    },
+    "request": 7
+  },
+  "command": "search_start"
+}

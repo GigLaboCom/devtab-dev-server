@@ -1,0 +1,170 @@
+//! Two logs without contents (§2.7, §5.7): the action journal (`journal/actions.jsonl`: time, channel, method,
+//! project id, outcome code, duration) and the debug log (`logs/devtabd.log`). Never: paths, URLs, file
+//! contents, git output or identities, environment values. Each file rotates at 1 MiB, five files kept.
+
+use crate::clock::Clock;
+use crate::dirs::open_private_append;
+use serde::Serialize;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+const ROTATE_AT: u64 = 1024 * 1024;
+const KEEP: usize = 5;
+
+/// One line of the action journal.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Action {
+    pub time_ms: u64,
+    /// `browser` or `devtab`.
+    pub channel: &'static str,
+    pub method: String,
+    pub project: Option<String>,
+    /// `ok` or an error code.
+    pub outcome: String,
+    pub ms: u64,
+}
+
+struct RotatingFile {
+    path: PathBuf,
+    lock: Mutex<()>,
+}
+
+impl RotatingFile {
+    fn append(&self, line: &str) {
+        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() >= ROTATE_AT) {
+            for i in (1..KEEP).rev() {
+                let from = rotated(&self.path, i - 1);
+                let _ = std::fs::rename(&from, rotated(&self.path, i));
+            }
+        }
+        if let Ok(mut f) = open_private_append(&self.path) {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+fn rotated(path: &Path, i: usize) -> PathBuf {
+    if i == 0 {
+        path.to_path_buf()
+    } else {
+        PathBuf::from(format!("{}.{i}", path.display()))
+    }
+}
+
+/// The action journal.
+pub struct Journal {
+    file: RotatingFile,
+    clock: Arc<dyn Clock>,
+}
+
+impl Journal {
+    pub fn new(dir: &Path, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            file: RotatingFile {
+                path: dir.join("actions.jsonl"),
+                lock: Mutex::new(()),
+            },
+            clock,
+        }
+    }
+
+    pub fn record(
+        &self,
+        channel: &'static str,
+        method: &str,
+        project: Option<&str>,
+        outcome: &str,
+        ms: u64,
+    ) {
+        let action = Action {
+            time_ms: self.clock.now_ms(),
+            channel,
+            method: method.to_owned(),
+            project: project.map(str::to_owned),
+            outcome: outcome.to_owned(),
+            ms,
+        };
+        if let Ok(line) = serde_json::to_string(&action) {
+            self.file.append(&line);
+        }
+    }
+
+    /// The last `n` lines, oldest first.
+    pub fn tail(&self, n: usize) -> Vec<String> {
+        let text = std::fs::read_to_string(&self.file.path).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        lines[lines.len().saturating_sub(n)..]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect()
+    }
+}
+
+/// The debug log: short English lines without paths or contents.
+pub struct DebugLog {
+    file: RotatingFile,
+    clock: Arc<dyn Clock>,
+    echo: bool,
+}
+
+impl DebugLog {
+    /// `echo` also writes each line to stderr (a supervisor run in a terminal).
+    pub fn new(dir: &Path, clock: Arc<dyn Clock>, echo: bool) -> Self {
+        Self {
+            file: RotatingFile {
+                path: dir.join("devtabd.log"),
+                lock: Mutex::new(()),
+            },
+            clock,
+            echo,
+        }
+    }
+
+    pub fn info(&self, message: &str) {
+        self.write("info", message);
+    }
+
+    pub fn warn(&self, message: &str) {
+        self.write("warn", message);
+    }
+
+    fn write(&self, level: &str, message: &str) {
+        let line = format!(
+            "{} [{}] {level} {message}",
+            self.clock.now_ms(),
+            std::process::id()
+        );
+        if self.echo {
+            eprintln!("devtabd: {level} {message}");
+        }
+        self.file.append(&line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::ManualClock;
+
+    #[test]
+    fn the_journal_keeps_no_paths_and_rotates() {
+        let dir = std::env::temp_dir().join(format!("devtabd-journal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let j = Journal::new(&dir, Arc::new(ManualClock::at(5)));
+        j.record("browser", "file.read", Some("p_abcdefgh23"), "ok", 3);
+        let line = &j.tail(1)[0];
+        assert_eq!(
+            line,
+            r#"{"timeMs":5,"channel":"browser","method":"file.read","project":"p_abcdefgh23","outcome":"ok","ms":3}"#
+        );
+        let big = "x".repeat(1024);
+        for _ in 0..1100 {
+            j.file.append(&big);
+        }
+        assert!(dir.join("actions.jsonl.1").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -1,0 +1,15 @@
+Prints each added project: its id, its class (view: read-only), how it got that class (terminal),
+its state (open, missing when the folder moved or is gone, error) and its folder.
+
+Changes nothing.
+
+Usage: devtab list
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab list
+
+Exit codes: 0 listed; 4 the companion is not running.

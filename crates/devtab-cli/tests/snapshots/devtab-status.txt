@@ -1,0 +1,16 @@
+Prints the companion's version, who started it (launchd or a terminal), the state of the pinned
+openidea-server (running, restarting, refused), the number of projects and of open browser
+connections, and any problem.
+
+Changes nothing. For a full check use `devtab doctor`.
+
+Usage: devtab status
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab status
+
+Exit codes: 0 running; 4 not running.

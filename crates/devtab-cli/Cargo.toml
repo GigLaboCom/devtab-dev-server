@@ -1,0 +1,27 @@
+[package]
+name = "devtab-cli"
+description = "The companion's command line, `devtab`"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "devtab"
+path = "src/main.rs"
+
+[features]
+default = ["dev"]
+# The development build: `devtab install-host --dev` exists only here (a released companion has no such flag).
+dev = []
+
+[dependencies]
+devtab-companion-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+
+[lints]
+workspace = true

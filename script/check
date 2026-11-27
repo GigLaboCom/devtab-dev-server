@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+#
+# Every check of the repository, in order; CI runs the same:
+#   rustfmt; clippy (pedantic, warnings as errors); the tests; the generated documentation and contract are
+#   current (docs/commands.md, docs/api.md, man/, completions/, contract/companion-api-v1/); cargo deny.
+#
+#   script/check
+#
+# The tests that need the pinned openidea-server (golden answers, contract vectors, end to end) run when
+# DEVTAB_TEST_SERVER names the binary, and print SKIPPED otherwise; its SHA-256 must match
+# pins/openidea-server.toml. A local default can live in .state/test-server (one line: the path; ignored by git).
+
+set -euo pipefail
+
+root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+cd "$root"
+
+if [[ -z "${DEVTAB_TEST_SERVER:-}" && -f .state/test-server ]]; then
+  DEVTAB_TEST_SERVER="$(head -n 1 .state/test-server)"
+fi
+if [[ -n "${DEVTAB_TEST_SERVER:-}" ]]; then
+  export DEVTAB_TEST_SERVER
+  echo "check: tests run against the pinned server at $DEVTAB_TEST_SERVER"
+else
+  echo "check: DEVTAB_TEST_SERVER is not set: the tests that need the pinned server are SKIPPED"
+fi
+
+step() { echo; echo "== $*"; }
+
+step "rustfmt"
+cargo fmt --all -- --check
+
+step "clippy"
+# Clippy reports a warm cache as clean for lints it never re-evaluated: touch the crate roots.
+touch crates/*/src/lib.rs xtask/src/main.rs
+cargo clippy --locked --workspace --all-targets -- -D warnings
+
+step "tests"
+cargo test --locked --workspace
+
+step "generated documentation and contract"
+cargo run --locked -q -p xtask -- gen-docs --check
+cargo run --locked -q -p devtab-companion-api --bin schema -- --check
+
+step "cargo deny"
+cargo deny check
+
+echo
+echo "check: all passed"

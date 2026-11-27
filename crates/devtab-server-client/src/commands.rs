@@ -1,0 +1,434 @@
+//! The commands the supervisor may send to the server — the whole list (F3 of the design): a command that is not
+//! a variant here cannot be sent. Each variant carries typed arguments; paths are [`AbsPath`]s the supervisor's
+//! policy built after canonicalising and checking them; windows are [`Window`]s derived from project ids.
+//!
+//! Never in the enum: `project_trust_set` and every other `project_trust_*` but the list, `term_*`, `run_*`,
+//! `settings_set`, `web_url`, `tools_install`, `lsp_*`, `agent_*`, every write of files (`fs_create*`, `fs_delete`,
+//! `fs_rename`, `doc_edit`, `doc_save`), of git (`vcs_stage*`, `vcs_commit`, …) and of history (`history_restore`,
+//! `history_put_label`) — this companion only reads.
+//!
+//! ```compile_fail
+//! use devtab_server_client::Command;
+//! let _ = Command::ProjectTrustSet { path: todo!(), trusted: true, folder: true };
+//! ```
+//!
+//! ```compile_fail
+//! use devtab_server_client::Command;
+//! let _ = Command::from_name("project_trust_set");
+//! ```
+
+use serde_json::{Value, json};
+use std::path::{Component, Path, PathBuf};
+
+/// An absolute, normalised UTF-8 path (no `.` or `..` components). Built only by the supervisor's policy after it
+/// canonicalised the path and checked it lies inside a project root.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AbsPath(PathBuf);
+
+impl AbsPath {
+    /// `None` for a relative, non-UTF-8 or non-normalised path.
+    pub fn new(path: impl Into<PathBuf>) -> Option<Self> {
+        let path = path.into();
+        let normal = path.is_absolute()
+            && path.to_str().is_some_and(|s| {
+                s == "/" || s[1..].split('/').all(|seg| !matches!(seg, "" | "." | ".."))
+            })
+            && path
+                .components()
+                .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+        normal.then_some(Self(path))
+    }
+
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+
+    fn json(&self) -> Value {
+        Value::String(self.0.to_string_lossy().into_owned())
+    }
+}
+
+/// A server window: one per open project, named after the project id; plus one for the supervisor's own
+/// questions (trust list).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Window(String);
+
+impl Window {
+    /// The window of a project: `None` unless the id is `p_` and 10 base32 characters.
+    pub fn for_project(id: &str) -> Option<Self> {
+        let ok = id.len() == 12
+            && id.starts_with("p_")
+            && id[2..]
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b));
+        ok.then(|| Self(id.to_owned()))
+    }
+
+    /// The supervisor's own window (no project is ever opened in it).
+    pub fn control() -> Self {
+        Self("devtabd".to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A revision for `vcs_file_at`: `HEAD`, the index (`:0`) or a commit id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rev {
+    Head,
+    Index,
+    /// 7 to 64 lowercase hexadecimal characters.
+    Commit(String),
+}
+
+impl Rev {
+    /// A commit id from the browser: `None` unless 7–64 hexadecimal characters.
+    pub fn commit(id: &str) -> Option<Self> {
+        let ok = (7..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit());
+        ok.then(|| Self::Commit(id.to_ascii_lowercase()))
+    }
+
+    fn json(&self) -> Value {
+        match self {
+            Rev::Head => json!("HEAD"),
+            Rev::Index => json!(":0"),
+            Rev::Commit(id) => json!(id),
+        }
+    }
+}
+
+/// A text search, always over the whole project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchQuery {
+    pub pattern: String,
+    pub is_regex: bool,
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub max_matches: u32,
+}
+
+/// The git config keys `vcs_config_get` may read (F3, F10): nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigKey {
+    UserName,
+    UserEmail,
+    CommitGpgSign,
+    GpgFormat,
+}
+
+impl ConfigKey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ConfigKey::UserName => "user.name",
+            ConfigKey::UserEmail => "user.email",
+            ConfigKey::CommitGpgSign => "commit.gpgsign",
+            ConfigKey::GpgFormat => "gpg.format",
+        }
+    }
+}
+
+/// The hooks the supervisor reports (`project.state`).
+pub const HOOK_NAMES: &[&str] = &[
+    "pre-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "pre-push",
+    "post-checkout",
+    "post-merge",
+];
+
+/// Every command the supervisor sends with `invoke`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    OpenProject {
+        path: AbsPath,
+    },
+    CloseProject,
+    ProjectTrustList,
+    FsReadDir {
+        path: AbsPath,
+    },
+    FsProbe {
+        path: AbsPath,
+    },
+    DocOpen {
+        path: AbsPath,
+    },
+    DocClose {
+        doc: u64,
+    },
+    FindFiles {
+        query: String,
+        limit: u32,
+    },
+    /// The streaming argument `onEvent` is added by the client.
+    SearchStart {
+        request: u64,
+        query: SearchQuery,
+    },
+    CancelRequest {
+        request: u64,
+    },
+    VcsStatus,
+    VcsBranchInfo {
+        repo: AbsPath,
+    },
+    VcsConfigGet {
+        repo: AbsPath,
+        key: ConfigKey,
+    },
+    VcsFileAt {
+        path: AbsPath,
+        rev: Rev,
+    },
+    VcsLineHunks {
+        path: AbsPath,
+    },
+    VcsDiffHunks {
+        old_text: String,
+        new_text: String,
+    },
+    VcsLog {
+        repo: AbsPath,
+        path: AbsPath,
+        limit: u32,
+    },
+    HistoryList {
+        path: AbsPath,
+    },
+    HistoryListDir {
+        path: AbsPath,
+    },
+    /// `id` is a content hash the supervisor took from `history_list` for a path it checked.
+    HistoryContent {
+        id: String,
+    },
+}
+
+impl Command {
+    /// The name of every variant, as the server knows it.
+    pub const ALL: &'static [&'static str] = &[
+        "open_project",
+        "close_project",
+        "project_trust_list",
+        "fs_read_dir",
+        "fs_probe",
+        "doc_open",
+        "doc_close",
+        "find_files",
+        "search_start",
+        "cancel_request",
+        "vcs_status",
+        "vcs_branch_info",
+        "vcs_config_get",
+        "vcs_file_at",
+        "vcs_line_hunks",
+        "vcs_diff_hunks",
+        "vcs_log",
+        "history_list",
+        "history_list_dir",
+        "history_content",
+    ];
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::OpenProject { .. } => "open_project",
+            Command::CloseProject => "close_project",
+            Command::ProjectTrustList => "project_trust_list",
+            Command::FsReadDir { .. } => "fs_read_dir",
+            Command::FsProbe { .. } => "fs_probe",
+            Command::DocOpen { .. } => "doc_open",
+            Command::DocClose { .. } => "doc_close",
+            Command::FindFiles { .. } => "find_files",
+            Command::SearchStart { .. } => "search_start",
+            Command::CancelRequest { .. } => "cancel_request",
+            Command::VcsStatus => "vcs_status",
+            Command::VcsBranchInfo { .. } => "vcs_branch_info",
+            Command::VcsConfigGet { .. } => "vcs_config_get",
+            Command::VcsFileAt { .. } => "vcs_file_at",
+            Command::VcsLineHunks { .. } => "vcs_line_hunks",
+            Command::VcsDiffHunks { .. } => "vcs_diff_hunks",
+            Command::VcsLog { .. } => "vcs_log",
+            Command::HistoryList { .. } => "history_list",
+            Command::HistoryListDir { .. } => "history_list_dir",
+            Command::HistoryContent { .. } => "history_content",
+        }
+    }
+
+    /// The `args` of the `invoke` request; `channel` is the id of the stream for `search_start`.
+    pub fn args(&self, channel: Option<u64>) -> Value {
+        match self {
+            Command::OpenProject { path }
+            | Command::FsReadDir { path }
+            | Command::FsProbe { path }
+            | Command::DocOpen { path }
+            | Command::VcsLineHunks { path }
+            | Command::HistoryList { path }
+            | Command::HistoryListDir { path } => json!({ "path": path.json() }),
+            Command::CloseProject | Command::ProjectTrustList | Command::VcsStatus => json!({}),
+            Command::DocClose { doc } => json!({ "doc": doc }),
+            Command::FindFiles { query, limit } => json!({ "query": query, "limit": limit }),
+            Command::SearchStart { request, query } => json!({
+                "request": request,
+                "query": {
+                    "pattern": query.pattern,
+                    "isRegex": query.is_regex,
+                    "caseSensitive": query.case_sensitive,
+                    "wholeWord": query.whole_word,
+                    "include": query.include,
+                    "exclude": query.exclude,
+                    "scope": { "kind": "project" },
+                    "maxMatches": query.max_matches,
+                },
+                "onEvent": { "$channel": channel.unwrap_or_default() },
+            }),
+            Command::CancelRequest { request } => json!({ "id": request }),
+            Command::VcsBranchInfo { repo } => json!({ "repo": repo.json() }),
+            Command::VcsConfigGet { repo, key } => {
+                json!({ "repo": repo.json(), "key": key.as_str() })
+            }
+            Command::VcsFileAt { path, rev } => json!({ "path": path.json(), "rev": rev.json() }),
+            Command::VcsDiffHunks { old_text, new_text } => {
+                json!({ "oldText": old_text, "newText": new_text })
+            }
+            Command::VcsLog { repo, path, limit } => json!({
+                "repo": repo.json(),
+                "query": {
+                    "branch": null, "path": path.json(), "author": null, "text": null,
+                    "skip": 0, "limit": limit,
+                },
+            }),
+            Command::HistoryContent { id } => json!({ "id": id }),
+        }
+    }
+
+    /// Whether the command streams values (`search_start`).
+    pub fn streams(&self) -> bool {
+        matches!(self, Command::SearchStart { .. })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_names_list_matches_the_variants() {
+        let p = AbsPath::new("/r").unwrap();
+        let samples = [
+            Command::OpenProject { path: p.clone() },
+            Command::CloseProject,
+            Command::ProjectTrustList,
+            Command::FsReadDir { path: p.clone() },
+            Command::FsProbe { path: p.clone() },
+            Command::DocOpen { path: p.clone() },
+            Command::DocClose { doc: 1 },
+            Command::FindFiles {
+                query: "a".into(),
+                limit: 1,
+            },
+            Command::SearchStart {
+                request: 1,
+                query: SearchQuery {
+                    pattern: "a".into(),
+                    is_regex: false,
+                    case_sensitive: false,
+                    whole_word: false,
+                    include: vec![],
+                    exclude: vec![],
+                    max_matches: 1,
+                },
+            },
+            Command::CancelRequest { request: 1 },
+            Command::VcsStatus,
+            Command::VcsBranchInfo { repo: p.clone() },
+            Command::VcsConfigGet {
+                repo: p.clone(),
+                key: ConfigKey::UserName,
+            },
+            Command::VcsFileAt {
+                path: p.clone(),
+                rev: Rev::Head,
+            },
+            Command::VcsLineHunks { path: p.clone() },
+            Command::VcsDiffHunks {
+                old_text: String::new(),
+                new_text: String::new(),
+            },
+            Command::VcsLog {
+                repo: p.clone(),
+                path: p.clone(),
+                limit: 1,
+            },
+            Command::HistoryList { path: p.clone() },
+            Command::HistoryListDir { path: p },
+            Command::HistoryContent { id: "x".into() },
+        ];
+        let names: Vec<_> = samples.iter().map(Command::name).collect();
+        assert_eq!(names, Command::ALL);
+    }
+
+    #[test]
+    fn nothing_that_trusts_executes_or_writes_is_in_the_enum() {
+        for name in Command::ALL {
+            for bad in [
+                "trust_set",
+                "trust_remove",
+                "term_",
+                "run_",
+                "settings_set",
+                "web_url",
+                "tools_",
+                "lsp_",
+                "agent_",
+                "fs_create",
+                "fs_delete",
+                "fs_rename",
+                "fs_copy",
+                "doc_edit",
+                "doc_save",
+                "vcs_stage",
+                "vcs_commit",
+                "vcs_discard",
+                "vcs_apply",
+                "vcs_write",
+                "history_restore",
+                "history_put_label",
+                "ssh_",
+                "git_credential",
+            ] {
+                assert!(!name.contains(bad), "{name} contains {bad}");
+            }
+        }
+    }
+
+    #[test]
+    fn paths_must_be_absolute_and_normal() {
+        assert!(AbsPath::new("/a/b").is_some());
+        assert!(AbsPath::new("a/b").is_none());
+        assert!(AbsPath::new("/a/../b").is_none());
+        assert!(AbsPath::new("/a/./b").is_none());
+    }
+
+    #[test]
+    fn windows_come_only_from_project_ids() {
+        assert!(Window::for_project("p_abcdefgh23").is_some());
+        assert!(Window::for_project("main").is_none());
+        assert!(Window::for_project("p_ABCDEFGH23").is_none());
+        assert!(Window::for_project("p_abcdefgh89").is_none());
+    }
+
+    #[test]
+    fn commit_revisions_are_hexadecimal_only() {
+        assert!(Rev::commit("a5c8a8f").is_some());
+        assert!(Rev::commit("HEAD").is_none());
+        assert!(Rev::commit("a5c8a8f~1").is_none());
+        assert!(Rev::commit("--output=x").is_none());
+        assert!(Rev::commit("abc").is_none());
+    }
+}

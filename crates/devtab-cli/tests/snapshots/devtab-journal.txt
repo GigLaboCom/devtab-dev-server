@@ -1,0 +1,22 @@
+Prints the last lines of the action journal: time, channel (browser or devtab), method, project id,
+outcome and duration. The journal never holds paths, file contents, git output or identities. It
+lives in ~/Library/Application Support/DevTab.Dev/journal/ and rotates at 1 MiB (five files).
+
+Changes nothing.
+
+Usage: devtab journal [OPTIONS]
+
+Options:
+      --lines <N>
+          How many of the last lines to print
+          
+          [default: 50]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab journal
+  $ devtab journal --lines 200
+
+Exit codes: 0 printed; 4 the companion is not running.

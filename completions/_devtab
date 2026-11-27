@@ -1,0 +1,357 @@
+#compdef devtab
+
+autoload -U is-at-least
+
+_devtab() {
+    typeset -A opt_args
+    typeset -a _arguments_options
+    local ret=1
+
+    if is-at-least 5.2; then
+        _arguments_options=(-s -S -C)
+    else
+        _arguments_options=(-s -C)
+    fi
+
+    local context curcontext="$curcontext" state line
+    _arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'-V[Print version]' \
+'--version[Print version]' \
+":: :_devtab_commands" \
+"*::: :->devtab" \
+&& ret=0
+    case $state in
+    (devtab)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-command-$line[1]:"
+        case $line[1] in
+            (init)
+_arguments "${_arguments_options[@]}" : \
+'--extension-id=[Also register the browser host for this development extension id (32 letters a–p, from chrome\://extensions)]:ID:_default' \
+'--dry-run[Print what would be written and run, and change nothing]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(add)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::path -- The project'\''s folder\: the current folder (the default) or a folder inside it:_files' \
+&& ret=0
+;;
+(remove)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::project -- The project'\''s folder (default\: the current folder) or its id from `devtab list`:_default' \
+&& ret=0
+;;
+(list)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(doctor)
+_arguments "${_arguments_options[@]}" : \
+'--verbose[Also print project folders and file paths]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(journal)
+_arguments "${_arguments_options[@]}" : \
+'--lines=[How many of the last lines to print]:N:_default' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(install-host)
+_arguments "${_arguments_options[@]}" : \
+'--extension-id=[The development extension'\''s id\: 32 letters a–p, as chrome\://extensions shows it]:ID:_default' \
+'*--browser-dir=[A browser profile folder to register in, instead of the browsers found (repeat for several)]:DIR:_files' \
+'--dev[Allow a development (unpacked) extension; needs --extension-id. Only in development builds of the companion]' \
+'(--extension-id --browser-dir)--remove[Remove every manifest this command wrote, and host.toml]' \
+'--dry-run[Print what would be written, and change nothing]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(start)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(stop)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(about)
+_arguments "${_arguments_options[@]}" : \
+'--licence[Print the server'\''s licence and notices in full]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(completions)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':shell -- The shell to print completions for:(bash zsh fish)' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-command-$line[1]:"
+        case $line[1] in
+            (init)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(add)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(remove)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(list)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(doctor)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(journal)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(install-host)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(start)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(stop)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(about)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(completions)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+}
+
+(( $+functions[_devtab_commands] )) ||
+_devtab_commands() {
+    local commands; commands=(
+'init:Set up the companion once\: start its background agent and connect it to the browser' \
+'add:Add a project for reading\: the current folder, or a folder inside it' \
+'remove:Remove a project from the companion (nothing in the project is touched)' \
+'list:List the projects with their class, state and folder' \
+'status:Show whether the companion and its server run, and how many projects it has' \
+'doctor:Check the installation and the running companion, and say what to fix' \
+'journal:Print the companion'\''s action journal (no paths, no contents)' \
+'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
+'start:Start the companion through launchd' \
+'stop:Stop the companion and its server' \
+'about:Print versions, the pinned server, and its licence and notices' \
+'completions:Print shell completions for devtab' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__about_commands] )) ||
+_devtab__subcmd__about_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab about commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__add_commands] )) ||
+_devtab__subcmd__add_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab add commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__completions_commands] )) ||
+_devtab__subcmd__completions_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab completions commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__doctor_commands] )) ||
+_devtab__subcmd__doctor_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab doctor commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help_commands] )) ||
+_devtab__subcmd__help_commands() {
+    local commands; commands=(
+'init:Set up the companion once\: start its background agent and connect it to the browser' \
+'add:Add a project for reading\: the current folder, or a folder inside it' \
+'remove:Remove a project from the companion (nothing in the project is touched)' \
+'list:List the projects with their class, state and folder' \
+'status:Show whether the companion and its server run, and how many projects it has' \
+'doctor:Check the installation and the running companion, and say what to fix' \
+'journal:Print the companion'\''s action journal (no paths, no contents)' \
+'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
+'start:Start the companion through launchd' \
+'stop:Stop the companion and its server' \
+'about:Print versions, the pinned server, and its licence and notices' \
+'completions:Print shell completions for devtab' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__about_commands] )) ||
+_devtab__subcmd__help__subcmd__about_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help about commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__add_commands] )) ||
+_devtab__subcmd__help__subcmd__add_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help add commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__completions_commands] )) ||
+_devtab__subcmd__help__subcmd__completions_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help completions commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__doctor_commands] )) ||
+_devtab__subcmd__help__subcmd__doctor_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help doctor commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__init_commands] )) ||
+_devtab__subcmd__help__subcmd__init_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help init commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__install-host_commands] )) ||
+_devtab__subcmd__help__subcmd__install-host_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help install-host commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__journal_commands] )) ||
+_devtab__subcmd__help__subcmd__journal_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help journal commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__list_commands] )) ||
+_devtab__subcmd__help__subcmd__list_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help list commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__remove_commands] )) ||
+_devtab__subcmd__help__subcmd__remove_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help remove commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__start_commands] )) ||
+_devtab__subcmd__help__subcmd__start_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help start commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__status_commands] )) ||
+_devtab__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__stop_commands] )) ||
+_devtab__subcmd__help__subcmd__stop_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help stop commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__init_commands] )) ||
+_devtab__subcmd__init_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab init commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__install-host_commands] )) ||
+_devtab__subcmd__install-host_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab install-host commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__journal_commands] )) ||
+_devtab__subcmd__journal_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab journal commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__list_commands] )) ||
+_devtab__subcmd__list_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab list commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__remove_commands] )) ||
+_devtab__subcmd__remove_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab remove commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__start_commands] )) ||
+_devtab__subcmd__start_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab start commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__status_commands] )) ||
+_devtab__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__stop_commands] )) ||
+_devtab__subcmd__stop_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab stop commands' commands "$@"
+}
+
+if [ "$funcstack[1]" = "_devtab" ]; then
+    _devtab "$@"
+else
+    compdef _devtab devtab
+fi

@@ -1,0 +1,48 @@
+One-time setup after installing; running it again changes nothing that is already set up.
+
+Steps:
+  1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and
+  waits for it.
+  2. With --extension-id: registers the Native Messaging host for the extension in every browser
+  found
+     (the same as `devtab install-host --dev --extension-id <id>`).
+  3. Prints the companion's state, like `devtab doctor`, and what to do in the browser.
+
+What changes on this machine:
+  ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl
+  bootstrap`)
+  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with --extension-id, one per
+  browser
+  ~/Library/Application Support/DevTab.Dev/           the companion's state (created by devtabd)
+
+No window asks you anything: the command itself is your consent. Projects are not added by init.
+
+To undo: `devtab install-host --remove`, then
+  launchctl bootout gui/$(id -u)/dev.devtab.companion
+  rm ~/Library/LaunchAgents/dev.devtab.companion.plist
+(packaging/uninstall-dev.sh does all of it for a development install).
+
+Usage: devtab init [OPTIONS]
+
+Options:
+      --extension-id <ID>
+          Also register the browser host for this development extension id (32 letters a–p, from
+          chrome://extensions)
+
+      --dry-run
+          Print what would be written and run, and change nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Set up with the development build of the extension (its id is on chrome://extensions):
+  $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop
+
+  See what would be written, without writing anything:
+  $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop --dry-run
+
+  Set up the agent only; register the browser later:
+  $ devtab init
+
+Exit codes: 0 set up; 1 a step failed (the others are reported); 2 wrong usage.

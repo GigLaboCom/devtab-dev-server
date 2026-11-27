@@ -1,0 +1,19 @@
+Prints the companion's version, the pinned openidea-server's version and SHA-256, and where its
+licence (Apache License 2.0) and notices are; with --licence, prints them in full.
+
+Changes nothing.
+
+Usage: devtab about [OPTIONS]
+
+Options:
+      --licence
+          Print the server's licence and notices in full
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab about
+  $ devtab about --licence
+
+Exit codes: 0.

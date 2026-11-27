@@ -1,0 +1,21 @@
+{
+  "answer": {
+    "result": {
+      "deleted": [],
+      "entries": [
+        {
+          "id": "<ID>",
+          "kind": "snapshot",
+          "label": "External change",
+          "path": "<ROOT>/docs/readme.md",
+          "size": 26,
+          "timestampMs": 0
+        }
+      ]
+    }
+  },
+  "args": {
+    "path": "<ROOT>"
+  },
+  "command": "history_list_dir"
+}

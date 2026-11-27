@@ -1,0 +1,99 @@
+//! `devtab-host`: the Native Messaging relay. Chrome starts it; it is not meant to be run by hand.
+
+use devtab_companion_api::errors::ErrorCode;
+use devtab_companion_api::frames::write_frame;
+use devtab_companion_api::layout::{BROWSER_SOCKET, Layout, connect_in};
+use devtab_companion_api::limits::Limits;
+use devtab_host::frames::{Ended, error_frame, pump_to_browser, pump_to_supervisor};
+use devtab_host::{origin, start};
+use std::io::Write as _;
+use std::os::unix::net::UnixStream;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// Set when Chrome closed the port: the socket's end that follows is not the supervisor's doing.
+static BROWSER_CLOSED: AtomicBool = AtomicBool::new(false);
+
+fn tell(code: ErrorCode, message: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = write_frame(&mut out, &error_frame(code, message), 1 << 20);
+    let _ = out.flush();
+}
+
+fn connect(layout: &Layout) -> Option<UnixStream> {
+    if let Ok(s) = connect_in(&layout.run(), BROWSER_SOCKET) {
+        return Some(s);
+    }
+    start::kickstart(layout);
+    let deadline = Instant::now() + start::WAIT;
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Ok(s) = connect_in(&layout.run(), BROWSER_SOCKET) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "devtab-host — the DevTab.Dev companion's Native Messaging relay.\n\nChrome starts it for the extension; \
+             it is not run by hand. It forwards the extension's frames to the companion (devtabd).\nRegister it with \
+             `devtab install-host`; see `devtab help install-host`."
+        );
+        return ExitCode::SUCCESS;
+    }
+    let Some(layout) = Layout::from_env() else {
+        tell(
+            ErrorCode::NotRunning,
+            "the companion cannot find its state folder",
+        );
+        return ExitCode::from(1);
+    };
+    let caller = origin::from_args(&args);
+    if !origin::is_allowed(caller, &origin::allowed(&layout)) {
+        tell(
+            ErrorCode::PeerNotAllowed,
+            "this extension is not allowed to use the companion",
+        );
+        return ExitCode::from(3);
+    }
+    let Some(socket) = connect(&layout) else {
+        tell(
+            ErrorCode::NotRunning,
+            "the companion is not running; run `devtab doctor`",
+        );
+        return ExitCode::from(1);
+    };
+    let limits = Limits::default();
+    let in_max = usize::try_from(limits.relay_max_in_bytes).unwrap_or(64 << 20);
+    let out_max = usize::try_from(limits.relay_max_out_bytes).unwrap_or(1 << 20);
+    let Ok(mut to_socket) = socket.try_clone() else {
+        tell(ErrorCode::NotRunning, "the companion's socket failed");
+        return ExitCode::from(1);
+    };
+    let _ = std::thread::Builder::new()
+        .name("to-supervisor".into())
+        .spawn(move || {
+            pump_to_supervisor(&mut std::io::stdin().lock(), &mut to_socket, in_max);
+            // Chrome closed the port: the relay's work is done.
+            BROWSER_CLOSED.store(true, Ordering::SeqCst);
+            let _ = to_socket.shutdown(std::net::Shutdown::Both);
+            std::process::exit(0);
+        });
+    let mut from_socket = socket;
+    match pump_to_browser(&mut from_socket, &mut std::io::stdout().lock(), out_max) {
+        Ended::Lost if BROWSER_CLOSED.load(Ordering::SeqCst) => ExitCode::SUCCESS,
+        Ended::Lost => {
+            tell(
+                ErrorCode::NotRunning,
+                "the companion stopped; run `devtab doctor`",
+            );
+            ExitCode::from(1)
+        }
+        Ended::Told | Ended::BrowserGone => ExitCode::SUCCESS,
+    }
+}

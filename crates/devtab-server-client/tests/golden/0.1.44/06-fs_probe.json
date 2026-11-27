@@ -1,0 +1,13 @@
+{
+  "answer": {
+    "result": {
+      "binary": true,
+      "size": 15,
+      "tooLarge": false
+    }
+  },
+  "args": {
+    "path": "<ROOT>/image.bin"
+  },
+  "command": "fs_probe"
+}

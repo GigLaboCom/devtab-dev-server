@@ -1,0 +1,19 @@
+# The pinned openidea-server: the only server the companion runs. The supervisor refuses a binary whose SHA-256
+# differs from `binary_sha256` and a server whose handshake reports another version or protocol.
+#
+# Raising the pin goes with a companion release: a new upstream archive, golden answers taken again
+# (script/golden), the contract tests, and a read of what the new server allows in restricted mode.
+
+version = "0.1.44"
+protocol = 2
+
+[upstream]
+# The release archive of openidea-server for macOS on Apple silicon, and the binary inside it.
+archive = "openidea-server-macos-aarch64.gz"
+archive_sha256 = "01d79a70bebf034ba0771134b7700ac10f08b5956678d08b2e526d0c3cd90748"
+binary_sha256 = "95ae453fb66c8c6d8858841d256bb953c1b92d17a44443498d84f6ac4dfa5334"
+licence = "Apache-2.0"
+
+# The copy re-signed with the companion's signing identity (the release installer) has another hash; it is
+# recorded here when that installer exists.
+# signed_binary_sha256 = ""

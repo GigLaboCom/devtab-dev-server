@@ -1,0 +1,16 @@
+{
+  "answer": {
+    "result": {
+      "ahead": 0,
+      "behind": 0,
+      "head": "main",
+      "headCommit": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+      "operation": null,
+      "upstream": null
+    }
+  },
+  "args": {
+    "repo": "<ROOT>"
+  },
+  "command": "vcs_branch_info"
+}

@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-remove 1  "devtab-remove " 
+.SH NAME
+devtab\-remove \- Remove a project from the companion (nothing in the project is touched)
+.SH SYNOPSIS
+\fBdevtab remove\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH|ID\fR] 
+.SH DESCRIPTION
+Removes a project: the browser page no longer sees it. The project\*(Aqs folder is not touched. Its local history stays in the companion\*(Aqs state folder, and adding the same folder again gives the project its old id back.
+.PP
+What changes on this machine: the entry leaves config.toml (its id is remembered for that folder).
+.PP
+To undo: `devtab add` in the project\*(Aqs folder.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIPATH|ID\fR] [default: .]
+The project\*(Aqs folder (default: the current folder) or its id from `devtab list`
+.SH EXTRA
+Examples:
+  Remove the project you are in:
+  $ cd ~/code/app && devtab remove
+
+  Remove a project by its id (from `devtab list`):
+  $ devtab remove p_abcdefgh23
+
+Exit codes: 0 removed; 1 no such project; 4 the companion is not running.
