@@ -11,15 +11,8 @@ pub const PLIST_TEMPLATE: &str =
 /// The Native Messaging host manifest.
 pub const MANIFEST_TEMPLATE: &str = include_str!("../../../packaging/nm-host.json.in");
 
-/// Browsers whose profile folders are under `~/Library/Application Support/`.
-pub const BROWSERS: &[(&str, &str)] = &[
-    ("Google Chrome", "Google/Chrome"),
-    ("Google Chrome Beta", "Google/Chrome Beta"),
-    ("Google Chrome Canary", "Google/Chrome Canary"),
-    ("Chromium", "Chromium"),
-    ("Brave", "BraveSoftware/Brave-Browser"),
-    ("Microsoft Edge", "Microsoft Edge"),
-];
+/// Browsers whose profile folders the system knows (`platform::BROWSERS`).
+pub use devtab_companion_api::platform::BROWSERS;
 
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -46,7 +39,9 @@ pub fn manifest(relay: &Path, origins: &[String]) -> String {
 
 /// The profile folders of the browsers installed for this user.
 pub fn found_browsers(layout: &Layout) -> Vec<(String, PathBuf)> {
-    let support = layout.home.join("Library/Application Support");
+    let support = layout
+        .home
+        .join(devtab_companion_api::platform::BROWSER_PROFILES_IN_HOME);
     BROWSERS
         .iter()
         .map(|(name, dir)| ((*name).to_owned(), support.join(dir)))
@@ -57,7 +52,7 @@ pub fn found_browsers(layout: &Layout) -> Vec<(String, PathBuf)> {
 /// The manifest's file inside a browser profile folder.
 pub fn manifest_path(profile: &Path) -> PathBuf {
     profile
-        .join("NativeMessagingHosts")
+        .join(devtab_companion_api::platform::NATIVE_HOSTS_DIR)
         .join(format!("{NATIVE_HOST_NAME}.json"))
 }
 

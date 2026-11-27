@@ -11,14 +11,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// Asks at most once in this many seconds.
 pub const KICKSTART_EVERY_S: u64 = 10;
 
-/// The launchctl to run: `/bin/launchctl`; debug builds (tests) may name another with `DEVTAB_LAUNCHCTL`.
+/// The launchctl to run: `/bin/launchctl` (`platform::SERVICE_MANAGER`); debug builds (tests) may name another with
+/// `DEVTAB_LAUNCHCTL`.
 pub fn launchctl() -> PathBuf {
     if cfg!(debug_assertions)
         && let Some(p) = std::env::var_os("DEVTAB_LAUNCHCTL")
     {
         return PathBuf::from(p);
     }
-    PathBuf::from("/bin/launchctl")
+    PathBuf::from(devtab_companion_api::platform::SERVICE_MANAGER)
 }
 
 fn now_s() -> u64 {

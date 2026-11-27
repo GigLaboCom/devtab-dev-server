@@ -5,11 +5,11 @@ language servers, no project settings.
 
 Classes:
   view   read-only, the default outside trusted folders: the page reads, nothing more.
-  mine   writable, with --write or inside a writable trusted folder (`devtab trust`). Later
-  companion versions let
-         the page change and create files in writable projects, commit and push — a commit runs the
-         repository's
-         hooks. This version does not write yet.
+  mine   writable, with --write or inside a writable trusted folder (`devtab trust`): the page may
+  also save,
+         create and rename files — never secrets or anything under .git, a copy kept before each
+         write. Later
+         companion versions add commit and push — a commit runs the repository's hooks.
 An added project with --write becomes writable. A project you made read-only (`devtab read-only`)
 stays read-only inside a trusted folder until you run --write.
 
@@ -27,7 +27,8 @@ What changes on this machine: one entry in ~/Library/Application Support/DevTab.
 server starts keeping a local history of the project's files (in the companion's state folder).
 
 What the browser page can do now: read every file of this project, secrets included; with --write,
-what later versions allow in writable projects.
+also save, create and rename its files (secrets and .git never), including files that run code such
+as hooks and .envrc.
 
 To undo: `devtab read-only` takes writing back; `devtab remove` removes the project.
 

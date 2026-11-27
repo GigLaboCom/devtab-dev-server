@@ -19,8 +19,9 @@ terminal it is refused. --read-only and --name need no confirmation.
 What changes on this machine: the folder in ~/Library/Application Support/DevTab.Dev/config.toml;
 projects already added inside it become writable (unless you made them read-only).
 
-What the browser page can do now: write, in later versions, to every project added inside the folder
-— including repositories cloned into it later — and add projects inside it without asking you.
+What the browser page can do now: save, create and rename files in every project added inside the
+folder — including repositories cloned into it later — and add projects inside it without asking
+you.
 
 To undo: `devtab untrust <folder>`; `devtab trust <folder> --read-only` keeps the folder but takes
 writing back.

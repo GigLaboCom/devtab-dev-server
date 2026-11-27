@@ -1,0 +1,187 @@
+//! The project's settings layer, checked before every `open_project` (§7.4, S8). In restricted mode the server
+//! still reads `<root>/.openidea/settings.toml` when it opens a project, and takes from it how long and how much
+//! local history it keeps, what it leaves out, extra content roots — and, the `EditorConfig` probe showed, whether it
+//! applies `.editorconfig`, the line ends and encodings of new files. The page may write that file in a writable
+//! project, so a project whose layer changes any of these is not opened (and not reopened) until the person removes
+//! the keys; the reason is in `companion.state.problems` and `devtab doctor`. `.openidea/workspace.json` (a
+//! workspace with other roots) is refused the same way.
+
+use std::path::Path;
+use toml::Value;
+
+/// The largest settings layer the companion reads; a larger one is refused unread.
+const MAX_LAYER_BYTES: u64 = 1024 * 1024;
+
+/// A watched key and the value the server uses by default (`None`: any value counts as a change).
+struct Watched {
+    path: &'static [&'static str],
+    default: Option<fn(&Value) -> bool>,
+}
+
+/// The keys of the layer that change what the server keeps or how it writes files.
+const WATCHED: &[Watched] = &[
+    Watched {
+        path: &["files", "localHistoryDays"],
+        default: Some(|v| v.as_integer() == Some(5)),
+    },
+    Watched {
+        path: &["files", "localHistoryMaxMb"],
+        default: Some(|v| v.as_integer() == Some(512)),
+    },
+    Watched {
+        path: &["files", "exclude"],
+        default: None,
+    },
+    Watched {
+        path: &["files", "ignoredNames"],
+        default: None,
+    },
+    Watched {
+        path: &["projectStructure", "excluded"],
+        default: Some(empty),
+    },
+    Watched {
+        path: &["projectStructure", "excludeFiles"],
+        default: Some(empty),
+    },
+    Watched {
+        path: &["projectStructure", "contentRoots"],
+        default: Some(empty),
+    },
+    Watched {
+        path: &["projectStructure", "dependencies"],
+        default: Some(empty),
+    },
+    Watched {
+        path: &["editor", "codeStyle", "editorconfig"],
+        default: Some(|v| v.as_bool() == Some(false)),
+    },
+    Watched {
+        path: &["editor", "codeStyle", "lineSeparator"],
+        default: Some(|v| matches!(v.as_str(), Some("system" | "lf"))),
+    },
+    Watched {
+        path: &["editor", "encodings"],
+        default: None,
+    },
+];
+
+fn empty(v: &Value) -> bool {
+    match v {
+        Value::Array(a) => a.is_empty(),
+        Value::String(s) => s.trim().is_empty(),
+        Value::Table(t) => t.is_empty(),
+        _ => false,
+    }
+}
+
+/// Why a project is not opened: the keys of its layer, or another reason, in plain words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerRefused(pub String);
+
+/// Checks the settings layer of the project at `root` (canonical).
+pub fn check(root: &Path) -> Result<(), LayerRefused> {
+    let dir = root.join(".openidea");
+    match std::fs::symlink_metadata(dir.join("workspace.json")) {
+        Ok(_) => {
+            return Err(LayerRefused(
+                "its .openidea/workspace.json makes it a workspace of other folders".into(),
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(LayerRefused("its .openidea folder cannot be read".into())),
+    }
+    let file = dir.join("settings.toml");
+    let meta = match std::fs::symlink_metadata(&file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => {
+            return Err(LayerRefused(
+                "its .openidea/settings.toml cannot be read".into(),
+            ));
+        }
+    };
+    if !meta.file_type().is_file() || meta.len() > MAX_LAYER_BYTES {
+        return Err(LayerRefused(
+            "its .openidea/settings.toml is not a plain file of at most 1 MiB".into(),
+        ));
+    }
+    let text = crate::sys::open_read_nofollow(&file)
+        .and_then(|mut f| {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut f, &mut s).map(|_| s)
+        })
+        .map_err(|_| LayerRefused("its .openidea/settings.toml cannot be read".into()))?;
+    keys_changed(&text)
+}
+
+/// The watched keys a layer's text changes; refused when the text does not parse (the server might read it).
+pub fn keys_changed(text: &str) -> Result<(), LayerRefused> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Err(LayerRefused(
+            "its .openidea/settings.toml does not parse, so the companion cannot tell what it changes".into(),
+        ));
+    };
+    let root = Value::Table(table);
+    let changed: Vec<String> = WATCHED
+        .iter()
+        .filter(|w| {
+            let found = w.path.iter().try_fold(&root, |v, key| v.get(key));
+            found.is_some_and(|v| !w.default.is_some_and(|is_default| is_default(v)))
+        })
+        .map(|w| w.path.join("."))
+        .collect();
+    if changed.is_empty() {
+        Ok(())
+    } else {
+        Err(LayerRefused(format!(
+            "its .openidea/settings.toml sets {}, which changes what the server keeps in local history or how it \
+             writes files",
+            changed.join(", ")
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layers_that_change_history_or_writing_are_refused() {
+        assert!(keys_changed("").is_ok());
+        assert!(keys_changed("[editor]\nfontSize = 14\n").is_ok());
+        assert!(keys_changed("[files]\nlocalHistoryDays = 5\nlocalHistoryMaxMb = 512\n").is_ok());
+        assert!(
+            keys_changed("[editor.codeStyle]\neditorconfig = false\nlineSeparator = \"lf\"\n")
+                .is_ok()
+        );
+        for (text, key) in [
+            (
+                "[files]\nlocalHistoryMaxMb = 1\n",
+                "files.localHistoryMaxMb",
+            ),
+            ("files.localHistoryDays = 1\n", "files.localHistoryDays"),
+            ("[files]\nexclude = []\n", "files.exclude"),
+            (
+                "[projectStructure]\ncontentRoots = [\"/x\"]\n",
+                "projectStructure.contentRoots",
+            ),
+            (
+                "[editor.codeStyle]\neditorconfig = true\n",
+                "editor.codeStyle.editorconfig",
+            ),
+            (
+                "[editor.codeStyle]\nlineSeparator = \"crlf\"\n",
+                "editor.codeStyle.lineSeparator",
+            ),
+            (
+                "[editor.encodings]\nproject = \"windows-1252\"\n",
+                "editor.encodings",
+            ),
+        ] {
+            let LayerRefused(why) = keys_changed(text).unwrap_err();
+            assert!(why.contains(key), "{text:?}: {why}");
+        }
+        assert!(keys_changed("not toml [").is_err());
+    }
+}

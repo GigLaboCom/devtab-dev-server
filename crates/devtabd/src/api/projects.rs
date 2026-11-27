@@ -18,7 +18,7 @@ use std::path::Path;
 pub fn companion_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let NoParams {} = params(raw)?;
     let status = call.sup.server.status();
-    let mut problems = lock(&call.sup.problems).clone();
+    let mut problems = call.sup.all_problems();
     if let Some(p) = status.problem {
         problems.push(p);
     }
@@ -107,16 +107,20 @@ pub fn projects_list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
 
 /// Whether the repository's own config sets `core.hooksPath` (read by the supervisor, never by git).
 pub fn sets_hooks_path(root: &Path) -> bool {
+    hooks_path_value(root).is_some()
+}
+
+/// The value of `core.hooksPath` in the repository's own config (read by the supervisor, never by git).
+pub fn hooks_path_value(root: &Path) -> Option<String> {
     let config = root.join(".git").join("config");
     let regular = std::fs::symlink_metadata(&config)
         .is_ok_and(|m| m.file_type().is_file() && m.len() < 1 << 20);
     if !regular {
-        return false;
+        return None;
     }
-    let Ok(text) = std::fs::read_to_string(&config) else {
-        return false;
-    };
+    let text = std::fs::read_to_string(&config).ok()?;
     let mut in_core = false;
+    let mut found = None;
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
@@ -129,11 +133,25 @@ pub fn sets_hooks_path(root: &Path) -> bool {
         } else if in_core {
             let key = line.split(['=', ' ', '\t']).next().unwrap_or_default();
             if key.eq_ignore_ascii_case("hookspath") {
-                return true;
+                let value = line.split_once('=').map_or("", |(_, v)| v).trim();
+                found = Some(value.trim_matches('"').to_owned());
             }
         }
     }
-    false
+    found
+}
+
+/// The folder `core.hooksPath` names, relative to the project root, when it lies inside the project.
+pub fn hooks_path_in_project(root: &Path) -> Option<String> {
+    let value = hooks_path_value(root)?;
+    let path = Path::new(&value);
+    let inner = if path.is_absolute() {
+        path.strip_prefix(root).ok()?.to_path_buf()
+    } else {
+        path.to_path_buf()
+    };
+    let rel = inner.to_str()?.to_owned();
+    (!rel.split('/').any(|s| s == "..") && !rel.is_empty()).then_some(rel)
 }
 
 /// Hooks in the repository's hook folder: regular, executable files named after a hook (`lstat`, never run).

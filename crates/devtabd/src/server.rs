@@ -181,6 +181,7 @@ impl ServerManager {
             SpawnError::Pin(PinError::Unreadable(_)) => {
                 Start::Refused("the server binary is missing or unreadable".into())
             }
+            SpawnError::Pin(e @ PinError::NoTarget(_)) => Start::Refused(e.to_string()),
             SpawnError::Io(e) => Start::Failed(e.to_string()),
         })?;
         *self.current.lock().unwrap_or_else(PoisonError::into_inner) =

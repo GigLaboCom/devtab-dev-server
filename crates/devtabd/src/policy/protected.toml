@@ -1,0 +1,69 @@
+# Files that run code without an explicit build step, or change what git runs (§5.4, S11). In a writable project the
+# page may write them like any file (decided, Р25); each one is marked instead: `tree.list` and `file.read` say
+# `protected`, a write answers with the rule's name, and the journal records the write with it. Nothing here is
+# refused; the `.git` folder is refused by another rule (any segment `.git`, at any depth). The list narrows the
+# risk, it does not close it: what a hook runs is up to the hook.
+#
+# Patterns: ending in `/` — a folder and everything under it, at any depth; containing `/` — the end of the path;
+# otherwise the file name anywhere. At most one `*`. Names are compared folded (Unicode NFC, case folding). The
+# folder named by `core.hooksPath` in the repository's own configuration is marked too (rule `hooks-path`).
+
+[[rule]]
+name = "hooks"
+why = "git hooks: they run at every commit"
+paths = [".githooks/", ".husky/"]
+
+[[rule]]
+name = "git-attributes"
+why = "filter and diff drivers and submodules: git runs what they name"
+paths = [".gitattributes", ".gitmodules"]
+
+[[rule]]
+name = "hook-config"
+why = "the configuration of hook managers: their commands run at every commit"
+paths = [
+  ".pre-commit-config.yaml",
+  "lefthook.yml",
+  ".lefthook.yml",
+  "lint-staged.config.*",
+  ".lintstagedrc*",
+  "commitlint.config.*",
+  ".commitlintrc*",
+  ".czrc",
+]
+
+[[rule]]
+name = "commit-time"
+why = "read and run by hooks when a commit is made: the keys lint-staged and husky.hooks of package.json and the scripts hooks call, the sections of pyproject.toml for the tools pre-commit runs, node_modules"
+paths = ["package.json", "pyproject.toml", "node_modules/"]
+
+[[rule]]
+name = "tool-settings"
+why = "settings of tools that name programs and commands"
+paths = [
+  ".openidea/",
+  ".idea/",
+  ".vscode/tasks.json",
+  ".vscode/settings.json",
+  ".devcontainer/",
+  "devcontainer.json",
+]
+
+[[rule]]
+name = "shell-environment"
+why = "change what runs in the shell and in hooks"
+paths = [
+  ".envrc",
+  ".tool-versions",
+  ".mise.toml",
+  "mise.toml",
+  ".nvmrc",
+  ".node-version",
+  ".python-version",
+  ".ruby-version",
+]
+
+[[rule]]
+name = "toolchain"
+why = "compiler wrappers, runners and the toolchain"
+paths = [".cargo/config.toml", ".cargo/config", "rust-toolchain", "rust-toolchain.toml"]

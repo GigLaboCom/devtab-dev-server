@@ -29,9 +29,12 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | Limit | Value |
 |---|---|
 | `binarySniffBytes` | 8192 |
+| `diskFloorBytes` | 2147483648 |
+| `editSessionMs` | 600000 |
 | `maxBrowserConnections` | 4 |
 | `maxChangedPaths` | 500 |
 | `maxFindResults` | 100 |
+| `maxFolderFiles` | 2000 |
 | `maxFrameBytes` | 921600 |
 | `maxHistoryPage` | 500 |
 | `maxPathBytes` | 4096 |
@@ -41,10 +44,13 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxSegmentBytes` | 255 |
 | `maxTextBytes` | 5242880 |
 | `maxTreeEntries` | 5000 |
+| `minSaveIntervalMs` | 500 |
 | `readsPerSecond` | 50 |
 | `relayMaxInBytes` | 67108864 |
 | `relayMaxOutBytes` | 1048576 |
 | `searchesPerConnection` | 1 |
+| `snapshotBudgetBytes` | 2147483648 |
+| `writesPerSecond` | 10 |
 
 ## Paths
 
@@ -56,9 +62,27 @@ Paths are relative to the project root, with `/` separators; `""` is the root. R
 
 ## Classes, trusted folders and confirmations
 
-A project is `view` (read-only) or `mine` (writable; the methods that write come in later versions). `via` says how it got its class: `terminal` (a command in the person's terminal), `dialog` (the companion's window), `location` (a trusted folder) or `person` (the person made it read-only; a trusted folder does not raise it again). The person creates and removes trusted folders in a terminal (`devtab trust`, `devtab untrust`); the page only reads them (`locations.list`) — no method creates, changes or removes one.
+A project is `view` (read-only) or `mine` (writable: the page may also write files there). `via` says how it got its class: `terminal` (a command in the person's terminal), `dialog` (the companion's window), `location` (a trusted folder) or `person` (the person made it read-only; a trusted folder does not raise it again). The person creates and removes trusted folders in a terminal (`devtab trust`, `devtab untrust`); the page only reads them (`locations.list`) — no method creates, changes or removes one.
 
 `project.requestAdd`, `project.requestMine` and `env.requestCapture` ask the person. Inside a writable trusted folder `project.requestAdd` and `project.requestMine` need no window (except for a folder inside another added project or whose `.git` is a file). Otherwise the companion shows its own window — the page cannot answer it. This version has no window yet: such requests answer `confirmation-unavailable` with `data.command`, the command to run in a terminal instead. When a window is shown: one at a time (`confirmation-busy`); no new request about the same folder within 30 seconds of a decline (`rate-limited`); after three declines in ten minutes the page's requests are refused (`confirmation-unavailable`, `reason: requests-off`) until `devtab resume-requests`; a window not answered within 120 seconds is a decline; `cancel` closes it. Every refusal of the folder by `project.requestAdd` — no such folder, not a repository, not allowed — is the same `not-found`, so that the answer does not tell whether a path exists.
+
+## Writing files
+
+`file.save`, `file.create`, `folder.create`, `file.rename` and `file.delete` work only in a `mine` project (`not-mine` in a `view` one, before anything else is looked at). Every write goes through the write policy, on the canonical paths:
+
+- any segment that folds to `.git`, at any depth, is refused (`protected-path`, `rule: git-dir`) — a repository made of plain files inside the project would run its own configuration;
+- a symlink as the file written, renamed or deleted, or as a folder on the way out of the project, is refused (`protected-path`, `rule: symlink`; `outside-project`); after each write the companion checks again that what was written is a plain file inside the project, and answers `internal` and writes a line to its journal if not;
+- secrets (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …) are never written: `secret-file`, also for creating one, renaming to or from one, and a folder holding one;
+- new names have no control characters and do not end with a space or a dot (`invalid-path`);
+- files that run code or change what git runs (hooks, hook managers' configuration, `package.json`, tool settings, `.envrc`, …) are written like any file, and marked: the answer's `protected` names the rule, and the journal records the write with it.
+
+Before it writes, the companion keeps a "before" copy of what is there (compressed, in its own state folder, readable only by the person): one per editing session of a file — a session ends after 10 minutes without a write to the file, whatever `session` the page sends — and another whenever the file changed on disk since the companion last wrote it. Free space below `limits.diskFloorBytes` on the volume of the state or of the project, or the copies reaching `limits.snapshotBudgetBytes`, refuse the write (`disk-low`).
+
+`file.save` compares `baseHash` with the text on disk (decoded, `\n` line ends) and writes only if they are equal; just before the server writes, the file is read once more, and a file changed in between is not overwritten (`conflict`). The file keeps its encoding, byte order mark and line ends; a file with mixed line ends (`file.read.lineEnding: mixed`) is written with the line end most of its lines had. A text the encoding cannot hold is refused (`not-encodable`), never written with replacement characters. New files are UTF-8 without a byte order mark, with LF; `.editorconfig` files are not applied (the companion turns EditorConfig off for its server, so that a save keeps the file's own line ends).
+
+`file.delete` moves to the Trash or deletes nothing (`trash-unavailable`). This version has no Trash, so `file.delete` is not listed in `welcome.methods` and always answers `trash-unavailable`.
+
+Writes are limited to `limits.writesPerSecond` for the whole companion and one `file.save` of a file per `limits.minSaveIntervalMs` (`rate-limited`).
 
 ## Methods
 
@@ -86,8 +110,13 @@ A project is `view` (read-only) or `mine` (writable; the methods that write come
 | `project.setView` | mine project | Makes a writable project read-only ("view") at once; a trusted folder does not raise it again. |
 | `project.remove` | any project | Removes a project from the companion at once; nothing in its folder is touched, its history stays. |
 | `env.requestCapture` | companion | Asks to capture the environment from the login shell again; only after the person confirms in the companion's window (`devtab env capture` in a terminal needs none). |
+| `file.save` | mine project | Writes a file's new text if the file is still the version `baseHash` names (else `conflict`); keeps its encoding, byte order mark and line ends, and a "before" copy first. |
+| `file.create` | mine project | Creates a file (and missing folders on the way) with a text; never over an existing one. |
+| `folder.create` | mine project | Creates a folder (and missing folders on the way); never over an existing one. |
+| `file.rename` | mine project | Renames or moves a file or folder inside the project; both paths go through the write policy; never over an existing entry. |
+| `file.delete` | mine project | Moves a file or folder to the Trash, or refuses with nothing deleted. This version has no Trash: it answers `trash-unavailable` and is not listed in `welcome.methods`. |
 
-A method not in this table — including every method that writes to a project, which later versions of the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
+A method not in this table — including the git writes and restoring from history, which later versions of the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
 
 ## Events
 
@@ -108,33 +137,33 @@ A method not in this table — including every method that writes to a project, 
 | `invalid-path` | `—` | this version | The path breaks the path rules: absolute, `.`/`..`/empty segments, `\`, NUL or control characters, too long. |
 | `not-found` | `—` | this version | No such project, file or history point. |
 | `outside-project` | `—` | this version | After canonicalisation the path lies outside the project root (a symlink leading out). |
-| `protected-path` | `{rule}` | this version | The path is in a protected place: any segment that folds to `.git` is never read, shown or written. |
-| `secret-file` | `—` | later (writes) | A write to a secret file (secrets are readable, never written from the browser). |
+| `protected-path` | `{rule}` | this version | The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused. |
+| `secret-file` | `—` | this version | A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting. |
 | `not-mine` | `—` | this version | A method that needs a writable ("mine") project, called in a view project. |
-| `paused` | `—` | later (writes) | A write while writing is paused. |
+| `paused` | `—` | later (git writes) | A write while writing is paused. |
 | `binary` | `{size}` | this version | The file is binary: not read, not edited. |
 | `too-large` | `{size, limit}` | this version | The text is above `limits.maxTextBytes`. |
-| `too-many-files` | `{size, limit}` | later (writes) | A folder with too many files for the operation. |
-| `conflict` | `{currentHash}` | later (writes) | The file changed since `baseHash`. |
-| `exists` | `—` | later (writes) | Create or rename over an existing file. |
-| `stale-selection` | `{paths}` | later (writes) | HEAD or files on disk changed since they were shown. |
-| `hunks-unsupported` | `{reason}` | later (writes) | Hunks of a binary, non-UTF-8 or conflicted file or a submodule. |
-| `nothing-selected` | `—` | later (writes) | A commit with nothing selected. |
-| `identity-missing` | `—` | later (writes) | git has no `user.name` / `user.email`. |
-| `hook-failed` | `{hook, exitCode, output}` | later (writes) | A hook exited with a non-zero code. |
-| `hook-tool-missing` | `{hook, tool, output, pathCapturedAt}` | later (writes) | A hook could not find a tool (code 127, "command not found"). |
-| `hook-timeout` | `{hook?, afterMs}` | later (writes) | A hook ran out of time and was stopped. |
-| `index-locked` | `—` | later (writes) | Someone else holds `.git/index.lock`. |
-| `signing-failed` | `{output}` | later (writes) | Signing the commit failed. |
-| `undo-unavailable` | `{reason}` | later (writes) | The last commit cannot be undone. |
-| `push-rejected` | `{remote, branch}` | later (writes) | The remote branch has new commits (not a fast-forward). |
-| `push-remote-rejected` | `{output}` | later (writes) | The remote refused the push. |
-| `push-auth-failed` | `{remote}` | later (writes) | No credentials for the remote. |
-| `push-needs-input` | `{command}` | later (writes) | git or ssh wanted to ask something in a terminal. |
-| `push-remote-ambiguous` | `{remotes?}` | later (writes) | No remote can be chosen. |
-| `push-detached` | `—` | later (writes) | HEAD is detached. |
-| `push-timeout` | `{afterMs?}` | later (writes) | The push ran out of time. |
-| `push-network` | `—` | later (writes) | The network is unreachable. |
+| `too-many-files` | `{size, limit}` | this version | A folder with too many files for the operation (`limits.maxFolderFiles`). |
+| `conflict` | `{currentHash}` | this version | The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. |
+| `exists` | `—` | this version | Create or rename over an existing file or folder. |
+| `stale-selection` | `{paths}` | later (git writes) | HEAD or files on disk changed since they were shown. |
+| `hunks-unsupported` | `{reason}` | later (git writes) | Hunks of a binary, non-UTF-8 or conflicted file or a submodule. |
+| `nothing-selected` | `—` | later (git writes) | A commit with nothing selected. |
+| `identity-missing` | `—` | later (git writes) | git has no `user.name` / `user.email`. |
+| `hook-failed` | `{hook, exitCode, output}` | later (git writes) | A hook exited with a non-zero code. |
+| `hook-tool-missing` | `{hook, tool, output, pathCapturedAt}` | later (git writes) | A hook could not find a tool (code 127, "command not found"). |
+| `hook-timeout` | `{hook?, afterMs}` | later (git writes) | A hook ran out of time and was stopped. |
+| `index-locked` | `—` | later (git writes) | Someone else holds `.git/index.lock`. |
+| `signing-failed` | `{output}` | later (git writes) | Signing the commit failed. |
+| `undo-unavailable` | `{reason}` | later (git writes) | The last commit cannot be undone. |
+| `push-rejected` | `{remote, branch}` | later (git writes) | The remote branch has new commits (not a fast-forward). |
+| `push-remote-rejected` | `{output}` | later (git writes) | The remote refused the push. |
+| `push-auth-failed` | `{remote}` | later (git writes) | No credentials for the remote. |
+| `push-needs-input` | `{command}` | later (git writes) | git or ssh wanted to ask something in a terminal. |
+| `push-remote-ambiguous` | `{remotes?}` | later (git writes) | No remote can be chosen. |
+| `push-detached` | `—` | later (git writes) | HEAD is detached. |
+| `push-timeout` | `{afterMs?}` | later (git writes) | The push ran out of time. |
+| `push-network` | `—` | later (git writes) | The network is unreachable. |
 | `confirmation-declined` | `—` | this version | The person declined in the companion's window, or did not answer within 120 seconds. |
 | `confirmation-unavailable` | `{reason, command}` | this version | The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead. |
 | `confirmation-busy` | `—` | this version | Another confirmation is already waiting. |
@@ -142,9 +171,10 @@ A method not in this table — including every method that writes to a project, 
 | `server-restarting` | `{retryAfterMs}` | this version | The server is restarting; retry after the given time. |
 | `unsupported-version` | `{supported}` | this version | No API version in common (`hello`). |
 | `cancelled` | `—` | this version | The call was cancelled by a `cancel` frame. |
-| `trash-unavailable` | `—` | later (writes) | The Trash is unavailable; nothing was deleted. |
-| `confirmation-required` | `{reason, files}` | later (writes) | A commit or push waits for the companion's window. |
-| `disk-low` | `{freeBytes, floorBytes}` | later (writes) | Free disk space is below the floor; writes and snapshots are refused. |
+| `trash-unavailable` | `—` | this version | The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`. |
+| `confirmation-required` | `{reason, files}` | later (git writes) | A commit or push waits for the companion's window. |
+| `disk-low` | `{freeBytes, floorBytes, usedBytes, budgetBytes}` | this version | Free disk space is below the floor, or the companion's "before" copies reached their budget; nothing was written. |
+| `not-encodable` | `{encoding}` | this version | The text has characters the file's encoding cannot hold; nothing was written. |
 | `not-running` | `—` | this version | The relay could not reach the supervisor; sent by the relay just before it exits. |
 | `peer-not-allowed` | `—` | this version | The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes. |
 | `too-many-connections` | `{limit}` | this version | The supervisor already has as many browser connections as it allows. |

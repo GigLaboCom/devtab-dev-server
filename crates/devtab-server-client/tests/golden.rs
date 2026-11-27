@@ -1,8 +1,9 @@
 //! Golden answers of the pinned server (§11.1): every command of the enum, run on the fixture repository, its
 //! answer normalised (`<ROOT>`, `<OUTSIDE>`, `<HOME>`, times and content ids) and compared with
 //! `tests/golden/0.1.44/`. A change in the shape of an answer fails here before it reaches the supervisor.
-//! `DEVTAB_UPDATE_GOLDEN=1` (script/golden) writes them again. Also: what the restricted server refuses, and
-//! that it snapshots a symlink's target (the gap S6 closes in the supervisor). Needs `DEVTAB_TEST_SERVER`.
+//! `DEVTAB_UPDATE_GOLDEN=1` (script/golden) writes them again; the writes of files in `tests/golden/0.1.44-writes/`.
+//! Also: what the restricted server refuses, and that it snapshots a symlink's target (the gap S6 closes in the
+//! supervisor). Needs `DEVTAB_TEST_SERVER`.
 
 #![allow(
     clippy::unwrap_used,
@@ -481,4 +482,138 @@ fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
     assert_eq!(trust["result"]["projects"], json!([]));
     drop(raw.stdin);
     assert!(raw.child.wait().unwrap().success());
+}
+
+/// Golden answers of the writes of files the supervisor may send (`fs_create_file`, `fs_create_dir`, `fs_rename`,
+/// `doc_edit`, `doc_save`) with the settings the companion gives its server, in `tests/golden/<version>-writes/`.
+/// Also: a save keeps CRLF, and a character the encoding cannot hold is refused with nothing written.
+#[test]
+fn golden_answers_of_the_writes() {
+    let Some(binary) = server() else { return };
+    let (_keep, dir, repo) = scratch("golden-writes");
+    let update = std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(format!("{}-writes", Pin::pinned().version));
+    if update {
+        let _ = std::fs::remove_dir_all(&golden);
+        std::fs::create_dir_all(&golden).unwrap();
+    }
+    let running = spawn(
+        &env_for(&dir, &binary),
+        &Pin::pinned(),
+        Box::new(|_, _| {}),
+        Box::new(|| {}),
+    )
+    .unwrap();
+    let client = running.client.clone();
+    assert_eq!(handshake(&client, &Pin::pinned()).unwrap(), "0.1.44");
+    let w = Window::for_project("p_abcdefgh23").unwrap();
+    let t = Duration::from_secs(30);
+    let mut rec = Recorder {
+        dir: dir.clone(),
+        golden,
+        update,
+        n: 0,
+        failures: Vec::new(),
+    };
+    let run = |rec: &mut Recorder, c: Command, trim: bool| -> Value {
+        let r = client.invoke(&w, &c, t);
+        let shown = match &r {
+            Ok(v) if trim => json!({"result": trim_project(v.clone())}),
+            _ => result_or_error(r.clone()),
+        };
+        rec.record(c.name(), c.args(Some(0)), shown);
+        r.unwrap_or(Value::Null)
+    };
+    run(&mut rec, Command::OpenProject { path: abs(&repo) }, true);
+    let new = abs(repo.join("notes/new.txt"));
+    run(&mut rec, Command::FsCreateFile { path: new.clone() }, false);
+    run(&mut rec, Command::FsCreateFile { path: new.clone() }, false);
+    assert_eq!(std::fs::read(new.as_path()).unwrap(), b"");
+    let folder = abs(repo.join("notes/folder"));
+    run(
+        &mut rec,
+        Command::FsCreateDir {
+            path: folder.clone(),
+        },
+        false,
+    );
+    run(&mut rec, Command::FsCreateDir { path: folder }, false);
+    let doc = run(
+        &mut rec,
+        Command::DocOpen {
+            path: abs(repo.join("crlf.txt")),
+        },
+        false,
+    );
+    let id = doc["id"].as_u64().unwrap();
+    let text = doc["text"].as_str().unwrap().to_owned();
+    run(
+        &mut rec,
+        Command::DocEdit {
+            doc: id,
+            base_version: u32::try_from(doc["version"].as_u64().unwrap()).unwrap(),
+            old_len: u32::try_from(text.encode_utf16().count()).unwrap(),
+            text: format!("{text}fourth\n"),
+        },
+        false,
+    );
+    run(&mut rec, Command::DocSave { doc: id }, false);
+    run(&mut rec, Command::DocClose { doc: id }, false);
+    assert_eq!(
+        std::fs::read(repo.join("crlf.txt")).unwrap(),
+        b"first\r\nsecond\r\nthird\r\nfourth\r\n"
+    );
+    let doc = run(
+        &mut rec,
+        Command::DocOpen {
+            path: abs(repo.join("latin1.txt")),
+        },
+        false,
+    );
+    let id = doc["id"].as_u64().unwrap();
+    let len = doc["text"].as_str().unwrap().encode_utf16().count();
+    run(
+        &mut rec,
+        Command::DocEdit {
+            doc: id,
+            base_version: 0,
+            old_len: u32::try_from(len).unwrap(),
+            text: "snow \u{2603}\n".into(),
+        },
+        false,
+    );
+    run(&mut rec, Command::DocSave { doc: id }, false);
+    run(&mut rec, Command::DocClose { doc: id }, false);
+    assert_eq!(
+        std::fs::read(repo.join("latin1.txt")).unwrap(),
+        b"caf\xe9 au lait\n"
+    );
+    let renamed = abs(repo.join("notes/renamed.txt"));
+    run(
+        &mut rec,
+        Command::FsRename {
+            from: new,
+            to: renamed.clone(),
+        },
+        false,
+    );
+    run(
+        &mut rec,
+        Command::FsRename {
+            from: renamed,
+            to: abs(repo.join("crlf.txt")),
+        },
+        false,
+    );
+    run(&mut rec, Command::CloseProject, false);
+    client.close_input();
+    let mut child = running.child;
+    assert!(child.wait().unwrap().success());
+    assert!(
+        rec.failures.is_empty(),
+        "golden answers drifted (script/golden writes them again):\n{}",
+        rec.failures.join("\n")
+    );
 }

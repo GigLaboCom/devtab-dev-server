@@ -1,6 +1,6 @@
-//! The only module of the companion with `unsafe` code: thin, audited calls into the C library that the standard
-//! library does not offer. Each function checks its arguments and the call's result; nothing here keeps raw
-//! pointers past the call.
+//! The macOS implementation of the system boundary (`sys/mod.rs` names the interface), and the only module of the
+//! companion with `unsafe` code: thin, audited calls into the C library that the standard library does not offer.
+//! Each function checks its arguments and the call's result; nothing here keeps raw pointers past the call.
 //!
 //! - peer credentials of a unix socket: `getsockopt(SOL_LOCAL, LOCAL_PEERCRED | LOCAL_PEERPID | LOCAL_PEERTOKEN)`
 //!   (public API, `<sys/un.h>`);
@@ -13,7 +13,7 @@
 //!   is judged by what the system says, not by what it claims;
 //! - the person's login shell from the user database: `getpwuid_r`;
 //! - ending a process group (the login shell and what it started): `kill(-pgid, SIGKILL)`;
-//! - whether a volume is local and case-sensitive: `statfs`, `pathconf(_PC_CASE_SENSITIVE)`;
+//! - whether a volume is local and case-sensitive, and its free space: `statfs`, `pathconf(_PC_CASE_SENSITIVE)`;
 //! - the process's file creation mask: `umask`;
 //! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`.
 
@@ -160,8 +160,7 @@ fn c_path(path: &Path) -> io::Result<CString> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"))
 }
 
-/// Whether `path` is on a local volume (`MNT_LOCAL`): file events (`FSEvents`), and so history, need one.
-pub fn is_local_volume(path: &Path) -> io::Result<bool> {
+fn statfs(path: &Path) -> io::Result<libc::statfs> {
     let c = c_path(path)?;
     // SAFETY: `statfs` is plain data; zeroed is a valid value that the call overwrites.
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
@@ -170,7 +169,28 @@ pub fn is_local_volume(path: &Path) -> io::Result<bool> {
     if rc != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(st.f_flags & (libc::MNT_LOCAL as u32) != 0)
+    Ok(st)
+}
+
+/// Whether `path` is on a local volume (`MNT_LOCAL`): file events (`FSEvents`), and so history, need one.
+pub fn is_local_volume(path: &Path) -> io::Result<bool> {
+    Ok(statfs(path)?.f_flags & (libc::MNT_LOCAL as u32) != 0)
+}
+
+/// The bytes free for this user on the volume of `path` (`f_bavail × f_bsize`).
+pub fn free_bytes(path: &Path) -> io::Result<u64> {
+    let st = statfs(path)?;
+    Ok(st.f_bavail.saturating_mul(u64::from(st.f_bsize)))
+}
+
+/// Opens a file for reading without following a symlink in its last component (`O_NOFOLLOW`): a symlink there is
+/// an error, never its target.
+pub fn open_read_nofollow(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
 }
 
 /// Whether names on the volume of `path` are case-sensitive; `None` when the system cannot tell.
@@ -285,9 +305,72 @@ pub fn kill_group(pgid: i32) {
     }
 }
 
+/// The system's name in `welcome.platform`.
+pub const PLATFORM: &str = "macos";
+
+/// The Trash: none in this version (probe Д8 is open), see `sys::trash`.
+pub fn trash() -> Option<std::sync::Arc<dyn super::Trash>> {
+    None
+}
+
+/// The system's folders that never hold a project or a trusted folder (§5.2, §3.7). The rules that use them are in
+/// `policy::roots` and `policy::locations`.
+pub mod folders {
+    /// Folders under the home folder that never hold a project, nor are trusted, nor anything inside them.
+    pub const PRIVATE_IN_HOME: &[&str] = &["Library", ".ssh", ".gnupg", ".config", ".aws", ".kube"];
+    /// Folders under the home folder that are never trusted themselves (they are synced, downloads land in them);
+    /// a folder inside them can be.
+    pub const SYNCED_IN_HOME: &[&str] = &["Desktop", "Documents", "Downloads"];
+    /// System folders that never hold a project.
+    pub const SYSTEM_WITHOUT_PROJECTS: &[&str] = &[
+        "/System",
+        "/usr",
+        "/etc",
+        "/private",
+        "/bin",
+        "/sbin",
+        "/dev",
+        "/Library",
+        "/Applications",
+    ];
+    /// System folders that are never trusted, nor anything inside them (unless the home folder itself is inside
+    /// one).
+    pub const SYSTEM_NEVER_TRUSTED: &[&str] = &[
+        "/System",
+        "/usr",
+        "/etc",
+        "/private",
+        "/var",
+        "/tmp",
+        "/bin",
+        "/sbin",
+        "/dev",
+        "/opt",
+        "/cores",
+        "/Library",
+        "/Applications",
+    ];
+    /// The folder of all the accounts' home folders.
+    pub const HOMES: &str = "/Users";
+    /// The folder where other volumes are mounted.
+    pub const VOLUMES: &str = "/Volumes";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_space_and_reading_without_following_a_symlink() {
+        assert!(free_bytes(&std::env::temp_dir()).unwrap() > 0);
+        let dir = std::env::temp_dir().join(format!("devtabd-sys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f"), b"x").unwrap();
+        std::os::unix::fs::symlink(dir.join("f"), dir.join("l")).unwrap();
+        assert!(open_read_nofollow(&dir.join("f")).is_ok());
+        assert!(open_read_nofollow(&dir.join("l")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_socket_pair_reports_this_process() {

@@ -1,7 +1,10 @@
 //! Secrets (§5.3, decided: shown read-only) and files that run code (§5.4: marked, not refused). Both lists are
-//! data; names are compared folded (§5.2а), so `.ENV` is a secret and `ID_RSA` too.
+//! data — the second in `protected.toml`; names are compared folded (§5.2а), so `.ENV` is a secret and `ID_RSA`
+//! too.
 
 use super::fold::fold;
+use serde::Deserialize;
+use std::sync::OnceLock;
 
 /// Name patterns of secret files: `*` stands for any run of characters.
 pub const SECRET_NAMES: &[&str] = &[
@@ -24,43 +27,36 @@ pub const SECRET_NAMES: &[&str] = &[
     "*.tfvars",
 ];
 
-/// Paths of files that run without an explicit build step or change what git runs. A pattern ending in `/` is a
-/// folder: everything under it is marked. Patterns without `/` match the file name anywhere.
-pub const PROTECTED: &[&str] = &[
-    ".githooks/",
-    ".husky/",
-    ".gitattributes",
-    ".gitmodules",
-    ".pre-commit-config.yaml",
-    "lefthook.yml",
-    ".lefthook.yml",
-    "lint-staged.config.*",
-    ".lintstagedrc*",
-    ".openidea/",
-    ".idea/",
-    ".vscode/tasks.json",
-    ".vscode/settings.json",
-    ".devcontainer/",
-    "devcontainer.json",
-    ".envrc",
-    ".tool-versions",
-    ".mise.toml",
-    "mise.toml",
-    ".nvmrc",
-    ".node-version",
-    ".python-version",
-    ".ruby-version",
-    ".cargo/config.toml",
-    ".cargo/config",
-    "rust-toolchain",
-    "rust-toolchain.toml",
-    "package.json",
-    "pyproject.toml",
-    "commitlint.config.*",
-    ".commitlintrc*",
-    ".czrc",
-    "node_modules/",
-];
+/// The rules of files that run code (`protected.toml`, compiled in).
+pub const PROTECTED_TOML: &str = include_str!("protected.toml");
+
+/// One rule of `protected.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProtectedRule {
+    pub name: String,
+    pub why: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProtectedFile {
+    rule: Vec<ProtectedRule>,
+}
+
+/// The rules, parsed once.
+///
+/// # Panics
+/// When the compiled-in `protected.toml` does not parse (a build error, caught by this module's tests).
+pub fn protected_rules() -> &'static [ProtectedRule] {
+    static RULES: OnceLock<Vec<ProtectedRule>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        #[allow(clippy::expect_used)]
+        let file: ProtectedFile = toml::from_str(PROTECTED_TOML).expect("protected.toml parses");
+        file.rule
+    })
+}
 
 /// Matches a folded name against a pattern with at most one `*`.
 fn matches(pattern: &str, name: &str) -> bool {
@@ -80,25 +76,50 @@ pub fn is_secret(name: &str) -> bool {
 
 /// Whether a project-relative path is marked as running code.
 pub fn is_protected(rel: &str) -> bool {
+    protected_rule(rel).is_some()
+}
+
+/// The rule that marks a project-relative path as running code, if any.
+pub fn protected_rule(rel: &str) -> Option<&'static ProtectedRule> {
     let segments: Vec<String> = rel.split('/').filter(|s| !s.is_empty()).map(fold).collect();
+    segments.last()?;
+    protected_rules()
+        .iter()
+        .find(|r| r.paths.iter().any(|p| path_matches(p, &segments)))
+}
+
+/// Whether a path's folded segments match one pattern of `protected.toml`.
+fn path_matches(p: &str, segments: &[String]) -> bool {
     let Some(name) = segments.last() else {
         return false;
     };
-    PROTECTED.iter().any(|p| {
-        if let Some(dir) = p.strip_suffix('/') {
-            // A marked folder: the folder itself or anything under it, at any depth.
-            segments.iter().any(|s| matches(dir, s))
-        } else if p.contains('/') {
-            let wanted: Vec<&str> = p.split('/').collect();
-            segments.len() >= wanted.len()
-                && segments[segments.len() - wanted.len()..]
-                    .iter()
-                    .zip(&wanted)
-                    .all(|(s, w)| matches(w, s))
-        } else {
-            matches(p, name)
-        }
-    })
+    if let Some(dir) = p.strip_suffix('/') {
+        // A marked folder: the folder itself or anything under it, at any depth.
+        segments.iter().any(|s| matches(dir, s))
+    } else if p.contains('/') {
+        let wanted: Vec<&str> = p.split('/').collect();
+        segments.len() >= wanted.len()
+            && segments[segments.len() - wanted.len()..]
+                .iter()
+                .zip(&wanted)
+                .all(|(s, w)| matches(w, s))
+    } else {
+        matches(p, name)
+    }
+}
+
+/// Whether `rel` lies in the folder `hooks` (a project-relative path, compared folded) — the repository's
+/// `core.hooksPath` inside the project.
+pub fn in_hooks_path(rel: &str, hooks: &str) -> bool {
+    let folded = |s: &str| -> Vec<String> {
+        s.split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(fold)
+            .collect()
+    };
+    let hooks = folded(hooks);
+    let segments = folded(rel);
+    !hooks.is_empty() && segments.len() >= hooks.len() && segments[..hooks.len()] == hooks[..]
 }
 
 #[cfg(test)]
@@ -122,6 +143,28 @@ mod tests {
         for s in ["env", "readme.md", "pem", "my.env.txt.bak", "keys"] {
             assert!(!is_secret(s), "{s}");
         }
+    }
+
+    #[test]
+    fn the_rules_are_data_with_names_and_reasons() {
+        let rules = protected_rules();
+        assert!(rules.len() >= 7);
+        for r in rules {
+            assert!(
+                !r.name.is_empty() && !r.why.is_empty() && !r.paths.is_empty(),
+                "{r:?}"
+            );
+            for p in &r.paths {
+                assert!(p.matches('*').count() <= 1, "{p}");
+            }
+        }
+        assert_eq!(
+            protected_rule("web/package.json").unwrap().name,
+            "commit-time"
+        );
+        assert_eq!(protected_rule(".husky/pre-commit").unwrap().name, "hooks");
+        assert!(in_hooks_path("tools/Hooks/pre-commit", "./tools/hooks"));
+        assert!(!in_hooks_path("tools/hooksx/pre-commit", "tools/hooks"));
     }
 
     #[test]

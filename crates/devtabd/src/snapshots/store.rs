@@ -1,0 +1,369 @@
+//! The store of "before" copies (§7.3) and the editing sessions that decide when one is taken (§8.6а, S16).
+//!
+//! `snapshots/<project id>/points.jsonl` lists the points (when, which path, why, the content's SHA-256 and size)
+//! and `snapshots/<project id>/blobs/` holds the contents ([`super::blob`]); folders 0700, files 0600. Every write
+//! from the browser records a point first. This stage keeps them; the history feed, restoring and cleaning up
+//! come with stage 7.
+//!
+//! A session is the supervisor's, never the page's: a file's session ends after `limits.editSessionMs` without a
+//! write to it. One copy is taken when a session starts, and another whenever the file on disk is no longer what the
+//! companion last wrote (someone else changed it) — so a page that sends a new `session` with every save gets no
+//! more copies, and an outside change is never overwritten without a copy.
+
+use super::blob;
+use crate::dirs::{ensure_private_dir, open_private_append};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+/// What was at the path before a write.
+pub enum Before<'a> {
+    /// A file's bytes: kept.
+    Bytes(&'a [u8]),
+    /// Nothing (a file or folder about to be created).
+    Nothing,
+    /// A folder (renamed): its files move with it, nothing is overwritten.
+    Folder,
+    /// A file whose content is not kept: binary or above the text limit (renaming moves it unchanged).
+    NotKept { size: u64 },
+}
+
+/// One point of the store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Point {
+    /// `c:<sha256>@<ms>` (`c:none@<ms>` without content): the form of a history point of the API.
+    pub point: String,
+    pub time_ms: u64,
+    /// The canonical path relative to the project root.
+    pub path: String,
+    /// `Before edit`, `Before save`, `Before create`, `Before rename`, `Before delete`.
+    pub label: String,
+    /// The method that wrote.
+    pub method: String,
+    /// `file`, `folder` or `none`.
+    pub kind: String,
+    pub sha256: Option<String>,
+    pub size: Option<u64>,
+}
+
+/// The store, for every project.
+pub struct Store {
+    root: PathBuf,
+    /// Bytes of the whole store, counted once and then kept up to date.
+    used: Mutex<Option<u64>>,
+    write: Mutex<()>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn tree_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => tree_bytes(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
+fn valid_project(id: &str) -> bool {
+    devtab_server_client::Window::for_project(id).is_some()
+}
+
+impl Store {
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            used: Mutex::new(None),
+            write: Mutex::new(()),
+        }
+    }
+
+    fn project_dir(&self, project: &str) -> io::Result<PathBuf> {
+        if valid_project(project) {
+            Ok(self.root.join(project))
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a project id",
+            ))
+        }
+    }
+
+    /// Bytes the store takes now.
+    pub fn used_bytes(&self) -> u64 {
+        *lock(&self.used).get_or_insert_with(|| tree_bytes(&self.root))
+    }
+
+    /// Records a point before a write: the content (when there is one) first, then the line of the index.
+    pub fn record(
+        &self,
+        project: &str,
+        path: &str,
+        label: &str,
+        method: &str,
+        before: &Before<'_>,
+        now_ms: u64,
+    ) -> io::Result<Point> {
+        let dir = self.project_dir(project)?;
+        let _guard = lock(&self.write);
+        let used = self.used_bytes();
+        ensure_private_dir(&self.root)?;
+        ensure_private_dir(&dir)?;
+        let (kind, sha, size, added) = match before {
+            Before::Bytes(bytes) => {
+                let stored = blob::put(&dir.join("blobs"), bytes)?;
+                (
+                    "file",
+                    Some(stored.sha256),
+                    Some(bytes.len() as u64),
+                    stored.added_bytes,
+                )
+            }
+            Before::Nothing => ("none", None, None, 0),
+            Before::Folder => ("folder", None, None, 0),
+            Before::NotKept { size } => ("file", None, Some(*size), 0),
+        };
+        let point = Point {
+            point: format!("c:{}@{now_ms}", sha.as_deref().unwrap_or("none")),
+            time_ms: now_ms,
+            path: path.to_owned(),
+            label: label.to_owned(),
+            method: method.to_owned(),
+            kind: kind.to_owned(),
+            sha256: sha,
+            size,
+        };
+        let line = serde_json::to_string(&point).map_err(io::Error::other)?;
+        let mut index = open_private_append(&dir.join("points.jsonl"))?;
+        writeln!(index, "{line}")?;
+        index.sync_all()?;
+        *lock(&self.used) = Some(used + added + line.len() as u64 + 1);
+        Ok(point)
+    }
+
+    /// Every point of a project, oldest first.
+    pub fn points(&self, project: &str) -> Vec<Point> {
+        let Ok(dir) = self.project_dir(project) else {
+            return Vec::new();
+        };
+        std::fs::read_to_string(dir.join("points.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
+    }
+
+    /// The bytes kept for a point's content.
+    pub fn content(&self, project: &str, sha256: &str) -> io::Result<Vec<u8>> {
+        blob::get(&self.project_dir(project)?.join("blobs"), sha256)
+    }
+}
+
+/// One file's editing session.
+#[derive(Debug, Clone)]
+struct Session {
+    last_ms: u64,
+    /// The hash of the text the companion last wrote.
+    last_hash: String,
+    /// Writes in this session that the journal has not counted yet.
+    unjournaled: u32,
+}
+
+/// The editing sessions, by project and canonical path.
+#[derive(Default)]
+pub struct Sessions {
+    map: Mutex<HashMap<(String, String), Session>>,
+}
+
+/// What the journal is told about a write of a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalTurn {
+    /// A line for this write.
+    Line,
+    /// No line: counted, and told when the session ends.
+    Counted,
+}
+
+impl Sessions {
+    /// Whether a write of the file, whose text on disk has `disk_hash` now, needs a "before" copy: no session, an
+    /// ended one, or the file is not what the companion last wrote.
+    pub fn needs_copy(
+        &self,
+        project: &str,
+        path: &str,
+        disk_hash: &str,
+        now_ms: u64,
+        session_ms: u64,
+    ) -> bool {
+        let map = lock(&self.map);
+        map.get(&(project.to_owned(), path.to_owned()))
+            .is_none_or(|s| {
+                now_ms.saturating_sub(s.last_ms) > session_ms || s.last_hash != disk_hash
+            })
+    }
+
+    /// When the companion last wrote the file, if in a session.
+    pub fn last_write_ms(&self, project: &str, path: &str) -> Option<u64> {
+        lock(&self.map)
+            .get(&(project.to_owned(), path.to_owned()))
+            .map(|s| s.last_ms)
+    }
+
+    /// Notes a write that left `hash` on disk; `auto` writes after the first of a session are counted, not
+    /// journaled one by one.
+    pub fn wrote(
+        &self,
+        project: &str,
+        path: &str,
+        hash: &str,
+        now_ms: u64,
+        session_ms: u64,
+        auto: bool,
+    ) -> JournalTurn {
+        let mut map = lock(&self.map);
+        let key = (project.to_owned(), path.to_owned());
+        let continues = map
+            .get(&key)
+            .is_some_and(|s| now_ms.saturating_sub(s.last_ms) <= session_ms);
+        let session = map.entry(key).or_insert_with(|| Session {
+            last_ms: now_ms,
+            last_hash: String::new(),
+            unjournaled: 0,
+        });
+        if !continues {
+            session.unjournaled = 0;
+        }
+        session.last_ms = now_ms;
+        hash.clone_into(&mut session.last_hash);
+        if continues && auto {
+            session.unjournaled += 1;
+            JournalTurn::Counted
+        } else {
+            JournalTurn::Line
+        }
+    }
+
+    /// Forgets a path (renamed or deleted).
+    pub fn forget(&self, project: &str, path: &str) {
+        lock(&self.map).remove(&(project.to_owned(), path.to_owned()));
+    }
+
+    /// Ends the sessions idle for longer than `session_ms`: for each project, the writes they did that the journal
+    /// has not counted yet.
+    pub fn end_idle(&self, now_ms: u64, session_ms: u64) -> Vec<(String, u32)> {
+        let mut map = lock(&self.map);
+        let mut counted: HashMap<String, u32> = HashMap::new();
+        map.retain(|(project, _), s| {
+            let idle = now_ms.saturating_sub(s.last_ms) > session_ms;
+            if idle && s.unjournaled > 0 {
+                *counted.entry(project.clone()).or_default() += s.unjournaled;
+            }
+            !idle
+        });
+        let mut out: Vec<(String, u32)> = counted.into_iter().collect();
+        out.sort();
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P: &str = "p_abcdefgh23";
+    const MIN: u64 = 60_000;
+
+    #[test]
+    fn a_session_is_the_supervisor_s_and_an_outside_change_gets_its_copy() {
+        let s = Sessions::default();
+        assert!(s.needs_copy(P, "a.txt", "h0", 0, 10 * MIN));
+        assert_eq!(
+            s.wrote(P, "a.txt", "h1", 0, 10 * MIN, true),
+            JournalTurn::Line
+        );
+        // The page's own session names do not matter: 100 saves within the session, one copy.
+        let mut copies = 0;
+        let mut disk = "h1".to_owned();
+        for i in 1..=100u64 {
+            if s.needs_copy(P, "a.txt", &disk, i * 1000, 10 * MIN) {
+                copies += 1;
+            }
+            disk = format!("h{}", i + 1);
+            assert_eq!(
+                s.wrote(P, "a.txt", &disk, i * 1000, 10 * MIN, true),
+                JournalTurn::Counted
+            );
+        }
+        assert_eq!(copies, 0);
+        // Someone else changed the file: a copy.
+        assert!(s.needs_copy(P, "a.txt", "outside", 101_000, 10 * MIN));
+        // Ten idle minutes end the session; its counted writes go to the journal once.
+        assert_eq!(
+            s.end_idle(101_000 + 10 * MIN + 1, 10 * MIN),
+            [(P.to_owned(), 100)]
+        );
+        assert!(s.needs_copy(P, "a.txt", &disk, 101_000 + 10 * MIN + 2, 10 * MIN));
+        assert!(s.end_idle(u64::MAX, 10 * MIN).is_empty());
+    }
+
+    #[test]
+    fn points_and_contents_are_kept_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("devtabd-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("snapshots"));
+        let p = store
+            .record(
+                P,
+                "a.txt",
+                "Before edit",
+                "file.save",
+                &Before::Bytes(b"old\r\n"),
+                5,
+            )
+            .unwrap();
+        assert!(p.point.starts_with("c:") && p.point.ends_with("@5"));
+        store
+            .record(
+                P,
+                "new.txt",
+                "Before create",
+                "file.create",
+                &Before::Nothing,
+                6,
+            )
+            .unwrap();
+        let points = store.points(P);
+        assert_eq!(points.len(), 2);
+        assert_eq!(
+            store
+                .content(P, points[0].sha256.as_deref().unwrap())
+                .unwrap(),
+            b"old\r\n"
+        );
+        assert_eq!(points[1].kind, "none");
+        assert!(store.used_bytes() > 0);
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir.join("snapshots").join(P)), 0o700);
+        assert_eq!(
+            mode(&dir.join("snapshots").join(P).join("points.jsonl")),
+            0o600
+        );
+        assert!(
+            store
+                .record("../x", "a", "x", "x", &Before::Nothing, 1)
+                .is_err()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

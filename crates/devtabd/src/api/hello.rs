@@ -39,8 +39,8 @@ pub fn handle(sup: &Arc<Supervisor>, conn: &Arc<Conn>, frame: ClientFrame) -> Fl
         companion: COMPANION_VERSION.to_owned(),
         api: chosen,
         server,
-        platform: "macos".to_owned(),
-        methods: crate::policy::allowlist::method_names(),
+        platform: crate::sys::PLATFORM.to_owned(),
+        methods: sup.offered_methods(),
         limits: sup.limits.announced(),
     }));
     conn.greeted.store(true, Ordering::SeqCst);

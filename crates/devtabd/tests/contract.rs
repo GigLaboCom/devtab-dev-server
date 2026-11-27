@@ -18,10 +18,11 @@ mod common;
 use common::{TempDir, real_server, workspace};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
-    ClassResult, CompanionState, CreatedVia, DiffSides, Empty, EnvCaptured, FileText, FoundFile,
-    GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject, LocationMode,
-    LocationSummary, ProjectClass, ProjectStateResult, ProjectSummary, RequestAdded, SearchDone,
-    SearchFile, ServerRunState, TreeList, Via,
+    ClassResult, CompanionState, Created, CreatedVia, Deleted, DiffSides, Empty, EnvCaptured,
+    FileText, FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile,
+    HistoryProject, LocationMode, LocationSummary, ProjectClass, ProjectStateResult,
+    ProjectSummary, RequestAdded, Saved, SearchDone, SearchFile, ServerRunState, TreeList, Via,
+    Written,
 };
 use devtab_server_client::spawn::ServerEnv;
 use devtabd::api::conn::Conn;
@@ -104,6 +105,10 @@ fn check_type(method: &str, frame: &Value) {
         }
         "project.remove" => serde_json::from_value::<Empty>(result).is_ok(),
         "env.requestCapture" => serde_json::from_value::<EnvCaptured>(result).is_ok(),
+        "file.save" => serde_json::from_value::<Saved>(result).is_ok(),
+        "file.create" => serde_json::from_value::<Created>(result).is_ok(),
+        "folder.create" | "file.rename" => serde_json::from_value::<Written>(result).is_ok(),
+        "file.delete" => serde_json::from_value::<Deleted>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -159,6 +164,11 @@ fn contract_vectors_of_every_method() {
     };
     let manager = ServerManager::new(env, clock.clone(), log.clone(), Arc::new(|_, _| {}));
     let mut config = Config::default();
+    // Vectors must not depend on how fast the machine is: the write rates and the free space are out of the way
+    // (their refusals have their own tests in tests/policy.rs).
+    config.limits.writes_per_second = 1000;
+    config.limits.min_save_interval_ms = 0;
+    config.limits.disk_floor_bytes = 0;
     config.projects.push(ProjectEntry {
         id: PROJECT.into(),
         root: root.clone(),
@@ -277,8 +287,8 @@ fn contract_vectors_of_every_method() {
         ("history.file", p("link-in")),
         ("history.project", json!({"project": PROJECT, "limit": 10})),
         (
-            "file.save",
-            json!({"project": PROJECT, "path": "x.txt", "text": "y"}),
+            "git.commit",
+            json!({"project": PROJECT, "message": "x", "selection": []}),
         ),
     ];
     let mut server_point = None;
@@ -301,8 +311,8 @@ fn contract_vectors_of_every_method() {
         if !stream.is_empty() {
             vector["stream"] = Value::Array(stream.into_iter().map(normalise).collect());
         }
-        // A method this companion does not offer (writes come later) is filed under its error.
-        let file = if method == "file.save" {
+        // A method this companion does not offer (git writes come later) is filed under its error.
+        let file = if method == "git.commit" {
             "unknown-method"
         } else {
             method
@@ -321,6 +331,65 @@ fn contract_vectors_of_every_method() {
         .entry("history.content".into())
         .or_default()
         .push(json!({"request": request, "response": normalise(response)}));
+    // Writing files (the project is writable through the trusted folder `~/fx`).
+    let crlf_hash = {
+        let (_, f, _) = run.call("file.read", p("crlf.txt"));
+        f["result"]["hash"].as_str().unwrap().to_owned()
+    };
+    let zero = "0".repeat(64);
+    let writes: Vec<(&str, Value)> = vec![
+        (
+            "file.save",
+            json!({"project": PROJECT, "path": "crlf.txt", "baseHash": crlf_hash, "text": "first\nsecond\nthird\nfourth\n", "session": "s-1", "reason": "auto"}),
+        ),
+        (
+            "file.save",
+            json!({"project": PROJECT, "path": "crlf.txt", "baseHash": zero, "text": "x\n"}),
+        ),
+        (
+            "file.save",
+            json!({"project": PROJECT, "path": ".env", "baseHash": zero, "text": "X=1\n"}),
+        ),
+        (
+            "file.save",
+            json!({"project": PROJECT, "path": ".git/config", "baseHash": zero, "text": "x"}),
+        ),
+        (
+            "file.save",
+            json!({"project": PROJECT, "path": "link-in", "baseHash": zero, "text": "x"}),
+        ),
+        (
+            "file.create",
+            json!({"project": PROJECT, "path": "notes/new.txt", "text": "made by the page\n"}),
+        ),
+        (
+            "file.create",
+            json!({"project": PROJECT, "path": "notes/new.txt", "text": ""}),
+        ),
+        (
+            "file.create",
+            json!({"project": PROJECT, "path": ".husky/pre-commit", "text": "#!/bin/sh\n"}),
+        ),
+        ("folder.create", p("notes/folder")),
+        ("folder.create", p("notes/folder")),
+        (
+            "file.rename",
+            json!({"project": PROJECT, "from": "notes/new.txt", "to": "notes/renamed.txt"}),
+        ),
+        (
+            "file.rename",
+            json!({"project": PROJECT, "from": "notes/renamed.txt", "to": "link-out/x"}),
+        ),
+        ("file.delete", p("notes/renamed.txt")),
+    ];
+    for (method, params) in writes {
+        let (request, response, _) = run.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
+    }
     // Classes and trusted folders; `project.remove` last.
     let fx = dir.path().join("fx");
     let classes: Vec<(&str, Value)> = vec![

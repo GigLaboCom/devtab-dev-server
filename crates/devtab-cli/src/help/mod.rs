@@ -3,15 +3,17 @@
 //! a command has no example; `docs/commands.md`, the man pages and the completions are generated from the same
 //! definitions (`cargo run -p xtask -- gen-docs`).
 
-pub const ROOT_ABOUT: &str =
-    "The DevTab.Dev companion: lets the extension's Projects page read your local projects";
+pub const ROOT_ABOUT: &str = "The DevTab.Dev companion: lets the extension's Projects page read your local projects and edit files in writable ones";
 
 pub const ROOT_LONG: &str = "\
 The DevTab.Dev companion lets the extension's Projects page look at local git repositories: the file tree, files, \
-search, status, diffs and local history. Nothing it does writes to a project in this version.
+search, status, diffs and local history — and, in writable projects, save, create and rename files. Nothing in a \
+project is run.
 
-Each project you add is read-only (\"view\") or writable (\"mine\"); writable projects are what later versions let \
-the page write to. You decide in your terminal: `devtab add` in a project's folder adds it read-only, `devtab add \
+Each project you add is read-only (\"view\") or writable (\"mine\"). In a writable project the page may change, \
+create and rename files, never secrets (.env, keys) or anything under .git; the companion keeps a copy of a file \
+before every write, in its state folder. Deleting from the page goes to the Trash or not at all (delete = \"trash\", \
+the only value, not changeable); this version has no Trash yet, so it is refused. You decide in your terminal: `devtab add` in a project's folder adds it read-only, `devtab add \
 --write` writable, and `devtab trust <folder>` makes every project you add inside a folder writable. The page can \
 only ask; what it asks outside trusted folders needs the companion's window, which this version does not have yet \
 (the page then shows the command to run instead).
@@ -106,9 +108,9 @@ diffs and local history. Nothing in the project is run: no hooks, no language se
 
 Classes:
   view   read-only, the default outside trusted folders: the page reads, nothing more.
-  mine   writable, with --write or inside a writable trusted folder (`devtab trust`). Later companion versions let
-         the page change and create files in writable projects, commit and push — a commit runs the repository's
-         hooks. This version does not write yet.
+  mine   writable, with --write or inside a writable trusted folder (`devtab trust`): the page may also save,
+         create and rename files — never secrets or anything under .git, a copy kept before each write. Later
+         companion versions add commit and push — a commit runs the repository's hooks.
 An added project with --write becomes writable. A project you made read-only (`devtab read-only`) stays read-only \
 inside a trusted folder until you run --write.
 
@@ -124,8 +126,8 @@ first, for --write), not your home folder or a folder above it, not inside ~/Lib
 What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml; the server \
 starts keeping a local history of the project's files (in the companion's state folder).
 
-What the browser page can do now: read every file of this project, secrets included; with --write, what later \
-versions allow in writable projects.
+What the browser page can do now: read every file of this project, secrets included; with --write, also save, \
+create and rename its files (secrets and .git never), including files that run code such as hooks and .envrc.
 
 To undo: `devtab read-only` takes writing back; `devtab remove` removes the project.";
 
@@ -189,8 +191,8 @@ count), trusting it writable asks you on this terminal to type its name; without
 What changes on this machine: the folder in ~/Library/Application Support/DevTab.Dev/config.toml; projects \
 already added inside it become writable (unless you made them read-only).
 
-What the browser page can do now: write, in later versions, to every project added inside the folder — including \
-repositories cloned into it later — and add projects inside it without asking you.
+What the browser page can do now: save, create and rename files in every project added inside the folder — \
+including repositories cloned into it later — and add projects inside it without asking you.
 
 To undo: `devtab untrust <folder>`; `devtab trust <folder> --read-only` keeps the folder but takes writing back.";
 

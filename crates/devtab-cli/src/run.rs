@@ -210,7 +210,7 @@ fn add(layout: &Layout, a: &AddArgs) -> Done {
     }
     if added.class == "mine" {
         println!(
-            "The Projects page can read it, and companion versions that write can write to it. To undo: devtab read-only"
+            "The Projects page can read it and save, create and rename its files (never secrets or .git). To undo: devtab read-only"
         );
     } else {
         println!("The Projects page can read it. To undo: devtab remove (in the same folder)");
@@ -621,7 +621,7 @@ fn launchctl() -> PathBuf {
                 .map(|d| d.join("launchctl"))
                 .find(|p| p.is_file())
         })
-        .unwrap_or_else(|| PathBuf::from("/bin/launchctl"))
+        .unwrap_or_else(|| PathBuf::from(devtab_companion_api::platform::SERVICE_MANAGER))
 }
 
 fn uid(layout: &Layout) -> Option<u32> {
@@ -997,13 +997,15 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
         .get("version")
         .and_then(toml::Value::as_str)
         .unwrap_or("?");
+    let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     let sha = pin
-        .get("upstream")
+        .get("targets")
+        .and_then(|t| t.get(&target))
         .and_then(|u| u.get("binary_sha256"))
         .and_then(toml::Value::as_str)
         .unwrap_or("?");
     println!(
-        "devtab {COMPANION_VERSION} (DevTab.Dev companion; this version writes nothing to projects)"
+        "devtab {COMPANION_VERSION} (DevTab.Dev companion; it writes files only in writable projects)"
     );
     println!(
         "  Licensed under the Fair Core License, Version 1.0, ALv2 Future License (FCL-1.0-ALv2): LICENSE.md of the"

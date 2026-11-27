@@ -1,6 +1,6 @@
 //! The methods of this companion: each one's parameters and result. Parameters are strict — an unknown field is
-//! `invalid-params`. The methods read, or change what the companion knows about a project (its class, whether it
-//! is added); none writes to a project.
+//! `invalid-params`. The methods read, change what the companion knows about a project (its class, whether it is
+//! added), or write files in a writable ("mine") project through the write policy.
 
 // The structs mirror the wire format, where flags are plain booleans.
 #![allow(clippy::struct_excessive_bools)]
@@ -49,7 +49,7 @@ pub struct CompanionState {
     pub companion: String,
     pub server: ServerState,
     pub env: EnvState,
-    /// Whether writing is paused (always false: this companion does not write to projects).
+    /// Whether writing is paused (always false: this version has no pause).
     pub paused: bool,
     /// Problems the person should know about, as short English sentences; `devtab doctor` explains each.
     pub problems: Vec<String>,
@@ -87,7 +87,7 @@ pub struct EnvState {
 pub enum ProjectClass {
     /// Read-only: the page reads, nothing more.
     View,
-    /// Writable: the page may also write files and use git (the methods that do come in later versions).
+    /// Writable: the page may also write files (and use git, in later versions).
     Mine,
 }
 
@@ -628,4 +628,106 @@ pub struct LocationSummary {
 pub struct EnvCaptured {
     pub captured_at: u64,
     pub path: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Writing files (a writable project only; every write goes through the write policy and leaves a "before" copy)
+
+/// Why a `file.save` is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SaveReason {
+    /// The page saved by itself after an edit.
+    Auto,
+    /// The person asked to save.
+    Explicit,
+}
+
+/// `file.save` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveParams {
+    pub project: ProjectId,
+    pub path: RelPath,
+    /// The `hash` of the version the edit started from (`file.read.hash`); a file that changed since is not
+    /// written (`conflict`).
+    pub base_hash: String,
+    /// The whole new text, with `\n` line ends (`\r\n` and `\r` are read as `\n`); the file keeps its own
+    /// encoding, byte order mark and line ends.
+    pub text: String,
+    /// The page's name for this editing session (at most 128 characters). Only a hint: the companion decides when a
+    /// session ends (10 minutes without a write to the file) and keeps one "before" copy per session.
+    #[serde(default)]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub reason: Option<SaveReason>,
+}
+
+/// `file.save`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Saved {
+    /// The new version of the file (the same hash as `file.read.hash`).
+    pub hash: String,
+    pub mtime_ms: f64,
+    /// The rule that marks the file as running code (hooks, tool settings), or null.
+    pub protected: Option<String>,
+}
+
+/// `file.create` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateParams {
+    pub project: ProjectId,
+    /// The new file; missing folders on the way are created.
+    pub path: RelPath,
+    /// Its text, `\n` line ends; empty when absent. A new file is UTF-8 without a byte order mark, with LF.
+    #[serde(default)]
+    pub text: String,
+}
+
+/// `file.create`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Created {
+    pub hash: String,
+    pub protected: Option<String>,
+}
+
+/// `folder.create`, `file.rename`: the rule that marks the new path as running code, or null.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Written {
+    pub protected: Option<String>,
+}
+
+/// `file.rename` parameters: both paths go through the write policy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameParams {
+    pub project: ProjectId,
+    pub from: RelPath,
+    /// Never an existing entry (`exists`); missing folders on the way are created.
+    pub to: RelPath,
+}
+
+/// `file.delete` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteParams {
+    pub project: ProjectId,
+    pub path: RelPath,
+    /// For a file: the version the page showed; a file that changed since is not deleted (`conflict`).
+    #[serde(default)]
+    pub base_hash: Option<String>,
+}
+
+/// `file.delete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Deleted {
+    /// Always true: a deletion goes to the Trash or does not happen.
+    pub trashed: bool,
+    /// How many files went to the Trash.
+    pub files: u32,
 }

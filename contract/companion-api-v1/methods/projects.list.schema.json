@@ -18,7 +18,7 @@
           },
           {
             "const": "mine",
-            "description": "Writable: the page may also write files and use git (the methods that do come in later versions).",
+            "description": "Writable: the page may also write files (and use git, in later versions).",
             "type": "string"
           }
         ]

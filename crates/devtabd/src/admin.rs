@@ -149,7 +149,7 @@ pub fn handle(
 
 fn status(sup: &Supervisor) -> Status {
     let server = sup.server.status();
-    let mut problems = lock(&sup.problems).clone();
+    let mut problems = sup.all_problems();
     problems.extend(server.problem.clone());
     Status {
         companion: COMPANION_VERSION.to_owned(),
@@ -269,6 +269,54 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
     checks
 }
 
+/// The checks of writing files: the server's settings, deletions, the copies of files, free space.
+fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
+    checks.push(check(
+        "ok",
+        "server settings",
+        "EditorConfig is off for the server: a save keeps each file's own line ends and encoding",
+    ));
+    checks.push(check(
+        if sup.trash().is_some() { "ok" } else { "warn" },
+        "deletions",
+        if sup.trash().is_some() {
+            "delete = \"trash\" (the only value in this version; it does not change): to the Trash, or nothing"
+        } else {
+            "delete = \"trash\" (the only value in this version; it does not change); this version has no Trash, \
+             so the page's deletions are refused and nothing is deleted"
+        },
+    ));
+    let limits = &sup.limits;
+    let used = sup.snapshots.used_bytes();
+    checks.push(check(
+        if used >= limits.snapshot_budget_bytes { "fail" } else { "ok" },
+        "copies of files",
+        format!(
+            "{} MiB of {} MiB in snapshots/ (a copy is kept before each write from the page; when full, writes are \
+             refused)",
+            used / (1024 * 1024),
+            limits.snapshot_budget_bytes / (1024 * 1024)
+        ),
+    ));
+    match sys::free_bytes(&sup.layout.root) {
+        Ok(free) if free < limits.disk_floor_bytes => checks.push(check(
+            "fail",
+            "free space",
+            format!(
+                "{} MiB free, below {} MiB: the page's writes are refused",
+                free / (1024 * 1024),
+                limits.disk_floor_bytes / (1024 * 1024)
+            ),
+        )),
+        Ok(free) => checks.push(check(
+            "ok",
+            "free space",
+            format!("{} MiB free", free / (1024 * 1024)),
+        )),
+        Err(_) => checks.push(check("warn", "free space", "cannot be read")),
+    }
+}
+
 /// The checks of classes, trusted folders, the environment and each project.
 fn projects_and_folders(sup: &Supervisor, checks: &mut Vec<Check>) {
     checks.push(check(
@@ -276,6 +324,7 @@ fn projects_and_folders(sup: &Supervisor, checks: &mut Vec<Check>) {
         "confirmation window",
         "not in this version: the page's requests that need one answer with the command to run in a terminal",
     ));
+    writes_checks(sup, checks);
     if sup.requests.requests_off() {
         checks.push(check(
             "warn",
@@ -338,7 +387,7 @@ fn projects_and_folders(sup: &Supervisor, checks: &mut Vec<Check>) {
         ));
     }
     drop(config);
-    for problem in lock(&sup.problems).iter() {
-        checks.push(check("warn", "problem", problem.clone()));
+    for problem in sup.all_problems() {
+        checks.push(check("warn", "problem", problem));
     }
 }

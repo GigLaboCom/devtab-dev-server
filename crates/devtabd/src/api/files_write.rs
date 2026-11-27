@@ -1,0 +1,616 @@
+//! The writes of files (§4.6, §5.4, §5.5, §7.3, §8.6а): `file.save`, `file.create`, `folder.create`,
+//! `file.rename`, `file.delete`. Only in a writable project (the dispatcher answers `not-mine` before anything
+//! else). Every write, in this order: its parameters; the write rate; one write at a time; the write policy on
+//! every path it names (`policy::write`); room on disk and in the store of copies; a "before" copy; the server's
+//! commands; the check after the write (S20); a line in the journal with counts and the rule that marks a file
+//! as running code — never a path or a content.
+//!
+//! The server writes (`doc_save` keeps the file's encoding, byte order mark and line ends — the companion turns
+//! `EditorConfig` off for it, see `spawn::SERVER_SETTINGS`); the supervisor never writes into a project itself. It
+//! does not delete through the server either: `file.delete` goes to the Trash through `policy::delete`, or nowhere.
+
+use super::files::{binary, read_bytes, too_large};
+use super::{Call, internal, invalid_field, params, text_hash, to_value};
+use crate::policy::delete::{DeletePolicy, trash_unavailable};
+use crate::policy::write::{Existing, Kind, WriteRules, exists, read_only_refused, written_inside};
+use crate::snapshots::{check_room, store::Before, store::JournalTurn};
+use crate::state::{ProjectCtx, lock};
+use devtab_companion_api::errors::{ErrorBody, ErrorCode};
+use devtab_companion_api::methods::{
+    CreateParams, Created, DeleteParams, Deleted, PathParams, RenameParams, SaveParams, SaveReason,
+    Saved, Written,
+};
+use devtab_server_client::types::{DocumentInfo, Probe};
+use devtab_server_client::{AbsPath, Command, ServerError};
+use serde_json::{Value, json};
+use std::os::unix::fs::MetadataExt;
+
+fn conflict(current: &str) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Conflict,
+        "the file changed on disk since it was read; nothing was written",
+    )
+    .with_data(json!({"currentHash": current}))
+}
+
+fn not_encodable(encoding: &str) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::NotEncodable,
+        "the text has characters the file's encoding cannot hold; nothing was written",
+    )
+    .with_data(json!({"encoding": encoding}))
+}
+
+fn not_a_file() -> ErrorBody {
+    ErrorBody::new(ErrorCode::NotFound, "no such file in the project")
+}
+
+fn store_failed(call: &Call) -> ErrorBody {
+    call.sup.log.warn(&format!(
+        "{}: the copy before the write failed",
+        call.rule.name
+    ));
+    internal()
+}
+
+/// The check after a write failed (S20): the journal says so (without the path), the page gets `internal`.
+fn written_outside(call: &Call) -> ErrorBody {
+    call.sup.log.warn(&format!(
+        "{}: after the write, the path no longer resolves inside the project",
+        call.rule.name
+    ));
+    call.journal_detail(json!({"check": "after-write"}));
+    internal()
+}
+
+fn exists_error(e: &ServerError) -> Option<ErrorBody> {
+    matches!(e, ServerError::Ide { kind, .. } if kind == "alreadyExists").then(exists)
+}
+
+/// `\r\n` and `\r` read as `\n` (the API's texts have `\n` line ends; the file keeps its own).
+fn normalise(text: &str) -> String {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.to_owned()
+    }
+}
+
+fn check_text_size(call: &Call, text: &str) -> Result<(), ErrorBody> {
+    let limit = call.sup.limits.max_text_bytes;
+    if text.len() as u64 > limit {
+        return Err(too_large(text.len() as u64, limit));
+    }
+    Ok(())
+}
+
+fn check_hash(field: &str, hash: &str) -> Result<(), ErrorBody> {
+    if hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        Ok(())
+    } else {
+        Err(invalid_field(
+            field,
+            "a hash is 64 lowercase hexadecimal characters, as file.read gives it",
+        ))
+    }
+}
+
+fn rules<'a>(call: &'a Call, project: &'a ProjectCtx) -> WriteRules<'a> {
+    WriteRules {
+        root: &project.root,
+        limits: &call.sup.limits,
+        hooks_path: super::projects::hooks_path_in_project(&project.root),
+    }
+}
+
+fn mtime_ms(abs: &AbsPath) -> f64 {
+    std::fs::metadata(abs.as_path()).map_or(0.0, |m| {
+        #[allow(clippy::cast_precision_loss)]
+        let s = m.mtime() as f64 * 1000.0;
+        s + f64::from(u32::try_from(m.mtime_nsec() / 1_000_000).unwrap_or(0))
+    })
+}
+
+/// Room on disk and in the store, and the write rate, before anything is written.
+fn admit(call: &Call, project: &ProjectCtx) -> Result<(), ErrorBody> {
+    check_room(
+        &call.sup.snapshots,
+        &call.sup.layout.root,
+        &project.root,
+        &call.sup.limits,
+    )
+}
+
+/// The journal's detail of a write: how many files, and the rule that marks one as running code.
+fn detail(call: &Call, files: usize, protected: Option<&str>) {
+    let mut d = json!({"files": files});
+    if let Some(rule) = protected {
+        d["protected"] = json!(rule);
+    }
+    call.journal_detail(d);
+}
+
+/// An open document of the server, closed when dropped (an unsaved edit is dropped with it).
+struct OpenDoc<'a> {
+    call: &'a Call,
+    info: DocumentInfo,
+}
+
+impl<'a> OpenDoc<'a> {
+    fn open(call: &'a Call, abs: &AbsPath) -> Result<Self, ErrorBody> {
+        let info: DocumentInfo = call.invoke_as(&Command::DocOpen { path: abs.clone() })?;
+        Ok(Self { call, info })
+    }
+
+    /// Replaces the whole text and writes the file.
+    fn replace_and_save(
+        &self,
+        text: &str,
+        before_save: impl FnOnce() -> Result<(), ErrorBody>,
+    ) -> Result<(), ErrorBody> {
+        if self.info.read_only {
+            return Err(read_only_refused());
+        }
+        let old_len =
+            u32::try_from(self.info.text.encode_utf16().count()).map_err(|_| internal())?;
+        self.call.invoke_mapping(
+            &Command::DocEdit {
+                doc: self.info.id,
+                base_version: self.info.version,
+                old_len,
+                text: text.to_owned(),
+            },
+            |e| match e {
+                ServerError::Ide { kind, .. } if kind == "outOfSync" => {
+                    Some(conflict(&text_hash(&self.info.text)))
+                }
+                ServerError::Ide { kind, .. } if kind == "permissionDenied" => {
+                    Some(read_only_refused())
+                }
+                _ => None,
+            },
+        )?;
+        before_save()?;
+        let encoding = self.info.encoding.clone();
+        self.call
+            .invoke_mapping(&Command::DocSave { doc: self.info.id }, |e| match e {
+                ServerError::Ide { kind, message }
+                    if kind == "invalidInput" && message.contains("not representable") =>
+                {
+                    Some(not_encodable(&encoding))
+                }
+                ServerError::Ide { kind, .. } if kind == "permissionDenied" => {
+                    Some(read_only_refused())
+                }
+                _ => None,
+            })?;
+        Ok(())
+    }
+}
+
+impl Drop for OpenDoc<'_> {
+    fn drop(&mut self) {
+        let _ = self.call.invoke(&Command::DocClose { doc: self.info.id });
+    }
+}
+
+fn check_session(session: Option<&String>) -> Result<(), ErrorBody> {
+    if let Some(session) = session
+        && (session.is_empty()
+            || session.chars().count() > 128
+            || session.chars().any(char::is_control))
+    {
+        return Err(invalid_field(
+            "session",
+            "a session is 1 to 128 characters without control characters",
+        ));
+    }
+    Ok(())
+}
+
+/// At most one `file.save` of a file per `limits.minSaveIntervalMs`.
+fn check_interval(call: &Call, project: &str, rel: &str, now: u64) -> Result<(), ErrorBody> {
+    let min = call.sup.limits.min_save_interval_ms;
+    if let Some(last) = call.sup.sessions.last_write_ms(project, rel) {
+        let since = now.saturating_sub(last);
+        if since < min {
+            return Err(ErrorBody::new(
+                ErrorCode::RateLimited,
+                "this file was saved a moment ago; retry with the newest text shortly",
+            )
+            .with_data(json!({"retryAfterMs": min - since})));
+        }
+    }
+    Ok(())
+}
+
+/// The bytes of a text file within the limit: `too-large` above it, `binary` with a NUL near the start.
+fn text_bytes(call: &Call, abs: &AbsPath) -> Result<Vec<u8>, ErrorBody> {
+    let limit = call.sup.limits.max_text_bytes;
+    let bytes = read_bytes(abs.as_path(), limit)?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large(bytes.len() as u64, limit));
+    }
+    let sniffed = usize::try_from(call.sup.limits.binary_sniff_bytes).unwrap_or(usize::MAX);
+    if bytes.iter().take(sniffed).any(|&b| b == 0) {
+        return Err(binary(bytes.len() as u64));
+    }
+    Ok(bytes)
+}
+
+/// `file.save`: the text of a file, if the file on disk is still the version `baseHash` names.
+pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: SaveParams = params(raw)?;
+    check_hash("baseHash", &p.base_hash)?;
+    check_session(p.session.as_ref())?;
+    let text = normalise(&p.text);
+    check_text_size(call, &text)?;
+    let sup = &call.sup;
+    sup.writes.take()?;
+    let project = call.project()?;
+    let _one = lock(&sup.write_lock);
+    let target = rules(call, project).existing(&p.path)?;
+    if target.kind != Kind::File {
+        return Err(not_a_file());
+    }
+    let now = sup.clock.now_ms();
+    sup.journal_ended_sessions();
+    check_interval(call, &project.id, &target.rel, now)?;
+    admit(call, project)?;
+    let limit = sup.limits.max_text_bytes;
+    let bytes = text_bytes(call, &target.abs)?;
+    let probe: Probe = call.invoke_as(&Command::FsProbe {
+        path: target.abs.clone(),
+    })?;
+    if probe.binary {
+        return Err(binary(probe.size));
+    }
+    let doc = OpenDoc::open(call, &target.abs)?;
+    let current = text_hash(&doc.info.text);
+    if current != p.base_hash {
+        return Err(conflict(&current));
+    }
+    if doc.info.read_only {
+        return Err(read_only_refused());
+    }
+    // The bytes the copy keeps, read after the server opened the file: a change in between is a conflict.
+    let before = read_bytes(target.abs.as_path(), limit)?;
+    if before != bytes {
+        return Err(conflict(&current));
+    }
+    let new_hash = text_hash(&text);
+    if new_hash == current {
+        detail(call, 0, target.protected.as_deref());
+        return to_value(&Saved {
+            hash: current,
+            mtime_ms: mtime_ms(&target.abs),
+            protected: target.protected,
+        });
+    }
+    let session_ms = sup.limits.edit_session_ms;
+    if sup
+        .sessions
+        .needs_copy(&project.id, &target.rel, &current, now, session_ms)
+    {
+        let label = if p.session.is_some() || p.reason == Some(SaveReason::Auto) {
+            "Before edit"
+        } else {
+            "Before save"
+        };
+        sup.snapshots
+            .record(
+                &project.id,
+                &target.rel,
+                label,
+                "file.save",
+                &Before::Bytes(&before),
+                now,
+            )
+            .map_err(|_| store_failed(call))?;
+    }
+    doc.replace_and_save(&text, || {
+        // The last look before the server writes: the file is still what was compared and copied, still a plain
+        // file. What changes after this look and before the server's rename is the remaining race (§10.3, п. 6).
+        let last = read_bytes(target.abs.as_path(), limit)?;
+        let same_file = std::fs::symlink_metadata(target.abs.as_path())
+            .is_ok_and(|m| m.file_type().is_file() && (m.dev(), m.ino()) == target.id);
+        if last == before && same_file {
+            Ok(())
+        } else {
+            Err(conflict(&current))
+        }
+    })?;
+    drop(doc);
+    if !written_inside(&project.root, &target.abs, Kind::File) {
+        return Err(written_outside(call));
+    }
+    let turn = sup.sessions.wrote(
+        &project.id,
+        &target.rel,
+        &new_hash,
+        now,
+        session_ms,
+        p.reason == Some(SaveReason::Auto),
+    );
+    detail(call, 1, target.protected.as_deref());
+    if turn == JournalTurn::Counted && target.protected.is_none() {
+        call.journal_skip();
+    }
+    to_value(&Saved {
+        hash: new_hash,
+        mtime_ms: mtime_ms(&target.abs),
+        protected: target.protected,
+    })
+}
+
+/// `file.create`: a new file (missing folders on the way created) with a text.
+pub fn create(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: CreateParams = params(raw)?;
+    let text = normalise(&p.text);
+    check_text_size(call, &text)?;
+    let sup = &call.sup;
+    sup.writes.take()?;
+    let project = call.project()?;
+    let _one = lock(&sup.write_lock);
+    let target = rules(call, project).new_path(&p.path, true)?;
+    if target.existing.is_some() {
+        return Err(exists());
+    }
+    admit(call, project)?;
+    let now = sup.clock.now_ms();
+    sup.snapshots
+        .record(
+            &project.id,
+            &target.rel,
+            "Before create",
+            "file.create",
+            &Before::Nothing,
+            now,
+        )
+        .map_err(|_| store_failed(call))?;
+    call.invoke_mapping(
+        &Command::FsCreateFile {
+            path: target.abs.clone(),
+        },
+        exists_error,
+    )?;
+    if !written_inside(&project.root, &target.abs, Kind::File) {
+        return Err(written_outside(call));
+    }
+    if !text.is_empty() {
+        let doc = OpenDoc::open(call, &target.abs)?;
+        if !doc.info.text.is_empty() {
+            return Err(conflict(&text_hash(&doc.info.text)));
+        }
+        doc.replace_and_save(&text, || Ok(()))?;
+        drop(doc);
+        if !written_inside(&project.root, &target.abs, Kind::File) {
+            return Err(written_outside(call));
+        }
+    }
+    let hash = text_hash(&text);
+    sup.sessions.wrote(
+        &project.id,
+        &target.rel,
+        &hash,
+        now,
+        sup.limits.edit_session_ms,
+        false,
+    );
+    detail(call, 1, target.protected.as_deref());
+    to_value(&Created {
+        hash,
+        protected: target.protected,
+    })
+}
+
+/// `folder.create`: a new folder (and missing folders on the way).
+pub fn create_folder(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: PathParams = params(raw)?;
+    let sup = &call.sup;
+    sup.writes.take()?;
+    let project = call.project()?;
+    let _one = lock(&sup.write_lock);
+    let target = rules(call, project).new_path(&p.path, false)?;
+    if target.existing.is_some() {
+        return Err(exists());
+    }
+    admit(call, project)?;
+    sup.snapshots
+        .record(
+            &project.id,
+            &target.rel,
+            "Before create",
+            "folder.create",
+            &Before::Nothing,
+            sup.clock.now_ms(),
+        )
+        .map_err(|_| store_failed(call))?;
+    call.invoke_mapping(
+        &Command::FsCreateDir {
+            path: target.abs.clone(),
+        },
+        exists_error,
+    )?;
+    if !written_inside(&project.root, &target.abs, Kind::Folder) {
+        return Err(written_outside(call));
+    }
+    detail(call, 0, target.protected.as_deref());
+    to_value(&Written {
+        protected: target.protected,
+    })
+}
+
+/// What is kept of a file before it is renamed or deleted: its bytes, unless binary or above the text limit.
+fn file_before(call: &Call, abs: &AbsPath) -> Result<(Vec<u8>, bool), ErrorBody> {
+    let limit = call.sup.limits.max_text_bytes;
+    let bytes = read_bytes(abs.as_path(), limit)?;
+    let sniffed = usize::try_from(call.sup.limits.binary_sniff_bytes).unwrap_or(usize::MAX);
+    let kept = bytes.len() as u64 <= limit && !bytes.iter().take(sniffed).any(|&b| b == 0);
+    Ok((bytes, kept))
+}
+
+fn record_file(
+    call: &Call,
+    project: &ProjectCtx,
+    rel: &str,
+    abs: &AbsPath,
+    label: &str,
+    now: u64,
+) -> Result<(), ErrorBody> {
+    let (bytes, kept) = file_before(call, abs)?;
+    let size = std::fs::symlink_metadata(abs.as_path()).map_or(0, |m| m.len());
+    let before = if kept {
+        Before::Bytes(&bytes)
+    } else {
+        Before::NotKept { size }
+    };
+    call.sup
+        .snapshots
+        .record(&project.id, rel, label, call.rule.name, &before, now)
+        .map(|_| ())
+        .map_err(|_| store_failed(call))
+}
+
+/// `file.rename`: a file or folder to another path inside the project; both paths through the write policy.
+pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: RenameParams = params(raw)?;
+    let sup = &call.sup;
+    sup.writes.take()?;
+    let project = call.project()?;
+    let _one = lock(&sup.write_lock);
+    let rules = rules(call, project);
+    let from = rules.existing(&p.from)?;
+    let scan = match from.kind {
+        Kind::Folder => Some(rules.scan_folder(&from)?),
+        Kind::File => None,
+    };
+    let to = rules.new_path(&p.to, from.kind == Kind::File)?;
+    if to.existing.is_some_and(|id| id != from.id) {
+        return Err(exists());
+    }
+    if from.kind == Kind::Folder && to.abs.as_path().starts_with(from.abs.as_path()) {
+        return Err(ErrorBody::new(
+            ErrorCode::InvalidPath,
+            "a folder cannot be moved into itself",
+        ));
+    }
+    admit(call, project)?;
+    let now = sup.clock.now_ms();
+    match from.kind {
+        Kind::File => record_file(call, project, &from.rel, &from.abs, "Before rename", now)?,
+        Kind::Folder => {
+            sup.snapshots
+                .record(
+                    &project.id,
+                    &from.rel,
+                    "Before rename",
+                    "file.rename",
+                    &Before::Folder,
+                    now,
+                )
+                .map_err(|_| store_failed(call))?;
+        }
+    }
+    call.invoke_mapping(
+        &Command::FsRename {
+            from: from.abs.clone(),
+            to: to.abs.clone(),
+        },
+        exists_error,
+    )?;
+    if !written_inside(&project.root, &to.abs, from.kind) {
+        return Err(written_outside(call));
+    }
+    sup.sessions.forget(&project.id, &from.rel);
+    let protected = to
+        .protected
+        .or(from.protected.clone())
+        .or(scan.as_ref().and_then(|s| s.protected.clone()));
+    let files = scan.as_ref().map_or(1, |s| s.files.len());
+    detail(call, files, protected.as_deref());
+    to_value(&Written { protected })
+}
+
+/// `file.delete`: to the Trash through the deletion policy, or nothing (`trash-unavailable`).
+pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: DeleteParams = params(raw)?;
+    if let Some(hash) = &p.base_hash {
+        check_hash("baseHash", hash)?;
+    }
+    let sup = &call.sup;
+    sup.writes.take()?;
+    let project = call.project()?;
+    let _one = lock(&sup.write_lock);
+    let rules = rules(call, project);
+    let target: Existing = rules.existing(&p.path)?;
+    let scan = match target.kind {
+        Kind::Folder => Some(rules.scan_folder(&target)?),
+        Kind::File => None,
+    };
+    if let (Some(base), Kind::File) = (&p.base_hash, target.kind) {
+        let current = match super::files::read_disk(call, &target.abs)? {
+            super::files::Disk::Text(t) => text_hash(&t.text),
+            super::files::Disk::Binary { .. } => String::new(),
+        };
+        if &current != base {
+            return Err(conflict(&current));
+        }
+    }
+    let Some(trash) = sup.trash() else {
+        return Err(trash_unavailable());
+    };
+    let policy = DeletePolicy::from_config(&lock(&sup.config).delete).ok_or_else(internal)?;
+    admit(call, project)?;
+    let now = sup.clock.now_ms();
+    let files: Vec<(String, AbsPath)> = match &scan {
+        None => vec![(target.rel.clone(), target.abs.clone())],
+        Some(scan) => scan
+            .files
+            .iter()
+            .filter_map(|rel| {
+                let abs = AbsPath::new(project.root.join(rel))?;
+                Some((rel.clone(), abs))
+            })
+            .collect(),
+    };
+    for (rel, abs) in &files {
+        let regular =
+            std::fs::symlink_metadata(abs.as_path()).is_ok_and(|m| m.file_type().is_file());
+        if regular {
+            record_file(call, project, rel, abs, "Before delete", now)?;
+        }
+    }
+    if scan.is_some() {
+        sup.snapshots
+            .record(
+                &project.id,
+                &target.rel,
+                "Before delete",
+                "file.delete",
+                &Before::Folder,
+                now,
+            )
+            .map_err(|_| store_failed(call))?;
+    }
+    policy.delete(Some(trash.as_ref()), target.abs.as_path())?;
+    if std::fs::symlink_metadata(target.abs.as_path()).is_ok() {
+        sup.log
+            .warn("file.delete: the Trash answered, but the path is still there");
+        return Err(internal());
+    }
+    sup.sessions.forget(&project.id, &target.rel);
+    let protected = target
+        .protected
+        .clone()
+        .or(scan.as_ref().and_then(|s| s.protected.clone()));
+    detail(call, files.len(), protected.as_deref());
+    to_value(&Deleted {
+        trashed: true,
+        files: u32::try_from(files.len()).unwrap_or(u32::MAX),
+    })
+}

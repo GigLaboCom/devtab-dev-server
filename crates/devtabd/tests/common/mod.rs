@@ -100,6 +100,16 @@ type Answer = Box<dyn Fn(&Command) -> Result<Value, ServerError> + Send + Sync>;
 pub struct FakeServer {
     pub calls: Mutex<Vec<String>>,
     pub answer: Mutex<Option<Answer>>,
+    /// Open documents of the writes: id → (path, text).
+    docs: Mutex<std::collections::HashMap<u64, (PathBuf, String)>>,
+    next_doc: AtomicU64,
+}
+
+fn already_exists() -> ServerError {
+    ServerError::Ide {
+        kind: "alreadyExists".into(),
+        message: "exists".into(),
+    }
 }
 
 impl FakeServer {
@@ -107,6 +117,84 @@ impl FakeServer {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
             answer: Mutex::new(None),
+            docs: Mutex::new(std::collections::HashMap::new()),
+            next_doc: AtomicU64::new(1),
+        })
+    }
+
+    /// The writes, done on the file system the way the server does them (LF only; tests of encodings and line
+    /// ends run against the pinned server).
+    pub fn write_answer(&self, command: &Command) -> Option<Result<Value, ServerError>> {
+        Some(match command {
+            Command::DocOpen { path } => {
+                let text = String::from_utf8_lossy(&std::fs::read(path.as_path()).unwrap())
+                    .replace("\r\n", "\n");
+                let read_only = std::fs::metadata(path.as_path())
+                    .unwrap()
+                    .permissions()
+                    .readonly();
+                let id = self.next_doc.fetch_add(1, Ordering::SeqCst);
+                self.docs
+                    .lock()
+                    .unwrap()
+                    .insert(id, (path.as_path().to_path_buf(), text.clone()));
+                Ok(
+                    json!({"id": id, "text": text, "version": 0, "encoding": "utf-8", "hasBom": false,
+                          "lineEnding": "lf", "large": false, "readOnly": read_only}),
+                )
+            }
+            Command::DocEdit { doc, text, .. } => {
+                if let Some(entry) = self.docs.lock().unwrap().get_mut(doc) {
+                    entry.1.clone_from(text);
+                }
+                Ok(json!(1))
+            }
+            Command::DocSave { doc } => {
+                let (path, text) = self.docs.lock().unwrap().get(doc).cloned().unwrap();
+                std::fs::write(path, text).unwrap();
+                Ok(Value::Null)
+            }
+            Command::DocClose { doc } => {
+                self.docs.lock().unwrap().remove(doc);
+                Ok(Value::Null)
+            }
+            Command::FsCreateFile { path } => {
+                let p = path.as_path();
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(p)
+                {
+                    Ok(_) => Ok(Value::Null),
+                    Err(_) => Err(already_exists()),
+                }
+            }
+            Command::FsCreateDir { path } => {
+                if path.as_path().exists() {
+                    Err(already_exists())
+                } else {
+                    std::fs::create_dir_all(path.as_path()).unwrap();
+                    Ok(Value::Null)
+                }
+            }
+            Command::FsRename { from, to } => {
+                let same = std::fs::metadata(to.as_path())
+                    .ok()
+                    .zip(std::fs::metadata(from.as_path()).ok())
+                    .is_some_and(|(a, b)| {
+                        std::os::unix::fs::MetadataExt::ino(&a)
+                            == std::os::unix::fs::MetadataExt::ino(&b)
+                    });
+                if std::fs::symlink_metadata(to.as_path()).is_ok() && !same {
+                    Err(already_exists())
+                } else {
+                    std::fs::create_dir_all(to.as_path().parent().unwrap()).unwrap();
+                    std::fs::rename(from.as_path(), to.as_path()).unwrap();
+                    Ok(Value::Null)
+                }
+            }
+            _ => return None,
         })
     }
 
@@ -126,7 +214,7 @@ impl FakeServer {
         *self.answer.lock().unwrap() = Some(Box::new(f));
     }
 
-    fn default_answer(command: &Command) -> Result<Value, ServerError> {
+    pub fn default_answer(command: &Command) -> Result<Value, ServerError> {
         Ok(match command {
             Command::FsReadDir { path } => {
                 let mut entries = Vec::new();
@@ -150,11 +238,6 @@ impl FakeServer {
             Command::FsProbe { path } => {
                 json!({"binary": false, "size": std::fs::metadata(path.as_path()).unwrap().len()})
             }
-            Command::DocOpen { path } => {
-                let text = String::from_utf8_lossy(&std::fs::read(path.as_path()).unwrap())
-                    .replace("\r\n", "\n");
-                json!({"id": 1, "text": text, "encoding": "utf-8", "hasBom": false, "lineEnding": "lf", "large": false})
-            }
             Command::VcsBranchInfo { .. } => {
                 json!({"head": "main", "headCommit": "a5c8a8f", "upstream": null, "ahead": 0, "behind": 0})
             }
@@ -173,6 +256,9 @@ impl ServerApi for FakeServer {
         self.calls.lock().unwrap().push(command.name().to_owned());
         if let Some(f) = self.answer.lock().unwrap().as_ref() {
             return f(command);
+        }
+        if let Some(answer) = self.write_answer(command) {
+            return answer;
         }
         Self::default_answer(command)
     }
@@ -223,6 +309,24 @@ impl Harness {
     }
 
     pub fn with_rate(label: &str, reads_per_second: u64) -> Self {
+        Self::with_config(label, |c| c.limits.reads_per_second = reads_per_second)
+    }
+
+    /// A harness whose project is writable ("mine", from the terminal).
+    pub fn mine(label: &str) -> Self {
+        Self::mine_with(label, |_| {})
+    }
+
+    /// The same, with the configuration changed first.
+    pub fn mine_with(label: &str, change: impl FnOnce(&mut Config)) -> Self {
+        Self::with_config(label, |c| {
+            c.projects[0].class = ProjectClass::Mine;
+            change(c);
+        })
+    }
+
+    /// A harness whose configuration `change` adjusts (the rate limits and the disk floor out of the way first).
+    pub fn with_config(label: &str, change: impl FnOnce(&mut Config)) -> Self {
         let dir = TempDir::new(label);
         let root = fixture(dir.path());
         let home = dir.path().join("home");
@@ -230,7 +334,10 @@ impl Harness {
         let layout = Layout::for_home(&home);
         devtabd::dirs::prepare(&layout).unwrap();
         let mut config = Config::default();
-        config.limits.reads_per_second = reads_per_second;
+        config.limits.reads_per_second = 1_000_000;
+        config.limits.writes_per_second = 1_000_000;
+        // Tests do not depend on the machine's free space; `disk-low` has its own test.
+        config.limits.disk_floor_bytes = 0;
         config.projects.push(ProjectEntry {
             id: PROJECT.into(),
             root: root.clone(),
@@ -238,6 +345,7 @@ impl Harness {
             via: Via::Terminal,
             added_ms: 0,
         });
+        change(&mut config);
         let server = FakeServer::new();
         let clock = Arc::new(ManualClock::at(1_000_000));
         let dyn_clock: Arc<dyn Clock> = clock.clone();

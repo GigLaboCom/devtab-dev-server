@@ -2,7 +2,9 @@
 //! only server commands it may send. A method that is not here does not exist for the browser (`unknown-method`);
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
-use crate::api::{Call, classes, events, files, git_read, history_read, projects, search, tree};
+use crate::api::{
+    Call, classes, events, files, files_write, git_read, history_read, projects, search, tree,
+};
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
 use serde_json::Value;
@@ -55,8 +57,9 @@ const fn waiting(
     }
 }
 
-/// Every method of this companion. They read, or change what the supervisor knows about projects (adding,
-/// removing, classes); none writes to a project, and none creates, changes or removes a trusted folder.
+/// Every method of this companion. They read, change what the supervisor knows about projects (adding, removing,
+/// classes), or write files in a writable project (scope `MineProject`, through `policy::write`); none creates,
+/// changes or removes a trusted folder. No method may send `fs_delete`: it is not in the server enum.
 pub const METHODS: &[MethodRule] = &[
     row(
         "companion.state",
@@ -209,6 +212,42 @@ pub const METHODS: &[MethodRule] = &[
         &[],
         classes::env_request_capture,
     ),
+    row(
+        "file.save",
+        Scope::MineProject,
+        &["fs_probe", "doc_open", "doc_edit", "doc_save", "doc_close"],
+        files_write::save,
+    ),
+    row(
+        "file.create",
+        Scope::MineProject,
+        &[
+            "fs_create_file",
+            "doc_open",
+            "doc_edit",
+            "doc_save",
+            "doc_close",
+        ],
+        files_write::create,
+    ),
+    row(
+        "folder.create",
+        Scope::MineProject,
+        &["fs_create_dir"],
+        files_write::create_folder,
+    ),
+    row(
+        "file.rename",
+        Scope::MineProject,
+        &["fs_rename"],
+        files_write::rename,
+    ),
+    row(
+        "file.delete",
+        Scope::MineProject,
+        &["fs_probe", "doc_open", "doc_close"],
+        files_write::delete,
+    ),
 ];
 
 /// Exact lookup: a method name is matched byte for byte.
@@ -242,6 +281,25 @@ mod tests {
     }
 
     #[test]
+    fn only_the_file_writes_send_commands_that_write() {
+        for rule in METHODS {
+            let writes: Vec<&&str> = rule
+                .commands
+                .iter()
+                .filter(|c| Command::WRITES.contains(c))
+                .collect();
+            if !writes.is_empty() {
+                assert_eq!(rule.scope, Scope::MineProject, "{}", rule.name);
+                assert!(
+                    devtab_companion_api::schema::WRITE_METHODS.contains(&rule.name),
+                    "{}",
+                    rule.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_command_named_is_in_the_server_enum() {
         for rule in METHODS {
             for c in rule.commands {
@@ -258,7 +316,9 @@ mod tests {
             "TREE.LIST",
             "tree.listx",
             "tree",
-            "file.save",
+            "file.saved",
+            "file.save ",
+            "fs_delete",
             "project_trust_set",
             "invoke",
         ] {

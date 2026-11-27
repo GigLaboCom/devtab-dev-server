@@ -83,7 +83,7 @@
         "$ref": "#/$defs/EnvState"
       },
       "paused": {
-        "description": "Whether writing is paused (always false: this companion does not write to projects).",
+        "description": "Whether writing is paused (always false: this version has no pause).",
         "type": "boolean"
       },
       "problems": {

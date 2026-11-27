@@ -1,0 +1,9 @@
+{
+  "answer": {
+    "result": null
+  },
+  "args": {
+    "path": "<ROOT>/notes/folder"
+  },
+  "command": "fs_create_dir"
+}

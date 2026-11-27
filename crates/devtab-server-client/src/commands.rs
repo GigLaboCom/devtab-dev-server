@@ -3,9 +3,12 @@
 //! policy built after canonicalising and checking them; windows are [`Window`]s derived from project ids.
 //!
 //! Never in the enum: `project_trust_set` and every other `project_trust_*` but the list, `term_*`, `run_*`,
-//! `settings_set`, `web_url`, `tools_install`, `lsp_*`, `agent_*`, every write of files (`fs_create*`, `fs_delete`,
-//! `fs_rename`, `doc_edit`, `doc_save`), of git (`vcs_stage*`, `vcs_commit`, …) and of history (`history_restore`,
-//! `history_put_label`) — this companion only reads.
+//! `settings_set`, `web_url`, `tools_install`, `lsp_*`, `agent_*`, `fs_delete` (it deletes for good when the Trash
+//! fails: the supervisor deletes through its own Trash or not at all), `fs_copy*`, `fs_create_file_bytes`,
+//! `fs_set_writable`, `doc_save_all`, every write of git (`vcs_stage*`, `vcs_commit`, …) and of history
+//! (`history_restore`, `history_put_label`). The writes of files it may send are five: `fs_create_file`,
+//! `fs_create_dir`, `fs_rename`, `doc_edit` (one replacement of the whole text) and `doc_save` — each only after the
+//! supervisor's write policy checked the paths.
 //!
 //! ```compile_fail
 //! use devtab_server_client::Command;
@@ -15,6 +18,11 @@
 //! ```compile_fail
 //! use devtab_server_client::Command;
 //! let _ = Command::from_name("project_trust_set");
+//! ```
+//!
+//! ```compile_fail
+//! use devtab_server_client::Command;
+//! let _ = Command::FsDelete { path: todo!() };
 //! ```
 
 use serde_json::{Value, json};
@@ -208,6 +216,30 @@ pub enum Command {
     HistoryContent {
         id: String,
     },
+    /// Creates an empty file and its missing parent folders; fails when the file exists.
+    FsCreateFile {
+        path: AbsPath,
+    },
+    /// Creates a folder and its missing parents; fails when it exists.
+    FsCreateDir {
+        path: AbsPath,
+    },
+    /// Renames or moves; never over an existing entry.
+    FsRename {
+        from: AbsPath,
+        to: AbsPath,
+    },
+    /// Replaces the whole text of an open document: `old_len` is the length of its text in UTF-16 code units.
+    DocEdit {
+        doc: u64,
+        base_version: u32,
+        old_len: u32,
+        text: String,
+    },
+    /// Writes an open document in its own encoding, byte order mark and line ends.
+    DocSave {
+        doc: u64,
+    },
 }
 
 impl Command {
@@ -233,6 +265,20 @@ impl Command {
         "history_list",
         "history_list_dir",
         "history_content",
+        "fs_create_file",
+        "fs_create_dir",
+        "fs_rename",
+        "doc_edit",
+        "doc_save",
+    ];
+
+    /// The commands that write files (each sent only after the write policy).
+    pub const WRITES: &'static [&'static str] = &[
+        "fs_create_file",
+        "fs_create_dir",
+        "fs_rename",
+        "doc_edit",
+        "doc_save",
     ];
 
     pub fn name(&self) -> &'static str {
@@ -257,6 +303,11 @@ impl Command {
             Command::HistoryList { .. } => "history_list",
             Command::HistoryListDir { .. } => "history_list_dir",
             Command::HistoryContent { .. } => "history_content",
+            Command::FsCreateFile { .. } => "fs_create_file",
+            Command::FsCreateDir { .. } => "fs_create_dir",
+            Command::FsRename { .. } => "fs_rename",
+            Command::DocEdit { .. } => "doc_edit",
+            Command::DocSave { .. } => "doc_save",
         }
     }
 
@@ -269,9 +320,22 @@ impl Command {
             | Command::DocOpen { path }
             | Command::VcsLineHunks { path }
             | Command::HistoryList { path }
-            | Command::HistoryListDir { path } => json!({ "path": path.json() }),
+            | Command::HistoryListDir { path }
+            | Command::FsCreateFile { path }
+            | Command::FsCreateDir { path } => json!({ "path": path.json() }),
+            Command::FsRename { from, to } => json!({ "from": from.json(), "to": to.json() }),
+            Command::DocEdit {
+                doc,
+                base_version,
+                old_len,
+                text,
+            } => json!({
+                "doc": doc,
+                "baseVersion": base_version,
+                "changes": { "changes": [{ "from": 0, "to": old_len, "insert": text }] },
+            }),
             Command::CloseProject | Command::ProjectTrustList | Command::VcsStatus => json!({}),
-            Command::DocClose { doc } => json!({ "doc": doc }),
+            Command::DocClose { doc } | Command::DocSave { doc } => json!({ "doc": doc }),
             Command::FindFiles { query, limit } => json!({ "query": query, "limit": limit }),
             Command::SearchStart { request, query } => json!({
                 "request": request,
@@ -366,8 +430,21 @@ mod tests {
                 limit: 1,
             },
             Command::HistoryList { path: p.clone() },
-            Command::HistoryListDir { path: p },
+            Command::HistoryListDir { path: p.clone() },
             Command::HistoryContent { id: "x".into() },
+            Command::FsCreateFile { path: p.clone() },
+            Command::FsCreateDir { path: p.clone() },
+            Command::FsRename {
+                from: p.clone(),
+                to: p,
+            },
+            Command::DocEdit {
+                doc: 1,
+                base_version: 0,
+                old_len: 0,
+                text: String::new(),
+            },
+            Command::DocSave { doc: 1 },
         ];
         let names: Vec<_> = samples.iter().map(Command::name).collect();
         assert_eq!(names, Command::ALL);
@@ -375,7 +452,19 @@ mod tests {
 
     #[test]
     fn nothing_that_trusts_executes_or_writes_is_in_the_enum() {
-        for name in Command::ALL {
+        // Stage 5 added the writes of files, exactly these five; everything else that writes stays out.
+        assert_eq!(
+            Command::ALL
+                .iter()
+                .filter(|n| n.starts_with("fs_create")
+                    || n.starts_with("fs_rename")
+                    || n.starts_with("doc_edit")
+                    || n.starts_with("doc_save"))
+                .copied()
+                .collect::<Vec<_>>(),
+            Command::WRITES
+        );
+        for name in Command::ALL.iter().filter(|n| !Command::WRITES.contains(n)) {
             for bad in [
                 "trust_set",
                 "trust_remove",
@@ -392,6 +481,9 @@ mod tests {
                 "fs_copy",
                 "doc_edit",
                 "doc_save",
+                "doc_save_all",
+                "fs_create_file_bytes",
+                "fs_set_writable",
                 "vcs_stage",
                 "vcs_commit",
                 "vcs_discard",
@@ -405,6 +497,29 @@ mod tests {
                 assert!(!name.contains(bad), "{name} contains {bad}");
             }
         }
+        for gone in [
+            "fs_delete",
+            "fs_copy",
+            "fs_copy_merge",
+            "fs_create_file_bytes",
+            "doc_save_all",
+        ] {
+            assert!(!Command::ALL.contains(&gone), "{gone}");
+        }
+    }
+
+    #[test]
+    fn an_edit_replaces_the_whole_text() {
+        let edit = Command::DocEdit {
+            doc: 4,
+            base_version: 2,
+            old_len: 7,
+            text: "new".into(),
+        };
+        assert_eq!(
+            edit.args(None),
+            json!({"doc": 4, "baseVersion": 2, "changes": {"changes": [{"from": 0, "to": 7, "insert": "new"}]}})
+        );
     }
 
     #[test]

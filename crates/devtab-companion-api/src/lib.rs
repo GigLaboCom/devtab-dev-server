@@ -19,6 +19,7 @@ pub mod frames;
 pub mod layout;
 pub mod limits;
 pub mod methods;
+pub mod platform;
 pub mod schema;
 
 /// The API version this companion speaks (`hello.api` lists what the extension speaks).

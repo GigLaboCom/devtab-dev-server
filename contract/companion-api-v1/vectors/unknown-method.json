@@ -2,11 +2,11 @@
   {
     "request": {
       "id": 35,
-      "method": "file.save",
+      "method": "git.commit",
       "params": {
-        "path": "x.txt",
+        "message": "x",
         "project": "p_abcdefgh23",
-        "text": "y"
+        "selection": []
       },
       "type": "call"
     },
@@ -14,7 +14,7 @@
       "error": {
         "code": "unknown-method",
         "data": {
-          "method": "file.save"
+          "method": "git.commit"
         },
         "message": "this companion does not offer that method"
       },

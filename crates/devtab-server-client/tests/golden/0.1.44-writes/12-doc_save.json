@@ -1,0 +1,11 @@
+{
+  "answer": {
+    "error": {
+      "kind": "invalidInput"
+    }
+  },
+  "args": {
+    "doc": 2
+  },
+  "command": "doc_save"
+}

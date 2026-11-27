@@ -7,7 +7,10 @@
 version = "0.1.44"
 protocol = 2
 
-[upstream]
+# One entry per system and architecture, keyed `<os>-<arch>` as Rust names them (`std::env::consts`). A system
+# without an entry runs no server: the supervisor reports that no server is pinned for it.
+
+[targets.macos-aarch64]
 # The release archive of openidea-server for macOS on Apple silicon, and the binary inside it.
 archive = "openidea-server-macos-aarch64.gz"
 archive_sha256 = "01d79a70bebf034ba0771134b7700ac10f08b5956678d08b2e526d0c3cd90748"

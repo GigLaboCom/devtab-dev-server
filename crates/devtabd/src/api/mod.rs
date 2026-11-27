@@ -7,6 +7,7 @@ pub mod classes;
 pub mod conn;
 pub mod events;
 pub mod files;
+pub mod files_write;
 pub mod git_read;
 pub mod hello;
 pub mod history_read;
@@ -25,7 +26,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// One call being answered.
 pub struct Call {
@@ -36,6 +37,16 @@ pub struct Call {
     pub project: Option<ProjectCtx>,
     pub cancel: Arc<AtomicBool>,
     seq: AtomicU64,
+    journal: Mutex<JournalNote>,
+}
+
+/// What the handler adds to the call's line in the journal.
+#[derive(Debug, Default)]
+struct JournalNote {
+    /// Without paths or contents: counts, rule names.
+    detail: Option<Value>,
+    /// No line for this call (an automatic save inside a session: counted, told when the session ends).
+    skip: bool,
 }
 
 /// Parses parameters strictly; the error names the offending field when serde does.
@@ -96,6 +107,53 @@ impl Call {
             ));
             Err(internal())
         }
+    }
+
+    /// A detail for the call's line in the journal (never a path, a name or a content).
+    pub fn journal_detail(&self, detail: Value) {
+        self.journal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .detail = Some(detail);
+    }
+
+    /// No line in the journal for this call (when it succeeds).
+    pub fn journal_skip(&self) {
+        self.journal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .skip = true;
+    }
+
+    fn journal_line(&self, outcome: &str, ms: u64) {
+        let note =
+            std::mem::take(&mut *self.journal.lock().unwrap_or_else(PoisonError::into_inner));
+        if note.skip && outcome == "ok" {
+            return;
+        }
+        self.sup.journal.record_detail(
+            "browser",
+            self.rule.name,
+            self.project.as_ref().map(|p| p.id.as_str()),
+            outcome,
+            ms,
+            note.detail,
+        );
+    }
+
+    /// One server command whose own errors the caller maps first (`alreadyExists` → `exists`, …); the rest as
+    /// [`Self::invoke`] maps them.
+    pub fn invoke_mapping(
+        &self,
+        command: &Command,
+        map: impl Fn(&ServerError) -> Option<ErrorBody>,
+    ) -> Result<Value, ErrorBody> {
+        self.allowed(command)?;
+        let window = &self.project()?.window;
+        self.sup
+            .server
+            .invoke(window, command)
+            .map_err(|e| map(&e).unwrap_or_else(|| self.server_error(&e)))
     }
 
     /// One server command in the project's window, if the method's allowlist names it.
@@ -258,6 +316,7 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         project,
         cancel: Arc::new(AtomicBool::new(false)),
         seq: AtomicU64::new(0),
+        journal: Mutex::new(JournalNote::default()),
     };
     if rule.streams || rule.waits {
         // Streaming calls and calls that may wait for the person run on their own thread so that `cancel` frames
@@ -266,7 +325,6 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         let _ = std::thread::Builder::new()
             .name("call-stream".into())
             .spawn(move || {
-                let pid = call.project.as_ref().map(|p| p.id.clone());
                 let result = (call.rule.handler)(&call, params);
                 call.conn
                     .cancels
@@ -274,21 +332,15 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
                     .unwrap_or_else(PoisonError::into_inner)
                     .remove(&call.id);
                 let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
-                sup.journal.record(
-                    "browser",
-                    call.rule.name,
-                    pid.as_deref(),
-                    outcome,
-                    sup.clock.now_ms().saturating_sub(started),
-                );
+                call.journal_line(outcome, sup.clock.now_ms().saturating_sub(started));
                 reply(&call.conn, call.id, result);
             });
         return;
     }
     let result = (rule.handler)(&call, params);
-    finish(
-        call.project.as_ref().map(|p| p.id.as_str()),
+    call.journal_line(
         result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok"),
+        sup.clock.now_ms().saturating_sub(started),
     );
     reply(conn, id, result);
 }

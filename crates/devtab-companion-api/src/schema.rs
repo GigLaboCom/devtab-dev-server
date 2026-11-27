@@ -7,11 +7,12 @@ use crate::errors::ErrorCode;
 use crate::events::EVENTS;
 use crate::limits::Limits;
 use crate::methods::{
-    ClassResult, CompanionState, DiffParams, DiffSides, Empty, EnvCaptured, FileText, FindParams,
-    FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject,
-    HistoryProjectParams, LocationSummary, NoParams, PathParams, PointParams, ProjectParams,
-    ProjectStateResult, ProjectSummary, RequestAddParams, RequestAdded, SearchDone, SearchFile,
-    SearchParams, TreeList,
+    ClassResult, CompanionState, CreateParams, Created, DeleteParams, Deleted, DiffParams,
+    DiffSides, Empty, EnvCaptured, FileText, FindParams, FoundFile, GitHunks, GitIdentity,
+    GitStatus, HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams, LocationSummary,
+    NoParams, PathParams, PointParams, ProjectParams, ProjectStateResult, ProjectSummary,
+    RenameParams, RequestAddParams, RequestAdded, SaveParams, Saved, SearchDone, SearchFile,
+    SearchParams, TreeList, Written,
 };
 use schemars::{Schema, schema_for};
 use serde_json::{Value, json};
@@ -232,6 +233,58 @@ pub const METHODS: &[MethodInfo] = &[
         result: || schema_for!(EnvCaptured),
         stream: None,
     },
+    MethodInfo {
+        name: "file.save",
+        scope: Scope::MineProject,
+        summary: "Writes a file's new text if the file is still the version `baseHash` names (else `conflict`); keeps \
+                  its encoding, byte order mark and line ends, and a \"before\" copy first.",
+        params: || schema_for!(SaveParams),
+        result: || schema_for!(Saved),
+        stream: None,
+    },
+    MethodInfo {
+        name: "file.create",
+        scope: Scope::MineProject,
+        summary: "Creates a file (and missing folders on the way) with a text; never over an existing one.",
+        params: || schema_for!(CreateParams),
+        result: || schema_for!(Created),
+        stream: None,
+    },
+    MethodInfo {
+        name: "folder.create",
+        scope: Scope::MineProject,
+        summary: "Creates a folder (and missing folders on the way); never over an existing one.",
+        params: || schema_for!(PathParams),
+        result: || schema_for!(Written),
+        stream: None,
+    },
+    MethodInfo {
+        name: "file.rename",
+        scope: Scope::MineProject,
+        summary: "Renames or moves a file or folder inside the project; both paths go through the write policy; never \
+                  over an existing entry.",
+        params: || schema_for!(RenameParams),
+        result: || schema_for!(Written),
+        stream: None,
+    },
+    MethodInfo {
+        name: "file.delete",
+        scope: Scope::MineProject,
+        summary: "Moves a file or folder to the Trash, or refuses with nothing deleted. This version has no Trash: \
+                  it answers `trash-unavailable` and is not listed in `welcome.methods`.",
+        params: || schema_for!(DeleteParams),
+        result: || schema_for!(Deleted),
+        stream: None,
+    },
+];
+
+/// The methods that write to a project. Every one needs a writable ("mine") project.
+pub const WRITE_METHODS: &[&str] = &[
+    "file.save",
+    "file.create",
+    "folder.create",
+    "file.rename",
+    "file.delete",
 ];
 
 /// The names of every method, as `welcome.methods` lists them.
@@ -397,6 +450,7 @@ pub fn api_markdown() -> String {
          project.\n\n",
     );
     classes_sections(&mut s);
+    writes_section(&mut s);
     reference_tables(&mut s);
     s
 }
@@ -412,7 +466,7 @@ fn classes_sections(s: &mut String) {
     );
     s.push_str("## Classes, trusted folders and confirmations\n\n");
     s.push_str(
-        "A project is `view` (read-only) or `mine` (writable; the methods that write come in later versions). \
+        "A project is `view` (read-only) or `mine` (writable: the page may also write files there). \
          `via` says how it got its class: `terminal` (a command in the person's terminal), `dialog` (the \
          companion's window), `location` (a trusted folder) or `person` (the person made it read-only; a trusted \
          folder does not raise it again). The person creates and removes trusted folders in a terminal \
@@ -432,6 +486,45 @@ fn classes_sections(s: &mut String) {
     );
 }
 
+/// The section of `docs/api.md` about writing files.
+fn writes_section(s: &mut String) {
+    s.push_str("## Writing files\n\n");
+    s.push_str(
+        "`file.save`, `file.create`, `folder.create`, `file.rename` and `file.delete` work only in a `mine` project \
+         (`not-mine` in a `view` one, before anything else is looked at). Every write goes through the write \
+         policy, on the canonical paths:\n\n\
+         - any segment that folds to `.git`, at any depth, is refused (`protected-path`, `rule: git-dir`) — a \
+           repository made of plain files inside the project would run its own configuration;\n\
+         - a symlink as the file written, renamed or deleted, or as a folder on the way out of the project, is \
+           refused (`protected-path`, `rule: symlink`; `outside-project`); after each write the companion checks \
+           again that what was written is a plain file inside the project, and answers `internal` and writes a line \
+           to its journal if not;\n\
+         - secrets (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …) are never written: `secret-file`, \
+           also for creating one, renaming to or from one, and a folder holding one;\n\
+         - new names have no control characters and do not end with a space or a dot (`invalid-path`);\n\
+         - files that run code or change what git runs (hooks, hook managers' configuration, `package.json`, tool \
+           settings, `.envrc`, …) are written like any file, and marked: the answer's `protected` names the rule, \
+           and the journal records the write with it.\n\n\
+         Before it writes, the companion keeps a \"before\" copy of what is there (compressed, in its own state \
+         folder, readable only by the person): one per editing session of a file — a session ends after 10 \
+         minutes without a write to the file, whatever `session` the page sends — and another whenever the file \
+         changed on disk since the companion last wrote it. Free space below `limits.diskFloorBytes` on the volume \
+         of the state or of the project, or the copies reaching `limits.snapshotBudgetBytes`, refuse the write \
+         (`disk-low`).\n\n\
+         `file.save` compares `baseHash` with the text on disk (decoded, `\\n` line ends) and writes only if they \
+         are equal; just before the server writes, the file is read once more, and a file changed in between is \
+         not overwritten (`conflict`). The file keeps its encoding, byte order mark and line ends; a file with \
+         mixed line ends (`file.read.lineEnding: mixed`) is written with the line end most of its lines had. A text \
+         the encoding cannot hold is refused (`not-encodable`), never written with replacement characters. New \
+         files are UTF-8 without a byte order mark, with LF; `.editorconfig` files are not applied (the companion \
+         turns EditorConfig off for its server, so that a save keeps the file's own line ends).\n\n\
+         `file.delete` moves to the Trash or deletes nothing (`trash-unavailable`). This version has no Trash, so \
+         `file.delete` is not listed in `welcome.methods` and always answers `trash-unavailable`.\n\n\
+         Writes are limited to `limits.writesPerSecond` for the whole companion and one `file.save` of a file per \
+         `limits.minSaveIntervalMs` (`rate-limited`).\n\n",
+    );
+}
+
 /// The tables of methods, events and errors of `docs/api.md`.
 fn reference_tables(s: &mut String) {
     s.push_str("## Methods\n\n| Method | Scope | What it does |\n|---|---|---|\n");
@@ -445,8 +538,8 @@ fn reference_tables(s: &mut String) {
         let _ = writeln!(s, "| `{}` | {scope} | {}{stream} |", m.name, m.summary);
     }
     s.push_str(
-        "\nA method not in this table — including every method that writes to a project, which later versions of \
-         the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion \
+        "\nA method not in this table — including the git writes and restoring from history, which later versions \
+         of the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion \
          offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.\n\n",
     );
     s.push_str("## Events\n\n| Event | When |\n|---|---|\n");
@@ -456,7 +549,7 @@ fn reference_tables(s: &mut String) {
     s.push_str("\n## Errors\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n");
     for c in ErrorCode::ALL {
         let since = if c.since() == "write" {
-            "later (writes)"
+            "later (git writes)"
         } else {
             "this version"
         };
@@ -489,15 +582,27 @@ mod tests {
     }
 
     #[test]
-    fn no_method_writes() {
+    fn only_the_file_writes_write_and_each_needs_a_writable_project() {
+        // Stage 5 added the writes of files; git writes, restore and trust are still not methods.
         for m in METHODS {
-            for word in [
-                "save", "create", "delete", "rename", "commit", "push", "rollback", "restore",
-                "trust",
-            ] {
+            let writes = ["save", "create", "delete", "rename"]
+                .iter()
+                .any(|w| m.name.contains(w));
+            assert_eq!(writes, WRITE_METHODS.contains(&m.name), "{}", m.name);
+            if writes {
+                assert_eq!(m.scope, Scope::MineProject, "{}", m.name);
+            }
+            for word in ["commit", "push", "rollback", "restore", "trust"] {
                 assert!(!m.name.contains(word), "{} looks like a write", m.name);
             }
         }
+        assert_eq!(
+            METHODS
+                .iter()
+                .filter(|m| WRITE_METHODS.contains(&m.name))
+                .count(),
+            WRITE_METHODS.len()
+        );
     }
 
     /// Every property name anywhere in a schema (definitions included).

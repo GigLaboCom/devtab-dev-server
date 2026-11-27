@@ -1,0 +1,11 @@
+{
+  "answer": {
+    "error": {
+      "kind": "alreadyExists"
+    }
+  },
+  "args": {
+    "path": "<ROOT>/notes/new.txt"
+  },
+  "command": "fs_create_file"
+}

@@ -1,0 +1,10 @@
+{
+  "answer": {
+    "result": null
+  },
+  "args": {
+    "from": "<ROOT>/notes/new.txt",
+    "to": "<ROOT>/notes/renamed.txt"
+  },
+  "command": "fs_rename"
+}

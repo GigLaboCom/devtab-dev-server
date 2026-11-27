@@ -13,6 +13,41 @@ use std::process::{Child, Command, Stdio};
 /// The fixed `PATH` of the server.
 pub const SERVER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
+/// The server's own settings (`<server home>/config/settings.toml`), written before every start; the companion owns
+/// that folder, and a change made there by hand is overwritten.
+///
+/// `EditorConfig` is off. With it on, the pinned server resolves `.editorconfig` files on every `doc_open` — in the
+/// project and in every folder above it, up to `/` — and takes `end_of_line` as the document's line ends: a CRLF
+/// file under `end_of_line = lf` reads as `lf` and is written back with LF, a file in a project below a folder
+/// whose `.editorconfig` says `crlf` gets CRLF, and new files get the `charset` BOM (`tests/editorconfig.rs` shows
+/// it). A save must keep the file's own line ends and encoding, so the server keeps what it finds in the file; new
+/// files are UTF-8 without a byte order mark, with LF.
+pub const SERVER_SETTINGS: &str = "\
+# Written by the DevTab.Dev companion before it starts the server; changes here are overwritten.
+[editor.codeStyle]
+editorconfig = false
+";
+
+/// Writes [`SERVER_SETTINGS`] into the server's state folder (created as needed).
+pub fn prepare_home(server_home: &Path) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    let config = server_home.join("config");
+    std::fs::create_dir_all(&config)?;
+    let file = config.join("settings.toml");
+    let tmp = config.join("settings.toml.devtab-tmp");
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(SERVER_SETTINGS.as_bytes())?;
+    }
+    std::fs::rename(tmp, file)
+}
+
 /// What the server's environment is made of.
 #[derive(Debug, Clone)]
 pub struct ServerEnv {
@@ -80,6 +115,7 @@ pub fn spawn(
 ) -> Result<Running, SpawnError> {
     pin.verify(&env.binary).map_err(SpawnError::Pin)?;
     std::fs::create_dir_all(&env.server_home).map_err(SpawnError::Io)?;
+    prepare_home(&env.server_home).map_err(SpawnError::Io)?;
     let stderr = open_log(&env.stderr_log).map_err(SpawnError::Io)?;
     let mut command = child_command(&env.binary, &env.vars(), stderr);
     command.arg("--stdio");
@@ -122,6 +158,22 @@ fn open_log(path: &Path) -> std::io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_server_s_settings_turn_editorconfig_off_and_are_rewritten() {
+        let dir = std::env::temp_dir().join(format!("devtab-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        prepare_home(&dir).unwrap();
+        let file = dir.join("config/settings.toml");
+        std::fs::write(&file, "[editor.codeStyle]\neditorconfig = true\n").unwrap();
+        prepare_home(&dir).unwrap();
+        let table: toml::Table = toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(
+            table["editor"]["codeStyle"]["editorconfig"],
+            toml::Value::Boolean(false)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_environment_is_explicit_and_never_trusts() {

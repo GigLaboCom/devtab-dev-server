@@ -1,0 +1,22 @@
+//! macOS: the state in `~/Library/Application Support`, a launchd agent in `~/Library/LaunchAgents`, browsers'
+//! Native Messaging hosts in their profile folders under `~/Library/Application Support`.
+
+/// The companion's state folder, relative to the home folder.
+pub const STATE_IN_HOME: &str = "Library/Application Support/DevTab.Dev";
+/// Where the supervisor's agent file goes, relative to the home folder.
+pub const AGENT_DIR_IN_HOME: &str = "Library/LaunchAgents";
+/// The program that loads the agent and asks it to start the supervisor.
+pub const SERVICE_MANAGER: &str = "/bin/launchctl";
+/// The folder holding the browsers' profile folders, relative to the home folder.
+pub const BROWSER_PROFILES_IN_HOME: &str = "Library/Application Support";
+/// Browsers and their profile folders inside [`BROWSER_PROFILES_IN_HOME`].
+pub const BROWSERS: &[(&str, &str)] = &[
+    ("Google Chrome", "Google/Chrome"),
+    ("Google Chrome Beta", "Google/Chrome Beta"),
+    ("Google Chrome Canary", "Google/Chrome Canary"),
+    ("Chromium", "Chromium"),
+    ("Brave", "BraveSoftware/Brave-Browser"),
+    ("Microsoft Edge", "Microsoft Edge"),
+];
+/// The folder inside a browser's profile folder that holds host manifests.
+pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";

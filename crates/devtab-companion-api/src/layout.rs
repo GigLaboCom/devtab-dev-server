@@ -11,7 +11,7 @@ pub const ADMIN_SOCKET: &str = "admin.sock";
 /// The state directory and what is in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    /// `~/Library/Application Support/DevTab.Dev`.
+    /// `~/Library/Application Support/DevTab.Dev` on macOS (`platform::STATE_IN_HOME`).
     pub root: PathBuf,
     pub home: PathBuf,
 }
@@ -19,7 +19,7 @@ pub struct Layout {
 impl Layout {
     pub fn for_home(home: &Path) -> Self {
         Self {
-            root: home.join("Library/Application Support/DevTab.Dev"),
+            root: home.join(crate::platform::STATE_IN_HOME),
             home: home.to_path_buf(),
         }
     }
@@ -59,6 +59,10 @@ impl Layout {
     pub fn server_home(&self) -> PathBuf {
         self.root.join("server-home")
     }
+    /// `snapshots/`: the companion's "before" copies of files, one folder per project (0700, files 0600).
+    pub fn snapshots(&self) -> PathBuf {
+        self.root.join("snapshots")
+    }
     /// `journal/`: the action journal.
     pub fn journal(&self) -> PathBuf {
         self.root.join("journal")
@@ -74,7 +78,7 @@ impl Layout {
     /// The launchd agent's property list.
     pub fn launch_agent_plist(&self) -> PathBuf {
         self.home
-            .join("Library/LaunchAgents")
+            .join(crate::platform::AGENT_DIR_IN_HOME)
             .join(format!("{}.plist", crate::LAUNCHD_LABEL))
     }
 

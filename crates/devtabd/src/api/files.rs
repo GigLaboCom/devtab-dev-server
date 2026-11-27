@@ -11,7 +11,7 @@ use devtab_server_client::types::{DocumentInfo, FileMatch, Probe};
 use devtab_server_client::{AbsPath, Command};
 use serde_json::{Value, json};
 use std::io::Read as _;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 
 /// A file's text as the server decoded it.
 pub struct DiskText {
@@ -40,26 +40,59 @@ pub fn binary(size: u64) -> ErrorBody {
     ErrorBody::new(ErrorCode::Binary, "the file is binary").with_data(json!({"size": size}))
 }
 
-fn line_ending(server: &str) -> LineEnding {
-    match server.to_ascii_lowercase().as_str() {
-        "lf" => LineEnding::Lf,
-        "crlf" => LineEnding::Crlf,
+/// The line ends of a file, counted in its bytes (not taken from the server, whose answer is the majority, and
+/// with `EditorConfig` would be a setting rather than the file). UTF-16 is counted in code units; every other encoding
+/// the server reads keeps CR and LF as single bytes that occur in no other character.
+pub fn line_ending_of(bytes: &[u8], encoding: &str) -> LineEnding {
+    let encoding = encoding.to_ascii_lowercase();
+    let units: Box<dyn Iterator<Item = u16>> = match encoding.as_str() {
+        "utf-16le" => Box::new(
+            bytes
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]])),
+        ),
+        "utf-16be" => Box::new(
+            bytes
+                .chunks_exact(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]])),
+        ),
+        _ => Box::new(bytes.iter().map(|&b| u16::from(b))),
+    };
+    let (mut lf, mut crlf, mut cr) = (0u64, 0u64, 0u64);
+    let mut after_cr = false;
+    for unit in units {
+        match unit {
+            0x0D => {
+                cr += u64::from(after_cr);
+                after_cr = true;
+            }
+            0x0A if after_cr => {
+                crlf += 1;
+                after_cr = false;
+            }
+            0x0A => lf += 1,
+            _ => {
+                cr += u64::from(after_cr);
+                after_cr = false;
+            }
+        }
+    }
+    cr += u64::from(after_cr);
+    match (lf, crlf, cr) {
+        (_, 0, 0) => LineEnding::Lf,
+        (0, _, 0) => LineEnding::Crlf,
         _ => LineEnding::Mixed,
     }
 }
 
-/// Whether the first bytes of a file contain a NUL (read without following a symlink).
-fn sniff_binary(path: &std::path::Path, limit: u64) -> Result<bool, ErrorBody> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
+/// The bytes of a regular file, read without following a symlink, at most `limit` + 1 of them.
+pub fn read_bytes(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, ErrorBody> {
+    let file = crate::sys::open_read_nofollow(path).map_err(|_| not_found())?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
         .map_err(|_| not_found())?;
-    let mut head = Vec::new();
-    file.take(limit)
-        .read_to_end(&mut head)
-        .map_err(|_| not_found())?;
-    Ok(head.contains(&0))
+    Ok(bytes)
 }
 
 /// Reads a regular file through the server's document layer (`fs_probe`, then `doc_open` / `doc_close`; in
@@ -74,7 +107,9 @@ pub fn read_disk(call: &Call, abs: &AbsPath) -> Result<Disk, ErrorBody> {
     if size > limits.max_text_bytes {
         return Err(too_large(size, limits.max_text_bytes));
     }
-    if sniff_binary(abs.as_path(), limits.binary_sniff_bytes)? {
+    let bytes = read_bytes(abs.as_path(), limits.max_text_bytes)?;
+    let sniffed = usize::try_from(limits.binary_sniff_bytes).unwrap_or(usize::MAX);
+    if bytes.iter().take(sniffed).any(|&b| b == 0) {
         return Ok(Disk::Binary { size });
     }
     let probe: Probe = call.invoke_as(&Command::FsProbe { path: abs.clone() })?;
@@ -87,7 +122,7 @@ pub fn read_disk(call: &Call, abs: &AbsPath) -> Result<Disk, ErrorBody> {
         return Err(too_large(doc.text.len() as u64, limits.max_text_bytes));
     }
     Ok(Disk::Text(DiskText {
-        line_ending: line_ending(&doc.line_ending),
+        line_ending: line_ending_of(&bytes, &doc.encoding),
         text: doc.text,
         encoding: doc.encoding,
         bom: doc.has_bom,
@@ -164,4 +199,31 @@ pub fn find(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         })
         .collect();
     to_value(&found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_ends_are_counted_in_the_file_s_bytes() {
+        assert_eq!(line_ending_of(b"a\nb\n", "utf-8"), LineEnding::Lf);
+        assert_eq!(line_ending_of(b"no line end", "utf-8"), LineEnding::Lf);
+        assert_eq!(
+            line_ending_of(b"a\r\nb\r\n", "windows-1252"),
+            LineEnding::Crlf
+        );
+        assert_eq!(line_ending_of(b"a\r\nb\n", "utf-8"), LineEnding::Mixed);
+        assert_eq!(line_ending_of(b"a\rb\r", "utf-8"), LineEnding::Mixed);
+        let utf16: Vec<u8> = "a\r\nb\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(line_ending_of(&utf16, "UTF-16LE"), LineEnding::Crlf);
+        let utf16: Vec<u8> = "\u{d0a}\n"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        assert_eq!(line_ending_of(&utf16, "utf-16be"), LineEnding::Lf);
+    }
 }

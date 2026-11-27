@@ -50,6 +50,12 @@ pub struct Probe {
 pub struct DocumentInfo {
     pub id: u64,
     pub text: String,
+    /// The document's version, for `doc_edit`.
+    #[serde(default)]
+    pub version: u32,
+    /// Opened read-only (the file is not writable on disk).
+    #[serde(default)]
+    pub read_only: bool,
     pub encoding: String,
     pub has_bom: bool,
     pub line_ending: String,

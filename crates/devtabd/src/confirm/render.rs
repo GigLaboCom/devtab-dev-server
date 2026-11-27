@@ -160,9 +160,10 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
                 .to_owned()
         }
         Asked::MakeWritable => {
-            "Writable (\"mine\"): companion versions that write let the page change and create files here, commit \
-             and push — a commit runs this repository's hooks; .git and secrets stay closed. This version does not \
-             write yet."
+            "Writable (\"mine\"): the page can change, create and rename files here — files that run code too \
+             (hooks, .envrc, package.json); only .git and secrets stay closed, and a copy of each file is kept before \
+             it is written. Later companion versions also commit and push, and a commit runs this repository's \
+             hooks."
                 .to_owned()
         }
         Asked::TrustFolder => {
@@ -366,9 +367,10 @@ mod tests {
             "  Branch:         feat/\\u{202e}x",
             "  Hooks:          pre-commit",
             "  This repository's config names programs: core.fsmonitor",
-            "Writable (\"mine\"): companion versions that write let the page change and create files here, commit \
-             and push — a commit runs this repository's hooks; .git and secrets stay closed. This version does not \
-             write yet.",
+            "Writable (\"mine\"): the page can change, create and rename files here — files that run code too \
+             (hooks, .envrc, package.json); only .git and secrets stay closed, and a copy of each file is kept before \
+             it is written. Later companion versions also commit and push, and a commit runs this repository's \
+             hooks.",
             "  [ ] Trust all projects in ~/work/mono/packages (not ticked)",
         ];
         assert_eq!(p.lines, expected);

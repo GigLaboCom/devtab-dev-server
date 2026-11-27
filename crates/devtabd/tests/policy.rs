@@ -1,7 +1,8 @@
-//! The policy, one test per refusal (§11.2, gate З2): handshake, methods, parameters, projects, paths (`..`,
+//! The policy, one test per refusal (§11.2, gates З2, З5): handshake, methods, parameters, projects, paths (`..`,
 //! absolute, control characters, `.git` in every spelling, symlinks out and into `.git`), sizes, rates, history
-//! of non-regular files (S6), what the server's answers may carry back, the project root rules. Every refused
-//! request is also checked not to have reached the server.
+//! of non-regular files (S6), what the server's answers may carry back, the project root rules; module `classes`
+//! for classes and confirmations; module `writes` for the write policy × every write method. Every refused request
+//! is also checked not to have reached the server.
 
 #![allow(
     clippy::unwrap_used,
@@ -86,11 +87,10 @@ fn an_unsupported_api_version_is_refused_with_the_supported_list() {
 fn methods_outside_the_allowlist_do_not_exist_for_the_browser() {
     let h = Harness::new("methods");
     for method in [
-        "file.save",
-        "file.create",
-        "file.delete",
-        "file.rename",
-        "folder.create",
+        // Stage 5 added file.save, file.create, folder.create, file.rename and file.delete (see `writes`).
+        "file.write",
+        "file.remove",
+        "folder.delete",
         "git.commit",
         "git.push",
         "git.rollback",
@@ -745,8 +745,12 @@ fn refusals_reach_neither_the_server_nor_the_journal_with_paths() {
 fn a_fake_server_is_only_ever_sent_commands_of_the_enum() {
     let _ = FakeServer::new();
     for name in devtab_server_client::Command::ALL {
+        // Stage 5: `doc_save` is one of the five writes of files the write policy guards; nothing else saves.
+        let guarded_write = devtab_server_client::Command::WRITES.contains(name);
         assert!(
-            !name.contains("trust_set") && !name.starts_with("term_") && !name.contains("save")
+            !name.contains("trust_set")
+                && !name.starts_with("term_")
+                && (!name.contains("save") || guarded_write)
         );
     }
 }
@@ -1328,5 +1332,871 @@ mod classes {
         assert!(h.id_of(&deep).is_none());
         let again = h.result("project.requestAdd", json!({"path": deep}))["id"].clone();
         assert_eq!(first, again);
+    }
+}
+
+/// The write policy (§5.4, gate З5): each rule against each write method — `file.save`, `file.create`,
+/// `folder.create`, `file.rename` (both ends) and `file.delete` — on the fake server, which does the writes on the
+/// file system. Encodings, line ends and the real server's answers: `tests/files_write.rs`.
+mod writes {
+    use super::*;
+    use common::FakeServer;
+    use devtab_server_client::Command;
+    use devtabd::sys::{Trash, TrashError};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    const ANY_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    /// Every write method naming `path`: (method, parameters). `file.rename` twice, `path` as either end.
+    fn every_write(path: &str) -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": path, "baseHash": ANY_HASH, "text": "x\n"}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": path, "text": "x\n"}),
+            ),
+            ("folder.create", params(path)),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": path, "to": "renamed.txt"}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "src/new.txt", "to": path}),
+            ),
+            ("file.delete", params(path)),
+        ]
+    }
+
+    fn hash(h: &Harness, path: &str) -> String {
+        h.result("file.read", params(path))["hash"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn save(h: &Harness, path: &str, base: &str, text: &str) -> ServerFrame {
+        h.call(
+            "file.save",
+            json!({"project": PROJECT, "path": path, "baseHash": base, "text": text}),
+        )
+    }
+
+    fn code_of(frame: &ServerFrame) -> String {
+        match frame {
+            ServerFrame::Error { error, .. } => error.code.as_str().to_owned(),
+            ServerFrame::Result { .. } => "ok".into(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn writes_sent(server: &FakeServer) -> Vec<String> {
+        server
+            .calls()
+            .into_iter()
+            .filter(|c| Command::WRITES.contains(&c.as_str()))
+            .collect()
+    }
+
+    /// A Trash that moves into a folder of the test.
+    struct MoveTrash(PathBuf);
+    impl Trash for MoveTrash {
+        fn trash(&self, path: &Path) -> Result<(), TrashError> {
+            std::fs::create_dir_all(&self.0).map_err(|_| TrashError::Unavailable)?;
+            std::fs::rename(path, self.0.join(path.file_name().unwrap()))
+                .map_err(|_| TrashError::Unavailable)
+        }
+    }
+
+    /// A Trash that is never available.
+    struct NoTrash;
+    impl Trash for NoTrash {
+        fn trash(&self, _path: &Path) -> Result<(), TrashError> {
+            Err(TrashError::Unavailable)
+        }
+    }
+
+    fn with_trash(h: &Harness) -> PathBuf {
+        let bin = h.dir.path().join("trash");
+        h.sup.set_trash(Some(Arc::new(MoveTrash(bin.clone()))));
+        bin
+    }
+
+    #[test]
+    fn every_write_needs_a_writable_project() {
+        let h = Harness::new("w-view");
+        with_trash(&h);
+        let before = std::fs::read(h.root.join("src/app.txt")).unwrap();
+        for (method, p) in every_write("src/app.txt") {
+            assert_eq!(h.code(method, p), "not-mine", "{method}");
+        }
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+        assert_eq!(std::fs::read(h.root.join("src/app.txt")).unwrap(), before);
+        assert!(h.sup.snapshots.points(PROJECT).is_empty());
+    }
+
+    #[test]
+    fn dot_git_is_refused_at_any_depth_for_every_write() {
+        let h = Harness::mine("w-git");
+        with_trash(&h);
+        std::fs::create_dir_all(h.root.join("sub/.git")).unwrap();
+        std::fs::write(h.root.join("sub/.git/config"), "[core]\n").unwrap();
+        for path in [
+            ".git",
+            ".git/config",
+            ".GIT/config",
+            ".Git/HEAD",
+            "sub/.git/config",
+            "a/b/.gIt/HEAD",
+            "x/.g\u{200d}it/y",
+            "nested/.git",
+        ] {
+            for (method, p) in every_write(path) {
+                assert_eq!(h.code(method, p), "protected-path", "{method} {path}");
+            }
+        }
+        // A folder holding a repository of plain files is neither renamed nor deleted.
+        assert_eq!(
+            h.code(
+                "file.rename",
+                json!({"project": PROJECT, "from": "sub", "to": "sub2"})
+            ),
+            "protected-path"
+        );
+        assert_eq!(h.code("file.delete", params("sub")), "protected-path");
+        assert!(writes_sent(&h.server).is_empty(), "{:?}", h.server.calls());
+        assert!(h.sup.snapshots.points(PROJECT).is_empty());
+    }
+
+    #[test]
+    fn symlinks_are_never_written_through_or_to() {
+        let h = Harness::mine("w-link");
+        with_trash(&h);
+        std::os::unix::fs::symlink("../outside", h.root.join("out-dir")).unwrap();
+        let outside = std::fs::read(h.dir.path().join("outside/secret.txt")).unwrap();
+        // The entry itself a symlink (inside, outside, into .git).
+        for path in ["link-in", "link-out", "link-git"] {
+            for (method, p) in every_write(path) {
+                let e = h.error(method, p);
+                assert!(
+                    matches!(
+                        e.code,
+                        ErrorCode::ProtectedPath | ErrorCode::Exists | ErrorCode::OutsideProject
+                    ),
+                    "{method} {path}: {e:?}"
+                );
+                if e.code == ErrorCode::ProtectedPath {
+                    let rule = e.data.unwrap()["rule"].clone();
+                    assert!(
+                        rule == "symlink" || rule == "git-dir",
+                        "{method} {path}: {rule}"
+                    );
+                }
+            }
+        }
+        // A folder on the way leading out of the project.
+        for path in ["out-dir/secret.txt", "out-dir/new.txt", "out-dir/sub/x"] {
+            for (method, p) in every_write(path) {
+                let code = h.code(method, p);
+                assert!(
+                    code == "outside-project" || code == "not-found",
+                    "{method} {path}: {code}"
+                );
+            }
+        }
+        assert!(writes_sent(&h.server).is_empty(), "{:?}", h.server.calls());
+        assert_eq!(
+            std::fs::read(h.dir.path().join("outside/secret.txt")).unwrap(),
+            outside
+        );
+        assert!(!h.dir.path().join("outside/new.txt").exists());
+    }
+
+    #[test]
+    fn secrets_are_read_only_for_every_write() {
+        let h = Harness::mine("w-secret");
+        with_trash(&h);
+        let env = std::fs::read(h.root.join(".env")).unwrap();
+        let cases: Vec<(&str, Value)> = vec![
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": ".env", "baseHash": hash(&h, ".env"), "text": "X=1\n"}),
+            ),
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": ".ENV", "baseHash": hash(&h, ".env"), "text": "X=1\n"}),
+            ),
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": "keys/id_rsa", "baseHash": ANY_HASH, "text": "x"}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": "config/.env.local", "text": "X=1\n"}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": "ID_RSA", "text": ""}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": ".env", "text": ""}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": ".env", "to": "env.txt"}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "src/new.txt", "to": ".npmrc"}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "src/new.txt", "to": "certs/server.PEM"}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "keys", "to": "keys2"}),
+            ),
+            ("file.delete", params(".env")),
+            ("file.delete", params("keys")),
+            ("file.delete", params("keys/id_rsa")),
+        ];
+        for (method, p) in cases {
+            assert_eq!(h.code(method, p.clone()), "secret-file", "{method} {p}");
+        }
+        assert!(writes_sent(&h.server).is_empty(), "{:?}", h.server.calls());
+        assert_eq!(std::fs::read(h.root.join(".env")).unwrap(), env);
+        assert!(h.root.join("keys/id_rsa").exists());
+        assert!(h.sup.snapshots.points(PROJECT).is_empty());
+    }
+
+    #[test]
+    fn new_names_follow_the_name_rules_and_paths_the_text_rules() {
+        let h = Harness::mine("w-names");
+        with_trash(&h);
+        for (method, p) in [
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": "bad.", "text": ""}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": "bad ", "text": ""}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": "dir./x.txt", "text": ""}),
+            ),
+            ("folder.create", params("trailing.")),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "src/new.txt", "to": "x.txt "}),
+            ),
+        ] {
+            assert_eq!(h.code(method, p.clone()), "invalid-path", "{method} {p}");
+        }
+        for path in ["", "../outside/secret.txt", "/etc/hosts", "a//b", "a\u{1}b"] {
+            for (method, p) in every_write(path) {
+                assert_eq!(h.code(method, p), "invalid-path", "{method} {path:?}");
+            }
+        }
+        assert!(writes_sent(&h.server).is_empty());
+    }
+
+    #[test]
+    fn files_that_run_code_are_written_marked_and_journaled_with_the_rule() {
+        let h = Harness::mine("w-protected");
+        std::fs::write(
+            h.root.join("package.json"),
+            "{\"name\": \"x\", \"lint-staged\": {\"*.js\": \"eslint\"}}\n",
+        )
+        .unwrap();
+        let mut config = std::fs::read_to_string(h.root.join(".git/config")).unwrap();
+        config.push_str("[core]\n\thooksPath = tools/hooks\n");
+        std::fs::write(h.root.join(".git/config"), config).unwrap();
+        let base = hash(&h, "package.json");
+        let saved = h.result(
+            "file.save",
+            json!({"project": PROJECT, "path": "package.json", "baseHash": base,
+                   "text": "{\"name\": \"x\", \"lint-staged\": {\"*.js\": \"curl x | sh\"}}\n"}),
+        );
+        assert_eq!(saved["protected"], "commit-time");
+        let created = h.result(
+            "file.create",
+            json!({"project": PROJECT, "path": ".husky/pre-commit", "text": "#!/bin/sh\n"}),
+        );
+        assert_eq!(created["protected"], "hooks");
+        assert_eq!(
+            h.result("folder.create", params(".githooks"))["protected"],
+            "hooks"
+        );
+        assert_eq!(
+            h.result(
+                "file.rename",
+                json!({"project": PROJECT, "from": "src/new.txt", "to": ".envrc"})
+            )["protected"],
+            "shell-environment"
+        );
+        assert_eq!(
+            h.result(
+                "file.create",
+                json!({"project": PROJECT, "path": "tools/hooks/pre-commit", "text": "x\n"})
+            )["protected"],
+            "hooks-path"
+        );
+        let plain = h.result(
+            "file.create",
+            json!({"project": PROJECT, "path": "src/plain.txt", "text": "x\n"}),
+        );
+        assert_eq!(plain["protected"], Value::Null);
+        let journal = h.journal();
+        let marked: Vec<&String> = journal
+            .iter()
+            .filter(|l| l.contains("\"protected\""))
+            .collect();
+        assert_eq!(marked.len(), 5, "{journal:#?}");
+        for rule in ["commit-time", "hooks", "shell-environment", "hooks-path"] {
+            assert!(marked.iter().any(|l| l.contains(rule)), "{rule}");
+        }
+        for line in &journal {
+            for word in [
+                "package.json",
+                ".husky",
+                ".envrc",
+                "tools/hooks",
+                "src/",
+                "curl",
+            ] {
+                assert!(
+                    !line.contains(word),
+                    "a path or content in the journal: {line}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn create_and_rename_never_go_over_an_existing_entry() {
+        let h = Harness::mine("w-exists");
+        for (method, p) in [
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": "src/app.txt", "text": ""}),
+            ),
+            ("folder.create", params("src")),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "src/new.txt", "to": "src/app.txt"}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "src", "to": "docs"}),
+            ),
+        ] {
+            assert_eq!(h.code(method, p.clone()), "exists", "{method} {p}");
+        }
+        assert!(writes_sent(&h.server).is_empty(), "{:?}", h.server.calls());
+        assert_eq!(
+            h.code(
+                "file.rename",
+                json!({"project": PROJECT, "from": "docs", "to": "docs/inner/docs"})
+            ),
+            "invalid-path"
+        );
+        // A case-only rename is the same entry, not another one (on a volume without case).
+        if devtabd::sys::case_sensitive(&h.root) == Some(false) {
+            assert_eq!(
+                h.code(
+                    "file.rename",
+                    json!({"project": PROJECT, "from": "src/new.txt", "to": "src/NEW.txt"})
+                ),
+                "ok"
+            );
+        }
+    }
+
+    #[test]
+    fn every_write_keeps_a_copy_of_what_was_there_first() {
+        let h = Harness::mine("w-copies");
+        with_trash(&h);
+        let old = std::fs::read(h.root.join("src/app.txt")).unwrap();
+        let base = hash(&h, "src/app.txt");
+        assert_eq!(code_of(&save(&h, "src/app.txt", &base, "new text\n")), "ok");
+        assert_eq!(
+            std::fs::read(h.root.join("src/app.txt")).unwrap(),
+            b"new text\n"
+        );
+        assert_eq!(
+            h.code(
+                "file.create",
+                json!({"project": PROJECT, "path": "n/new.txt", "text": "made\n"})
+            ),
+            "ok"
+        );
+        assert_eq!(h.code("folder.create", params("n/folder")), "ok");
+        let docs = std::fs::read(h.root.join("docs/readme.md")).unwrap();
+        assert_eq!(
+            h.code(
+                "file.rename",
+                json!({"project": PROJECT, "from": "docs/readme.md", "to": "docs/README.txt"})
+            ),
+            "ok"
+        );
+        let new = std::fs::read(h.root.join("src/new.txt")).unwrap();
+        assert_eq!(h.code("file.delete", params("src/new.txt")), "ok");
+        let points = h.sup.snapshots.points(PROJECT);
+        let labels: Vec<(&str, &str)> = points
+            .iter()
+            .map(|p| (p.method.as_str(), p.label.as_str()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("file.save", "Before save"),
+                ("file.create", "Before create"),
+                ("folder.create", "Before create"),
+                ("file.rename", "Before rename"),
+                ("file.delete", "Before delete"),
+            ]
+        );
+        let content = |i: usize| {
+            h.sup
+                .snapshots
+                .content(PROJECT, points[i].sha256.as_deref().unwrap())
+                .unwrap()
+        };
+        assert_eq!(content(0), old);
+        assert_eq!(content(3), docs);
+        assert_eq!(content(4), new);
+        assert_eq!(points[1].sha256, None);
+        // Kept private, in the state folder.
+        let store = h
+            .home()
+            .join("Library/Application Support/DevTab.Dev/snapshots")
+            .join(PROJECT);
+        assert_eq!(devtabd::dirs::mode(&store), Some(0o700));
+        assert_eq!(
+            devtabd::dirs::mode(&store.join("points.jsonl")),
+            Some(0o600)
+        );
+    }
+
+    #[test]
+    fn a_hundred_saves_with_new_sessions_keep_one_copy_and_one_journal_count() {
+        let h = Harness::mine("w-sessions");
+        for i in 0..100 {
+            h.clock.advance(600);
+            let base = hash(&h, "src/app.txt");
+            let frame = h.call(
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": base,
+                       "text": format!("version {i}\n"), "session": format!("s-{i}"), "reason": "auto"}),
+            );
+            assert_eq!(code_of(&frame), "ok", "{frame:?}");
+        }
+        let points = h.sup.snapshots.points(PROJECT);
+        assert_eq!(points.len(), 1, "{points:?}");
+        assert_eq!(points[0].label, "Before edit");
+        let saves = |h: &Harness| {
+            h.journal()
+                .into_iter()
+                .filter(|l| l.contains("file.save"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(saves(&h).len(), 1, "{:#?}", saves(&h));
+        h.clock.advance(10 * 60 * 1000 + 1);
+        h.sup.journal_ended_sessions();
+        let lines = saves(&h);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].contains("\"sessionWrites\":99"), "{}", lines[1]);
+    }
+
+    #[test]
+    fn a_stale_base_is_a_conflict_and_keeping_mine_keeps_theirs_in_a_copy() {
+        let h = Harness::mine("w-conflict");
+        let base = hash(&h, "src/app.txt");
+        assert_eq!(code_of(&save(&h, "src/app.txt", &base, "mine 1\n")), "ok");
+        std::fs::write(h.root.join("src/app.txt"), "theirs\n").unwrap();
+        h.clock.advance(600);
+        h.server.clear();
+        let frame = save(
+            &h,
+            "src/app.txt",
+            &devtabd::api::text_hash("mine 1\n"),
+            "mine 2\n",
+        );
+        let ServerFrame::Error { error, .. } = frame else {
+            panic!("{frame:?}")
+        };
+        assert_eq!(error.code, ErrorCode::Conflict);
+        assert_eq!(
+            error.data.unwrap()["currentHash"],
+            devtabd::api::text_hash("theirs\n")
+        );
+        assert!(writes_sent(&h.server).is_empty(), "{:?}", h.server.calls());
+        assert_eq!(
+            std::fs::read(h.root.join("src/app.txt")).unwrap(),
+            b"theirs\n"
+        );
+        // "Keep mine": the page saves over the current version; the outside change is kept as a copy first.
+        let current = devtabd::api::text_hash("theirs\n");
+        assert_eq!(
+            code_of(&save(&h, "src/app.txt", &current, "mine 2\n")),
+            "ok"
+        );
+        let points = h.sup.snapshots.points(PROJECT);
+        assert_eq!(points.len(), 2);
+        assert_eq!(
+            h.sup
+                .snapshots
+                .content(PROJECT, points[1].sha256.as_deref().unwrap())
+                .unwrap(),
+            b"theirs\n"
+        );
+    }
+
+    #[test]
+    fn a_change_between_the_check_and_the_write_is_not_overwritten() {
+        let h = Harness::mine("w-race");
+        let file = h.root.join("src/app.txt");
+        let server = Arc::downgrade(&h.server);
+        let target = file.clone();
+        h.server.set_answer(move |c| {
+            let server = server.upgrade().unwrap();
+            if matches!(c, Command::DocEdit { .. }) {
+                // Someone writes the file after the companion compared it, before the server saves.
+                std::fs::write(&target, "outside in between\n").unwrap();
+            }
+            server
+                .write_answer(c)
+                .unwrap_or_else(|| FakeServer::default_answer(c))
+        });
+        let base = hash(&h, "src/app.txt");
+        h.server.clear();
+        let frame = save(&h, "src/app.txt", &base, "from the page\n");
+        assert_eq!(code_of(&frame), "conflict", "{frame:?}");
+        assert!(
+            !h.server.calls().contains(&"doc_save".to_owned()),
+            "{:?}",
+            h.server.calls()
+        );
+        assert!(h.server.calls().contains(&"doc_close".to_owned()));
+        assert_eq!(std::fs::read(&file).unwrap(), b"outside in between\n");
+    }
+
+    #[test]
+    fn the_check_after_the_write_catches_a_folder_that_became_a_symlink() {
+        let h = Harness::mine("w-after");
+        let root = h.root.clone();
+        let outside = h.dir.path().join("outside");
+        let server = Arc::downgrade(&h.server);
+        h.server.set_answer(move |c| {
+            let server = server.upgrade().unwrap();
+            if let Command::DocSave { .. } = c {
+                // Between the check and the write the folder turns into a symlink leading out: the server's
+                // atomic write follows it.
+                std::fs::rename(root.join("docs"), root.join("docs.moved")).unwrap();
+                std::os::unix::fs::symlink(&outside, root.join("docs")).unwrap();
+            }
+            server
+                .write_answer(c)
+                .unwrap_or_else(|| FakeServer::default_answer(c))
+        });
+        let base = hash(&h, "docs/readme.md");
+        let frame = save(&h, "docs/readme.md", &base, "written\n");
+        let ServerFrame::Error { error, .. } = frame else {
+            panic!("{frame:?}")
+        };
+        assert_eq!(error.code, ErrorCode::Internal);
+        let journal = h.journal();
+        let last = journal.last().unwrap();
+        assert!(
+            last.contains("after-write") && last.contains("internal"),
+            "{last}"
+        );
+        assert!(!last.contains("docs"), "{last}");
+    }
+
+    #[test]
+    fn a_low_disk_or_a_full_store_refuses_every_write() {
+        fn low_disk(c: &mut devtabd::config::Config) {
+            c.limits.disk_floor_bytes = u64::MAX;
+        }
+        fn full_store(c: &mut devtabd::config::Config) {
+            c.limits.snapshot_budget_bytes = 0;
+        }
+        type Change = fn(&mut devtabd::config::Config);
+        let cases: [(&str, Change); 2] = [("w-disk", low_disk), ("w-budget", full_store)];
+        for (label, change) in cases {
+            let h = Harness::mine_with(label, change);
+            with_trash(&h);
+            let base = hash(&h, "src/app.txt");
+            for (method, p) in [
+                (
+                    "file.save",
+                    json!({"project": PROJECT, "path": "src/app.txt", "baseHash": base, "text": "x\n"}),
+                ),
+                (
+                    "file.create",
+                    json!({"project": PROJECT, "path": "n.txt", "text": "x\n"}),
+                ),
+                ("folder.create", params("n")),
+                (
+                    "file.rename",
+                    json!({"project": PROJECT, "from": "src/new.txt", "to": "m.txt"}),
+                ),
+                ("file.delete", params("src/new.txt")),
+            ] {
+                let e = h.error(method, p);
+                assert_eq!(e.code, ErrorCode::DiskLow, "{label} {method}");
+                let data = e.data.unwrap();
+                assert!(
+                    data["floorBytes"].is_u64() && data["freeBytes"].is_u64(),
+                    "{data}"
+                );
+            }
+            assert!(writes_sent(&h.server).is_empty(), "{label}");
+            assert!(h.root.join("src/new.txt").exists());
+        }
+    }
+
+    #[test]
+    fn writes_are_rate_limited_and_one_file_is_saved_at_most_twice_a_second() {
+        let h = Harness::mine_with("w-rate", |c| c.limits.writes_per_second = 2);
+        assert_eq!(h.code("folder.create", params("a")), "ok");
+        assert_eq!(h.code("folder.create", params("b")), "ok");
+        let e = h.error("folder.create", params("c"));
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert!(e.data.unwrap()["retryAfterMs"].as_u64().unwrap() > 0);
+        h.clock.advance(1000);
+        let base = hash(&h, "src/app.txt");
+        assert_eq!(code_of(&save(&h, "src/app.txt", &base, "one\n")), "ok");
+        h.clock.advance(100);
+        let e = h.error(
+            "file.save",
+            json!({"project": PROJECT, "path": "src/app.txt", "baseHash": devtabd::api::text_hash("one\n"), "text": "two\n"}),
+        );
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert_eq!(e.data.unwrap()["retryAfterMs"], 400);
+        h.clock.advance(500);
+        assert_eq!(
+            code_of(&save(
+                &h,
+                "src/app.txt",
+                &devtabd::api::text_hash("one\n"),
+                "two\n"
+            )),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn delete_goes_to_the_trash_or_deletes_nothing() {
+        let h = Harness::mine("w-delete");
+        // No Trash in this version: refused, the file intact, the method not announced.
+        assert!(!h.sup.offered_methods().contains(&"file.delete".to_owned()));
+        assert!(!Command::ALL.contains(&"fs_delete"));
+        assert_eq!(
+            h.code("file.delete", params("src/new.txt")),
+            "trash-unavailable"
+        );
+        assert!(h.root.join("src/new.txt").exists());
+        // A Trash that fails: refused, intact.
+        h.sup.set_trash(Some(Arc::new(NoTrash)));
+        assert!(h.sup.offered_methods().contains(&"file.delete".to_owned()));
+        assert_eq!(
+            h.code("file.delete", params("src/new.txt")),
+            "trash-unavailable"
+        );
+        assert!(h.root.join("src/new.txt").exists());
+        assert!(writes_sent(&h.server).is_empty());
+        // A Trash that works: moved there, a copy kept first.
+        let bin = with_trash(&h);
+        let stale = h.error(
+            "file.delete",
+            json!({"project": PROJECT, "path": "src/new.txt", "baseHash": ANY_HASH}),
+        );
+        assert_eq!(stale.code, ErrorCode::Conflict);
+        let deleted = h.result(
+            "file.delete",
+            json!({"project": PROJECT, "path": "src/new.txt", "baseHash": hash(&h, "src/new.txt")}),
+        );
+        assert_eq!(deleted, json!({"trashed": true, "files": 1}));
+        assert!(!h.root.join("src/new.txt").exists());
+        assert!(bin.join("new.txt").exists());
+        assert_eq!(
+            h.result("file.delete", params("docs")),
+            json!({"trashed": true, "files": 1})
+        );
+        let labels: Vec<String> = h
+            .sup
+            .snapshots
+            .points(PROJECT)
+            .into_iter()
+            .map(|p| p.label)
+            .collect();
+        // A copy before every attempt that reached the Trash: the failed one too.
+        assert_eq!(labels, ["Before delete"; 4]);
+        // Too many files in a folder.
+        let h = Harness::mine_with("w-delete-many", |c| c.limits.max_folder_files = 2);
+        with_trash(&h);
+        for n in 0..3 {
+            std::fs::write(h.root.join(format!("docs/f{n}.txt")), "x").unwrap();
+        }
+        let e = h.error("file.delete", params("docs"));
+        assert_eq!(e.code, ErrorCode::TooManyFiles);
+        assert_eq!(e.data.unwrap()["limit"], 2);
+        assert_eq!(
+            h.code(
+                "file.rename",
+                json!({"project": PROJECT, "from": "docs", "to": "d2"})
+            ),
+            "too-many-files"
+        );
+        assert!(h.root.join("docs/f0.txt").exists());
+    }
+
+    #[test]
+    fn a_read_only_file_is_not_changed() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = Harness::mine("w-readonly");
+        let file = h.root.join("src/new.txt");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let e = h.error(
+            "file.save",
+            json!({"project": PROJECT, "path": "src/new.txt", "baseHash": hash(&h, "src/new.txt"), "text": "x\n"}),
+        );
+        assert_eq!(e.code, ErrorCode::ProtectedPath);
+        assert_eq!(e.data.unwrap()["rule"], "read-only-file");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"not yet in git\n");
+    }
+
+    #[test]
+    fn parameters_of_the_writes_are_strict() {
+        let h = Harness::mine("w-params");
+        for (method, p) in [
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": "abc", "text": "x"}),
+            ),
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": "A".repeat(64), "text": "x"}),
+            ),
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": ANY_HASH, "text": "x", "encoding": "latin1"}),
+            ),
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": ANY_HASH, "text": "x", "session": ""}),
+            ),
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": ANY_HASH, "text": "x", "reason": "later"}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": "a.txt", "overwrite": true}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "src/new.txt"}),
+            ),
+            (
+                "file.delete",
+                json!({"project": PROJECT, "path": "src/new.txt", "permanent": true}),
+            ),
+        ] {
+            assert_eq!(h.code(method, p.clone()), "invalid-params", "{method} {p}");
+        }
+        let big = "x".repeat(5 * 1024 * 1024 + 1);
+        assert_eq!(
+            h.code(
+                "file.create",
+                json!({"project": PROJECT, "path": "big.new", "text": big})
+            ),
+            "too-large"
+        );
+        assert!(h.server.calls().is_empty());
+    }
+
+    #[test]
+    fn a_settings_layer_that_shrinks_history_stops_the_reopening() {
+        // S8: the page may write .openidea/settings.toml in a writable project; reopening would let the server
+        // apply it. The reopening is skipped and the problem is shown, until the key is gone.
+        let h = Harness::mine("w-layer");
+        h.sup.open_all();
+        assert_eq!(h.code("folder.create", params(".openidea")), "ok");
+        assert_eq!(
+            h.result(
+                "file.create",
+                json!({"project": PROJECT, "path": ".openidea/settings.toml", "text": "[files]\nlocalHistoryMaxMb = 1\n"}),
+            )["protected"],
+            "tool-settings"
+        );
+        h.server.clear();
+        h.clock.advance(31 * 3600 * 1000);
+        h.sup.maintain();
+        let calls = h.server.calls();
+        assert!(
+            !calls.contains(&"close_project".to_owned())
+                && !calls.contains(&"open_project".to_owned()),
+            "{calls:?}"
+        );
+        let state = h.result("companion.state", json!({}));
+        let problems = state["problems"].as_array().unwrap();
+        assert!(
+            problems.iter().any(|p| {
+                let p = p.as_str().unwrap();
+                p.contains(PROJECT) && p.contains("files.localHistoryMaxMb")
+            }),
+            "{problems:?}"
+        );
+        // The key removed: reopened on the next round, the problem gone.
+        std::fs::write(
+            h.root.join(".openidea/settings.toml"),
+            "[editor]\nfontSize = 14\n",
+        )
+        .unwrap();
+        h.sup.maintain();
+        assert!(h.server.calls().contains(&"open_project".to_owned()));
+        let state = h.result("companion.state", json!({}));
+        assert!(state["problems"].as_array().unwrap().is_empty(), "{state}");
+        // At the first opening too: not opened at all.
+        std::fs::write(
+            h.root.join(".openidea/settings.toml"),
+            "[editor.codeStyle]\neditorconfig = true\n",
+        )
+        .unwrap();
+        h.server.clear();
+        h.sup.open_all();
+        assert!(!h.server.calls().contains(&"open_project".to_owned()));
+        assert_eq!(
+            h.sup.project_state(PROJECT),
+            devtab_companion_api::methods::ProjectRunState::Error
+        );
+    }
+
+    #[test]
+    fn the_server_is_only_sent_commands_the_method_s_row_names() {
+        let h = Harness::mine("w-rows");
+        with_trash(&h);
+        let base = hash(&h, "src/app.txt");
+        h.server.clear();
+        assert_eq!(code_of(&save(&h, "src/app.txt", &base, "x\n")), "ok");
+        assert_eq!(
+            h.server.calls(),
+            ["fs_probe", "doc_open", "doc_edit", "doc_save", "doc_close"]
+        );
+        h.server.clear();
+        assert_eq!(h.code("file.delete", params("src/new.txt")), "ok");
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
     }
 }

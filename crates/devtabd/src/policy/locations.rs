@@ -33,27 +33,13 @@ fn refuse<T>(text: impl Into<String>) -> Result<T, Refused> {
     Err(Refused(text.into()))
 }
 
-/// Folders under the home folder that are never trusted, and nothing inside them either.
-const NEVER_INSIDE_HOME: &[&str] = &["Library", ".ssh", ".gnupg", ".config", ".aws", ".kube"];
+/// Folders under the home folder that are never trusted, and nothing inside them either (the system's list).
+const NEVER_INSIDE_HOME: &[&str] = sys::folders::PRIVATE_IN_HOME;
 /// Folders under the home folder that are never trusted themselves (they are synced, downloads land in them);
 /// a folder inside them can be.
-const NEVER_ITSELF_IN_HOME: &[&str] = &["Desktop", "Documents", "Downloads"];
+const NEVER_ITSELF_IN_HOME: &[&str] = sys::folders::SYNCED_IN_HOME;
 /// System folders: never trusted, nor anything inside them (unless the home folder itself is inside one).
-const SYSTEM: &[&str] = &[
-    "/System",
-    "/usr",
-    "/etc",
-    "/private",
-    "/var",
-    "/tmp",
-    "/bin",
-    "/sbin",
-    "/dev",
-    "/opt",
-    "/cores",
-    "/Library",
-    "/Applications",
-];
+const SYSTEM: &[&str] = sys::folders::SYSTEM_NEVER_TRUSTED;
 
 /// The rules' context.
 pub struct FolderRules<'a> {
@@ -86,10 +72,10 @@ pub fn check_folder(path: &Path, rules: &FolderRules<'_>) -> Result<PathBuf, Ref
             if folder == home { "~" } else { "this folder" }
         ));
     }
-    if folder == Path::new("/Users") || folder == Path::new("/Volumes") {
+    if folder == Path::new(sys::folders::HOMES) || folder == Path::new(sys::folders::VOLUMES) {
         return refuse(format!("{} {too_broad}", folder.display()));
     }
-    if folder.parent() == Some(Path::new("/Volumes")) {
+    if folder.parent() == Some(Path::new(sys::folders::VOLUMES)) {
         return refuse(format!("the root of a volume {too_broad}"));
     }
     for name in NEVER_INSIDE_HOME {

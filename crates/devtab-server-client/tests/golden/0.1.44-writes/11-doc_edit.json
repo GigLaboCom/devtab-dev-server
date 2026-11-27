@@ -1,0 +1,19 @@
+{
+  "answer": {
+    "result": 1
+  },
+  "args": {
+    "baseVersion": 0,
+    "changes": {
+      "changes": [
+        {
+          "from": 0,
+          "insert": "snow ☃\n",
+          "to": 13
+        }
+      ]
+    },
+    "doc": 2
+  },
+  "command": "doc_edit"
+}

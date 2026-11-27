@@ -10,9 +10,9 @@ Adds a git repository to the companion. The extension\*(Aqs Projects page can th
 .PP
 Classes:
   view   read\-only, the default outside trusted folders: the page reads, nothing more.
-  mine   writable, with \-\-write or inside a writable trusted folder (`devtab trust`). Later companion versions let
-         the page change and create files in writable projects, commit and push — a commit runs the repository\*(Aqs
-         hooks. This version does not write yet.
+  mine   writable, with \-\-write or inside a writable trusted folder (`devtab trust`): the page may also save,
+         create and rename files — never secrets or anything under .git, a copy kept before each write. Later
+         companion versions add commit and push — a commit runs the repository\*(Aqs hooks.
 An added project with \-\-write becomes writable. A project you made read\-only (`devtab read\-only`) stays read\-only inside a trusted folder until you run \-\-write.
 .PP
 Without a window: the current folder or a folder inside it (your home folder as the current folder does not count: it says nothing about which project you mean); with \-\-write also a folder inside a writable trusted folder. For another folder, \-\-write asks you on this terminal to type the folder\*(Aqs name; without a terminal it is refused (another program could run devtab too). A read\-only add needs no confirmation.
@@ -21,7 +21,7 @@ The folder must be a git repository (a .git folder, or a worktree whose main rep
 .PP
 What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml; the server starts keeping a local history of the project\*(Aqs files (in the companion\*(Aqs state folder).
 .PP
-What the browser page can do now: read every file of this project, secrets included; with \-\-write, what later versions allow in writable projects.
+What the browser page can do now: read every file of this project, secrets included; with \-\-write, also save, create and rename its files (secrets and .git never), including files that run code such as hooks and .envrc.
 .PP
 To undo: `devtab read\-only` takes writing back; `devtab remove` removes the project.
 .SH OPTIONS

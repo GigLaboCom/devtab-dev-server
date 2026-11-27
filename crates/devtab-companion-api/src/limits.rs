@@ -44,6 +44,19 @@ pub struct Limits {
     pub reads_per_second: u64,
     /// Searches running at once on one connection.
     pub searches_per_connection: u64,
+    /// Write calls per second, for the whole supervisor (`rate-limited` above it).
+    pub writes_per_second: u64,
+    /// Least time between two `file.save` of one file, in milliseconds (`rate-limited` sooner).
+    pub min_save_interval_ms: u64,
+    /// A file's editing session ends after this many milliseconds without a write to it; a new session starts with
+    /// a new "before" copy.
+    pub edit_session_ms: u64,
+    /// Most files in a folder that is renamed or deleted (`too-many-files` above it).
+    pub max_folder_files: u64,
+    /// Most bytes of the companion's "before" copies, for all projects together (`disk-low` once reached).
+    pub snapshot_budget_bytes: u64,
+    /// Least free space on the volume of the companion's state or of the project (`disk-low` below it).
+    pub disk_floor_bytes: u64,
 }
 
 impl Default for Limits {
@@ -66,6 +79,12 @@ impl Default for Limits {
             max_browser_connections: 4,
             reads_per_second: 50,
             searches_per_connection: 1,
+            writes_per_second: 10,
+            min_save_interval_ms: 500,
+            edit_session_ms: 10 * 60 * 1000,
+            max_folder_files: 2000,
+            snapshot_budget_bytes: 2048 * MIB,
+            disk_floor_bytes: 2048 * MIB,
         }
     }
 }

@@ -23,20 +23,10 @@ pub struct RootRules<'a> {
     pub added: &'a [PathBuf],
 }
 
-/// Folders under the home folder that never hold a project.
-const SENSITIVE_UNDER_HOME: &[&str] = &["Library", ".ssh", ".gnupg", ".config", ".aws", ".kube"];
-/// System folders that never hold a project.
-const SYSTEM: &[&str] = &[
-    "/System",
-    "/usr",
-    "/etc",
-    "/private",
-    "/bin",
-    "/sbin",
-    "/dev",
-    "/Library",
-    "/Applications",
-];
+/// Folders under the home folder that never hold a project (the system's list).
+const SENSITIVE_UNDER_HOME: &[&str] = sys::folders::PRIVATE_IN_HOME;
+/// System folders that never hold a project (the system's list).
+const SYSTEM: &[&str] = sys::folders::SYSTEM_WITHOUT_PROJECTS;
 
 fn refuse(text: impl Into<String>) -> Result<PathBuf, RootRefused> {
     Err(RootRefused(text.into()))

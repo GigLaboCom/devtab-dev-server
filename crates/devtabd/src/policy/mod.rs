@@ -2,9 +2,12 @@
 
 pub mod allowlist;
 pub mod classes;
+pub mod delete;
 pub mod fold;
 pub mod limits;
 pub mod locations;
 pub mod paths;
+pub mod project_settings;
 pub mod roots;
 pub mod secrets;
+pub mod write;

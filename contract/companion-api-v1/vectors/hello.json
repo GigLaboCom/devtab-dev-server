@@ -36,7 +36,11 @@
         "project.requestMine",
         "project.setView",
         "project.remove",
-        "env.requestCapture"
+        "env.requestCapture",
+        "file.save",
+        "file.create",
+        "folder.create",
+        "file.rename"
       ],
       "platform": "macos",
       "server": "0.1.44",

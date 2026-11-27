@@ -33,14 +33,14 @@
     {
       "code": "protected-path",
       "data": "{rule}",
-      "description": "The path is in a protected place: any segment that folds to `.git` is never read, shown or written.",
+      "description": "The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused.",
       "since": "read"
     },
     {
       "code": "secret-file",
       "data": "—",
-      "description": "A write to a secret file (secrets are readable, never written from the browser).",
-      "since": "write"
+      "description": "A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting.",
+      "since": "files"
     },
     {
       "code": "not-mine",
@@ -69,20 +69,20 @@
     {
       "code": "too-many-files",
       "data": "{size, limit}",
-      "description": "A folder with too many files for the operation.",
-      "since": "write"
+      "description": "A folder with too many files for the operation (`limits.maxFolderFiles`).",
+      "since": "files"
     },
     {
       "code": "conflict",
       "data": "{currentHash}",
-      "description": "The file changed since `baseHash`.",
-      "since": "write"
+      "description": "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now.",
+      "since": "files"
     },
     {
       "code": "exists",
       "data": "—",
-      "description": "Create or rename over an existing file.",
-      "since": "write"
+      "description": "Create or rename over an existing file or folder.",
+      "since": "files"
     },
     {
       "code": "stale-selection",
@@ -237,8 +237,8 @@
     {
       "code": "trash-unavailable",
       "data": "—",
-      "description": "The Trash is unavailable; nothing was deleted.",
-      "since": "write"
+      "description": "The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`.",
+      "since": "files"
     },
     {
       "code": "confirmation-required",
@@ -248,9 +248,15 @@
     },
     {
       "code": "disk-low",
-      "data": "{freeBytes, floorBytes}",
-      "description": "Free disk space is below the floor; writes and snapshots are refused.",
-      "since": "write"
+      "data": "{freeBytes, floorBytes, usedBytes, budgetBytes}",
+      "description": "Free disk space is below the floor, or the companion's \"before\" copies reached their budget; nothing was written.",
+      "since": "files"
+    },
+    {
+      "code": "not-encodable",
+      "data": "{encoding}",
+      "description": "The text has characters the file's encoding cannot hold; nothing was written.",
+      "since": "files"
     },
     {
       "code": "not-running",

@@ -13,7 +13,7 @@ use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
 use devtab_companion_api::methods::{ProjectClass, ProjectRunState, Via};
 use devtab_server_client::{AbsPath, Command, Window};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -52,8 +52,20 @@ pub struct Supervisor {
     pub journal: Journal,
     pub log: Arc<DebugLog>,
     pub reads: RateLimiter,
+    /// Writes, for the whole supervisor (§4.8, S16).
+    pub writes: RateLimiter,
+    /// One write at a time: the check of a file and the server's write of it are not interleaved with another
+    /// write.
+    pub write_lock: Mutex<()>,
+    /// The "before" copies (§7.3) and the editing sessions that decide when one is taken.
+    pub snapshots: crate::snapshots::store::Store,
+    pub sessions: crate::snapshots::store::Sessions,
+    /// The Trash deletions go to (none in this version; a scripted one in tests).
+    trash: Mutex<Option<Arc<dyn crate::sys::Trash>>>,
     pub browser_slots: Slots,
     pub problems: Mutex<Vec<String>>,
+    /// Projects not opened (or not reopened) because of their settings layer (S8), with the reason.
+    pub project_problems: Mutex<BTreeMap<String, String>>,
     pub runtime: Mutex<HashMap<String, Runtime>>,
     pub next_request: AtomicU64,
     /// The relay binary `browser.sock` accepts (S2): the `devtab-host` next to this `devtabd`.
@@ -86,6 +98,11 @@ impl Supervisor {
         Arc::new(Self {
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
+            writes: RateLimiter::new(limits.writes_per_second, clock.clone()),
+            write_lock: Mutex::new(()),
+            snapshots: crate::snapshots::store::Store::new(layout.snapshots()),
+            sessions: crate::snapshots::store::Sessions::default(),
+            trash: Mutex::new(crate::sys::trash()),
             browser_slots: Slots::new(usize::try_from(limits.max_browser_connections).unwrap_or(4)),
             requests: RequestLimits::new(clock.clone()),
             layout,
@@ -96,6 +113,7 @@ impl Supervisor {
             hub: EventHub::default(),
             log,
             problems: Mutex::new(Vec::new()),
+            project_problems: Mutex::new(BTreeMap::new()),
             runtime: Mutex::new(HashMap::new()),
             next_request: AtomicU64::new(1),
             relay_path,
@@ -105,6 +123,43 @@ impl Supervisor {
             login_shell: Mutex::new(None),
             capture_limit: Mutex::new(crate::env::capture::LIMIT),
         })
+    }
+
+    /// The Trash deletions go to, if there is one.
+    pub fn trash(&self) -> Option<Arc<dyn crate::sys::Trash>> {
+        lock(&self.trash).clone()
+    }
+
+    /// Replaces it (tests: a scripted one; the real Trash is never used by a test).
+    pub fn set_trash(&self, trash: Option<Arc<dyn crate::sys::Trash>>) {
+        *lock(&self.trash) = trash;
+    }
+
+    /// The methods `welcome` announces: every method of the allowlist, but `file.delete` only when there is a
+    /// Trash to delete to.
+    pub fn offered_methods(&self) -> Vec<String> {
+        let trash = self.trash().is_some();
+        crate::policy::allowlist::method_names()
+            .into_iter()
+            .filter(|m| trash || m != "file.delete")
+            .collect()
+    }
+
+    /// Tells the journal about editing sessions that ended: their automatic saves, counted (§8.6а).
+    pub fn journal_ended_sessions(&self) {
+        let ended = self
+            .sessions
+            .end_idle(self.clock.now_ms(), self.limits.edit_session_ms);
+        for (project, writes) in ended {
+            self.journal.record_detail(
+                "browser",
+                "file.save",
+                Some(&project),
+                "ok",
+                0,
+                Some(serde_json::json!({"sessionWrites": writes})),
+            );
+        }
     }
 
     /// Who confirms the page's requests.
@@ -132,6 +187,40 @@ impl Supervisor {
         let mut problems = lock(&self.problems);
         if !problems.contains(&problem) {
             problems.push(problem);
+        }
+    }
+
+    /// Every problem: the supervisor's and each project's.
+    pub fn all_problems(&self) -> Vec<String> {
+        let mut all = lock(&self.problems).clone();
+        all.extend(
+            lock(&self.project_problems)
+                .iter()
+                .map(|(id, why)| {
+                    format!(
+                        "project {id} is not opened: {why}. Remove that from the file; the companion opens the \
+                         project again within a minute"
+                    )
+                }),
+        );
+        all
+    }
+
+    /// Checks the project's settings layer (S8); records or clears its problem. True when it may be opened.
+    fn layer_allows(&self, entry: &ProjectEntry) -> bool {
+        match crate::policy::project_settings::check(&entry.root) {
+            Ok(()) => {
+                lock(&self.project_problems).remove(&entry.id);
+                true
+            }
+            Err(crate::policy::project_settings::LayerRefused(why)) => {
+                self.log.warn(&format!(
+                    "{} not opened: its settings layer changes what the server keeps",
+                    entry.id
+                ));
+                lock(&self.project_problems).insert(entry.id.clone(), why);
+                false
+            }
         }
     }
 
@@ -185,6 +274,9 @@ impl Supervisor {
             Window::for_project(&entry.id),
             AbsPath::new(entry.root.clone()),
         ) {
+            (Ok(actual), Some(_), Some(_)) if actual == entry.root && !self.layer_allows(entry) => {
+                ProjectRunState::Error
+            }
             (Ok(actual), Some(window), Some(root)) if actual == entry.root => {
                 match self
                     .server
@@ -219,14 +311,28 @@ impl Supervisor {
         }
     }
 
-    /// Reopens projects that are due (see `reopen_due`).
+    /// Reopens projects that are due (see `reopen_due`) — unless their settings layer changed what the server keeps
+    /// (S8): then the reopening is skipped and the problem shown — and opens projects whose layer was refused once
+    /// the person removed the keys.
     pub fn maintain(&self) {
+        self.journal_ended_sessions();
         let now = self.clock.now_ms();
         let entries = lock(&self.config).projects.clone();
         for entry in entries {
+            let refused = lock(&self.project_problems).contains_key(&entry.id);
+            let state = lock(&self.runtime).get(&entry.id).map(|r| r.state);
+            if refused && state == Some(ProjectRunState::Error) {
+                if self.layer_allows(&entry) {
+                    self.open_project(&entry);
+                }
+                continue;
+            }
             let due = lock(&self.runtime)
                 .get(&entry.id)
                 .is_some_and(|r| reopen_due(r.opened_ms, r.active_ms, now));
+            if due && !self.layer_allows(&entry) {
+                continue;
+            }
             if due && let Some(window) = Window::for_project(&entry.id) {
                 let _ = self.server.invoke(&window, &Command::CloseProject);
                 self.open_project(&entry);
@@ -241,6 +347,7 @@ impl Supervisor {
             let _ = self.server.invoke(&window, &Command::CloseProject);
         }
         lock(&self.runtime).remove(id);
+        lock(&self.project_problems).remove(id);
         self.hub.forget_project(id);
     }
 

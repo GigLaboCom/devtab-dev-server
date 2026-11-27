@@ -54,8 +54,8 @@ macro_rules! error_codes {
             }
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
-            /// trusted folders and confirmations), both sent by this companion; `"write"` for the later part of the
-            /// API that writes to projects.
+            /// trusted folders and confirmations), `"files"` (writing files), all sent by this companion; `"write"`
+            /// for the later part of the API (git writes, restore).
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
             }
@@ -74,15 +74,15 @@ error_codes! {
     InvalidPath = "invalid-path", "—", "read", "The path breaks the path rules: absolute, `.`/`..`/empty segments, `\\`, NUL or control characters, too long.";
     NotFound = "not-found", "—", "read", "No such project, file or history point.";
     OutsideProject = "outside-project", "—", "read", "After canonicalisation the path lies outside the project root (a symlink leading out).";
-    ProtectedPath = "protected-path", "{rule}", "read", "The path is in a protected place: any segment that folds to `.git` is never read, shown or written.";
-    SecretFile = "secret-file", "—", "write", "A write to a secret file (secrets are readable, never written from the browser).";
+    ProtectedPath = "protected-path", "{rule}", "read", "The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused.";
+    SecretFile = "secret-file", "—", "files", "A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting.";
     NotMine = "not-mine", "—", "classes", "A method that needs a writable (\"mine\") project, called in a view project.";
     Paused = "paused", "—", "write", "A write while writing is paused.";
     Binary = "binary", "{size}", "read", "The file is binary: not read, not edited.";
     TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes`.";
-    TooManyFiles = "too-many-files", "{size, limit}", "write", "A folder with too many files for the operation.";
-    Conflict = "conflict", "{currentHash}", "write", "The file changed since `baseHash`.";
-    Exists = "exists", "—", "write", "Create or rename over an existing file.";
+    TooManyFiles = "too-many-files", "{size, limit}", "files", "A folder with too many files for the operation (`limits.maxFolderFiles`).";
+    Conflict = "conflict", "{currentHash}", "files", "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now.";
+    Exists = "exists", "—", "files", "Create or rename over an existing file or folder.";
     StaleSelection = "stale-selection", "{paths}", "write", "HEAD or files on disk changed since they were shown.";
     HunksUnsupported = "hunks-unsupported", "{reason}", "write", "Hunks of a binary, non-UTF-8 or conflicted file or a submodule.";
     NothingSelected = "nothing-selected", "—", "write", "A commit with nothing selected.";
@@ -108,9 +108,10 @@ error_codes! {
     ServerRestarting = "server-restarting", "{retryAfterMs}", "read", "The server is restarting; retry after the given time.";
     UnsupportedVersion = "unsupported-version", "{supported}", "read", "No API version in common (`hello`).";
     Cancelled = "cancelled", "—", "read", "The call was cancelled by a `cancel` frame.";
-    TrashUnavailable = "trash-unavailable", "—", "write", "The Trash is unavailable; nothing was deleted.";
+    TrashUnavailable = "trash-unavailable", "—", "files", "The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`.";
     ConfirmationRequired = "confirmation-required", "{reason, files}", "write", "A commit or push waits for the companion's window.";
-    DiskLow = "disk-low", "{freeBytes, floorBytes}", "write", "Free disk space is below the floor; writes and snapshots are refused.";
+    DiskLow = "disk-low", "{freeBytes, floorBytes, usedBytes, budgetBytes}", "files", "Free disk space is below the floor, or the companion's \"before\" copies reached their budget; nothing was written.";
+    NotEncodable = "not-encodable", "{encoding}", "files", "The text has characters the file's encoding cannot hold; nothing was written.";
     NotRunning = "not-running", "—", "read", "The relay could not reach the supervisor; sent by the relay just before it exits.";
     PeerNotAllowed = "peer-not-allowed", "—", "read", "The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes.";
     TooManyConnections = "too-many-connections", "{limit}", "read", "The supervisor already has as many browser connections as it allows.";

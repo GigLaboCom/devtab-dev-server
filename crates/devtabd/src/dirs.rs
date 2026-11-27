@@ -29,6 +29,7 @@ pub fn prepare(layout: &Layout) -> io::Result<()> {
         layout.root.clone(),
         layout.run(),
         layout.server_home(),
+        layout.snapshots(),
         layout.journal(),
         layout.logs(),
     ] {
