@@ -3,20 +3,24 @@
 The companion of [DevTab.Dev](https://devtab.dev): a program on the developer's Mac that lets the extension's
 **Projects** page look at local git repositories — the file tree, files, search, status, diffs and local history.
 
-**Status:** reading only. This version never writes to a project and never runs anything from one. Writing files,
-committing and pushing come in later versions, each behind its own review.
+**Status:** reading, with classes and trusted folders. This version never writes to a project and never runs
+anything from one. Projects are read-only ("view") or writable ("mine"); writing files, committing and pushing in
+writable projects come in later versions, each behind its own review.
 
 ## What it is
 
 Three programs, all installed for one user:
 
 - **`devtabd`, the supervisor.** The only process that decides what is allowed. It keeps the list of projects you
-  added, runs the pinned `openidea-server` as its child — always in its restricted mode, trusting nothing — and
-  answers the browser through a small API of its own, never by passing commands or paths through.
+  added with their classes, the folders you trust and the environment captured from your login shell, runs the
+  pinned `openidea-server` as its child — always in its restricted mode, trusting nothing — and answers the browser
+  through a small API of its own, never by passing commands or paths through.
 - **`devtab-host`, the relay.** Chrome starts it for the extension (Native Messaging). It checks the extension's
   origin and forwards frames to the supervisor; it has no policy of its own. If the supervisor is not running, it
   asks launchd to start it — it never starts it itself.
-- **`devtab`, the command line.** One-time setup (`devtab init`), adding and removing projects, status, diagnosis.
+- **`devtab`, the command line.** One-time setup (`devtab init`), adding projects read-only or writable
+  (`devtab add [--write]`, `devtab read-only`, `devtab remove`), trusted folders (`devtab trust`, `devtab untrust`),
+  the environment for git hooks (`devtab env capture|show`), status, diagnosis.
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
 state (local history), its journal and logs, and the two sockets (`run/browser.sock`, `run/admin.sock`, mode 0600 in
@@ -24,10 +28,14 @@ a 0700 folder). It opens no network port and makes no network request.
 
 ## What the browser can and cannot do
 
-- It sees only the projects you added with `devtab add`, by id; paths are relative to the project.
+- It sees only the projects that were added, by id; paths are relative to the project.
 - It reads files — secrets such as `.env` included, marked read-only — the tree (`.git` is never shown or read),
   search, git status, diffs and local history.
-- It cannot add projects, write, commit, push, run hooks, or reach the server's commands.
+- It can **ask** to add a project or make one writable: inside a folder you trusted (`devtab trust ~/work`) that is
+  done at once; anywhere else only the companion's own window could allow it, and this version has none — the page
+  shows the command to run in your terminal instead. It can make a project read-only or remove it at once.
+- It can read the list of trusted folders, never change it. It cannot write, commit, push, run hooks, or reach the
+  server's commands.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
 - Only the relay may use the browser socket; sandboxed processes are refused on both sockets.
@@ -41,10 +49,12 @@ Platform: **macOS** (Apple silicon), Chrome or another Chromium browser.
 ```sh
 packaging/install-dev.sh --server <path to openidea-server 0.1.44>
 devtab init --extension-id <the development extension's id, from chrome://extensions>
-cd ~/code/your-project && devtab add
+cd ~/code/your-project && devtab add            # read-only; `devtab add --write` for writable
+devtab trust ~/work --name Work                 # optional: projects added in ~/work are writable
 ```
 
-`devtab init` registers the launchd agent and the browser host; `devtab help init` says exactly what it writes.
+`devtab init` registers the launchd agent and the browser host, captures the environment for git hooks from your
+login shell and offers to trust a folder; `devtab help init` says exactly what it writes.
 Remove everything with `packaging/uninstall-dev.sh` (add `--purge` to remove the state too). The guide:
 [docs/guide/](docs/guide/README.md); every command: [docs/commands.md](docs/commands.md).
 
@@ -84,5 +94,5 @@ itself is what counts:
 - You may not remove, change or get around a licence key check that protects paid features.
 - Each version becomes available under the Apache License, Version 2.0 two years after it is published.
 
-The name DevTab.Dev is not licensed. `openidea-server` is not part of this source and keeps its own licence
+`devtab about` names this licence and `devtab about --licence` prints it. The name DevTab.Dev is not licensed. `openidea-server` is not part of this source and keeps its own licence
 ([above](#based-on-openidea-server)).

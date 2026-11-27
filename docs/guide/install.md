@@ -30,11 +30,18 @@ devtab init --extension-id <id>
    `launchctl bootstrap gui/<your uid>`: the companion starts now and at every login;
 2. writes the Native Messaging host manifest `dev.devtab.companion.json` into each browser it finds (Chrome, Chrome
    Beta and Canary, Chromium, Brave, Edge), allowing that extension id;
-3. prints the companion's state.
+3. captures the environment for git hooks from your login shell and prints the `PATH` folders it took and the `git`
+   it found ([details](environment.md));
+4. asks whether to trust a folder of projects, such as `~/work`, and its name (Enter skips;
+   [trusted folders](trusted-folders.md)) — for a folder other than the one you are in, you then type its name to
+   confirm;
+5. when run inside a git repository, offers to add it read-only;
+6. prints the companion's state.
 
-`devtab init --dry-run` prints all of it without writing anything. Running `init` again changes nothing that is set
-up. Without `--extension-id` it skips the browser; `devtab install-host --dev --extension-id <id>` does that part
-later.
+`devtab init --yes` asks nothing: steps 1–3 and 6 (for scripts; without a terminal init does the same).
+`devtab init --dry-run` prints what it would do without writing or running anything. Every step can be run again:
+running `init` again loads nothing twice and breaks nothing. Without `--extension-id` it skips the browser;
+`devtab install-host --dev --extension-id <id>` does that part later.
 
 ## 3. Check
 

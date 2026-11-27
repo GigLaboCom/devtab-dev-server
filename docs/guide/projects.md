@@ -1,27 +1,88 @@
 # Projects
 
-The Projects page shows only the projects you added. Nothing appears by itself.
+The Projects page shows only the projects you added. Nothing appears by itself — not even repositories inside a
+trusted folder.
+
+## Read-only and writable
+
+Each project has a class:
+
+| Class | What the page can do |
+|---|---|
+| **view** (read-only) | read: the tree, files (secrets such as `.env` too, read-only), search, status, diffs, history |
+| **mine** (writable) | the same; later companion versions also let it change and create files, commit and push — a commit runs the repository's hooks. This version writes nothing. |
+
+`devtab list` shows each project's class and how it got it:
+
+| `via` | Meaning |
+|---|---|
+| `terminal` | you ran `devtab add` (read-only) or `devtab add --write` (writable) |
+| `dialog` | the companion's window, after the page asked (no window in this version) |
+| `location` | it lies in a [trusted folder](trusted-folders.md): writable, or read-only when the folder is |
+| `person` | you made it read-only (`devtab read-only`); a trusted folder does not make it writable again |
 
 ## Add
 
 ```sh
 cd ~/code/app
-devtab add
+devtab add            # read-only
+devtab add --write    # writable (also makes an added project writable)
 ```
 
-A project is added from inside it: `devtab add` takes the current folder, or a folder inside it
-(`devtab add packages/ui`). It must be a git repository — a `.git` folder, or a worktree whose main repository is
-added — on a local volume, and not your home folder, a folder above it, a folder inside `~/Library`, `~/.ssh`,
-`~/.gnupg`, `~/.config`, `~/.aws`, `~/.kube`, or a system folder.
+`devtab add` takes the current folder, or a folder you name (`devtab add packages/ui`, `devtab add ~/code/other`).
+Inside a writable [trusted folder](trusted-folders.md) a project is added writable without `--write`.
 
-The project is added as **view**: the page can read it and nothing else. Writing comes in a later version, with its
-own command.
+The folder must be a git repository — a `.git` folder, or a worktree whose main repository is added (and writable,
+before the worktree can be) — on a local volume, and not your home folder, a folder above it, a folder inside
+`~/Library`, `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.aws`, `~/.kube`, or a system folder.
 
-## List, remove
+## When you are asked to confirm
+
+Making a project writable needs nothing more when you run the command **in the project's folder** (or in a folder
+above the project but below your home folder), or when the project lies in a writable trusted folder. For any other
+folder, `devtab add --write` asks you to type the folder's name:
+
+```text
+$ devtab add --write ~/code/other
+The command line asks to make a project writable.
+  Folder:         ~/code/other
+  Name:           other
+  ...
+Type other to confirm, or press Enter to cancel:
+```
+
+Without a terminal (a script, a tool that runs `devtab` for you) it is refused, and the message names the command
+to run instead. The reason: another program on your machine can run `devtab` too; typing the name in your own
+terminal is what says it is you. Your home folder as the current folder does not count as "the project's folder".
+
+Adding read-only, making read-only and removing never ask.
+
+## What the page can ask
+
+The page cannot add a project or make it writable on its own. It can **ask**:
+
+- **Add project** (with a folder's path): inside a trusted folder it is added at once (writable, or read-only in a
+  read-only folder). Elsewhere it needs the companion's own window — which this version does not have yet, so the
+  page shows you the command instead (`cd <folder> && devtab add`). For a folder inside another added project, or
+  one whose `.git` is a file, the window is needed even inside a trusted folder.
+- **Make writable**: at once inside a writable trusted folder (unless you made the project read-only); otherwise the
+  window, or the command (`cd <folder> && devtab add --write`).
+- **Make read-only** and **Remove**: at once.
+
+Whatever the reason the page's "Add project" is refused — no such folder, not a repository, not allowed — it gets
+the same answer, so that it cannot learn which folders exist on your machine.
+
+When the window comes, it is drawn by the companion, not by the page, and the page has no way to answer it. Cancel
+is the default; a window not answered in two minutes is a "no". After a "no", the page cannot ask about the same
+folder for 30 seconds; after three "no"s in ten minutes, the page's requests are refused until you run
+`devtab resume-requests`.
+
+## Make read-only, list, remove
 
 ```sh
+devtab read-only               # in the project's folder, or: devtab read-only p_abcdefgh23
 devtab list
-devtab remove            # in the project's folder
+devtab remove                  # in the project's folder
 devtab remove p_abcdefgh23
 ```
 

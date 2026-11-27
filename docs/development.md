@@ -37,12 +37,20 @@ new server allows in restricted mode.
 
 - `crates/devtabd/tests/policy.rs` — one test per refusal, on a fake server that records every command it gets
   (a refused request must not reach it).
+  Its module `classes`: class × method × channel (`terminal-cwd`, `terminal-other`, `browser`), outside and inside
+  trusted folders; one `not-found` for every refusal of `project.requestAdd`; nested roots and worktrees.
+- `crates/devtabd/tests/locations.rs` — every rule of the trusted folders' guard, symlinks, names, removing a folder.
+- `crates/devtabd/tests/confirm.rs` — confirmations on `ScriptedConfirmer`: answers, limits, cancel, what is shown.
+- `crates/devtabd/tests/env.rs` — capturing the environment with a stand-in login shell.
 - `crates/devtabd/tests/children.rs` — the server's process sees only descriptors 0–2.
 - `crates/devtab-cli/tests/help.rs` — every command and flag has help and examples; `--help` snapshots
   (`DEVTAB_UPDATE_SNAPSHOTS=1` writes them).
-- `crates/devtab-cli/tests/cli.rs` — `devtab` against a temporary `HOME` and a stand-in `launchctl`.
+- `crates/devtab-cli/tests/cli.rs` — `devtab` against a temporary `HOME`, a stand-in `launchctl` and a stand-in
+  login shell.
 
-Throwaway folders go to `.state/test-tmp/` (ignored by git) and are removed by the tests.
+Throwaway folders go to `.state/test-tmp/` (ignored by git) and are removed by the tests. No test runs the real login
+shell: every `devtabd` a test starts gets `SHELL` pointing to a stand-in script, and a supervisor built inside a test
+runs no shell unless given one.
 
 ## Running it by hand
 
@@ -54,4 +62,5 @@ HOME=$PWD/.state/try/home target/debug/devtab status
 
 With a temporary `HOME`, put `[server] binary = "<path>"` into its `Library/Application Support/DevTab.Dev/config.toml`
 and the allowed origin into `host.toml` (`devtab install-host --dev --extension-id <id> --browser-dir <folder>`
-writes it).
+writes it). Start `devtabd` with `SHELL` set to a stand-in script if you try `devtab env capture` or `devtab init`
+there, so that your own shell's startup files are not run.
