@@ -1,0 +1,62 @@
+Sets what the companion starts when no DevTab.Dev page is open. What you do not set it finds by
+itself (`devtab browser detect` says how).
+
+  --browser     chrome, edge, brave, vivaldi or chromium; another browser than the one set
+                forgets its --path and --profile
+  --path        its executable, when it is not in /Applications or ~/Applications
+  --profile     the profile folder as `devtab browser detect` lists it (Default, Profile 1);
+                it must exist: the companion never makes the browser create a profile
+  --extension   store, or dev for the unpacked development extension (a development build
+                only; its ids are the ones `devtab install-host --dev` allowed)
+  --reset       forget all of it
+
+Nothing from the page or from a file's path ever reaches the browser's command line: only this
+executable, the profile folder and the extension page's address.
+
+What changes on this machine: [browser] in ~/Library/Application Support/DevTab.Dev/config.toml.
+
+To undo: `devtab browser set --reset`, or set another value.
+
+Usage: devtab browser set [OPTIONS] <--browser <BROWSER>|--extension <store|dev>|--reset>
+
+Options:
+      --browser <BROWSER>
+          The browser an opening starts: chrome, edge, brave, vivaldi or chromium (Arc is not
+          supported). Another browser than the one set forgets the --path and --profile set for it
+          
+          [possible values: chrome, edge, brave, vivaldi, chromium]
+
+      --path <EXECUTABLE>
+          Its executable, when it is not in /Applications or ~/Applications (absolute, or relative
+          to the current folder); needs --browser
+
+      --profile <FOLDER>
+          The profile folder to start, as `devtab browser detect` lists it ("Default", "Profile 1");
+          needs --browser
+
+      --extension <store|dev>
+          Which extension's page opens: `store`, or `dev` for the unpacked development extension
+          (only in a development build of the companion)
+
+      --reset
+          Forget everything set with this command: the companion finds the browser and the profile
+          again
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Start Chrome's second profile:
+  $ devtab browser set --browser chrome --profile "Profile 1"
+
+  Chromium, from a place of its own:
+  $ devtab browser set --browser chromium --path ~/tools/Chromium.app/Contents/MacOS/Chromium
+
+  The development extension (a development build of the companion):
+  $ devtab browser set --extension dev
+
+  Let the companion find everything again:
+  $ devtab browser set --reset
+
+Exit codes: 0 set; 1 no such executable or profile folder; 2 wrong usage; 3 refused (--extension dev
+in a released companion); 4 the companion is not running.

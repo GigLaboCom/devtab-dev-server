@@ -1,0 +1,39 @@
+With --when-closed start (the default), `devtab open` starts your browser on the extension's page
+when no DevTab.Dev page is open (`devtab help browser`); with --when-closed notify it only tells
+you, and the file waits two minutes for you to open the page. Without --when-closed the command
+prints the setting.
+
+Opening files from Finder ("Open With") and from links is not part of this version; it will be
+switched on and off here.
+
+What changes on this machine: [integration] when_closed in ~/Library/Application
+Support/DevTab.Dev/config.toml.
+
+To undo: run it again with the other value.
+
+Usage: devtab integrate [OPTIONS]
+
+Options:
+      --when-closed <WHAT>
+          What `devtab open` does when no DevTab.Dev page is open: `start` the browser on the page
+          (the default) or only `notify`; without it, print the setting
+
+          Possible values:
+          - start:  Start the browser in the profile with the extension, on the extension's page
+            (the default)
+          - notify: Only tell you; the file waits two minutes for the page
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Only tell me when no page is open:
+  $ devtab integrate --when-closed notify
+
+  Start the browser again (the default):
+  $ devtab integrate --when-closed start
+
+  Print the setting:
+  $ devtab integrate
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.

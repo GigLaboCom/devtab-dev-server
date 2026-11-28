@@ -31,14 +31,52 @@ mod macos;
 use macos as imp;
 
 pub use imp::{
-    AuditToken, PLATFORM, PeerCred, case_sensitive, close_inherited_on_exec, create_new_nofollow,
-    folders, free_bytes, group_alive, has_controlling_tty, is_local_volume, kill_group,
-    new_process_group, open_read_nofollow, peer_cred, process_cwd, process_path,
-    sandbox_detection_available, sandboxed, set_umask, term_group, uid, user_shell,
+    AuditToken, PLATFORM, PeerCred, browsers, case_sensitive, close_inherited_on_exec,
+    create_new_nofollow, folders, free_bytes, group_alive, has_controlling_tty, is_local_volume,
+    kill_group, launch, new_process_group, notify, open_read_nofollow, peer_cred, process_cwd,
+    process_path, recorded_notifications, sandbox_detection_available, sandboxed, set_umask,
+    term_group, uid, user_shell,
 };
 
 use std::path::Path;
 use std::sync::Arc;
+
+/// At most this many profile folders are looked at in one data folder.
+const MAX_PROFILES: usize = 100;
+
+/// The profile folders of a Chromium browser's data folder: its folders (not symlinks) that hold a `Preferences`
+/// file, named in UTF-8, without the browser's own `System Profile` and `Guest Profile`; `Default` first, then
+/// `Profile N` by number, then the others by name. Only `lstat` and the folder's listing; nothing is read.
+pub fn profile_folders(data: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(data) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| !matches!(name.as_str(), "System Profile" | "Guest Profile"))
+        .filter(|name| {
+            std::fs::symlink_metadata(data.join(name).join("Preferences"))
+                .is_ok_and(|m| m.file_type().is_file())
+        })
+        .take(MAX_PROFILES)
+        .collect();
+    let rank = |name: &str| -> (u8, u64, String) {
+        if name == "Default" {
+            (0, 0, String::new())
+        } else if let Some(n) = name
+            .strip_prefix("Profile ")
+            .and_then(|n| n.parse::<u64>().ok())
+        {
+            (1, n, String::new())
+        } else {
+            (2, 0, name.to_owned())
+        }
+    };
+    found.sort_by_key(|n| rank(n));
+    found
+}
 
 /// Why a file was not moved to the Trash. Nothing was deleted in any of these cases.
 #[derive(Debug, Clone, PartialEq, Eq)]

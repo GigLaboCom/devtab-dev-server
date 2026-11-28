@@ -11,8 +11,18 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ClientFrame {
-    /// The first frame of every connection: the extension's version and the API versions it speaks.
-    Hello { extension: String, api: Vec<u32> },
+    /// The first frame of every connection: the extension's version and the API versions it speaks. `install`: the
+    /// page's install number, a random string (16 to 64 characters `A–Z a–z 0–9 - _`) the page keeps in its own
+    /// `chrome.storage.local`; the companion looks for it in the extension's own settings folder of each browser
+    /// profile to tell which profile holds this installation. Optional: older pages omit it; a malformed one is
+    /// ignored.
+    Hello {
+        extension: String,
+        api: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(length(min = 16, max = 64), regex(pattern = r"^[A-Za-z0-9_-]+$"))]
+        install: Option<String>,
+    },
     /// A method call; `id` is chosen by the extension and echoed in the answer.
     Call {
         id: u64,

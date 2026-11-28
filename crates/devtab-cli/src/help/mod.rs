@@ -30,7 +30,8 @@ Commands by group:
   Environment:      env capture, env show, env path-add, env keep
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
-  Running:          start, stop, status, resume-requests
+  Browser:          browser detect, browser set, browser show, integrate
+  Running:         start, stop, status, resume-requests
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
 
@@ -705,9 +706,11 @@ Opens one file — also outside your projects — on the extension's Projects pa
 the page can read it and, unless a rule below makes it read-only, save it. Nothing else is touched: no git, no \
 hooks, no other file of its folder; the companion's server is not started on the folder.
 
-If a DevTab.Dev page is connected, the one you focused last shows the file now. Otherwise the file waits two minutes \
-for the page to be opened; this command never starts a browser. A file inside a project you added opens as that \
-project's file, with the project's class.
+If a DevTab.Dev page is connected, the one you focused last shows the file now. Otherwise the companion starts your \
+browser in the profile that holds the extension, on the extension's page (`devtab help browser`), and waits up to five \
+seconds for the page to take the file; if it does not, it starts the same command line once more, and then tells you. \
+With `devtab integrate --when-closed notify` it only tells you. Either way the file waits two minutes for the page. A \
+file inside a project you added opens as that project's file, with the project's class.
 
 Read-only:
   secrets          .env and other secrets' names, ~/.ssh, ~/.aws, ~/.gnupg, keychains,
@@ -729,7 +732,8 @@ No window asks you anything: the command itself is your consent. A program in a 
 refused.
 
 What changes on this machine: the file's entry in ~/Library/Application Support/DevTab.Dev/open-files.json; when the \
-page saves the file, a copy of what was there in snapshots/<file id>/ (five working days).
+page saves the file, a copy of what was there in snapshots/<file id>/ (five working days); when no page is open, your \
+browser is started (see above).
 
 To undo: `devtab files forget <file>` takes the page's right back and deletes the companion's copies of the file.";
 
@@ -826,5 +830,147 @@ Examples:
 
   Print the setting:
   $ devtab files policy
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.";
+
+pub const BROWSER_ABOUT: &str =
+    "The browser `devtab open` starts when no DevTab.Dev page is open: find it, set it, show it";
+
+pub const BROWSER_LONG: &str = "\
+When you open a file (`devtab open`) and no DevTab.Dev page is connected, the companion starts your browser in the \
+profile that holds the extension, on the extension's page, which then shows the file. These commands show what it \
+would start and let you choose.
+
+  devtab browser detect   the browsers, their profiles with the extension, and the profile it would start
+  devtab browser set      choose the browser, its executable, the profile, the extension
+  devtab browser show     print what you set
+
+Supported: Google Chrome, Microsoft Edge, Brave, Vivaldi, Chromium (not Arc). The companion starts only the \
+browser's own executable — the one in /Applications or ~/Applications, or the one you set — with two arguments: \
+--profile-directory=<the profile folder> and the extension page's address with a one-time number of the opening. It \
+checks first that the profile folder exists and holds the extension: a browser given a profile folder that does not \
+exist creates an empty one.
+
+What changes on this machine: `browser set` writes [browser] in config.toml; `browser detect` may note in browser.json \
+which profile holds the extension.
+
+To undo: `devtab browser set --reset`.";
+
+pub const BROWSER_AFTER: &str = "\
+Examples:
+  $ devtab browser detect
+  $ devtab browser set --browser chrome --profile \"Profile 1\"
+  $ devtab browser show
+
+Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage; 3 refused; 4 the companion is not running.";
+
+pub const BROWSER_DETECT_ABOUT: &str = "Find the browsers and their profiles that hold the extension, and which one `devtab open` would start";
+
+pub const BROWSER_DETECT_LONG: &str = "\
+Looks for Google Chrome, Microsoft Edge, Brave, Vivaldi and Chromium (or only the browser you set): each one's data \
+folder in ~/Library/Application Support, its executable in /Applications or ~/Applications, and its profile folders \
+(Default, Profile 1, …). For each profile it says whether the extension is in it — installed from a store \
+(Extensions/<id>) or unpacked (only Local Extension Settings/<id>) — and prints the profile's visible name, read from \
+the browser's Local State file only to tell the profiles apart here (only the name: not your sign-in address or \
+anything else, and the name is not kept).
+
+Which profile `devtab open` starts:
+  1. the one you set with `devtab browser set --profile`;
+  2. else the one profile that holds the extension;
+  3. else, with several, the one whose extension settings hold the install number the DevTab.Dev page
+     told the companion when it connected (it compares the files of the extension's own settings
+     folder with it, and reads nothing else of the profile);
+  4. else none: choose one with `devtab browser set --profile`.
+
+What changes on this machine: when step 3 found the profile, browser.json in the companion's state folder notes it \
+(an install number and a profile folder's name). Nothing else is written; the browser is not started.
+
+To undo: delete ~/Library/Application Support/DevTab.Dev/browser.json (the companion looks again next time).";
+
+pub const BROWSER_DETECT_AFTER: &str = "\
+Examples:
+  $ devtab browser detect
+
+Exit codes: 0 a profile would be started; 1 none would be (the message says what to do); 4 the companion is not \
+running.";
+
+pub const BROWSER_SET_ABOUT: &str =
+    "Choose the browser, its executable, the profile and the extension `devtab open` starts";
+
+pub const BROWSER_SET_LONG: &str = "\
+Sets what the companion starts when no DevTab.Dev page is open. What you do not set it finds by itself \
+(`devtab browser detect` says how).
+
+  --browser     chrome, edge, brave, vivaldi or chromium; another browser than the one set
+                forgets its --path and --profile
+  --path        its executable, when it is not in /Applications or ~/Applications
+  --profile     the profile folder as `devtab browser detect` lists it (Default, Profile 1);
+                it must exist: the companion never makes the browser create a profile
+  --extension   store, or dev for the unpacked development extension (a development build
+                only; its ids are the ones `devtab install-host --dev` allowed)
+  --reset       forget all of it
+
+Nothing from the page or from a file's path ever reaches the browser's command line: only this executable, the \
+profile folder and the extension page's address.
+
+What changes on this machine: [browser] in ~/Library/Application Support/DevTab.Dev/config.toml.
+
+To undo: `devtab browser set --reset`, or set another value.";
+
+pub const BROWSER_SET_AFTER: &str = "\
+Examples:
+  Start Chrome's second profile:
+  $ devtab browser set --browser chrome --profile \"Profile 1\"
+
+  Chromium, from a place of its own:
+  $ devtab browser set --browser chromium --path ~/tools/Chromium.app/Contents/MacOS/Chromium
+
+  The development extension (a development build of the companion):
+  $ devtab browser set --extension dev
+
+  Let the companion find everything again:
+  $ devtab browser set --reset
+
+Exit codes: 0 set; 1 no such executable or profile folder; 2 wrong usage; 3 refused (--extension dev in a released \
+companion); 4 the companion is not running.";
+
+pub const BROWSER_SHOW_ABOUT: &str =
+    "Print the browser settings and what happens when no page is open";
+
+pub const BROWSER_SHOW_LONG: &str = "\
+Prints [browser] — the browser, its executable, the profile and the extension you set (\"found\" for what the \
+companion finds by itself) — and what `devtab open` does when no page is open (`devtab integrate`). Changes nothing.";
+
+pub const BROWSER_SHOW_AFTER: &str = "\
+Examples:
+  $ devtab browser show
+
+Exit codes: 0 done; 4 the companion is not running.";
+
+pub const INTEGRATE_ABOUT: &str =
+    "How the companion meets your system: what `devtab open` does when no DevTab.Dev page is open";
+
+pub const INTEGRATE_LONG: &str = "\
+With --when-closed start (the default), `devtab open` starts your browser on the extension's page when no DevTab.Dev \
+page is open (`devtab help browser`); with --when-closed notify it only tells you, and the file waits two minutes for \
+you to open the page. Without --when-closed the command prints the setting.
+
+Opening files from Finder (\"Open With\") and from links is not part of this version; it will be switched on and off \
+here.
+
+What changes on this machine: [integration] when_closed in ~/Library/Application Support/DevTab.Dev/config.toml.
+
+To undo: run it again with the other value.";
+
+pub const INTEGRATE_AFTER: &str = "\
+Examples:
+  Only tell me when no page is open:
+  $ devtab integrate --when-closed notify
+
+  Start the browser again (the default):
+  $ devtab integrate --when-closed start
+
+  Print the setting:
+  $ devtab integrate
 
 Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.";

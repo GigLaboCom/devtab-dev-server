@@ -1,9 +1,10 @@
 //! What each command does.
 
 use crate::cli::{
-    AboutArgs, AddArgs, Cli, Command, CompletionsArgs, DoctorArgs, EnvArgs, EnvCommand,
-    ExecutesMode, FilesArgs, FilesCommand, HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs,
-    JournalArgs, OpenArgs, ReadOnlyArgs, RemoveArgs, Shell, TrustArgs, UntrustArgs,
+    AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
+    DoctorArgs, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand, HistoryArgs,
+    HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, JournalArgs, OpenArgs, ReadOnlyArgs,
+    RemoveArgs, Shell, TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -134,6 +135,8 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::History(a) => history(&layout, &a),
         Command::Open(a) => open(&layout, &a),
         Command::Files(a) => files(&layout, &a),
+        Command::Browser(a) => browser(&layout, &a),
+        Command::Integrate(a) => integrate(&layout, &a),
         Command::ResumeRequests => resume_requests(&layout),
         Command::Status => status(&layout),
         Command::Doctor(a) => doctor(&layout, &a),
@@ -609,13 +612,24 @@ fn open(layout: &Layout, a: &OpenArgs) -> Done {
     } else {
         file_mode_words(&o.mode, o.reason.as_deref(), o.executes)
     };
-    if o.delivered {
-        println!("Opened {} on the DevTab.Dev page: {how}.", o.display_path);
-    } else {
-        println!(
-            "{} waits two minutes for the DevTab.Dev page to be opened ({how}).",
-            o.display_path
-        );
+    match (&o.browser, o.delivered) {
+        (_, true) => println!("Opened {} on the DevTab.Dev page: {how}.", o.display_path),
+        (Some(b), false) if b.outcome == "claimed" => {
+            let browser = b.browser.map_or("the browser", |k| k.display_name());
+            println!(
+                "Started {browser}; the DevTab.Dev page opened {}: {how}.",
+                o.display_path
+            );
+        }
+        (b, false) => {
+            if let Some(message) = b.as_ref().and_then(|b| b.message.as_deref()) {
+                println!("{message}");
+            }
+            println!(
+                "{} waits two minutes for the DevTab.Dev page to be opened ({how}).",
+                o.display_path
+            );
+        }
     }
     if o.target == "file" {
         println!(
@@ -905,6 +919,190 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
         ));
     }
     out
+}
+
+fn found_or(value: Option<String>) -> String {
+    value.unwrap_or_else(|| "found by the companion".into())
+}
+
+fn print_browser_settings(s: &devtab_companion_api::admin::BrowserShown) {
+    use devtab_companion_api::admin::{ExtensionChannel, WhenClosed};
+    println!(
+        "browser      {}",
+        found_or(
+            s.kind
+                .map(|k| format!("{} ({})", k.display_name(), k.as_str()))
+        )
+    );
+    println!("executable   {}", found_or(s.path.clone()));
+    println!(
+        "profile      {}",
+        found_or(s.profile.as_ref().map(|p| format!("\"{p}\"")))
+    );
+    let extension = match (s.extension, s.dev_build) {
+        (Some(ExtensionChannel::Store), _) => "store".to_owned(),
+        (Some(ExtensionChannel::Dev), true) => {
+            "dev (the unpacked development extension)".to_owned()
+        }
+        (Some(ExtensionChannel::Dev), false) => {
+            "dev — ignored: only a development build of the companion takes it".to_owned()
+        }
+        (None, true) => "store, or the development extension (not set)".to_owned(),
+        (None, false) => "store (not set)".to_owned(),
+    };
+    println!("extension    {extension}");
+    let when = match s.when_closed {
+        WhenClosed::Start => "start the browser on the page (`devtab integrate`)",
+        WhenClosed::Notify => "only tell you (`devtab integrate`)",
+    };
+    println!("no page open {when}");
+}
+
+#[allow(clippy::too_many_lines)] // three commands' printing
+fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
+    use devtab_companion_api::admin::{BrowserDetected, BrowserKind, BrowserShown};
+    match &a.command {
+        BrowserCommand::Detect => {
+            let d: BrowserDetected = parse(admin(layout, &AdminRequest::BrowserDetect)?)?;
+            if d.extension_ids.is_empty() {
+                println!("Extension ids looked for: none known.");
+            } else {
+                println!("Extension ids looked for: {}", d.extension_ids.join(", "));
+            }
+            if d.browsers.is_empty() {
+                println!(
+                    "No supported browser's data folder was found (Chrome, Edge, Brave, Vivaldi, Chromium)."
+                );
+            }
+            for b in &d.browsers {
+                println!();
+                println!("{} — {}", b.kind.display_name(), b.data_folder);
+                println!(
+                    "  executable: {}",
+                    b.executable.as_deref().unwrap_or("not found")
+                );
+                if b.profiles.is_empty() {
+                    println!("  no profile folders");
+                }
+                for p in &b.profiles {
+                    let label = p
+                        .label
+                        .as_ref()
+                        .map(|l| format!("  ({l})"))
+                        .unwrap_or_default();
+                    let ext = match p.extension.as_deref() {
+                        Some("store") => "extension: from a store",
+                        Some(_) => "extension: unpacked",
+                        None => "no extension",
+                    };
+                    let install = if p.install {
+                        ", install number found"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "  {:<12} {ext}{install}{label}",
+                        format!("\"{}\"", p.folder)
+                    );
+                }
+            }
+            println!();
+            match (&d.chosen, &d.problem) {
+                (Some(c), _) => {
+                    let how = match c.how.as_str() {
+                        "setting" => "you set it",
+                        "only" => "the only profile with the extension",
+                        "install" => "found by the page's install number",
+                        _ => "found by the page's install number earlier",
+                    };
+                    println!(
+                        "`devtab open` starts {} with the profile \"{}\" ({how}).",
+                        c.kind.display_name(),
+                        c.folder
+                    );
+                    if c.how != "setting" {
+                        println!(
+                            "To choose another: devtab browser set --browser {} --profile <folder>",
+                            c.kind.as_str()
+                        );
+                    }
+                    Ok(())
+                }
+                (None, Some(problem)) => Err(fail(EXIT_FAILED, problem.clone())),
+                (None, None) => Err(fail(EXIT_FAILED, "no browser would be started")),
+            }
+        }
+        BrowserCommand::Set(s) => {
+            let kind = s.browser.map(|b| match b {
+                BrowserChoice::Chrome => BrowserKind::Chrome,
+                BrowserChoice::Edge => BrowserKind::Edge,
+                BrowserChoice::Brave => BrowserKind::Brave,
+                BrowserChoice::Vivaldi => BrowserKind::Vivaldi,
+                BrowserChoice::Chromium => BrowserKind::Chromium,
+            });
+            let path = match &s.path {
+                Some(p) => Some(absolute(p)?.to_string_lossy().into_owned()),
+                None => None,
+            };
+            let shown: BrowserShown = parse(admin(
+                layout,
+                &AdminRequest::BrowserSet {
+                    kind,
+                    path,
+                    profile: s.profile.clone(),
+                    extension: s.extension,
+                    reset: s.reset,
+                },
+            )?)?;
+            println!(
+                "{}",
+                if shown.changed {
+                    "Browser settings changed:"
+                } else {
+                    "Browser settings (unchanged):"
+                }
+            );
+            print_browser_settings(&shown);
+            for note in &shown.notes {
+                println!("{note}");
+            }
+            if shown.changed {
+                println!("To undo: devtab browser set --reset");
+            }
+            Ok(())
+        }
+        BrowserCommand::Show => {
+            let shown: BrowserShown = parse(admin(layout, &AdminRequest::BrowserShow)?)?;
+            print_browser_settings(&shown);
+            Ok(())
+        }
+    }
+}
+
+fn integrate(layout: &Layout, a: &IntegrateArgs) -> Done {
+    use devtab_companion_api::admin::{IntegrateShown, WhenClosed};
+    let when_closed = a.when_closed.map(|w| match w {
+        WhenClosedChoice::Start => WhenClosed::Start,
+        WhenClosedChoice::Notify => WhenClosed::Notify,
+    });
+    let shown: IntegrateShown = parse(admin(layout, &AdminRequest::Integrate { when_closed })?)?;
+    let now = if shown.changed { "now " } else { "" };
+    match shown.when_closed {
+        WhenClosed::Start => println!(
+            "When no DevTab.Dev page is open, `devtab open` {now}starts the browser on the page (when_closed = start)."
+        ),
+        WhenClosed::Notify => println!(
+            "When no DevTab.Dev page is open, `devtab open` {now}only tells you (when_closed = notify)."
+        ),
+    }
+    if shown.changed {
+        let other = match shown.when_closed {
+            WhenClosed::Start => "notify",
+            WhenClosed::Notify => "start",
+        };
+        println!("To undo: devtab integrate --when-closed {other}");
+    }
+    Ok(())
 }
 
 fn doctor(layout: &Layout, a: &DoctorArgs) -> Done {

@@ -542,7 +542,7 @@ pub fn api_markdown() -> String {
         (
             "hello",
             "extension →",
-            r#"`{"type":"hello","extension":"1.4.0","api":[1]}` — the first frame"#,
+            r#"`{"type":"hello","extension":"1.4.0","api":[1],"install"?:"…"}` — the first frame"#,
         ),
         (
             "welcome",
@@ -590,7 +590,12 @@ pub fn api_markdown() -> String {
     s.push_str(
         "\nThe first frame must be `hello`; anything else is answered with `invalid-params` and the connection \
          closes. `api` lists the versions the extension speaks; the companion picks the highest it shares or \
-         answers `unsupported-version` with `data.supported`.\n\n",
+         answers `unsupported-version` with `data.supported`. `install` (optional; older pages omit it) is the \
+         page's install number: a random string of 16 to 64 characters `A–Z a–z 0–9 - _` (for example \
+         `crypto.randomUUID()`), made once and kept in the extension's own `chrome.storage.local`, and the same in \
+         every `hello` of that installation. The companion looks for it, as plain bytes, in the extension's own \
+         settings folder of each browser profile to know which profile to start (see Open files); a malformed one is \
+         ignored, and `hello` is answered the same either way.\n\n",
     );
     s.push_str("## Chunking\n\n");
     let _ = writeln!(
@@ -826,7 +831,21 @@ fn open_files_section(s: &mut String) {
          origin of each connection to the companion; a connection without one is given nothing). The companion sends `open.requested {token}` to the connected \
          page that reported the latest focus with `page.activity` (a visible page before a hidden one); a page that \
          never sent `page.activity` gets no `open.requested`, so pages older than open files are left alone. A page \
-         that connects later asks `openFile.pending`. `openFile.claim` answers what was opened: `kind: file` with the \
+         that connects later asks `openFile.pending`. When the settings name the extension (`[browser] extension`; \
+         in this version only a development build knows an id: the development ids `devtab install-host --dev` \
+         allowed), only its pages are told.\n\n\
+         **No page connected.** The companion starts the browser in the profile that holds the extension, on \
+         `chrome-extension://<id>/src/app/index.html#/projects/open/<token>`, and binds the token to that extension; \
+         the page claims it as above (`openFile.claim` with the token from its address, or `openFile.pending`). Not \
+         claimed within five seconds, a page of that extension that connected meanwhile gets `open.requested`, else \
+         the same command line runs once more; still not claimed after five more seconds, the person is told — and \
+         the opening still waits for its two minutes. With `[integration] when_closed = \"notify\"` the browser is \
+         not started and the person is only told. The command line is the browser's own executable, \
+         `--profile-directory=<folder>` and that address — nothing from a page, a path or an address of a request. \
+         Which profile: the one the person set; else the one profile holding the extension (`Extensions/<id>` or \
+         `Local Extension Settings/<id>`); else the one whose extension settings hold the `install` number a page \
+         named in `hello`. `devtab browser detect`, `set` and `show` say and change which.\n\n\
+         `openFile.claim` answers what was opened: `kind: file` with the \
          open file's id, mode and marks, or `kind: project` with the project and the path of a file inside an added \
          project (read and written with the project's methods and class). A token that is unknown, claimed already, \
          expired or bound to another extension is `not-found`. At most `limits.maxPendingOpens` openings wait at \

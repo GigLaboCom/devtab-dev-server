@@ -164,12 +164,17 @@ impl EventHub {
     }
 
     /// The connection an opening goes to: of the pages that reported `page.activity` through a relay that named
-    /// their origin, a visible one before a hidden one, then the latest focus, then the latest report. A page that
-    /// never reported (older than open files) is never chosen.
-    pub fn pick_for_open(&self) -> Option<Arc<Conn>> {
+    /// their origin — one of `origins`, unless that is empty — a visible one before a hidden one, then the latest
+    /// focus, then the latest report. A page that never reported (older than open files) is never chosen.
+    pub fn pick_for_open_among(&self, origins: &[String]) -> Option<Arc<Conn>> {
         self.live()
             .into_iter()
-            .filter(|c| c.greeted.load(Ordering::SeqCst) && c.origin.get().is_some())
+            .filter(|c| {
+                c.greeted.load(Ordering::SeqCst)
+                    && c.origin
+                        .get()
+                        .is_some_and(|o| origins.is_empty() || origins.contains(o))
+            })
             .filter_map(|c| {
                 let a = (*lock(&c.activity))?;
                 Some(((a.visible, a.focused_at, a.reported_ms, c.id), c))

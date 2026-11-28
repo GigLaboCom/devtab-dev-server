@@ -121,6 +121,31 @@ pub enum AdminRequest {
         #[serde(default)]
         executes: Option<FileMode>,
     },
+    /// Find the browsers, their profiles holding the extension and the profile an opening would start
+    /// (`devtab browser detect`). Reads only what `docs/security.md` "Starting the browser" names.
+    BrowserDetect,
+    /// Set the browser an opening starts (`devtab browser set`): `kind`, its executable `path` (absolute), the
+    /// `profile` folder, the `extension` (`dev` only in a development build); `reset` forgets the whole `[browser]`
+    /// setting.
+    BrowserSet {
+        #[serde(default)]
+        kind: Option<BrowserKind>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        profile: Option<String>,
+        #[serde(default)]
+        extension: Option<ExtensionChannel>,
+        #[serde(default)]
+        reset: bool,
+    },
+    /// The `[browser]` and `[integration]` settings (`devtab browser show`).
+    BrowserShow,
+    /// Show what an opening does when no page is connected, or set it (`devtab integrate --when-closed`).
+    Integrate {
+        #[serde(default)]
+        when_closed: Option<WhenClosed>,
+    },
     /// What `devtab doctor` checks inside the supervisor.
     Doctor,
     /// The last `lines` lines of the action journal.
@@ -355,6 +380,179 @@ pub struct Opened {
     /// Whether a page was told now (`open.requested`); otherwise the opening waits `wait_ms` for a page.
     pub delivered: bool,
     pub wait_ms: u64,
+    /// When no page was told: what the companion did about the browser.
+    #[serde(default)]
+    pub browser: Option<BrowserStart>,
+}
+
+/// A Chromium browser the companion can start (Arc is not supported).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserKind {
+    Chrome,
+    Edge,
+    Brave,
+    Vivaldi,
+    Chromium,
+}
+
+impl BrowserKind {
+    pub const ALL: [BrowserKind; 5] = [
+        BrowserKind::Chrome,
+        BrowserKind::Edge,
+        BrowserKind::Brave,
+        BrowserKind::Vivaldi,
+        BrowserKind::Chromium,
+    ];
+
+    /// The name in settings and commands.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BrowserKind::Chrome => "chrome",
+            BrowserKind::Edge => "edge",
+            BrowserKind::Brave => "brave",
+            BrowserKind::Vivaldi => "vivaldi",
+            BrowserKind::Chromium => "chromium",
+        }
+    }
+
+    /// The name people know it by.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            BrowserKind::Chrome => "Google Chrome",
+            BrowserKind::Edge => "Microsoft Edge",
+            BrowserKind::Brave => "Brave",
+            BrowserKind::Vivaldi => "Vivaldi",
+            BrowserKind::Chromium => "Chromium",
+        }
+    }
+}
+
+/// Which build of the extension an opening starts: the store's, or the development (unpacked) one, whose ids are
+/// the ones `devtab install-host --dev` allowed; `dev` exists only in a development build of the companion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExtensionChannel {
+    Store,
+    Dev,
+}
+
+/// What an opening does when no page of the extension is connected.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WhenClosed {
+    /// Start the browser in the profile with the extension, on the extension's page.
+    #[default]
+    Start,
+    /// Only tell the person; the opening waits for the page.
+    Notify,
+}
+
+/// What `open` did about the browser when no page was connected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserStart {
+    /// `claimed` (a page claimed the opening after the browser was started, or after a page that connected
+    /// meanwhile was told), `not-claimed` (started twice, no page claimed it: the person was told), `not-started`
+    /// (`message` says why and what fixes it), `notify` (`when_closed = notify`: the person was told only).
+    pub outcome: String,
+    /// How many times the browser was started (0, 1 or 2).
+    pub attempts: u32,
+    /// The browser, when one was chosen.
+    #[serde(default)]
+    pub browser: Option<BrowserKind>,
+    /// The profile folder, when one was chosen.
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// What the person was told, when they were.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// `browser-detect`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserDetected {
+    /// The extension ids looked for.
+    pub extension_ids: Vec<String>,
+    pub browsers: Vec<DetectedBrowser>,
+    /// The browser and profile an opening would start now.
+    #[serde(default)]
+    pub chosen: Option<ChosenProfile>,
+    /// Why none would be, and what fixes it.
+    #[serde(default)]
+    pub problem: Option<String>,
+}
+
+/// One browser of `browser-detect`: its data folder exists, or it is the one set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedBrowser {
+    pub kind: BrowserKind,
+    pub data_folder: String,
+    /// The executable found or set.
+    #[serde(default)]
+    pub executable: Option<String>,
+    pub profiles: Vec<DetectedProfile>,
+}
+
+/// One profile folder of `browser-detect`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedProfile {
+    /// The folder's name (`Default`, `Profile 1`): what `devtab browser set --profile` takes.
+    pub folder: String,
+    /// The profile's visible name from the browser's `Local State`, cleaned; only to tell the profiles apart here.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// `store` (an `Extensions/<id>` folder), `unpacked` (only `Local Extension Settings/<id>`), or none.
+    #[serde(default)]
+    pub extension: Option<String>,
+    /// A page's install number was found in the extension's own settings folder.
+    #[serde(default)]
+    pub install: bool,
+}
+
+/// The profile an opening starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChosenProfile {
+    pub kind: BrowserKind,
+    pub folder: String,
+    /// `setting` (`devtab browser set --profile`), `only` (the one profile holding the extension), `install` (found
+    /// by a page's install number), `remembered` (found so earlier).
+    pub how: String,
+}
+
+/// `browser-show` and `browser-set`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserShown {
+    #[serde(default)]
+    pub kind: Option<BrowserKind>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub extension: Option<ExtensionChannel>,
+    pub when_closed: WhenClosed,
+    /// Whether this companion is a development build (`--extension dev` exists).
+    pub dev_build: bool,
+    /// Whether the request changed the settings.
+    #[serde(default)]
+    pub changed: bool,
+    /// What the person should know about the settings just made (the extension is not in that profile now, …).
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
+/// `integrate`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntegrateShown {
+    pub when_closed: WhenClosed,
+    pub changed: bool,
 }
 
 /// One open file of `files-list`.

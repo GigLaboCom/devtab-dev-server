@@ -1,0 +1,74 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-browser-set 1  "devtab-browser-set " 
+.SH NAME
+devtab\-browser\-set \- Choose the browser, its executable, the profile and the extension `devtab open` starts
+.SH SYNOPSIS
+\fBdevtab browser set\fR [\fB\-\-path\fR] [\fB\-\-profile\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-browser\fR|\fB\-\-extension\fR|\fB\-\-reset\fR> 
+.SH DESCRIPTION
+Sets what the companion starts when no DevTab.Dev page is open. What you do not set it finds by itself (`devtab browser detect` says how).
+.PP
+  \-\-browser     chrome, edge, brave, vivaldi or chromium; another browser than the one set
+                forgets its \-\-path and \-\-profile
+  \-\-path        its executable, when it is not in /Applications or ~/Applications
+  \-\-profile     the profile folder as `devtab browser detect` lists it (Default, Profile 1);
+                it must exist: the companion never makes the browser create a profile
+  \-\-extension   store, or dev for the unpacked development extension (a development build
+                only; its ids are the ones `devtab install\-host \-\-dev` allowed)
+  \-\-reset       forget all of it
+.PP
+Nothing from the page or from a file\*(Aqs path ever reaches the browser\*(Aqs command line: only this executable, the profile folder and the extension page\*(Aqs address.
+.PP
+What changes on this machine: [browser] in ~/Library/Application Support/DevTab.Dev/config.toml.
+.PP
+To undo: `devtab browser set \-\-reset`, or set another value.
+.SH OPTIONS
+.TP
+\fB\-\-browser\fR \fI<BROWSER>\fR
+The browser an opening starts: chrome, edge, brave, vivaldi or chromium (Arc is not supported). Another browser than the one set forgets the \-\-path and \-\-profile set for it
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+chrome
+.IP \(bu 2
+edge
+.IP \(bu 2
+brave
+.IP \(bu 2
+vivaldi
+.IP \(bu 2
+chromium
+.RE
+.TP
+\fB\-\-path\fR \fI<EXECUTABLE>\fR
+Its executable, when it is not in /Applications or ~/Applications (absolute, or relative to the current folder); needs \-\-browser
+.TP
+\fB\-\-profile\fR \fI<FOLDER>\fR
+The profile folder to start, as `devtab browser detect` lists it ("Default", "Profile 1"); needs \-\-browser
+.TP
+\fB\-\-extension\fR \fI<store|dev>\fR
+Which extension\*(Aqs page opens: `store`, or `dev` for the unpacked development extension (only in a development build of the companion)
+.TP
+\fB\-\-reset\fR
+Forget everything set with this command: the companion finds the browser and the profile again
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  Start Chrome\*(Aqs second profile:
+  $ devtab browser set \-\-browser chrome \-\-profile "Profile 1"
+
+  Chromium, from a place of its own:
+  $ devtab browser set \-\-browser chromium \-\-path ~/tools/Chromium.app/Contents/MacOS/Chromium
+
+  The development extension (a development build of the companion):
+  $ devtab browser set \-\-extension dev
+
+  Let the companion find everything again:
+  $ devtab browser set \-\-reset
+
+Exit codes: 0 set; 1 no such executable or profile folder; 2 wrong usage; 3 refused (\-\-extension dev in a released companion); 4 the companion is not running.

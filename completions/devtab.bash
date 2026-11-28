@@ -22,6 +22,9 @@ _devtab() {
             devtab,add)
                 cmd="devtab__subcmd__add"
                 ;;
+            devtab,browser)
+                cmd="devtab__subcmd__browser"
+                ;;
             devtab,completions)
                 cmd="devtab__subcmd__completions"
                 ;;
@@ -45,6 +48,9 @@ _devtab() {
                 ;;
             devtab,install-host)
                 cmd="devtab__subcmd__install__subcmd__host"
+                ;;
+            devtab,integrate)
+                cmd="devtab__subcmd__integrate"
                 ;;
             devtab,journal)
                 cmd="devtab__subcmd__journal"
@@ -78,6 +84,30 @@ _devtab() {
                 ;;
             devtab,untrust)
                 cmd="devtab__subcmd__untrust"
+                ;;
+            devtab__subcmd__browser,detect)
+                cmd="devtab__subcmd__browser__subcmd__detect"
+                ;;
+            devtab__subcmd__browser,help)
+                cmd="devtab__subcmd__browser__subcmd__help"
+                ;;
+            devtab__subcmd__browser,set)
+                cmd="devtab__subcmd__browser__subcmd__set"
+                ;;
+            devtab__subcmd__browser,show)
+                cmd="devtab__subcmd__browser__subcmd__show"
+                ;;
+            devtab__subcmd__browser__subcmd__help,detect)
+                cmd="devtab__subcmd__browser__subcmd__help__subcmd__detect"
+                ;;
+            devtab__subcmd__browser__subcmd__help,help)
+                cmd="devtab__subcmd__browser__subcmd__help__subcmd__help"
+                ;;
+            devtab__subcmd__browser__subcmd__help,set)
+                cmd="devtab__subcmd__browser__subcmd__help__subcmd__set"
+                ;;
+            devtab__subcmd__browser__subcmd__help,show)
+                cmd="devtab__subcmd__browser__subcmd__help__subcmd__show"
                 ;;
             devtab__subcmd__env,capture)
                 cmd="devtab__subcmd__env__subcmd__capture"
@@ -139,6 +169,9 @@ _devtab() {
             devtab__subcmd__help,add)
                 cmd="devtab__subcmd__help__subcmd__add"
                 ;;
+            devtab__subcmd__help,browser)
+                cmd="devtab__subcmd__help__subcmd__browser"
+                ;;
             devtab__subcmd__help,completions)
                 cmd="devtab__subcmd__help__subcmd__completions"
                 ;;
@@ -162,6 +195,9 @@ _devtab() {
                 ;;
             devtab__subcmd__help,install-host)
                 cmd="devtab__subcmd__help__subcmd__install__subcmd__host"
+                ;;
+            devtab__subcmd__help,integrate)
+                cmd="devtab__subcmd__help__subcmd__integrate"
                 ;;
             devtab__subcmd__help,journal)
                 cmd="devtab__subcmd__help__subcmd__journal"
@@ -195,6 +231,15 @@ _devtab() {
                 ;;
             devtab__subcmd__help,untrust)
                 cmd="devtab__subcmd__help__subcmd__untrust"
+                ;;
+            devtab__subcmd__help__subcmd__browser,detect)
+                cmd="devtab__subcmd__help__subcmd__browser__subcmd__detect"
+                ;;
+            devtab__subcmd__help__subcmd__browser,set)
+                cmd="devtab__subcmd__help__subcmd__browser__subcmd__set"
+                ;;
+            devtab__subcmd__help__subcmd__browser,show)
+                cmd="devtab__subcmd__help__subcmd__browser__subcmd__show"
                 ;;
             devtab__subcmd__help__subcmd__env,capture)
                 cmd="devtab__subcmd__help__subcmd__env__subcmd__capture"
@@ -257,7 +302,7 @@ _devtab() {
 
     case "${cmd}" in
         devtab)
-            opts="-h -V --help --version init add read-only remove list trust untrust env history open files status doctor journal resume-requests install-host start stop about completions help"
+            opts="-h -V --help --version init add read-only remove list trust untrust env history open files browser integrate status doctor journal resume-requests install-host start stop about completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -287,6 +332,148 @@ _devtab() {
         devtab__subcmd__add)
             opts="-h --write --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__browser)
+            opts="-h --help detect set show help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__browser__subcmd__detect)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__browser__subcmd__help)
+            opts="detect set show help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__browser__subcmd__help__subcmd__detect)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__browser__subcmd__help__subcmd__help)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__browser__subcmd__help__subcmd__set)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__browser__subcmd__help__subcmd__show)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__browser__subcmd__set)
+            opts="-h --browser --path --profile --extension --reset --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --browser)
+                    COMPREPLY=($(compgen -W "chrome edge brave vivaldi chromium" -- "${cur}"))
+                    return 0
+                    ;;
+                --path)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --profile)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --extension)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__browser__subcmd__show)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -623,7 +810,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help)
-            opts="init add read-only remove list trust untrust env history open files status doctor journal resume-requests install-host start stop about completions help"
+            opts="init add read-only remove list trust untrust env history open files browser integrate status doctor journal resume-requests install-host start stop about completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -653,6 +840,62 @@ _devtab() {
         devtab__subcmd__help__subcmd__add)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__browser)
+            opts="detect set show"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__browser__subcmd__detect)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__browser__subcmd__set)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__browser__subcmd__show)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -903,6 +1146,20 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__install__subcmd__host)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__integrate)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -1235,6 +1492,24 @@ _devtab() {
                     ;;
                 --browser-dir)
                     COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__integrate)
+            opts="-h --when-closed --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --when-closed)
+                    COMPREPLY=($(compgen -W "start notify" -- "${cur}"))
                     return 0
                     ;;
                 *)

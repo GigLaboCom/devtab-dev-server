@@ -50,14 +50,16 @@ impl Home {
         .unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
         // The stand-in launchctl: records every call; like launchd, `bootstrap` loads the agent once (and starts
-        // devtabd), and `print` answers whether it is loaded.
+        // devtabd, which never looks at the machine's browsers: an applications folder of its own), and `print`
+        // answers whether it is loaded.
         let devtabd = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd");
         let stand_in = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  print) [ -e '{loaded}' ] ;;\n  *) exit 0 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  print) [ -e '{loaded}' ] ;;\n  *) exit 0 ;;\nesac\n",
             log = dir.join("launchctl.log").display(),
             loaded = dir.join("loaded").display(),
             home = dir.join("home").display(),
             shell = shell.display(),
+            apps = dir.join("Applications").display(),
             devtabd = devtabd.display(),
         );
         std::fs::write(dir.join("bin/launchctl"), stand_in).unwrap();

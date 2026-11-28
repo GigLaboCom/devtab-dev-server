@@ -1,5 +1,6 @@
 //! The handshake (§4.2): the first frame must be `hello`; the companion answers `welcome` with the API version
-//! both speak, its methods and limits — or `unsupported-version` and closes.
+//! both speak, its methods and limits — or `unsupported-version` and closes. An install number in `hello` is noted
+//! for the origin the relay named.
 
 use super::Flow;
 use super::conn::Conn;
@@ -12,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 pub fn handle(sup: &Arc<Supervisor>, conn: &Arc<Conn>, frame: ClientFrame) -> Flow {
-    let ClientFrame::Hello { api, .. } = frame else {
+    let ClientFrame::Hello { api, install, .. } = frame else {
         conn.send(&ServerFrame::Error {
             id: None,
             error: ErrorBody::new(ErrorCode::InvalidParams, "the first frame must be hello"),
@@ -45,5 +46,10 @@ pub fn handle(sup: &Arc<Supervisor>, conn: &Arc<Conn>, frame: ClientFrame) -> Fl
     }));
     conn.greeted.store(true, Ordering::SeqCst);
     sup.hub.register(conn);
+    // The install number tells which browser profile holds this page's extension (`crate::browser`); kept only for
+    // an origin the relay named.
+    if let (Some(install), Some(origin)) = (install, conn.origin()) {
+        sup.saw_install(&origin, &install);
+    }
     Flow::Continue
 }

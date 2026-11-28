@@ -68,6 +68,10 @@ impl Layout {
     pub fn open_files(&self) -> PathBuf {
         self.root.join("open-files.json")
     }
+    /// `browser.json`: the install numbers pages named in `hello` and the browser profile each was found in, 0600.
+    pub fn browser(&self) -> PathBuf {
+        self.root.join("browser.json")
+    }
     /// `messages/`: the recent commit messages of each project, for the page's message history (0700, files 0600).
     pub fn messages(&self) -> PathBuf {
         self.root.join("messages")

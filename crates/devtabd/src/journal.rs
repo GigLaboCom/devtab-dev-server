@@ -18,7 +18,8 @@ const KEEP: usize = 5;
 pub struct Action {
     pub time_ms: u64,
     /// `browser`, `devtab`, or `companion` for what the companion does by itself (an open file dropped after 30
-    /// days, or lowered to read-only because it was replaced).
+    /// days, or lowered to read-only because it was replaced; starting the browser for an opening, telling the
+    /// person).
     pub channel: &'static str,
     pub method: String,
     pub project: Option<String>,

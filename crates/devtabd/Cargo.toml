@@ -7,6 +7,11 @@ rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
+[features]
+default = ["dev"]
+# The development build: `[browser] extension = "dev"` (the unpacked extension's ids) is honoured only here.
+dev = []
+
 [dependencies]
 devtab-companion-api.workspace = true
 devtab-server-client.workspace = true

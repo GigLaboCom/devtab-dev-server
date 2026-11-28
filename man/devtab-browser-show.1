@@ -1,0 +1,18 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-browser-show 1  "devtab-browser-show " 
+.SH NAME
+devtab\-browser\-show \- Print the browser settings and what happens when no page is open
+.SH SYNOPSIS
+\fBdevtab browser show\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints [browser] — the browser, its executable, the profile and the extension you set ("found" for what the companion finds by itself) — and what `devtab open` does when no page is open (`devtab integrate`). Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab browser show
+
+Exit codes: 0 done; 4 the companion is not running.

@@ -19,7 +19,8 @@ Commands by group:
   Environment:      env capture, env show, env path\-add, env keep
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
-  Running:          start, stop, status, resume\-requests
+  Browser:          browser detect, browser set, browser show, integrate
+  Running:         start, stop, status, resume\-requests
   Diagnosing:       doctor (\-\-commit), journal, about
   Shell:            completions
 .PP
@@ -65,6 +66,12 @@ Open one file on the extension\*(Aqs Projects page, writable unless a rule makes
 .TP
 devtab\-files(1)
 The files you opened with `devtab open`: list them, forget them, choose whether files that run by themselves are writable
+.TP
+devtab\-browser(1)
+The browser `devtab open` starts when no DevTab.Dev page is open: find it, set it, show it
+.TP
+devtab\-integrate(1)
+How the companion meets your system: what `devtab open` does when no DevTab.Dev page is open
 .TP
 devtab\-status(1)
 Show whether the companion and its server run, and how many projects it has

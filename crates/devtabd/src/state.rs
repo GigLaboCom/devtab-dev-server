@@ -98,6 +98,10 @@ pub struct Supervisor {
     pub open_files: crate::open_files::OpenFiles,
     /// Writing is switched off (`paused`). The writes of open files look at it; no command of this version sets it.
     paused: AtomicBool,
+    /// Where the browser part looks and how it starts a browser and tells the person (scripted in tests).
+    pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
+    /// The install numbers pages named, and the profiles they were found in.
+    pub browser_memory: crate::browser::BrowserMemory,
 }
 
 /// A project's git operation; the project is free again when dropped.
@@ -132,6 +136,10 @@ impl Supervisor {
         Arc::new(Self {
             open_files,
             paused: AtomicBool::new(false),
+            browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
+                home: layout.home.clone(),
+            })),
+            browser_memory: crate::browser::BrowserMemory::new(layout.browser()),
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
             writes: RateLimiter::new(limits.writes_per_second, clock.clone()),

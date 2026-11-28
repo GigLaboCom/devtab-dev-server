@@ -3,10 +3,12 @@
 //! shell, the pinned `openidea-server` (a child it restricts), the sockets of the browser's relay and of the
 //! command line, and its journal. It writes to a project only in a writable project: the browser's file methods,
 //! through its write policy after keeping a copy of what was there, and commits, rollbacks and undone commits with
-//! the person's own git (`git`). Outside the projects it writes only a file a person opened (`open_files`), itself.
+//! the person's own git (`git`). Outside the projects it writes only a file a person opened (`open_files`), itself;
+//! when no page is connected to show such an opening, it starts the browser on the extension's page (`browser`).
 
 pub mod admin;
 pub mod api;
+pub mod browser;
 pub mod changes;
 pub mod clock;
 pub mod config;

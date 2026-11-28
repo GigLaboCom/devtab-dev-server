@@ -8,7 +8,7 @@ devtab\-open \- Open one file on the extension\*(Aqs Projects page, writable unl
 .SH DESCRIPTION
 Opens one file — also outside your projects — on the extension\*(Aqs Projects page, the way a plain text editor would: the page can read it and, unless a rule below makes it read\-only, save it. Nothing else is touched: no git, no hooks, no other file of its folder; the companion\*(Aqs server is not started on the folder.
 .PP
-If a DevTab.Dev page is connected, the one you focused last shows the file now. Otherwise the file waits two minutes for the page to be opened; this command never starts a browser. A file inside a project you added opens as that project\*(Aqs file, with the project\*(Aqs class.
+If a DevTab.Dev page is connected, the one you focused last shows the file now. Otherwise the companion starts your browser in the profile that holds the extension, on the extension\*(Aqs page (`devtab help browser`), and waits up to five seconds for the page to take the file; if it does not, it starts the same command line once more, and then tells you. With `devtab integrate \-\-when\-closed notify` it only tells you. Either way the file waits two minutes for the page. A file inside a project you added opens as that project\*(Aqs file, with the project\*(Aqs class.
 .PP
 Read\-only:
   secrets          .env and other secrets\*(Aq names, ~/.ssh, ~/.aws, ~/.gnupg, keychains,
@@ -23,7 +23,7 @@ The companion keeps at most 20 open files: opening one more forgets the one open
 .PP
 No window asks you anything: the command itself is your consent. A program in a sandbox the companion recognises is refused.
 .PP
-What changes on this machine: the file\*(Aqs entry in ~/Library/Application Support/DevTab.Dev/open\-files.json; when the page saves the file, a copy of what was there in snapshots/<file id>/ (five working days).
+What changes on this machine: the file\*(Aqs entry in ~/Library/Application Support/DevTab.Dev/open\-files.json; when the page saves the file, a copy of what was there in snapshots/<file id>/ (five working days); when no page is open, your browser is started (see above).
 .PP
 To undo: `devtab files forget <file>` takes the page\*(Aqs right back and deletes the companion\*(Aqs copies of the file.
 .SH OPTIONS

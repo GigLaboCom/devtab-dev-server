@@ -18,6 +18,10 @@
 //! - whether a volume is local and case-sensitive, and its free space: `statfs`, `pathconf(_PC_CASE_SENSITIVE)`;
 //! - the process's file creation mask: `umask`;
 //! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`.
+//!
+//! Without `unsafe`: where the Chromium browsers keep their data and executables (`browsers`), starting a browser
+//! (`launch`, a process group of its own through the standard library) and telling the person (`notify`, recorded
+//! only in this version).
 
 #![allow(unsafe_code)]
 
@@ -453,9 +457,121 @@ pub mod folders {
     ];
 }
 
+/// Where the Chromium browsers keep their data folders and executables. Every answer is built from the roots it is
+/// given, so tests use fake trees; nothing here looks at the system by itself.
+pub mod browsers {
+    use devtab_companion_api::admin::BrowserKind;
+    use std::path::{Path, PathBuf};
+
+    /// A browser's data folder (the one holding `Local State` and the profile folders), relative to the home folder.
+    pub fn data_in_home(kind: BrowserKind) -> &'static str {
+        match kind {
+            BrowserKind::Chrome => "Library/Application Support/Google/Chrome",
+            BrowserKind::Edge => "Library/Application Support/Microsoft Edge",
+            BrowserKind::Brave => "Library/Application Support/BraveSoftware/Brave-Browser",
+            BrowserKind::Vivaldi => "Library/Application Support/Vivaldi",
+            BrowserKind::Chromium => "Library/Application Support/Chromium",
+        }
+    }
+
+    /// The executable inside the browser's application bundle, relative to an applications folder.
+    pub fn executable_in_apps(kind: BrowserKind) -> &'static str {
+        match kind {
+            BrowserKind::Chrome => "Google Chrome.app/Contents/MacOS/Google Chrome",
+            BrowserKind::Edge => "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            BrowserKind::Brave => "Brave Browser.app/Contents/MacOS/Brave Browser",
+            BrowserKind::Vivaldi => "Vivaldi.app/Contents/MacOS/Vivaldi",
+            BrowserKind::Chromium => "Chromium.app/Contents/MacOS/Chromium",
+        }
+    }
+
+    /// The applications folders searched for a browser, for the home folder `home`: `/Applications`, then
+    /// `~/Applications`. A debug build (the tests, the development passes) takes them from `DEVTAB_APPLICATIONS`
+    /// (folders separated by `:`) when it is set, so that it never looks at the machine's own.
+    pub fn applications(home: &Path) -> Vec<PathBuf> {
+        if cfg!(debug_assertions)
+            && let Some(list) = std::env::var_os("DEVTAB_APPLICATIONS")
+        {
+            return std::env::split_paths(&list)
+                .filter(|p| p.is_absolute())
+                .collect();
+        }
+        vec![PathBuf::from("/Applications"), home.join("Applications")]
+    }
+}
+
+/// Starts a browser executable with `args`, each one argument (no shell), in a process group of its own, with no
+/// stdin, stdout or stderr and `/` as its folder; the supervisor does not wait for it (a thread reaps it). A browser
+/// already running takes the command line over and the started process exits at once.
+pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
+    use std::os::unix::process::CommandExt as _;
+    let mut child = std::process::Command::new(exe)
+        .args(args)
+        .current_dir("/")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    let pid = child.id();
+    let _ = std::thread::Builder::new()
+        .name("browser-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(pid)
+}
+
+static NOTIFICATIONS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Tells the person something outside the terminal. In this version the message is only recorded (the last 20,
+/// see [`recorded_notifications`]): a system notification needs the companion's application bundle, a later step.
+/// Returns whether it was shown.
+pub fn notify(title: &str, body: &str) -> bool {
+    let mut list = NOTIFICATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    list.push((title.to_owned(), body.to_owned()));
+    let over = list.len().saturating_sub(20);
+    list.drain(..over);
+    false
+}
+
+/// The messages [`notify`] recorded, oldest first.
+pub fn recorded_notifications() -> Vec<(String, String)> {
+    NOTIFICATIONS.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browsers_are_found_only_under_the_roots_given() {
+        use devtab_companion_api::admin::BrowserKind;
+        let home = Path::new("/h/someone");
+        assert_eq!(
+            home.join(browsers::data_in_home(BrowserKind::Chrome)),
+            Path::new("/h/someone/Library/Application Support/Google/Chrome")
+        );
+        for kind in BrowserKind::ALL {
+            assert!(browsers::data_in_home(kind).starts_with("Library/Application Support/"));
+            assert!(
+                browsers::executable_in_apps(kind).contains(".app/Contents/MacOS/"),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn notify_only_records() {
+        assert!(!notify("DevTab.Dev", "a test message"));
+        assert!(
+            recorded_notifications()
+                .iter()
+                .any(|(_, b)| b == "a test message")
+        );
+    }
 
     #[test]
     fn free_space_and_reading_without_following_a_symlink() {

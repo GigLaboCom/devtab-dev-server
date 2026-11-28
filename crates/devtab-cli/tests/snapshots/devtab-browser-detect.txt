@@ -1,0 +1,35 @@
+Looks for Google Chrome, Microsoft Edge, Brave, Vivaldi and Chromium (or only the browser you set):
+each one's data folder in ~/Library/Application Support, its executable in /Applications or
+~/Applications, and its profile folders (Default, Profile 1, …). For each profile it says whether
+the extension is in it — installed from a store (Extensions/<id>) or unpacked (only Local Extension
+Settings/<id>) — and prints the profile's visible name, read from the browser's Local State file
+only to tell the profiles apart here (only the name: not your sign-in address or anything else, and
+the name is not kept).
+
+Which profile `devtab open` starts:
+  1. the one you set with `devtab browser set --profile`;
+  2. else the one profile that holds the extension;
+  3. else, with several, the one whose extension settings hold the install number the DevTab.Dev
+  page
+     told the companion when it connected (it compares the files of the extension's own settings
+     folder with it, and reads nothing else of the profile);
+  4. else none: choose one with `devtab browser set --profile`.
+
+What changes on this machine: when step 3 found the profile, browser.json in the companion's state
+folder notes it (an install number and a profile folder's name). Nothing else is written; the
+browser is not started.
+
+To undo: delete ~/Library/Application Support/DevTab.Dev/browser.json (the companion looks again
+next time).
+
+Usage: devtab browser detect
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab browser detect
+
+Exit codes: 0 a profile would be started; 1 none would be (the message says what to do); 4 the
+companion is not running.

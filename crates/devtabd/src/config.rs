@@ -4,6 +4,7 @@
 //! the deletion policy, the setting of open files (`[files]`). Versioned. The open files themselves are kept apart,
 //! in `open-files.json` (`crate::open_files`).
 
+use devtab_companion_api::admin::{BrowserKind, ExtensionChannel, WhenClosed};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
 use devtab_companion_api::methods::{CreatedVia, FileMode, LocationMode, ProjectClass, Via};
@@ -47,10 +48,55 @@ pub struct Config {
     /// read-only (`read`); `devtab files policy` changes it.
     #[serde(default, skip_serializing_if = "FilesSection::is_default")]
     pub files: FilesSection,
+    /// The browser an opening starts when no page is connected (`devtab browser set`); unset parts are found.
+    #[serde(default, skip_serializing_if = "BrowserSection::is_default")]
+    pub browser: BrowserSection,
+    /// How the companion meets the system: what an opening does when no page is connected (`devtab integrate`).
+    #[serde(default, skip_serializing_if = "IntegrationSection::is_default")]
+    pub integration: IntegrationSection,
 }
 
 fn default_delete() -> String {
     "trash".to_owned()
+}
+
+/// `[browser]`: what the person set; each part left out is found by the companion (`crate::browser`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserSection {
+    /// The browser; unset: any supported browser whose profile holds the extension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<BrowserKind>,
+    /// Its executable (absolute); unset: the one in the applications folders. Needs `kind`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    /// The profile folder (`Default`, `Profile 1`); unset: the one holding the extension. Needs `kind`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Which extension's page opens; unset: the store's, and in a development build also the development ids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<ExtensionChannel>,
+}
+
+impl BrowserSection {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[integration]`: `when_closed`, what an opening does when no page is connected (`start`, the default, or
+/// `notify`). The registration of "Open With" and of links joins this section in a later version.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntegrationSection {
+    #[serde(default)]
+    pub when_closed: WhenClosed,
+}
+
+impl IntegrationSection {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// `[files]`: the setting of open files.
@@ -176,6 +222,8 @@ impl Default for Config {
             locations: Vec::new(),
             history_exclude: BTreeMap::new(),
             files: FilesSection::default(),
+            browser: BrowserSection::default(),
+            integration: IntegrationSection::default(),
         }
     }
 }
@@ -226,6 +274,25 @@ impl Config {
         if names.len() != config.locations.len() {
             return Err(ConfigError(
                 "config.toml: two trusted folders have the same name".into(),
+            ));
+        }
+        let b = &config.browser;
+        if b.kind.is_none() && (b.path.is_some() || b.profile.is_some()) {
+            return Err(ConfigError(
+                "config.toml: [browser] path and profile need kind".into(),
+            ));
+        }
+        if b.path.as_ref().is_some_and(|p| !p.is_absolute()) {
+            return Err(ConfigError(
+                "config.toml: [browser] path must be absolute".into(),
+            ));
+        }
+        if b.profile
+            .as_deref()
+            .is_some_and(|p| !crate::browser::valid_profile_folder(p))
+        {
+            return Err(ConfigError(
+                "config.toml: [browser] profile is not a profile folder's name".into(),
             ));
         }
         Ok(config)
@@ -374,6 +441,50 @@ mod tests {
                      created_ms = 1\ncreated_via = \"terminal\"\n\n[[locations]]\nid = \"l_b\"\npath = \"/b\"\n\
                      name = \"work\"\nmode = \"write\"\ncreated_ms = 1\ncreated_via = \"terminal\"\n";
         assert!(Config::parse(twice).is_err());
+    }
+
+    #[test]
+    fn the_browser_and_integration_settings_round_trip_and_are_checked() {
+        let c = Config {
+            browser: BrowserSection {
+                kind: Some(BrowserKind::Brave),
+                path: Some("/opt/brave/Brave Browser".into()),
+                profile: Some("Profile 3".into()),
+                extension: Some(ExtensionChannel::Dev),
+            },
+            integration: IntegrationSection {
+                when_closed: WhenClosed::Notify,
+            },
+            ..Config::default()
+        };
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(
+            text.contains("[browser]") && text.contains("when_closed = \"notify\""),
+            "{text}"
+        );
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        // The defaults are not written, and a configuration without them reads as the defaults.
+        let plain = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(
+            !plain.contains("[browser]") && !plain.contains("[integration]"),
+            "{plain}"
+        );
+        assert_eq!(
+            Config::parse("version = 1\n")
+                .unwrap()
+                .integration
+                .when_closed,
+            WhenClosed::Start
+        );
+        for bad in [
+            "version = 1\n[browser]\nprofile = \"Default\"\n",
+            "version = 1\n[browser]\nkind = \"chrome\"\npath = \"relative/chrome\"\n",
+            "version = 1\n[browser]\nkind = \"chrome\"\nprofile = \"../Default\"\n",
+            "version = 1\n[browser]\nkind = \"arc\"\n",
+            "version = 1\n[integration]\nwhen_closed = \"later\"\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

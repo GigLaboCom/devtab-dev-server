@@ -7,7 +7,9 @@
 //! Rules: at most `limits.maxOpenFiles` files (opening one more drops the one opened longest ago); a file not opened
 //! again for `limits.openFileIdleMs` is dropped; a file replaced by another inode, moved, or become a symlink falls
 //! to read-only (`replaced`) until a person opens it again; the places are judged by `policy::places`. Tokens are
-//! 128 random bits, claimed once, within `limits.openTokenMs`, by a page of the extension they were first given to.
+//! 128 random bits, claimed once, within `limits.openTokenMs`, by a page of the extension they were first given to
+//! (or whose page the browser was started on, `crate::browser`). An opening no connected page takes starts the
+//! browser, or only tells the person (`[integration] when_closed`).
 
 use crate::policy::places::{self, Decision, Entry, Facts, PlaceRules};
 use crate::state::{Supervisor, lock};
@@ -228,6 +230,24 @@ impl OpenFiles {
             }
             gone
         })
+    }
+
+    /// Whether an opening is still waiting for a page.
+    pub fn is_pending(&self, token: &str) -> bool {
+        self.with(|s| s.pending.iter().any(|p| p.token == token))
+    }
+
+    /// Binds a waiting opening given to no page yet to the extension whose page the browser is started on.
+    pub fn bind_origin(&self, token: &str, origin: &str) {
+        self.with(|s| {
+            if let Some(p) = s
+                .pending
+                .iter_mut()
+                .find(|p| p.token == token && p.origin.is_none())
+            {
+                p.origin = Some(origin.to_owned());
+            }
+        });
     }
 
     /// The openings still waiting (those older than `token_ms` are dropped).
@@ -460,6 +480,7 @@ impl Supervisor {
     }
 
     /// `devtab open`: a person opened a file from the terminal.
+    #[allow(clippy::too_many_lines)] // the opening's checks in their order
     pub fn open_from_terminal(
         &self,
         given: &Path,
@@ -543,12 +564,16 @@ impl Supervisor {
             via: OpenedVia::Terminal,
             opened_ms: now,
         })?;
-        let delivered = self.offer(Target::File(entry.id.clone()), line, column, now)?;
+        let (delivered, token) = self.offer(Target::File(entry.id.clone()), line, column, now)?;
+        let browser = (!delivered).then(|| self.start_browser_for(&token));
         let (mode, reason) = entry.effective(self.executes_policy());
         let mut detail = json!({"entry": "terminal", "target": "file", "mode": mode_name(mode),
                                 "confirmed": "terminal", "executes": executes, "delivered": delivered});
         if let Some(r) = reason {
             detail["reason"] = json!(reason_name(r));
+        }
+        if let Some(b) = &browser {
+            detail["browser"] = json!(b.outcome);
         }
         Ok(OpenOutcome {
             answer: Opened {
@@ -560,6 +585,7 @@ impl Supervisor {
                 executes,
                 delivered,
                 wait_ms: self.limits.open_token_ms,
+                browser,
             },
             file: Some(entry.id),
             project: None,
@@ -584,7 +610,7 @@ impl Supervisor {
                 .map(|e| crate::policy::classes::effective(e, &config.locations).class)
         }
         .ok_or_else(|| refused(ErrorCode::NotFound, "no such file"))?;
-        let delivered = self.offer(
+        let (delivered, token) = self.offer(
             Target::Project {
                 id: project.clone(),
                 rel,
@@ -593,6 +619,12 @@ impl Supervisor {
             column,
             now,
         )?;
+        let browser = (!delivered).then(|| self.start_browser_for(&token));
+        let mut detail = json!({"entry": "terminal", "target": "project", "confirmed": "terminal",
+                                "delivered": delivered});
+        if let Some(b) = &browser {
+            detail["browser"] = json!(b.outcome);
+        }
         Ok(OpenOutcome {
             answer: Opened {
                 target: "project".into(),
@@ -603,11 +635,11 @@ impl Supervisor {
                 executes: false,
                 delivered,
                 wait_ms: self.limits.open_token_ms,
+                browser,
             },
             file: None,
             project: Some(project),
-            detail: json!({"entry": "terminal", "target": "project", "confirmed": "terminal",
-                           "delivered": delivered}),
+            detail,
         })
     }
 
@@ -715,37 +747,48 @@ impl Supervisor {
         Ok(kept)
     }
 
-    /// Makes an opening wait for a page and tells the page with the latest focus, if one is connected. True when a
-    /// page was told.
+    /// Makes an opening wait for a page and tells the page with the latest focus, if one of the extension the
+    /// settings name (`[browser] extension`; any, when no id is known) is connected. Whether a page was told, and the
+    /// token.
     fn offer(
         &self,
         target: Target,
         line: Option<u32>,
         column: Option<u32>,
         now: u64,
-    ) -> Result<bool, ErrorBody> {
+    ) -> Result<(bool, String), ErrorBody> {
         let token = random_hex(16).map_err(|_| crate::api::internal())?;
-        let conn = self.hub.pick_for_open();
-        let mut pending = Pending {
-            token: token.clone(),
-            target,
-            created_ms: now,
-            origin: None,
-            line,
-            column,
-        };
-        let delivered = conn.as_ref().is_some_and(|c| {
-            c.send_event(&devtab_companion_api::envelope::ServerFrame::Event {
-                name: "open.requested".into(),
-                project: None,
-                data: json!({ "token": token }),
-            })
+        self.open_files.with(|s| {
+            s.pending.push(Pending {
+                token: token.clone(),
+                target,
+                created_ms: now,
+                origin: None,
+                line,
+                column,
+            });
         });
-        if delivered {
-            pending.origin = conn.as_ref().and_then(|c| c.origin());
+        let delivered = self
+            .hub
+            .pick_for_open_among(&self.expected_origins())
+            .is_some_and(|c| self.send_open_requested(&c, &token));
+        Ok((delivered, token))
+    }
+
+    /// Sends `open.requested` to a page and binds the opening to its extension. True when it was sent.
+    pub fn send_open_requested(&self, conn: &crate::api::conn::Conn, token: &str) -> bool {
+        let Some(origin) = conn.origin() else {
+            return false;
+        };
+        let sent = conn.send_event(&devtab_companion_api::envelope::ServerFrame::Event {
+            name: "open.requested".into(),
+            project: None,
+            data: json!({ "token": token }),
+        });
+        if sent {
+            self.open_files.bind_origin(token, &origin);
         }
-        self.open_files.with(|s| s.pending.push(pending));
-        Ok(delivered)
+        sent
     }
 
     /// The tokens waiting for a page of `origin`; those given to no page yet are bound to it now. A connection whose

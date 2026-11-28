@@ -34,3 +34,14 @@ pub const NATIVE_HOST_NAME: &str = "dev.devtab.companion";
 
 /// The launchd label of the supervisor's agent.
 pub const LAUNCHD_LABEL: &str = "dev.devtab.companion";
+
+/// The extension's ids in the browsers' stores. None yet: the extension is not published (Edge's store will give
+/// an id of its own). Until then only a development build can start the browser on the page, with the development
+/// ids `devtab install-host --dev` allowed.
+pub const STORE_EXTENSION_IDS: &[&str] = &[];
+
+/// The extension's main page, relative to its root.
+pub const EXTENSION_PAGE: &str = "src/app/index.html";
+
+/// The route of the main page that claims an opening: `#/projects/open/<token>`.
+pub const OPEN_ROUTE: &str = "#/projects/open/";

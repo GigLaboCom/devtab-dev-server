@@ -60,6 +60,15 @@ pub enum Command {
         subcommand_required = true
     )]
     Files(FilesArgs),
+    #[command(
+        about = h::BROWSER_ABOUT,
+        long_about = h::BROWSER_LONG,
+        after_long_help = h::BROWSER_AFTER,
+        subcommand_required = true
+    )]
+    Browser(BrowserArgs),
+    #[command(about = h::INTEGRATE_ABOUT, long_about = h::INTEGRATE_LONG, after_long_help = h::INTEGRATE_AFTER)]
+    Integrate(IntegrateArgs),
     #[command(about = h::STATUS_ABOUT, long_about = h::STATUS_LONG, after_long_help = h::STATUS_AFTER)]
     Status,
     #[command(about = h::DOCTOR_ABOUT, long_about = h::DOCTOR_LONG, after_long_help = h::DOCTOR_AFTER)]
@@ -318,6 +327,103 @@ pub struct FilesPolicyArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct BrowserArgs {
+    #[command(subcommand)]
+    pub command: BrowserCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BrowserCommand {
+    #[command(
+        about = h::BROWSER_DETECT_ABOUT,
+        long_about = h::BROWSER_DETECT_LONG,
+        after_long_help = h::BROWSER_DETECT_AFTER
+    )]
+    Detect,
+    #[command(
+        about = h::BROWSER_SET_ABOUT,
+        long_about = h::BROWSER_SET_LONG,
+        after_long_help = h::BROWSER_SET_AFTER
+    )]
+    Set(BrowserSetArgs),
+    #[command(
+        about = h::BROWSER_SHOW_ABOUT,
+        long_about = h::BROWSER_SHOW_LONG,
+        after_long_help = h::BROWSER_SHOW_AFTER
+    )]
+    Show,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum BrowserChoice {
+    Chrome,
+    Edge,
+    Brave,
+    Vivaldi,
+    Chromium,
+}
+
+/// The extension an opening starts, as `--extension` takes it: `dev` only in a development build.
+pub fn extension_choice(
+    value: &str,
+    dev_build: bool,
+) -> Result<devtab_companion_api::admin::ExtensionChannel, String> {
+    use devtab_companion_api::admin::ExtensionChannel;
+    match value {
+        "store" => Ok(ExtensionChannel::Store),
+        "dev" if dev_build => Ok(ExtensionChannel::Dev),
+        "dev" => {
+            Err("`dev` exists only in a development build of the companion; use `store`".into())
+        }
+        _ if dev_build => Err("expected `store` or `dev`".into()),
+        _ => Err("expected `store`".into()),
+    }
+}
+
+fn parse_extension(value: &str) -> Result<devtab_companion_api::admin::ExtensionChannel, String> {
+    extension_choice(value, cfg!(feature = "dev"))
+}
+
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("change").args(["browser", "extension", "reset"]).multiple(true).required(true)))]
+pub struct BrowserSetArgs {
+    /// The browser an opening starts: chrome, edge, brave, vivaldi or chromium (Arc is not supported). Another
+    /// browser than the one set forgets the --path and --profile set for it
+    #[arg(long, value_enum, value_name = "BROWSER")]
+    pub browser: Option<BrowserChoice>,
+    /// Its executable, when it is not in /Applications or ~/Applications (absolute, or relative to the current
+    /// folder); needs --browser
+    #[arg(long, value_name = "EXECUTABLE", requires = "browser")]
+    pub path: Option<PathBuf>,
+    /// The profile folder to start, as `devtab browser detect` lists it ("Default", "Profile 1"); needs --browser
+    #[arg(long, value_name = "FOLDER", requires = "browser")]
+    pub profile: Option<String>,
+    /// Which extension's page opens: `store`, or `dev` for the unpacked development extension (only in a development
+    /// build of the companion)
+    #[arg(long, value_name = "store|dev", value_parser = parse_extension)]
+    pub extension: Option<devtab_companion_api::admin::ExtensionChannel>,
+    /// Forget everything set with this command: the companion finds the browser and the profile again
+    #[arg(long, conflicts_with_all = ["browser", "path", "profile", "extension"])]
+    pub reset: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum WhenClosedChoice {
+    /// Start the browser in the profile with the extension, on the extension's page (the default)
+    Start,
+    /// Only tell you; the file waits two minutes for the page
+    Notify,
+}
+
+#[derive(Debug, Args)]
+pub struct IntegrateArgs {
+    /// What `devtab open` does when no DevTab.Dev page is open: `start` the browser on the page (the default) or
+    /// only `notify`; without it, print the setting
+    #[arg(long, value_enum, value_name = "WHAT")]
+    pub when_closed: Option<WhenClosedChoice>,
+}
+
+#[derive(Debug, Args)]
 pub struct DoctorArgs {
     /// Also print project folders and file paths
     #[arg(long)]
@@ -380,4 +486,50 @@ pub struct CompletionsArgs {
 /// The command tree, for help, documents and completions.
 pub fn command() -> clap::Command {
     <Cli as clap::CommandFactory>::command()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use devtab_companion_api::admin::ExtensionChannel;
+
+    #[test]
+    fn a_release_build_refuses_the_development_extension() {
+        assert_eq!(
+            extension_choice("store", false),
+            Ok(ExtensionChannel::Store)
+        );
+        assert!(
+            extension_choice("dev", false)
+                .unwrap_err()
+                .contains("development build")
+        );
+        assert_eq!(extension_choice("dev", true), Ok(ExtensionChannel::Dev));
+        assert!(extension_choice("beta", true).is_err());
+    }
+
+    #[test]
+    fn browser_set_needs_something_to_set_and_path_and_profile_need_a_browser() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|_| ());
+        assert!(parse(&["devtab", "browser", "set"]).is_err());
+        assert!(parse(&["devtab", "browser", "set", "--profile", "Default"]).is_err());
+        assert!(parse(&["devtab", "browser", "set", "--path", "/x"]).is_err());
+        assert!(parse(&["devtab", "browser", "set", "--browser", "arc"]).is_err());
+        assert!(parse(&["devtab", "browser", "set", "--reset", "--browser", "chrome"]).is_err());
+        assert!(
+            parse(&[
+                "devtab",
+                "browser",
+                "set",
+                "--browser",
+                "chrome",
+                "--profile",
+                "Profile 1"
+            ])
+            .is_ok()
+        );
+        assert!(parse(&["devtab", "browser", "set", "--reset"]).is_ok());
+        assert!(parse(&["devtab", "integrate", "--when-closed", "notify"]).is_ok());
+        assert!(parse(&["devtab", "integrate", "--when-closed", "later"]).is_err());
+    }
 }

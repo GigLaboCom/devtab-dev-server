@@ -405,7 +405,83 @@ pub struct Harness {
     pub clock: Arc<ManualClock>,
     pub conn: Arc<Conn>,
     pub out: Receiver<Vec<u8>>,
+    /// The browser part's system: the harness's home and an empty applications folder, a launcher that records.
+    pub browser: Arc<ScriptedBrowser>,
     next: AtomicU64,
+}
+
+/// What a scripted launch does: given the launch's number (from 1) and its arguments.
+pub type OnLaunch = Box<dyn Fn(usize, &[String]) + Send + Sync>;
+
+/// A browser system for tests: fake roots, a launcher that records each command line (and the clock's time) and
+/// runs `on_launch` instead of a browser, notifications recorded. Nothing is ever started.
+pub struct ScriptedBrowser {
+    pub roots: Mutex<devtabd::browser::Roots>,
+    pub clock: Arc<ManualClock>,
+    pub launches: Mutex<Vec<(PathBuf, Vec<String>, u64)>>,
+    pub notes: Mutex<Vec<String>>,
+    pub on_launch: Mutex<Option<OnLaunch>>,
+    pub fail: std::sync::atomic::AtomicBool,
+}
+
+impl ScriptedBrowser {
+    pub fn launches(&self) -> Vec<(PathBuf, Vec<String>, u64)> {
+        self.launches.lock().unwrap().clone()
+    }
+
+    pub fn notes(&self) -> Vec<String> {
+        self.notes.lock().unwrap().clone()
+    }
+
+    pub fn on_launch(&self, f: impl Fn(usize, &[String]) + Send + Sync + 'static) {
+        *self.on_launch.lock().unwrap() = Some(Box::new(f));
+    }
+}
+
+impl devtabd::browser::BrowserSystem for ScriptedBrowser {
+    fn roots(&self) -> devtabd::browser::Roots {
+        self.roots.lock().unwrap().clone()
+    }
+
+    fn launch(&self, exe: &Path, args: &[String]) -> std::io::Result<()> {
+        let n = {
+            let mut l = self.launches.lock().unwrap();
+            l.push((exe.to_path_buf(), args.to_vec(), self.clock.now_ms()));
+            l.len()
+        };
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("scripted failure"));
+        }
+        if let Some(f) = self.on_launch.lock().unwrap().as_ref() {
+            f(n, args);
+        }
+        Ok(())
+    }
+
+    fn notify(&self, _title: &str, body: &str) -> bool {
+        self.notes.lock().unwrap().push(body.to_owned());
+        false
+    }
+}
+
+/// A browser system that finds no executable and starts nothing, for supervisors built outside the harness.
+pub struct NoBrowser(pub PathBuf);
+
+impl devtabd::browser::BrowserSystem for NoBrowser {
+    fn roots(&self) -> devtabd::browser::Roots {
+        devtabd::browser::Roots {
+            home: self.0.clone(),
+            applications: Vec::new(),
+        }
+    }
+
+    fn launch(&self, _exe: &Path, _args: &[String]) -> std::io::Result<()> {
+        Err(std::io::Error::other("no browser in tests"))
+    }
+
+    fn notify(&self, _title: &str, _body: &str) -> bool {
+        false
+    }
 }
 
 pub const PROJECT: &str = "p_abcdefgh23";
@@ -460,6 +536,21 @@ impl Harness {
         let dyn_clock: Arc<dyn Clock> = clock.clone();
         let log = Arc::new(DebugLog::new(&layout.logs(), dyn_clock.clone(), false));
         let sup = Supervisor::new(layout, config, server.clone(), dyn_clock, log, None);
+        // Never the machine's browsers: the harness's home and an applications folder of its own.
+        let apps = dir.path().join("Applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        let browser = Arc::new(ScriptedBrowser {
+            roots: Mutex::new(devtabd::browser::Roots {
+                home: home.clone(),
+                applications: vec![apps],
+            }),
+            clock: clock.clone(),
+            launches: Mutex::new(Vec::new()),
+            notes: Mutex::new(Vec::new()),
+            on_launch: Mutex::new(None),
+            fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        sup.set_browser_system(browser.clone());
         let (tx, out) = mpsc::sync_channel(1024);
         let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
         let h = Self {
@@ -470,6 +561,7 @@ impl Harness {
             clock,
             conn,
             out,
+            browser,
             next: AtomicU64::new(1),
         };
         let flow = h.send(json!({"type": "hello", "extension": "test", "api": [1]}));
@@ -734,6 +826,15 @@ impl Harness {
 
     /// Another page's connection, through a relay that names `origin` first (none: a relay that names none).
     pub fn page(&self, id: u64, origin: Option<&str>) -> Page {
+        self.page_with(
+            id,
+            origin,
+            json!({"type": "hello", "extension": "test", "api": [1]}),
+        )
+    }
+
+    /// The same, with its own `hello` frame.
+    pub fn page_with(&self, id: u64, origin: Option<&str>, hello: Value) -> Page {
         let (tx, out) = mpsc::sync_channel(1024);
         let conn = Arc::new(Conn::new(id, tx, 900 * 1024));
         if let Some(origin) = origin {
@@ -749,7 +850,7 @@ impl Harness {
             out,
             next: AtomicU64::new(1),
         };
-        page.send(json!({"type": "hello", "extension": "test", "api": [1]}));
+        page.send(hello);
         assert!(matches!(page.recv(), ServerFrame::Welcome(_)));
         page
     }

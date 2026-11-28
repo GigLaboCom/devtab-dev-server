@@ -1,0 +1,30 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-browser-detect 1  "devtab-browser-detect " 
+.SH NAME
+devtab\-browser\-detect \- Find the browsers and their profiles that hold the extension, and which one `devtab open` would start
+.SH SYNOPSIS
+\fBdevtab browser detect\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Looks for Google Chrome, Microsoft Edge, Brave, Vivaldi and Chromium (or only the browser you set): each one\*(Aqs data folder in ~/Library/Application Support, its executable in /Applications or ~/Applications, and its profile folders (Default, Profile 1, …). For each profile it says whether the extension is in it — installed from a store (Extensions/<id>) or unpacked (only Local Extension Settings/<id>) — and prints the profile\*(Aqs visible name, read from the browser\*(Aqs Local State file only to tell the profiles apart here (only the name: not your sign\-in address or anything else, and the name is not kept).
+.PP
+Which profile `devtab open` starts:
+  1. the one you set with `devtab browser set \-\-profile`;
+  2. else the one profile that holds the extension;
+  3. else, with several, the one whose extension settings hold the install number the DevTab.Dev page
+     told the companion when it connected (it compares the files of the extension\*(Aqs own settings
+     folder with it, and reads nothing else of the profile);
+  4. else none: choose one with `devtab browser set \-\-profile`.
+.PP
+What changes on this machine: when step 3 found the profile, browser.json in the companion\*(Aqs state folder notes it (an install number and a profile folder\*(Aqs name). Nothing else is written; the browser is not started.
+.PP
+To undo: delete ~/Library/Application Support/DevTab.Dev/browser.json (the companion looks again next time).
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab browser detect
+
+Exit codes: 0 a profile would be started; 1 none would be (the message says what to do); 4 the companion is not running.

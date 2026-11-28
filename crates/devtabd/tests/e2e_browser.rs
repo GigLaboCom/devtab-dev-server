@@ -68,6 +68,8 @@ impl Companion {
         .unwrap();
         let daemon = Command::new(env!("CARGO_BIN_EXE_devtabd"))
             .env("HOME", &home)
+            // Never the machine's browsers: an applications folder of the test's own (none in it).
+            .env("DEVTAB_APPLICATIONS", dir.path().join("Applications"))
             // A stand-in login shell: the real one never runs in a test.
             .env(
                 "SHELL",
@@ -675,6 +677,7 @@ impl Companion {
         .unwrap();
         let daemon = Command::new(env!("CARGO_BIN_EXE_devtabd"))
             .env("HOME", &home)
+            .env("DEVTAB_APPLICATIONS", dir.path().join("Applications"))
             .env(
                 "SHELL",
                 common::fake_shell(&dir.path().join("shell"), "export LANG=C"),

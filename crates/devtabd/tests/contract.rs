@@ -228,7 +228,9 @@ fn contract_vectors_of_every_method() {
         created_via: CreatedVia::Terminal,
     });
     let server: Arc<dyn ServerApi> = manager.clone();
+    let home = layout.home.clone();
     let sup = Supervisor::new(layout, config, server, clock, log, None);
+    sup.set_browser_system(Arc::new(common::NoBrowser(home)));
     // The companion's own git: away from the machine's configuration, a test identity and fixed dates (the commit
     // ids in the vectors do not change from run to run).
     let gitconfig = dir.path().join("test.gitconfig");
@@ -289,6 +291,20 @@ fn contract_vectors_of_every_method() {
         .entry("hello".into())
         .or_default()
         .push(json!({"request": hello, "response": welcome}));
+    // A page that names its install number (optional, additive): the same welcome.
+    {
+        let (tx, out) = mpsc::sync_channel(64);
+        let conn = Arc::new(Conn::new(2, tx, 900 * 1024));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        let hello = json!({"type": "hello", "extension": "1.5.0", "api": [1],
+                           "install": "7c9e6679-7425-40de-944b-e07fc1f90ae7"});
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let welcome: Value = serde_json::from_slice(&out.recv().unwrap()).unwrap();
+        vectors
+            .entry("hello".into())
+            .or_default()
+            .push(json!({"request": hello, "response": welcome}));
+    }
 
     let p = |path: &str| json!({"project": PROJECT, "path": path});
     let head = {

@@ -323,6 +323,87 @@ esac
     ;;
 esac
 ;;
+(browser)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+":: :_devtab__subcmd__browser_commands" \
+"*::: :->browser" \
+&& ret=0
+
+    case $state in
+    (browser)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-browser-command-$line[1]:"
+        case $line[1] in
+            (detect)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(set)
+_arguments "${_arguments_options[@]}" : \
+'--browser=[The browser an opening starts\: chrome, edge, brave, vivaldi or chromium (Arc is not supported). Another browser than the one set forgets the --path and --profile set for it]:BROWSER:(chrome edge brave vivaldi chromium)' \
+'--path=[Its executable, when it is not in /Applications or ~/Applications (absolute, or relative to the current folder); needs --browser]:EXECUTABLE:_files' \
+'--profile=[The profile folder to start, as \`devtab browser detect\` lists it ("Default", "Profile 1"); needs --browser]:FOLDER:_default' \
+'--extension=[Which extension'\''s page opens\: \`store\`, or \`dev\` for the unpacked development extension (only in a development build of the companion)]:store|dev:_default' \
+'(--browser --path --profile --extension)--reset[Forget everything set with this command\: the companion finds the browser and the profile again]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(show)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__browser__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-browser-help-command-$line[1]:"
+        case $line[1] in
+            (detect)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(set)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(show)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+;;
+(integrate)
+_arguments "${_arguments_options[@]}" : \
+'--when-closed=[What \`devtab open\` does when no DevTab.Dev page is open\: \`start\` the browser on the page (the default) or only \`notify\`; without it, print the setting]:WHAT:((start\:"Start the browser in the profile with the extension, on the extension'\''s page (the default)"
+notify\:"Only tell you; the file waits two minutes for the page"))' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
 (status)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
@@ -519,6 +600,38 @@ _arguments "${_arguments_options[@]}" : \
     ;;
 esac
 ;;
+(browser)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help__subcmd__browser_commands" \
+"*::: :->browser" \
+&& ret=0
+
+    case $state in
+    (browser)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-browser-command-$line[1]:"
+        case $line[1] in
+            (detect)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(set)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(show)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+(integrate)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (status)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -582,6 +695,8 @@ _devtab_commands() {
 'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
+'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
+'integrate:How the companion meets your system\: what \`devtab open\` does when no DevTab.Dev page is open' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -604,6 +719,61 @@ _devtab__subcmd__about_commands() {
 _devtab__subcmd__add_commands() {
     local commands; commands=()
     _describe -t commands 'devtab add commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser_commands] )) ||
+_devtab__subcmd__browser_commands() {
+    local commands; commands=(
+'detect:Find the browsers and their profiles that hold the extension, and which one \`devtab open\` would start' \
+'set:Choose the browser, its executable, the profile and the extension \`devtab open\` starts' \
+'show:Print the browser settings and what happens when no page is open' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab browser commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser__subcmd__detect_commands] )) ||
+_devtab__subcmd__browser__subcmd__detect_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab browser detect commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser__subcmd__help_commands] )) ||
+_devtab__subcmd__browser__subcmd__help_commands() {
+    local commands; commands=(
+'detect:Find the browsers and their profiles that hold the extension, and which one \`devtab open\` would start' \
+'set:Choose the browser, its executable, the profile and the extension \`devtab open\` starts' \
+'show:Print the browser settings and what happens when no page is open' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab browser help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser__subcmd__help__subcmd__detect_commands] )) ||
+_devtab__subcmd__browser__subcmd__help__subcmd__detect_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab browser help detect commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__browser__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab browser help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser__subcmd__help__subcmd__set_commands] )) ||
+_devtab__subcmd__browser__subcmd__help__subcmd__set_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab browser help set commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser__subcmd__help__subcmd__show_commands] )) ||
+_devtab__subcmd__browser__subcmd__help__subcmd__show_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab browser help show commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser__subcmd__set_commands] )) ||
+_devtab__subcmd__browser__subcmd__set_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab browser set commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser__subcmd__show_commands] )) ||
+_devtab__subcmd__browser__subcmd__show_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab browser show commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__completions_commands] )) ||
 _devtab__subcmd__completions_commands() {
@@ -751,6 +921,8 @@ _devtab__subcmd__help_commands() {
 'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
+'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
+'integrate:How the companion meets your system\: what \`devtab open\` does when no DevTab.Dev page is open' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -773,6 +945,30 @@ _devtab__subcmd__help__subcmd__about_commands() {
 _devtab__subcmd__help__subcmd__add_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help add commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__browser_commands] )) ||
+_devtab__subcmd__help__subcmd__browser_commands() {
+    local commands; commands=(
+'detect:Find the browsers and their profiles that hold the extension, and which one \`devtab open\` would start' \
+'set:Choose the browser, its executable, the profile and the extension \`devtab open\` starts' \
+'show:Print the browser settings and what happens when no page is open' \
+    )
+    _describe -t commands 'devtab help browser commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__browser__subcmd__detect_commands] )) ||
+_devtab__subcmd__help__subcmd__browser__subcmd__detect_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help browser detect commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__browser__subcmd__set_commands] )) ||
+_devtab__subcmd__help__subcmd__browser__subcmd__set_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help browser set commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__browser__subcmd__show_commands] )) ||
+_devtab__subcmd__help__subcmd__browser__subcmd__show_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help browser show commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__completions_commands] )) ||
 _devtab__subcmd__help__subcmd__completions_commands() {
@@ -876,6 +1072,11 @@ _devtab__subcmd__help__subcmd__init_commands() {
 _devtab__subcmd__help__subcmd__install-host_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help install-host commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__integrate_commands] )) ||
+_devtab__subcmd__help__subcmd__integrate_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help integrate commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__journal_commands] )) ||
 _devtab__subcmd__help__subcmd__journal_commands() {
@@ -996,6 +1197,11 @@ _devtab__subcmd__init_commands() {
 _devtab__subcmd__install-host_commands() {
     local commands; commands=()
     _describe -t commands 'devtab install-host commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__integrate_commands] )) ||
+_devtab__subcmd__integrate_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab integrate commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__journal_commands] )) ||
 _devtab__subcmd__journal_commands() {

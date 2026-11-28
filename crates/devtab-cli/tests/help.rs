@@ -208,6 +208,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
     let expected = [
         "about",
         "add",
+        "browser",
         "completions",
         "doctor",
         "env",
@@ -215,6 +216,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "history",
         "init",
         "install-host",
+        "integrate",
         "journal",
         "list",
         "open",
@@ -241,7 +243,10 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "history include",
             "files list",
             "files forget",
-            "files policy"
+            "files policy",
+            "browser detect",
+            "browser set",
+            "browser show"
         ]
     );
 }

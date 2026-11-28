@@ -1,7 +1,8 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
 //! resume-requests, doctor (and its dry run of a project's `pre-commit` hook), journal, open files (open, list,
-//! forget, policy), stop. A raise for another folder than the caller's current one — which the system reports, not
+//! forget, policy), the browser an opening starts (detect, set, show) and what it does without a page (integrate),
+//! stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
 //! so is a purge of a project's history, unless `--yes` says the person decided. `open` needs no confirmation: the
 //! person chose the file (a sandboxed caller never reaches this socket).
@@ -199,6 +200,48 @@ pub fn handle(
                 note = Some((None, None, result.clone()));
             }
             ("files-policy", answer)
+        }
+        AdminRequest::BrowserDetect => ("browser-detect", ok(sup.browser_detect())),
+        AdminRequest::BrowserShow => ("browser-show", ok(sup.browser_shown(false, Vec::new()))),
+        AdminRequest::BrowserSet {
+            kind,
+            path,
+            profile,
+            extension,
+            reset,
+        } => {
+            // The journal names what was set, never a path or a profile's folder.
+            note = Some((
+                None,
+                None,
+                json!({"browser": kind.map(devtab_companion_api::admin::BrowserKind::as_str), "path": path.is_some(),
+                       "profile": profile.is_some(), "extension": extension, "reset": reset}),
+            ));
+            let answer = match sup.browser_set(
+                *kind,
+                path.as_deref(),
+                profile.as_deref(),
+                *extension,
+                *reset,
+            ) {
+                Ok(shown) => ok(shown),
+                Err(crate::browser::SetRefused(code, message)) => error(code, message),
+            };
+            ("browser-set", answer)
+        }
+        AdminRequest::Integrate { when_closed } => {
+            let answer = match sup.integrate(*when_closed) {
+                Ok(shown) => {
+                    note = Some((
+                        None,
+                        None,
+                        json!({"whenClosed": shown.when_closed, "changed": shown.changed}),
+                    ));
+                    ok(shown)
+                }
+                Err(crate::browser::SetRefused(code, message)) => error(code, message),
+            };
+            ("integrate", answer)
         }
         AdminRequest::Stop => ("stop", ok(Value::Null)),
     };
@@ -491,6 +534,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         None => checks.push(check("fail", "relay check", "devtab-host is not next to devtabd: the browser socket accepts nothing")),
     }
     projects_and_folders(sup, &mut checks);
+    sup.browser_checks(&mut checks);
     checks
 }
 
