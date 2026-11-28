@@ -2,15 +2,15 @@
 #
 # Development install of the companion for the current user: builds the release binaries, checks the server
 # binary against its pin, and copies everything into the companion's state folder. It does not register
-# anything with launchd, the browsers or Finder — `devtab init` and `devtab integrate on open-with` do that, when you
-# run them.
+# anything with launchd, the browsers or Finder — `devtab init` and `devtab integrate on open-with|url` do that, when
+# you run them.
 #
 #   packaging/install-dev.sh --server <path to openidea-server> [--no-build] [--dry-run]
 #
 # Writes (all derived from $HOME):
 #   ~/Library/Application Support/DevTab.Dev/bin/{devtabd,devtab-host,devtab,devtab-open,openidea-server}
-#   ~/Library/Application Support/DevTab.Dev/bin/helpers.noindex/DevTab.Dev Open.app (the helper of "Open With",
-#     not registered; Spotlight does not index a .noindex folder)
+#   ~/Library/Application Support/DevTab.Dev/bin/helpers.noindex/DevTab.Dev Open.app and DevTab.Dev Link.app (the
+#     helpers of "Open With" and of links, not registered; Spotlight does not index a .noindex folder)
 #   ~/.local/bin/devtab -> the devtab above
 # Undo: packaging/uninstall-dev.sh
 
@@ -49,7 +49,7 @@ run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
 if [[ $build -eq 1 ]]; then
   run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtabd -p devtab-host -p devtab-cli \
     -p devtab-open
-  run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-open-app --release
+  run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release
 fi
 run mkdir -p "$bin" "$(dirname "$link")"
 run chmod 700 "$state"
@@ -59,6 +59,7 @@ done
 run rm -rf "$bin/helpers.noindex"
 run mkdir -p "$bin/helpers.noindex"
 run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Open.app" "$bin/helpers.noindex/"
+run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Link.app" "$bin/helpers.noindex/"
 run install -m 0755 "$server" "$bin/openidea-server"
 run ln -sfn "$bin/devtab" "$link"
 
@@ -67,3 +68,4 @@ echo "Installed into $bin (and $link)."
 echo "Next, once: devtab init --extension-id <id of the development extension, from chrome://extensions>"
 echo "(If ~/.local/bin is not on your PATH, run $link instead of devtab.)"
 echo "Finder's Open With, when you want it: devtab integrate on open-with"
+echo "Links devtab://file/…, when you want them: devtab integrate on url"

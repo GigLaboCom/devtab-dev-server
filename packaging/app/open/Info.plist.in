@@ -3,7 +3,7 @@
 <!--
   DevTab.Dev Open.app: the helper of "Open With" (crates/devtab-open). Finder lists it in Open With for the document
   types below with the rank Alternate, so the system's default applications never change; LSUIElement keeps it out of
-  the Dock and shows no window. The xtask assemble-open-app fills in the version and builds the bundle; `devtab
+  the Dock and shows no window. The xtask assemble-apps fills in the version and builds the bundle; `devtab
   integrate on open-with` copies it into place and registers it.
 -->
 <plist version="1.0">
