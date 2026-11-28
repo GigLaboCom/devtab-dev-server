@@ -59,9 +59,14 @@ impl Layout {
     pub fn server_home(&self) -> PathBuf {
         self.root.join("server-home")
     }
-    /// `snapshots/`: the companion's "before" copies of files, one folder per project (0700, files 0600).
+    /// `snapshots/`: the companion's "before" copies of files, one folder per project or open file (0700, files
+    /// 0600).
     pub fn snapshots(&self) -> PathBuf {
         self.root.join("snapshots")
+    }
+    /// `open-files.json`: the files a person opened outside the added projects (`devtab open`), 0600.
+    pub fn open_files(&self) -> PathBuf {
+        self.root.join("open-files.json")
     }
     /// `messages/`: the recent commit messages of each project, for the page's message history (0700, files 0600).
     pub fn messages(&self) -> PathBuf {

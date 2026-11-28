@@ -51,6 +51,15 @@ pub enum Command {
         subcommand_required = true
     )]
     History(HistoryArgs),
+    #[command(about = h::OPEN_ABOUT, long_about = h::OPEN_LONG, after_long_help = h::OPEN_AFTER)]
+    Open(OpenArgs),
+    #[command(
+        about = h::FILES_ABOUT,
+        long_about = h::FILES_LONG,
+        after_long_help = h::FILES_AFTER,
+        subcommand_required = true
+    )]
+    Files(FilesArgs),
     #[command(about = h::STATUS_ABOUT, long_about = h::STATUS_LONG, after_long_help = h::STATUS_AFTER)]
     Status,
     #[command(about = h::DOCTOR_ABOUT, long_about = h::DOCTOR_LONG, after_long_help = h::DOCTOR_AFTER)]
@@ -243,6 +252,69 @@ pub struct HistoryPatternArgs {
     /// The project: its folder or its id from `devtab list` (default: the current folder)
     #[arg(long, value_name = "PATH|ID", default_value = ".")]
     pub project: String,
+}
+
+#[derive(Debug, Args)]
+pub struct OpenArgs {
+    /// The file to open (absolute, or relative to the current folder)
+    #[arg(value_name = "FILE")]
+    pub file: PathBuf,
+    /// The line to show, or the line and the column: N or N:M, counted from 1
+    #[arg(long, value_name = "N[:M]")]
+    pub line: Option<String>,
+    /// Open it read-only, even where it could be written
+    #[arg(long)]
+    pub read_only: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FilesArgs {
+    #[command(subcommand)]
+    pub command: FilesCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FilesCommand {
+    #[command(about = h::FILES_LIST_ABOUT, long_about = h::FILES_LIST_LONG, after_long_help = h::FILES_LIST_AFTER)]
+    List,
+    #[command(
+        about = h::FILES_FORGET_ABOUT,
+        long_about = h::FILES_FORGET_LONG,
+        after_long_help = h::FILES_FORGET_AFTER
+    )]
+    Forget(FilesForgetArgs),
+    #[command(
+        about = h::FILES_POLICY_ABOUT,
+        long_about = h::FILES_POLICY_LONG,
+        after_long_help = h::FILES_POLICY_AFTER
+    )]
+    Policy(FilesPolicyArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct FilesForgetArgs {
+    /// The open file: its path, or its id from `devtab files list`
+    #[arg(value_name = "FILE|ID", required_unless_present = "all")]
+    pub file: Option<String>,
+    /// Forget every open file
+    #[arg(long, conflicts_with = "file")]
+    pub all: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ExecutesMode {
+    /// Writable, marked; every write has its own journal line and a copy before it (the default)
+    Edit,
+    /// Read-only
+    Read,
+}
+
+#[derive(Debug, Args)]
+pub struct FilesPolicyArgs {
+    /// Whether open files that run by themselves (~/.zshrc, ~/.gitconfig, launch agents, …) are writable (`edit`) or
+    /// read-only (`read`); without it, print the setting
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub executes: Option<ExecutesMode>,
 }
 
 #[derive(Debug, Args)]

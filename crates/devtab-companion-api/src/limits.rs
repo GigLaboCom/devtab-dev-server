@@ -70,6 +70,17 @@ pub struct Limits {
     pub max_hook_stream_bytes: u64,
     /// Most paths one `git.commit` or `git.rollback` names (`invalid-params` above it).
     pub max_git_paths: u64,
+    /// Most open files the companion keeps (`openFile.list`); opening one more drops the one opened longest ago,
+    /// and with it the page's right to it.
+    pub max_open_files: u64,
+    /// An open file not opened again by a person for this many milliseconds is dropped from the list.
+    pub open_file_idle_ms: u64,
+    /// How long a token of `open.requested` and `openFile.pending` can be claimed, in milliseconds.
+    pub open_token_ms: u64,
+    /// Most openings waiting for a page at once (`devtab open` is refused above it).
+    pub max_pending_opens: u64,
+    /// Most openings in any ten seconds, for the whole companion (`devtab open` is refused above it).
+    pub opens_per_ten_seconds: u64,
 }
 
 impl Default for Limits {
@@ -102,6 +113,11 @@ impl Default for Limits {
             max_hook_output_bytes: 64 * 1024,
             max_hook_stream_bytes: MIB,
             max_git_paths: 5000,
+            max_open_files: 20,
+            open_file_idle_ms: 30 * 24 * 3600 * 1000,
+            open_token_ms: 2 * 60 * 1000,
+            max_pending_opens: 8,
+            opens_per_ten_seconds: 5,
         }
     }
 }

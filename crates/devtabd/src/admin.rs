@@ -1,21 +1,24 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
-//! resume-requests, doctor (and its dry run of a project's `pre-commit` hook), journal, stop. A raise for another
-//! folder than the caller's current one — which the system reports, not the request — is confirmed on the caller's
-//! terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2); so is a purge of a project's history,
-//! unless `--yes` says the person decided.
+//! resume-requests, doctor (and its dry run of a project's `pre-commit` hook), journal, open files (open, list,
+//! forget, policy), stop. A raise for another folder than the caller's current one — which the system reports, not
+//! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
+//! so is a purge of a project's history, unless `--yes` says the person decided. `open` needs no confirmation: the
+//! person chose the file (a sandboxed caller never reaches this socket).
 
 use crate::changes::{Caller, ChangeError, Ctx, ProjectOutcome};
 use crate::confirm::Confirmer;
 use crate::dirs::mode;
+use crate::open_files::{FileEntry, reason_name};
 use crate::policy::classes;
 use crate::state::{Supervisor, class_name, lock, state_name, via_name};
 use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
-    Added, AdminRequest, AdminResponse, Check, CommitCheck, ProjectLine, Status,
+    Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
+    OpenFileLine, ProjectLine, Status,
 };
-use devtab_companion_api::methods::ServerRunState;
+use devtab_companion_api::methods::{FileMode, ServerRunState};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -91,6 +94,8 @@ pub fn handle(
         confirmer,
         cancel: &cancel,
     };
+    // A line of the journal with more than the outcome: the open file or project, and a detail (never a path).
+    let mut note: Option<(Option<String>, Option<String>, Value)> = None;
     let (name, answer) = match request {
         AdminRequest::Status => ("status", ok(status(sup))),
         AdminRequest::List => ("list", ok(list(sup))),
@@ -170,6 +175,31 @@ pub fn handle(
         }
         AdminRequest::Doctor => ("doctor", ok(doctor(sup))),
         AdminRequest::Journal { lines } => ("journal", ok(sup.journal.tail((*lines).min(10_000)))),
+        AdminRequest::Open {
+            path,
+            line,
+            column,
+            read_only,
+        } => match sup.open_from_terminal(Path::new(path), *line, *column, *read_only) {
+            Ok(o) => {
+                note = Some((o.file, o.project, o.detail));
+                ("open", ok(o.answer))
+            }
+            Err(e) => ("open", error(e.code.as_str(), e.message)),
+        },
+        AdminRequest::FilesList => ("files-list", ok(files_list(sup))),
+        AdminRequest::FilesForget { file, all } => {
+            let (answer, detail) = files_forget(sup, file.as_deref(), *all);
+            note = Some((None, None, detail));
+            ("files-forget", answer)
+        }
+        AdminRequest::FilesPolicy { executes } => {
+            let answer = files_policy(sup, *executes);
+            if let AdminResponse::Ok { result } = &answer {
+                note = Some((None, None, result.clone()));
+            }
+            ("files-policy", answer)
+        }
         AdminRequest::Stop => ("stop", ok(Value::Null)),
     };
     let outcome = match &answer {
@@ -177,14 +207,97 @@ pub fn handle(
         AdminResponse::Error { code, .. } => code.clone(),
         AdminResponse::Confirm { .. } => "confirm".to_owned(),
     };
-    sup.journal.record(
-        "devtab",
-        name,
-        None,
-        &outcome,
-        sup.clock.now_ms().saturating_sub(started),
-    );
+    let ms = sup.clock.now_ms().saturating_sub(started);
+    match note {
+        Some((Some(file), _, detail)) => {
+            sup.journal
+                .record_file("devtab", name, Some(&file), &outcome, ms, Some(detail));
+        }
+        Some((None, project, detail)) => sup.journal.record_detail(
+            "devtab",
+            name,
+            project.as_deref(),
+            &outcome,
+            ms,
+            Some(detail),
+        ),
+        None => sup.journal.record("devtab", name, None, &outcome, ms),
+    }
     answer
+}
+
+fn mode_word(mode: FileMode) -> &'static str {
+    match mode {
+        FileMode::Edit => "edit",
+        FileMode::Read => "read",
+    }
+}
+
+fn file_line(sup: &Supervisor, f: &FileEntry) -> OpenFileLine {
+    let (mode, reason) = f.effective(sup.executes_policy());
+    OpenFileLine {
+        id: f.id.clone(),
+        display_path: sup.display(&f.path),
+        mode: mode_word(mode).into(),
+        reason: reason.map(|r| reason_name(r).to_owned()),
+        executes: f.executes,
+        via: crate::open_files::via_name(f.via).into(),
+        opened_ms: f.opened_ms,
+    }
+}
+
+/// `devtab files list`.
+fn files_list(sup: &Supervisor) -> Vec<OpenFileLine> {
+    sup.open_file_list()
+        .iter()
+        .map(|f| file_line(sup, f))
+        .collect()
+}
+
+/// `devtab files forget <path or id> | --all`: the answer and the journal's detail.
+fn files_forget(sup: &Supervisor, key: Option<&str>, all: bool) -> (AdminResponse, Value) {
+    let canonical = key.and_then(|k| std::fs::canonicalize(k).ok());
+    let matches = |f: &FileEntry| {
+        all || key.is_some_and(|k| {
+            f.id == k || f.path == Path::new(k) || canonical.as_ref().is_some_and(|c| *c == f.path)
+        })
+    };
+    let gone = sup.forget_open_files("devtab", "terminal", matches);
+    let detail = json!({"files": gone.len()});
+    if gone.is_empty() && !all {
+        return (
+            error(
+                "not-found",
+                "no such open file; `devtab files list` shows the open files",
+            ),
+            detail,
+        );
+    }
+    (
+        ok(FilesForgotten {
+            forgotten: gone.iter().map(|f| sup.display(&f.path)).collect(),
+        }),
+        detail,
+    )
+}
+
+/// `devtab files policy [--executes edit|read]`.
+fn files_policy(sup: &Supervisor, executes: Option<FileMode>) -> AdminResponse {
+    let mut config = lock(&sup.config);
+    let before = config.files.executes;
+    let after = executes.unwrap_or(before);
+    if after != before {
+        let mut next = config.clone();
+        next.files.executes = after;
+        if let Err(e) = next.save(&sup.layout) {
+            return error("failed", format!("config.toml cannot be written: {e}"));
+        }
+        *config = next;
+    }
+    ok(FilesPolicyShown {
+        executes: mode_word(after).into(),
+        changed: after != before,
+    })
 }
 
 /// `devtab doctor --commit`: runs the project's `pre-commit` hook the way a commit would — the composed

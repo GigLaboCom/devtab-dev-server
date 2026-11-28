@@ -18,11 +18,12 @@ mod common;
 use common::{TempDir, real_server, workspace};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
-    ClassResult, CommitMessages, CommitResult, CompanionState, Created, CreatedVia, Deleted,
-    DiffSides, Empty, EnvCaptured, FileText, FoundFile, GitHunks, GitIdentity, GitStatus,
-    HistoryContent, HistoryFile, HistoryProject, LocationMode, LocationSummary, ProjectClass,
-    ProjectStateResult, ProjectSummary, RequestAdded, Restored, RolledBack, Saved, SearchDone,
-    SearchFile, ServerRunState, TreeList, UndoneCommit, Via, Written,
+    Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, Created, CreatedVia,
+    Deleted, DiffSides, Empty, EnvCaptured, FileHistory, FileRestored, FileSaved, FileText,
+    FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject,
+    LocationMode, LocationSummary, OpenFileSummary, PendingOpens, ProjectClass, ProjectStateResult,
+    ProjectSummary, RequestAdded, Restored, RolledBack, Saved, SearchDone, SearchFile,
+    ServerRunState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_server_client::spawn::ServerEnv;
 use devtabd::api::conn::Conn;
@@ -56,6 +57,17 @@ fn normalise(v: Value) -> Value {
                             json!(normalise_point(&s))
                         }
                         ("next", Value::String(_)) => json!("<CURSOR>"),
+                        // Open files: random tokens and ids, times of the run.
+                        ("token", Value::String(s)) if devtabd::open_files::valid_token(&s) => {
+                            json!("<TOKEN>")
+                        }
+                        ("tokens", Value::Array(a)) => {
+                            Value::Array(a.iter().map(|_| json!("<TOKEN>")).collect())
+                        }
+                        ("file", Value::String(s)) if devtabd::open_files::valid_id(&s) => {
+                            json!("f_<ID>")
+                        }
+                        ("openedAt", Value::Number(_)) => json!(0),
                         (_, other) => normalise(other),
                     };
                     (k, v)
@@ -83,6 +95,9 @@ fn normalise_point(s: &str) -> String {
         Some(((sha, ms), path))
     }) {
         return format!("c:{sha}@0:{path}");
+    }
+    if let Some((sha, _)) = s.strip_prefix("f:").and_then(|r| r.split_once('@')) {
+        return format!("f:{sha}@0");
     }
     s.to_owned()
 }
@@ -126,6 +141,15 @@ fn check_type(method: &str, frame: &Value) {
         "git.messages" => serde_json::from_value::<CommitMessages>(result).is_ok(),
         "history.restore" => serde_json::from_value::<Restored>(result).is_ok(),
         "history.requestPurge" => serde_json::from_value::<Empty>(result).is_ok(),
+        "page.activity" | "openFile.forget" => serde_json::from_value::<Empty>(result).is_ok(),
+        "openFile.pending" => serde_json::from_value::<PendingOpens>(result).is_ok(),
+        "openFile.claim" => serde_json::from_value::<Claimed>(result).is_ok(),
+        "openFile.list" => serde_json::from_value::<Vec<OpenFileSummary>>(result).is_ok(),
+        "openFile.read" => serde_json::from_value::<FileText>(result).is_ok(),
+        "openFile.save" => serde_json::from_value::<FileSaved>(result).is_ok(),
+        "openFile.history" => serde_json::from_value::<FileHistory>(result).is_ok(),
+        "openFile.historyContent" => serde_json::from_value::<HistoryContent>(result).is_ok(),
+        "openFile.restore" => serde_json::from_value::<FileRestored>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -254,6 +278,10 @@ fn contract_vectors_of_every_method() {
         next: 1,
     };
     let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    // The relay's own first frame: the origin it checked (open files are offered only to a named extension).
+    let relay =
+        json!({"type": "relay", "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"});
+    handle_frame(&run.sup, &run.conn, relay.to_string().as_bytes());
     let hello = json!({"type": "hello", "extension": "1.4.0", "api": [1]});
     handle_frame(&run.sup, &run.conn, hello.to_string().as_bytes());
     let welcome: Value = serde_json::from_slice(&run.out.recv().unwrap()).unwrap();
@@ -633,6 +661,150 @@ fn contract_vectors_of_every_method() {
             .or_default()
             .push(json!({"request": request, "response": normalise(response)}));
     }
+    // Open files (the server is not asked anything): a person opens a file outside the project and a secret; the page
+    // that reported its focus gets `open.requested`, claims, reads, saves, sees the copies, restores, forgets.
+    let note = dir.path().join("notes/todo.md");
+    std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+    std::fs::write(&note, "- one\r\n- two\r\n").unwrap();
+    let key = dir.path().join(".ssh/id_ed25519");
+    std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+    std::fs::write(&key, "not a key\n").unwrap();
+    let record =
+        |vectors: &mut BTreeMap<String, Vec<Value>>, run: &mut Run, method: &str, params: Value| {
+            let (request, response, _) = run.call(method, params);
+            check_type(method, &response);
+            vectors.entry(method.to_owned()).or_default().push(
+                json!({"request": normalise(request), "response": normalise(response.clone())}),
+            );
+            response
+        };
+    record(
+        &mut vectors,
+        &mut run,
+        "page.activity",
+        json!({"visible": true, "focusedAt": 1_767_225_600_000_u64}),
+    );
+    let open_in_terminal = |path: &std::path::Path| {
+        let no_terminal = devtabd::confirm::TtyConfirmer::new(false, Box::new(common::NoPrompt));
+        let answer = devtabd::admin::handle(
+            &sup,
+            &devtab_companion_api::admin::AdminRequest::Open {
+                path: path.to_string_lossy().into_owned(),
+                line: Some(1),
+                column: None,
+                read_only: false,
+            },
+            &devtabd::admin::AdminCaller { cwd: None },
+            &no_terminal,
+        );
+        assert!(
+            matches!(
+                answer,
+                devtab_companion_api::admin::AdminResponse::Ok { .. }
+            ),
+            "{answer:?}"
+        );
+    };
+    let event = |run: &mut Run| -> Value {
+        loop {
+            let frame: Value =
+                serde_json::from_slice(&run.out.recv_timeout(Duration::from_secs(30)).unwrap())
+                    .unwrap();
+            if frame["name"] == "open.requested" {
+                return frame;
+            }
+        }
+    };
+    open_in_terminal(&note);
+    let requested = event(&mut run);
+    assert_eq!(requested["name"], "open.requested", "{requested}");
+    let token = requested["data"]["token"].clone();
+    vectors
+        .entry("open.requested".into())
+        .or_default()
+        .push(json!({"event": normalise(requested)}));
+    record(&mut vectors, &mut run, "openFile.pending", json!({}));
+    let claimed = record(
+        &mut vectors,
+        &mut run,
+        "openFile.claim",
+        json!({"token": token}),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "openFile.claim",
+        json!({"token": token}),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "openFile.claim",
+        json!({"token": "x"}),
+    );
+    let file = claimed["result"]["file"].clone();
+    record(&mut vectors, &mut run, "openFile.list", json!({}));
+    let text = record(
+        &mut vectors,
+        &mut run,
+        "openFile.read",
+        json!({"file": file}),
+    );
+    let base = text["result"]["hash"].clone();
+    let saved = record(
+        &mut vectors,
+        &mut run,
+        "openFile.save",
+        json!({"file": file, "baseHash": base, "text": "- one\n- two\n- three\n"}),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "openFile.save",
+        json!({"file": file, "baseHash": base, "text": "- lost\n"}),
+    );
+    let history = record(
+        &mut vectors,
+        &mut run,
+        "openFile.history",
+        json!({"file": file}),
+    );
+    let point = history["result"]["points"][0]["point"].clone();
+    record(
+        &mut vectors,
+        &mut run,
+        "openFile.historyContent",
+        json!({"file": file, "point": point}),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "openFile.restore",
+        json!({"file": file, "point": point, "currentHash": saved["result"]["hash"]}),
+    );
+    assert_eq!(std::fs::read(&note).unwrap(), b"- one\r\n- two\r\n");
+    open_in_terminal(&key);
+    let token = event(&mut run)["data"]["token"].clone();
+    let secret = run.call("openFile.claim", json!({"token": token})).1["result"]["file"].clone();
+    let text = run.call("openFile.read", json!({"file": secret})).1;
+    record(
+        &mut vectors,
+        &mut run,
+        "openFile.save",
+        json!({"file": secret, "baseHash": text["result"]["hash"], "text": "changed\n"}),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "openFile.read",
+        json!({"file": "f_zzzzzzzzzz"}),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "openFile.forget",
+        json!({"file": file}),
+    );
     sup.server.stop();
 
     let dir_out = workspace().join("contract/companion-api-v1/vectors");

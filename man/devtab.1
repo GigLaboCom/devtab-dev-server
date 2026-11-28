@@ -18,6 +18,7 @@ Commands by group:
   Trusted folders:  trust, untrust
   Environment:      env capture, env show, env path\-add, env keep
   History:          history purge, history exclude, history include
+  Open files:       open, files list, files forget, files policy
   Running:          start, stop, status, resume\-requests
   Diagnosing:       doctor (\-\-commit), journal, about
   Shell:            completions
@@ -58,6 +59,12 @@ The environment git and its hooks run with: capture it, show it, add folders and
 .TP
 devtab\-history(1)
 The local history of your projects: delete a project\*(Aqs, choose what the companion\*(Aqs copies leave out
+.TP
+devtab\-open(1)
+Open one file on the extension\*(Aqs Projects page, writable unless a rule makes it read\-only
+.TP
+devtab\-files(1)
+The files you opened with `devtab open`: list them, forget them, choose whether files that run by themselves are writable
 .TP
 devtab\-status(1)
 Show whether the companion and its server run, and how many projects it has

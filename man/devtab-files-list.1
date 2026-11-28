@@ -1,0 +1,18 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-files-list 1  "devtab-files-list " 
+.SH NAME
+devtab\-files\-list \- List the open files with their mode
+.SH SYNOPSIS
+\fBdevtab files list\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints each open file: its id, its mode (edit or read, and why read\-only), how it came, when you last opened it and its path. A file marked [executes] runs by itself. Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab files list
+
+Exit codes: 0 done; 4 the companion is not running.

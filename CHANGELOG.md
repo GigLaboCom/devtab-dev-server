@@ -127,6 +127,24 @@
 - API (additive): `welcome.limits` announces every limit `docs/api.md` documents, with the values the companion
   enforces (`maxHistoryPage` among them); it had only `maxRequestBytes` and `maxTextBytes`. A test checks that every
   limit the documentation names is announced.
+- Open files: one file outside the added projects, opened by a person. New commands: `devtab open <FILE> [--line
+  N[:M]] [--read-only]` (no window; never starts a browser — without a page the file waits two minutes),
+  `devtab files list`, `devtab files forget <FILE|ID> | --all`, `devtab files policy [--executes edit|read]`.
+- New API methods (additive, announced in `welcome.methods`; scopes `file` and `file-edit`): `page.activity`,
+  `openFile.pending`, `openFile.claim` (a file of its own, `kind: file`, or a file inside an added project,
+  `kind: project`), `openFile.list`, `openFile.read`, `openFile.save`, `openFile.history`, `openFile.historyContent`,
+  `openFile.restore`, `openFile.forget`; event `open.requested {token}` (to the page with the latest focus); error
+  `not-editable {reason}`; `companion.state.openFiles.executes`. New limits: `maxOpenFiles` (20), `openFileIdleMs`
+  (30 days), `openTokenMs` (2 minutes), `maxPendingOpens` (8), `opensPerTenSeconds` (5).
+- The policy of places (`crates/devtabd/src/policy/places.rs`, lists in `sys::folders`): secret places read-only,
+  files that run by themselves writable with the mark `executes` (or read-only with `[files] executes = "read"` in
+  config.toml), not UTF-8, another volume, a file the person cannot write and `--read-only` read-only; a file replaced,
+  moved or turned into a symlink falls to read-only until opened again. The supervisor writes an open file itself (a
+  temporary file beside it renamed over it, the permissions, byte order mark and line ends kept, a copy in
+  `snapshots/<file id>/` first); the server is never asked. New state: `open-files.json`.
+- The relay names the extension's origin to the supervisor as its own first frame on `browser.sock`; tokens of
+  openings are bound to it. The journal's lines may name an open file by id (`file`); channel `companion` for what
+  the companion does by itself (an open file dropped after 30 days, one that was replaced).
 - Fixed: commits made in the same second (commit times have whole seconds) came in the order of their ids in
   `history.file`; a child now always comes before its parents, and the server's order decides between unrelated
   commits (`vcs_log`'s `parents` are read).

@@ -195,6 +195,18 @@ pub fn open_read_nofollow(path: &Path) -> io::Result<std::fs::File> {
         .open(path)
 }
 
+/// Creates a new file for writing, never over anything that exists and never through a symlink in its last
+/// component (`O_CREAT | O_EXCL | O_NOFOLLOW`), with the given permission bits (the process's umask still applies).
+pub fn create_new_nofollow(path: &Path, mode: u32) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
 /// Whether names on the volume of `path` are case-sensitive; `None` when the system cannot tell.
 pub fn case_sensitive(path: &Path) -> Option<bool> {
     let c = c_path(path).ok()?;
@@ -392,6 +404,53 @@ pub mod folders {
     ];
     /// The git the companion runs when the captured `PATH` holds none.
     pub const DEFAULT_GIT: &str = "/usr/bin/git";
+    /// Secret places under the home folder (§4.2 of the opening of files): an open file inside one, or one of them,
+    /// is read-only. Folders and files alike.
+    pub const SECRET_IN_HOME: &[&str] = &[
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        ".azure",
+        ".docker/config.json",
+        ".config/gh",
+        ".config/gcloud",
+        "Library/Keychains",
+        // The browsers' data folders.
+        "Library/Application Support/Google",
+        "Library/Application Support/Chromium",
+        "Library/Application Support/BraveSoftware",
+        "Library/Application Support/Microsoft Edge",
+        "Library/Application Support/Vivaldi",
+        "Library/Application Support/Arc",
+        "Library/Application Support/Firefox",
+        "Library/Safari",
+        "Library/Containers/com.apple.Safari",
+    ];
+    /// Files under the home folder that run by themselves (a shell's start-up files, git's configuration): an open
+    /// file that is one of them is marked `executes`.
+    pub const EXECUTES_IN_HOME: &[&str] = &[
+        ".zshrc",
+        ".zshenv",
+        ".zprofile",
+        ".zlogin",
+        ".zlogout",
+        ".bashrc",
+        ".bash_profile",
+        ".bash_login",
+        ".bash_logout",
+        ".profile",
+        ".gitconfig",
+        ".config/git/config",
+    ];
+    /// Folders under the home folder whose files run by themselves (launch agents, autostart entries, user units,
+    /// the fish configuration): an open file inside one is marked `executes`.
+    pub const EXECUTES_FOLDERS_IN_HOME: &[&str] = &[
+        "Library/LaunchAgents",
+        ".config/fish",
+        ".config/autostart",
+        ".config/systemd/user",
+    ];
 }
 
 #[cfg(test)]

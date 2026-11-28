@@ -3,7 +3,8 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, events, files, files_write, git_read, git_write, history, projects, search, tree,
+    Call, classes, events, files, files_write, git_read, git_write, history, open_files, projects,
+    search, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -315,6 +316,37 @@ pub const METHODS: &[MethodRule] = &[
         git_write::undo_commit,
     ),
     row("git.messages", Scope::AnyProject, &[], git_write::messages),
+    // Open files: the supervisor reads and writes the one file itself; the server is never asked anything.
+    row(
+        "page.activity",
+        Scope::Companion,
+        &[],
+        open_files::page_activity,
+    ),
+    row(
+        "openFile.pending",
+        Scope::Companion,
+        &[],
+        open_files::pending,
+    ),
+    row("openFile.claim", Scope::Companion, &[], open_files::claim),
+    row("openFile.list", Scope::Companion, &[], open_files::list),
+    row("openFile.read", Scope::File, &[], open_files::read),
+    row("openFile.save", Scope::EditFile, &[], open_files::save),
+    row("openFile.history", Scope::File, &[], open_files::history),
+    row(
+        "openFile.historyContent",
+        Scope::File,
+        &[],
+        open_files::history_content,
+    ),
+    row(
+        "openFile.restore",
+        Scope::EditFile,
+        &[],
+        open_files::restore,
+    ),
+    row("openFile.forget", Scope::File, &[], open_files::forget),
 ];
 
 /// Exact lookup: a method name is matched byte for byte.
@@ -390,6 +422,19 @@ mod tests {
                 r.commands.iter().all(|c| !Command::WRITES.contains(c)),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn the_methods_of_open_files_send_no_server_command() {
+        // The server is never opened on an open file's folder: it would watch and index all of it.
+        let open: Vec<&MethodRule> = METHODS
+            .iter()
+            .filter(|r| r.name.starts_with("openFile.") || r.name == "page.activity")
+            .collect();
+        assert_eq!(open.len(), 10);
+        for rule in open {
+            assert!(rule.commands.is_empty(), "{}", rule.name);
         }
     }
 

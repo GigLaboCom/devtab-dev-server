@@ -1,0 +1,28 @@
+Forgets an open file: the Projects page can no longer read or write it, an opening of it still
+waiting for the page is dropped, and the companion's copies of the file are deleted. The file itself
+is not touched. Name it by its path or by its id from `devtab files list`; --all forgets every open
+file.
+
+What changes on this machine: the entry leaves open-files.json; snapshots/<file id>/ is deleted.
+
+To undo: `devtab open` the file again (its earlier copies stay deleted).
+
+Usage: devtab files forget [OPTIONS] [FILE|ID]
+
+Arguments:
+  [FILE|ID]
+          The open file: its path, or its id from `devtab files list`
+
+Options:
+      --all
+          Forget every open file
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab files forget ~/notes/todo.md
+  $ devtab files forget f_abcdefgh23
+  $ devtab files forget --all
+
+Exit codes: 0 forgotten; 1 no such open file; 4 the companion is not running.

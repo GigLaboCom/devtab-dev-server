@@ -39,9 +39,12 @@ pub fn companion_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                     .unwrap_or_default(),
             }
         },
-        paused: false,
+        paused: call.sup.writes_paused(),
         problems,
         delete_policy: call.sup.delete_policy_state(),
+        open_files: devtab_companion_api::methods::OpenFilesState {
+            executes: call.sup.executes_policy(),
+        },
     })
 }
 

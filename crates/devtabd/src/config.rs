@@ -1,11 +1,12 @@
 //! `config.toml` (0600): the projects with their canonical roots and classes, the ids of removed projects (a
 //! project added again gets its id back), the trusted folders, the environment captured from the login shell and
 //! what the person added to it (`devtab env path-add`, `devtab env keep`, also per project), the server binary and
-//! the deletion policy. Versioned.
+//! the deletion policy, the setting of open files (`[files]`). Versioned. The open files themselves are kept apart,
+//! in `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
-use devtab_companion_api::methods::{CreatedVia, LocationMode, ProjectClass, Via};
+use devtab_companion_api::methods::{CreatedVia, FileMode, LocationMode, ProjectClass, Via};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,10 +43,28 @@ pub struct Config {
     /// exclude`), by project id; kept while the id is remembered.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub history_exclude: BTreeMap<String, Vec<String>>,
+    /// Open files (`devtab open`): whether the ones that run by themselves are writable (`edit`, the default) or
+    /// read-only (`read`); `devtab files policy` changes it.
+    #[serde(default, skip_serializing_if = "FilesSection::is_default")]
+    pub files: FilesSection,
 }
 
 fn default_delete() -> String {
     "trash".to_owned()
+}
+
+/// `[files]`: the setting of open files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilesSection {
+    #[serde(default)]
+    pub executes: FileMode,
+}
+
+impl FilesSection {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +175,7 @@ impl Default for Config {
             removed: Vec::new(),
             locations: Vec::new(),
             history_exclude: BTreeMap::new(),
+            files: FilesSection::default(),
         }
     }
 }
@@ -258,6 +278,11 @@ pub fn new_project_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
 /// A new trusted folder id: `l_` and 10 base32 characters.
 pub fn new_location_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("l_", taken)
+}
+
+/// A new open file id: `f_` and 10 base32 characters.
+pub fn new_file_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("f_", taken)
 }
 
 fn new_id(prefix: &str, taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {

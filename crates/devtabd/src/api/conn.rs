@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 /// A cancellable call in progress.
 pub struct Cancel {
@@ -25,6 +25,22 @@ pub struct Conn {
     pub subscriptions: Mutex<HashSet<String>>,
     pub searches: AtomicUsize,
     pub cancels: Mutex<HashMap<u64, Cancel>>,
+    /// A frame came already (the relay's origin is taken only as the first one).
+    pub started: AtomicBool,
+    /// The extension's origin, as the relay checked it.
+    origin: OnceLock<String>,
+    /// What the page last said with `page.activity`.
+    pub activity: Mutex<Option<Activity>>,
+}
+
+/// A page's `page.activity`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Activity {
+    pub visible: bool,
+    /// When it last got the focus (never later than when it said so).
+    pub focused_at: u64,
+    /// When it said so.
+    pub reported_ms: u64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -49,7 +65,20 @@ impl Conn {
             subscriptions: Mutex::new(HashSet::new()),
             searches: AtomicUsize::new(0),
             cancels: Mutex::new(HashMap::new()),
+            started: AtomicBool::new(false),
+            origin: OnceLock::new(),
+            activity: Mutex::new(None),
         }
+    }
+
+    /// The extension's origin, if the relay told it.
+    pub fn origin(&self) -> Option<String> {
+        self.origin.get().cloned()
+    }
+
+    /// Notes the origin the relay told (once).
+    pub fn set_origin(&self, origin: String) {
+        let _ = self.origin.set(origin);
     }
 
     fn pieces(&self, frame: &ServerFrame) -> Vec<String> {
@@ -132,5 +161,20 @@ impl EventHub {
 
     pub fn count(&self) -> usize {
         self.live().len()
+    }
+
+    /// The connection an opening goes to: of the pages that reported `page.activity` through a relay that named
+    /// their origin, a visible one before a hidden one, then the latest focus, then the latest report. A page that
+    /// never reported (older than open files) is never chosen.
+    pub fn pick_for_open(&self) -> Option<Arc<Conn>> {
+        self.live()
+            .into_iter()
+            .filter(|c| c.greeted.load(Ordering::SeqCst) && c.origin.get().is_some())
+            .filter_map(|c| {
+                let a = (*lock(&c.activity))?;
+                Some(((a.visible, a.focused_at, a.reported_ms, c.id), c))
+            })
+            .max_by_key(|(key, _)| *key)
+            .map(|(_, c)| c)
     }
 }

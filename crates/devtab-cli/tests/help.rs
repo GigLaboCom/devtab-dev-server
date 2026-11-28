@@ -211,11 +211,13 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "completions",
         "doctor",
         "env",
+        "files",
         "history",
         "init",
         "install-host",
         "journal",
         "list",
+        "open",
         "read-only",
         "remove",
         "resume-requests",
@@ -236,7 +238,10 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "env keep",
             "history purge",
             "history exclude",
-            "history include"
+            "history include",
+            "files list",
+            "files forget",
+            "files policy"
         ]
     );
 }
@@ -284,6 +289,22 @@ fn every_mode_of_add_trust_init_and_env_has_an_example() {
                 "devtab history purge",
                 "devtab history exclude --project",
                 "devtab history include --project",
+            ][..],
+        ),
+        (
+            "open",
+            &[
+                "$ devtab open ~/notes/todo.md\n",
+                "--line 42:7",
+                "--read-only",
+            ][..],
+        ),
+        (
+            "files",
+            &[
+                "devtab files list",
+                "devtab files forget",
+                "devtab files policy --executes",
             ][..],
         ),
     ] {

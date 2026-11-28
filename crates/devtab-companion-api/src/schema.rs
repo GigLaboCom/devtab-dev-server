@@ -7,13 +7,15 @@ use crate::errors::ErrorCode;
 use crate::events::EVENTS;
 use crate::limits::Limits;
 use crate::methods::{
-    ClassResult, CommitMessages, CommitOutput, CommitParams, CommitResult, CompanionState,
-    CreateParams, Created, DeleteParams, Deleted, DiffParams, DiffSides, Empty, EnvCaptured,
-    FileText, FindParams, FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile,
-    HistoryProject, HistoryProjectParams, LocationSummary, NoParams, PathParams, PointParams,
-    ProjectParams, ProjectStateResult, ProjectSummary, RenameParams, RequestAddParams,
-    RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack, SaveParams, Saved,
-    SearchDone, SearchFile, SearchParams, TreeList, UndoParams, UndoneCommit, Written,
+    ClaimParams, Claimed, ClassResult, CommitMessages, CommitOutput, CommitParams, CommitResult,
+    CompanionState, CreateParams, Created, DeleteParams, Deleted, DiffParams, DiffSides, Empty,
+    EnvCaptured, FileHistory, FileParams, FilePointParams, FileRestoreParams, FileRestored,
+    FileSaveParams, FileSaved, FileText, FindParams, FoundFile, GitHunks, GitIdentity, GitStatus,
+    HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams, LocationSummary, NoParams,
+    OpenFileSummary, PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams,
+    ProjectStateResult, ProjectSummary, RenameParams, RequestAddParams, RequestAdded,
+    RestoreParams, Restored, RollbackParams, RolledBack, SaveParams, Saved, SearchDone, SearchFile,
+    SearchParams, TreeList, UndoParams, UndoneCommit, Written,
 };
 use schemars::{Schema, schema_for};
 use serde_json::{Value, json};
@@ -29,6 +31,10 @@ pub enum Scope {
     AnyProject,
     /// A writable ("mine") project only; a view project answers `not-mine`.
     MineProject,
+    /// Any open file of `openFile.list` (`file` names it), in either mode.
+    File,
+    /// An open file in mode `edit` only; one in mode `read` answers `not-editable`.
+    EditFile,
 }
 
 impl Scope {
@@ -38,6 +44,19 @@ impl Scope {
             Scope::Companion => "companion",
             Scope::AnyProject => "project",
             Scope::MineProject => "mine",
+            Scope::File => "file",
+            Scope::EditFile => "file-edit",
+        }
+    }
+
+    /// The scope as the reference table names it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Scope::Companion => "companion",
+            Scope::AnyProject => "any project",
+            Scope::MineProject => "mine project",
+            Scope::File => "open file",
+            Scope::EditFile => "open file, edit",
         }
     }
 }
@@ -332,6 +351,88 @@ pub const METHODS: &[MethodInfo] = &[
         result: || schema_for!(CommitMessages),
         stream: None,
     },
+    MethodInfo {
+        name: "page.activity",
+        scope: Scope::Companion,
+        summary: "The page tells whether it is visible and when it last got the focus; `open.requested` goes to the \
+                  page with the latest focus, and never to one that did not report.",
+        params: || schema_for!(PageActivityParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
+        name: "openFile.pending",
+        scope: Scope::Companion,
+        summary: "The tokens of openings waiting for a page of this extension (a page that connects later asks).",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(PendingOpens),
+        stream: None,
+    },
+    MethodInfo {
+        name: "openFile.claim",
+        scope: Scope::Companion,
+        summary: "Claims a token, once: the open file (its id, mode and marks), or the project's file it names.",
+        params: || schema_for!(ClaimParams),
+        result: || schema_for!(Claimed),
+        stream: None,
+    },
+    MethodInfo {
+        name: "openFile.list",
+        scope: Scope::Companion,
+        summary: "The open files, the most recently opened first (at most `limits.maxOpenFiles`).",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(Vec<OpenFileSummary>),
+        stream: None,
+    },
+    MethodInfo {
+        name: "openFile.read",
+        scope: Scope::File,
+        summary: "The text of an open file, as `file.read` gives a project's file; read by the companion itself.",
+        params: || schema_for!(FileParams),
+        result: || schema_for!(FileText),
+        stream: None,
+    },
+    MethodInfo {
+        name: "openFile.save",
+        scope: Scope::EditFile,
+        summary: "Writes an open file's new text if the file is still the version `baseHash` names (else \
+                  `conflict`); a \"before\" copy first; keeps its byte order mark and line ends.",
+        params: || schema_for!(FileSaveParams),
+        result: || schema_for!(FileSaved),
+        stream: None,
+    },
+    MethodInfo {
+        name: "openFile.history",
+        scope: Scope::File,
+        summary: "The companion's copies of an open file, newest first.",
+        params: || schema_for!(FileParams),
+        result: || schema_for!(FileHistory),
+        stream: None,
+    },
+    MethodInfo {
+        name: "openFile.historyContent",
+        scope: Scope::File,
+        summary: "The text of one copy of an open file.",
+        params: || schema_for!(FilePointParams),
+        result: || schema_for!(HistoryContent),
+        stream: None,
+    },
+    MethodInfo {
+        name: "openFile.restore",
+        scope: Scope::EditFile,
+        summary: "Writes a copy's version over an open file, after a copy \"Before restore\" of what is there.",
+        params: || schema_for!(FileRestoreParams),
+        result: || schema_for!(FileRestored),
+        stream: None,
+    },
+    MethodInfo {
+        name: "openFile.forget",
+        scope: Scope::File,
+        summary: "Forgets an open file at once: the page loses its right to it and the companion's copies of it go.",
+        params: || schema_for!(FileParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
 ];
 
 /// The methods that write files to a project. Every one needs a writable ("mine") project.
@@ -350,6 +451,10 @@ pub const GIT_WRITE_METHODS: &[&str] = &["git.commit", "git.rollback", "git.undo
 /// The method that writes a file from its history. It needs a writable ("mine") project. Deleting the history is
 /// not a write of the page: `history.requestPurge` asks the person, who decides outside the browser.
 pub const HISTORY_WRITE_METHODS: &[&str] = &["history.restore"];
+
+/// The methods that write an open file. Each needs an open file in mode `edit`; the supervisor writes, never the
+/// server.
+pub const FILE_WRITE_METHODS: &[&str] = &["openFile.save", "openFile.restore"];
 
 /// The names of every method, as `welcome.methods` lists them.
 pub fn method_names() -> Vec<String> {
@@ -511,6 +616,7 @@ pub fn api_markdown() -> String {
     writes_section(&mut s);
     git_section(&mut s);
     history_section(&mut s);
+    open_files_section(&mut s);
     reference_tables(&mut s);
     s
 }
@@ -703,17 +809,77 @@ fn history_section(s: &mut String) {
     );
 }
 
+/// The section of `docs/api.md` about open files: one file outside the added projects.
+fn open_files_section(s: &mut String) {
+    s.push_str("## Open files\n\n");
+    s.push_str(
+        "A person opens one file outside the added projects from their terminal: `devtab open <file> [--line N[:M]] \
+         [--read-only]`. The companion keeps it in its list of open files, at most `limits.maxOpenFiles`: opening one \
+         more drops the one opened longest ago, a file not opened again for `limits.openFileIdleMs` (30 days) is \
+         dropped, and `openFile.forget` or `devtab files forget` drop one at once — the page loses its right to it. \
+         For such a file the companion runs no git and no hook, lists no folder, reads no other file (not even an \
+         `.editorconfig`), creates, renames and deletes nothing, and does not open the file's folder in its server: it \
+         reads and writes the one file itself. A file inside an added project is not an open file: it opens as that \
+         project's file.\n\n\
+         **How a page gets it.** The opening waits `limits.openTokenMs` (two minutes) for a page, as a token: 128 \
+         random bits, claimed once, and only by a page of the extension it was first given to (the relay names the \
+         origin of each connection to the companion; a connection without one is given nothing). The companion sends `open.requested {token}` to the connected \
+         page that reported the latest focus with `page.activity` (a visible page before a hidden one); a page that \
+         never sent `page.activity` gets no `open.requested`, so pages older than open files are left alone. A page \
+         that connects later asks `openFile.pending`. `openFile.claim` answers what was opened: `kind: file` with the \
+         open file's id, mode and marks, or `kind: project` with the project and the path of a file inside an added \
+         project (read and written with the project's methods and class). A token that is unknown, claimed already, \
+         expired or bound to another extension is `not-found`. At most `limits.maxPendingOpens` openings wait at \
+         once and at most `limits.opensPerTenSeconds` are made in any ten seconds; `devtab open` is refused above \
+         either. A binary file or one above `limits.maxTextBytes` is not opened.\n\n\
+         **Mode.** `edit` (the page may write the file) or `read`, with `reason`:\n\n\
+         - `secret` — a secret place, judged on the canonical path (symlinks resolved, names compared after NFC and \
+           case folding): a secret's name as in projects (`.env`, keys, `.netrc`, …), `~/.ssh`, `~/.gnupg`, `~/.aws`, \
+           `~/.kube`, `~/.azure`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`, the keychains, the \
+           browsers' data folders and the companion's own state folder;\n\
+         - `executes` — a file that runs by itself (`executes: true`: `~/.zshrc`, `~/.bashrc`, `~/.profile`, the fish \
+           configuration, `~/.gitconfig`, launch agents, autostart entries, systemd user units, anything inside a \
+           repository's `.git`, …) while the setting \
+           `[files] executes = \"read\"` holds (`devtab files policy --executes read`); with the default `edit` such \
+           a file is writable, marked, and each write has a journal line of its own and a \"before\" copy;\n\
+         - `remote` — not on a local volume;\n\
+         - `not-utf8` — not UTF-8 text; it reads as `windows-1252`;\n\
+         - `read-only-file` — the person cannot write the file (no write permission, or another owner);\n\
+         - `requested` — `devtab open --read-only`;\n\
+         - `replaced` — since the person opened it, the file was replaced by another (another inode), moved, or \
+           became a symlink: read-only until a person opens it again.\n\n\
+         Opening the same file again from the terminal gives it the mode the rules give it now.\n\n\
+         **Writing.** `openFile.save` and `openFile.restore` work only in mode `edit` (`not-editable` with the \
+         `reason` otherwise). They compare the text on disk with `baseHash` or `currentHash` (`conflict`), keep a \
+         \"before\" copy in the companion's own store (one per editing session, as for project files; always one \
+         `Before restore`), write the new bytes to a temporary file beside the file, look once more that the file is \
+         still the one opened — the same volume and inode, not a symlink, the same bytes (`conflict` or \
+         `not-editable` with `replaced` otherwise) — and rename it over the file, keeping its permissions. The byte \
+         order mark and the line ends stay as they were; a file with mixed line ends gets the line end most of its \
+         lines had. `limits.writesPerSecond`, `limits.minSaveIntervalMs`, `limits.diskFloorBytes` and \
+         `limits.snapshotBudgetBytes` apply as for project files. `openFile.history` lists the copies (opaque points \
+         `f:…`), `openFile.historyContent` gives one's text and `openFile.restore` writes one back; forgetting a file \
+         drops its copies.\n\n\
+         `openFile.read` answers as `file.read` does: `secret` for a secret place, `protected` for a file that runs \
+         by itself, `encoding` `utf-8` or `windows-1252`. `displayPath` starts with `~/` under the home folder and is \
+         the canonical absolute path elsewhere. `companion.state.openFiles.executes` is the setting. The journal \
+         records each opening (how it came, the mode, what confirmed it), each write (without path or content) and \
+         each forgetting.\n\n",
+    );
+}
+
 /// The tables of methods, events and errors of `docs/api.md`.
 fn reference_tables(s: &mut String) {
     s.push_str("## Methods\n\n| Method | Scope | What it does |\n|---|---|---|\n");
     for m in METHODS {
-        let scope = match m.scope {
-            Scope::Companion => "companion",
-            Scope::AnyProject => "any project",
-            Scope::MineProject => "mine project",
-        };
         let stream = if m.stream.is_some() { " Streams." } else { "" };
-        let _ = writeln!(s, "| `{}` | {scope} | {}{stream} |", m.name, m.summary);
+        let _ = writeln!(
+            s,
+            "| `{}` | {} | {}{stream} |",
+            m.name,
+            m.scope.words(),
+            m.summary
+        );
     }
     s.push_str(
         "\nA method not in this table — including push, which a later version of the companion adds — is answered \
@@ -762,8 +928,28 @@ mod tests {
     #[test]
     fn only_the_file_git_and_history_writes_write_and_each_needs_a_writable_project() {
         // Stage 5 added the writes of files, stage 6 the git writes (commit, rollback, undo), stage 7 the restore
-        // from history; push and trust are still not methods, and purging the history is a request to the person.
+        // from history, open files their own two writes; push and trust are still not methods, and purging the
+        // history is a request to the person.
         for m in METHODS {
+            assert_eq!(
+                m.scope == Scope::EditFile,
+                FILE_WRITE_METHODS.contains(&m.name),
+                "{}",
+                m.name
+            );
+            if m.name.starts_with("openFile.") || m.name == "page.activity" {
+                assert!(
+                    matches!(m.scope, Scope::Companion | Scope::File | Scope::EditFile),
+                    "{}",
+                    m.name
+                );
+                continue;
+            }
+            assert!(
+                !matches!(m.scope, Scope::File | Scope::EditFile),
+                "{}",
+                m.name
+            );
             let history_writes = m.name.starts_with("history.")
                 && [
                     "restore", "put", "write", "save", "set", "delete", "purge", "label",
@@ -807,6 +993,7 @@ mod tests {
             }
         }
         assert_eq!(HISTORY_WRITE_METHODS, ["history.restore"]);
+        assert_eq!(FILE_WRITE_METHODS, ["openFile.save", "openFile.restore"]);
         assert!(METHODS.iter().any(|m| m.name == "history.restore"));
         assert_eq!(
             METHODS
@@ -895,6 +1082,37 @@ mod tests {
             }
             if m.name == "project.requestAdd" {
                 assert_eq!(names, ["path"], "project.requestAdd takes only a path");
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_never_names_an_open_file_by_its_path() {
+        // F6: what the page may open is decided by the person (`devtab open`); the page names an open file only by
+        // the id the companion gave, or a one-time token.
+        for m in METHODS
+            .iter()
+            .filter(|m| m.name.starts_with("openFile.") || m.name == "page.activity")
+        {
+            let params = serde_json::to_value((m.params)()).unwrap();
+            let mut names = Vec::new();
+            properties(&params, &mut names);
+            for name in &names {
+                assert!(
+                    [
+                        "file",
+                        "token",
+                        "baseHash",
+                        "text",
+                        "point",
+                        "currentHash",
+                        "visible",
+                        "focusedAt"
+                    ]
+                    .contains(&name.as_str()),
+                    "{} takes `{name}`",
+                    m.name
+                );
             }
         }
     }

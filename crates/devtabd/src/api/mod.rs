@@ -1,6 +1,8 @@
 //! The browser's API (§4): the handshake, then calls dispatched through the allowlist. Order of checks for every
 //! call: the method is in the allowlist; the supervisor-wide rate; the project exists (and its class allows the
-//! method) — all before the parameters' paths are looked at and before any server command.
+//! method), or the open file exists (and its mode allows the method) — all before the parameters' paths are looked
+//! at and before any server command. The relay's own frame naming the extension's origin is taken only as the very
+//! first frame of a connection.
 
 pub mod chunk;
 pub mod classes;
@@ -12,14 +14,16 @@ pub mod git_read;
 pub mod git_write;
 pub mod hello;
 pub mod history;
+pub mod open_files;
 pub mod projects;
 pub mod search;
 pub mod tree;
 
+use crate::open_files::FileEntry;
 use crate::policy::allowlist::{self, MethodRule};
 use crate::state::{ProjectCtx, Supervisor, short_error};
 use conn::{Cancel, Conn};
-use devtab_companion_api::envelope::{ClientFrame, ServerFrame};
+use devtab_companion_api::envelope::{ClientFrame, RelayFrame, ServerFrame};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::schema::Scope;
 use devtab_server_client::{Command, ServerError, StreamItem};
@@ -36,6 +40,8 @@ pub struct Call {
     pub id: u64,
     pub rule: &'static MethodRule,
     pub project: Option<ProjectCtx>,
+    /// The open file of a method of open files (present by construction for `Scope::File` and `Scope::EditFile`).
+    pub file: Option<FileEntry>,
     pub cancel: Arc<AtomicBool>,
     seq: AtomicU64,
     journal: Mutex<JournalNote>,
@@ -48,6 +54,8 @@ struct JournalNote {
     detail: Option<Value>,
     /// No line for this call (an automatic save inside a session: counted, told when the session ends).
     skip: bool,
+    /// The open file the line names (a claim names the file it gave).
+    file: Option<String>,
 }
 
 /// Parses parameters strictly; the error names the offending field when serde does.
@@ -79,6 +87,11 @@ impl Call {
     /// The project of a project method (present by construction for `Scope::AnyProject`).
     pub fn project(&self) -> Result<&ProjectCtx, ErrorBody> {
         self.project.as_ref().ok_or_else(internal)
+    }
+
+    /// The open file of a method of open files.
+    pub fn file(&self) -> Result<&FileEntry, ErrorBody> {
+        self.file.as_ref().ok_or_else(internal)
     }
 
     fn server_error(&self, e: &ServerError) -> ErrorBody {
@@ -118,6 +131,14 @@ impl Call {
             .detail = Some(detail);
     }
 
+    /// The open file the call's line in the journal names (by its id).
+    pub fn journal_file(&self, id: &str) {
+        self.journal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .file = Some(id.to_owned());
+    }
+
     /// No line in the journal for this call (when it succeeds).
     pub fn journal_skip(&self) {
         self.journal
@@ -130,6 +151,20 @@ impl Call {
         let note =
             std::mem::take(&mut *self.journal.lock().unwrap_or_else(PoisonError::into_inner));
         if note.skip && outcome == "ok" {
+            return;
+        }
+        if let Some(file) = note
+            .file
+            .or_else(|| self.file.as_ref().map(|f| f.id.clone()))
+        {
+            self.sup.journal.record_file(
+                "browser",
+                self.rule.name,
+                Some(&file),
+                outcome,
+                ms,
+                note.detail,
+            );
             return;
         }
         self.sup.journal.record_detail(
@@ -218,6 +253,12 @@ fn send_error(conn: &Conn, id: Option<u64>, error: ErrorBody) {
 
 /// Handles one frame from the browser.
 pub fn handle_frame(sup: &Arc<Supervisor>, conn: &Arc<Conn>, bytes: &[u8]) -> Flow {
+    if !conn.started.swap(true, Ordering::SeqCst)
+        && let Ok(RelayFrame::Relay { origin }) = serde_json::from_slice::<RelayFrame>(bytes)
+    {
+        conn.set_origin(origin);
+        return Flow::Continue;
+    }
     let Ok(frame) = serde_json::from_slice::<ClientFrame>(bytes) else {
         let greeted = conn.greeted.load(Ordering::SeqCst);
         send_error(
@@ -309,12 +350,28 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
             return;
         }
     };
+    let file = match file_of(sup, rule, &params) {
+        Ok(file) => file,
+        Err((fid, e)) => {
+            sup.journal.record_file(
+                "browser",
+                rule.name,
+                fid.as_deref(),
+                e.code.as_str(),
+                sup.clock.now_ms().saturating_sub(started),
+                None,
+            );
+            send_error(conn, Some(id), e);
+            return;
+        }
+    };
     let call = Call {
         sup: sup.clone(),
         conn: conn.clone(),
         id,
         rule,
         project,
+        file,
         cancel: Arc::new(AtomicBool::new(false)),
         seq: AtomicU64::new(0),
         journal: Mutex::new(JournalNote::default()),
@@ -353,7 +410,7 @@ fn project_of(
     rule: &MethodRule,
     params: &Value,
 ) -> Result<Option<ProjectCtx>, (Option<String>, ErrorBody)> {
-    if rule.scope == Scope::Companion {
+    if matches!(rule.scope, Scope::Companion | Scope::File | Scope::EditFile) {
         return Ok(None);
     }
     let Some(pid) = params.get("project").and_then(Value::as_str) else {
@@ -370,6 +427,40 @@ fn project_of(
         ));
     }
     Ok(Some(p))
+}
+
+/// The open file a call names, checked before its parameters are looked at: it is in the list (one replaced, moved
+/// or become a symlink falls to read-only here), and its mode allows the method. On refusal, the file's id when it
+/// was found (for the journal) and the error.
+fn file_of(
+    sup: &Supervisor,
+    rule: &MethodRule,
+    params: &Value,
+) -> Result<Option<FileEntry>, (Option<String>, ErrorBody)> {
+    if !matches!(rule.scope, Scope::File | Scope::EditFile) {
+        return Ok(None);
+    }
+    let Some(fid) = params.get("file").and_then(Value::as_str) else {
+        return Err((None, invalid_field("file", "the method needs an open file")));
+    };
+    let missing = || {
+        (
+            None,
+            ErrorBody::new(ErrorCode::NotFound, "no such open file"),
+        )
+    };
+    if !crate::open_files::valid_id(fid) {
+        return Err(missing());
+    }
+    sup.prune_open_files();
+    let f = sup.open_file(fid).ok_or_else(missing)?;
+    if rule.scope == Scope::EditFile {
+        let (mode, reason) = f.effective(sup.executes_policy());
+        if mode == devtab_companion_api::methods::FileMode::Read {
+            return Err((Some(f.id), open_files::not_editable(reason)));
+        }
+    }
+    Ok(Some(f))
 }
 
 fn reply(conn: &Conn, id: u64, result: Result<Value, ErrorBody>) {

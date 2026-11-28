@@ -80,8 +80,10 @@ fn tree_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
+/// A project's id, or an open file's: the copies of an open file are kept in a folder of its own,
+/// `snapshots/<file id>/` (path `""` in its points).
 fn valid_project(id: &str) -> bool {
-    devtab_server_client::Window::for_project(id).is_some()
+    devtab_server_client::Window::for_project(id).is_some() || crate::open_files::valid_id(id)
 }
 
 impl Store {

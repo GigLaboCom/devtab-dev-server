@@ -58,6 +58,15 @@ pub struct HistoryGap {
     pub paths: u64,
 }
 
+/// `open.requested`: a person opened a file (`devtab open`) and this page was chosen to show it. Claim the token
+/// with `openFile.claim`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenRequested {
+    /// One-time, `limits.openTokenMs` long, only for a page of the same extension.
+    pub token: String,
+}
+
 /// The events this companion sends: name, what it means, and the schema of its data.
 pub struct EventInfo {
     pub name: &'static str,
@@ -97,5 +106,11 @@ pub const EVENTS: &[EventInfo] = &[
         summary: "Sent to every connection (`project` null): a project was added or removed, a class changed, or a \
                   trusted folder changed; read `projects.list` and `locations.list` again.",
         schema: || schemars::schema_for!(ProjectsChanged),
+    },
+    EventInfo {
+        name: "open.requested",
+        summary: "Sent to one connection (`project` null): a person opened a file and this page reported the latest \
+                  focus (`page.activity`); claim `token` with `openFile.claim`.",
+        schema: || schemars::schema_for!(OpenRequested),
     },
 ];

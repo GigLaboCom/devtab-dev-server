@@ -17,10 +17,14 @@ const KEEP: usize = 5;
 #[serde(rename_all = "camelCase")]
 pub struct Action {
     pub time_ms: u64,
-    /// `browser` or `devtab`.
+    /// `browser`, `devtab`, or `companion` for what the companion does by itself (an open file dropped after 30
+    /// days, or lowered to read-only because it was replaced).
     pub channel: &'static str,
     pub method: String,
     pub project: Option<String>,
+    /// The open file's id, for the methods and commands of open files (never its path).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// `ok` or an error code.
     pub outcome: String,
     pub ms: u64,
@@ -96,16 +100,42 @@ impl Journal {
         ms: u64,
         detail: Option<serde_json::Value>,
     ) {
-        let action = Action {
+        self.append(&Action {
             time_ms: self.clock.now_ms(),
             channel,
             method: method.to_owned(),
             project: project.map(str::to_owned),
+            file: None,
             outcome: outcome.to_owned(),
             ms,
             detail,
-        };
-        if let Ok(line) = serde_json::to_string(&action) {
+        });
+    }
+
+    /// A line about an open file, by its id.
+    pub fn record_file(
+        &self,
+        channel: &'static str,
+        method: &str,
+        file: Option<&str>,
+        outcome: &str,
+        ms: u64,
+        detail: Option<serde_json::Value>,
+    ) {
+        self.append(&Action {
+            time_ms: self.clock.now_ms(),
+            channel,
+            method: method.to_owned(),
+            project: None,
+            file: file.map(str::to_owned),
+            outcome: outcome.to_owned(),
+            ms,
+            detail,
+        });
+    }
+
+    fn append(&self, action: &Action) {
+        if let Ok(line) = serde_json::to_string(action) {
             self.file.append(&line);
         }
     }

@@ -7,6 +7,7 @@ pub mod fold;
 pub mod limits;
 pub mod locations;
 pub mod paths;
+pub mod places;
 pub mod project_settings;
 pub mod roots;
 pub mod secrets;

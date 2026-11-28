@@ -24,6 +24,15 @@ pub enum ClientFrame {
     Cancel { id: u64 },
 }
 
+/// The relay's own first frame on `browser.sock`, before any frame of the extension: the extension's origin, which
+/// the relay checked against `host.toml`. Not part of the extension's API: the extension never sends it, and the
+/// supervisor takes it only as the very first frame of a connection (the socket takes only the relay).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum RelayFrame {
+    Relay { origin: String },
+}
+
 /// A frame from the supervisor (or, for `error` with code `not-running` / `peer-not-allowed`, from the relay).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]

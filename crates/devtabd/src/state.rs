@@ -94,6 +94,10 @@ pub struct Supervisor {
     git_busy: Mutex<std::collections::HashSet<String>>,
     /// The recent commit messages of each project.
     pub messages: crate::git::messages::Messages,
+    /// The files a person opened outside the projects, and the openings waiting for a page.
+    pub open_files: crate::open_files::OpenFiles,
+    /// Writing is switched off (`paused`). The writes of open files look at it; no command of this version sets it.
+    paused: AtomicBool,
 }
 
 /// A project's git operation; the project is free again when dropped.
@@ -124,7 +128,10 @@ impl Supervisor {
         let limits = config.limits.clone();
         let git_base = crate::env::compose::Base::from_process(&layout.home);
         let messages = crate::git::messages::Messages::new(layout.messages());
+        let open_files = crate::open_files::OpenFiles::new(layout.open_files());
         Arc::new(Self {
+            open_files,
+            paused: AtomicBool::new(false),
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
             writes: RateLimiter::new(limits.writes_per_second, clock.clone()),
@@ -222,6 +229,16 @@ impl Supervisor {
             )
             .with_data(serde_json::json!({"retryAfterMs": 1000})))
         }
+    }
+
+    /// Whether writing is paused (`companion.state.paused`).
+    pub fn writes_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+
+    /// Switches writing off or on (tests; no command of this version pauses).
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::SeqCst);
     }
 
     /// The Trash deletions go to, if there is one.
@@ -336,6 +353,9 @@ impl Supervisor {
         };
         for id in ids {
             self.history.retain(self, &id);
+        }
+        for f in self.open_files.list() {
+            crate::snapshots::retention::run(self, &f.id);
         }
     }
 
@@ -539,6 +559,7 @@ impl Supervisor {
     /// the person removed the keys.
     pub fn maintain(&self) {
         self.journal_ended_sessions();
+        self.prune_open_files();
         self.history_watching();
         self.history_retention();
         let now = self.clock.now_ms();

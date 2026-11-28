@@ -1,0 +1,31 @@
+`devtab open` gives the Projects page the right to one file (see `devtab help open`). These commands
+show and take back those rights, and set what happens to files that run by themselves.
+
+  devtab files list     the open files, the most recently opened first
+  devtab files forget   take the page's right to a file back (or to every file)
+  devtab files policy   whether files that run by themselves (~/.zshrc, launch agents, …) are
+  writable
+
+What changes on this machine: `forget` removes entries from open-files.json and deletes the
+companion's copies of those files; `policy --executes` writes config.toml.
+
+To undo: `devtab open` the file again; `devtab files policy --executes edit` (the default).
+
+Usage: devtab files <COMMAND>
+
+Commands:
+  list    List the open files with their mode
+  forget  Take the page's right to an open file back, at once (or to every one)
+  policy  Choose whether open files that run by themselves are writable or read-only
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab files list
+  $ devtab files forget ~/notes/todo.md
+  $ devtab files policy --executes read
+
+Exit codes: 0 done; 1 no such open file; 4 the companion is not running.

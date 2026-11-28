@@ -731,4 +731,132 @@ impl Harness {
             .unwrap()
             .insert(self.root.join(rel), hunks);
     }
+
+    /// Another page's connection, through a relay that names `origin` first (none: a relay that names none).
+    pub fn page(&self, id: u64, origin: Option<&str>) -> Page {
+        let (tx, out) = mpsc::sync_channel(1024);
+        let conn = Arc::new(Conn::new(id, tx, 900 * 1024));
+        if let Some(origin) = origin {
+            let relay = json!({"type": "relay", "origin": origin}).to_string();
+            assert_eq!(
+                handle_frame(&self.sup, &conn, relay.as_bytes()),
+                Flow::Continue
+            );
+        }
+        let page = Page {
+            sup: self.sup.clone(),
+            conn,
+            out,
+            next: AtomicU64::new(1),
+        };
+        page.send(json!({"type": "hello", "extension": "test", "api": [1]}));
+        assert!(matches!(page.recv(), ServerFrame::Welcome(_)));
+        page
+    }
+
+    /// `devtab open` from the terminal: its answer.
+    pub fn open(&self, path: &Path, read_only: bool) -> AdminResponse {
+        self.admin_no_tty(
+            AdminRequest::Open {
+                path: path.to_string_lossy().into_owned(),
+                line: None,
+                column: None,
+                read_only,
+            },
+            None,
+        )
+    }
+
+    /// The same, which must succeed: its result.
+    pub fn opened(&self, path: &Path) -> Value {
+        match self.open(path, false) {
+            AdminResponse::Ok { result } => result,
+            other => panic!("open {}: {other:?}", path.display()),
+        }
+    }
+}
+
+/// A page connected to the harness's supervisor.
+pub struct Page {
+    sup: Arc<Supervisor>,
+    pub conn: Arc<Conn>,
+    out: Receiver<Vec<u8>>,
+    next: AtomicU64,
+}
+
+impl Page {
+    pub fn send(&self, frame: Value) -> Flow {
+        handle_frame(&self.sup, &self.conn, frame.to_string().as_bytes())
+    }
+
+    pub fn recv(&self) -> ServerFrame {
+        let bytes = self
+            .out
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("a frame");
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// One call's final frame; events that came meanwhile are dropped.
+    pub fn call(&self, method: &str, params: Value) -> ServerFrame {
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        self.send(json!({"type": "call", "id": id, "method": method, "params": params}));
+        loop {
+            match self.recv() {
+                ServerFrame::Stream { .. } | ServerFrame::Event { .. } => {}
+                other => return other,
+            }
+        }
+    }
+
+    pub fn result(&self, method: &str, params: Value) -> Value {
+        match self.call(method, params) {
+            ServerFrame::Result { result, .. } => result,
+            other => panic!("{method}: {other:?}"),
+        }
+    }
+
+    pub fn code(&self, method: &str, params: Value) -> String {
+        match self.call(method, params) {
+            ServerFrame::Error { error, .. } => error.code.as_str().to_owned(),
+            ServerFrame::Result { .. } => "ok".to_owned(),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    pub fn error(&self, method: &str, params: Value) -> devtab_companion_api::errors::ErrorBody {
+        match self.call(method, params) {
+            ServerFrame::Error { error, .. } => error,
+            other => panic!("{method}: expected an error, got {other:?}"),
+        }
+    }
+
+    /// The frame waiting now, if any (an event sent without a call).
+    pub fn waiting(&self) -> Option<ServerFrame> {
+        self.out
+            .try_recv()
+            .ok()
+            .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+    }
+
+    /// The token of an `open.requested` event waiting now.
+    pub fn open_requested(&self) -> Option<String> {
+        match self.waiting()? {
+            ServerFrame::Event { name, data, .. } if name == "open.requested" => {
+                data["token"].as_str().map(str::to_owned)
+            }
+            other => panic!("not open.requested: {other:?}"),
+        }
+    }
+
+    /// `page.activity`.
+    pub fn focused(&self, visible: bool, focused_at: u64) {
+        assert_eq!(
+            self.code(
+                "page.activity",
+                json!({"visible": visible, "focusedAt": focused_at})
+            ),
+            "ok"
+        );
+    }
 }

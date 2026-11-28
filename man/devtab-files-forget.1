@@ -1,0 +1,30 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-files-forget 1  "devtab-files-forget " 
+.SH NAME
+devtab\-files\-forget \- Take the page\*(Aqs right to an open file back, at once (or to every one)
+.SH SYNOPSIS
+\fBdevtab files forget\fR [\fB\-\-all\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIFILE|ID\fR] 
+.SH DESCRIPTION
+Forgets an open file: the Projects page can no longer read or write it, an opening of it still waiting for the page is dropped, and the companion\*(Aqs copies of the file are deleted. The file itself is not touched. Name it by its path or by its id from `devtab files list`; \-\-all forgets every open file.
+.PP
+What changes on this machine: the entry leaves open\-files.json; snapshots/<file id>/ is deleted.
+.PP
+To undo: `devtab open` the file again (its earlier copies stay deleted).
+.SH OPTIONS
+.TP
+\fB\-\-all\fR
+Forget every open file
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIFILE|ID\fR]
+The open file: its path, or its id from `devtab files list`
+.SH EXTRA
+Examples:
+  $ devtab files forget ~/notes/todo.md
+  $ devtab files forget f_abcdefgh23
+  $ devtab files forget \-\-all
+
+Exit codes: 0 forgotten; 1 no such open file; 4 the companion is not running.

@@ -4,7 +4,7 @@
 //! these. The supervisor takes the caller's current folder and whether it has a terminal from the system, not from
 //! the request; `tty` here only says that `devtab` itself can ask on its terminal.
 
-use crate::methods::{CreatedVia, LocationMode};
+use crate::methods::{CreatedVia, FileMode, LocationMode};
 use serde::{Deserialize, Serialize};
 
 /// A request of `devtab`.
@@ -95,6 +95,32 @@ pub enum AdminRequest {
     HistoryInclude { project: String, pattern: String },
     /// Accept the page's requests for a confirmation again (after three declines in ten minutes).
     ResumeRequests,
+    /// Open a file for the extension's page (`path` absolute, as typed; the supervisor canonicalises it): writable
+    /// unless `read_only` or the rules of places say otherwise; a file inside an added project opens as that
+    /// project's file. `line` and `column` are 0-based.
+    Open {
+        path: String,
+        #[serde(default)]
+        line: Option<u32>,
+        #[serde(default)]
+        column: Option<u32>,
+        #[serde(default)]
+        read_only: bool,
+    },
+    /// The open files.
+    FilesList,
+    /// Forget an open file (its path, absolute, or its id), or every one with `all`.
+    FilesForget {
+        #[serde(default)]
+        file: Option<String>,
+        #[serde(default)]
+        all: bool,
+    },
+    /// Show the setting for open files that run by themselves, or set it (`edit` or `read`).
+    FilesPolicy {
+        #[serde(default)]
+        executes: Option<FileMode>,
+    },
     /// What `devtab doctor` checks inside the supervisor.
     Doctor,
     /// The last `lines` lines of the action journal.
@@ -307,4 +333,61 @@ pub struct HistoryPatterns {
     pub display_path: String,
     /// The patterns the project's automatic copies leave out now, besides the defaults.
     pub exclude: Vec<String>,
+}
+
+/// `open`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    /// `file` (an open file of its own) or `project` (a file inside an added project).
+    pub target: String,
+    /// The open file's id, or the project's.
+    pub id: String,
+    pub display_path: String,
+    /// For a file: `edit` or `read`; for a project's file: the project's class (`mine` or `view`).
+    pub mode: String,
+    /// Why it is read-only (`openFile.list.reason`), if it is.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// A file that runs by itself: writable with a mark.
+    #[serde(default)]
+    pub executes: bool,
+    /// Whether a page was told now (`open.requested`); otherwise the opening waits `wait_ms` for a page.
+    pub delivered: bool,
+    pub wait_ms: u64,
+}
+
+/// One open file of `files-list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenFileLine {
+    pub id: String,
+    pub display_path: String,
+    /// `edit` or `read`.
+    pub mode: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub executes: bool,
+    /// `terminal`, `open-with` or `link`.
+    pub via: String,
+    pub opened_ms: u64,
+}
+
+/// `files-forget`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesForgotten {
+    /// The display paths of the files forgotten.
+    pub forgotten: Vec<String>,
+}
+
+/// `files-policy`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesPolicyShown {
+    /// `edit` or `read`.
+    pub executes: String,
+    /// Whether the request changed it.
+    pub changed: bool,
 }

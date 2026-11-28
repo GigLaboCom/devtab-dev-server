@@ -1,0 +1,13 @@
+Prints each open file: its id, its mode (edit or read, and why read-only), how it came, when you
+last opened it and its path. A file marked [executes] runs by itself. Changes nothing.
+
+Usage: devtab files list
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab files list
+
+Exit codes: 0 done; 4 the companion is not running.

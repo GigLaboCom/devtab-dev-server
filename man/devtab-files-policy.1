@@ -1,0 +1,42 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-files-policy 1  "devtab-files-policy " 
+.SH NAME
+devtab\-files\-policy \- Choose whether open files that run by themselves are writable or read\-only
+.SH SYNOPSIS
+\fBdevtab files policy\fR [\fB\-\-executes\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Files that run by themselves — ~/.zshrc, ~/.zshenv, ~/.bashrc, ~/.profile, ~/.gitconfig, the fish configuration, launch agents, autostart entries, systemd user units — can change what your machine runs. With \-\-executes edit (the default) the page may write them when you open them, marked, with a line in the journal and a copy before each write; with \-\-executes read they open read\-only. The setting applies to the files already open too. Without \-\-executes the command prints the setting.
+.PP
+What changes on this machine: `[files] executes` in config.toml.
+.PP
+To undo: run it again with the other value.
+.SH OPTIONS
+.TP
+\fB\-\-executes\fR \fI<MODE>\fR
+Whether open files that run by themselves (~/.zshrc, ~/.gitconfig, launch agents, …) are writable (`edit`) or read\-only (`read`); without it, print the setting
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+edit: Writable, marked; every write has its own journal line and a copy before it (the default)
+.IP \(bu 2
+read: Read\-only
+.RE
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  Make files that run by themselves read\-only:
+  $ devtab files policy \-\-executes read
+
+  Writable again, with a mark (the default):
+  $ devtab files policy \-\-executes edit
+
+  Print the setting:
+  $ devtab files policy
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.

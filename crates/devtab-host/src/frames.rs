@@ -1,10 +1,20 @@
-//! Forwarding: Chrome's frames to the socket unchanged, the supervisor's frames to Chrome after checking the
-//! 1 MiB limit (the supervisor chunks long answers; a frame above the limit would make Chrome drop the port).
+//! Forwarding: first the relay's own frame naming the extension's origin, then Chrome's frames to the socket
+//! unchanged, the supervisor's frames to Chrome after checking the 1 MiB limit (the supervisor chunks long answers;
+//! a frame above the limit would make Chrome drop the port).
 
-use devtab_companion_api::envelope::ServerFrame;
+use devtab_companion_api::envelope::{RelayFrame, ServerFrame};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::frames::{read_frame, write_frame};
 use std::io::{Read, Write};
+
+/// Tells the supervisor the origin the relay checked, as the connection's first frame.
+pub fn send_origin(socket: &mut impl Write, origin: &str, max: usize) -> std::io::Result<()> {
+    let frame = serde_json::to_vec(&RelayFrame::Relay {
+        origin: origin.to_owned(),
+    })
+    .map_err(std::io::Error::other)?;
+    write_frame(socket, &frame, max)
+}
 
 /// An `error` frame without a call id, serialised.
 pub fn error_frame(code: ErrorCode, message: &str) -> Vec<u8> {
@@ -113,5 +123,16 @@ mod tests {
         let mut socket = Vec::new();
         pump_to_supervisor(&mut input.as_slice(), &mut socket, 64 << 20);
         assert_eq!(socket, input);
+    }
+
+    #[test]
+    fn the_origin_goes_first_as_the_relay_s_own_frame() {
+        let mut socket = Vec::new();
+        send_origin(&mut socket, "chrome-extension://abc/", 1 << 20).unwrap();
+        let mut r = socket.as_slice();
+        assert_eq!(
+            read_frame(&mut r, 1 << 20).unwrap().unwrap(),
+            br#"{"type":"relay","origin":"chrome-extension://abc/"}"#
+        );
     }
 }

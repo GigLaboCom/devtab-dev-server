@@ -6,7 +6,8 @@
 //! binary); the extension's TypeScript types are generated from that contract.
 //!
 //! Paths in the API are relative to the project root (POSIX, `""` is the root); no message carries an absolute
-//! path or the home directory, except `displayPath`, which starts with `~/`.
+//! path or the home directory, except `displayPath`, which starts with `~/` (for an open file outside the home
+//! directory, the person's own choice, it is the file's absolute path).
 
 #![forbid(unsafe_code)]
 

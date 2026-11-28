@@ -24,6 +24,7 @@ Commands by group:
   Trusted folders:  trust, untrust
   Environment:      env capture, env show, env path-add, env keep
   History:          history purge, history exclude, history include
+  Open files:       open, files list, files forget, files policy
   Running:          start, stop, status, resume-requests
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
@@ -46,6 +47,10 @@ Commands:
                    variables
   history          The local history of your projects: delete a project's, choose what the
                    companion's copies leave out
+  open             Open one file on the extension's Projects page, writable unless a rule makes it
+                   read-only
+  files            The files you opened with `devtab open`: list them, forget them, choose whether
+                   files that run by themselves are writable
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)

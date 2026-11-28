@@ -43,7 +43,9 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxHistoryPage` | 500 |
 | `maxHookOutputBytes` | 65536 |
 | `maxHookStreamBytes` | 1048576 |
+| `maxOpenFiles` | 20 |
 | `maxPathBytes` | 4096 |
+| `maxPendingOpens` | 8 |
 | `maxRequestBytes` | 8388608 |
 | `maxSearchBytes` | 20971520 |
 | `maxSearchMatches` | 5000 |
@@ -51,6 +53,9 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxTextBytes` | 5242880 |
 | `maxTreeEntries` | 5000 |
 | `minSaveIntervalMs` | 500 |
+| `openFileIdleMs` | 2592000000 |
+| `openTokenMs` | 120000 |
+| `opensPerTenSeconds` | 5 |
 | `readsPerSecond` | 50 |
 | `relayMaxInBytes` | 67108864 |
 | `relayMaxOutBytes` | 1048576 |
@@ -118,6 +123,28 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 
 **`history.requestPurge`** asks the person to delete the project's local history: the server's history folder of the project and the companion's copies; the project is closed in the server and opened again. The page cannot answer: this version has no window, so it answers `confirmation-unavailable` with `data.command` (`devtab history purge <folder>`), which asks on the terminal.
 
+## Open files
+
+A person opens one file outside the added projects from their terminal: `devtab open <file> [--line N[:M]] [--read-only]`. The companion keeps it in its list of open files, at most `limits.maxOpenFiles`: opening one more drops the one opened longest ago, a file not opened again for `limits.openFileIdleMs` (30 days) is dropped, and `openFile.forget` or `devtab files forget` drop one at once — the page loses its right to it. For such a file the companion runs no git and no hook, lists no folder, reads no other file (not even an `.editorconfig`), creates, renames and deletes nothing, and does not open the file's folder in its server: it reads and writes the one file itself. A file inside an added project is not an open file: it opens as that project's file.
+
+**How a page gets it.** The opening waits `limits.openTokenMs` (two minutes) for a page, as a token: 128 random bits, claimed once, and only by a page of the extension it was first given to (the relay names the origin of each connection to the companion; a connection without one is given nothing). The companion sends `open.requested {token}` to the connected page that reported the latest focus with `page.activity` (a visible page before a hidden one); a page that never sent `page.activity` gets no `open.requested`, so pages older than open files are left alone. A page that connects later asks `openFile.pending`. `openFile.claim` answers what was opened: `kind: file` with the open file's id, mode and marks, or `kind: project` with the project and the path of a file inside an added project (read and written with the project's methods and class). A token that is unknown, claimed already, expired or bound to another extension is `not-found`. At most `limits.maxPendingOpens` openings wait at once and at most `limits.opensPerTenSeconds` are made in any ten seconds; `devtab open` is refused above either. A binary file or one above `limits.maxTextBytes` is not opened.
+
+**Mode.** `edit` (the page may write the file) or `read`, with `reason`:
+
+- `secret` — a secret place, judged on the canonical path (symlinks resolved, names compared after NFC and case folding): a secret's name as in projects (`.env`, keys, `.netrc`, …), `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`, the keychains, the browsers' data folders and the companion's own state folder;
+- `executes` — a file that runs by itself (`executes: true`: `~/.zshrc`, `~/.bashrc`, `~/.profile`, the fish configuration, `~/.gitconfig`, launch agents, autostart entries, systemd user units, anything inside a repository's `.git`, …) while the setting `[files] executes = "read"` holds (`devtab files policy --executes read`); with the default `edit` such a file is writable, marked, and each write has a journal line of its own and a "before" copy;
+- `remote` — not on a local volume;
+- `not-utf8` — not UTF-8 text; it reads as `windows-1252`;
+- `read-only-file` — the person cannot write the file (no write permission, or another owner);
+- `requested` — `devtab open --read-only`;
+- `replaced` — since the person opened it, the file was replaced by another (another inode), moved, or became a symlink: read-only until a person opens it again.
+
+Opening the same file again from the terminal gives it the mode the rules give it now.
+
+**Writing.** `openFile.save` and `openFile.restore` work only in mode `edit` (`not-editable` with the `reason` otherwise). They compare the text on disk with `baseHash` or `currentHash` (`conflict`), keep a "before" copy in the companion's own store (one per editing session, as for project files; always one `Before restore`), write the new bytes to a temporary file beside the file, look once more that the file is still the one opened — the same volume and inode, not a symlink, the same bytes (`conflict` or `not-editable` with `replaced` otherwise) — and rename it over the file, keeping its permissions. The byte order mark and the line ends stay as they were; a file with mixed line ends gets the line end most of its lines had. `limits.writesPerSecond`, `limits.minSaveIntervalMs`, `limits.diskFloorBytes` and `limits.snapshotBudgetBytes` apply as for project files. `openFile.history` lists the copies (opaque points `f:…`), `openFile.historyContent` gives one's text and `openFile.restore` writes one back; forgetting a file drops its copies.
+
+`openFile.read` answers as `file.read` does: `secret` for a secret place, `protected` for a file that runs by itself, `encoding` `utf-8` or `windows-1252`. `displayPath` starts with `~/` under the home folder and is the canonical absolute path elsewhere. `companion.state.openFiles.executes` is the setting. The journal records each opening (how it came, the mode, what confirmed it), each write (without path or content) and each forgetting.
+
 ## Methods
 
 | Method | Scope | What it does |
@@ -155,6 +182,16 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 | `git.rollback` | mine project | Brings files back to HEAD, whole, through the write policy and with a "before" copy of each; new files leave the index, and go to the Trash only with `deleteAdded`. |
 | `git.undoCommit` | mine project | Undoes the last commit of the current branch when no remote branch has it: its changes become uncommitted again, its message comes back. `git.status.headUndoable` tells beforehand. |
 | `git.messages` | any project | The project's recent commit messages, newest first (at most 20). |
+| `page.activity` | companion | The page tells whether it is visible and when it last got the focus; `open.requested` goes to the page with the latest focus, and never to one that did not report. |
+| `openFile.pending` | companion | The tokens of openings waiting for a page of this extension (a page that connects later asks). |
+| `openFile.claim` | companion | Claims a token, once: the open file (its id, mode and marks), or the project's file it names. |
+| `openFile.list` | companion | The open files, the most recently opened first (at most `limits.maxOpenFiles`). |
+| `openFile.read` | open file | The text of an open file, as `file.read` gives a project's file; read by the companion itself. |
+| `openFile.save` | open file, edit | Writes an open file's new text if the file is still the version `baseHash` names (else `conflict`); a "before" copy first; keeps its byte order mark and line ends. |
+| `openFile.history` | open file | The companion's copies of an open file, newest first. |
+| `openFile.historyContent` | open file | The text of one copy of an open file. |
+| `openFile.restore` | open file, edit | Writes a copy's version over an open file, after a copy "Before restore" of what is there. |
+| `openFile.forget` | open file | Forgets an open file at once: the page loses its right to it and the companion's copies of it go. |
 
 A method not in this table — including push, which a later version of the companion adds — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
 
@@ -168,6 +205,7 @@ A method not in this table — including push, which a later version of the comp
 | `project.changed` | The project's class or state changed (for example, its folder went missing). |
 | `history.gap` | The companion did not watch the project for a while (stopped, server restarted, project removed); it reconciled the files on its return: the history may miss versions from `from` to `to`. |
 | `projects.changed` | Sent to every connection (`project` null): a project was added or removed, a class changed, or a trusted folder changed; read `projects.list` and `locations.list` again. |
+| `open.requested` | Sent to one connection (`project` null): a person opened a file and this page reported the latest focus (`page.activity`); claim `token` with `openFile.claim`. |
 
 ## Errors
 
@@ -217,6 +255,7 @@ A method not in this table — including push, which a later version of the comp
 | `confirmation-required` | `{reason, files}` | later (push, pause) | A commit or push waits for the companion's window. |
 | `disk-low` | `{freeBytes, floorBytes, usedBytes, budgetBytes}` | this version | Free disk space is below the floor, or the companion's "before" copies reached their budget; nothing was written. |
 | `not-encodable` | `{encoding}` | this version | The text has characters the file's encoding cannot hold, or (`history.restore`) a copy that is not UTF-8 would go into a file that is not `windows-1252`; nothing was written. |
+| `not-editable` | `{reason}` | this version | A write to an open file the page may only read (`openFile.save`, `openFile.restore`); nothing was written. `reason` is as `openFile.list.reason` — `replaced` when the file was replaced, moved or became a symlink since it was opened (it is read-only from now on, until a person opens it again). |
 | `not-running` | `—` | this version | The relay could not reach the supervisor; sent by the relay just before it exits. |
 | `peer-not-allowed` | `—` | this version | The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes. |
 | `too-many-connections` | `{limit}` | this version | The supervisor already has as many browser connections as it allows. |

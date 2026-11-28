@@ -1,0 +1,53 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-open 1  "devtab-open " 
+.SH NAME
+devtab\-open \- Open one file on the extension\*(Aqs Projects page, writable unless a rule makes it read\-only
+.SH SYNOPSIS
+\fBdevtab open\fR [\fB\-\-line\fR] [\fB\-\-read\-only\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIFILE\fR> 
+.SH DESCRIPTION
+Opens one file — also outside your projects — on the extension\*(Aqs Projects page, the way a plain text editor would: the page can read it and, unless a rule below makes it read\-only, save it. Nothing else is touched: no git, no hooks, no other file of its folder; the companion\*(Aqs server is not started on the folder.
+.PP
+If a DevTab.Dev page is connected, the one you focused last shows the file now. Otherwise the file waits two minutes for the page to be opened; this command never starts a browser. A file inside a project you added opens as that project\*(Aqs file, with the project\*(Aqs class.
+.PP
+Read\-only:
+  secrets          .env and other secrets\*(Aq names, ~/.ssh, ~/.aws, ~/.gnupg, keychains,
+                   browsers\*(Aq data, the companion\*(Aqs own state — also through a symlink
+  not UTF\-8 text   shown, never written
+  another volume   not on a local disk
+  not yours        a file you cannot write
+  \-\-read\-only      as asked
+Files that run by themselves (~/.zshrc, ~/.bashrc, ~/.profile, ~/.gitconfig, the fish configuration, launch agents, …) are writable and marked: every write gets its own line in the journal and a copy of the file before it; `devtab files policy \-\-executes read` makes them read\-only. Binary files and files above 5 MiB are not opened.
+.PP
+The companion keeps at most 20 open files: opening one more forgets the one opened longest ago, and a file not opened for 30 days is forgotten. A file replaced, moved or turned into a symlink after it was opened becomes read\-only until you open it again. A save writes a new file beside it and renames it over the file, keeping its permissions, byte order mark and line ends.
+.PP
+No window asks you anything: the command itself is your consent. A program in a sandbox the companion recognises is refused.
+.PP
+What changes on this machine: the file\*(Aqs entry in ~/Library/Application Support/DevTab.Dev/open\-files.json; when the page saves the file, a copy of what was there in snapshots/<file id>/ (five working days).
+.PP
+To undo: `devtab files forget <file>` takes the page\*(Aqs right back and deletes the companion\*(Aqs copies of the file.
+.SH OPTIONS
+.TP
+\fB\-\-line\fR \fI<N[:M]>\fR
+The line to show, or the line and the column: N or N:M, counted from 1
+.TP
+\fB\-\-read\-only\fR
+Open it read\-only, even where it could be written
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIFILE\fR>
+The file to open (absolute, or relative to the current folder)
+.SH EXTRA
+Examples:
+  Open a note:
+  $ devtab open ~/notes/todo.md
+
+  Open at line 42, column 7:
+  $ devtab open src/main.rs \-\-line 42:7
+
+  Open read\-only:
+  $ devtab open ~/.zshrc \-\-read\-only
+
+Exit codes: 0 opened (shown now, or waiting for the page); 1 no such file, binary or too large; 3 refused (too many openings at once, a file under .git, a sandbox); 4 the companion is not running.

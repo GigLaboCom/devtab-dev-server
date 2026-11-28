@@ -75,6 +75,13 @@ fn main() -> ExitCode {
         tell(ErrorCode::NotRunning, "the companion's socket failed");
         return ExitCode::from(1);
     };
+    // The origin it checked, before any frame of the extension: the supervisor binds what it offers to one
+    // extension (an opening's token) to it.
+    if caller.is_some_and(|o| devtab_host::frames::send_origin(&mut to_socket, o, in_max).is_err())
+    {
+        tell(ErrorCode::NotRunning, "the companion's socket failed");
+        return ExitCode::from(1);
+    }
     let _ = std::thread::Builder::new()
         .name("to-supervisor".into())
         .spawn(move || {

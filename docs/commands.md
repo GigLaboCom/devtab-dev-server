@@ -21,6 +21,11 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab history purge`](#devtab-history-purge)
   - [`devtab history exclude`](#devtab-history-exclude)
   - [`devtab history include`](#devtab-history-include)
+- [`devtab open`](#devtab-open)
+- [`devtab files`](#devtab-files)
+  - [`devtab files list`](#devtab-files-list)
+  - [`devtab files forget`](#devtab-files-forget)
+  - [`devtab files policy`](#devtab-files-policy)
 - [`devtab status`](#devtab-status)
 - [`devtab doctor`](#devtab-doctor)
 - [`devtab journal`](#devtab-journal)
@@ -60,6 +65,7 @@ Commands by group:
   Trusted folders:  trust, untrust
   Environment:      env capture, env show, env path-add, env keep
   History:          history purge, history exclude, history include
+  Open files:       open, files list, files forget, files policy
   Running:          start, stop, status, resume-requests
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
@@ -82,6 +88,10 @@ Commands:
                    variables
   history          The local history of your projects: delete a project's, choose what the
                    companion's copies leave out
+  open             Open one file on the extension's Projects page, writable unless a rule makes it
+                   read-only
+  files            The files you opened with `devtab open`: list them, forget them, choose whether
+                   files that run by themselves are writable
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)
@@ -822,6 +832,203 @@ Examples:
 
 Exit codes: 0 done; 1 no such project, or the pattern is not excluded; 4 the companion is not
 running.
+```
+
+## devtab open
+
+```text
+Opens one file — also outside your projects — on the extension's Projects page, the way a plain text
+editor would: the page can read it and, unless a rule below makes it read-only, save it. Nothing
+else is touched: no git, no hooks, no other file of its folder; the companion's server is not
+started on the folder.
+
+If a DevTab.Dev page is connected, the one you focused last shows the file now. Otherwise the file
+waits two minutes for the page to be opened; this command never starts a browser. A file inside a
+project you added opens as that project's file, with the project's class.
+
+Read-only:
+  secrets          .env and other secrets' names, ~/.ssh, ~/.aws, ~/.gnupg, keychains,
+                   browsers' data, the companion's own state — also through a symlink
+  not UTF-8 text   shown, never written
+  another volume   not on a local disk
+  not yours        a file you cannot write
+  --read-only      as asked
+Files that run by themselves (~/.zshrc, ~/.bashrc, ~/.profile, ~/.gitconfig, the fish configuration,
+launch agents, …) are writable and marked: every write gets its own line in the journal and a copy
+of the file before it; `devtab files policy --executes read` makes them read-only. Binary files and
+files above 5 MiB are not opened.
+
+The companion keeps at most 20 open files: opening one more forgets the one opened longest ago, and
+a file not opened for 30 days is forgotten. A file replaced, moved or turned into a symlink after it
+was opened becomes read-only until you open it again. A save writes a new file beside it and renames
+it over the file, keeping its permissions, byte order mark and line ends.
+
+No window asks you anything: the command itself is your consent. A program in a sandbox the
+companion recognises is refused.
+
+What changes on this machine: the file's entry in ~/Library/Application
+Support/DevTab.Dev/open-files.json; when the page saves the file, a copy of what was there in
+snapshots/<file id>/ (five working days).
+
+To undo: `devtab files forget <file>` takes the page's right back and deletes the companion's copies
+of the file.
+
+Usage: devtab open [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          The file to open (absolute, or relative to the current folder)
+
+Options:
+      --line <N[:M]>
+          The line to show, or the line and the column: N or N:M, counted from 1
+
+      --read-only
+          Open it read-only, even where it could be written
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Open a note:
+  $ devtab open ~/notes/todo.md
+
+  Open at line 42, column 7:
+  $ devtab open src/main.rs --line 42:7
+
+  Open read-only:
+  $ devtab open ~/.zshrc --read-only
+
+Exit codes: 0 opened (shown now, or waiting for the page); 1 no such file, binary or too large; 3
+refused (too many openings at once, a file under .git, a sandbox); 4 the companion is not running.
+```
+
+## devtab files
+
+```text
+`devtab open` gives the Projects page the right to one file (see `devtab help open`). These commands
+show and take back those rights, and set what happens to files that run by themselves.
+
+  devtab files list     the open files, the most recently opened first
+  devtab files forget   take the page's right to a file back (or to every file)
+  devtab files policy   whether files that run by themselves (~/.zshrc, launch agents, …) are
+  writable
+
+What changes on this machine: `forget` removes entries from open-files.json and deletes the
+companion's copies of those files; `policy --executes` writes config.toml.
+
+To undo: `devtab open` the file again; `devtab files policy --executes edit` (the default).
+
+Usage: devtab files <COMMAND>
+
+Commands:
+  list    List the open files with their mode
+  forget  Take the page's right to an open file back, at once (or to every one)
+  policy  Choose whether open files that run by themselves are writable or read-only
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab files list
+  $ devtab files forget ~/notes/todo.md
+  $ devtab files policy --executes read
+
+Exit codes: 0 done; 1 no such open file; 4 the companion is not running.
+```
+
+### devtab files list
+
+```text
+Prints each open file: its id, its mode (edit or read, and why read-only), how it came, when you
+last opened it and its path. A file marked [executes] runs by itself. Changes nothing.
+
+Usage: devtab files list
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab files list
+
+Exit codes: 0 done; 4 the companion is not running.
+```
+
+### devtab files forget
+
+```text
+Forgets an open file: the Projects page can no longer read or write it, an opening of it still
+waiting for the page is dropped, and the companion's copies of the file are deleted. The file itself
+is not touched. Name it by its path or by its id from `devtab files list`; --all forgets every open
+file.
+
+What changes on this machine: the entry leaves open-files.json; snapshots/<file id>/ is deleted.
+
+To undo: `devtab open` the file again (its earlier copies stay deleted).
+
+Usage: devtab files forget [OPTIONS] [FILE|ID]
+
+Arguments:
+  [FILE|ID]
+          The open file: its path, or its id from `devtab files list`
+
+Options:
+      --all
+          Forget every open file
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab files forget ~/notes/todo.md
+  $ devtab files forget f_abcdefgh23
+  $ devtab files forget --all
+
+Exit codes: 0 forgotten; 1 no such open file; 4 the companion is not running.
+```
+
+### devtab files policy
+
+```text
+Files that run by themselves — ~/.zshrc, ~/.zshenv, ~/.bashrc, ~/.profile, ~/.gitconfig, the fish
+configuration, launch agents, autostart entries, systemd user units — can change what your machine
+runs. With --executes edit (the default) the page may write them when you open them, marked, with a
+line in the journal and a copy before each write; with --executes read they open read-only. The
+setting applies to the files already open too. Without --executes the command prints the setting.
+
+What changes on this machine: `[files] executes` in config.toml.
+
+To undo: run it again with the other value.
+
+Usage: devtab files policy [OPTIONS]
+
+Options:
+      --executes <MODE>
+          Whether open files that run by themselves (~/.zshrc, ~/.gitconfig, launch agents, …) are
+          writable (`edit`) or read-only (`read`); without it, print the setting
+
+          Possible values:
+          - edit: Writable, marked; every write has its own journal line and a copy before it (the
+            default)
+          - read: Read-only
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Make files that run by themselves read-only:
+  $ devtab files policy --executes read
+
+  Writable again, with a mark (the default):
+  $ devtab files policy --executes edit
+
+  Print the setting:
+  $ devtab files policy
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.
 ```
 
 ## devtab status

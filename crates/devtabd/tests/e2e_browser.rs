@@ -539,6 +539,111 @@ fn classes_and_trusted_folders_end_to_end() {
     c.stop();
 }
 
+impl Port {
+    /// The token of the next `open.requested` this port is sent.
+    fn open_requested(&mut self) -> String {
+        loop {
+            match self.recv().expect("an event").1 {
+                ServerFrame::Event { name, data, .. } if name == "open.requested" => {
+                    return data["token"].as_str().unwrap().to_owned();
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Open files on the real path: `devtab open` in a terminal, the relay naming each page's origin, the page with the
+/// latest focus told, a page of another extension unable to claim; reading and saving through the supervisor; and,
+/// with no page, the one sentence saying the file waits.
+#[test]
+fn open_files_end_to_end() {
+    const OTHER: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/";
+    let Some(server) = real_server("open_files_end_to_end") else {
+        return;
+    };
+    if bin("devtab-host").is_none() || bin("devtab").is_none() {
+        return;
+    }
+    let c = Companion::start("e2e-open", &server);
+    std::fs::write(
+        c.home
+            .join("Library/Application Support/DevTab.Dev/host.toml"),
+        format!("allowed_origins = [\"{ORIGIN}\", \"{OTHER}\"]\nmanifests = []\n"),
+    )
+    .unwrap();
+    let notes = c.home.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("todo.md"), "- one\r\n").unwrap();
+    let mut ours = Port::open(&c.home, ORIGIN);
+    let ServerFrame::Welcome(w) = ours.hello() else {
+        panic!()
+    };
+    assert!(w.methods.iter().any(|m| m == "openFile.claim"));
+    let mut other = Port::open(&c.home, OTHER);
+    other.hello();
+    result(
+        ours.call(
+            "page.activity",
+            json!({"visible": true, "focusedAt": 1_767_225_600_000_u64}),
+        )
+        .0,
+    );
+    let (code, out) = c.devtab(&["open", "todo.md", "--line", "1"], &notes);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("Opened ~/notes/todo.md on the DevTab.Dev page: editable."),
+        "{out}"
+    );
+    let token = ours.open_requested();
+    let (frame, _) = other.call("openFile.claim", json!({"token": token}));
+    assert!(
+        matches!(&frame, ServerFrame::Error { error, .. } if error.code == ErrorCode::NotFound),
+        "another extension claimed it: {frame:?}"
+    );
+    let claimed = result(ours.call("openFile.claim", json!({"token": token})).0);
+    assert_eq!(
+        (claimed["kind"].clone(), claimed["line"].clone()),
+        (json!("file"), json!(0))
+    );
+    let file = claimed["file"].clone();
+    let text = result(ours.call("openFile.read", json!({"file": file})).0);
+    result(
+        ours.call(
+            "openFile.save",
+            json!({"file": file, "baseHash": text["hash"], "text": "- one\n- two\n"}),
+        )
+        .0,
+    );
+    assert_eq!(
+        std::fs::read(notes.join("todo.md")).unwrap(),
+        b"- one\r\n- two\r\n"
+    );
+    assert_eq!(ours.close(), 0);
+    assert_eq!(other.close(), 0);
+    // No page: the file waits, and nothing starts a browser.
+    let (code, out) = c.devtab(&["open", "todo.md"], &notes);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("~/notes/todo.md waits two minutes for the DevTab.Dev page to be opened"),
+        "{out}"
+    );
+    let (code, out) = c.devtab(&["files", "list"], &c.home);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("edit") && out.contains("~/notes/todo.md"),
+        "{out}"
+    );
+    let (code, out) = c.devtab(&["files", "forget", "notes/todo.md"], &c.home);
+    assert_eq!(code, 0, "{out}");
+    let (_, out) = c.devtab(&["files", "list"], &c.home);
+    assert!(out.contains("No open files"), "{out}");
+    let journal = c.devtab(&["journal", "--lines", "500"], &c.home).1;
+    assert!(journal.contains(r#""method":"open""#), "{journal}");
+    assert!(!journal.contains("todo.md"), "a path in the journal");
+    c.stop();
+}
+
 #[test]
 fn a_server_binary_that_breaks_the_pin_is_refused() {
     if bin("devtab").is_none() {

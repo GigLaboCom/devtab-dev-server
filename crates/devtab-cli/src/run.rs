@@ -2,8 +2,8 @@
 
 use crate::cli::{
     AboutArgs, AddArgs, Cli, Command, CompletionsArgs, DoctorArgs, EnvArgs, EnvCommand,
-    HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, JournalArgs, ReadOnlyArgs, RemoveArgs,
-    Shell, TrustArgs, UntrustArgs,
+    ExecutesMode, FilesArgs, FilesCommand, HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs,
+    JournalArgs, OpenArgs, ReadOnlyArgs, RemoveArgs, Shell, TrustArgs, UntrustArgs,
 };
 use crate::doctor;
 use crate::elevate;
@@ -86,6 +86,8 @@ pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
                         | "confirmation-declined"
                         | "confirmation-unavailable"
                         | "confirmation-busy"
+                        | "rate-limited"
+                        | "protected-path"
                 ) {
                     EXIT_REFUSED
                 } else {
@@ -130,6 +132,8 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Untrust(a) => untrust(&layout, &a),
         Command::Env(a) => env(&layout, &a),
         Command::History(a) => history(&layout, &a),
+        Command::Open(a) => open(&layout, &a),
+        Command::Files(a) => files(&layout, &a),
         Command::ResumeRequests => resume_requests(&layout),
         Command::Status => status(&layout),
         Command::Doctor(a) => doctor(&layout, &a),
@@ -542,6 +546,179 @@ fn history_key(project: &str) -> Result<String, Fail> {
         .unwrap_or(path)
         .to_string_lossy()
         .into_owned())
+}
+
+/// `--line N[:M]`, counted from 1, as the 0-based line and column the companion takes.
+fn line_and_column(raw: Option<&str>) -> Result<(Option<u32>, Option<u32>), Fail> {
+    let Some(raw) = raw else {
+        return Ok((None, None));
+    };
+    let usage = || {
+        fail(
+            EXIT_USAGE,
+            "--line takes N or N:M, counted from 1 (for example --line 42:7)",
+        )
+    };
+    let number = |s: &str| {
+        s.parse::<u32>()
+            .ok()
+            .filter(|n| *n >= 1)
+            .map(|n| n - 1)
+            .ok_or_else(usage)
+    };
+    match raw.split_once(':') {
+        None => Ok((Some(number(raw)?), None)),
+        Some((line, column)) => Ok((Some(number(line)?), Some(number(column)?))),
+    }
+}
+
+/// How an open file may be used, in words.
+fn file_mode_words(mode: &str, reason: Option<&str>, executes: bool) -> String {
+    match (mode, reason) {
+        ("edit", _) if executes => "editable, marked as a file that runs by itself".into(),
+        ("edit", _) => "editable".into(),
+        (_, Some("secret")) => "read-only (a secret)".into(),
+        (_, Some("executes")) => {
+            "read-only (it runs by itself; `devtab files policy --executes edit` allows writing it)"
+                .into()
+        }
+        (_, Some("remote")) => "read-only (not on a local disk)".into(),
+        (_, Some("not-utf8")) => "read-only (not UTF-8 text)".into(),
+        (_, Some("read-only-file")) => "read-only (you cannot write it)".into(),
+        (_, Some("requested")) => "read-only (as asked)".into(),
+        (_, Some("replaced")) => "read-only (replaced or moved since it was opened)".into(),
+        _ => "read-only".into(),
+    }
+}
+
+fn open(layout: &Layout, a: &OpenArgs) -> Done {
+    use devtab_companion_api::admin::Opened;
+    let (line, column) = line_and_column(a.line.as_deref())?;
+    let path = absolute(&a.file)?;
+    let o: Opened = parse(admin(
+        layout,
+        &AdminRequest::Open {
+            path: path.to_string_lossy().into_owned(),
+            line,
+            column,
+            read_only: a.read_only,
+        },
+    )?)?;
+    let how = if o.target == "project" {
+        format!("in the project {} ({})", o.id, class_words(&o.mode))
+    } else {
+        file_mode_words(&o.mode, o.reason.as_deref(), o.executes)
+    };
+    if o.delivered {
+        println!("Opened {} on the DevTab.Dev page: {how}.", o.display_path);
+    } else {
+        println!(
+            "{} waits two minutes for the DevTab.Dev page to be opened ({how}).",
+            o.display_path
+        );
+    }
+    if o.target == "file" {
+        println!(
+            "To undo: devtab files forget {}",
+            crate::elevate::shell_word(&o.display_path)
+        );
+    }
+    Ok(())
+}
+
+/// How long ago, in words.
+fn ago(ms: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let s = now.saturating_sub(ms) / 1000;
+    match s {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", s / 60),
+        3600..86_400 => format!("{} h ago", s / 3600),
+        _ => format!("{} d ago", s / 86_400),
+    }
+}
+
+fn files(layout: &Layout, a: &FilesArgs) -> Done {
+    use devtab_companion_api::admin::{FilesForgotten, FilesPolicyShown, OpenFileLine};
+    use devtab_companion_api::methods::FileMode;
+    match &a.command {
+        FilesCommand::List => {
+            let list: Vec<OpenFileLine> = parse(admin(layout, &AdminRequest::FilesList)?)?;
+            if list.is_empty() {
+                println!("No open files. Open one: devtab open <file>");
+            }
+            for f in list {
+                let mut marks = f
+                    .reason
+                    .as_ref()
+                    .map(|r| format!("  [read-only: {r}]"))
+                    .unwrap_or_default();
+                if f.executes {
+                    marks.push_str("  [executes]");
+                }
+                println!(
+                    "{}  {:<4}  {:<9}  {:<10}  {}{marks}",
+                    f.id,
+                    f.mode,
+                    f.via,
+                    ago(f.opened_ms),
+                    f.display_path
+                );
+            }
+        }
+        FilesCommand::Forget(f) => {
+            let key = match &f.file {
+                Some(k) if k.starts_with("f_") => Some(k.clone()),
+                Some(k) => Some(absolute(Path::new(k))?.to_string_lossy().into_owned()),
+                None => None,
+            };
+            let gone: FilesForgotten = parse(admin(
+                layout,
+                &AdminRequest::FilesForget {
+                    file: key,
+                    all: f.all,
+                },
+            )?)?;
+            if gone.forgotten.is_empty() {
+                println!("No open files.");
+            }
+            for path in &gone.forgotten {
+                println!(
+                    "Forgot {path}: the page can no longer open it, and the companion's copies of it are deleted."
+                );
+            }
+        }
+        FilesCommand::Policy(p) => {
+            let executes = p.executes.map(|m| match m {
+                ExecutesMode::Edit => FileMode::Edit,
+                ExecutesMode::Read => FileMode::Read,
+            });
+            let shown: FilesPolicyShown =
+                parse(admin(layout, &AdminRequest::FilesPolicy { executes })?)?;
+            let words = if shown.executes == "read" {
+                "read-only"
+            } else {
+                "writable, marked, with a journal line and a copy before each write"
+            };
+            let now = if shown.changed { "now " } else { "" };
+            println!(
+                "Open files that run by themselves (~/.zshrc, ~/.gitconfig, launch agents, …) are {now}{words} \
+                 (executes = {}).",
+                shown.executes
+            );
+            if shown.changed {
+                let other = if shown.executes == "read" {
+                    "edit"
+                } else {
+                    "read"
+                };
+                println!("To undo: devtab files policy --executes {other}");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn history(layout: &Layout, a: &HistoryArgs) -> Done {

@@ -1,7 +1,8 @@
 //! The methods of this companion: each one's parameters and result. Parameters are strict — an unknown field is
 //! `invalid-params`. The methods read, change what the companion knows about a project (its class, whether it is
 //! added), write files in a writable ("mine") project through the write policy, or commit, roll back and undo a
-//! commit there with the companion's own git.
+//! commit there with the companion's own git; and read and write the files a person opened outside the projects
+//! (`openFile.*`).
 
 // The structs mirror the wire format, where flags are plain booleans.
 #![allow(clippy::struct_excessive_bools)]
@@ -58,6 +59,9 @@ pub struct CompanionState {
     /// has no Trash (`file.delete` is then not in `welcome.methods`, and every deletion is refused with
     /// `trash-unavailable`, nothing deleted).
     pub delete_policy: DeletePolicyState,
+    /// The setting for open files (`openFile.*`). Companions older than open files do not send it (nor list the
+    /// `openFile.*` methods in `welcome.methods`).
+    pub open_files: OpenFilesState,
 }
 
 /// `companion.state.deletePolicy`.
@@ -966,4 +970,217 @@ pub struct UndoneCommit {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommitMessages {
     pub messages: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Open files: one file outside the added projects, opened by a person (`devtab open`)
+
+/// An open file's id: `f_` and 10 base32 characters, given by the supervisor when a person opens the file.
+pub type FileId = String;
+
+/// What the page may do with an open file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileMode {
+    /// Read and write it (`openFile.save`, `openFile.restore`).
+    #[default]
+    Edit,
+    /// Read it only; `reason` says why.
+    Read,
+}
+
+/// Why an open file is read-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReadReason {
+    /// A secret place: a secret's name (`.env`, keys, …), `~/.ssh`, `~/.aws`, keychains, browsers' data, the
+    /// companion's own state, … — also when reached through a symlink.
+    Secret,
+    /// A file that runs by itself (`~/.zshrc`, `~/.gitconfig`, launch agents, …) while the setting
+    /// `[files] executes = "read"` makes those read-only.
+    Executes,
+    /// Not on a local volume.
+    Remote,
+    /// Not UTF-8 text: shown as `windows-1252`, never written.
+    NotUtf8,
+    /// The person cannot write the file (no write permission, or another owner).
+    ReadOnlyFile,
+    /// The person asked for read-only (`devtab open --read-only`).
+    Requested,
+    /// The file was replaced by another one, moved, or became a symlink since it was opened: read-only until a
+    /// person opens it again.
+    Replaced,
+}
+
+/// How an open file came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpenedVia {
+    /// "Open With" of the system (no version produces it yet).
+    OpenWith,
+    /// `devtab open` in the person's terminal.
+    Terminal,
+    /// A link of the companion's URL scheme (no version produces it yet).
+    Link,
+}
+
+/// `page.activity` parameters: whether the page is visible and when it last got the focus. The companion sends
+/// `open.requested` to the page that reported the latest focus (a visible one first); a page that never reported is
+/// never sent one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageActivityParams {
+    pub visible: bool,
+    /// When the page last got the focus (ms since the epoch).
+    pub focused_at: u64,
+}
+
+/// `openFile.pending`: the tokens of openings waiting for this page (each lives `limits.openTokenMs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingOpens {
+    pub tokens: Vec<String>,
+}
+
+/// `openFile.claim` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaimParams {
+    /// From `open.requested` or `openFile.pending`: 32 lowercase hexadecimal characters, claimed once.
+    pub token: String,
+}
+
+/// `openFile.claim`: what the person opened — a file of its own (`kind: file`), or a file inside an added project,
+/// which opens as that project's file with the project's class (`kind: project`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Claimed {
+    File(ClaimedFile),
+    Project(ClaimedProjectFile),
+}
+
+/// `openFile.claim` of a file outside the added projects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaimedFile {
+    pub file: FileId,
+    /// The file's name.
+    pub name: String,
+    /// The canonical path, with `~/` for the home folder.
+    pub display_path: String,
+    pub mode: FileMode,
+    /// A file that runs by itself (`~/.zshrc`, launch agents, …): marked; each write has its own journal line and a
+    /// "before" copy.
+    pub executes: bool,
+    /// Why `mode` is `read`; null in mode `edit`.
+    pub reason: Option<ReadReason>,
+    /// The line to show, 0-based (`devtab open --line 12` gives 11); null when not asked.
+    pub line: Option<u32>,
+    /// The column to show, 0-based, in characters of the line; null when not asked.
+    pub column: Option<u32>,
+}
+
+/// `openFile.claim` of a file inside an added project: read and write it with the project's methods.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaimedProjectFile {
+    pub project: ProjectId,
+    pub path: RelPath,
+    pub name: String,
+    pub display_path: String,
+    /// The project's class now.
+    pub class: ProjectClass,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+/// One entry of `openFile.list`, the most recently opened first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenFileSummary {
+    pub file: FileId,
+    pub name: String,
+    pub display_path: String,
+    pub mode: FileMode,
+    pub executes: bool,
+    pub reason: Option<ReadReason>,
+    pub via: OpenedVia,
+    /// When a person last opened it (ms since the epoch).
+    pub opened_at: u64,
+}
+
+/// Parameters naming an open file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileParams {
+    pub file: FileId,
+}
+
+/// `openFile.save` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileSaveParams {
+    pub file: FileId,
+    /// `openFile.read.hash` of the version the edit started from; a file that changed since is not written
+    /// (`conflict`).
+    pub base_hash: String,
+    /// The whole new text, with `\n` line ends (`\r\n` and `\r` are read as `\n`); the file keeps its byte order
+    /// mark and line ends.
+    pub text: String,
+}
+
+/// `openFile.save`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileSaved {
+    /// The new version (the next `baseHash`).
+    pub hash: String,
+    pub mtime_ms: f64,
+}
+
+/// `openFile.history`: the companion's copies of the file, newest first (`source` is always `companion`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileHistory {
+    pub points: Vec<HistoryPoint>,
+}
+
+/// Parameters naming a point of an open file's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilePointParams {
+    pub file: FileId,
+    /// A point of `openFile.history`.
+    pub point: String,
+}
+
+/// `openFile.restore` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileRestoreParams {
+    pub file: FileId,
+    /// A point of `openFile.history` that keeps a version (`content: true`).
+    pub point: String,
+    /// The hash of the file's text as the page showed it (`openFile.read.hash`).
+    pub current_hash: String,
+}
+
+/// `openFile.restore`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileRestored {
+    /// The point now on disk.
+    pub restored: String,
+    /// The copy "Before restore" of what was there; restoring it undoes the restore.
+    pub before: String,
+    /// The hash of the file's text now (the next `baseHash`).
+    pub hash: String,
+}
+
+/// `companion.state.openFiles`: the setting for open files that run by themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenFilesState {
+    /// `edit`: written with a mark (the default); `read`: read-only (`devtab files policy --executes`).
+    pub executes: FileMode,
 }
