@@ -3168,4 +3168,38 @@ mod history {
         let lines = h.journal();
         assert!(lines.iter().all(|l| !l.contains("*.log")), "{lines:?}");
     }
+
+    #[test]
+    fn commits_made_in_the_same_second_come_child_first_in_a_file_s_history() {
+        // Commit times have whole seconds; the order of such commits once followed their ids.
+        let h = Harness::new("h-same-second");
+        let parent = "a".repeat(40);
+        let child = "f".repeat(40);
+        let grandchild = "0".repeat(40);
+        let commit = |id: &str, summary: &str, parents: &[&str]| json!({"id": id, "summary": summary, "timeMs": 1_767_225_600_000.0, "parents": parents});
+        // The server lists them in an order that is not child first.
+        let log = json!([
+            commit(&parent, "Parent", &[]),
+            commit(&grandchild, "Grandchild", &[&child]),
+            commit(&child, "Child", &[&parent]),
+        ]);
+        with_answers(&h, move |c| match c {
+            Command::VcsLog { .. } => Some(log.clone()),
+            _ => None,
+        });
+        for _ in 0..3 {
+            let file = h.result(
+                "history.file",
+                json!({"project": PROJECT, "path": "src/app.txt"}),
+            );
+            let labels: Vec<&str> = file["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["source"] == "commit")
+                .map(|p| p["label"].as_str().unwrap())
+                .collect();
+            assert_eq!(labels, ["Grandchild", "Child", "Parent"]);
+        }
+    }
 }

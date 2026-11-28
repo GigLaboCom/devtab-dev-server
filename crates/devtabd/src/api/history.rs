@@ -418,6 +418,8 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         path: resolved.abs.clone(),
         limit: 100,
     })?;
+    let ranks = child_first(&commits);
+    let mut commit_rank: HashMap<String, usize> = HashMap::new();
     points.extend(commits.into_iter().filter_map(|c| {
         let rev = Rev::commit(&c.id)?;
         let point = Point {
@@ -426,8 +428,12 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             time_ms: ms(c.time_ms),
             rel: resolved.canonical_rel.clone(),
         };
+        let encoded = point.encode();
+        if let Some(rank) = ranks.get(&point.id) {
+            commit_rank.insert(encoded.clone(), *rank);
+        }
         Some(HistoryPoint {
-            point: point.encode(),
+            point: encoded,
             label: c.summary,
             source: PointSource::Commit,
             size: 0,
@@ -435,12 +441,67 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             content: commit_keeps_text(call, &project.abs_root, &resolved.abs, rev),
         })
     }));
-    points.sort_by(|a, b| b.time_ms.cmp(&a.time_ms).then(a.point.cmp(&b.point)));
+    // Newest first; within one millisecond the companion's copies, then the commits child before parent, then the
+    // server's points (each kind's points start with a letter of its own).
+    let rank = |p: &HistoryPoint| commit_rank.get(&p.point).copied();
+    points.sort_by(|a, b| {
+        b.time_ms
+            .cmp(&a.time_ms)
+            .then_with(|| match (rank(a), rank(b)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                _ => a.point.cmp(&b.point),
+            })
+    });
     points.dedup_by(|a, b| a.point == b.point);
     to_value(&HistoryFile {
         points,
         gaps: gaps(call, &project.id),
     })
+}
+
+/// The place of each commit (by its lowercase id) in an order where a child always comes before its parents, and the
+/// server's order decides where the parents do not. Commit times have whole seconds: without it, commits made in the
+/// same second came in the order of their ids.
+pub fn child_first(commits: &[Commit]) -> HashMap<String, usize> {
+    let ids: Vec<String> = commits.iter().map(|c| c.id.to_ascii_lowercase()).collect();
+    let index: HashMap<&str, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
+    let parents: Vec<Vec<usize>> = commits
+        .iter()
+        .map(|c| {
+            c.parents
+                .iter()
+                .filter_map(|p| index.get(p.to_ascii_lowercase().as_str()).copied())
+                .collect()
+        })
+        .collect();
+    // How many listed children of each commit are not placed yet.
+    let mut children = vec![0usize; ids.len()];
+    for list in &parents {
+        for &p in list {
+            children[p] += 1;
+        }
+    }
+    let mut placed = vec![false; ids.len()];
+    let mut ranks = HashMap::new();
+    for rank in 0..ids.len() {
+        // A cycle cannot happen in git; if the server reported one, the first commit not placed goes next.
+        let Some(next) = (0..ids.len())
+            .find(|&i| !placed[i] && children[i] == 0)
+            .or_else(|| (0..ids.len()).find(|&i| !placed[i]))
+        else {
+            break;
+        };
+        placed[next] = true;
+        ranks.insert(ids[next].clone(), rank);
+        for &p in &parents[next] {
+            children[p] = children[p].saturating_sub(1);
+        }
+    }
+    ranks
 }
 
 /// A page's position in `history.project`: after the point `point` at `time_ms` (newest first, then by point).
@@ -790,6 +851,34 @@ mod tests {
         assert_eq!(
             copy_text(b"caf\xe9 \x80\x81\n"),
             ("café €\u{81}\n".into(), false)
+        );
+    }
+
+    #[test]
+    fn commits_of_one_second_come_child_first_whatever_their_ids() {
+        let commit = |id: &str, parents: &[&str]| Commit {
+            id: id.to_owned(),
+            summary: String::new(),
+            time_ms: Some(1000.0),
+            parents: parents.iter().map(|p| (*p).to_owned()).collect(),
+        };
+        // The server listed the parent first: the child still comes first.
+        let ranks = child_first(&[commit("AAAA", &[]), commit("ffff", &["aaaa"])]);
+        assert!(ranks["ffff"] < ranks["aaaa"], "{ranks:?}");
+        // A chain c → b → a listed in any order.
+        let ranks = child_first(&[
+            commit("bb", &["aa"]),
+            commit("aa", &[]),
+            commit("cc", &["bb"]),
+        ]);
+        assert_eq!((ranks["cc"], ranks["bb"], ranks["aa"]), (0, 1, 2));
+        // Unrelated commits (a parent not in the list): the server's order.
+        let ranks = child_first(&[commit("ff", &["00"]), commit("11", &["22"])]);
+        assert!(ranks["ff"] < ranks["11"]);
+        // A cycle the server should never report ends without looping.
+        assert_eq!(
+            child_first(&[commit("aa", &["bb"]), commit("bb", &["aa"])]).len(),
+            2
         );
     }
 }

@@ -127,3 +127,6 @@
 - API (additive): `welcome.limits` announces every limit `docs/api.md` documents, with the values the companion
   enforces (`maxHistoryPage` among them); it had only `maxRequestBytes` and `maxTextBytes`. A test checks that every
   limit the documentation names is announced.
+- Fixed: commits made in the same second (commit times have whole seconds) came in the order of their ids in
+  `history.file`; a child now always comes before its parents, and the server's order decides between unrelated
+  commits (`vcs_log`'s `parents` are read).

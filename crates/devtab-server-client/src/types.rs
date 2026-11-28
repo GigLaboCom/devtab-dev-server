@@ -128,13 +128,15 @@ pub struct DirectoryHistory {
     pub deleted: Vec<String>,
 }
 
-/// One commit of `vcs_log` (only what a file's history shows).
+/// One commit of `vcs_log` (only what a file's history shows, and its parents to order commits of one second).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Commit {
     pub id: String,
     pub summary: String,
     pub time_ms: Option<f64>,
+    #[serde(default)]
+    pub parents: Vec<String>,
 }
 
 /// One value of `search_start`'s stream.
