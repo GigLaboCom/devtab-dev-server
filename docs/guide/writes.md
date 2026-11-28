@@ -57,8 +57,8 @@ Files that run code — git hooks in the project (`.husky/`, `.githooks/`, the f
 managers' configuration (`.pre-commit-config.yaml`, `lefthook.yml`, `lint-staged` settings), `package.json`,
 `pyproject.toml`, `.envrc`, tool settings (`.vscode/settings.json`, `.idea/`, `.openidea/`), toolchain files — are
 **not** refused: in a project you made writable, the page may change them like any file. They are marked: the answer
-of the write names the rule, the page can show that the file runs code, and the journal records each such write with
-the rule's name. The list is in `crates/devtabd/src/policy/protected.toml`; it narrows the risk, it does not close
+of the write names the rule, the page can show that the file runs code — already when it opens or lists the file,
+by the same rules — and the journal records each such write with the rule's name. The list is in `crates/devtabd/src/policy/protected.toml`; it narrows the risk, it does not close
 it — what a hook runs is up to the hook.
 
 One more rule protects the server's own settings: if a project's `.openidea/settings.toml` changes how much local

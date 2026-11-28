@@ -17,8 +17,8 @@ Exactly what you checked, counted from the last commit (HEAD):
 - **chosen hunks** of a changed text file — the rest of the file stays uncommitted on disk.
 
 Hunks can be chosen in UTF-8 text files only. A binary file, a file in another encoding, a file in conflict, a
-renamed file, a submodule, or a file whose lines end with a lone carriage return is committed whole; the page
-shows why (`git.hunks` gives the reason).
+renamed file, a submodule, a new file (not in the last commit yet), or a file whose lines end with a lone carriage
+return is committed whole; the page shows why (`git.hunks` gives the reason).
 
 The companion gathers what you checked in an index of its own, in its state folder
 (`~/Library/Application Support/DevTab.Dev/run/git/`, readable only by you), and commits from there. **Your own
@@ -99,6 +99,9 @@ is left behind.
 - no remote branch contains it, that is, it was not pushed (otherwise `pushed`: undoing it would need a force push,
   which this version does not do; the message gives the command for a terminal),
 - it is not a merge (`merge`) and not the repository's first commit (`root`), and HEAD is on a branch (`detached`).
+
+The page knows this before you ask: the companion makes the same check whenever the page reads the project's changes,
+so Undo commit is offered only when it would work.
 
 Its changes become uncommitted again — on disk they stay as they are — and its message comes back into the message
 field. What you staged in a terminal for other files stays staged.
