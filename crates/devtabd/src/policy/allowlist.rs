@@ -142,6 +142,7 @@ pub const METHODS: &[MethodRule] = &[
             "doc_open",
             "doc_close",
             "vcs_file_at",
+            "vcs_revision_children",
             "vcs_diff_hunks",
             "vcs_status",
             "history_list",
@@ -165,7 +166,7 @@ pub const METHODS: &[MethodRule] = &[
     row(
         "history.file",
         Scope::AnyProject,
-        &["history_list", "vcs_log"],
+        &["history_list", "vcs_log", "vcs_revision_children"],
         history::file,
     ),
     row(
@@ -177,7 +178,12 @@ pub const METHODS: &[MethodRule] = &[
     row(
         "history.content",
         Scope::AnyProject,
-        &["history_list", "history_content", "vcs_file_at"],
+        &[
+            "history_list",
+            "history_content",
+            "vcs_revision_children",
+            "vcs_file_at",
+        ],
         history::content,
     ),
     row(
@@ -186,6 +192,7 @@ pub const METHODS: &[MethodRule] = &[
         &[
             "history_list",
             "history_content",
+            "vcs_revision_children",
             "vcs_file_at",
             "fs_probe",
             "fs_create_file",

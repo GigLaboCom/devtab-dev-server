@@ -66,7 +66,8 @@ pub struct Welcome {
     pub platform: String,
     /// The methods this companion offers; the extension hides what is missing.
     pub methods: Vec<String>,
-    pub limits: AnnouncedLimits,
+    /// Every limit, with the value this companion enforces.
+    pub limits: Box<AnnouncedLimits>,
 }
 
 /// Picks the highest API version both sides speak.

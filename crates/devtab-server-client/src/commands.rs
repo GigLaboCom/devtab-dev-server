@@ -82,7 +82,7 @@ impl Window {
     }
 }
 
-/// A revision for `vcs_file_at`: `HEAD`, the index (`:0`) or a commit id.
+/// A revision for `vcs_file_at` and `vcs_revision_children`: `HEAD`, the index (`:0`) or a commit id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rev {
     Head,
@@ -194,6 +194,13 @@ pub enum Command {
         path: AbsPath,
         rev: Rev,
     },
+    /// The entries of a folder in a commit (`<folder>/<name>`, a folder's with `/` at the end), relative to the
+    /// repository; an error when the folder is not in the commit.
+    VcsRevisionChildren {
+        repo: AbsPath,
+        revision: Rev,
+        directory: AbsPath,
+    },
     VcsLineHunks {
         path: AbsPath,
     },
@@ -259,6 +266,7 @@ impl Command {
         "vcs_branch_info",
         "vcs_config_get",
         "vcs_file_at",
+        "vcs_revision_children",
         "vcs_line_hunks",
         "vcs_diff_hunks",
         "vcs_log",
@@ -297,6 +305,7 @@ impl Command {
             Command::VcsBranchInfo { .. } => "vcs_branch_info",
             Command::VcsConfigGet { .. } => "vcs_config_get",
             Command::VcsFileAt { .. } => "vcs_file_at",
+            Command::VcsRevisionChildren { .. } => "vcs_revision_children",
             Command::VcsLineHunks { .. } => "vcs_line_hunks",
             Command::VcsDiffHunks { .. } => "vcs_diff_hunks",
             Command::VcsLog { .. } => "vcs_log",
@@ -357,6 +366,13 @@ impl Command {
                 json!({ "repo": repo.json(), "key": key.as_str() })
             }
             Command::VcsFileAt { path, rev } => json!({ "path": path.json(), "rev": rev.json() }),
+            Command::VcsRevisionChildren {
+                repo,
+                revision,
+                directory,
+            } => json!({
+                "repo": repo.json(), "revision": revision.json(), "directory": directory.json(),
+            }),
             Command::VcsDiffHunks { old_text, new_text } => {
                 json!({ "oldText": old_text, "newText": new_text })
             }
@@ -418,6 +434,11 @@ mod tests {
             Command::VcsFileAt {
                 path: p.clone(),
                 rev: Rev::Head,
+            },
+            Command::VcsRevisionChildren {
+                repo: p.clone(),
+                revision: Rev::Head,
+                directory: p.clone(),
             },
             Command::VcsLineHunks { path: p.clone() },
             Command::VcsDiffHunks {

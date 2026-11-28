@@ -559,6 +559,13 @@ pub struct HistoryPoint {
     pub source: PointSource,
     pub size: u64,
     pub time_ms: u64,
+    /// Whether the point keeps a version of the file. True: `history.content`, `diff.sides` (`base: {point}`) and
+    /// `history.restore` give its text (`too-large` above `limits.maxTextBytes`). False: they answer `not-found` —
+    /// a moment the companion noted without a text (`Before create`, `Deleted while away`, a write's `Before …`
+    /// of a binary file or of one above the text limit) or a commit that does not hold the file (the commit that
+    /// deleted it). Both while the path stays as it was (a symlink there serves no point). Companions older than
+    /// this field do not send it.
+    pub content: bool,
 }
 
 /// `history.file`.
@@ -597,6 +604,9 @@ pub struct ProjectPoint {
     pub source: PointSource,
     pub size: u64,
     pub time_ms: u64,
+    /// As `history.file`'s `content`: whether `history.content`, `diff.sides` and `history.restore` give the
+    /// point's text (true) or answer `not-found` (false).
+    pub content: bool,
 }
 
 /// `history.project`.
@@ -607,7 +617,10 @@ pub struct HistoryProject {
     pub points: Vec<ProjectPoint>,
     /// The cursor of the next page; null on the last one.
     pub next: Option<String>,
-    /// Files with history that no longer exist on disk.
+    /// Files that no longer exist on disk and have at least one point in this feed: the server's (as S6 allows) or
+    /// the companion's, with or without content (so also a file whose only point is `Deleted while away`). Listed
+    /// whatever `since`, `cursor` and `limit`. `history.file` of such a file adds its commits; `history.restore` of
+    /// a point with `content` creates the file again.
     pub deleted: Vec<RelPath>,
 }
 

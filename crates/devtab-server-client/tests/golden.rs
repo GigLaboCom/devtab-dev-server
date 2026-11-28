@@ -369,6 +369,19 @@ fn golden_answers_of_the_pinned_server() {
     }
     rec.record("search_start", search.args(Some(0)), Value::Array(values));
     run(&mut rec, Command::CancelRequest { request: 7 }, false);
+    // The entries of a folder in a commit (whether a commit holds a file): the root, a folder, a folder that the
+    // commit does not have.
+    for folder in [repo.clone(), repo.join("docs"), repo.join("notes")] {
+        run(
+            &mut rec,
+            Command::VcsRevisionChildren {
+                repo: abs(&repo),
+                revision: Rev::commit("a5c8a8f38f555426b8634a56dac2a7423e9f3902").unwrap(),
+                directory: abs(folder),
+            },
+            false,
+        );
+    }
     run(&mut rec, Command::CloseProject, false);
     run(&mut rec, Command::ProjectTrustList, false);
     client.close_input();

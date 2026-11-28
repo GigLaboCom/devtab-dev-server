@@ -74,6 +74,7 @@ impl Live {
         config.limits.writes_per_second = 1000;
         config.limits.min_save_interval_ms = 0;
         config.limits.disk_floor_bytes = 0;
+        config.limits.reads_per_second = 100_000;
         config.projects.push(ProjectEntry {
             id: PROJECT.into(),
             root: root.to_path_buf(),
@@ -441,5 +442,125 @@ fn a_batch_of_more_than_400_paths_is_topped_up_and_a_purge_empties_the_history()
         )["text"],
         "# Readme\n\nPlain text for the tree.\nsecond commit\n"
     );
+    live.stop();
+}
+
+/// Each point's `content` against what `history.content` and `history.restore` answer for it, with the pinned
+/// server: its snapshots, the companion's copies with and without content, commits holding the file and the commit
+/// that deleted one (the commit's folder, as the server lists it, does not have the file).
+#[test]
+fn every_point_says_whether_its_text_is_kept_as_the_pinned_server_answers() {
+    let Some(binary) =
+        real_server("every_point_says_whether_its_text_is_kept_as_the_pinned_server_answers")
+    else {
+        return;
+    };
+    let dir = TempDir::new("history-content");
+    let root = common::fixture(&dir.path().join("fx"));
+    common::git_ok(&root, &["rm", "-q", "latin1.txt"]);
+    common::git_ok(
+        &root,
+        &["commit", "-q", "--no-verify", "-m", "Remove latin1.txt"],
+    );
+    std::fs::write(root.join("r.txt"), "v1\n").unwrap();
+    std::fs::write(root.join("w.txt"), "will go\n").unwrap();
+    let mut live = Live::start(&binary, dir.path(), &root);
+    live.wait_idle();
+    // A snapshot of the server's: r.txt changed on disk.
+    std::thread::sleep(Duration::from_millis(1200));
+    std::fs::write(root.join("r.txt"), "v2\n").unwrap();
+    live.wait_feed("r.txt", |f| f.iter().any(|p| p.0 == "server"));
+    // A point without content: "Before create".
+    live.result(
+        "file.create",
+        json!({"project": PROJECT, "path": "notes/new.txt", "text": "new\n"}),
+    );
+    // w.txt gone while the companion was stopped: "Deleted while away".
+    live.wait_idle();
+    live.stop();
+    std::thread::sleep(Duration::from_millis(1200));
+    std::fs::remove_file(root.join("w.txt")).unwrap();
+    let mut live = Live::start(&binary, dir.path(), &root);
+    live.wait_idle();
+    live.wait_feed("w.txt", |f| f.iter().any(|p| p.1 == "Deleted while away"));
+
+    let mut seen = std::collections::BTreeSet::new();
+    let mut agree = |live: &mut Live, point: &Value, path: &str| {
+        let content = point["content"].as_bool().expect("content is a boolean");
+        let read = live.call(
+            "history.content",
+            json!({"project": PROJECT, "point": point["point"]}),
+        );
+        assert_eq!(
+            read["type"] == "result",
+            content,
+            "{path}: {point} and history.content: {read}"
+        );
+        if !content {
+            assert_eq!(read["error"]["code"], "not-found", "{path}: {read}");
+        }
+        seen.insert((point["source"].as_str().unwrap().to_owned(), content));
+    };
+    let project = live.result("history.project", json!({"project": PROJECT}));
+    for p in project["points"].as_array().unwrap() {
+        agree(&mut live, p, p["path"].as_str().unwrap());
+    }
+    assert!(
+        project["deleted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d == "w.txt"),
+        "{project}"
+    );
+    let files = [
+        "r.txt",
+        "notes/new.txt",
+        "w.txt",
+        "latin1.txt",
+        "docs/readme.md",
+    ];
+    for path in files {
+        let points =
+            live.result("history.file", json!({"project": PROJECT, "path": path}))["points"]
+                .as_array()
+                .unwrap()
+                .clone();
+        assert!(!points.is_empty(), "{path}");
+        for p in &points {
+            agree(&mut live, p, path);
+        }
+        for p in &points {
+            let current = root
+                .join(path)
+                .is_file()
+                .then(|| text_hash(&std::fs::read_to_string(root.join(path)).unwrap()));
+            let r = live.call(
+                "history.restore",
+                json!({"project": PROJECT, "path": path, "point": p["point"], "currentHash": current}),
+            );
+            assert_eq!(
+                r["type"] == "result",
+                p["content"] == true,
+                "{path}: {p} and history.restore: {r}"
+            );
+            if p["content"] != true {
+                assert_eq!(r["error"]["code"], "not-found", "{path}: {r}");
+            }
+        }
+    }
+    let expected: std::collections::BTreeSet<(String, bool)> = [
+        ("server", true),
+        ("companion", true),
+        ("companion", false),
+        ("commit", true),
+        ("commit", false),
+    ]
+    .iter()
+    .map(|(s, c)| ((*s).to_owned(), *c))
+    .collect();
+    assert_eq!(seen, expected);
+    // The file deleted by a commit came back from the commit before.
+    assert!(root.join("latin1.txt").is_file());
     live.stop();
 }

@@ -460,6 +460,13 @@ fn contract_vectors_of_every_method() {
             json!({"project": PROJECT, "path": "crlf.txt", "point": before, "currentHash": current}),
         ),
         ("history.requestPurge", json!({"project": PROJECT})),
+        // A file that is gone (renamed away): a point with content ("Before rename") and one without ("Before
+        // create"); the project's feed lists it in `deleted` whatever `since` keeps.
+        ("history.file", p("notes/new.txt")),
+        (
+            "history.project",
+            json!({"project": PROJECT, "since": 4_102_444_800_000_u64}),
+        ),
     ];
     for (method, params) in history_writes {
         let (request, response, _) = run.call(method, params);

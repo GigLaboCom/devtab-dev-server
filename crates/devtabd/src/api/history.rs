@@ -12,7 +12,9 @@
 //!
 //! Points are opaque to the page: `s:<server id>@<ms>:<path in hex>` for the server's history,
 //! `c:<sha256>@<ms>:<path in hex>` for the companion's copies (`c:none@…` for a point without content),
-//! `g:<commit>@<ms>:<path in hex>` for commits that changed the file.
+//! `g:<commit>@<ms>:<path in hex>` for commits that changed the file. Whether a point keeps a version of the file
+//! (`content` of a listed point, and whether `history.content`, `diff.sides` and `history.restore` give its text) is
+//! decided by one rule, `keeps_text`.
 
 use super::conn::Cancel;
 use super::{Call, internal, invalid_field, params, to_value};
@@ -26,7 +28,7 @@ use devtab_companion_api::methods::{
     Empty, Gap, HistoryContent, HistoryFile, HistoryPoint, HistoryProject, HistoryProjectParams,
     PathParams, PointParams, PointSource, ProjectParams, ProjectPoint, RestoreParams, Restored,
 };
-use devtab_server_client::commands::Rev;
+use devtab_server_client::commands::{AbsPath, Rev};
 use devtab_server_client::types::{Commit, DirectoryHistory, HistoryEntry};
 use devtab_server_client::{Command, pin::hex};
 use serde_json::{Value, json};
@@ -125,6 +127,56 @@ fn snapshot(e: &HistoryEntry) -> bool {
     e.kind.as_deref() != Some("label") && !e.id.is_empty()
 }
 
+/// What a point stands on, for the rule of whether it keeps a version of its file.
+pub enum Held<'a> {
+    /// An entry of the server's history.
+    Server(&'a HistoryEntry),
+    /// One of the companion's copies, or a moment it noted without one.
+    Copy(&'a store::Point),
+    /// A commit, by the entries of the file's folder in it (`None`: the commit has no such folder) and the file's
+    /// name.
+    Commit {
+        entries: Option<&'a [String]>,
+        name: &'a str,
+    },
+}
+
+/// Whether a point keeps a version of its file. The one rule behind a listed point's `content` and behind what
+/// `history.content`, `diff.sides` and `history.restore` give for it: a point it says false of is `not-found` there
+/// before anything is read. A commit keeps a version when the file is in it, that is when its folder in the commit
+/// has an entry of that name that is not a folder (`<folder>/<name>`; a folder's entry ends with `/`) — not the
+/// commit that deleted it.
+pub fn keeps_text(held: &Held) -> bool {
+    match held {
+        Held::Server(e) => snapshot(e),
+        Held::Copy(p) => p.kind != "folder" && p.sha256.is_some(),
+        Held::Commit { entries, name } => entries
+            .is_some_and(|entries| entries.iter().any(|e| e.rsplit('/').next() == Some(*name))),
+    }
+}
+
+/// Whether a commit point of the file at `abs` keeps a version of it: the entries of its folder in the commit, as
+/// the server lists them (an error — no such folder in the commit — is no entries).
+fn commit_keeps_text(call: &Call, repo: &AbsPath, abs: &AbsPath, rev: Rev) -> bool {
+    let (Some(folder), Some(name)) = (
+        abs.as_path().parent().and_then(AbsPath::new),
+        abs.as_path().file_name().and_then(|n| n.to_str()),
+    ) else {
+        return false;
+    };
+    let entries: Option<Vec<String>> = call
+        .invoke_as(&Command::VcsRevisionChildren {
+            repo: repo.clone(),
+            revision: rev,
+            directory: folder,
+        })
+        .ok();
+    keeps_text(&Held::Commit {
+        entries: entries.as_deref(),
+        name,
+    })
+}
+
 /// A path's history as S6 allows it now.
 pub enum PathNow {
     /// A regular file inside the root.
@@ -216,6 +268,9 @@ pub fn point_content(call: &Call, point: &Point) -> Result<(Content, PathNow), E
     let content = match point.source {
         PointSource::Commit => {
             let rev = Rev::commit(&point.id).ok_or_else(not_found)?;
+            if !commit_keeps_text(call, &project.abs_root, &file.abs, rev.clone()) {
+                return Err(not_found());
+            }
             match call.invoke(&Command::VcsFileAt {
                 path: file.abs.clone(),
                 rev,
@@ -240,10 +295,11 @@ pub fn point_content(call: &Call, point: &Point) -> Result<(Content, PathNow), E
                     gone_server_points(&known, &point.rel, of_path.into_iter())
                 }
             };
-            if !allowed
-                .iter()
-                .any(|e| e.id == point.id && ms(e.timestamp_ms) == point.time_ms)
-            {
+            if !allowed.iter().any(|e| {
+                e.id == point.id
+                    && ms(e.timestamp_ms) == point.time_ms
+                    && keeps_text(&Held::Server(e))
+            }) {
                 return Err(not_found());
             }
             Content::Text(call.invoke_as::<String>(&Command::HistoryContent {
@@ -256,6 +312,7 @@ pub fn point_content(call: &Call, point: &Point) -> Result<(Content, PathNow), E
                 .sup
                 .snapshots
                 .find(&project.id, sha, point.time_ms, &point.rel)
+                .filter(|found| keeps_text(&Held::Copy(found)))
                 .ok_or_else(not_found)?;
             let sha = found.sha256.ok_or_else(not_found)?;
             Content::Bytes(
@@ -307,6 +364,7 @@ fn copy_point(p: &store::Point) -> HistoryPoint {
         source: PointSource::Companion,
         size: p.size.unwrap_or(0),
         time_ms: p.time_ms,
+        content: keeps_text(&Held::Copy(p)),
     }
 }
 
@@ -343,6 +401,7 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 source: PointSource::Server,
                 size: e.size,
                 time_ms: point.time_ms,
+                content: keeps_text(&Held::Server(e)),
             }
         })
         .collect();
@@ -359,26 +418,23 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         path: resolved.abs.clone(),
         limit: 100,
     })?;
-    points.extend(
-        commits
-            .into_iter()
-            .filter(|c| Rev::commit(&c.id).is_some())
-            .map(|c| {
-                let point = Point {
-                    source: PointSource::Commit,
-                    id: c.id.to_ascii_lowercase(),
-                    time_ms: ms(c.time_ms),
-                    rel: resolved.canonical_rel.clone(),
-                };
-                HistoryPoint {
-                    point: point.encode(),
-                    label: c.summary,
-                    source: PointSource::Commit,
-                    size: 0,
-                    time_ms: point.time_ms,
-                }
-            }),
-    );
+    points.extend(commits.into_iter().filter_map(|c| {
+        let rev = Rev::commit(&c.id)?;
+        let point = Point {
+            source: PointSource::Commit,
+            id: c.id.to_ascii_lowercase(),
+            time_ms: ms(c.time_ms),
+            rel: resolved.canonical_rel.clone(),
+        };
+        Some(HistoryPoint {
+            point: point.encode(),
+            label: c.summary,
+            source: PointSource::Commit,
+            size: 0,
+            time_ms: point.time_ms,
+            content: commit_keeps_text(call, &project.abs_root, &resolved.abs, rev),
+        })
+    }));
     points.sort_by(|a, b| b.time_ms.cmp(&a.time_ms).then(a.point.cmp(&b.point)));
     points.dedup_by(|a, b| a.point == b.point);
     to_value(&HistoryFile {
@@ -469,6 +525,7 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 source: PointSource::Server,
                 size: e.size,
                 time_ms: point.time_ms,
+                content: keeps_text(&Held::Server(e)),
             });
         }
     }
@@ -478,10 +535,10 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         }
         match stands(&c.path) {
             Some(true) => {}
+            // A gone file is listed with any point of the companion's, also one without content ("Deleted while
+            // away"): its commits may still hold a version to restore.
             Some(false) => {
-                if c.sha256.is_some() {
-                    deleted.insert(c.path.clone());
-                }
+                deleted.insert(c.path.clone());
             }
             None => continue,
         }
@@ -493,6 +550,7 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             source: PointSource::Companion,
             size: h.size,
             time_ms: h.time_ms,
+            content: h.content,
         });
     }
     all.retain(|pt| p.since.is_none_or(|s| pt.time_ms >= s));
@@ -670,6 +728,56 @@ mod tests {
             "s:none@1:61",
         ] {
             assert!(Point::decode(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_point_keeps_text_when_it_names_a_version_of_the_file() {
+        let entry = |id: &str, kind: Option<&str>| HistoryEntry {
+            id: id.into(),
+            path: "/r/a.txt".into(),
+            timestamp_ms: Some(1.0),
+            label: "Saved".into(),
+            size: 1,
+            kind: kind.map(str::to_owned),
+        };
+        assert!(keeps_text(&Held::Server(&entry(&"a".repeat(64), None))));
+        assert!(!keeps_text(&Held::Server(&entry("", None))));
+        assert!(!keeps_text(&Held::Server(&entry("ab", Some("label")))));
+        let copy = |sha: Option<&str>, kind: &str| store::Point {
+            point: String::new(),
+            time_ms: 1,
+            path: "a.txt".into(),
+            label: "Before rename".into(),
+            method: "file.rename".into(),
+            kind: kind.into(),
+            sha256: sha.map(str::to_owned),
+            size: None,
+        };
+        assert!(keeps_text(&Held::Copy(&copy(Some("cd"), "file"))));
+        // Before a write of a binary file or one above the text limit, and a moment without a file.
+        assert!(!keeps_text(&Held::Copy(&copy(None, "file"))));
+        assert!(!keeps_text(&Held::Copy(&copy(None, "none"))));
+        assert!(!keeps_text(&Held::Copy(&copy(None, "folder"))));
+        let folder: Vec<String> = ["src/a.txt", "src/b.txt", "src/a.txt.d/", "src/sub/"]
+            .map(str::to_owned)
+            .to_vec();
+        for (entries, name, kept) in [
+            (Some(folder.as_slice()), "a.txt", true),
+            (Some(folder.as_slice()), "b.txt", true),
+            // Not in the commit (the commit that deleted it), a folder of that name, a longer name.
+            (Some(folder.as_slice()), "c.txt", false),
+            (Some(folder.as_slice()), "sub", false),
+            (Some(folder.as_slice()), "a.txt.d", false),
+            (Some(&[][..]), "a.txt", false),
+            // The commit has no such folder.
+            (None, "a.txt", false),
+        ] {
+            assert_eq!(
+                keeps_text(&Held::Commit { entries, name }),
+                kept,
+                "{name} in {entries:?}"
+            );
         }
     }
 

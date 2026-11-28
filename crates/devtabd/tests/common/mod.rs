@@ -205,7 +205,7 @@ impl FakeServer {
     }
 
     /// `vcs_file_at` from the repository holding `path`, read with plain git (the fixture's own configuration).
-    fn file_at(path: &Path, rev: &devtab_server_client::commands::Rev) -> Value {
+    pub fn file_at(path: &Path, rev: &devtab_server_client::commands::Rev) -> Value {
         use devtab_server_client::commands::Rev;
         let mut dir = path.parent().unwrap().to_path_buf();
         while !dir.join(".git").exists() {
@@ -227,6 +227,52 @@ impl FakeServer {
         } else {
             Value::Null
         }
+    }
+
+    /// `vcs_revision_children` from the repository `repo`, read with plain git: the folder's entries in the
+    /// commit, as the server lists them; an error when the commit has no such folder.
+    pub fn revision_children(
+        repo: &Path,
+        revision: &devtab_server_client::commands::Rev,
+        directory: &Path,
+    ) -> Result<Value, ServerError> {
+        use devtab_server_client::commands::Rev;
+        let folder = directory
+            .strip_prefix(repo)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let rev = match revision {
+            Rev::Head | Rev::Index => "HEAD".to_owned(),
+            Rev::Commit(c) => c.clone(),
+        };
+        let tree = if folder.is_empty() {
+            rev
+        } else {
+            format!("{rev}:{folder}")
+        };
+        let out = plain_git(repo, &["ls-tree", "--", &tree]);
+        if !out.status.success() {
+            return Err(ServerError::Ide {
+                kind: "notFound".into(),
+                message: "no such folder in the commit".into(),
+            });
+        }
+        let prefix = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
+        Ok(Value::Array(
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(|line| {
+                    let (meta, name) = line.split_once('\t')?;
+                    let slash = if meta.starts_with("040000 ") { "/" } else { "" };
+                    Some(Value::String(format!("{prefix}{name}{slash}")))
+                })
+                .collect(),
+        ))
     }
 
     pub fn calls(&self) -> Vec<String> {
@@ -277,6 +323,18 @@ impl FakeServer {
             | Command::FindFiles { .. }
             | Command::VcsLog { .. } => json!([]),
             Command::HistoryListDir { .. } => json!({"entries": [], "deleted": []}),
+            // Every commit holds every file, unless a test answers otherwise.
+            Command::VcsRevisionChildren { directory, .. } => {
+                let names: Vec<Value> = std::fs::read_dir(directory.as_path())
+                    .map(|entries| {
+                        entries
+                            .flatten()
+                            .map(|e| Value::String(e.file_name().to_string_lossy().into_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Value::Array(names)
+            }
             _ => Value::Null,
         })
     }
@@ -300,6 +358,15 @@ impl ServerApi for FakeServer {
             && self.real_file_at.load(Ordering::SeqCst)
         {
             return Ok(Self::file_at(path.as_path(), rev));
+        }
+        if let Command::VcsRevisionChildren {
+            repo,
+            revision,
+            directory,
+        } = command
+            && self.real_file_at.load(Ordering::SeqCst)
+        {
+            return Self::revision_children(repo.as_path(), revision, directory.as_path());
         }
         Self::default_answer(command)
     }

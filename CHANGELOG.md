@@ -112,3 +112,18 @@
   in the folder of the repository's `core.hooksPath` is marked before its first write, not only in a write's answer.
 - Fixed: the summaries of `git.commit`, `git.rollback` and `git.undoCommit` in the contract and `docs/api.md` held
   runs of spaces; a test now refuses a run of spaces or an indented line in every summary and description.
+- API (additive, API version 1 unchanged): every point of `history.file` and `history.project` has `content`
+  (boolean): true when `history.content`, `diff.sides` and `history.restore` give its text, false when they answer
+  `not-found` (`Before create`, `Deleted while away`, a write's `Before …` of a binary file or one above the text
+  limit, the commit that deleted the file). One rule decides both, so a page no longer needs to recognise such points
+  by their label; older companions do not send the field.
+- To tell whether a commit holds a file, the companion asks the server for the entries of the file's folder in that
+  commit: one more read-only server command, `vcs_revision_children` (allowed in the server's restricted mode), sent
+  by `history.file` once per listed commit and by `history.content`, `history.restore` and `diff.sides` for a commit
+  point; golden answers added.
+- Fixed: `history.project.deleted` left out a gone file whose only points had no content (for example a file from
+  HEAD deleted while the companion was stopped: only `Deleted while away`, while its commits could still restore it).
+  It now lists every gone file with a point in the feed, whatever `since`, `cursor` and `limit`.
+- API (additive): `welcome.limits` announces every limit `docs/api.md` documents, with the values the companion
+  enforces (`maxHistoryPage` among them); it had only `maxRequestBytes` and `maxTextBytes`. A test checks that every
+  limit the documentation names is announced.

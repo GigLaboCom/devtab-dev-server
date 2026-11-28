@@ -496,13 +496,7 @@ pub fn api_markdown() -> String {
          until `last` and parse the joined string as a frame.\n",
         limits.max_frame_bytes, limits.max_frame_bytes
     );
-    s.push_str("## Limits\n\n| Limit | Value |\n|---|---|\n");
-    let limits_json = serde_json::to_value(&limits).unwrap_or_default();
-    if let Value::Object(map) = limits_json {
-        for (k, v) in map {
-            let _ = writeln!(s, "| `{k}` | {v} |");
-        }
-    }
+    limits_section(&mut s, &limits);
     s.push_str("\n## Paths\n\n");
     s.push_str(
         "Paths are relative to the project root, with `/` separators; `\"\"` is the root. Refused with \
@@ -519,6 +513,20 @@ pub fn api_markdown() -> String {
     history_section(&mut s);
     reference_tables(&mut s);
     s
+}
+
+/// The section of `docs/api.md` about the limits: every one, as `welcome.limits` announces them, with its default.
+fn limits_section(s: &mut String, limits: &Limits) {
+    s.push_str(
+        "## Limits\n\n`welcome.limits` carries every limit below, with the value this companion enforces; the \
+         table gives the default values. A companion older than this list sent only `maxRequestBytes` and \
+         `maxTextBytes`.\n\n| Limit | Value |\n|---|---|\n",
+    );
+    if let Value::Object(map) = serde_json::to_value(limits).unwrap_or_default() {
+        for (k, v) in map {
+            let _ = writeln!(s, "| `{k}` | {v} |");
+        }
+    }
 }
 
 /// The sections of `docs/api.md` about versions of a file, classes, trusted folders and confirmations.
@@ -664,10 +672,16 @@ fn history_section(s: &mut String) {
          `history.restore`. A point is served only while its path is a regular file inside the project; a symlink \
          at the path serves none of them (`not-found`). For a file that is gone, the companion's copies and the \
          commits are served, and the server's points only when the companion itself saw a regular file there (and \
-         never a symlink). `history.content` of a companion copy has `\\n` line ends; a copy that is not UTF-8 reads \
-         as `windows-1252`. `history.project` is newest first, at most `limits.maxHistoryPage` points a page; \
-         `next` is the cursor of the next page (stable while new points arrive); `since` keeps points at or after a \
-         time; `deleted` lists the files with history that are gone.\n\n\
+         never a symlink). Each point's `content` says whether it keeps a version of the file: when true, \
+         `history.content`, `diff.sides` and `history.restore` give its text (`too-large` above \
+         `limits.maxTextBytes`); when false they answer `not-found` — a moment the companion noted without a text \
+         (`Before create`, `Deleted while away`, a write's `Before …` of a binary file or of one above the text \
+         limit), or a commit that does not hold the file (the commit that deleted it). One rule decides both. `history.content` of a companion copy has `\\n` line ends; a copy \
+         that is not UTF-8 reads as `windows-1252`. `history.project` is newest first, at most \
+         `limits.maxHistoryPage` points a page; `next` is the cursor of the next page (stable while new points \
+         arrive); `since` keeps points at or after a time; `deleted` lists every file that is gone and has a point \
+         in the feed, also one whose only point has no content, whatever `since`, `cursor` and `limit` — \
+         `history.file` of such a file adds its commits, from which it can be restored.\n\n\
          **Gaps.** The companion keeps its history only while it runs. When it starts again (and when the server \
          restarts, and when a removed project is added again), it reconciles: files changed since it last watched \
          get a copy `Changed while away`, files gone a point `Deleted while away`, and the stretch becomes a gap — \
@@ -945,6 +959,69 @@ mod tests {
             .map(|(at, s)| format!("{at}: {s:?}"))
             .collect();
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// The limits a text names: `limits.<name>` anywhere, and the rows of the table under `## Limits`.
+    fn named_limits(text: &str, out: &mut std::collections::BTreeSet<String>) {
+        for (i, _) in text.match_indices("limits.") {
+            let name: String = text[i + "limits.".len()..]
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            if name.starts_with(|c: char| c.is_ascii_lowercase()) {
+                out.insert(name);
+            }
+        }
+        if let Some((_, rest)) = text.split_once("## Limits\n") {
+            let table = rest.split("\n## ").next().unwrap_or_default();
+            for row in table.lines().filter(|l| l.starts_with("| `")) {
+                if let Some(name) = row.split('`').nth(1) {
+                    out.insert(name.to_owned());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_limit_the_documentation_names_is_in_welcome_limits() {
+        let mut named = std::collections::BTreeSet::new();
+        named_limits(&api_markdown(), &mut named);
+        for body in contract_files().values() {
+            named_limits(body, &mut named);
+        }
+        // The hand-written documents too (the guide, the security notes).
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+        let mut folders = vec![docs];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "md") {
+                    named_limits(&std::fs::read_to_string(&path).unwrap(), &mut named);
+                }
+            }
+        }
+        let table = serde_json::to_value(Limits::default()).unwrap();
+        assert_eq!(named.len(), table.as_object().unwrap().len(), "{named:?}");
+        let announced = serde_json::to_value(Limits::default().announced()).unwrap();
+        let envelope: Value =
+            serde_json::from_str(&contract_files()["envelope.schema.json"]).unwrap();
+        let required = &envelope["server"]["$defs"]["AnnouncedLimits"]["required"];
+        for name in &named {
+            assert!(
+                announced.get(name).is_some(),
+                "{name} is documented but not in welcome.limits"
+            );
+            assert!(
+                required
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r == name.as_str()),
+                "{name} is documented but not required in the welcome schema: {required}"
+            );
+        }
     }
 
     #[test]

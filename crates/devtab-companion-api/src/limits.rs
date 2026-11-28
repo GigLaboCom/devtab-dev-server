@@ -1,14 +1,18 @@
-//! Sizes and rates of the API, as data. The supervisor enforces them; `welcome.limits` tells the extension the
-//! ones it needs before it sends anything.
+//! Sizes and rates of the API, as data. The supervisor enforces them; `welcome.limits` tells the extension every
+//! one of them, with the values this companion uses, before it sends anything.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 const MIB: u64 = 1024 * 1024;
 
-/// Every limit of the API. `Limits::default()` is the documented value of each.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Every limit of the API, as `welcome.limits` announces them: the values this companion enforces (the defaults
+/// are in `docs/api.md`).
+// `Limits::default()` is the documented value of each.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+#[schemars(rename = "AnnouncedLimits", transform = every_limit_is_announced)]
 pub struct Limits {
     /// Largest request frame from the extension, in bytes (`invalid-params` above it).
     pub max_request_bytes: u64,
@@ -102,19 +106,60 @@ impl Default for Limits {
     }
 }
 
-/// The limits `welcome` reports.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AnnouncedLimits {
-    pub max_request_bytes: u64,
-    pub max_text_bytes: u64,
-}
+/// The limits `welcome` reports: all of them (`maxRequestBytes` and `maxTextBytes` were the only ones before).
+pub type AnnouncedLimits = Limits;
 
 impl Limits {
-    pub fn announced(&self) -> AnnouncedLimits {
-        AnnouncedLimits {
-            max_request_bytes: self.max_request_bytes,
-            max_text_bytes: self.max_text_bytes,
+    /// What `welcome.limits` carries: every limit.
+    pub fn announced(&self) -> Box<AnnouncedLimits> {
+        Box::new(self.clone())
+    }
+}
+
+/// The schema of `welcome.limits`: every limit is always there (required), and the documented value is not a
+/// schema default — the companion sends the value it enforces.
+fn every_limit_is_announced(schema: &mut schemars::Schema) {
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    object.remove("default");
+    let mut names = Vec::new();
+    if let Some(Value::Object(properties)) = object.get_mut("properties") {
+        for (name, property) in properties.iter_mut() {
+            names.push(Value::String(name.clone()));
+            if let Value::Object(p) = property {
+                p.remove("default");
+            }
         }
+    }
+    object.insert("required".into(), Value::Array(names));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn welcome_announces_every_limit_as_required() {
+        let announced = serde_json::to_value(Limits::default().announced()).unwrap();
+        let all = serde_json::to_value(Limits::default()).unwrap();
+        assert_eq!(announced, all);
+        let schema = serde_json::to_value(schemars::schema_for!(AnnouncedLimits)).unwrap();
+        let mut required: Vec<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        required.sort_unstable();
+        let mut names: Vec<&str> = all
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        names.sort_unstable();
+        assert_eq!(required, names);
+        assert!(!schema.to_string().contains("\"default\""), "{schema}");
     }
 }

@@ -2670,6 +2670,166 @@ mod history {
         );
     }
 
+    /// `content` of every point of `history.file` and `history.project` against what `history.content` and
+    /// `history.restore` answer for it, from every source: the server's snapshots, the companion's copies with and
+    /// without content, commits that hold the file and one that deleted it. A gone file whose only points are
+    /// `Deleted while away` and commits is in `history.project.deleted` and is restored from its commit.
+    #[test]
+    fn content_says_exactly_what_history_content_and_restore_answer_for_every_source() {
+        let h = Harness::mine("h-content");
+        let wall_ms = devtabd::clock::SystemClock.now_ms();
+        h.clock.advance(wall_ms - 1_000_000 - 120_000);
+        let root = h.root.clone();
+        let first = common::git_ok(&root, &["rev-parse", "HEAD~1"])
+            .trim()
+            .to_owned();
+        // A commit that deletes latin1.txt: its point holds no version of the file.
+        common::git_ok(&root, &["rm", "-q", "latin1.txt"]);
+        common::git_ok(
+            &root,
+            &["commit", "-q", "--no-verify", "-m", "Remove latin1.txt"],
+        );
+        let removed = common::git_ok(&root, &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned();
+        let commit = |id: &str, summary: &str| json!({"id": id, "summary": summary, "timeMs": 1_767_225_600_000.0});
+        let log = json!({
+            "src/app.txt": [commit(&first, "First commit")],
+            "bom.txt": [commit(&first, "First commit")],
+            "latin1.txt": [commit(&removed, "Remove latin1.txt"), commit(&first, "First commit")],
+        });
+        let app = root.join("src/app.txt");
+        let snapshot = "a".repeat(64);
+        let entries = json!([
+            {"id": snapshot, "path": app, "timestampMs": 5.0, "label": "External change", "size": 4},
+            {"id": "", "path": app, "timestampMs": 6.0, "label": "a label", "kind": "label", "size": 0},
+        ]);
+        let in_dir = entries.clone();
+        let base = root.clone();
+        with_answers(&h, move |c| match c {
+            Command::HistoryList { path } if path.as_path().ends_with("src/app.txt") => {
+                Some(entries.clone())
+            }
+            Command::HistoryListDir { .. } => Some(json!({"entries": in_dir, "deleted": []})),
+            Command::HistoryContent { .. } => Some(json!("old\n")),
+            Command::VcsLog { path, .. } => {
+                let rel = path.as_path().strip_prefix(&base).ok()?.to_str()?;
+                Some(log.get(rel).cloned().unwrap_or(json!([])))
+            }
+            Command::VcsFileAt { path, rev } => Some(FakeServer::file_at(path.as_path(), rev)),
+            Command::VcsRevisionChildren {
+                repo,
+                revision,
+                directory,
+            } => Some(
+                FakeServer::revision_children(repo.as_path(), revision, directory.as_path())
+                    .unwrap_or_else(|_| json!([])),
+            ),
+            _ => None,
+        });
+        // The companion's copies: "Before save" (content), "Before create" (none).
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        let app_hash = hash(&h, "src/app.txt");
+        assert_eq!(
+            h.code(
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": app_hash, "text": "mine\n"}),
+            ),
+            "ok"
+        );
+        assert_eq!(
+            h.code(
+                "file.create",
+                json!({"project": PROJECT, "path": "notes/new.txt", "text": "new\n"}),
+            ),
+            "ok"
+        );
+        // bom.txt seen as a regular file, then gone while the companion was stopped: "Deleted while away".
+        created(&h, &["bom.txt"]);
+        h.sup.run_history_jobs();
+        h.sup.history_watching();
+        h.clock.advance(120_000);
+        std::fs::remove_file(root.join("bom.txt")).unwrap();
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+
+        let mut seen = std::collections::BTreeSet::new();
+        let mut agree = |point: &Value, path: &str| {
+            let content = point["content"].as_bool().expect("content is a boolean");
+            let read = h.call(
+                "history.content",
+                json!({"project": PROJECT, "point": point["point"]}),
+            );
+            assert_eq!(
+                code_of(&read) == "ok",
+                content,
+                "{path}: {point} and history.content: {read:?}"
+            );
+            if !content {
+                assert_eq!(code_of(&read), "not-found", "{path}: {read:?}");
+            }
+            seen.insert((point["source"].as_str().unwrap().to_owned(), content));
+        };
+        // history.project: every point; the gone file whose only point has no content is listed (latin1.txt,
+        // deleted by a commit, has no point in this feed: its commits are in its history.file).
+        let project = h.result("history.project", json!({"project": PROJECT}));
+        for p in project["points"].as_array().unwrap() {
+            agree(p, p["path"].as_str().unwrap());
+        }
+        assert_eq!(project["deleted"], json!(["bom.txt"]), "{project}");
+        // ... whatever `since` keeps.
+        let later = h.result(
+            "history.project",
+            json!({"project": PROJECT, "since": h.clock.now_ms() + 1}),
+        );
+        assert!(later["points"].as_array().unwrap().is_empty());
+        assert_eq!(later["deleted"], project["deleted"]);
+        // history.file, then a restore of every point: it works exactly for the points with content.
+        let files = ["src/app.txt", "notes/new.txt", "latin1.txt", "bom.txt"];
+        let mut restored = 0;
+        for path in files {
+            let points = h.result("history.file", params(path))["points"]
+                .as_array()
+                .unwrap()
+                .clone();
+            assert!(!points.is_empty(), "{path}");
+            for p in &points {
+                agree(p, path);
+            }
+            for p in &points {
+                h.clock.advance(1000);
+                let current = root.join(path).exists().then(|| hash(&h, path));
+                let r = restore(&h, path, p["point"].as_str().unwrap(), current.as_deref());
+                assert_eq!(
+                    code_of(&r) == "ok",
+                    p["content"] == true,
+                    "{path}: {p} and history.restore: {r:?}"
+                );
+                if p["content"] == true {
+                    restored += 1;
+                } else {
+                    assert_eq!(code_of(&r), "not-found", "{path}: {r:?}");
+                }
+            }
+        }
+        let expected: std::collections::BTreeSet<(String, bool)> = [
+            ("server", true),
+            ("companion", true),
+            ("companion", false),
+            ("commit", true),
+            ("commit", false),
+        ]
+        .iter()
+        .map(|(s, c)| ((*s).to_owned(), *c))
+        .collect();
+        assert_eq!(seen, expected);
+        assert!(restored >= 5, "{restored}");
+        // The gone files came back from their commits.
+        assert!(root.join("bom.txt").is_file());
+        assert!(root.join("latin1.txt").is_file());
+    }
+
     #[test]
     fn the_baseline_and_the_reconciliation_after_a_stop_keep_what_changed_and_tell_the_gap() {
         let h = Harness::mine("h-reconcile");

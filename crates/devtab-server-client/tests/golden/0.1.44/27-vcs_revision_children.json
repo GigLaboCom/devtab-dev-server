@@ -1,0 +1,13 @@
+{
+  "answer": {
+    "result": [
+      "docs/readme.md"
+    ]
+  },
+  "args": {
+    "directory": "<ROOT>/docs",
+    "repo": "<ROOT>",
+    "revision": "a5c8a8f38f555426b8634a56dac2a7423e9f3902"
+  },
+  "command": "vcs_revision_children"
+}
