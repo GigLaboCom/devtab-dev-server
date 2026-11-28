@@ -12,7 +12,9 @@
 //!   `PROC_PIDVNODEPATHINFO` / `PROC_PIDTBSDINFO` (`<libproc.h>`) — the `devtab` on the other end of `admin.sock`
 //!   is judged by what the system says, not by what it claims;
 //! - the person's login shell from the user database: `getpwuid_r`;
-//! - ending a process group (the login shell and what it started): `kill(-pgid, SIGKILL)`;
+//! - process groups of the children it starts (the login shell, git and the hooks git runs): a new group at spawn
+//!   (`setpgid` through the standard library), `kill(-pgid, SIGTERM | SIGKILL)`, `kill(-pgid, 0)` to see whether
+//!   one is gone;
 //! - whether a volume is local and case-sensitive, and its free space: `statfs`, `pathconf(_PC_CASE_SENSITIVE)`;
 //! - the process's file creation mask: `umask`;
 //! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`.
@@ -297,12 +299,37 @@ pub fn user_shell() -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
+/// Starts the child of `command` in a new process group of its own (its pid is the group's id), so that the
+/// supervisor can stop it with everything it started.
+pub fn new_process_group(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt as _;
+    command.process_group(0);
+}
+
 /// Sends SIGKILL to a process group (one the supervisor started with its own group); `pgid` must be positive.
 pub fn kill_group(pgid: i32) {
     if pgid > 1 {
         // SAFETY: `kill` with a negative pid signals the group; it only returns an error when there is none.
         unsafe { libc::kill(-pgid, libc::SIGKILL) };
     }
+}
+
+/// Sends SIGTERM to a process group the supervisor started: git removes its lock files when it gets it.
+pub fn term_group(pgid: i32) {
+    if pgid > 1 {
+        // SAFETY: as in `kill_group`.
+        unsafe { libc::kill(-pgid, libc::SIGTERM) };
+    }
+}
+
+/// Whether any process of the group is still there (zombies of this process included until they are reaped).
+pub fn group_alive(pgid: i32) -> bool {
+    if pgid <= 1 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks whether the group exists and may be signalled.
+    let rc = unsafe { libc::kill(-pgid, 0) };
+    rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// The system's name in `welcome.platform`.
@@ -354,6 +381,17 @@ pub mod folders {
     pub const HOMES: &str = "/Users";
     /// The folder where other volumes are mounted.
     pub const VOLUMES: &str = "/Volumes";
+    /// The `PATH` of the companion's git and the hooks it runs when no environment was captured (§6.3).
+    pub const DEFAULT_TOOL_PATH: &[&str] = &[
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+    ];
+    /// The git the companion runs when the captured `PATH` holds none.
+    pub const DEFAULT_GIT: &str = "/usr/bin/git";
 }
 
 #[cfg(test)]

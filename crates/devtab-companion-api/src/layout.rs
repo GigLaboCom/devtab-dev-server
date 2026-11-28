@@ -63,6 +63,14 @@ impl Layout {
     pub fn snapshots(&self) -> PathBuf {
         self.root.join("snapshots")
     }
+    /// `messages/`: the recent commit messages of each project, for the page's message history (0700, files 0600).
+    pub fn messages(&self) -> PathBuf {
+        self.root.join("messages")
+    }
+    /// `run/git/`: the temporary indexes of commits in progress (0700).
+    pub fn git_run(&self) -> PathBuf {
+        self.run().join("git")
+    }
     /// `journal/`: the action journal.
     pub fn journal(&self) -> PathBuf {
         self.root.join("journal")

@@ -9,6 +9,7 @@ pub mod events;
 pub mod files;
 pub mod files_write;
 pub mod git_read;
+pub mod git_write;
 pub mod hello;
 pub mod history_read;
 pub mod projects;

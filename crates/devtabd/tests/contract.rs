@@ -18,11 +18,11 @@ mod common;
 use common::{TempDir, real_server, workspace};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
-    ClassResult, CompanionState, Created, CreatedVia, Deleted, DiffSides, Empty, EnvCaptured,
-    FileText, FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile,
-    HistoryProject, LocationMode, LocationSummary, ProjectClass, ProjectStateResult,
-    ProjectSummary, RequestAdded, Saved, SearchDone, SearchFile, ServerRunState, TreeList, Via,
-    Written,
+    ClassResult, CommitMessages, CommitResult, CompanionState, Created, CreatedVia, Deleted,
+    DiffSides, Empty, EnvCaptured, FileText, FoundFile, GitHunks, GitIdentity, GitStatus,
+    HistoryContent, HistoryFile, HistoryProject, LocationMode, LocationSummary, ProjectClass,
+    ProjectStateResult, ProjectSummary, RequestAdded, RolledBack, Saved, SearchDone, SearchFile,
+    ServerRunState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_server_client::spawn::ServerEnv;
 use devtabd::api::conn::Conn;
@@ -109,6 +109,10 @@ fn check_type(method: &str, frame: &Value) {
         "file.create" => serde_json::from_value::<Created>(result).is_ok(),
         "folder.create" | "file.rename" => serde_json::from_value::<Written>(result).is_ok(),
         "file.delete" => serde_json::from_value::<Deleted>(result).is_ok(),
+        "git.commit" => serde_json::from_value::<CommitResult>(result).is_ok(),
+        "git.rollback" => serde_json::from_value::<RolledBack>(result).is_ok(),
+        "git.undoCommit" => serde_json::from_value::<UndoneCommit>(result).is_ok(),
+        "git.messages" => serde_json::from_value::<CommitMessages>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -175,6 +179,7 @@ fn contract_vectors_of_every_method() {
         class: ProjectClass::View,
         via: Via::Terminal,
         added_ms: 0,
+        env: devtabd::config::ProjectEnv::default(),
     });
     // The fixture lies in a trusted folder (`~/fx`): the project is writable through it.
     config.locations.push(devtabd::config::LocationEntry {
@@ -187,6 +192,27 @@ fn contract_vectors_of_every_method() {
     });
     let server: Arc<dyn ServerApi> = manager.clone();
     let sup = Supervisor::new(layout, config, server, clock, log, None);
+    // The companion's own git: away from the machine's configuration, a test identity and fixed dates (the commit
+    // ids in the vectors do not change from run to run).
+    let gitconfig = dir.path().join("test.gitconfig");
+    std::fs::write(
+        &gitconfig,
+        "[user]\n\tname = Contract\n\temail = contract@example.invalid\n[commit]\n\tgpgsign = false\n",
+    )
+    .unwrap();
+    sup.set_git_base(devtabd::env::compose::Base {
+        home: dir.path().to_path_buf(),
+        from_process: Vec::new(),
+        test_only: vec![
+            ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+            (
+                "GIT_CONFIG_GLOBAL".into(),
+                gitconfig.to_string_lossy().into_owned(),
+            ),
+            ("GIT_AUTHOR_DATE".into(), "2026-01-03T00:00:00Z".into()),
+            ("GIT_COMMITTER_DATE".into(), "2026-01-03T00:00:00Z".into()),
+        ],
+    });
     let weak = Arc::downgrade(&sup);
     manager.set_on_ready(Box::new(move |_| {
         if let Some(s) = weak.upgrade() {
@@ -287,8 +313,8 @@ fn contract_vectors_of_every_method() {
         ("history.file", p("link-in")),
         ("history.project", json!({"project": PROJECT, "limit": 10})),
         (
-            "git.commit",
-            json!({"project": PROJECT, "message": "x", "selection": []}),
+            "git.push",
+            json!({"project": PROJECT, "expect": {"headSha": head}}),
         ),
     ];
     let mut server_point = None;
@@ -311,8 +337,8 @@ fn contract_vectors_of_every_method() {
         if !stream.is_empty() {
             vector["stream"] = Value::Array(stream.into_iter().map(normalise).collect());
         }
-        // A method this companion does not offer (git writes come later) is filed under its error.
-        let file = if method == "git.commit" {
+        // A method this companion does not offer (push comes later) is filed under its error.
+        let file = if method == "git.push" {
             "unknown-method"
         } else {
             method
@@ -383,6 +409,127 @@ fn contract_vectors_of_every_method() {
         ("file.delete", p("notes/renamed.txt")),
     ];
     for (method, params) in writes {
+        let (request, response, _) = run.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
+    }
+    // The git writes (the project is writable through `~/fx`): the fixture's pre-commit hook refuses every commit.
+    let status =
+        |run: &mut Run| run.call("git.status", json!({"project": PROJECT})).1["result"].clone();
+    let disk_hash = |status: &Value, path: &str| -> Value {
+        status["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == path)
+            .map_or(Value::Null, |f| f["diskHash"].clone())
+    };
+    let st = status(&mut run);
+    let head = st["headSha"].clone();
+    let app = disk_hash(&st, "src/app.txt");
+    let new = disk_hash(&st, "src/new.txt");
+    let commit = |message: &str, selection: Value, run_hooks: bool, files: Value, head: &Value| {
+        json!({"project": PROJECT, "message": message, "selection": selection, "runHooks": run_hooks,
+               "expect": {"headSha": head, "files": files}})
+    };
+    let mut git_calls: Vec<(&str, Value)> = vec![
+        ("git.messages", json!({"project": PROJECT})),
+        (
+            "git.commit",
+            commit(
+                "Add new.txt",
+                json!([{"path": "src/new.txt"}]),
+                true,
+                json!([{"path": "src/new.txt", "diskHash": new}]),
+                &head,
+            ),
+        ),
+        (
+            "git.commit",
+            commit(
+                "Stale",
+                json!([{"path": "src/new.txt"}]),
+                false,
+                json!([{"path": "src/new.txt", "diskHash": zero}]),
+                &head,
+            ),
+        ),
+        (
+            "git.commit",
+            commit("Nothing", json!([]), false, json!([]), &head),
+        ),
+        (
+            "git.commit",
+            commit(
+                "Change line 15 only",
+                json!([{"path": "src/app.txt", "chunks": [1]}]),
+                false,
+                json!([{"path": "src/app.txt", "diskHash": app}]),
+                &head,
+            ),
+        ),
+    ];
+    for (method, params) in git_calls.drain(..) {
+        let (request, response, stream) = run.call(method, params);
+        check_type(method, &response);
+        let mut vector = json!({"request": request, "response": normalise(response)});
+        if !stream.is_empty() {
+            vector["stream"] = Value::Array(stream.into_iter().map(normalise).collect());
+        }
+        vectors.entry(method.to_owned()).or_default().push(vector);
+    }
+    let st = status(&mut run);
+    let head2 = st["headSha"].clone();
+    let new = disk_hash(&st, "src/new.txt");
+    let (request, response, stream) = run.call(
+        "git.commit",
+        commit(
+            "Add new.txt",
+            json!([{"path": "src/new.txt"}]),
+            false,
+            json!([{"path": "src/new.txt", "diskHash": new}]),
+            &head2,
+        ),
+    );
+    check_type("git.commit", &response);
+    let added = response["result"]["sha"].clone();
+    let mut vector = json!({"request": request, "response": normalise(response)});
+    if !stream.is_empty() {
+        vector["stream"] = Value::Array(stream.into_iter().map(normalise).collect());
+    }
+    vectors.entry("git.commit".into()).or_default().push(vector);
+    let st = status(&mut run);
+    let app = disk_hash(&st, "src/app.txt");
+    let git_calls: Vec<(&str, Value)> = vec![
+        ("git.messages", json!({"project": PROJECT})),
+        (
+            "git.undoCommit",
+            json!({"project": PROJECT, "headSha": head2}),
+        ),
+        (
+            "git.undoCommit",
+            json!({"project": PROJECT, "headSha": added}),
+        ),
+        (
+            "git.rollback",
+            json!({"project": PROJECT, "paths": ["src/app.txt", "gone.txt"], "deleteAdded": false,
+                   "expect": {"files": [{"path": "src/app.txt", "diskHash": app}, {"path": "gone.txt", "diskHash": null}]}}),
+        ),
+        (
+            "git.rollback",
+            json!({"project": PROJECT, "paths": ["src/new.txt"], "deleteAdded": true,
+                   "expect": {"files": [{"path": "src/new.txt", "diskHash": new}]}}),
+        ),
+        (
+            "git.rollback",
+            json!({"project": PROJECT, "paths": [".env"], "deleteAdded": false,
+                   "expect": {"files": [{"path": ".env", "diskHash": null}]}}),
+        ),
+    ];
+    for (method, params) in git_calls {
         let (request, response, _) = run.call(method, params);
         check_type(method, &response);
         vectors

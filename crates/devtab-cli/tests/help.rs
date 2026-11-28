@@ -226,7 +226,10 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
     ];
     assert_eq!(names, expected);
     let nested: Vec<String> = nested().into_iter().map(|(n, _)| n).collect();
-    assert_eq!(nested, ["env capture", "env show"]);
+    assert_eq!(
+        nested,
+        ["env capture", "env show", "env path-add", "env keep"]
+    );
 }
 
 #[test]
@@ -256,7 +259,16 @@ fn every_mode_of_add_trust_init_and_env_has_an_example() {
             ][..],
         ),
         ("init", &["--yes", "--dry-run", "$ devtab init\n"][..]),
-        ("env", &["devtab env capture", "devtab env show"][..]),
+        (
+            "env",
+            &[
+                "devtab env capture",
+                "devtab env show",
+                "devtab env path-add --project",
+                "devtab env keep --project",
+            ][..],
+        ),
+        ("doctor", &["devtab doctor --commit"][..]),
     ] {
         let text = after(command);
         for e in examples {

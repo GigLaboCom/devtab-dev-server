@@ -1,5 +1,6 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
-//! trusted folders, the environment, resume-requests, doctor, journal, stop. A raise for another folder than the
+//! trusted folders, the environment (capture, show, path-add, keep), resume-requests, doctor (and its dry run of a
+//! project's `pre-commit` hook), journal, stop. A raise for another folder than the
 //! caller's current one — which the system reports, not the request — is confirmed on the caller's terminal
 //! (`confirm::TtyConfirmer`), or refused without one (§3.3, S2).
 
@@ -10,7 +11,9 @@ use crate::policy::classes;
 use crate::state::{Supervisor, class_name, lock, state_name, via_name};
 use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
-use devtab_companion_api::admin::{Added, AdminRequest, AdminResponse, Check, ProjectLine, Status};
+use devtab_companion_api::admin::{
+    Added, AdminRequest, AdminResponse, Check, CommitCheck, ProjectLine, Status,
+};
 use devtab_companion_api::methods::ServerRunState;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -124,6 +127,29 @@ pub fn handle(
         AdminRequest::Untrust { location } => ("untrust", changed(sup.untrust(location, &ctx))),
         AdminRequest::EnvCapture => ("env-capture", changed(sup.capture_env(&ctx))),
         AdminRequest::EnvShow => ("env-show", ok(sup.env_shown())),
+        AdminRequest::EnvPathAdd {
+            folder,
+            project,
+            inside_project,
+            remove,
+            ..
+        } => (
+            "env-path-add",
+            changed(sup.env_path_add(folder, project.as_deref(), *inside_project, *remove, &ctx)),
+        ),
+        AdminRequest::EnvKeep {
+            name,
+            value,
+            project,
+            remove,
+            ..
+        } => (
+            "env-keep",
+            changed(sup.env_keep(name, value.as_deref(), project.as_deref(), *remove, &ctx)),
+        ),
+        AdminRequest::DoctorCommit { project } => {
+            ("doctor-commit", changed(doctor_commit(sup, project)))
+        }
         AdminRequest::ResumeRequests => {
             sup.requests.resume();
             ("resume-requests", ok(json!({ "resumed": true })))
@@ -145,6 +171,78 @@ pub fn handle(
         sup.clock.now_ms().saturating_sub(started),
     );
     answer
+}
+
+/// `devtab doctor --commit`: runs the project's `pre-commit` hook the way a commit would — the composed
+/// environment, a temporary index holding HEAD in `GIT_INDEX_FILE`, its own process group, the commit's time limit —
+/// and reports what it printed and, when it could not find a program, which. Only in a writable project: in a
+/// read-only one the companion runs nothing.
+fn doctor_commit(sup: &Arc<Supervisor>, key: &str) -> Result<CommitCheck, ChangeError> {
+    use devtab_companion_api::methods::ProjectClass;
+    let id = sup.find_project(key)?;
+    let project = sup.project(&id).map_err(ChangeError::Api)?;
+    if project.class != ProjectClass::Mine {
+        return Err(ChangeError::Refused(
+            "the project is read-only (view): the companion runs no hook there; `devtab add --write` in its folder \
+             makes it writable"
+                .into(),
+        ));
+    }
+    let (git, composed) = sup.git_for(&project).map_err(ChangeError::Api)?;
+    let hooks = git.commit_hooks();
+    let mut names: Vec<String> = composed.vars.iter().map(|(k, _)| k.clone()).collect();
+    names.sort();
+    let mut check = CommitCheck {
+        id: project.id.clone(),
+        display_path: sup.display(&project.root),
+        git: composed.git.to_string_lossy().into_owned(),
+        path: composed.path.clone(),
+        captured_at: composed.captured_ms,
+        names,
+        hooks: hooks.clone(),
+        ran: false,
+        exit_code: None,
+        timed_out: false,
+        ms: 0,
+        output: String::new(),
+        tool_missing: None,
+    };
+    if !hooks.iter().any(|h| h == "pre-commit") {
+        return Ok(check);
+    }
+    let failed =
+        |_| ChangeError::Failed("git could not run the hook; see `devtab env show`".into());
+    let temp = crate::git::tempindex::TempIndex::new(&sup.layout.git_run())
+        .map_err(|_| ChangeError::Failed("the temporary index could not be made".into()))?;
+    let head = git.head().map_err(failed)?;
+    temp.read_tree(&git, head.as_deref()).map_err(failed)?;
+    let args: Vec<&std::ffi::OsStr> = ["hook", "run", "--ignore-missing", "pre-commit"]
+        .iter()
+        .map(std::ffi::OsStr::new)
+        .collect();
+    let out = git
+        .full(
+            &args,
+            Some(temp.path()),
+            None,
+            std::time::Duration::from_millis(sup.limits.commit_timeout_ms),
+            None,
+            1 << 20,
+            &mut |_| {},
+        )
+        .map_err(failed)?;
+    let text = String::from_utf8_lossy(&out.combined).into_owned();
+    check.ran = true;
+    check.exit_code = out.code;
+    check.timed_out = out.stopped.is_some();
+    check.ms = out.ms;
+    check.output = crate::git::errors::output_text(&out, sup.limits.max_hook_output_bytes);
+    check.tool_missing = if out.ok() {
+        None
+    } else {
+        crate::git::errors::missing_tool(&text)
+    };
+    Ok(check)
 }
 
 fn status(sup: &Supervisor) -> Status {

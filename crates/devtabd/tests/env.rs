@@ -166,3 +166,180 @@ fn the_page_s_request_needs_the_window_and_runs_nothing_without_it() {
     let state: Value = h.result("companion.state", json!({}));
     assert_eq!(state["env"]["capturedAt"], Value::Null);
 }
+
+fn path_add(
+    h: &Harness,
+    folder: &str,
+    project: Option<&str>,
+    inside: bool,
+    cwd: &std::path::Path,
+) -> AdminResponse {
+    h.admin_no_tty(
+        AdminRequest::EnvPathAdd {
+            folder: folder.into(),
+            project: project.map(str::to_owned),
+            inside_project: inside,
+            remove: false,
+            tty: false,
+        },
+        Some(cwd),
+    )
+}
+
+fn keep(
+    h: &Harness,
+    name: &str,
+    value: Option<&str>,
+    project: Option<&str>,
+    cwd: &std::path::Path,
+) -> AdminResponse {
+    h.admin_no_tty(
+        AdminRequest::EnvKeep {
+            name: name.into(),
+            value: value.map(str::to_owned),
+            project: project.map(str::to_owned),
+            remove: false,
+            tty: false,
+        },
+        Some(cwd),
+    )
+}
+
+/// S10 (gate З6): `devtab env keep` refuses what changes what git runs or where it looks, and the supervisor's own
+/// variables; `devtab env path-add` takes no relative folder and no folder inside a project unless told; for
+/// another project than the current folder's it needs the terminal.
+#[test]
+fn env_keep_and_path_add_refuse_what_would_change_git_or_the_supervisor_s_own() {
+    let h = Harness::mine("env-add");
+    let root = h.root.clone();
+    let id = common::PROJECT;
+    for (name, value) in [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
+        ("GIT_CONFIG_PARAMETERS", "'core.fsmonitor'='x'"),
+        ("GIT_SSH_COMMAND", "evil"),
+        ("GIT_DIR", "/tmp/x"),
+        ("GIT_INDEX_FILE", "/tmp/x"),
+        ("GIT_TRACE", "1"),
+        ("DYLD_INSERT_LIBRARIES", "/x.dylib"),
+        ("NODE_OPTIONS", "--require /x.js"),
+        ("BASH_ENV", "/x"),
+        ("XDG_CONFIG_HOME", "/x"),
+        ("HOME", "/x"),
+        ("USER", "someone"),
+        ("TMPDIR", "/x"),
+        ("SSH_AUTH_SOCK", "/x"),
+        ("GIT_TERMINAL_PROMPT", "1"),
+        ("SSH_ASKPASS", "/x"),
+        ("PATH", "/x"),
+        ("A-B", "x"),
+    ] {
+        let a = keep(&h, name, Some(value), Some(id), &root);
+        assert_eq!(h.admin_code(&a), "refused", "{name}");
+        let a = keep(&h, name, None, None, &root);
+        assert_eq!(h.admin_code(&a), "refused", "{name} for every project");
+    }
+    let a = keep(&h, "NODE_ENV", Some("a\u{1b}b"), Some(id), &root);
+    assert_eq!(
+        h.admin_code(&a),
+        "refused",
+        "a control character in a value"
+    );
+    for folder in ["relative/bin", "./bin", "/a/../b", "/a:b", ""] {
+        assert_eq!(
+            h.admin_code(&path_add(&h, folder, None, false, &root)),
+            "refused",
+            "{folder:?}"
+        );
+    }
+    let inside = root.join("node_modules/.bin");
+    let inside = inside.to_str().unwrap();
+    assert_eq!(
+        h.admin_code(&path_add(&h, inside, Some(id), false, &root)),
+        "refused"
+    );
+    assert_eq!(
+        h.admin_code(&path_add(&h, inside, Some(id), true, &root)),
+        "ok"
+    );
+    // Accepted ones land in config.toml and in the composed environment, in front of PATH and after the
+    // supervisor's own variables cannot be overridden.
+    assert_eq!(
+        h.admin_code(&path_add(&h, "/opt/tools/bin", None, false, &root)),
+        "ok"
+    );
+    assert_eq!(
+        h.admin_code(&keep(&h, "NODE_ENV", Some("test"), Some(id), &root)),
+        "ok"
+    );
+    assert_eq!(
+        h.admin_code(&keep(&h, "JAVA_HOME", None, None, &root)),
+        "ok"
+    );
+    let composed = h.sup.composed_env(id);
+    assert_eq!(
+        &composed.path[..2],
+        [inside.to_owned(), "/opt/tools/bin".to_owned()]
+    );
+    assert_eq!(composed.get("NODE_ENV"), Some("test"));
+    assert_eq!(composed.get("HOME"), Some(h.home().to_str().unwrap()));
+    let config = std::fs::read_to_string(h.sup.layout.config()).unwrap();
+    assert!(
+        config.contains("JAVA_HOME")
+            && config.contains("/opt/tools/bin")
+            && config.contains("NODE_ENV")
+    );
+    // Another project than the current folder's: the terminal is needed.
+    let elsewhere = h.dir.path().to_path_buf();
+    let a = keep(&h, "NODE_ENV", Some("other"), Some(id), &elsewhere);
+    assert_eq!(h.admin_code(&a), "confirmation-unavailable");
+    let (tty, asked) = common::tty(&["repo"]);
+    let a = h.admin(
+        AdminRequest::EnvKeep {
+            name: "NODE_ENV".into(),
+            value: Some("other".into()),
+            project: Some(id.into()),
+            remove: false,
+            tty: true,
+        },
+        Some(&elsewhere),
+        &tty,
+    );
+    assert_eq!(h.admin_code(&a), "ok", "{a:?}");
+    assert!(asked.lock().unwrap()[0].iter().any(|l| l.contains("hooks")));
+    assert_eq!(h.sup.composed_env(id).get("NODE_ENV"), Some("other"));
+    // Removing.
+    let a = h.admin_no_tty(
+        AdminRequest::EnvKeep {
+            name: "NODE_ENV".into(),
+            value: None,
+            project: Some(id.into()),
+            remove: true,
+            tty: false,
+        },
+        Some(&root),
+    );
+    assert_eq!(h.admin_code(&a), "ok");
+    assert_eq!(h.sup.composed_env(id).get("NODE_ENV"), None);
+    // The journal names what changed without values or paths.
+    let journal = h.journal().join("\n");
+    assert!(journal.contains("env.keep") && journal.contains("env.path-add"));
+    assert!(!journal.contains("/opt/tools/bin") && !journal.contains("\"test\""));
+}
+
+/// A captured `PATH` entry inside an added project is dropped when git's environment is composed.
+#[test]
+fn a_captured_path_into_a_project_is_dropped() {
+    let h = Harness::mine("env-into");
+    devtabd::state::lock(&h.sup.config).env = Some(devtabd::config::CapturedEnv {
+        captured_ms: 1,
+        path: vec![
+            h.root.join("bin").to_string_lossy().into_owned(),
+            "/usr/bin".into(),
+        ],
+        vars: std::collections::BTreeMap::new(),
+        git: None,
+    });
+    let composed = h.sup.composed_env(common::PROJECT);
+    assert_eq!(composed.path, ["/usr/bin"]);
+}

@@ -7,12 +7,13 @@ use crate::errors::ErrorCode;
 use crate::events::EVENTS;
 use crate::limits::Limits;
 use crate::methods::{
-    ClassResult, CompanionState, CreateParams, Created, DeleteParams, Deleted, DiffParams,
-    DiffSides, Empty, EnvCaptured, FileText, FindParams, FoundFile, GitHunks, GitIdentity,
-    GitStatus, HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams, LocationSummary,
-    NoParams, PathParams, PointParams, ProjectParams, ProjectStateResult, ProjectSummary,
-    RenameParams, RequestAddParams, RequestAdded, SaveParams, Saved, SearchDone, SearchFile,
-    SearchParams, TreeList, Written,
+    ClassResult, CommitMessages, CommitOutput, CommitParams, CommitResult, CompanionState,
+    CreateParams, Created, DeleteParams, Deleted, DiffParams, DiffSides, Empty, EnvCaptured,
+    FileText, FindParams, FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile,
+    HistoryProject, HistoryProjectParams, LocationSummary, NoParams, PathParams, PointParams,
+    ProjectParams, ProjectStateResult, ProjectSummary, RenameParams, RequestAddParams,
+    RequestAdded, RollbackParams, RolledBack, SaveParams, Saved, SearchDone, SearchFile,
+    SearchParams, TreeList, UndoParams, UndoneCommit, Written,
 };
 use schemars::{Schema, schema_for};
 use serde_json::{Value, json};
@@ -276,9 +277,41 @@ pub const METHODS: &[MethodInfo] = &[
         result: || schema_for!(Deleted),
         stream: None,
     },
+    MethodInfo {
+        name: "git.commit",
+        scope: Scope::MineProject,
+        summary: "Commits the checked files and hunks (counted from HEAD) with the companion's own git, in a                   temporary index; the person's index keeps what they staged. Hooks run as in a terminal unless                   `runHooks` is false. Streams the output of git and the hooks; cancellable.",
+        params: || schema_for!(CommitParams),
+        result: || schema_for!(CommitResult),
+        stream: Some(|| schema_for!(CommitOutput)),
+    },
+    MethodInfo {
+        name: "git.rollback",
+        scope: Scope::MineProject,
+        summary: "Brings files back to HEAD, whole, through the write policy and with a \"before\" copy of each; new                   files leave the index, and go to the Trash only with `deleteAdded`.",
+        params: || schema_for!(RollbackParams),
+        result: || schema_for!(RolledBack),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.undoCommit",
+        scope: Scope::MineProject,
+        summary: "Undoes the last commit of the current branch when no remote branch has it: its changes become                   uncommitted again, its message comes back.",
+        params: || schema_for!(UndoParams),
+        result: || schema_for!(UndoneCommit),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.messages",
+        scope: Scope::AnyProject,
+        summary: "The project's recent commit messages, newest first (at most 20).",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(CommitMessages),
+        stream: None,
+    },
 ];
 
-/// The methods that write to a project. Every one needs a writable ("mine") project.
+/// The methods that write files to a project. Every one needs a writable ("mine") project.
 pub const WRITE_METHODS: &[&str] = &[
     "file.save",
     "file.create",
@@ -286,6 +319,10 @@ pub const WRITE_METHODS: &[&str] = &[
     "file.rename",
     "file.delete",
 ];
+
+/// The methods that write with the companion's own git (and `git.rollback`, which also writes files). Every one
+/// needs a writable ("mine") project. There is no push, no restore from history and nothing that trusts.
+pub const GIT_WRITE_METHODS: &[&str] = &["git.commit", "git.rollback", "git.undoCommit"];
 
 /// The names of every method, as `welcome.methods` lists them.
 pub fn method_names() -> Vec<String> {
@@ -451,6 +488,7 @@ pub fn api_markdown() -> String {
     );
     classes_sections(&mut s);
     writes_section(&mut s);
+    git_section(&mut s);
     reference_tables(&mut s);
     s
 }
@@ -525,6 +563,53 @@ fn writes_section(s: &mut String) {
     );
 }
 
+/// The section of `docs/api.md` about committing, rolling back and undoing a commit.
+fn git_section(s: &mut String) {
+    s.push_str("## Committing\n\n");
+    s.push_str(
+        "`git.commit`, `git.rollback` and `git.undoCommit` work only in a `mine` project; the server stays \
+         restricted and the companion runs the person's own git as a program. One git operation runs at a time in \
+         a project (`rate-limited`).\n\n\
+         **What is committed** is what the page checked, counted from HEAD: whole files (`selection[].path`; a new \
+         file is added, a deleted one removed) and chosen hunks of a file (`selection[].chunks`, indices of \
+         `git.hunks`). The companion gathers them in a temporary index in its own state folder; the person's index \
+         is not used. Afterwards, the index entry of each committed path moves to the new commit only when it held \
+         HEAD's version or exactly the committed one; a version staged from a terminal stays (`indexKept`). Entries \
+         of other paths are not touched. Hunks can be chosen only when `git.hunks.chunkable` is true.\n\n\
+         **Before anything runs**, `expect` is compared with the repository: HEAD must be `expect.headSha`, and every \
+         checked file must still be the version `git.status` showed — `diskHash` for a text, `diskBytesHash` for a \
+         binary file or one above the text limit, both null for a deleted file. Otherwise `stale-selection`. A \
+         selection with no change against HEAD is `nothing-selected`; a git without `user.name`/`user.email` is \
+         `identity-missing` — before any hook runs.\n\n\
+         **Hooks** run as they do in a terminal: `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`, \
+         with the clean filters, fsmonitor and signing program of the person's configuration. They see the temporary \
+         index in `GIT_INDEX_FILE` — exactly what is committed. Their environment holds only the captured `PATH`, \
+         `LANG`, `LC_CTYPE`, `GNUPGHOME`, names the person kept (`devtab env keep`), `HOME`, `USER`, `LOGNAME`, \
+         `SHELL`, `TMPDIR`, `SSH_AUTH_SOCK`, `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=:`, `GIT_PAGER=cat`, \
+         `SSH_ASKPASS_REQUIRE=never` and what git itself adds; stdin is empty; descriptors other than 0–2 are \
+         closed. `runHooks: false` commits with `--no-verify`: `pre-commit` and `commit-msg` are skipped, \
+         `prepare-commit-msg` and `post-commit` still run, and the journal records it. The output of git and the \
+         hooks is streamed (`stream` frames with `text`, at most `limits.maxHookStreamBytes`). A commit that runs \
+         longer than `limits.commitTimeoutMs`, or that the page cancels, is stopped with everything it started \
+         (SIGTERM, then SIGKILL after five seconds) and leaves no lock file behind: `hook-timeout`, `cancelled`. A \
+         failed hook is `hook-failed`, or `hook-tool-missing` when it could not find a program; signing is \
+         `signing-failed`; a lock of another git is `index-locked`. Nothing is committed in any of these cases.\n\n\
+         **Rollback** brings whole files back to HEAD through the write policy, after a \"before\" copy of each: a \
+         changed text file is written with HEAD's text through the server's document layer (keeping its encoding \
+         and line ends); a deleted, binary or line-ends-only changed file is restored by the companion's git; the \
+         index entry goes back to HEAD. A new file leaves the index and stays on disk; with `deleteAdded` it goes to \
+         the Trash through the deletion policy — this version has no Trash, so that is refused \
+         (`trash-unavailable`) before anything changes.\n\n\
+         **Undo commit** undoes the last commit of the current branch when it is `headSha`, has one parent and no \
+         remote branch contains it (`undo-unavailable` otherwise); its changes are uncommitted again, on disk as \
+         they were, and its message is returned. Every git the companion runs outside `add`, the commit itself and \
+         `git hook run` runs with guard options: nothing a repository's configuration names (fsmonitor, hooks, \
+         filters, signature verifiers, external diff) runs. In a `view` project the companion runs no git of its \
+         own.\n\n\
+         `git.messages` returns the project's last 20 commit messages, kept by the companion (not in its journal).\n\n",
+    );
+}
+
 /// The tables of methods, events and errors of `docs/api.md`.
 fn reference_tables(s: &mut String) {
     s.push_str("## Methods\n\n| Method | Scope | What it does |\n|---|---|---|\n");
@@ -538,8 +623,8 @@ fn reference_tables(s: &mut String) {
         let _ = writeln!(s, "| `{}` | {scope} | {}{stream} |", m.name, m.summary);
     }
     s.push_str(
-        "\nA method not in this table — including the git writes and restoring from history, which later versions \
-         of the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion \
+        "\nA method not in this table — including push and restoring from history, which later versions of the \
+         companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion \
          offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.\n\n",
     );
     s.push_str("## Events\n\n| Event | When |\n|---|---|\n");
@@ -549,7 +634,7 @@ fn reference_tables(s: &mut String) {
     s.push_str("\n## Errors\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n");
     for c in ErrorCode::ALL {
         let since = if c.since() == "write" {
-            "later (git writes)"
+            "later (push, restore)"
         } else {
             "this version"
         };
@@ -582,17 +667,29 @@ mod tests {
     }
 
     #[test]
-    fn only_the_file_writes_write_and_each_needs_a_writable_project() {
-        // Stage 5 added the writes of files; git writes, restore and trust are still not methods.
+    fn only_the_file_and_git_writes_write_and_each_needs_a_writable_project() {
+        // Stage 5 added the writes of files, stage 6 the git writes (commit, rollback, undo); push, restore and
+        // trust are still not methods.
         for m in METHODS {
             let writes = ["save", "create", "delete", "rename"]
                 .iter()
                 .any(|w| m.name.contains(w));
             assert_eq!(writes, WRITE_METHODS.contains(&m.name), "{}", m.name);
-            if writes {
+            let git_writes = ["commit", "rollback", "undo"]
+                .iter()
+                .any(|w| m.name.to_ascii_lowercase().contains(w));
+            assert_eq!(
+                git_writes,
+                GIT_WRITE_METHODS.contains(&m.name),
+                "{}",
+                m.name
+            );
+            if writes || git_writes {
                 assert_eq!(m.scope, Scope::MineProject, "{}", m.name);
             }
-            for word in ["commit", "push", "rollback", "restore", "trust"] {
+            for word in [
+                "push", "restore", "trust", "amend", "stage", "discard", "reset",
+            ] {
                 assert!(!m.name.contains(word), "{} looks like a write", m.name);
             }
         }
@@ -603,6 +700,39 @@ mod tests {
                 .count(),
             WRITE_METHODS.len()
         );
+        assert_eq!(
+            METHODS
+                .iter()
+                .filter(|m| GIT_WRITE_METHODS.contains(&m.name))
+                .count(),
+            GIT_WRITE_METHODS.len()
+        );
+    }
+
+    #[test]
+    fn the_page_cannot_name_an_author_amend_sign_off_or_a_hooks_folder() {
+        // §4.1: what decides what runs is the supervisor's; the page sets only `runHooks` (§6.4).
+        for name in ["git.commit", "git.rollback", "git.undoCommit"] {
+            let m = METHODS.iter().find(|m| m.name == name).unwrap();
+            let params = serde_json::to_value((m.params)()).unwrap();
+            let mut names = Vec::new();
+            properties(&params, &mut names);
+            for word in [
+                "author",
+                "amend",
+                "signoff",
+                "signOff",
+                "hooksPath",
+                "env",
+                "noVerify",
+                "gpg",
+            ] {
+                assert!(
+                    !names.iter().any(|n| n.eq_ignore_ascii_case(word)),
+                    "{name} takes `{word}`"
+                );
+            }
+        }
     }
 
     /// Every property name anywhere in a schema (definitions included).

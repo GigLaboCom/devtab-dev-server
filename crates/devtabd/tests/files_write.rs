@@ -81,6 +81,7 @@ impl Live {
             class: ProjectClass::Mine,
             via: Via::Terminal,
             added_ms: 0,
+            env: devtabd::config::ProjectEnv::default(),
         });
         let server: Arc<dyn ServerApi> = manager.clone();
         let sup = Supervisor::new(layout, config, server, clock, log, None);

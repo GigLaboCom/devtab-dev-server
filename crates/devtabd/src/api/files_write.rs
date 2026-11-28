@@ -45,7 +45,7 @@ fn not_a_file() -> ErrorBody {
     ErrorBody::new(ErrorCode::NotFound, "no such file in the project")
 }
 
-fn store_failed(call: &Call) -> ErrorBody {
+pub fn store_failed(call: &Call) -> ErrorBody {
     call.sup.log.warn(&format!(
         "{}: the copy before the write failed",
         call.rule.name
@@ -54,7 +54,7 @@ fn store_failed(call: &Call) -> ErrorBody {
 }
 
 /// The check after a write failed (S20): the journal says so (without the path), the page gets `internal`.
-fn written_outside(call: &Call) -> ErrorBody {
+pub fn written_outside(call: &Call) -> ErrorBody {
     call.sup.log.warn(&format!(
         "{}: after the write, the path no longer resolves inside the project",
         call.rule.name
@@ -99,7 +99,7 @@ fn check_hash(field: &str, hash: &str) -> Result<(), ErrorBody> {
     }
 }
 
-fn rules<'a>(call: &'a Call, project: &'a ProjectCtx) -> WriteRules<'a> {
+pub fn rules<'a>(call: &'a Call, project: &'a ProjectCtx) -> WriteRules<'a> {
     WriteRules {
         root: &project.root,
         limits: &call.sup.limits,
@@ -116,7 +116,7 @@ fn mtime_ms(abs: &AbsPath) -> f64 {
 }
 
 /// Room on disk and in the store, and the write rate, before anything is written.
-fn admit(call: &Call, project: &ProjectCtx) -> Result<(), ErrorBody> {
+pub fn admit(call: &Call, project: &ProjectCtx) -> Result<(), ErrorBody> {
     check_room(
         &call.sup.snapshots,
         &call.sup.layout.root,
@@ -196,6 +196,40 @@ impl Drop for OpenDoc<'_> {
     fn drop(&mut self) {
         let _ = self.call.invoke(&Command::DocClose { doc: self.info.id });
     }
+}
+
+/// Writes `text` over an existing file through the server's document layer — the file keeps its encoding, byte
+/// order mark and line ends — if the file still holds `expected` (else `conflict`, nothing written); then checks the
+/// write landed inside the project (S20). `git.rollback` writes HEAD's text this way.
+pub fn write_text_over(
+    call: &Call,
+    project: &ProjectCtx,
+    target: &Existing,
+    expected: &[u8],
+    text: &str,
+) -> Result<(), ErrorBody> {
+    let limit = call.sup.limits.max_text_bytes;
+    let doc = OpenDoc::open(call, &target.abs)?;
+    if doc.info.read_only {
+        return Err(read_only_refused());
+    }
+    let current = text_hash(&doc.info.text);
+    doc.replace_and_save(text, || {
+        let last = read_bytes(target.abs.as_path(), limit)?;
+        let same_file = std::fs::symlink_metadata(target.abs.as_path())
+            .is_ok_and(|m| m.file_type().is_file() && (m.dev(), m.ino()) == target.id);
+        if last == expected && same_file {
+            Ok(())
+        } else {
+            Err(conflict(&current))
+        }
+    })?;
+    drop(doc);
+    if !written_inside(&project.root, &target.abs, Kind::File) {
+        return Err(written_outside(call));
+    }
+    call.sup.sessions.forget(&project.id, &target.rel);
+    Ok(())
 }
 
 fn check_session(session: Option<&String>) -> Result<(), ErrorBody> {
@@ -454,7 +488,9 @@ fn file_before(call: &Call, abs: &AbsPath) -> Result<(Vec<u8>, bool), ErrorBody>
     Ok((bytes, kept))
 }
 
-fn record_file(
+/// Keeps a "before" copy of an existing file (its bytes, unless binary or above the text limit). Also used by
+/// `git.rollback`.
+pub fn record_file(
     call: &Call,
     project: &ProjectCtx,
     rel: &str,

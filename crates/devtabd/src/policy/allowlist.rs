@@ -3,7 +3,8 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, events, files, files_write, git_read, history_read, projects, search, tree,
+    Call, classes, events, files, files_write, git_read, git_write, history_read, projects, search,
+    tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -58,8 +59,10 @@ const fn waiting(
 }
 
 /// Every method of this companion. They read, change what the supervisor knows about projects (adding, removing,
-/// classes), or write files in a writable project (scope `MineProject`, through `policy::write`); none creates,
-/// changes or removes a trusted folder. No method may send `fs_delete`: it is not in the server enum.
+/// classes), write files in a writable project (scope `MineProject`, through `policy::write`), or commit, roll back
+/// and undo a commit there with the companion's own git (scope `MineProject`; the server gets only reads, and
+/// `git.rollback` the document writes of `file.save`); none creates, changes or removes a trusted folder. No method
+/// may send `fs_delete`: it is not in the server enum.
 pub const METHODS: &[MethodRule] = &[
     row(
         "companion.state",
@@ -248,6 +251,40 @@ pub const METHODS: &[MethodRule] = &[
         &["fs_probe", "doc_open", "doc_close"],
         files_write::delete,
     ),
+    MethodRule {
+        name: "git.commit",
+        scope: Scope::MineProject,
+        streams: true,
+        waits: false,
+        commands: &[
+            "vcs_status",
+            "vcs_line_hunks",
+            "fs_probe",
+            "doc_open",
+            "doc_close",
+        ],
+        handler: git_write::commit,
+    },
+    row(
+        "git.rollback",
+        Scope::MineProject,
+        &[
+            "fs_probe",
+            "doc_open",
+            "doc_edit",
+            "doc_save",
+            "doc_close",
+            "vcs_file_at",
+        ],
+        git_write::rollback,
+    ),
+    row(
+        "git.undoCommit",
+        Scope::MineProject,
+        &[],
+        git_write::undo_commit,
+    ),
+    row("git.messages", Scope::AnyProject, &[], git_write::messages),
 ];
 
 /// Exact lookup: a method name is matched byte for byte.
@@ -281,7 +318,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_file_writes_send_commands_that_write() {
+    fn only_the_file_writes_and_rollback_send_commands_that_write() {
+        // Stage 6: `git.rollback` writes HEAD's text the way `file.save` does; commit and undo send no write.
         for rule in METHODS {
             let writes: Vec<&&str> = rule
                 .commands
@@ -291,11 +329,19 @@ mod tests {
             if !writes.is_empty() {
                 assert_eq!(rule.scope, Scope::MineProject, "{}", rule.name);
                 assert!(
-                    devtab_companion_api::schema::WRITE_METHODS.contains(&rule.name),
+                    devtab_companion_api::schema::WRITE_METHODS.contains(&rule.name)
+                        || rule.name == "git.rollback",
                     "{}",
                     rule.name
                 );
             }
+        }
+        for name in ["git.commit", "git.undoCommit", "git.messages"] {
+            let r = rule(name).unwrap();
+            assert!(
+                r.commands.iter().all(|c| !Command::WRITES.contains(c)),
+                "{name}"
+            );
         }
     }
 

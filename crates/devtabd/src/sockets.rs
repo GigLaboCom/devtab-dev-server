@@ -250,7 +250,10 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
             // must agree with what `devtab` says about its own input).
             let says_tty = matches!(
                 request,
-                AdminRequest::Add { tty: true, .. } | AdminRequest::Trust { tty: true, .. }
+                AdminRequest::Add { tty: true, .. }
+                    | AdminRequest::Trust { tty: true, .. }
+                    | AdminRequest::EnvPathAdd { tty: true, .. }
+                    | AdminRequest::EnvKeep { tty: true, .. }
             );
             let tty = says_tty && sys::has_controlling_tty(peer.pid) == Some(true);
             let caller = admin::AdminCaller {

@@ -151,7 +151,7 @@
           },
           {
             "const": "protected-path",
-            "description": "The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused.",
+            "description": "The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused; `git.rollback` does not bring back a file whose restoring would run a filter of the repository (`git-filter`), a submodule (`submodule`) or a symlink (`symlink`).",
             "type": "string"
           },
           {
@@ -196,52 +196,57 @@
           },
           {
             "const": "stale-selection",
-            "description": "HEAD or files on disk changed since they were shown.",
+            "description": "HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`); nothing was done. `paths` names the files that changed (empty when HEAD moved): read the status again.",
             "type": "string"
           },
           {
             "const": "hunks-unsupported",
-            "description": "Hunks of a binary, non-UTF-8 or conflicted file or a submodule.",
+            "description": "Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, or `new-file`, `does-not-apply`); nothing was committed.",
             "type": "string"
           },
           {
             "const": "nothing-selected",
-            "description": "A commit with nothing selected.",
+            "description": "A commit with nothing checked, or whose checked files hold no change against HEAD.",
             "type": "string"
           },
           {
             "const": "identity-missing",
-            "description": "git has no `user.name` / `user.email`.",
+            "description": "git has no `user.name` / `user.email` for the repository; checked before any hook runs. git's own text (with a guessed address) is not passed on.",
             "type": "string"
           },
           {
             "const": "hook-failed",
-            "description": "A hook exited with a non-zero code.",
+            "description": "A hook stopped the commit; nothing was committed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`).",
             "type": "string"
           },
           {
             "const": "hook-tool-missing",
-            "description": "A hook could not find a tool (code 127, \"command not found\").",
+            "description": "A hook could not find a program (\"command not found\", \"No such file or directory\"); nothing was committed. `pathCapturedAt` is when the environment's `PATH` was captured (null: never, the default `PATH` was used).",
             "type": "string"
           },
           {
             "const": "hook-timeout",
-            "description": "A hook ran out of time and was stopped.",
+            "description": "The commit ran out of time (`limits.commitTimeoutMs`): git and everything it started were stopped, no lock file of it is left; nothing was committed.",
             "type": "string"
           },
           {
             "const": "index-locked",
-            "description": "Someone else holds `.git/index.lock`.",
+            "description": "A lock file of the repository (`.git/index.lock`, a ref's lock) belongs to another git; nothing was done.",
             "type": "string"
           },
           {
             "const": "signing-failed",
-            "description": "Signing the commit failed.",
+            "description": "Signing the commit failed (the signing program of the person's git configuration); nothing was committed.",
             "type": "string"
           },
           {
             "const": "undo-unavailable",
-            "description": "The last commit cannot be undone.",
+            "description": "The last commit cannot be undone: `reason` is `moved` (HEAD is not the commit shown), `pushed` (a remote branch has it), `merge`, `root` (the first commit) or `detached` (no branch).",
+            "type": "string"
+          },
+          {
+            "const": "operation-in-progress",
+            "description": "A merge, rebase, cherry-pick or revert is in progress in the repository (`operation`): finish it in a terminal; nothing was committed.",
             "type": "string"
           },
           {

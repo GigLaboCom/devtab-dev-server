@@ -4,6 +4,7 @@ use crate::cli::{
     AboutArgs, AddArgs, Cli, Command, CompletionsArgs, DoctorArgs, EnvArgs, EnvCommand, InitArgs,
     InstallHostArgs, JournalArgs, ReadOnlyArgs, RemoveArgs, Shell, TrustArgs, UntrustArgs,
 };
+use crate::doctor;
 use crate::elevate;
 use crate::install::{
     companion_binary, found_browsers, manifest, manifest_path, origin_for, plist, read_host_config,
@@ -218,7 +219,7 @@ fn add(layout: &Layout, a: &AddArgs) -> Done {
     Ok(())
 }
 
-fn project_key(project: &str) -> Result<String, Fail> {
+pub(crate) fn project_key(project: &str) -> Result<String, Fail> {
     if project.starts_with("p_") {
         Ok(project.to_owned())
     } else {
@@ -435,10 +436,27 @@ fn print_env(e: &EnvShown) {
         "shell      {}",
         e.shell.as_deref().unwrap_or("unknown (SHELL is not set)")
     );
+    for dir in &e.path_add {
+        println!("added      PATH {dir} (every project, in front)");
+    }
+    for name in &e.keep {
+        println!("kept       {name} (taken from your login shell at a capture)");
+    }
+    for p in &e.projects {
+        for dir in &p.path_add {
+            println!(
+                "project    {} ({}): PATH {dir} (in front)",
+                p.id, p.display_path
+            );
+        }
+        for (k, v) in &p.keep {
+            println!("project    {} ({}): {k}={v}", p.id, p.display_path);
+        }
+    }
 }
 
 fn env(layout: &Layout, a: &EnvArgs) -> Done {
-    match a.command {
+    match &a.command {
         EnvCommand::Capture => {
             let e: EnvShown = parse(admin(layout, &AdminRequest::EnvCapture)?)?;
             println!("Captured from your login shell:");
@@ -446,6 +464,65 @@ fn env(layout: &Layout, a: &EnvArgs) -> Done {
         }
         EnvCommand::Show => {
             let e: EnvShown = parse(admin(layout, &AdminRequest::EnvShow)?)?;
+            print_env(&e);
+        }
+        EnvCommand::PathAdd(a) => {
+            let folder = absolute(&a.folder)?;
+            let project = a.project.as_deref().map(project_key).transpose()?;
+            let e: EnvShown = parse(admin(
+                layout,
+                &AdminRequest::EnvPathAdd {
+                    folder: folder.to_string_lossy().into_owned(),
+                    project,
+                    inside_project: a.inside_project,
+                    remove: a.remove,
+                    tty: elevate::has_terminal(),
+                },
+            )?)?;
+            if a.remove {
+                println!("Took {} away from PATH.", folder.display());
+            } else {
+                println!(
+                    "{} is in front of PATH for {} when git and its hooks run. To undo: the same command with --remove",
+                    folder.display(),
+                    if a.project.is_some() {
+                        "this project"
+                    } else {
+                        "every project"
+                    }
+                );
+            }
+            print_env(&e);
+        }
+        EnvCommand::Keep(a) => {
+            let (name, value) = match a.name.split_once('=') {
+                Some((n, v)) => (n.to_owned(), Some(v.to_owned())),
+                None => (a.name.clone(), None),
+            };
+            let project = a.project.as_deref().map(project_key).transpose()?;
+            let e: EnvShown = parse(admin(
+                layout,
+                &AdminRequest::EnvKeep {
+                    name: name.clone(),
+                    value: value.clone(),
+                    project,
+                    remove: a.remove,
+                    tty: elevate::has_terminal(),
+                },
+            )?)?;
+            if a.remove {
+                println!("Forgot {name}.");
+            } else if value.is_some() {
+                println!(
+                    "{name} is set for this project when git and its hooks run. To undo: devtab env keep --project \
+                     <PATH|ID> --remove {name}"
+                );
+            } else {
+                println!(
+                    "{name} is taken from your login shell at the next capture: run `devtab env capture`. To undo: \
+                     devtab env keep --remove {name}"
+                );
+            }
             print_env(&e);
         }
     }
@@ -577,6 +654,9 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
 }
 
 fn doctor(layout: &Layout, a: &DoctorArgs) -> Done {
+    if let Some(project) = &a.commit {
+        return doctor::commit(layout, project);
+    }
     let mut failed = false;
     for c in local_checks(layout, a.verbose) {
         failed |= c.level == "fail";

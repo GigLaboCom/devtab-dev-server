@@ -57,6 +57,15 @@ pub struct Limits {
     pub snapshot_budget_bytes: u64,
     /// Least free space on the volume of the companion's state or of the project (`disk-low` below it).
     pub disk_floor_bytes: u64,
+    /// Longest a commit with its hooks (and `devtab doctor --commit`) may take, in milliseconds: then git and
+    /// everything it started are stopped (`hook-timeout`).
+    pub commit_timeout_ms: u64,
+    /// Most bytes of a hook's output in an error's `data.output` (the end is kept, the cut marked).
+    pub max_hook_output_bytes: u64,
+    /// Most bytes of git's and the hooks' output streamed by one `git.commit` (the rest is not streamed).
+    pub max_hook_stream_bytes: u64,
+    /// Most paths one `git.commit` or `git.rollback` names (`invalid-params` above it).
+    pub max_git_paths: u64,
 }
 
 impl Default for Limits {
@@ -85,6 +94,10 @@ impl Default for Limits {
             max_folder_files: 2000,
             snapshot_budget_bytes: 2048 * MIB,
             disk_floor_bytes: 2048 * MIB,
+            commit_timeout_ms: 5 * 60 * 1000,
+            max_hook_output_bytes: 64 * 1024,
+            max_hook_stream_bytes: MIB,
+            max_git_paths: 5000,
         }
     }
 }

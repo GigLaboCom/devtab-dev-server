@@ -1,6 +1,7 @@
 //! The methods of this companion: each one's parameters and result. Parameters are strict — an unknown field is
 //! `invalid-params`. The methods read, change what the companion knows about a project (its class, whether it is
-//! added), or write files in a writable ("mine") project through the write policy.
+//! added), write files in a writable ("mine") project through the write policy, or commit, roll back and undo a
+//! commit there with the companion's own git.
 
 // The structs mirror the wire format, where flags are plain booleans.
 #![allow(clippy::struct_excessive_bools)]
@@ -348,6 +349,9 @@ pub struct StatusFile {
     /// byte order mark, `\n` line ends) — the same hash as `file.read.hash` and `git.hunks.diskHash`. Null when
     /// the file is deleted, not a regular file, binary or above the text limit.
     pub disk_hash: Option<String>,
+    /// For a regular file that has no `diskHash` (binary, or above the text limit): SHA-256 (hex) of its bytes, so
+    /// that a commit or rollback can tell it changed since it was shown. Null otherwise.
+    pub disk_bytes_hash: Option<String>,
 }
 
 /// `git.status`.
@@ -466,7 +470,8 @@ pub struct GitHunks {
     pub disk_hash: Option<String>,
     /// Whether hunks can be selected one by one.
     pub chunkable: bool,
-    /// Why not, when `chunkable` is false: `binary`, `not-utf8`, `conflicted`, `renamed`, `deleted`.
+    /// Why not, when `chunkable` is false: `binary`, `not-utf8`, `conflicted`, `renamed`, `deleted`,
+    /// `submodule`, `line-ends` (a line ends with a lone carriage return). Such a file is committed whole.
     pub reason: Option<String>,
 }
 
@@ -730,4 +735,131 @@ pub struct Deleted {
     pub trashed: bool,
     /// How many files went to the Trash.
     pub files: u32,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// git writes (a writable project only; the companion's own git, §6)
+
+/// One checked entry of `git.commit`: a whole file, or chosen hunks of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Selected {
+    pub path: RelPath,
+    /// Indices of `git.hunks` (HEAD → disk) to commit; absent for the whole file. Not empty when present.
+    #[serde(default)]
+    pub chunks: Option<Vec<u32>>,
+}
+
+/// The version of a file the page showed, from `git.status` (or `git.hunks`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExpectedFile {
+    pub path: RelPath,
+    /// `git.status.diskHash` as shown: the text's hash, or null (deleted, binary, above the text limit).
+    pub disk_hash: Option<String>,
+    /// `git.status.diskBytesHash` as shown, for a file without a text hash (binary, above the text limit).
+    #[serde(default)]
+    pub disk_bytes_hash: Option<String>,
+}
+
+/// What the page showed when the person pressed Commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitExpect {
+    /// `git.status.headSha` (null on a branch without commits).
+    pub head_sha: Option<String>,
+    /// One entry for every checked path.
+    pub files: Vec<ExpectedFile>,
+}
+
+/// `git.commit` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitParams {
+    pub project: ProjectId,
+    /// The commit message (git's `--cleanup=whitespace` applies; not empty after it).
+    pub message: String,
+    pub selection: Vec<Selected>,
+    /// "Run Git hooks": false commits with `--no-verify`, which skips `pre-commit` and `commit-msg` only —
+    /// `prepare-commit-msg` and `post-commit` run all the same.
+    pub run_hooks: bool,
+    pub expect: CommitExpect,
+}
+
+/// One `stream` frame of `git.commit`: output of git and the hooks, in the order it came.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitOutput {
+    pub text: String,
+}
+
+/// `git.commit`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitResult {
+    /// The new commit.
+    pub sha: String,
+    /// Paths a hook changed in the commit itself (the tree after the hooks differs from what was checked).
+    pub hook_changed_commit: Vec<RelPath>,
+    /// Files on disk a hook changed while the commit ran.
+    pub changed_after: Vec<RelPath>,
+    /// Committed paths whose entry in the person's index was left as it was: a version staged from a terminal
+    /// that is neither the old HEAD's nor the committed one.
+    pub index_kept: Vec<RelPath>,
+    /// The hooks that were skipped (`--no-verify`): empty when `runHooks` was true.
+    pub hooks_skipped: Vec<String>,
+}
+
+/// What the page showed when the person chose Rollback.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RollbackExpect {
+    /// One entry for every path.
+    pub files: Vec<ExpectedFile>,
+}
+
+/// `git.rollback` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RollbackParams {
+    pub project: ProjectId,
+    /// Files to bring back to HEAD, whole.
+    pub paths: Vec<RelPath>,
+    /// "Delete local copies of added files": new files go to the Trash (through the deletion policy).
+    pub delete_added: bool,
+    pub expect: RollbackExpect,
+}
+
+/// `git.rollback`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RolledBack {
+    /// Paths brought back to HEAD (a new file: taken out of the index, kept on disk).
+    pub rolled_back: Vec<RelPath>,
+    /// New files moved to the Trash.
+    pub trashed: Vec<RelPath>,
+}
+
+/// `git.undoCommit` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UndoParams {
+    pub project: ProjectId,
+    /// The commit the page shows as the last one (`git.status.headSha`).
+    pub head_sha: String,
+}
+
+/// `git.undoCommit`: the undone commit's message (for the message field) and its paths, now uncommitted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UndoneCommit {
+    pub message: String,
+    pub paths: Vec<RelPath>,
+}
+
+/// `git.messages`: the project's recent commit messages, newest first (at most 20).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitMessages {
+    pub messages: Vec<String>,
 }

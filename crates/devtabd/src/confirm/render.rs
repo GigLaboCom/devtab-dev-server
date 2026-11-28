@@ -114,6 +114,10 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
             "Capture the environment?",
             "to capture your login shell's environment",
         ),
+        Asked::ChangeEnv => (
+            "Change the environment of a project's hooks?",
+            "to change the environment git and the hooks of a project run with",
+        ),
     };
     let mut lines = vec![format!("{from} {action}.")];
     if asked == Asked::CaptureEnv {
@@ -162,12 +166,17 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
         Asked::MakeWritable => {
             "Writable (\"mine\"): the page can change, create and rename files here — files that run code too \
              (hooks, .envrc, package.json); only .git and secrets stay closed, and a copy of each file is kept before \
-             it is written. Later companion versions also commit and push, and a commit runs this repository's \
-             hooks."
+             it is written. The page can also commit here: a commit runs this repository's hooks with the \
+             environment captured from your login shell. Later companion versions also push."
                 .to_owned()
         }
         Asked::TrustFolder => {
             "Every project you or the page add inside this folder becomes writable (\"mine\") without asking."
+                .to_owned()
+        }
+        Asked::ChangeEnv => {
+            "When this project commits, git and its hooks run with what you add here: a folder in front of PATH, or \
+             a variable with its value."
                 .to_owned()
         }
         Asked::CaptureEnv => String::new(),
@@ -369,8 +378,8 @@ mod tests {
             "  This repository's config names programs: core.fsmonitor",
             "Writable (\"mine\"): the page can change, create and rename files here — files that run code too \
              (hooks, .envrc, package.json); only .git and secrets stay closed, and a copy of each file is kept before \
-             it is written. Later companion versions also commit and push, and a commit runs this repository's \
-             hooks.",
+             it is written. The page can also commit here: a commit runs this repository's hooks with the \
+             environment captured from your login shell. Later companion versions also push.",
             "  [ ] Trust all projects in ~/work/mono/packages (not ticked)",
         ];
         assert_eq!(p.lines, expected);

@@ -109,6 +109,25 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(path-add)
+_arguments "${_arguments_options[@]}" : \
+'--project=[Only for this project\: its folder or its id from \`devtab list\` (default\: every project)]:PATH|ID:_default' \
+'--inside-project[Allow a folder inside an added project (hooks would run programs from the project'\''s files)]' \
+'--remove[Take the folder away instead]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':folder -- The folder to put in front of PATH (absolute, or relative to the current folder):_files' \
+&& ret=0
+;;
+(keep)
+_arguments "${_arguments_options[@]}" : \
+'--project=[Only for this project\: its folder or its id from \`devtab list\`]:PATH|ID:_default' \
+'--remove[Forget the name instead (give the name only)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':name -- NAME to take from your login shell (every project), or NAME=VALUE with --project:_default' \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_devtab__subcmd__env__subcmd__help_commands" \
@@ -126,6 +145,14 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (show)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(path-add)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(keep)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -149,6 +176,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (doctor)
 _arguments "${_arguments_options[@]}" : \
+'--commit=[Also check a writable project'\''s commit\: its environment, its hooks, and a real run of its pre-commit hook (the project'\''s folder or its id)]:PATH|ID:_default' \
 '--verbose[Also print project folders and file paths]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
@@ -264,6 +292,14 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(path-add)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(keep)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
         esac
     ;;
 esac
@@ -327,7 +363,7 @@ _devtab_commands() {
 'list:List the projects with their class, state and folder' \
 'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
 'untrust:Stop trusting a folder; projects writable only through it become read-only' \
-'env:The environment git hooks will run with\: capture it, show it' \
+'env:The environment git and its hooks run with\: capture it, show it, add folders and variables' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -365,7 +401,9 @@ _devtab__subcmd__doctor_commands() {
 _devtab__subcmd__env_commands() {
     local commands; commands=(
 'capture:Capture PATH and named variables from your login shell now' \
-'show:Print the captured environment' \
+'show:Print the captured environment and what was added to it' \
+'path-add:Put a folder in front of PATH for git and its hooks, in every project or one' \
+'keep:Keep a variable for git and its hooks\: a name from your login shell, or NAME=VALUE for one project' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab env commands' commands "$@"
@@ -379,7 +417,9 @@ _devtab__subcmd__env__subcmd__capture_commands() {
 _devtab__subcmd__env__subcmd__help_commands() {
     local commands; commands=(
 'capture:Capture PATH and named variables from your login shell now' \
-'show:Print the captured environment' \
+'show:Print the captured environment and what was added to it' \
+'path-add:Put a folder in front of PATH for git and its hooks, in every project or one' \
+'keep:Keep a variable for git and its hooks\: a name from your login shell, or NAME=VALUE for one project' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab env help commands' commands "$@"
@@ -394,10 +434,30 @@ _devtab__subcmd__env__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'devtab env help help commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__env__subcmd__help__subcmd__keep_commands] )) ||
+_devtab__subcmd__env__subcmd__help__subcmd__keep_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab env help keep commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__env__subcmd__help__subcmd__path-add_commands] )) ||
+_devtab__subcmd__env__subcmd__help__subcmd__path-add_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab env help path-add commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__env__subcmd__help__subcmd__show_commands] )) ||
 _devtab__subcmd__env__subcmd__help__subcmd__show_commands() {
     local commands; commands=()
     _describe -t commands 'devtab env help show commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__env__subcmd__keep_commands] )) ||
+_devtab__subcmd__env__subcmd__keep_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab env keep commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__env__subcmd__path-add_commands] )) ||
+_devtab__subcmd__env__subcmd__path-add_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab env path-add commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__env__subcmd__show_commands] )) ||
 _devtab__subcmd__env__subcmd__show_commands() {
@@ -414,7 +474,7 @@ _devtab__subcmd__help_commands() {
 'list:List the projects with their class, state and folder' \
 'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
 'untrust:Stop trusting a folder; projects writable only through it become read-only' \
-'env:The environment git hooks will run with\: capture it, show it' \
+'env:The environment git and its hooks run with\: capture it, show it, add folders and variables' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -452,7 +512,9 @@ _devtab__subcmd__help__subcmd__doctor_commands() {
 _devtab__subcmd__help__subcmd__env_commands() {
     local commands; commands=(
 'capture:Capture PATH and named variables from your login shell now' \
-'show:Print the captured environment' \
+'show:Print the captured environment and what was added to it' \
+'path-add:Put a folder in front of PATH for git and its hooks, in every project or one' \
+'keep:Keep a variable for git and its hooks\: a name from your login shell, or NAME=VALUE for one project' \
     )
     _describe -t commands 'devtab help env commands' commands "$@"
 }
@@ -460,6 +522,16 @@ _devtab__subcmd__help__subcmd__env_commands() {
 _devtab__subcmd__help__subcmd__env__subcmd__capture_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help env capture commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__env__subcmd__keep_commands] )) ||
+_devtab__subcmd__help__subcmd__env__subcmd__keep_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help env keep commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__env__subcmd__path-add_commands] )) ||
+_devtab__subcmd__help__subcmd__env__subcmd__path-add_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help env path-add commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__env__subcmd__show_commands] )) ||
 _devtab__subcmd__help__subcmd__env__subcmd__show_commands() {

@@ -1,6 +1,7 @@
 //! `config.toml` (0600): the projects with their canonical roots and classes, the ids of removed projects (a
-//! project added again gets its id back), the trusted folders, the environment captured from the login shell, the
-//! server binary and the deletion policy. Versioned.
+//! project added again gets its id back), the trusted folders, the environment captured from the login shell and
+//! what the person added to it (`devtab env path-add`, `devtab env keep`, also per project), the server binary and
+//! the deletion policy. Versioned.
 
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
@@ -26,6 +27,10 @@ pub struct Config {
     /// The environment captured from the person's login shell (`devtab init`, `devtab env capture`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<CapturedEnv>,
+    /// What the person added to the environment of git and its hooks for every project (`devtab env path-add`,
+    /// `devtab env keep NAME`).
+    #[serde(default, skip_serializing_if = "GlobalEnv::is_empty")]
+    pub env_add: GlobalEnv,
     #[serde(default)]
     pub projects: Vec<ProjectEntry>,
     #[serde(default)]
@@ -61,6 +66,43 @@ pub struct ProjectEntry {
     pub class: ProjectClass,
     pub via: Via,
     pub added_ms: u64,
+    /// What the person added to the environment of git and its hooks for this project only.
+    #[serde(default, skip_serializing_if = "ProjectEnv::is_empty")]
+    pub env: ProjectEnv,
+}
+
+/// Additions to the environment for every project: folders in front of the captured `PATH`, and names taken from
+/// the login shell at the next capture besides `PATH`, `LANG`, `LC_CTYPE` and `GNUPGHOME`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalEnv {
+    #[serde(default)]
+    pub path_add: Vec<String>,
+    #[serde(default)]
+    pub keep: Vec<String>,
+}
+
+impl GlobalEnv {
+    pub fn is_empty(&self) -> bool {
+        self.path_add.is_empty() && self.keep.is_empty()
+    }
+}
+
+/// Additions to the environment of one project: folders in front of `PATH` (what a version manager gives only
+/// inside the project) and variables with their values (what direnv would set there).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectEnv {
+    #[serde(default)]
+    pub path_add: Vec<String>,
+    #[serde(default)]
+    pub keep: BTreeMap<String, String>,
+}
+
+impl ProjectEnv {
+    pub fn is_empty(&self) -> bool {
+        self.path_add.is_empty() && self.keep.is_empty()
+    }
 }
 
 /// A trusted folder.
@@ -105,6 +147,7 @@ impl Default for Config {
             server: ServerSection::default(),
             limits: Limits::default(),
             env: None,
+            env_add: GlobalEnv::default(),
             projects: Vec::new(),
             removed: Vec::new(),
             locations: Vec::new(),
@@ -262,7 +305,15 @@ mod tests {
             class: ProjectClass::Mine,
             via: Via::Dialog,
             added_ms: 1,
+            env: ProjectEnv {
+                path_add: vec!["/opt/tools/bin".into()],
+                keep: [("NODE_ENV".to_owned(), "test".to_owned())].into(),
+            },
         });
+        c.env_add = GlobalEnv {
+            path_add: vec!["/opt/shared/bin".into()],
+            keep: vec!["JAVA_HOME".into()],
+        };
         c.locations.push(LocationEntry {
             id: "l_abcdefgh23".into(),
             path: "/r".into(),

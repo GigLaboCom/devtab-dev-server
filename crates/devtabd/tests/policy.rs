@@ -87,13 +87,19 @@ fn an_unsupported_api_version_is_refused_with_the_supported_list() {
 fn methods_outside_the_allowlist_do_not_exist_for_the_browser() {
     let h = Harness::new("methods");
     for method in [
-        // Stage 5 added file.save, file.create, folder.create, file.rename and file.delete (see `writes`).
+        // Stage 5 added file.save, file.create, folder.create, file.rename and file.delete (see `writes`); stage 6
+        // added git.commit, git.rollback, git.undoCommit and git.messages (see `git_write.rs`). No push, no amend,
+        // no explicit index, no restore.
         "file.write",
         "file.remove",
         "folder.delete",
-        "git.commit",
         "git.push",
-        "git.rollback",
+        "git.amend",
+        "git.stage",
+        "git.unstage",
+        "git.discard",
+        "git.commitAmend",
+        "git.Commit",
         "history.restore",
         // Stage 4 added project.requestAdd, project.requestMine, project.setView, project.remove,
         // locations.list and env.requestCapture; nothing that trusts a folder or adds without asking exists.

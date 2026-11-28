@@ -49,8 +49,37 @@ pub enum AdminRequest {
     Untrust { location: String },
     /// Capture the environment from the login shell now.
     EnvCapture,
-    /// The captured environment.
+    /// The captured environment and what was added to it.
     EnvShow,
+    /// Put a folder in front of `PATH` for git and its hooks: for every project, or for one (`project`: its root,
+    /// absolute, or its id); `remove` takes it away. A folder inside an added project needs `inside_project`.
+    EnvPathAdd {
+        folder: String,
+        #[serde(default)]
+        project: Option<String>,
+        #[serde(default)]
+        inside_project: bool,
+        #[serde(default)]
+        remove: bool,
+        #[serde(default)]
+        tty: bool,
+    },
+    /// Keep a variable for git and its hooks: for every project a name taken from the login shell at the next
+    /// capture (`value` absent), for one project a name with its value; `remove` forgets it.
+    EnvKeep {
+        name: String,
+        #[serde(default)]
+        value: Option<String>,
+        #[serde(default)]
+        project: Option<String>,
+        #[serde(default)]
+        remove: bool,
+        #[serde(default)]
+        tty: bool,
+    },
+    /// Run a writable project's `pre-commit` hook as a commit would (`devtab doctor --commit`): the composed
+    /// environment, a temporary index holding HEAD, the time limit.
+    DoctorCommit { project: String },
     /// Accept the page's requests for a confirmation again (after three declines in ten minutes).
     ResumeRequests,
     /// What `devtab doctor` checks inside the supervisor.
@@ -183,6 +212,55 @@ pub struct EnvShown {
     pub git: Option<String>,
     /// The login shell the supervisor runs to capture.
     pub shell: Option<String>,
+    /// Folders put in front of `PATH` for every project (`devtab env path-add`).
+    #[serde(default)]
+    pub path_add: Vec<String>,
+    /// Names taken from the login shell besides the four (`devtab env keep NAME`).
+    #[serde(default)]
+    pub keep: Vec<String>,
+    /// What was added for single projects.
+    #[serde(default)]
+    pub projects: Vec<ProjectEnvLine>,
+}
+
+/// What was added to the environment of one project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectEnvLine {
+    pub id: String,
+    pub display_path: String,
+    pub path_add: Vec<String>,
+    /// Names with their values.
+    pub keep: Vec<(String, String)>,
+}
+
+/// The answer of `doctor-commit`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitCheck {
+    pub id: String,
+    pub display_path: String,
+    /// The git that runs.
+    pub git: String,
+    /// The folders of the composed `PATH`.
+    pub path: Vec<String>,
+    /// When the environment was captured; `None`: the default `PATH` is used.
+    pub captured_at: Option<u64>,
+    /// The names of the composed environment (values are not shown: they may be private).
+    pub names: Vec<String>,
+    /// The commit hooks present (`pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`).
+    pub hooks: Vec<String>,
+    /// Whether `pre-commit` ran.
+    pub ran: bool,
+    /// Its exit code (`None`: stopped, or it did not run).
+    pub exit_code: Option<i32>,
+    /// It ran out of time and was stopped.
+    pub timed_out: bool,
+    pub ms: u64,
+    /// The end of its output.
+    pub output: String,
+    /// The program it could not find, if that is why it failed.
+    pub tool_missing: Option<String>,
 }
 
 /// One check of `doctor`, as the supervisor sees it.

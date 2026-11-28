@@ -2,18 +2,20 @@
 .el .ds Aq '
 .TH devtab-env 1  "devtab-env " 
 .SH NAME
-devtab\-env \- The environment git hooks will run with: capture it, show it
+devtab\-env \- The environment git and its hooks run with: capture it, show it, add folders and variables
 .SH SYNOPSIS
 \fBdevtab env\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
-Later companion versions commit with git, and git runs the repository\*(Aqs hooks; hooks need your tools (node, npx, linters) on PATH. The companion takes PATH and a few named variables from your login shell once, when you say so, and keeps them; it never reads your shell in the background.
+When the Projects page commits in a writable project, the companion runs your git, and git runs the repository\*(Aqs hooks; hooks need your tools (node, npx, linters) on PATH. The companion takes PATH and a few named variables from your login shell once, when you say so, and keeps them; it never reads your shell in the background. Git and the hooks get only: the captured PATH, LANG, LC_CTYPE and GNUPGHOME, the names you keep, HOME, USER, LOGNAME, SHELL, TMPDIR, SSH_AUTH_SOCK, GIT_TERMINAL_PROMPT=0, GIT_EDITOR=:, GIT_PAGER=cat and SSH_ASKPASS_REQUIRE=never.
 .PP
-  devtab env capture   run your login shell now and keep PATH, LANG, LC_CTYPE, GNUPGHOME
-  devtab env show      print what was captured
+  devtab env capture    run your login shell now and keep PATH, LANG, LC_CTYPE, GNUPGHOME (and kept names)
+  devtab env show       print what was captured and added
+  devtab env path\-add   put a folder in front of PATH, for every project or one
+  devtab env keep       keep a variable: a name from your shell, or NAME=VALUE for one project
 .PP
-What changes on this machine: `capture` writes the captured values to config.toml; `show` changes nothing.
+What changes on this machine: `capture`, `path\-add` and `keep` write config.toml; `show` changes nothing.
 .PP
-To undo: capture again after changing your shell\*(Aqs startup files.
+To undo: capture again after changing your shell\*(Aqs startup files; `path\-add \-\-remove`, `keep \-\-remove`.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -24,7 +26,13 @@ devtab\-env\-capture(1)
 Capture PATH and named variables from your login shell now
 .TP
 devtab\-env\-show(1)
-Print the captured environment
+Print the captured environment and what was added to it
+.TP
+devtab\-env\-path\-add(1)
+Put a folder in front of PATH for git and its hooks, in every project or one
+.TP
+devtab\-env\-keep(1)
+Keep a variable for git and its hooks: a name from your login shell, or NAME=VALUE for one project
 .TP
 devtab\-env\-help(1)
 Print this message or the help of the given subcommand(s)
@@ -32,5 +40,7 @@ Print this message or the help of the given subcommand(s)
 Examples:
   $ devtab env capture
   $ devtab env show
+  $ devtab env path\-add \-\-project . ~/.nvm/versions/node/v22.12.0/bin
+  $ devtab env keep \-\-project . NODE_ENV=development
 
-Exit codes: 0 done; 1 the capture failed (the message says why); 4 the companion is not running.
+Exit codes: 0 done; 1 the capture failed or the name or folder is refused (the message says why); 3 refused (a project other than the current folder\*(Aqs without a terminal to confirm on); 4 the companion is not running.

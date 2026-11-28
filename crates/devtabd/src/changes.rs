@@ -11,12 +11,12 @@ use crate::config::{
 };
 use crate::confirm::render::{self, Subject};
 use crate::confirm::{Asked, Confirmer, Origin, Outcome, Request};
-use crate::env::capture;
+use crate::env::{capture, compose};
 use crate::policy::classes::{self, Channel, Need, RootFacts};
 use crate::policy::locations::{self, FolderRules};
 use crate::policy::roots::{self, RootRules};
 use crate::state::{Supervisor, lock};
-use devtab_companion_api::admin::{EnvShown, LocationLine, Trusted};
+use devtab_companion_api::admin::{EnvShown, LocationLine, ProjectEnvLine, Trusted};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::events::ProjectChanged;
 use devtab_companion_api::methods::{CreatedVia, LocationMode, ProjectClass, Via};
@@ -645,7 +645,7 @@ impl Supervisor {
         Ok(id)
     }
 
-    fn find_project(&self, key: &str) -> Result<String> {
+    pub fn find_project(&self, key: &str) -> Result<String> {
         let config = lock(&self.config);
         let root = std::fs::canonicalize(key).ok();
         config
@@ -893,7 +893,7 @@ impl Supervisor {
     // -----------------------------------------------------------------------------------------------------------
     // The environment
 
-    /// The captured environment.
+    /// The captured environment and what was added to it.
     pub fn env_shown(&self) -> EnvShown {
         let config = lock(&self.config);
         let env = config.env.as_ref();
@@ -907,7 +907,206 @@ impl Supervisor {
                 .and_then(|e| e.git.as_ref())
                 .map(|g| g.to_string_lossy().into_owned()),
             shell: self.login_shell().map(|s| s.to_string_lossy().into_owned()),
+            path_add: config.env_add.path_add.clone(),
+            keep: config.env_add.keep.clone(),
+            projects: config
+                .projects
+                .iter()
+                .filter(|p| !p.env.is_empty())
+                .map(|p| ProjectEnvLine {
+                    id: p.id.clone(),
+                    display_path: self.display(&p.root),
+                    path_add: p.env.path_add.clone(),
+                    keep: p
+                        .env
+                        .keep
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                })
+                .collect(),
         }
+    }
+
+    /// The project an environment command names, confirmed on the terminal when it is not the caller's current
+    /// project (§3.3, S2). Returns its id and how it was confirmed.
+    fn env_project(
+        &self,
+        key: &str,
+        ctx: &Ctx<'_>,
+        command: &str,
+    ) -> Result<(String, &'static str)> {
+        let id = self.find_project(key)?;
+        let root = lock(&self.config)
+            .project(&id)
+            .map(|p| p.root.clone())
+            .ok_or_else(|| ChangeError::Failed("the project went away meanwhile".into()))?;
+        let current = match &ctx.caller {
+            Caller::Terminal { cwd: Some(cwd) } => {
+                let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.clone());
+                cwd.starts_with(&root)
+                    || ctx.channel_for(&root, &self.layout.home) == Channel::TerminalCwd
+            }
+            _ => false,
+        };
+        if current {
+            return Ok((id, "terminal-cwd"));
+        }
+        let command = format!(
+            "cd {} && devtab env {command}",
+            shell_word(&self.display(&root))
+        );
+        let _busy = self.gate(ctx, &command)?;
+        let (location_name, nested_in, _, _) = self.root_context(&root);
+        let subject = self.subject(&root, (location_name, nested_in));
+        self.ask(
+            ctx,
+            Asked::ChangeEnv,
+            &subject,
+            &root.to_string_lossy(),
+            &command,
+        )?;
+        Ok((id, "tty"))
+    }
+
+    /// `devtab env path-add [--project] [--inside-project] [--remove] <folder>`.
+    pub fn env_path_add(
+        &self,
+        folder: &str,
+        project: Option<&str>,
+        inside_project: bool,
+        remove: bool,
+        ctx: &Ctx<'_>,
+    ) -> Result<EnvShown> {
+        let trimmed = folder.trim_end_matches('/');
+        let folder = if trimmed.is_empty() && !folder.is_empty() {
+            "/"
+        } else {
+            trimmed
+        };
+        if !remove {
+            let roots: Vec<PathBuf> = lock(&self.config)
+                .projects
+                .iter()
+                .map(|p| p.root.clone())
+                .collect();
+            compose::check_folder(folder, &roots, inside_project)
+                .map_err(|e| ChangeError::Refused(e.0))?;
+        }
+        let (id, by) = match project {
+            Some(key) => {
+                let (id, by) = self.env_project(key, ctx, "path-add …")?;
+                (Some(id), by)
+            }
+            None => (None, "terminal"),
+        };
+        self.change(ctx, "env.path-add", by, |cfg| {
+            let list = match &id {
+                Some(id) => {
+                    &mut cfg
+                        .projects
+                        .iter_mut()
+                        .find(|p| &p.id == id)
+                        .ok_or_else(|| {
+                            ChangeError::Failed("the project went away meanwhile".into())
+                        })?
+                        .env
+                        .path_add
+                }
+                None => &mut cfg.env_add.path_add,
+            };
+            if remove {
+                list.retain(|e| e != folder);
+            } else if !list.iter().any(|e| e == folder) {
+                list.insert(0, folder.to_owned());
+            }
+            Ok(())
+        })?;
+        self.journal.record_detail(
+            ctx.journal_channel(),
+            "env.path-add",
+            id.as_deref(),
+            "ok",
+            0,
+            Some(json!({"remove": remove, "by": by})),
+        );
+        Ok(self.env_shown())
+    }
+
+    /// `devtab env keep [--project] [--remove] NAME[=VALUE]`.
+    pub fn env_keep(
+        &self,
+        name: &str,
+        value: Option<&str>,
+        project: Option<&str>,
+        remove: bool,
+        ctx: &Ctx<'_>,
+    ) -> Result<EnvShown> {
+        compose::check_name(name).map_err(|e| ChangeError::Refused(e.0))?;
+        if let Some(v) = value {
+            compose::check_value(v).map_err(|e| ChangeError::Refused(e.0))?;
+        }
+        match (project, value, remove) {
+            (None, Some(_), false) => {
+                return Err(ChangeError::Refused(
+                    "for every project only a name is kept, its value taken from your login shell at the next \
+                     capture; a value is given for one project: --project <PATH|ID> NAME=VALUE"
+                        .into(),
+                ));
+            }
+            (Some(_), None, false) => {
+                return Err(ChangeError::Refused(
+                    "for one project give the value too: NAME=VALUE".into(),
+                ));
+            }
+            _ => {}
+        }
+        let (id, by) = match project {
+            Some(key) => {
+                let (id, by) = self.env_project(key, ctx, "keep …")?;
+                (Some(id), by)
+            }
+            None => (None, "terminal"),
+        };
+        self.change(ctx, "env.keep", by, |cfg| {
+            match &id {
+                Some(id) => {
+                    let env = &mut cfg
+                        .projects
+                        .iter_mut()
+                        .find(|p| &p.id == id)
+                        .ok_or_else(|| {
+                            ChangeError::Failed("the project went away meanwhile".into())
+                        })?
+                        .env;
+                    if remove {
+                        env.keep.remove(name);
+                    } else if let Some(v) = value {
+                        env.keep.insert(name.to_owned(), v.to_owned());
+                    }
+                }
+                None => {
+                    if remove {
+                        cfg.env_add.keep.retain(|k| k != name);
+                        if let Some(env) = cfg.env.as_mut() {
+                            env.vars.remove(name);
+                        }
+                    } else if !cfg.env_add.keep.iter().any(|k| k == name) {
+                        cfg.env_add.keep.push(name.to_owned());
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        self.journal.record_detail(
+            ctx.journal_channel(),
+            "env.keep",
+            id.as_deref(),
+            "ok",
+            0,
+            Some(json!({"name": name, "remove": remove, "by": by})),
+        );
+        Ok(self.env_shown())
     }
 
     /// `devtab env capture` (no window: the person typed it) and `env.requestCapture` (after the window).
@@ -931,7 +1130,8 @@ impl Supervisor {
             .ok_or_else(|| ChangeError::Failed(capture::CaptureError::NoShell.to_string()))?;
         let limit = *lock(&self.capture_limit);
         let started = self.clock.now_ms();
-        let captured = capture::capture(&shell, &self.layout.home, limit)
+        let extra = lock(&self.config).env_add.keep.clone();
+        let captured = capture::capture(&shell, &self.layout.home, limit, &extra)
             .map_err(|e| ChangeError::Failed(e.to_string()))?;
         let now = self.clock.now_ms();
         let names: Vec<String> = captured.vars.keys().cloned().collect();
@@ -1021,6 +1221,7 @@ fn insert(
         class,
         via,
         added_ms: now,
+        env: crate::config::ProjectEnv::default(),
     });
     Ok(id)
 }

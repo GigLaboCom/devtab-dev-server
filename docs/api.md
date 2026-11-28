@@ -29,6 +29,7 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | Limit | Value |
 |---|---|
 | `binarySniffBytes` | 8192 |
+| `commitTimeoutMs` | 300000 |
 | `diskFloorBytes` | 2147483648 |
 | `editSessionMs` | 600000 |
 | `maxBrowserConnections` | 4 |
@@ -36,7 +37,10 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxFindResults` | 100 |
 | `maxFolderFiles` | 2000 |
 | `maxFrameBytes` | 921600 |
+| `maxGitPaths` | 5000 |
 | `maxHistoryPage` | 500 |
+| `maxHookOutputBytes` | 65536 |
+| `maxHookStreamBytes` | 1048576 |
 | `maxPathBytes` | 4096 |
 | `maxRequestBytes` | 8388608 |
 | `maxSearchBytes` | 20971520 |
@@ -84,6 +88,22 @@ Before it writes, the companion keeps a "before" copy of what is there (compress
 
 Writes are limited to `limits.writesPerSecond` for the whole companion and one `file.save` of a file per `limits.minSaveIntervalMs` (`rate-limited`).
 
+## Committing
+
+`git.commit`, `git.rollback` and `git.undoCommit` work only in a `mine` project; the server stays restricted and the companion runs the person's own git as a program. One git operation runs at a time in a project (`rate-limited`).
+
+**What is committed** is what the page checked, counted from HEAD: whole files (`selection[].path`; a new file is added, a deleted one removed) and chosen hunks of a file (`selection[].chunks`, indices of `git.hunks`). The companion gathers them in a temporary index in its own state folder; the person's index is not used. Afterwards, the index entry of each committed path moves to the new commit only when it held HEAD's version or exactly the committed one; a version staged from a terminal stays (`indexKept`). Entries of other paths are not touched. Hunks can be chosen only when `git.hunks.chunkable` is true.
+
+**Before anything runs**, `expect` is compared with the repository: HEAD must be `expect.headSha`, and every checked file must still be the version `git.status` showed — `diskHash` for a text, `diskBytesHash` for a binary file or one above the text limit, both null for a deleted file. Otherwise `stale-selection`. A selection with no change against HEAD is `nothing-selected`; a git without `user.name`/`user.email` is `identity-missing` — before any hook runs.
+
+**Hooks** run as they do in a terminal: `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`, with the clean filters, fsmonitor and signing program of the person's configuration. They see the temporary index in `GIT_INDEX_FILE` — exactly what is committed. Their environment holds only the captured `PATH`, `LANG`, `LC_CTYPE`, `GNUPGHOME`, names the person kept (`devtab env keep`), `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `SSH_AUTH_SOCK`, `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=:`, `GIT_PAGER=cat`, `SSH_ASKPASS_REQUIRE=never` and what git itself adds; stdin is empty; descriptors other than 0–2 are closed. `runHooks: false` commits with `--no-verify`: `pre-commit` and `commit-msg` are skipped, `prepare-commit-msg` and `post-commit` still run, and the journal records it. The output of git and the hooks is streamed (`stream` frames with `text`, at most `limits.maxHookStreamBytes`). A commit that runs longer than `limits.commitTimeoutMs`, or that the page cancels, is stopped with everything it started (SIGTERM, then SIGKILL after five seconds) and leaves no lock file behind: `hook-timeout`, `cancelled`. A failed hook is `hook-failed`, or `hook-tool-missing` when it could not find a program; signing is `signing-failed`; a lock of another git is `index-locked`. Nothing is committed in any of these cases.
+
+**Rollback** brings whole files back to HEAD through the write policy, after a "before" copy of each: a changed text file is written with HEAD's text through the server's document layer (keeping its encoding and line ends); a deleted, binary or line-ends-only changed file is restored by the companion's git; the index entry goes back to HEAD. A new file leaves the index and stays on disk; with `deleteAdded` it goes to the Trash through the deletion policy — this version has no Trash, so that is refused (`trash-unavailable`) before anything changes.
+
+**Undo commit** undoes the last commit of the current branch when it is `headSha`, has one parent and no remote branch contains it (`undo-unavailable` otherwise); its changes are uncommitted again, on disk as they were, and its message is returned. Every git the companion runs outside `add`, the commit itself and `git hook run` runs with guard options: nothing a repository's configuration names (fsmonitor, hooks, filters, signature verifiers, external diff) runs. In a `view` project the companion runs no git of its own.
+
+`git.messages` returns the project's last 20 commit messages, kept by the companion (not in its journal).
+
 ## Methods
 
 | Method | Scope | What it does |
@@ -115,8 +135,12 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 | `folder.create` | mine project | Creates a folder (and missing folders on the way); never over an existing one. |
 | `file.rename` | mine project | Renames or moves a file or folder inside the project; both paths go through the write policy; never over an existing entry. |
 | `file.delete` | mine project | Moves a file or folder to the Trash, or refuses with nothing deleted. This version has no Trash: it answers `trash-unavailable` and is not listed in `welcome.methods`. |
+| `git.commit` | mine project | Commits the checked files and hunks (counted from HEAD) with the companion's own git, in a                   temporary index; the person's index keeps what they staged. Hooks run as in a terminal unless                   `runHooks` is false. Streams the output of git and the hooks; cancellable. Streams. |
+| `git.rollback` | mine project | Brings files back to HEAD, whole, through the write policy and with a "before" copy of each; new                   files leave the index, and go to the Trash only with `deleteAdded`. |
+| `git.undoCommit` | mine project | Undoes the last commit of the current branch when no remote branch has it: its changes become                   uncommitted again, its message comes back. |
+| `git.messages` | any project | The project's recent commit messages, newest first (at most 20). |
 
-A method not in this table — including the git writes and restoring from history, which later versions of the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
+A method not in this table — including push and restoring from history, which later versions of the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
 
 ## Events
 
@@ -137,33 +161,34 @@ A method not in this table — including the git writes and restoring from histo
 | `invalid-path` | `—` | this version | The path breaks the path rules: absolute, `.`/`..`/empty segments, `\`, NUL or control characters, too long. |
 | `not-found` | `—` | this version | No such project, file or history point. |
 | `outside-project` | `—` | this version | After canonicalisation the path lies outside the project root (a symlink leading out). |
-| `protected-path` | `{rule}` | this version | The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused. |
+| `protected-path` | `{rule}` | this version | The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused; `git.rollback` does not bring back a file whose restoring would run a filter of the repository (`git-filter`), a submodule (`submodule`) or a symlink (`symlink`). |
 | `secret-file` | `—` | this version | A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting. |
 | `not-mine` | `—` | this version | A method that needs a writable ("mine") project, called in a view project. |
-| `paused` | `—` | later (git writes) | A write while writing is paused. |
+| `paused` | `—` | later (push, restore) | A write while writing is paused. |
 | `binary` | `{size}` | this version | The file is binary: not read, not edited. |
 | `too-large` | `{size, limit}` | this version | The text is above `limits.maxTextBytes`. |
 | `too-many-files` | `{size, limit}` | this version | A folder with too many files for the operation (`limits.maxFolderFiles`). |
 | `conflict` | `{currentHash}` | this version | The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. |
 | `exists` | `—` | this version | Create or rename over an existing file or folder. |
-| `stale-selection` | `{paths}` | later (git writes) | HEAD or files on disk changed since they were shown. |
-| `hunks-unsupported` | `{reason}` | later (git writes) | Hunks of a binary, non-UTF-8 or conflicted file or a submodule. |
-| `nothing-selected` | `—` | later (git writes) | A commit with nothing selected. |
-| `identity-missing` | `—` | later (git writes) | git has no `user.name` / `user.email`. |
-| `hook-failed` | `{hook, exitCode, output}` | later (git writes) | A hook exited with a non-zero code. |
-| `hook-tool-missing` | `{hook, tool, output, pathCapturedAt}` | later (git writes) | A hook could not find a tool (code 127, "command not found"). |
-| `hook-timeout` | `{hook?, afterMs}` | later (git writes) | A hook ran out of time and was stopped. |
-| `index-locked` | `—` | later (git writes) | Someone else holds `.git/index.lock`. |
-| `signing-failed` | `{output}` | later (git writes) | Signing the commit failed. |
-| `undo-unavailable` | `{reason}` | later (git writes) | The last commit cannot be undone. |
-| `push-rejected` | `{remote, branch}` | later (git writes) | The remote branch has new commits (not a fast-forward). |
-| `push-remote-rejected` | `{output}` | later (git writes) | The remote refused the push. |
-| `push-auth-failed` | `{remote}` | later (git writes) | No credentials for the remote. |
-| `push-needs-input` | `{command}` | later (git writes) | git or ssh wanted to ask something in a terminal. |
-| `push-remote-ambiguous` | `{remotes?}` | later (git writes) | No remote can be chosen. |
-| `push-detached` | `—` | later (git writes) | HEAD is detached. |
-| `push-timeout` | `{afterMs?}` | later (git writes) | The push ran out of time. |
-| `push-network` | `—` | later (git writes) | The network is unreachable. |
+| `stale-selection` | `{paths}` | this version | HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`); nothing was done. `paths` names the files that changed (empty when HEAD moved): read the status again. |
+| `hunks-unsupported` | `{reason, path}` | this version | Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, or `new-file`, `does-not-apply`); nothing was committed. |
+| `nothing-selected` | `—` | this version | A commit with nothing checked, or whose checked files hold no change against HEAD. |
+| `identity-missing` | `—` | this version | git has no `user.name` / `user.email` for the repository; checked before any hook runs. git's own text (with a guessed address) is not passed on. |
+| `hook-failed` | `{hook, exitCode, output}` | this version | A hook stopped the commit; nothing was committed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`). |
+| `hook-tool-missing` | `{hook, tool, output, pathCapturedAt}` | this version | A hook could not find a program ("command not found", "No such file or directory"); nothing was committed. `pathCapturedAt` is when the environment's `PATH` was captured (null: never, the default `PATH` was used). |
+| `hook-timeout` | `{hook?, afterMs}` | this version | The commit ran out of time (`limits.commitTimeoutMs`): git and everything it started were stopped, no lock file of it is left; nothing was committed. |
+| `index-locked` | `—` | this version | A lock file of the repository (`.git/index.lock`, a ref's lock) belongs to another git; nothing was done. |
+| `signing-failed` | `{output}` | this version | Signing the commit failed (the signing program of the person's git configuration); nothing was committed. |
+| `undo-unavailable` | `{reason}` | this version | The last commit cannot be undone: `reason` is `moved` (HEAD is not the commit shown), `pushed` (a remote branch has it), `merge`, `root` (the first commit) or `detached` (no branch). |
+| `operation-in-progress` | `{operation}` | this version | A merge, rebase, cherry-pick or revert is in progress in the repository (`operation`): finish it in a terminal; nothing was committed. |
+| `push-rejected` | `{remote, branch}` | later (push, restore) | The remote branch has new commits (not a fast-forward). |
+| `push-remote-rejected` | `{output}` | later (push, restore) | The remote refused the push. |
+| `push-auth-failed` | `{remote}` | later (push, restore) | No credentials for the remote. |
+| `push-needs-input` | `{command}` | later (push, restore) | git or ssh wanted to ask something in a terminal. |
+| `push-remote-ambiguous` | `{remotes?}` | later (push, restore) | No remote can be chosen. |
+| `push-detached` | `—` | later (push, restore) | HEAD is detached. |
+| `push-timeout` | `{afterMs?}` | later (push, restore) | The push ran out of time. |
+| `push-network` | `—` | later (push, restore) | The network is unreachable. |
 | `confirmation-declined` | `—` | this version | The person declined in the companion's window, or did not answer within 120 seconds. |
 | `confirmation-unavailable` | `{reason, command}` | this version | The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead. |
 | `confirmation-busy` | `—` | this version | Another confirmation is already waiting. |
@@ -172,7 +197,7 @@ A method not in this table — including the git writes and restoring from histo
 | `unsupported-version` | `{supported}` | this version | No API version in common (`hello`). |
 | `cancelled` | `—` | this version | The call was cancelled by a `cancel` frame. |
 | `trash-unavailable` | `—` | this version | The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`. |
-| `confirmation-required` | `{reason, files}` | later (git writes) | A commit or push waits for the companion's window. |
+| `confirmation-required` | `{reason, files}` | later (push, restore) | A commit or push waits for the companion's window. |
 | `disk-low` | `{freeBytes, floorBytes, usedBytes, budgetBytes}` | this version | Free disk space is below the floor, or the companion's "before" copies reached their budget; nothing was written. |
 | `not-encodable` | `{encoding}` | this version | The text has characters the file's encoding cannot hold; nothing was written. |
 | `not-running` | `—` | this version | The relay could not reach the supervisor; sent by the relay just before it exits. |

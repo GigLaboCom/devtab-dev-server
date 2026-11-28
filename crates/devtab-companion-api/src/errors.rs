@@ -54,8 +54,8 @@ macro_rules! error_codes {
             }
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
-            /// trusted folders and confirmations), `"files"` (writing files), all sent by this companion; `"write"`
-            /// for the later part of the API (git writes, restore).
+            /// trusted folders and confirmations), `"files"` (writing files), `"git"` (commit, rollback, undo),
+            /// all sent by this companion; `"write"` for the later part of the API (push, restore, pause).
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
             }
@@ -74,7 +74,7 @@ error_codes! {
     InvalidPath = "invalid-path", "—", "read", "The path breaks the path rules: absolute, `.`/`..`/empty segments, `\\`, NUL or control characters, too long.";
     NotFound = "not-found", "—", "read", "No such project, file or history point.";
     OutsideProject = "outside-project", "—", "read", "After canonicalisation the path lies outside the project root (a symlink leading out).";
-    ProtectedPath = "protected-path", "{rule}", "read", "The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused.";
+    ProtectedPath = "protected-path", "{rule}", "read", "The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused; `git.rollback` does not bring back a file whose restoring would run a filter of the repository (`git-filter`), a submodule (`submodule`) or a symlink (`symlink`).";
     SecretFile = "secret-file", "—", "files", "A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting.";
     NotMine = "not-mine", "—", "classes", "A method that needs a writable (\"mine\") project, called in a view project.";
     Paused = "paused", "—", "write", "A write while writing is paused.";
@@ -83,16 +83,17 @@ error_codes! {
     TooManyFiles = "too-many-files", "{size, limit}", "files", "A folder with too many files for the operation (`limits.maxFolderFiles`).";
     Conflict = "conflict", "{currentHash}", "files", "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now.";
     Exists = "exists", "—", "files", "Create or rename over an existing file or folder.";
-    StaleSelection = "stale-selection", "{paths}", "write", "HEAD or files on disk changed since they were shown.";
-    HunksUnsupported = "hunks-unsupported", "{reason}", "write", "Hunks of a binary, non-UTF-8 or conflicted file or a submodule.";
-    NothingSelected = "nothing-selected", "—", "write", "A commit with nothing selected.";
-    IdentityMissing = "identity-missing", "—", "write", "git has no `user.name` / `user.email`.";
-    HookFailed = "hook-failed", "{hook, exitCode, output}", "write", "A hook exited with a non-zero code.";
-    HookToolMissing = "hook-tool-missing", "{hook, tool, output, pathCapturedAt}", "write", "A hook could not find a tool (code 127, \"command not found\").";
-    HookTimeout = "hook-timeout", "{hook?, afterMs}", "write", "A hook ran out of time and was stopped.";
-    IndexLocked = "index-locked", "—", "write", "Someone else holds `.git/index.lock`.";
-    SigningFailed = "signing-failed", "{output}", "write", "Signing the commit failed.";
-    UndoUnavailable = "undo-unavailable", "{reason}", "write", "The last commit cannot be undone.";
+    StaleSelection = "stale-selection", "{paths}", "git", "HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`); nothing was done. `paths` names the files that changed (empty when HEAD moved): read the status again.";
+    HunksUnsupported = "hunks-unsupported", "{reason, path}", "git", "Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, or `new-file`, `does-not-apply`); nothing was committed.";
+    NothingSelected = "nothing-selected", "—", "git", "A commit with nothing checked, or whose checked files hold no change against HEAD.";
+    IdentityMissing = "identity-missing", "—", "git", "git has no `user.name` / `user.email` for the repository; checked before any hook runs. git's own text (with a guessed address) is not passed on.";
+    HookFailed = "hook-failed", "{hook, exitCode, output}", "git", "A hook stopped the commit; nothing was committed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`).";
+    HookToolMissing = "hook-tool-missing", "{hook, tool, output, pathCapturedAt}", "git", "A hook could not find a program (\"command not found\", \"No such file or directory\"); nothing was committed. `pathCapturedAt` is when the environment's `PATH` was captured (null: never, the default `PATH` was used).";
+    HookTimeout = "hook-timeout", "{hook?, afterMs}", "git", "The commit ran out of time (`limits.commitTimeoutMs`): git and everything it started were stopped, no lock file of it is left; nothing was committed.";
+    IndexLocked = "index-locked", "—", "git", "A lock file of the repository (`.git/index.lock`, a ref's lock) belongs to another git; nothing was done.";
+    SigningFailed = "signing-failed", "{output}", "git", "Signing the commit failed (the signing program of the person's git configuration); nothing was committed.";
+    UndoUnavailable = "undo-unavailable", "{reason}", "git", "The last commit cannot be undone: `reason` is `moved` (HEAD is not the commit shown), `pushed` (a remote branch has it), `merge`, `root` (the first commit) or `detached` (no branch).";
+    OperationInProgress = "operation-in-progress", "{operation}", "git", "A merge, rebase, cherry-pick or revert is in progress in the repository (`operation`): finish it in a terminal; nothing was committed.";
     PushRejected = "push-rejected", "{remote, branch}", "write", "The remote branch has new commits (not a fast-forward).";
     PushRemoteRejected = "push-remote-rejected", "{output}", "write", "The remote refused the push.";
     PushAuthFailed = "push-auth-failed", "{remote}", "write", "No credentials for the remote.";

@@ -76,6 +76,12 @@ _devtab() {
             devtab__subcmd__env,help)
                 cmd="devtab__subcmd__env__subcmd__help"
                 ;;
+            devtab__subcmd__env,keep)
+                cmd="devtab__subcmd__env__subcmd__keep"
+                ;;
+            devtab__subcmd__env,path-add)
+                cmd="devtab__subcmd__env__subcmd__path__subcmd__add"
+                ;;
             devtab__subcmd__env,show)
                 cmd="devtab__subcmd__env__subcmd__show"
                 ;;
@@ -84,6 +90,12 @@ _devtab() {
                 ;;
             devtab__subcmd__env__subcmd__help,help)
                 cmd="devtab__subcmd__env__subcmd__help__subcmd__help"
+                ;;
+            devtab__subcmd__env__subcmd__help,keep)
+                cmd="devtab__subcmd__env__subcmd__help__subcmd__keep"
+                ;;
+            devtab__subcmd__env__subcmd__help,path-add)
+                cmd="devtab__subcmd__env__subcmd__help__subcmd__path__subcmd__add"
                 ;;
             devtab__subcmd__env__subcmd__help,show)
                 cmd="devtab__subcmd__env__subcmd__help__subcmd__show"
@@ -144,6 +156,12 @@ _devtab() {
                 ;;
             devtab__subcmd__help__subcmd__env,capture)
                 cmd="devtab__subcmd__help__subcmd__env__subcmd__capture"
+                ;;
+            devtab__subcmd__help__subcmd__env,keep)
+                cmd="devtab__subcmd__help__subcmd__env__subcmd__keep"
+                ;;
+            devtab__subcmd__help__subcmd__env,path-add)
+                cmd="devtab__subcmd__help__subcmd__env__subcmd__path__subcmd__add"
                 ;;
             devtab__subcmd__help__subcmd__env,show)
                 cmd="devtab__subcmd__help__subcmd__env__subcmd__show"
@@ -211,12 +229,16 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__doctor)
-            opts="-h --verbose --help"
+            opts="-h --verbose --commit --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
             case "${prev}" in
+                --commit)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -225,7 +247,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__env)
-            opts="-h --help capture show help"
+            opts="-h --help capture show path-add keep help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -253,7 +275,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__env__subcmd__help)
-            opts="capture show help"
+            opts="capture show path-add keep help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -294,6 +316,34 @@ _devtab() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        devtab__subcmd__env__subcmd__help__subcmd__keep)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__env__subcmd__help__subcmd__path__subcmd__add)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         devtab__subcmd__env__subcmd__help__subcmd__show)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
@@ -301,6 +351,42 @@ _devtab() {
                 return 0
             fi
             case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__env__subcmd__keep)
+            opts="-h --project --remove --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --project)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__env__subcmd__path__subcmd__add)
+            opts="-h --project --inside-project --remove --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --project)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -393,7 +479,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__env)
-            opts="capture show"
+            opts="capture show path-add keep"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -407,6 +493,34 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__env__subcmd__capture)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__env__subcmd__keep)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__env__subcmd__path__subcmd__add)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )

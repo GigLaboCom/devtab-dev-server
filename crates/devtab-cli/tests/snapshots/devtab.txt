@@ -1,6 +1,7 @@
 The DevTab.Dev companion lets the extension's Projects page look at local git repositories: the file
 tree, files, search, status, diffs and local history — and, in writable projects, save, create and
-rename files. Nothing in a project is run.
+rename files, and commit with your git (a commit runs the repository's hooks, as in your terminal).
+Nothing in a read-only project is run.
 
 Each project you add is read-only ("view") or writable ("mine"). In a writable project the page may
 change, create and rename files, never secrets (.env, keys) or anything under .git; the companion
@@ -21,9 +22,9 @@ Commands by group:
   Setting up:       init, install-host
   Projects:         add, read-only, remove, list
   Trusted folders:  trust, untrust
-  Environment:      env capture, env show
+  Environment:      env capture, env show, env path-add, env keep
   Running:          start, stop, status, resume-requests
-  Diagnosing:       doctor, journal, about
+  Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.
@@ -40,7 +41,8 @@ Commands:
   trust            Trust a folder: projects added inside it are writable without asking; or list
                    trusted folders
   untrust          Stop trusting a folder; projects writable only through it become read-only
-  env              The environment git hooks will run with: capture it, show it
+  env              The environment git and its hooks run with: capture it, show it, add folders and
+                   variables
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)

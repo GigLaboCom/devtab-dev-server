@@ -79,6 +79,24 @@ pub struct Supervisor {
     login_shell: Mutex<Option<PathBuf>>,
     /// How long a capture may take.
     pub capture_limit: Mutex<Duration>,
+    /// What the environment of the companion's own git takes from the supervisor itself.
+    git_base: Mutex<crate::env::compose::Base>,
+    /// Projects with a git operation running (commit, rollback, undo): one at a time per project (§4.8).
+    git_busy: Mutex<std::collections::HashSet<String>>,
+    /// The recent commit messages of each project.
+    pub messages: crate::git::messages::Messages,
+}
+
+/// A project's git operation; the project is free again when dropped.
+pub struct GitTurn<'a> {
+    sup: &'a Supervisor,
+    project: String,
+}
+
+impl Drop for GitTurn<'_> {
+    fn drop(&mut self) {
+        lock(&self.sup.git_busy).remove(&self.project);
+    }
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -95,6 +113,8 @@ impl Supervisor {
         relay_path: Option<PathBuf>,
     ) -> Arc<Self> {
         let limits = config.limits.clone();
+        let git_base = crate::env::compose::Base::from_process(&layout.home);
+        let messages = crate::git::messages::Messages::new(layout.messages());
         Arc::new(Self {
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
@@ -122,7 +142,70 @@ impl Supervisor {
             // `run` sets the person's shell; a supervisor built otherwise (tests) runs none until told.
             login_shell: Mutex::new(None),
             capture_limit: Mutex::new(crate::env::capture::LIMIT),
+            git_base: Mutex::new(git_base),
+            git_busy: Mutex::new(std::collections::HashSet::new()),
+            messages,
         })
+    }
+
+    /// Replaces what the companion's git takes from the supervisor itself (tests: a home folder and a git
+    /// configuration of their own; the person's never).
+    pub fn set_git_base(&self, base: crate::env::compose::Base) {
+        *lock(&self.git_base) = base;
+    }
+
+    /// The environment of the companion's own git for a project (§6.3).
+    pub fn composed_env(&self, project: &str) -> crate::env::compose::Composed {
+        let config = lock(&self.config);
+        let roots: Vec<PathBuf> = config.projects.iter().map(|p| p.root.clone()).collect();
+        let project_env = config
+            .project(project)
+            .map(|p| p.env.clone())
+            .unwrap_or_default();
+        crate::env::compose::compose(
+            config.env.as_ref(),
+            &config.env_add,
+            &project_env,
+            &roots,
+            &lock(&self.git_base),
+        )
+    }
+
+    /// The person's git for a project, with its composed environment.
+    pub fn git_for(
+        &self,
+        project: &ProjectCtx,
+    ) -> Result<(crate::git::Git, crate::env::compose::Composed), ErrorBody> {
+        let composed = self.composed_env(&project.id);
+        let git = crate::git::Git::new(
+            composed.git.clone(),
+            project.root.clone(),
+            composed.vars.clone(),
+        )
+        .map_err(|_| {
+            self.log.warn("git could not be started or could not read the repository");
+            ErrorBody::new(
+                ErrorCode::Internal,
+                "the companion could not run git for this project; see `devtab env show` and `devtab doctor`",
+            )
+        })?;
+        Ok((git, composed))
+    }
+
+    /// Takes the project's turn for a git operation, or `rate-limited` while another runs.
+    pub fn git_turn(&self, project: &str) -> Result<GitTurn<'_>, ErrorBody> {
+        if lock(&self.git_busy).insert(project.to_owned()) {
+            Ok(GitTurn {
+                sup: self,
+                project: project.to_owned(),
+            })
+        } else {
+            Err(ErrorBody::new(
+                ErrorCode::RateLimited,
+                "another commit, rollback or undo is running in this project",
+            )
+            .with_data(serde_json::json!({"retryAfterMs": 1000})))
+        }
     }
 
     /// The Trash deletions go to, if there is one.

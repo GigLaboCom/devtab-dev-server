@@ -8,7 +8,15 @@ Checks, and prints one line per check (ok, warn or fail):
   be recognised, that this version has no confirmation window, whether the page's requests are off,
   the captured environment, trusted folders that moved, each project's state, class and volume.
 
-Project folders are not printed unless --verbose. Changes nothing.
+With --commit <PATH|ID>, it also checks a writable project's commit: it prints the environment git
+and the hooks get (the PATH folders and the variable names), the hooks present, and runs the
+project's pre-commit hook the way a commit would — `git hook run pre-commit`, with a temporary index
+holding HEAD, within the commit's time limit — and prints what it printed. When the hook cannot find
+a program, it names it and says how to add its folder. The hook really runs: whatever it does, it
+does.
+
+Project folders are not printed unless --verbose. Changes nothing. (The hook --commit runs does what
+it does when you commit in a terminal.)
 
 Usage: devtab doctor [OPTIONS]
 
@@ -16,12 +24,17 @@ Options:
       --verbose
           Also print project folders and file paths
 
+      --commit <PATH|ID>
+          Also check a writable project's commit: its environment, its hooks, and a real run of its
+          pre-commit hook (the project's folder or its id)
+
   -h, --help
           Print help (see a summary with '-h')
 
 Examples:
   $ devtab doctor
   $ devtab doctor --verbose
+  $ cd ~/code/app && devtab doctor --commit .
 
 Exit codes: 0 nothing failed; 1 a check failed; 4 the companion is not running (the local checks are
 still printed).

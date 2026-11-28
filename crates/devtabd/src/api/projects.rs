@@ -154,11 +154,17 @@ pub fn hooks_path_in_project(root: &Path) -> Option<String> {
     (!rel.split('/').any(|s| s == "..") && !rel.is_empty()).then_some(rel)
 }
 
-/// Hooks in the repository's hook folder: regular, executable files named after a hook (`lstat`, never run).
-/// The pinned server's `vcs_has_hook` answers false for every hook in restricted mode, so the supervisor looks.
+/// Hooks in the repository's hook folder — the folder `core.hooksPath` of the repository's own config names
+/// (relative to the root, or absolute), else `.git/hooks` — regular, executable files named after a hook (never
+/// run). The pinned server's `vcs_has_hook` answers false for every hook in restricted mode, so the supervisor
+/// looks.
 pub fn hooks_present(root: &Path) -> Vec<String> {
     use std::os::unix::fs::PermissionsExt;
-    let dir = root.join(".git").join("hooks");
+    let dir = match hooks_path_value(root).filter(|v| !v.is_empty()) {
+        Some(v) if Path::new(&v).is_absolute() => std::path::PathBuf::from(v),
+        Some(v) => root.join(v),
+        None => root.join(".git").join("hooks"),
+    };
     HOOK_NAMES
         .iter()
         .filter(|name| {

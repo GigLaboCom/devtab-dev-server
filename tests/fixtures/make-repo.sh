@@ -19,7 +19,7 @@
 #   link-in              symlink to src/app.txt (stays inside)
 #   link-git             symlink to .git/config (inside, but into .git)
 #   docs/readme.md       plain text
-#   .git/hooks/pre-commit  a hook (never run by the read-only companion)
+#   .git/hooks/pre-commit  a hook that refuses every commit (run only by a commit in a writable project)
 #
 # Neutral content only: no paths of the machine, no real names. git runs with an empty global configuration.
 
@@ -74,7 +74,7 @@ awk 'BEGIN { line = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 ln -s ../outside/secret.txt "$repo/link-out"
 ln -s src/app.txt "$repo/link-in"
 ln -s .git/config "$repo/link-git"
-printf '#!/bin/sh\necho "the read-only companion never runs hooks" >&2\nexit 1\n' >"$repo/.git/hooks/pre-commit"
+printf '#!/bin/sh\necho "the fixture'"'"'s pre-commit hook refuses every commit" >&2\nexit 1\n' >"$repo/.git/hooks/pre-commit"
 chmod +x "$repo/.git/hooks/pre-commit"
 
 echo "$repo"

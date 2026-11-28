@@ -150,6 +150,43 @@ pub enum EnvCommand {
     Capture,
     #[command(about = h::ENV_SHOW_ABOUT, long_about = h::ENV_SHOW_LONG, after_long_help = h::ENV_SHOW_AFTER)]
     Show,
+    #[command(
+        about = h::ENV_PATH_ADD_ABOUT,
+        long_about = h::ENV_PATH_ADD_LONG,
+        after_long_help = h::ENV_PATH_ADD_AFTER
+    )]
+    PathAdd(EnvPathAddArgs),
+    #[command(about = h::ENV_KEEP_ABOUT, long_about = h::ENV_KEEP_LONG, after_long_help = h::ENV_KEEP_AFTER)]
+    Keep(EnvKeepArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct EnvPathAddArgs {
+    /// The folder to put in front of PATH (absolute, or relative to the current folder)
+    #[arg(value_name = "FOLDER")]
+    pub folder: PathBuf,
+    /// Only for this project: its folder or its id from `devtab list` (default: every project)
+    #[arg(long, value_name = "PATH|ID")]
+    pub project: Option<String>,
+    /// Allow a folder inside an added project (hooks would run programs from the project's files)
+    #[arg(long)]
+    pub inside_project: bool,
+    /// Take the folder away instead
+    #[arg(long)]
+    pub remove: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct EnvKeepArgs {
+    /// NAME to take from your login shell (every project), or NAME=VALUE with --project
+    #[arg(value_name = "NAME[=VALUE]")]
+    pub name: String,
+    /// Only for this project: its folder or its id from `devtab list`
+    #[arg(long, value_name = "PATH|ID")]
+    pub project: Option<String>,
+    /// Forget the name instead (give the name only)
+    #[arg(long)]
+    pub remove: bool,
 }
 
 #[derive(Debug, Args)]
@@ -157,6 +194,10 @@ pub struct DoctorArgs {
     /// Also print project folders and file paths
     #[arg(long)]
     pub verbose: bool,
+    /// Also check a writable project's commit: its environment, its hooks, and a real run of its pre-commit hook
+    /// (the project's folder or its id)
+    #[arg(long, value_name = "PATH|ID")]
+    pub commit: Option<String>,
 }
 
 #[derive(Debug, Args)]

@@ -40,7 +40,11 @@
         "file.save",
         "file.create",
         "folder.create",
-        "file.rename"
+        "file.rename",
+        "git.commit",
+        "git.rollback",
+        "git.undoCommit",
+        "git.messages"
       ],
       "platform": "macos",
       "server": "0.1.44",

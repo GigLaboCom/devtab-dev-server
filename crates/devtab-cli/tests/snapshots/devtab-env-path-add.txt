@@ -1,0 +1,49 @@
+For what your login shell's PATH does not give: a version manager that sets PATH only inside a
+project (nvm with an .nvmrc, mise without shims), a tool installed somewhere of its own. The folder
+goes in front of the captured PATH when git and the hooks run: with --project only for that project
+(its folder or id), otherwise for every project. Project folders come first, then folders for every
+project, then the captured PATH.
+
+The folder must be an absolute path without `:`, `.` or `..`. A folder inside an added project is
+refused unless you add --inside-project: hooks run in the project's root, and a PATH into the
+project runs programs from its own files (anything the page wrote there too). Folders inside
+projects that come from the captured PATH are dropped.
+
+For a project other than the one of your current folder, you type the project's folder name on this
+terminal to confirm; without a terminal it is refused.
+
+What changes on this machine: the folder in config.toml.
+
+To undo: the same command with --remove.
+
+Usage: devtab env path-add [OPTIONS] <FOLDER>
+
+Arguments:
+  <FOLDER>
+          The folder to put in front of PATH (absolute, or relative to the current folder)
+
+Options:
+      --project <PATH|ID>
+          Only for this project: its folder or its id from `devtab list` (default: every project)
+
+      --inside-project
+          Allow a folder inside an added project (hooks would run programs from the project's files)
+
+      --remove
+          Take the folder away instead
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  For the project you are in:
+  $ cd ~/code/app && devtab env path-add --project . ~/.nvm/versions/node/v22.12.0/bin
+
+  For every project:
+  $ devtab env path-add /opt/tools/bin
+
+  Take it away:
+  $ devtab env path-add --remove /opt/tools/bin
+
+Exit codes: 0 done; 1 the folder is refused or no such project; 3 not confirmed; 4 the companion is
+not running.

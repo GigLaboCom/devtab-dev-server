@@ -100,6 +100,10 @@ type Answer = Box<dyn Fn(&Command) -> Result<Value, ServerError> + Send + Sync>;
 pub struct FakeServer {
     pub calls: Mutex<Vec<String>>,
     pub answer: Mutex<Option<Answer>>,
+    /// Answers of `vcs_line_hunks` by the file's absolute path (the real server diffs; tests name the hunks).
+    pub line_hunks: Mutex<std::collections::HashMap<PathBuf, Value>>,
+    /// Answer `vcs_file_at` from the repository with plain git (set by `Harness::git_isolated`).
+    pub real_file_at: std::sync::atomic::AtomicBool,
     /// Open documents of the writes: id → (path, text).
     docs: Mutex<std::collections::HashMap<u64, (PathBuf, String)>>,
     next_doc: AtomicU64,
@@ -117,6 +121,8 @@ impl FakeServer {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
             answer: Mutex::new(None),
+            line_hunks: Mutex::new(std::collections::HashMap::new()),
+            real_file_at: std::sync::atomic::AtomicBool::new(false),
             docs: Mutex::new(std::collections::HashMap::new()),
             next_doc: AtomicU64::new(1),
         })
@@ -198,6 +204,31 @@ impl FakeServer {
         })
     }
 
+    /// `vcs_file_at` from the repository holding `path`, read with plain git (the fixture's own configuration).
+    fn file_at(path: &Path, rev: &devtab_server_client::commands::Rev) -> Value {
+        use devtab_server_client::commands::Rev;
+        let mut dir = path.parent().unwrap().to_path_buf();
+        while !dir.join(".git").exists() {
+            dir = dir.parent().unwrap().to_path_buf();
+        }
+        let rel = path
+            .strip_prefix(&dir)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let spec = match rev {
+            Rev::Head => format!("HEAD:{rel}"),
+            Rev::Index => format!(":0:{rel}"),
+            Rev::Commit(c) => format!("{c}:{rel}"),
+        };
+        let out = plain_git(&dir, &["cat-file", "blob", &spec]);
+        if out.status.success() {
+            Value::String(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"))
+        } else {
+            Value::Null
+        }
+    }
+
     pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
@@ -259,6 +290,16 @@ impl ServerApi for FakeServer {
         }
         if let Some(answer) = self.write_answer(command) {
             return answer;
+        }
+        if let Command::VcsLineHunks { path } = command
+            && let Some(v) = self.line_hunks.lock().unwrap().get(path.as_path())
+        {
+            return Ok(v.clone());
+        }
+        if let Command::VcsFileAt { path, rev } = command
+            && self.real_file_at.load(Ordering::SeqCst)
+        {
+            return Ok(Self::file_at(path.as_path(), rev));
         }
         Self::default_answer(command)
     }
@@ -344,6 +385,7 @@ impl Harness {
             class: ProjectClass::View,
             via: Via::Terminal,
             added_ms: 0,
+            env: devtabd::config::ProjectEnv::default(),
         });
         change(&mut config);
         let server = FakeServer::new();
@@ -549,4 +591,77 @@ pub fn fake_shell(dir: &Path, rc: &str) -> PathBuf {
     .unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
     shell
+}
+
+/// git as the tests run it themselves: in `dir`, away from the machine's configuration (no system file, an empty
+/// global one, a home folder that does not exist), with a fixed identity.
+pub fn plain_git(dir: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("/usr/bin/git")
+        .args(args)
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", dir.join(".no-home"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .output()
+        .unwrap()
+}
+
+/// The same, asserting success; its stdout.
+pub fn git_ok(dir: &Path, args: &[&str]) -> String {
+    let out = plain_git(dir, args);
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+impl Harness {
+    /// Points the companion's own git away from the machine's configuration: the test's home folder (with a
+    /// `.gitconfig` naming a test identity, or none), no system file. The person's configuration, identity, hooks,
+    /// helpers and keys are never read.
+    pub fn git_isolated(&self, identity: bool) {
+        let home = self.home();
+        let gitconfig = home.join(".gitconfig");
+        let text = if identity {
+            "[user]\n\tname = Test Person\n\temail = test@example.invalid\n[commit]\n\tgpgsign = false\n"
+        } else {
+            "[user]\n\tuseConfigOnly = true\n[commit]\n\tgpgsign = false\n"
+        };
+        std::fs::write(&gitconfig, text).unwrap();
+        self.server.real_file_at.store(true, Ordering::SeqCst);
+        self.sup.set_git_base(devtabd::env::compose::Base {
+            home: home.clone(),
+            from_process: vec![
+                ("USER".into(), "tester".into()),
+                (
+                    "TMPDIR".into(),
+                    std::env::temp_dir().to_string_lossy().into_owned(),
+                ),
+            ],
+            test_only: vec![
+                ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+                (
+                    "GIT_CONFIG_GLOBAL".into(),
+                    gitconfig.to_string_lossy().into_owned(),
+                ),
+            ],
+        });
+    }
+
+    /// The hunks the fake server answers for a file of the project.
+    pub fn line_hunks(&self, rel: &str, hunks: Value) {
+        self.server
+            .line_hunks
+            .lock()
+            .unwrap()
+            .insert(self.root.join(rel), hunks);
+    }
 }

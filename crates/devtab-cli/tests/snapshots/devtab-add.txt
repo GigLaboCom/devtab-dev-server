@@ -8,8 +8,10 @@ Classes:
   mine   writable, with --write or inside a writable trusted folder (`devtab trust`): the page may
   also save,
          create and rename files — never secrets or anything under .git, a copy kept before each
-         write. Later
-         companion versions add commit and push — a commit runs the repository's hooks.
+         write — and
+         commit, roll back and undo a commit with your git; a commit runs the repository's hooks.
+         Later companion
+         versions add push.
 An added project with --write becomes writable. A project you made read-only (`devtab read-only`)
 stays read-only inside a trusted folder until you run --write.
 

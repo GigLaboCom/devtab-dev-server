@@ -12,11 +12,11 @@
 //! | `sandboxed`, `sandbox_detection_available` | whether that process runs in a sandbox, if the system can tell |
 //! | `process_path`, `process_cwd`, `has_controlling_tty` | a process's executable, current folder, terminal |
 //! | `user_shell` | the person's login shell from the user database |
-//! | `kill_group` | ends a process group the supervisor started |
+//! | `new_process_group`, `term_group`, `kill_group`, `group_alive` | the process group of a child the supervisor starts: made at spawn, stopped (SIGTERM, then SIGKILL), gone or not |
 //! | `is_local_volume`, `case_sensitive`, `free_bytes` | about the volume of a path |
 //! | `open_read_nofollow` | opens a file for reading without following a symlink in its last component |
 //! | `set_umask`, `close_inherited_on_exec`, `uid` | the process itself |
-//! | `folders` | the system's folders that never hold a project or a trusted folder |
+//! | `folders` | the system's folders that never hold a project or a trusted folder; the default `PATH` and git of the companion's own git |
 //! | [`Trash`], [`trash`] | moving a file to the person's Trash (none yet: see [`trash`]) |
 
 #[cfg(not(target_os = "macos"))]
@@ -31,8 +31,9 @@ use macos as imp;
 
 pub use imp::{
     AuditToken, PLATFORM, PeerCred, case_sensitive, close_inherited_on_exec, folders, free_bytes,
-    has_controlling_tty, is_local_volume, kill_group, open_read_nofollow, peer_cred, process_cwd,
-    process_path, sandbox_detection_available, sandboxed, set_umask, uid, user_shell,
+    group_alive, has_controlling_tty, is_local_volume, kill_group, new_process_group,
+    open_read_nofollow, peer_cred, process_cwd, process_path, sandbox_detection_available,
+    sandboxed, set_umask, term_group, uid, user_shell,
 };
 
 use std::path::Path;

@@ -9,7 +9,6 @@ use crate::sys;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -97,8 +96,13 @@ fn marker() -> String {
     format!("__DEVTAB_ENV_{hex}__")
 }
 
-/// Runs `shell -ilc` in `home` and keeps what §6.3 names.
-pub fn capture(shell: &Path, home: &Path, limit: Duration) -> Result<Captured, CaptureError> {
+/// Runs `shell -ilc` in `home` and keeps what §6.3 names, and the names the person added (`devtab env keep NAME`).
+pub fn capture(
+    shell: &Path,
+    home: &Path,
+    limit: Duration,
+    extra: &[String],
+) -> Result<Captured, CaptureError> {
     if !usable(shell) {
         return Err(CaptureError::NoShell);
     }
@@ -114,7 +118,9 @@ pub fn capture(shell: &Path, home: &Path, limit: Duration) -> Result<Captured, C
             vars.push((name, v));
         }
     }
-    let mut child = Command::new(shell)
+    let mut command = Command::new(shell);
+    sys::new_process_group(&mut command);
+    let mut child = command
         .args(["-ilc", &script])
         .env_clear()
         .envs(vars)
@@ -122,7 +128,6 @@ pub fn capture(shell: &Path, home: &Path, limit: Duration) -> Result<Captured, C
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .process_group(0)
         .spawn()
         .map_err(|_| CaptureError::Start)?;
     let group = i32::try_from(child.id()).unwrap_or(0);
@@ -153,7 +158,7 @@ pub fn capture(shell: &Path, home: &Path, limit: Duration) -> Result<Captured, C
         return Err(CaptureError::TimedOut);
     }
     let pairs = between_markers(&out, &mark).ok_or(CaptureError::NoOutput)?;
-    Ok(keep(&pairs))
+    Ok(keep(&pairs, extra))
 }
 
 /// The `NAME=value` pairs printed by `env -0` between the two markers.
@@ -173,12 +178,18 @@ pub fn between_markers(out: &[u8], mark: &str) -> Option<Vec<(String, String)>> 
     )
 }
 
-/// Keeps the named variables, cleans `PATH`, finds `git`.
-pub fn keep(pairs: &[(String, String)]) -> Captured {
+/// Keeps the named variables (§6.3 and `extra`, the names the person added), cleans `PATH`, finds `git`. A
+/// forbidden name or one the supervisor sets itself is never kept, whatever `extra` says.
+pub fn keep(pairs: &[(String, String)], extra: &[String]) -> Captured {
     let mut vars = BTreeMap::new();
     let mut path = Vec::new();
     for (k, v) in pairs {
-        if !KEPT.contains(&k.as_str()) || forbidden(k) || v.chars().any(char::is_control) {
+        let named = KEPT.contains(&k.as_str()) || extra.iter().any(|e| e == k);
+        if !named
+            || forbidden(k)
+            || crate::env::compose::SET_BY_SUPERVISOR.contains(&k.as_str())
+            || v.chars().any(char::is_control)
+        {
             continue;
         }
         if k == "PATH" {
@@ -229,7 +240,7 @@ mod tests {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
-        let c = keep(&pairs);
+        let c = keep(&pairs, &[]);
         assert_eq!(c.path, ["/opt/x/bin", "/usr/bin"]);
         assert_eq!(
             c.vars.keys().collect::<Vec<_>>(),

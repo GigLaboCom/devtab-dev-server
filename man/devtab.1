@@ -2,11 +2,11 @@
 .el .ds Aq '
 .TH devtab 1  "devtab 0.1.0" 
 .SH NAME
-devtab \- The DevTab.Dev companion: lets the extension\*(Aqs Projects page read your local projects and edit files in writable ones
+devtab \- The DevTab.Dev companion: lets the extension\*(Aqs Projects page read your local projects, and edit and commit in writable ones
 .SH SYNOPSIS
 \fBdevtab\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
-The DevTab.Dev companion lets the extension\*(Aqs Projects page look at local git repositories: the file tree, files, search, status, diffs and local history — and, in writable projects, save, create and rename files. Nothing in a project is run.
+The DevTab.Dev companion lets the extension\*(Aqs Projects page look at local git repositories: the file tree, files, search, status, diffs and local history — and, in writable projects, save, create and rename files, and commit with your git (a commit runs the repository\*(Aqs hooks, as in your terminal). Nothing in a read\-only project is run.
 .PP
 Each project you add is read\-only ("view") or writable ("mine"). In a writable project the page may change, create and rename files, never secrets (.env, keys) or anything under .git; the companion keeps a copy of a file before every write, in its state folder. Deleting from the page goes to the Trash or not at all (delete = "trash", the only value, not changeable); this version has no Trash yet, so it is refused. You decide in your terminal: `devtab add` in a project\*(Aqs folder adds it read\-only, `devtab add \-\-write` writable, and `devtab trust <folder>` makes every project you add inside a folder writable. The page can only ask; what it asks outside trusted folders needs the companion\*(Aqs window, which this version does not have yet (the page then shows the command to run instead).
 .PP
@@ -16,9 +16,9 @@ Commands by group:
   Setting up:       init, install\-host
   Projects:         add, read\-only, remove, list
   Trusted folders:  trust, untrust
-  Environment:      env capture, env show
+  Environment:      env capture, env show, env path\-add, env keep
   Running:          start, stop, status, resume\-requests
-  Diagnosing:       doctor, journal, about
+  Diagnosing:       doctor (\-\-commit), journal, about
   Shell:            completions
 .PP
 Documentation: docs/guide/ in the companion\*(Aqs repository; `devtab help <command>` for each command.
@@ -53,7 +53,7 @@ devtab\-untrust(1)
 Stop trusting a folder; projects writable only through it become read\-only
 .TP
 devtab\-env(1)
-The environment git hooks will run with: capture it, show it
+The environment git and its hooks run with: capture it, show it, add folders and variables
 .TP
 devtab\-status(1)
 Show whether the companion and its server run, and how many projects it has

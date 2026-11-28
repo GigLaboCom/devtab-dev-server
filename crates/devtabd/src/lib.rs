@@ -1,8 +1,9 @@
 //! `devtabd`, the companion's supervisor (§2): the only process that decides what is allowed. It owns the policy,
 //! the projects and their classes, the trusted folders, confirmations, the environment captured from the login
 //! shell, the pinned `openidea-server` (a child it restricts), the sockets of the browser's relay and of the
-//! command line, and its journal. It writes to a project only for the browser's file methods in a writable project,
-//! through its write policy, after keeping a copy of what was there.
+//! command line, and its journal. It writes to a project only in a writable project: the browser's file methods,
+//! through its write policy after keeping a copy of what was there, and commits, rollbacks and undone commits with
+//! the person's own git (`git`).
 
 pub mod admin;
 pub mod api;
@@ -12,6 +13,7 @@ pub mod config;
 pub mod confirm;
 pub mod dirs;
 pub mod env;
+pub mod git;
 pub mod journal;
 pub mod peer;
 pub mod policy;

@@ -15,6 +15,8 @@ Every command's help, as `devtab <command> --help` prints it.
 - [`devtab env`](#devtab-env)
   - [`devtab env capture`](#devtab-env-capture)
   - [`devtab env show`](#devtab-env-show)
+  - [`devtab env path-add`](#devtab-env-path-add)
+  - [`devtab env keep`](#devtab-env-keep)
 - [`devtab status`](#devtab-status)
 - [`devtab doctor`](#devtab-doctor)
 - [`devtab journal`](#devtab-journal)
@@ -30,7 +32,8 @@ Every command's help, as `devtab <command> --help` prints it.
 ```text
 The DevTab.Dev companion lets the extension's Projects page look at local git repositories: the file
 tree, files, search, status, diffs and local history — and, in writable projects, save, create and
-rename files. Nothing in a project is run.
+rename files, and commit with your git (a commit runs the repository's hooks, as in your terminal).
+Nothing in a read-only project is run.
 
 Each project you add is read-only ("view") or writable ("mine"). In a writable project the page may
 change, create and rename files, never secrets (.env, keys) or anything under .git; the companion
@@ -51,9 +54,9 @@ Commands by group:
   Setting up:       init, install-host
   Projects:         add, read-only, remove, list
   Trusted folders:  trust, untrust
-  Environment:      env capture, env show
+  Environment:      env capture, env show, env path-add, env keep
   Running:          start, stop, status, resume-requests
-  Diagnosing:       doctor, journal, about
+  Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.
@@ -70,7 +73,8 @@ Commands:
   trust            Trust a folder: projects added inside it are writable without asking; or list
                    trusted folders
   untrust          Stop trusting a folder; projects writable only through it become read-only
-  env              The environment git hooks will run with: capture it, show it
+  env              The environment git and its hooks run with: capture it, show it, add folders and
+                   variables
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)
@@ -192,8 +196,10 @@ Classes:
   mine   writable, with --write or inside a writable trusted folder (`devtab trust`): the page may
   also save,
          create and rename files — never secrets or anything under .git, a copy kept before each
-         write. Later
-         companion versions add commit and push — a commit runs the repository's hooks.
+         write — and
+         commit, roll back and undo a commit with your git; a commit runs the repository's hooks.
+         Later companion
+         versions add push.
 An added project with --write becomes writable. A project you made read-only (`devtab read-only`)
 stays read-only inside a trusted folder until you run --write.
 
@@ -443,24 +449,34 @@ Exit codes: 0 done; 1 no such trusted folder; 4 the companion is not running.
 ## devtab env
 
 ```text
-Later companion versions commit with git, and git runs the repository's hooks; hooks need your tools
-(node, npx, linters) on PATH. The companion takes PATH and a few named variables from your login
-shell once, when you say so, and keeps them; it never reads your shell in the background.
+When the Projects page commits in a writable project, the companion runs your git, and git runs the
+repository's hooks; hooks need your tools (node, npx, linters) on PATH. The companion takes PATH and
+a few named variables from your login shell once, when you say so, and keeps them; it never reads
+your shell in the background. Git and the hooks get only: the captured PATH, LANG, LC_CTYPE and
+GNUPGHOME, the names you keep, HOME, USER, LOGNAME, SHELL, TMPDIR, SSH_AUTH_SOCK,
+GIT_TERMINAL_PROMPT=0, GIT_EDITOR=:, GIT_PAGER=cat and SSH_ASKPASS_REQUIRE=never.
 
-  devtab env capture   run your login shell now and keep PATH, LANG, LC_CTYPE, GNUPGHOME
-  devtab env show      print what was captured
+  devtab env capture    run your login shell now and keep PATH, LANG, LC_CTYPE, GNUPGHOME (and kept
+  names)
+  devtab env show       print what was captured and added
+  devtab env path-add   put a folder in front of PATH, for every project or one
+  devtab env keep       keep a variable: a name from your shell, or NAME=VALUE for one project
 
-What changes on this machine: `capture` writes the captured values to config.toml; `show` changes
+What changes on this machine: `capture`, `path-add` and `keep` write config.toml; `show` changes
 nothing.
 
-To undo: capture again after changing your shell's startup files.
+To undo: capture again after changing your shell's startup files; `path-add --remove`, `keep
+--remove`.
 
 Usage: devtab env <COMMAND>
 
 Commands:
-  capture  Capture PATH and named variables from your login shell now
-  show     Print the captured environment
-  help     Print this message or the help of the given subcommand(s)
+  capture   Capture PATH and named variables from your login shell now
+  show      Print the captured environment and what was added to it
+  path-add  Put a folder in front of PATH for git and its hooks, in every project or one
+  keep      Keep a variable for git and its hooks: a name from your login shell, or NAME=VALUE for
+            one project
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -469,8 +485,12 @@ Options:
 Examples:
   $ devtab env capture
   $ devtab env show
+  $ devtab env path-add --project . ~/.nvm/versions/node/v22.12.0/bin
+  $ devtab env keep --project . NODE_ENV=development
 
-Exit codes: 0 done; 1 the capture failed (the message says why); 4 the companion is not running.
+Exit codes: 0 done; 1 the capture failed or the name or folder is refused (the message says why); 3
+refused (a project other than the current folder's without a terminal to confirm on); 4 the
+companion is not running.
 ```
 
 ### devtab env capture
@@ -505,8 +525,9 @@ running.
 ### devtab env show
 
 ```text
-Prints when the environment was captured, the PATH folders in order, LANG, LC_CTYPE and GNUPGHOME if
-set, the git found and the login shell the companion runs to capture.
+Prints when the environment was captured, the PATH folders in order, LANG, LC_CTYPE, GNUPGHOME and
+kept names if set, the git found, the login shell the companion runs to capture, and the folders and
+variables added for every project and for single projects.
 
 Changes nothing.
 
@@ -520,6 +541,112 @@ Examples:
   $ devtab env show
 
 Exit codes: 0 printed; 4 the companion is not running.
+```
+
+### devtab env path-add
+
+```text
+For what your login shell's PATH does not give: a version manager that sets PATH only inside a
+project (nvm with an .nvmrc, mise without shims), a tool installed somewhere of its own. The folder
+goes in front of the captured PATH when git and the hooks run: with --project only for that project
+(its folder or id), otherwise for every project. Project folders come first, then folders for every
+project, then the captured PATH.
+
+The folder must be an absolute path without `:`, `.` or `..`. A folder inside an added project is
+refused unless you add --inside-project: hooks run in the project's root, and a PATH into the
+project runs programs from its own files (anything the page wrote there too). Folders inside
+projects that come from the captured PATH are dropped.
+
+For a project other than the one of your current folder, you type the project's folder name on this
+terminal to confirm; without a terminal it is refused.
+
+What changes on this machine: the folder in config.toml.
+
+To undo: the same command with --remove.
+
+Usage: devtab env path-add [OPTIONS] <FOLDER>
+
+Arguments:
+  <FOLDER>
+          The folder to put in front of PATH (absolute, or relative to the current folder)
+
+Options:
+      --project <PATH|ID>
+          Only for this project: its folder or its id from `devtab list` (default: every project)
+
+      --inside-project
+          Allow a folder inside an added project (hooks would run programs from the project's files)
+
+      --remove
+          Take the folder away instead
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  For the project you are in:
+  $ cd ~/code/app && devtab env path-add --project . ~/.nvm/versions/node/v22.12.0/bin
+
+  For every project:
+  $ devtab env path-add /opt/tools/bin
+
+  Take it away:
+  $ devtab env path-add --remove /opt/tools/bin
+
+Exit codes: 0 done; 1 the folder is refused or no such project; 3 not confirmed; 4 the companion is
+not running.
+```
+
+### devtab env keep
+
+```text
+Without --project, NAME is taken from your login shell at every capture, besides PATH, LANG,
+LC_CTYPE and GNUPGHOME (run `devtab env capture` afterwards to take its value now). With --project,
+NAME=VALUE is set for that project only — what direnv would set inside it (.envrc is never loaded by
+the companion).
+
+Refused, because they change what git runs, where git looks or what a program loads: every GIT_*
+name (GIT_CONFIG_COUNT, GIT_DIR, GIT_SSH_COMMAND, …), DYLD_*, NODE_OPTIONS, BASH_ENV, ENV,
+PYTHONSTARTUP, PERL5OPT, RUBYOPT, XDG_CONFIG_HOME, SSH_ASKPASS*. Refused because the companion sets
+them itself: HOME, USER, LOGNAME, SHELL, TMPDIR, SSH_AUTH_SOCK, GIT_TERMINAL_PROMPT, GIT_EDITOR,
+GIT_PAGER, SSH_ASKPASS_REQUIRE; PATH is changed with `devtab env path-add`.
+
+For a project other than the one of your current folder, you type the project's folder name on this
+terminal to confirm; without a terminal it is refused. Values are kept in config.toml (0600) and
+shown by `devtab env show`: do not keep secrets this way.
+
+What changes on this machine: the name (and value) in config.toml.
+
+To undo: the same command with --remove and the name only.
+
+Usage: devtab env keep [OPTIONS] <NAME[=VALUE]>
+
+Arguments:
+  <NAME[=VALUE]>
+          NAME to take from your login shell (every project), or NAME=VALUE with --project
+
+Options:
+      --project <PATH|ID>
+          Only for this project: its folder or its id from `devtab list`
+
+      --remove
+          Forget the name instead (give the name only)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Take JAVA_HOME from your login shell for every project:
+  $ devtab env keep JAVA_HOME && devtab env capture
+
+  Set a variable for the project you are in:
+  $ cd ~/code/app && devtab env keep --project . NODE_ENV=development
+
+  Forget it:
+  $ devtab env keep --project . --remove NODE_ENV
+
+Exit codes: 0 done; 1 the name or value is refused or no such project; 3 not confirmed; 4 the
+companion is not running.
 ```
 
 ## devtab status
@@ -556,7 +683,15 @@ Checks, and prints one line per check (ok, warn or fail):
   be recognised, that this version has no confirmation window, whether the page's requests are off,
   the captured environment, trusted folders that moved, each project's state, class and volume.
 
-Project folders are not printed unless --verbose. Changes nothing.
+With --commit <PATH|ID>, it also checks a writable project's commit: it prints the environment git
+and the hooks get (the PATH folders and the variable names), the hooks present, and runs the
+project's pre-commit hook the way a commit would — `git hook run pre-commit`, with a temporary index
+holding HEAD, within the commit's time limit — and prints what it printed. When the hook cannot find
+a program, it names it and says how to add its folder. The hook really runs: whatever it does, it
+does.
+
+Project folders are not printed unless --verbose. Changes nothing. (The hook --commit runs does what
+it does when you commit in a terminal.)
 
 Usage: devtab doctor [OPTIONS]
 
@@ -564,12 +699,17 @@ Options:
       --verbose
           Also print project folders and file paths
 
+      --commit <PATH|ID>
+          Also check a writable project's commit: its environment, its hooks, and a real run of its
+          pre-commit hook (the project's folder or its id)
+
   -h, --help
           Print help (see a summary with '-h')
 
 Examples:
   $ devtab doctor
   $ devtab doctor --verbose
+  $ cd ~/code/app && devtab doctor --commit .
 
 Exit codes: 0 nothing failed; 1 a check failed; 4 the companion is not running (the local checks are
 still printed).

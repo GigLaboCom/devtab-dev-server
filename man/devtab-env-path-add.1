@@ -1,0 +1,45 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-env-path-add 1  "devtab-env-path-add " 
+.SH NAME
+devtab\-env\-path\-add \- Put a folder in front of PATH for git and its hooks, in every project or one
+.SH SYNOPSIS
+\fBdevtab env path\-add\fR [\fB\-\-project\fR] [\fB\-\-inside\-project\fR] [\fB\-\-remove\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIFOLDER\fR> 
+.SH DESCRIPTION
+For what your login shell\*(Aqs PATH does not give: a version manager that sets PATH only inside a project (nvm with an .nvmrc, mise without shims), a tool installed somewhere of its own. The folder goes in front of the captured PATH when git and the hooks run: with \-\-project only for that project (its folder or id), otherwise for every project. Project folders come first, then folders for every project, then the captured PATH.
+.PP
+The folder must be an absolute path without `:`, `.` or `..`. A folder inside an added project is refused unless you add \-\-inside\-project: hooks run in the project\*(Aqs root, and a PATH into the project runs programs from its own files (anything the page wrote there too). Folders inside projects that come from the captured PATH are dropped.
+.PP
+For a project other than the one of your current folder, you type the project\*(Aqs folder name on this terminal to confirm; without a terminal it is refused.
+.PP
+What changes on this machine: the folder in config.toml.
+.PP
+To undo: the same command with \-\-remove.
+.SH OPTIONS
+.TP
+\fB\-\-project\fR \fI<PATH|ID>\fR
+Only for this project: its folder or its id from `devtab list` (default: every project)
+.TP
+\fB\-\-inside\-project\fR
+Allow a folder inside an added project (hooks would run programs from the project\*(Aqs files)
+.TP
+\fB\-\-remove\fR
+Take the folder away instead
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIFOLDER\fR>
+The folder to put in front of PATH (absolute, or relative to the current folder)
+.SH EXTRA
+Examples:
+  For the project you are in:
+  $ cd ~/code/app && devtab env path\-add \-\-project . ~/.nvm/versions/node/v22.12.0/bin
+
+  For every project:
+  $ devtab env path\-add /opt/tools/bin
+
+  Take it away:
+  $ devtab env path\-add \-\-remove /opt/tools/bin
+
+Exit codes: 0 done; 1 the folder is refused or no such project; 3 not confirmed; 4 the companion is not running.

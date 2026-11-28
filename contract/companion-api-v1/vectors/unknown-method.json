@@ -2,11 +2,12 @@
   {
     "request": {
       "id": 35,
-      "method": "git.commit",
+      "method": "git.push",
       "params": {
-        "message": "x",
-        "project": "p_abcdefgh23",
-        "selection": []
+        "expect": {
+          "headSha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902"
+        },
+        "project": "p_abcdefgh23"
       },
       "type": "call"
     },
@@ -14,7 +15,7 @@
       "error": {
         "code": "unknown-method",
         "data": {
-          "method": "git.commit"
+          "method": "git.push"
         },
         "message": "this companion does not offer that method"
       },

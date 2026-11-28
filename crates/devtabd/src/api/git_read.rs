@@ -1,5 +1,6 @@
 //! `git.status`, `git.identity`, `diff.sides`, `git.hunks` — all through the server's restricted git (its guard
-//! `-c` options keep fsmonitor, hooks, external diff and text conversion off), never through a git of our own.
+//! `-c` options keep fsmonitor, hooks, external diff and text conversion off), never through a git of our own: in
+//! any class, a read runs nothing a repository's configuration names (F13).
 
 use super::files::{Disk, read_disk, too_large};
 use super::history_read::{Point, point_text};
@@ -31,7 +32,7 @@ fn change(kind: &str) -> Change {
 /// The version of a changed file on disk: the same hash `file.read` gives (SHA-256 of the text as the server's
 /// document layer decodes it), so that one value means one thing across the API. Only for a regular file inside
 /// the root (by `lstat`), within the text limit; binary files have none.
-fn disk_text_hash(call: &Call, root: &Path, rel: &str) -> Option<String> {
+pub fn disk_text_hash(call: &Call, root: &Path, rel: &str) -> Option<String> {
     let rel = paths::parse(rel, &call.sup.limits).ok()?;
     let resolved = paths::regular_file_for_history(root, &rel).ok()?;
     let meta = std::fs::symlink_metadata(resolved.abs.as_path()).ok()?;
@@ -44,7 +45,31 @@ fn disk_text_hash(call: &Call, root: &Path, rel: &str) -> Option<String> {
     }
 }
 
-fn status_entries(call: &Call) -> Result<Vec<StatusEntry>, ErrorBody> {
+/// SHA-256 (hex) of the bytes of a regular file inside the root (by `lstat`, read without following a symlink);
+/// `None` for anything else.
+pub fn disk_bytes_hash(
+    root: &Path,
+    rel: &str,
+    limits: &devtab_companion_api::limits::Limits,
+) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read as _;
+    let rel = paths::parse(rel, limits).ok()?;
+    let resolved = paths::regular_file_for_history(root, &rel).ok()?;
+    let mut file = crate::sys::open_read_nofollow(resolved.abs.as_path()).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return None,
+        }
+    }
+    Some(devtab_server_client::pin::hex(&hasher.finalize()))
+}
+
+pub fn status_entries(call: &Call) -> Result<Vec<StatusEntry>, ErrorBody> {
     call.invoke_as(&Command::VcsStatus)
 }
 
@@ -66,8 +91,15 @@ pub fn status(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 .unwrap_or_default();
             let change = change(&kind);
             let untracked = change == Change::Untracked;
+            let disk_hash = disk_text_hash(call, &project.root, &path);
+            let disk_bytes_hash = if disk_hash.is_none() {
+                disk_bytes_hash(&project.root, &path, &call.sup.limits)
+            } else {
+                None
+            };
             Some(StatusFile {
-                disk_hash: disk_text_hash(call, &project.root, &path),
+                disk_hash,
+                disk_bytes_hash,
                 path,
                 group: if untracked {
                     StatusGroup::Unversioned
@@ -286,6 +318,9 @@ pub fn hunks(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     if !exists {
         return not_chunkable("deleted", None);
     }
+    if std::fs::symlink_metadata(resolved.abs.as_path()).is_ok_and(|m| m.is_dir()) {
+        return not_chunkable("submodule", None);
+    }
     let disk = match read_disk(call, &resolved.abs)? {
         Disk::Binary { .. } => return not_chunkable("binary", None),
         Disk::Text(t) => t,
@@ -293,6 +328,15 @@ pub fn hunks(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let disk_hash = Some(text_hash(&disk.text));
     if !disk.encoding.eq_ignore_ascii_case("utf-8") {
         return not_chunkable("not-utf8", disk_hash);
+    }
+    // A lone carriage return makes the lines of the raw bytes differ from the lines of the text the hunks count.
+    let raw = super::files::read_bytes(resolved.abs.as_path(), call.sup.limits.max_text_bytes)?;
+    if raw
+        .iter()
+        .enumerate()
+        .any(|(i, b)| *b == b'\r' && raw.get(i + 1) != Some(&b'\n'))
+    {
+        return not_chunkable("line-ends", disk_hash);
     }
     if let Some(entry) = status_of(call, &project.root, &resolved.canonical_rel)? {
         if entry.unstaged.as_deref() == Some("conflicted")
