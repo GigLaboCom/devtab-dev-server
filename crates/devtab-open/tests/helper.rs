@@ -1,7 +1,7 @@
-//! The helper from the outside: its command line (hostile arguments refused before anything is sent, never started
-//! as an application outside its bundle), what it says when the supervisor cannot be reached (launchd asked through a
-//! stand-in `launchctl`), and the bundle's `Info.plist` read as data (`plutil`): the document types, their rank, no
-//! window and no Dock icon. The Apple-event mode is never started here.
+//! The helper from the outside: its command line (hostile arguments and links refused before anything is sent,
+//! never started as an application outside its bundle), what it says when the supervisor cannot be reached (launchd
+//! asked through a stand-in `launchctl`), and the bundles' `Info.plist` read as data (`plutil`): the document types
+//! and their rank, the scheme of links, no window and no Dock icon. The Apple-event mode is never started here.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code
 
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PLIST: &str = include_str!("../../../packaging/app/open/Info.plist.in");
+const LINK_PLIST: &str = include_str!("../../../packaging/app/link/Info.plist.in");
 
 /// A folder under the repository's ignored `.state/test-tmp/`, removed when dropped.
 struct TempDir(PathBuf);
@@ -107,7 +108,31 @@ fn hostile_arguments_are_refused_before_anything_is_sent() {
         ),
         (
             vec![os("--url"), os("--"), os("devtab://open")],
-            "unknown arguments",
+            "only devtab://file/<absolute path>",
+        ),
+        (
+            vec![os("--url"), os("--"), os("devtab://file/a/b.md?command=rm")],
+            "a link takes only ?line=N",
+        ),
+        (
+            vec![os("--url"), os("--"), os("devtab://file/a/b.md"), os("x")],
+            "exactly one link",
+        ),
+        (
+            vec![os("--url"), os("devtab://file/a/b.md")],
+            "put -- before the link",
+        ),
+        (
+            vec![os("--url"), os("--"), os("devtab://file/a/../.ssh/id_rsa")],
+            "segment",
+        ),
+        (
+            vec![
+                os("--url"),
+                os("--"),
+                os("devtab://file/a/\"$(touch pwned)\".md"),
+            ],
+            "percent-encode",
         ),
         (vec![os("/a/b.md")], "unknown arguments"),
     ];
@@ -120,8 +145,9 @@ fn hostile_arguments_are_refused_before_anything_is_sent() {
             "{args:?}: {err}"
         );
     }
-    // Nothing reached for the companion: launchd was never asked.
+    // Nothing reached for the companion: launchd was never asked, nothing ran.
     assert!(!dir.0.join("launchctl.log").exists());
+    assert!(!dir.0.join("home/pwned").exists() && !Path::new("pwned").exists());
     let (code, out, _) = run(&dir, &[os("--help")]);
     assert_eq!(code, 0);
     assert!(out.contains("Exit codes: 0 opened"), "{out}");
@@ -146,14 +172,28 @@ fn a_companion_that_is_not_running_is_asked_to_start_as_the_relay_does_then_name
 }
 
 #[test]
-fn the_bundle_declares_text_and_source_files_with_the_rank_alternate_and_no_dock_icon() {
-    assert!(
-        !PLIST.replace("@VERSION@", "").contains('@'),
-        "one placeholder only"
+fn a_link_is_handed_over_like_a_file_and_named_when_the_companion_is_down() {
+    let dir = TempDir::new("open-link-down");
+    let (code, out, err) = run(
+        &dir,
+        &[
+            os("--url"),
+            os("--"),
+            os("devtab://file/tmp/todo.md?line=3"),
+        ],
     );
-    let dir = TempDir::new("open-plist");
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        err.contains("the DevTab.Dev companion is not running"),
+        "{err}"
+    );
+    assert!(dir.0.join("launchctl.log").exists());
+}
+
+/// The bundle's `Info.plist` as `plutil` reads it.
+fn plist(dir: &TempDir, text: &str) -> serde_json::Value {
     let file = dir.0.join("Info.plist");
-    std::fs::write(&file, PLIST.replace("@VERSION@", env!("CARGO_PKG_VERSION"))).unwrap();
+    std::fs::write(&file, text.replace("@VERSION@", env!("CARGO_PKG_VERSION"))).unwrap();
     let out = Command::new("/usr/bin/plutil")
         .args(["-convert", "json", "-o", "-"])
         .arg(&file)
@@ -164,14 +204,50 @@ fn the_bundle_declares_text_and_source_files_with_the_rank_alternate_and_no_dock
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let p: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn the_bundle_of_links_declares_only_the_scheme_and_no_dock_icon() {
+    assert!(
+        !LINK_PLIST.replace("@VERSION@", "").contains('@'),
+        "one placeholder only"
+    );
+    let dir = TempDir::new("link-plist");
+    let p = plist(&dir, LINK_PLIST);
+    assert_eq!(p["CFBundleIdentifier"], "dev.devtab.link");
+    assert_eq!(p["CFBundleExecutable"], "devtab-open");
+    assert_eq!(p["CFBundlePackageType"], "APPL");
+    assert_eq!(p["CFBundleShortVersionString"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(p["LSUIElement"], true);
+    assert!(p.get("LSBackgroundOnly").is_none());
+    // The scheme only: no document types, so it is never in Finder's Open With.
+    assert!(p.get("CFBundleDocumentTypes").is_none());
+    let types = p["CFBundleURLTypes"].as_array().unwrap();
+    assert_eq!(types.len(), 1);
+    assert_eq!(types[0]["CFBundleURLName"], "dev.devtab.link");
+    assert_eq!(types[0]["CFBundleTypeRole"], "Viewer");
+    assert_eq!(
+        types[0]["CFBundleURLSchemes"],
+        serde_json::json!(["devtab"])
+    );
+}
+
+#[test]
+fn the_bundle_declares_text_and_source_files_with_the_rank_alternate_and_no_dock_icon() {
+    assert!(
+        !PLIST.replace("@VERSION@", "").contains('@'),
+        "one placeholder only"
+    );
+    let dir = TempDir::new("open-plist");
+    let p = plist(&dir, PLIST);
     assert_eq!(p["CFBundleIdentifier"], "dev.devtab.open");
     assert_eq!(p["CFBundleExecutable"], "devtab-open");
     assert_eq!(p["CFBundlePackageType"], "APPL");
     assert_eq!(p["CFBundleShortVersionString"], env!("CARGO_PKG_VERSION"));
     assert_eq!(p["LSUIElement"], true);
     assert!(p.get("LSBackgroundOnly").is_none());
-    // Documents only: no URL scheme in this bundle (links are a bundle of their own, later).
+    // Documents only: no URL scheme in this bundle (links are a bundle of their own).
     assert!(p.get("CFBundleURLTypes").is_none());
     let types = p["CFBundleDocumentTypes"].as_array().unwrap();
     assert_eq!(types.len(), 1);

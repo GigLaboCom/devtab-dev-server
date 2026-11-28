@@ -868,6 +868,12 @@ fn open_files_section(s: &mut String) {
          - `replaced` — since the person opened it, the file was replaced by another (another inode), moved, or \
            became a symlink: read-only until a person opens it again.\n\n\
          Opening the same file again from the terminal gives it the mode the rules give it now.\n\n\
+         **Links.** Once the person turned links on (`devtab integrate on url`), a link \
+         `devtab://file/<path>[?line=N[&column=M]]` from any web page, message or program reaches the page the same \
+         way, as a request only: a file of an added project opens as that project's file (`kind: project`), a file \
+         already open as it is; a file outside them only after the person confirmed it in the companion's window, \
+         then in mode `read` without a `reason`, `via: link` — a link never gives `edit`. A link never opens a secret \
+         place or a file that runs by itself.\n\n\
          **Writing.** `openFile.save` and `openFile.restore` work only in mode `edit` (`not-editable` with the \
          `reason` otherwise). They compare the text on disk with `baseHash` or `currentHash` (`conflict`), keep a \
          \"before\" copy in the companion's own store (one per editing session, as for project files; always one \

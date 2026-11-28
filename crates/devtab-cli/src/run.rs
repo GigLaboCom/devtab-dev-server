@@ -1052,14 +1052,15 @@ fn entry_of(e: EntryChoice) -> devtab_companion_api::admin::IntegrationEntry {
 
 /// What `devtab integrate status` prints.
 pub fn integration_lines(s: &devtab_companion_api::admin::IntegrationShown) -> Vec<String> {
-    use devtab_companion_api::admin::WhenClosed;
-    let o = &s.open_with;
-    let there = match (o.present, o.known) {
-        (false, _) => "not there".to_owned(),
-        (true, Some(true)) => "there, known to the system".to_owned(),
-        (true, Some(false)) => "there, but the system does not know it".to_owned(),
-        (true, None) => "there; whether the system knows it cannot be told".to_owned(),
+    use devtab_companion_api::admin::{LinkOutside, WhenClosed};
+    let there = |present: bool, known: Option<bool>| match (present, known) {
+        (false, _) => "not there",
+        (true, Some(true)) => "there, known to the system",
+        (true, Some(false)) => "there, but the system does not know it",
+        (true, None) => "there; whether the system knows it cannot be told",
     };
+    let o = &s.open_with;
+    let u = &s.url;
     let types = if o.default_types {
         let first: Vec<&str> = o.types.iter().take(8).map(String::as_str).collect();
         format!(
@@ -1079,7 +1080,7 @@ pub fn integration_lines(s: &devtab_companion_api::admin::IntegrationShown) -> V
                 "off (`devtab integrate on open-with` turns it on)"
             }
         ),
-        format!("  helper      {} ({there})", o.place),
+        format!("  helper      {} ({})", o.place, there(o.present, o.known)),
         format!("  file types  {types}"),
         format!(
             "  no extension {}",
@@ -1095,7 +1096,51 @@ pub fn integration_lines(s: &devtab_companion_api::admin::IntegrationShown) -> V
                 .as_deref()
                 .unwrap_or("none next to devtabd: `on` has nothing to copy")
         ),
-        "Links       not in this version".to_owned(),
+        format!(
+            "Links       {}",
+            match (u.on, u.stopped) {
+                (true, true) => {
+                    "stopped after three cancels within ten minutes (`devtab integrate on url` turns them on again)"
+                        .to_owned()
+                }
+                (true, false) => format!("on: links {}://file/… come to the companion", u.scheme),
+                (false, _) => "off (`devtab integrate on url` turns them on)".to_owned(),
+            }
+        ),
+        format!("  helper      {} ({})", u.place, there(u.present, u.known)),
+        format!(
+            "  outside     {}",
+            match (u.outside, u.can_confirm) {
+                (LinkOutside::Refuse, _) => {
+                    "a link to a file outside the added projects is refused (outside = refuse)"
+                }
+                (LinkOutside::Confirm, true) => {
+                    "a link to a file outside the added projects asks you first, then opens read-only (outside = \
+                     confirm)"
+                }
+                (LinkOutside::Confirm, false) => {
+                    "outside = confirm, but this version has no window to ask in: such a link is refused"
+                }
+            }
+        ),
+        format!(
+            "  others      {}",
+            match &u.other_handlers {
+                Some(ids) if !ids.is_empty() => format!(
+                    "{} also claim {}:// links; the system chooses which one opens a link",
+                    ids.join(", "),
+                    u.scheme
+                ),
+                Some(_) => format!("no other application claims {}:// links", u.scheme),
+                None => "whether another application claims the links cannot be told".to_owned(),
+            }
+        ),
+        format!(
+            "  assembled   {}",
+            u.source
+                .as_deref()
+                .unwrap_or("none next to devtabd: `on` has nothing to copy")
+        ),
         format!(
             "No page     {}",
             match s.when_closed {
@@ -1106,8 +1151,16 @@ pub fn integration_lines(s: &devtab_companion_api::admin::IntegrationShown) -> V
     ]
 }
 
+fn entry_name(e: EntryChoice) -> &'static str {
+    match e {
+        EntryChoice::OpenWith => "open-with",
+        EntryChoice::Url => "url",
+        EntryChoice::All => "all",
+    }
+}
+
 fn integrate(layout: &Layout, a: &IntegrateArgs) -> Done {
-    use devtab_companion_api::admin::{IntegrateShown, IntegrationShown, WhenClosed};
+    use devtab_companion_api::admin::{IntegrateShown, IntegrationShown, LinkOutside, WhenClosed};
     let print = |s: &IntegrationShown| {
         for line in &s.done {
             println!("{line}");
@@ -1129,10 +1182,14 @@ fn integrate(layout: &Layout, a: &IntegrateArgs) -> Done {
                     no_extension: o
                         .no_extension
                         .map(|n| matches!(n, crate::cli::NoExtensionChoice::Accept)),
+                    outside: o.outside.map(|w| match w {
+                        crate::cli::OutsideChoice::Refuse => LinkOutside::Refuse,
+                        crate::cli::OutsideChoice::Confirm => LinkOutside::Confirm,
+                    }),
                 },
             )?)?;
             print(&shown);
-            println!("To undo: devtab integrate off open-with");
+            println!("To undo: devtab integrate off {}", entry_name(o.entry));
             return Ok(());
         }
         Some(IntegrateCommand::Off(o)) => {
@@ -1144,7 +1201,7 @@ fn integrate(layout: &Layout, a: &IntegrateArgs) -> Done {
             )?)?;
             print(&shown);
             if shown.changed {
-                println!("To undo: devtab integrate on open-with");
+                println!("To undo: devtab integrate on {}", entry_name(o.entry));
             }
             return Ok(());
         }

@@ -947,16 +947,24 @@ Examples:
 
 Exit codes: 0 done; 4 the companion is not running.";
 
-pub const INTEGRATE_ABOUT: &str = "How the companion meets your system: Finder's Open With, and what happens when no DevTab.Dev page is open";
+pub const INTEGRATE_ABOUT: &str = "How the companion meets your system: Finder's Open With, links devtab://, and what happens when no DevTab.Dev page is open";
 
 pub const INTEGRATE_LONG: &str = "\
 The system's entries, each off until you turn it on:
 
-  devtab integrate status          what is on, where the helper is, whether the system knows it
+  devtab integrate status          what is on, where the helpers are, whether the system knows them
   devtab integrate on open-with    put DevTab.Dev into Finder's Open With menu (text, sources)
   devtab integrate off open-with   take it out again
+  devtab integrate on url          let links devtab://file/… ask the companion to show a file
+  devtab integrate off url         stop taking such links
 
-Links (the companion's own URL scheme) come in a later version.
+A link has one form, and asks only to show a file, at a line and column counted from 1:
+
+  devtab://file/<absolute path, percent-encoded>[?line=N[&column=M]]
+
+Any web page, message or program can make a link, so a link is only a request: it opens a file of an added project \
+(as that project's file) or a file already among your open files, never a secret (it answers as if there were no \
+such file) and never a file that runs by itself (~/.zshrc, launch agents); any other file is refused.
 
 With --when-closed start (the default), `devtab open` and Open With start your browser on the extension's page when \
 no DevTab.Dev page is open (`devtab help browser`); with --when-closed notify they only tell you, and the file waits \
@@ -965,7 +973,7 @@ two minutes for you to open the page. Without a command or --when-closed, it pri
 What changes on this machine: [integration] in ~/Library/Application Support/DevTab.Dev/config.toml; `on` and `off` \
 also what `devtab help integrate on` says.
 
-To undo: --when-closed with the other value; `devtab integrate off open-with` after `on`.";
+To undo: --when-closed with the other value; `devtab integrate off open-with` or `off url` after `on`.";
 
 pub const INTEGRATE_AFTER: &str = "\
 Examples:
@@ -975,6 +983,9 @@ Examples:
   DevTab.Dev in Finder's Open With menu:
   $ devtab integrate on open-with
 
+  Links devtab://file/… to files of your projects:
+  $ devtab integrate on url
+
   Only tell me when no page is open:
   $ devtab integrate --when-closed notify
 
@@ -983,13 +994,14 @@ Examples:
 
 Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.";
 
-pub const INTEGRATE_STATUS_ABOUT: &str =
-    "Print what is on: Finder's Open With, its helper, the file types, what happens without a page";
+pub const INTEGRATE_STATUS_ABOUT: &str = "Print what is on: Finder's Open With and links, their helpers, the file types, what happens without a page";
 
 pub const INTEGRATE_STATUS_LONG: &str = "\
 Prints whether Open With is on, where its helper application is (~/Applications/DevTab.Dev/DevTab.Dev Open.app) and \
-whether it is there and known to the system, the file types it opens, the assembled helper `on` would copy, and what \
-happens when no DevTab.Dev page is open. Changes nothing.";
+whether it is there and known to the system, the file types it opens; whether links are on (or stopped after three \
+cancels), where their helper is (~/Applications/DevTab.Dev/DevTab.Dev Link.app), what a link to a file outside the \
+added projects does, and whether another application claims devtab:// links; the assembled helpers `on` would copy, \
+and what happens when no DevTab.Dev page is open. Changes nothing.";
 
 pub const INTEGRATE_STATUS_AFTER: &str = "\
 Examples:
@@ -997,8 +1009,7 @@ Examples:
 
 Exit codes: 0 done; 4 the companion is not running.";
 
-pub const INTEGRATE_ON_ABOUT: &str =
-    "Turn on an entry of the system: open-with puts DevTab.Dev into Finder's Open With menu";
+pub const INTEGRATE_ON_ABOUT: &str = "Turn on an entry of the system: open-with puts DevTab.Dev into Finder's Open With menu, url lets links devtab:// in";
 
 pub const INTEGRATE_ON_LONG: &str = "\
 open-with: copies the helper application DevTab.Dev Open.app (it comes with the companion, next to devtabd) to \
@@ -1015,12 +1026,26 @@ change: DevTab.Dev is only an alternative in the menu. Running it again copies t
                    of places: secrets read-only, files that run by themselves editable
                    with a mark (`devtab help files`).
 
-url: links come in a later version; `all` is open-with today.
+url: copies the helper application DevTab.Dev Link.app (the same helper, declaring only the scheme devtab) to \
+~/Applications/DevTab.Dev/ and registers it with the system. A link devtab://file/<path>[?line=N[&column=M]] — from \
+a terminal (`open 'devtab://file/…'`), a build's message, a document or a web page (the browser asks first) — then \
+asks the companion to show that file on the DevTab.Dev page: a file of an added project opens as that project's \
+file, a file already among your open files as it is there; a secret answers as if there were no such file, a file \
+that runs by itself is refused. Running it again turns links on again after three cancels.
 
-What changes on this machine: ~/Applications/DevTab.Dev/DevTab.Dev Open.app (and the folders it needs), the system's \
-list of applications (Launch Services), [integration.open_with] in config.toml, integration.json in the state folder.
+  --outside        a link to any other file: refuse (the default) or confirm — the
+                   companion's window asks (Cancel by default, two minutes), and a confirmed
+                   file opens read-only. This version has no window, so such a link is
+                   refused either way. Three cancels within ten minutes turn links off
+                   until `devtab integrate on url`.
 
-To undo: `devtab integrate off open-with` — it removes exactly what this put there.";
+all: both.
+
+What changes on this machine: ~/Applications/DevTab.Dev/DevTab.Dev Open.app or DevTab.Dev Link.app (and the folders \
+they need), the system's list of applications (Launch Services), [integration.open_with] or [integration.url] in \
+config.toml, integration.json in the state folder.
+
+To undo: `devtab integrate off open-with` or `devtab integrate off url` — each removes exactly what `on` put there.";
 
 pub const INTEGRATE_ON_AFTER: &str = "\
 Examples:
@@ -1036,28 +1061,43 @@ Examples:
   Refuse files without an extension (.zshrc, LICENSE):
   $ devtab integrate on open-with --no-extension refuse
 
-Exit codes: 0 done; 1 the helper could not be copied or registered; 2 wrong usage; 3 refused (url, or something \
-that is not the companion's is in the way); 4 the companion is not running.";
+  Links devtab://file/… (files of your projects, and files you opened):
+  $ devtab integrate on url
 
-pub const INTEGRATE_OFF_ABOUT: &str =
-    "Turn off an entry of the system: open-with takes DevTab.Dev out of Finder's Open With menu";
+  Then, for example:
+  $ open 'devtab://file/Volumes/work/shop/src/main.rs?line=42&column=7'
+
+  Both entries:
+  $ devtab integrate on all
+
+Exit codes: 0 done; 1 the helper could not be copied or registered, or a setting belongs to the other entry; 2 wrong \
+usage; 3 refused (something that is not the companion's is in the way); 4 the companion is not running.";
+
+pub const INTEGRATE_OFF_ABOUT: &str = "Turn off an entry of the system: open-with takes DevTab.Dev out of Finder's Open With menu, url stops links devtab://";
 
 pub const INTEGRATE_OFF_LONG: &str = "\
 open-with: unregisters the helper application from the system and removes ~/Applications/DevTab.Dev/DevTab.Dev \
 Open.app, and the folders `on` made for it when they are empty — exactly what `devtab integrate on open-with` put \
 there, nothing else. Files already open stay open; the file types you chose are kept for the next `on`.
 
-What changes on this machine: the helper and its folders are removed, the system forgets it, [integration.open_with] \
-on = false in config.toml.
+url: the same for DevTab.Dev Link.app: links devtab://file/… no longer come to the companion (your browser or the \
+system says that no application opens them). Files already open stay open; --outside is kept for the next `on`.
 
-To undo: `devtab integrate on open-with`.";
+all: both.
+
+What changes on this machine: the helper and its folders are removed, the system forgets it, [integration.open_with] \
+or [integration.url] on = false in config.toml.
+
+To undo: `devtab integrate on open-with` or `devtab integrate on url`.";
 
 pub const INTEGRATE_OFF_AFTER: &str = "\
 Examples:
   $ devtab integrate off open-with
 
-  Everything this version can turn on:
+  Stop links devtab://file/…:
+  $ devtab integrate off url
+
+  Both entries:
   $ devtab integrate off all
 
-Exit codes: 0 done (also when it was off); 1 the helper could not be removed; 3 refused (url); 4 the companion is \
-not running.";
+Exit codes: 0 done (also when it was off); 1 the helper could not be removed; 4 the companion is not running.";

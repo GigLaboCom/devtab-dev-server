@@ -2,23 +2,29 @@
 .el .ds Aq '
 .TH devtab-integrate 1  "devtab-integrate " 
 .SH NAME
-devtab\-integrate \- How the companion meets your system: Finder\*(Aqs Open With, and what happens when no DevTab.Dev page is open
+devtab\-integrate \- How the companion meets your system: Finder\*(Aqs Open With, links devtab://, and what happens when no DevTab.Dev page is open
 .SH SYNOPSIS
 \fBdevtab integrate\fR [\fB\-\-when\-closed\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIsubcommands\fR]
 .SH DESCRIPTION
 The system\*(Aqs entries, each off until you turn it on:
 .PP
-  devtab integrate status          what is on, where the helper is, whether the system knows it
+  devtab integrate status          what is on, where the helpers are, whether the system knows them
   devtab integrate on open\-with    put DevTab.Dev into Finder\*(Aqs Open With menu (text, sources)
   devtab integrate off open\-with   take it out again
+  devtab integrate on url          let links devtab://file/… ask the companion to show a file
+  devtab integrate off url         stop taking such links
 .PP
-Links (the companion\*(Aqs own URL scheme) come in a later version.
+A link has one form, and asks only to show a file, at a line and column counted from 1:
+.PP
+  devtab://file/<absolute path, percent\-encoded>[?line=N[&column=M]]
+.PP
+Any web page, message or program can make a link, so a link is only a request: it opens a file of an added project (as that project\*(Aqs file) or a file already among your open files, never a secret (it answers as if there were no such file) and never a file that runs by itself (~/.zshrc, launch agents); any other file is refused.
 .PP
 With \-\-when\-closed start (the default), `devtab open` and Open With start your browser on the extension\*(Aqs page when no DevTab.Dev page is open (`devtab help browser`); with \-\-when\-closed notify they only tell you, and the file waits two minutes for you to open the page. Without a command or \-\-when\-closed, it prints the status.
 .PP
 What changes on this machine: [integration] in ~/Library/Application Support/DevTab.Dev/config.toml; `on` and `off` also what `devtab help integrate on` says.
 .PP
-To undo: \-\-when\-closed with the other value; `devtab integrate off open\-with` after `on`.
+To undo: \-\-when\-closed with the other value; `devtab integrate off open\-with` or `off url` after `on`.
 .SH OPTIONS
 .TP
 \fB\-\-when\-closed\fR \fI<WHAT>\fR
@@ -39,13 +45,13 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 .SH SUBCOMMANDS
 .TP
 devtab\-integrate\-status(1)
-Print what is on: Finder\*(Aqs Open With, its helper, the file types, what happens without a page
+Print what is on: Finder\*(Aqs Open With and links, their helpers, the file types, what happens without a page
 .TP
 devtab\-integrate\-on(1)
-Turn on an entry of the system: open\-with puts DevTab.Dev into Finder\*(Aqs Open With menu
+Turn on an entry of the system: open\-with puts DevTab.Dev into Finder\*(Aqs Open With menu, url lets links devtab:// in
 .TP
 devtab\-integrate\-off(1)
-Turn off an entry of the system: open\-with takes DevTab.Dev out of Finder\*(Aqs Open With menu
+Turn off an entry of the system: open\-with takes DevTab.Dev out of Finder\*(Aqs Open With menu, url stops links devtab://
 .TP
 devtab\-integrate\-help(1)
 Print this message or the help of the given subcommand(s)
@@ -56,6 +62,9 @@ Examples:
 
   DevTab.Dev in Finder\*(Aqs Open With menu:
   $ devtab integrate on open\-with
+
+  Links devtab://file/… to files of your projects:
+  $ devtab integrate on url
 
   Only tell me when no page is open:
   $ devtab integrate \-\-when\-closed notify

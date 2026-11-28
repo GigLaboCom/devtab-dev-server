@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  DevTab.Dev Link.app: the helper of links (crates/devtab-open, the same executable as DevTab.Dev Open.app). It
+  declares the URL scheme devtab and no document types, so it is never in Finder's Open With; LSUIElement keeps it out
+  of the Dock and shows no window. A link is only a request: the companion decides what it opens. The xtask
+  assemble-apps fills in the version and builds the bundle; `devtab integrate on url` copies it into place and
+  registers it.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>DevTab.Dev</string>
+	<key>CFBundleExecutable</key>
+	<string>devtab-open</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.devtab.link</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>DevTab.Dev</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dev.devtab.link</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>devtab</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

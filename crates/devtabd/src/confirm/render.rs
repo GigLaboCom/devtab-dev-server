@@ -106,8 +106,27 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
     let from = match origin {
         Origin::Browser => "The extension's Projects page asks",
         Origin::Terminal => "The command line asks",
+        Origin::Link => "A link — from a web page, a message or another program — asks",
     };
+    if asked == Asked::OpenLink {
+        if last.is_empty() {
+            return Err(NotShown("the file has no name"));
+        }
+        return Ok(Prompt {
+            title: "Open a file from a link?".into(),
+            lines: vec![
+                format!("{from} to show a file on the DevTab.Dev page."),
+                format!("  File:           {path}"),
+                format!("  Name:           {last}"),
+                "Read-only: the page can read this file and show it, and change nothing. Choose Cancel unless you \
+                 just opened this link yourself."
+                    .into(),
+            ],
+            answer: last,
+        });
+    }
     let (title, action) = match asked {
+        Asked::OpenLink => unreachable!("answered above"),
         Asked::AddProject => ("Add a project?", "to add a project"),
         Asked::MakeWritable => ("Make a project writable?", "to make a project writable"),
         Asked::TrustFolder => ("Trust a folder?", "to trust a folder"),
@@ -190,7 +209,7 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
              not touched."
                 .to_owned()
         }
-        Asked::CaptureEnv => String::new(),
+        Asked::CaptureEnv | Asked::OpenLink => String::new(),
     });
     if let Some(parent) = &subject.offer_trust_parent {
         lines.push(format!(
@@ -359,6 +378,33 @@ mod tests {
                 "gpg.*.program"
             ]
         );
+    }
+
+    /// What the person reads when a link names a file outside the added projects.
+    #[test]
+    fn the_content_of_a_link_s_confirmation() {
+        let subject = Subject {
+            display_path: "~/notes/todo.md".into(),
+            ..Subject::default()
+        };
+        let p = prompt(Origin::Link, Asked::OpenLink, &subject).unwrap();
+        assert_eq!(p.title, "Open a file from a link?");
+        assert_eq!(
+            p.lines,
+            [
+                "A link — from a web page, a message or another program — asks to show a file on the DevTab.Dev page.",
+                "  File:           ~/notes/todo.md",
+                "  Name:           todo.md",
+                "Read-only: the page can read this file and show it, and change nothing. Choose Cancel unless you \
+                 just opened this link yourself.",
+            ]
+        );
+        assert_eq!(p.answer, "todo.md");
+        let hidden = Subject {
+            display_path: "~/notes/a\u{202E}dm.exe".into(),
+            ..Subject::default()
+        };
+        assert!(prompt(Origin::Link, Asked::OpenLink, &hidden).is_err());
     }
 
     /// The text of a confirmation, as a snapshot: what the person reads for a nested root with programs named.

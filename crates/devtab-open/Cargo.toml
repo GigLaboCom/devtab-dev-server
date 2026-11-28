@@ -1,6 +1,6 @@
 [package]
 name = "devtab-open"
-description = "The system's entry \"Open With\": hands a file the person chose to the supervisor's open socket"
+description = "The system's entries \"Open With\" and links: hands a file or a link to the supervisor's open socket"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,8 +16,8 @@ devtab-companion-api.workspace = true
 devtab-host.workspace = true
 serde_json.workspace = true
 
-# Only the Cocoa side of the helper: the application's event loop that receives the "open documents" Apple events
-# and yields activation to the browser.
+# Only the Cocoa side of the helper: the application's event loop that receives the "open documents" and "get URL"
+# Apple events and yields activation to the browser.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 objc2-foundation = { workspace = true, features = [

@@ -1,6 +1,7 @@
 //! The three sockets (§2.4): the role is given by the socket, not by the message. `browser.sock` speaks only the
 //! browser's API and takes only the relay; `admin.sock` speaks only the command line's protocol; `open.sock` takes
-//! only the helper of "Open With" and understands one request, "open this file" (`devtab_companion_api::open`). All
+//! only the helper `devtab-open` and understands one request, "open this file" or "open this link"
+//! (`devtab_companion_api::open`). All
 //! in `run/` (0700), all 0600, all refuse other users and sandboxed processes. No TCP port exists.
 
 use crate::admin;
@@ -15,7 +16,8 @@ use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::frames::{is_too_large, read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, BROWSER_SOCKET, Layout};
 use devtab_companion_api::open::{
-    ENTRY_FILE, MAX_ANSWER_BYTES, MAX_REQUEST_BYTES, OPEN_SOCKET, OpenAnswer, OpenRequest,
+    ENTRY_FILE, ENTRY_URL, MAX_ANSWER_BYTES, MAX_REQUEST_BYTES, OPEN_SOCKET, OpenAnswer,
+    OpenRequest,
 };
 use serde_json::json;
 use std::io;
@@ -327,9 +329,11 @@ fn sent_more(stream: &mut UnixStream) -> bool {
     more || stream.set_nonblocking(false).is_err()
 }
 
-/// One connection of the helper of "Open With": exactly one request, `{entry: "file", raw}`; an `accepted` frame
-/// once the opening is made (before a page is told or a browser started), then what happened. A second request, an
+/// One connection of the helper: exactly one request, `{entry: "file", raw: <path>}` ("Open With", journal channel
+/// `open-with`) or `{entry: "url", raw: <link>}` (a link, channel `link`, `crate::links`); an `accepted` frame once
+/// the opening is made (before a page is told or a browser started), then what happened. A second request, an
 /// unknown field or another entry is refused and opens nothing.
+#[allow(clippy::too_many_lines)] // the checks of the one request, in their order
 pub fn open_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
     let started = sup.clock.now_ms();
     let refuse = |stream: &mut UnixStream, code: &str, message: &str| {
@@ -354,7 +358,7 @@ pub fn open_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
         refuse(
             &mut stream,
             ErrorCode::PeerNotAllowed.as_str(),
-            "this process may not use the companion's socket of Open With",
+            "this process may not use the companion's socket of Open With and links",
         );
         return;
     }
@@ -379,23 +383,37 @@ pub fn open_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
         );
         return;
     }
-    if request.entry != ENTRY_FILE {
-        refuse(
-            &mut stream,
-            "invalid-params",
-            "only files are opened here (entry \"file\")",
-        );
-        return;
-    }
-    let outcome = sup.open_from_system(&request.raw, &|activate| {
+    let accepted = |activate| {
         answer_open(&stream, &OpenAnswer::Accepted { activate });
-    });
+    };
+    let (channel, outcome) = match request.entry.as_str() {
+        ENTRY_FILE => (
+            "open-with",
+            sup.open_from_system(&request.raw, &accepted)
+                .map_err(|(code, message)| (code, message, None)),
+        ),
+        ENTRY_URL => (
+            "link",
+            sup.open_from_link(&request.raw, &accepted).map_err(|r| {
+                let detail = json!({"entry": "link", "decided": "refused", "why": r.why});
+                (r.code, r.message, Some(detail))
+            }),
+        ),
+        _ => {
+            refuse(
+                &mut stream,
+                "invalid-params",
+                "only a file (entry \"file\") or a link (entry \"url\") is opened here",
+            );
+            return;
+        }
+    };
     let ms = sup.clock.now_ms().saturating_sub(started);
     match outcome {
         Ok(o) => {
             match (&o.file, &o.project) {
                 (Some(file), _) => sup.journal.record_file(
-                    "open-with",
+                    channel,
                     "open",
                     Some(file),
                     "ok",
@@ -404,7 +422,7 @@ pub fn open_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
                 ),
                 (None, project) => {
                     sup.journal.record_detail(
-                        "open-with",
+                        channel,
                         "open",
                         project.as_deref(),
                         "ok",
@@ -426,8 +444,9 @@ pub fn open_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
                 },
             );
         }
-        Err((code, message)) => {
-            sup.journal.record("open-with", "open", None, &code, ms);
+        Err((code, message, detail)) => {
+            sup.journal
+                .record_detail(channel, "open", None, &code, ms, detail);
             answer_open(&stream, &OpenAnswer::Refused { code, message });
         }
     }

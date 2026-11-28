@@ -5,8 +5,9 @@
 //! through its write policy after keeping a copy of what was there, and commits, rollbacks and undone commits with
 //! the person's own git (`git`). Outside the projects it writes only a file a person opened (`open_files`), itself;
 //! when no page is connected to show such an opening, it starts the browser on the extension's page (`browser`).
-//! The system's "Open With" reaches it through the helper `devtab-open` on `open.sock`; `devtab integrate` puts that
-//! helper into the system and takes it out again (`integration`).
+//! The system's "Open With" and links of its scheme (`links`, only requests) reach it through the helper
+//! `devtab-open` on `open.sock`; `devtab integrate` puts the helper's bundles into the system and takes them out
+//! again (`integration`).
 
 pub mod admin;
 pub mod api;
@@ -20,6 +21,7 @@ pub mod env;
 pub mod git;
 pub mod integration;
 pub mod journal;
+pub mod links;
 pub mod open_files;
 pub mod peer;
 pub mod policy;

@@ -157,6 +157,9 @@ pub enum AdminRequest {
         /// Whether files whose name has no extension (`.zshrc`, `LICENSE`) are accepted; `None` keeps the setting.
         #[serde(default)]
         no_extension: Option<bool>,
+        /// What a link to a file outside the added projects does; `None` keeps the setting.
+        #[serde(default)]
+        outside: Option<LinkOutside>,
     },
     /// Turn an entry off (`devtab integrate off`): unregister the helper and remove what `on` put there.
     IntegrateOff { entry: IntegrationEntry },
@@ -522,6 +525,19 @@ pub enum WhenClosed {
     Notify,
 }
 
+/// What a link to a file outside the added projects does (`[integration.url] outside`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkOutside {
+    /// Refused in a sentence: links open only files of the added projects (the default while the companion has no
+    /// window of its own to ask in).
+    #[default]
+    Refuse,
+    /// The companion's window asks the person ("Cancel" by default, two minutes); confirmed, the file opens
+    /// read-only.
+    Confirm,
+}
+
 /// What `open` did about the browser when no page was connected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -635,9 +651,10 @@ pub struct IntegrateShown {
 pub enum IntegrationEntry {
     /// "Open With" in Finder: the helper's application bundle, registered with the system.
     OpenWith,
-    /// Links of the companion's own scheme (a later version).
+    /// Links of the companion's own scheme (`devtab://file/…`): the second helper bundle, registered with the
+    /// system for the scheme.
     Url,
-    /// Every entry this version has (today: `open-with`).
+    /// Every entry: `open-with` and `url`.
     All,
 }
 
@@ -647,6 +664,7 @@ pub enum IntegrationEntry {
 pub struct IntegrationShown {
     pub when_closed: WhenClosed,
     pub open_with: OpenWithShown,
+    pub url: UrlShown,
     /// What the request did, one sentence each, in order.
     #[serde(default)]
     pub done: Vec<String>,
@@ -677,6 +695,36 @@ pub struct OpenWithShown {
     #[serde(default)]
     pub no_extension: bool,
     /// The assembled helper `on` copies, when this companion has one (`~/…`).
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+/// The entry of links.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // independent facts, each one line of `devtab integrate status`
+pub struct UrlShown {
+    /// `[integration.url] on`.
+    pub on: bool,
+    /// Turned off by three cancels in a row within ten minutes, until `devtab integrate on url`.
+    #[serde(default)]
+    pub stopped: bool,
+    /// The scheme (`devtab`).
+    pub scheme: String,
+    /// Where the helper of links is, or goes when it is turned on (`~/…`).
+    pub place: String,
+    pub present: bool,
+    #[serde(default)]
+    pub known: Option<bool>,
+    /// The bundle identifiers of other applications the system lists for the scheme; `None` when it cannot tell.
+    #[serde(default)]
+    pub other_handlers: Option<Vec<String>>,
+    /// What a link to a file outside the added projects does.
+    pub outside: LinkOutside,
+    /// Whether the companion can ask the person in a window of its own now (none in this version).
+    #[serde(default)]
+    pub can_confirm: bool,
+    /// The assembled helper of links `on` copies (`~/…`).
     #[serde(default)]
     pub source: Option<String>,
 }

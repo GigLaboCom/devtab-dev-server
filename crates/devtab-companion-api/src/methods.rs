@@ -1020,7 +1020,8 @@ pub enum OpenedVia {
     OpenWith,
     /// `devtab open` in the person's terminal.
     Terminal,
-    /// A link of the companion's URL scheme (no version produces it yet).
+    /// A link of the companion's URL scheme (`devtab://file/…`) the person confirmed in the companion's window:
+    /// always read-only (a link to a file of an added project opens as that project's file instead).
     Link,
 }
 

@@ -547,10 +547,14 @@ pub mod integration {
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
-    /// The helper's bundle: its folder name, its bundle identifier and the executable inside it.
+    /// The helper's bundle of "Open With": its folder name, its bundle identifier and the executable inside it.
     pub const OPEN_WITH_ITEM: &str = "DevTab.Dev Open.app";
     pub const OPEN_WITH_ID: &str = "dev.devtab.open";
     pub const HELPER_IN_ITEM: &str = "Contents/MacOS/devtab-open";
+    /// The helper's bundle of links: the same executable, declaring only the URL scheme (research of "Open With",
+    /// §2.1: one bundle per entry, so that each is turned on and off on its own).
+    pub const LINK_ITEM: &str = "DevTab.Dev Link.app";
+    pub const LINK_ID: &str = "dev.devtab.link";
     /// Where `on` puts it, relative to the home folder: a folder of its own in `~/Applications`, where Launch
     /// Services sees an application without being told (research of "Open With", §2.1; the owner's probe Н1 may move
     /// it inside the companion's own bundle).
@@ -599,6 +603,12 @@ pub mod integration {
             encoding: u32,
             external: u8,
         ) -> *const c_void;
+        fn CFStringGetCString(
+            string: *const c_void,
+            buffer: *mut u8,
+            size: isize,
+            encoding: u32,
+        ) -> u8;
         fn CFArrayGetCount(array: *const c_void) -> isize;
         fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
         fn CFRelease(object: *const c_void);
@@ -611,6 +621,7 @@ pub mod integration {
             id: *const c_void,
             error: *mut *const c_void,
         ) -> *const c_void;
+        fn LSCopyAllHandlersForURLScheme(scheme: *const c_void) -> *const c_void;
     }
 
     const UTF8: u32 = 0x0800_0100;
@@ -658,8 +669,10 @@ pub mod integration {
     }
 
     /// Launch Services: `LSRegisterURL` to register, the `lsregister -u` tool to unregister (there is no public
-    /// call for it), `LSCopyApplicationURLsForBundleIdentifier` to see whether the system knows the bundle. Only a
-    /// release build uses it (`crate::integration::RealIntegration`); no test, and no development pass, ever does.
+    /// call for it), `LSCopyApplicationURLsForBundleIdentifier` (with the identifier the bundle's `Info.plist`
+    /// declares) to see whether the system knows the bundle, `LSCopyAllHandlersForURLScheme` to list every
+    /// application claiming the companion's scheme. Only a release build uses it
+    /// (`crate::integration::RealIntegration`); no test, and no development pass, ever does.
     pub struct LaunchServices;
 
     impl super::super::Registrar for LaunchServices {
@@ -694,20 +707,7 @@ pub mod integration {
         }
 
         fn known(&self, item: &Path) -> Option<bool> {
-            let id = OPEN_WITH_ID.as_bytes();
-            // SAFETY: `id` is valid UTF-8 for its length during the call; a null allocator is the default one.
-            let string = Owned(unsafe {
-                CFStringCreateWithBytes(
-                    std::ptr::null(),
-                    id.as_ptr(),
-                    isize::try_from(id.len()).ok()?,
-                    UTF8,
-                    0,
-                )
-            });
-            if string.0.is_null() {
-                return None;
-            }
+            let string = cf_string(&item_id(item)?)?;
             let mut error: *const c_void = std::ptr::null();
             // SAFETY: `string.0` is a valid CFString; `error` receives an owned CFError or stays null.
             let urls = Owned(unsafe {
@@ -728,6 +728,59 @@ pub mod integration {
                     .is_some_and(|p| p == want)
             }))
         }
+
+        fn scheme_handlers(&self, scheme: &str) -> Option<Vec<String>> {
+            let string = cf_string(scheme)?;
+            // SAFETY: `string.0` is a valid CFString; the answer is an owned CFArray of CFStrings, or null.
+            let ids = Owned(unsafe { LSCopyAllHandlersForURLScheme(string.0) });
+            if ids.0.is_null() {
+                return Some(Vec::new());
+            }
+            // SAFETY: `ids.0` is a valid CFArray owned here.
+            let count = unsafe { CFArrayGetCount(ids.0) };
+            Some(
+                (0..count)
+                    .filter_map(|i| {
+                        // SAFETY: `i` is within the array's bounds; the value is borrowed from the array.
+                        string_of(unsafe { CFArrayGetValueAtIndex(ids.0, i) })
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    /// A `CFString` of `text`, owned.
+    fn cf_string(text: &str) -> Option<Owned> {
+        let bytes = text.as_bytes();
+        // SAFETY: `bytes` is valid UTF-8 for its length during the call; a null allocator is the default one.
+        let string = Owned(unsafe {
+            CFStringCreateWithBytes(
+                std::ptr::null(),
+                bytes.as_ptr(),
+                isize::try_from(bytes.len()).ok()?,
+                UTF8,
+                0,
+            )
+        });
+        (!string.0.is_null()).then_some(string)
+    }
+
+    /// The text of a borrowed `CFString` (at most 1 KiB, which a bundle identifier never reaches).
+    fn string_of(string: *const c_void) -> Option<String> {
+        if string.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u8; 1024];
+        let max = isize::try_from(buf.len()).ok()?;
+        // SAFETY: `string` is a valid CFString for the duration of the call; `buf` is writable for `max` bytes and
+        // receives a NUL-terminated string.
+        let ok = unsafe { CFStringGetCString(string, buf.as_mut_ptr(), max, UTF8) };
+        if ok == 0 {
+            return None;
+        }
+        let end = buf.iter().position(|&b| b == 0)?;
+        buf.truncate(end);
+        String::from_utf8(buf).ok()
     }
 
     /// The system's registrar.

@@ -4,7 +4,7 @@
 //! the deletion policy, the setting of open files (`[files]`). Versioned. The open files themselves are kept apart,
 //! in `open-files.json` (`crate::open_files`).
 
-use devtab_companion_api::admin::{BrowserKind, ExtensionChannel, WhenClosed};
+use devtab_companion_api::admin::{BrowserKind, ExtensionChannel, LinkOutside, WhenClosed};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
 use devtab_companion_api::methods::{CreatedVia, FileMode, LocationMode, ProjectClass, Via};
@@ -85,7 +85,8 @@ impl BrowserSection {
 }
 
 /// `[integration]`: `when_closed`, what an opening does when no page is connected (`start`, the default, or
-/// `notify`); `[integration.open_with]`, the entry "Open With" (`devtab integrate on|off open-with`).
+/// `notify`); `[integration.open_with]`, the entry "Open With" (`devtab integrate on|off open-with`);
+/// `[integration.url]`, the entry of links (`devtab integrate on|off url`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntegrationSection {
@@ -93,6 +94,27 @@ pub struct IntegrationSection {
     pub when_closed: WhenClosed,
     #[serde(default, skip_serializing_if = "OpenWithSection::is_default")]
     pub open_with: OpenWithSection,
+    #[serde(default, skip_serializing_if = "UrlSection::is_default")]
+    pub url: UrlSection,
+}
+
+/// `[integration.url]`: whether links of the companion's scheme are on — off by default: the helper of links is in
+/// the system only after `devtab integrate on url` — and what a link to a file outside the added projects does
+/// (`refuse`, the default while the companion has no window of its own, or `confirm`: the companion's window asks,
+/// and a confirmed file opens read-only).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UrlSection {
+    #[serde(default)]
+    pub on: bool,
+    #[serde(default)]
+    pub outside: LinkOutside,
+}
+
+impl UrlSection {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// `[integration.open_with]`: whether "Open With" is on — off by default: the helper is in the system only after
@@ -506,7 +528,7 @@ mod tests {
             },
             integration: IntegrationSection {
                 when_closed: WhenClosed::Notify,
-                open_with: OpenWithSection::default(),
+                ..IntegrationSection::default()
             },
             ..Config::default()
         };
@@ -564,6 +586,7 @@ mod tests {
                     types: Some(vec!["md".into(), "txt".into(), "*".into()]),
                     no_extension: false,
                 },
+                url: UrlSection::default(),
             },
             ..Config::default()
         };
@@ -586,6 +609,43 @@ mod tests {
             "version = 1\n[integration.open_with]\ntypes = [\"a/b\"]\n",
             "version = 1\n[integration.open_with]\non = \"yes\"\n",
             "version = 1\n[integration.open_with]\nscheme = \"devtab\"\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_link_setting_is_off_and_refuses_outside_by_default_and_is_checked() {
+        let plain = Config::parse("version = 1\n").unwrap().integration.url;
+        assert_eq!((plain.on, plain.outside), (false, LinkOutside::Refuse));
+        let c = Config {
+            integration: IntegrationSection {
+                url: UrlSection {
+                    on: true,
+                    outside: LinkOutside::Confirm,
+                },
+                ..IntegrationSection::default()
+            },
+            ..Config::default()
+        };
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(
+            text.contains("[integration.url]")
+                && text.contains("on = true")
+                && text.contains("outside = \"confirm\""),
+            "{text}"
+        );
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        assert!(
+            !toml::to_string_pretty(&Config::default())
+                .unwrap()
+                .contains("url")
+        );
+        for bad in [
+            "version = 1\n[integration.url]\noutside = \"open\"\n",
+            "version = 1\n[integration.url]\non = 1\n",
+            "version = 1\n[integration.url]\nscheme = \"devtab\"\n",
+            "version = 1\n[integration.url]\nmode = \"edit\"\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }

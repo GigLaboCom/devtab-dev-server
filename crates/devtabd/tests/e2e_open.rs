@@ -3,7 +3,9 @@
 //! opening → a page connected through the relay `devtab-host` is told, claims and saves; with no page, the scripted
 //! fake browser in a temporary applications folder is started and the page it "opens" claims. Refusals: a type not
 //! accepted, a sandboxed helper, a process that is not the helper. A supervisor that is not running is started
-//! through a stand-in `launchctl`, as the relay does it. No server is needed: the supervisor runs without one.
+//! through a stand-in `launchctl`, as the relay does it. Links: `devtab-open --url -- <link>` to a project's file
+//! (opened as that project's file), outside the projects and to a secret (refused), and a hostile link (refused by the
+//! helper). No server is needed: the supervisor runs without one.
 
 #![allow(
     clippy::unwrap_used,
@@ -479,4 +481,85 @@ fn a_companion_that_is_not_running_is_started_through_launchd_as_the_relay_does(
     }
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("~/notes/todo.md waits two minutes"), "{out}");
+}
+
+#[test]
+fn a_link_handed_over_by_the_helper_opens_a_project_s_file_and_the_rest_is_refused() {
+    if bin("devtab-open").is_none() || bin("devtab-host").is_none() {
+        return;
+    }
+    let mut c = Companion::new("e2e-link", false);
+    let project = c.dir.path().join("shop");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("main.rs"), "fn main() {}\n").unwrap();
+    let project = project.canonicalize().unwrap();
+    let config = c
+        .home
+        .join("Library/Application Support/DevTab.Dev/config.toml");
+    let text = format!(
+        "{}\n[[projects]]\nid = \"p_abcdefgh23\"\nroot = \"{}\"\nclass = \"view\"\nvia = \"terminal\"\nadded_ms = 0\n\n\
+         [integration.url]\non = true\n",
+        std::fs::read_to_string(&config).unwrap(),
+        project.display()
+    );
+    std::fs::write(&config, text).unwrap();
+    c.daemon = Some(c.devtabd().spawn().unwrap());
+    c.wait_for_socket();
+    let mut page = Page::open(&c.home);
+    page.call("page.activity", json!({"visible": true, "focusedAt": 1}));
+    let url = |path: &Path, line: Option<u32>| {
+        devtab_companion_api::open::link_of(path.to_str().unwrap(), line, None)
+    };
+    let run = |args: &[&str]| {
+        let out = c.helper(args).output().unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    };
+    let (code, out) = run(&["--url", "--", &url(&project.join("main.rs"), Some(2))]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("on the DevTab.Dev page: in the project p_abcdefgh23 (read-only)."),
+        "{out}"
+    );
+    let (name, data) = page.next_event();
+    assert_eq!(name, "open.requested");
+    let claimed = page.call("openFile.claim", json!({"token": data["token"]}));
+    assert_eq!(
+        (&claimed["kind"], &claimed["path"], &claimed["line"]),
+        (&json!("project"), &json!("main.rs"), &json!(1))
+    );
+    // Outside the projects: refused (no window in this version); a secret: no such file.
+    let outside = c.note("notes/todo.md", "- one\n").canonicalize().unwrap();
+    let (code, out) = run(&["--url", "--", &url(&outside, None)]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("links open only files of the added projects"),
+        "{out}"
+    );
+    let key = c.note(".ssh/id_rsa", "KEY\n").canonicalize().unwrap();
+    let (code, out) = run(&["--url", "--", &url(&key, None)]);
+    assert_eq!((code, out.trim_end()), (3, "devtab-open: no such file"));
+    // A link that asks for anything else is refused by the helper before anything is sent.
+    let (code, out) = run(&["--url", "--", "devtab://file/x.md?command=rm"]);
+    assert_eq!(code, 2, "{out}");
+    page.close();
+    let journal = c.journal();
+    assert_eq!(
+        journal
+            .lines()
+            .filter(|l| l.contains("\"channel\":\"link\""))
+            .count(),
+        3,
+        "{journal}"
+    );
+    assert!(
+        !journal.contains("main.rs") && !journal.contains("todo.md") && !journal.contains(".ssh"),
+        "{journal}"
+    );
 }

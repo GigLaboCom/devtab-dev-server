@@ -1679,7 +1679,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__integrate__subcmd__on)
-            opts="-h --types --no-extension --help open-with url all"
+            opts="-h --types --no-extension --outside --help open-with url all"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1691,6 +1691,10 @@ _devtab() {
                     ;;
                 --no-extension)
                     COMPREPLY=($(compgen -W "accept refuse" -- "${cur}"))
+                    return 0
+                    ;;
+                --outside)
+                    COMPREPLY=($(compgen -W "refuse confirm" -- "${cur}"))
                     return 0
                     ;;
                 *)

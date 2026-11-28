@@ -2,9 +2,9 @@
 .el .ds Aq '
 .TH devtab-integrate-on 1  "devtab-integrate-on " 
 .SH NAME
-devtab\-integrate\-on \- Turn on an entry of the system: open\-with puts DevTab.Dev into Finder\*(Aqs Open With menu
+devtab\-integrate\-on \- Turn on an entry of the system: open\-with puts DevTab.Dev into Finder\*(Aqs Open With menu, url lets links devtab:// in
 .SH SYNOPSIS
-\fBdevtab integrate on\fR [\fB\-\-types\fR] [\fB\-\-no\-extension\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIENTRY\fR> 
+\fBdevtab integrate on\fR [\fB\-\-types\fR] [\fB\-\-no\-extension\fR] [\fB\-\-outside\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIENTRY\fR> 
 .SH DESCRIPTION
 open\-with: copies the helper application DevTab.Dev Open.app (it comes with the companion, next to devtabd) to ~/Applications/DevTab.Dev/ and registers it with the system. Finder\*(Aqs Open With then lists DevTab.Dev for text and source files; choosing it opens the file on the DevTab.Dev page — editable, unless it is a secret (read\-only) — or starts your browser on the page. The helper shows no window and no Dock icon. Your default applications do not change: DevTab.Dev is only an alternative in the menu. Running it again copies the helper anew (after an update).
 .PP
@@ -16,11 +16,19 @@ open\-with: copies the helper application DevTab.Dev Open.app (it comes with the
                    of places: secrets read\-only, files that run by themselves editable
                    with a mark (`devtab help files`).
 .PP
-url: links come in a later version; `all` is open\-with today.
+url: copies the helper application DevTab.Dev Link.app (the same helper, declaring only the scheme devtab) to ~/Applications/DevTab.Dev/ and registers it with the system. A link devtab://file/<path>[?line=N[&column=M]] — from a terminal (`open \*(Aqdevtab://file/…\*(Aq`), a build\*(Aqs message, a document or a web page (the browser asks first) — then asks the companion to show that file on the DevTab.Dev page: a file of an added project opens as that project\*(Aqs file, a file already among your open files as it is there; a secret answers as if there were no such file, a file that runs by itself is refused. Running it again turns links on again after three cancels.
 .PP
-What changes on this machine: ~/Applications/DevTab.Dev/DevTab.Dev Open.app (and the folders it needs), the system\*(Aqs list of applications (Launch Services), [integration.open_with] in config.toml, integration.json in the state folder.
+  \-\-outside        a link to any other file: refuse (the default) or confirm — the
+                   companion\*(Aqs window asks (Cancel by default, two minutes), and a confirmed
+                   file opens read\-only. This version has no window, so such a link is
+                   refused either way. Three cancels within ten minutes turn links off
+                   until `devtab integrate on url`.
 .PP
-To undo: `devtab integrate off open\-with` — it removes exactly what this put there.
+all: both.
+.PP
+What changes on this machine: ~/Applications/DevTab.Dev/DevTab.Dev Open.app or DevTab.Dev Link.app (and the folders they need), the system\*(Aqs list of applications (Launch Services), [integration.open_with] or [integration.url] in config.toml, integration.json in the state folder.
+.PP
+To undo: `devtab integrate off open\-with` or `devtab integrate off url` — each removes exactly what `on` put there.
 .SH OPTIONS
 .TP
 \fB\-\-types\fR \fI<TYPES>\fR
@@ -39,11 +47,24 @@ accept: Accept them: secrets open read\-only, files that run by themselves edita
 refuse: Refuse them with a sentence
 .RE
 .TP
+\fB\-\-outside\fR \fI<WHAT>\fR
+A link to a file outside the added projects: refuse it (the default) or confirm it in the companion\*(Aqs window, then open it read\-only (this version has no window, so it is refused either way)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+refuse: Refuse it in a sentence: links open only files of the added projects (the default)
+.IP \(bu 2
+confirm: Ask in the companion\*(Aqs window ("Cancel" by default); confirmed, the file opens read\-only
+.RE
+.TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .TP
 <\fIENTRY\fR>
-Which entry: open\-with (Finder\*(Aqs Open With), url (a later version) or all
+Which entry: open\-with (Finder\*(Aqs Open With), url (links of the scheme devtab) or all
 .br
 
 .br
@@ -52,9 +73,9 @@ Which entry: open\-with (Finder\*(Aqs Open With), url (a later version) or all
 .IP \(bu 2
 open\-with: Finder\*(Aqs Open With
 .IP \(bu 2
-url: Links of the companion\*(Aqs own scheme (a later version)
+url: Links of the companion\*(Aqs own scheme, devtab
 .IP \(bu 2
-all: Every entry this version has (open\-with)
+all: Both: open\-with and url
 .RE
 .SH EXTRA
 Examples:
@@ -70,4 +91,13 @@ Examples:
   Refuse files without an extension (.zshrc, LICENSE):
   $ devtab integrate on open\-with \-\-no\-extension refuse
 
-Exit codes: 0 done; 1 the helper could not be copied or registered; 2 wrong usage; 3 refused (url, or something that is not the companion\*(Aqs is in the way); 4 the companion is not running.
+  Links devtab://file/… (files of your projects, and files you opened):
+  $ devtab integrate on url
+
+  Then, for example:
+  $ open \*(Aqdevtab://file/Volumes/work/shop/src/main.rs?line=42&column=7\*(Aq
+
+  Both entries:
+  $ devtab integrate on all
+
+Exit codes: 0 done; 1 the helper could not be copied or registered, or a setting belongs to the other entry; 2 wrong usage; 3 refused (something that is not the companion\*(Aqs is in the way); 4 the companion is not running.

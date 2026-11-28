@@ -1,7 +1,9 @@
 Prints whether Open With is on, where its helper application is
 (~/Applications/DevTab.Dev/DevTab.Dev Open.app) and whether it is there and known to the system, the
-file types it opens, the assembled helper `on` would copy, and what happens when no DevTab.Dev page
-is open. Changes nothing.
+file types it opens; whether links are on (or stopped after three cancels), where their helper is
+(~/Applications/DevTab.Dev/DevTab.Dev Link.app), what a link to a file outside the added projects
+does, and whether another application claims devtab:// links; the assembled helpers `on` would copy,
+and what happens when no DevTab.Dev page is open. Changes nothing.
 
 Usage: devtab integrate status
 

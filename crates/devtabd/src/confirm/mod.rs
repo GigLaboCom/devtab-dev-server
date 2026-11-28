@@ -7,12 +7,18 @@
 //! - `UnavailableConfirmer` — no window (this version has none yet; also no graphical session): the page gets
 //!   `confirmation-unavailable` with the command to run in a terminal instead;
 //! - `TtyConfirmer` — `devtab` on a terminal: the person types the folder's name; without a terminal, refused;
-//! - `ScriptedConfirmer` — tests: yes, no, time out, wait, as scripted.
+//! - `ScriptedConfirmer` — tests: yes, no, time out, wait, as scripted;
+//! - `CommandConfirmer` — a debug build's stand-in for the window of links (`DEVTAB_CONFIRMER`), for passes from
+//!   the terminal; a release build never has it.
+//!
+//! A link to a file outside the added projects (`crate::links`) is confirmed by the companion's window only, never
+//! on a terminal: [`for_link`].
 //!
 //! The companion's own window (`CFUserNotification`, the person's probe D1 first) is one more file here and one
 //! line in [`window`]. The limits against nagging are in `limits.rs`, the content of every confirmation (what the
 //! person reads, S13) in `render.rs`.
 
+pub mod command;
 pub mod limits;
 pub mod render;
 pub mod scripted;
@@ -32,6 +38,8 @@ pub use unavailable::UnavailableConfirmer;
 pub enum Origin {
     Browser,
     Terminal,
+    /// A link of the companion's scheme: any web page, message or program can make one.
+    Link,
 }
 
 /// What a confirmation is for.
@@ -49,6 +57,8 @@ pub enum Asked {
     ChangeEnv,
     /// Delete a project's local history (`history.requestPurge`, `devtab history purge`).
     PurgeHistory,
+    /// Show a file outside the added projects that a link names, read-only.
+    OpenLink,
 }
 
 /// One confirmation: what was asked, by whom, and what the person reads.
@@ -111,4 +121,19 @@ pub fn for_browser() -> Arc<dyn Confirmer> {
 /// The confirmer of a `devtab` request: the companion's window, or the terminal `devtab` runs in.
 pub fn for_terminal(tty: TtyConfirmer) -> Arc<dyn Confirmer> {
     window().unwrap_or_else(|| Arc::new(tty))
+}
+
+/// The confirmer of links: the companion's window, or none (a link is never confirmed on a terminal). A debug build
+/// takes the stand-in program `DEVTAB_CONFIRMER` names, for passes from the terminal.
+pub fn for_link() -> Arc<dyn Confirmer> {
+    if let Some(w) = window() {
+        return w;
+    }
+    if cfg!(debug_assertions)
+        && let Some(program) = std::env::var_os("DEVTAB_CONFIRMER")
+        && std::path::Path::new(&program).is_absolute()
+    {
+        return Arc::new(command::CommandConfirmer(program));
+    }
+    Arc::new(UnavailableConfirmer)
 }

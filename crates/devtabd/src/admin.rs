@@ -2,7 +2,7 @@
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
 //! resume-requests, doctor (and its dry run of a project's `pre-commit` hook), journal, open files (open, list,
 //! forget, policy), the browser an opening starts (detect, set, show), what it does without a page and the system's
-//! "Open With" (integrate: status, on, off), stop. A raise for another folder than the caller's current one — which the system reports, not
+//! entries "Open With" and links (integrate: status, on, off), stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
 //! so is a purge of a project's history, unless `--yes` says the person decided. `open` needs no confirmation: the
 //! person chose the file (a sandboxed caller never reaches this socket).
@@ -251,13 +251,15 @@ pub fn handle(
             entry,
             types,
             no_extension,
+            outside,
         } => {
             note = Some((
                 None,
                 None,
-                json!({"entry": entry, "types": types.is_some(), "noExtension": no_extension}),
+                json!({"entry": entry, "types": types.is_some(), "noExtension": no_extension,
+                       "outside": outside}),
             ));
-            let answer = match sup.integrate_on(*entry, types.as_deref(), *no_extension) {
+            let answer = match sup.integrate_on(*entry, types.as_deref(), *no_extension, *outside) {
                 Ok(shown) => ok(shown),
                 Err(crate::integration::Refused(code, message)) => error(code, message),
             };

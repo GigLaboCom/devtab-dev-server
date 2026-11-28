@@ -84,6 +84,11 @@ pub struct Supervisor {
     pub requests: RequestLimits,
     /// Who confirms the page's requests (the companion's window; none in this version; scripted in tests).
     browser_confirmer: Mutex<Arc<dyn Confirmer>>,
+    /// Who confirms a link to a file outside the added projects (the companion's window; none in this version; a
+    /// stand-in in a debug build, scripted in tests).
+    link_confirmer: Mutex<Arc<dyn Confirmer>>,
+    /// The links' state: their openings in the last ten seconds and their recent cancels (`crate::links`).
+    pub(crate) links: crate::links::LinkState,
     /// The login shell a capture runs (never one named by a request); a stand-in in tests.
     login_shell: Mutex<Option<PathBuf>>,
     /// How long a capture may take.
@@ -102,8 +107,8 @@ pub struct Supervisor {
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
     /// The install numbers pages named, and the profiles they were found in.
     pub browser_memory: crate::browser::BrowserMemory,
-    /// The helper executables `open.sock` accepts besides the one `devtab integrate on` placed (S2): the
-    /// `devtab-open` next to this `devtabd` and the one inside the assembled bundle there.
+    /// The helper executables `open.sock` accepts besides the ones `devtab integrate on` placed (S2): the
+    /// `devtab-open` next to this `devtabd` and the ones inside the assembled bundles there.
     open_helpers: Mutex<Vec<PathBuf>>,
     /// Where the integration part looks and its registrar (scripted in tests).
     pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
@@ -179,6 +184,8 @@ impl Supervisor {
             relay_path,
             stopping: AtomicBool::new(false),
             browser_confirmer: Mutex::new(confirm::for_browser()),
+            link_confirmer: Mutex::new(confirm::for_link()),
+            links: crate::links::LinkState::default(),
             // `run` sets the person's shell; a supervisor built otherwise (tests) runs none until told.
             login_shell: Mutex::new(None),
             capture_limit: Mutex::new(crate::env::capture::LIMIT),
@@ -188,7 +195,7 @@ impl Supervisor {
         })
     }
 
-    /// Sets the helper executables `open.sock` accepts (besides the placed one; tests: the test's own executable).
+    /// Sets the helper executables `open.sock` accepts (besides the placed ones; tests: the test's own executable).
     pub fn set_open_helpers(&self, helpers: Vec<PathBuf>) {
         *lock(&self.open_helpers) = helpers;
     }
@@ -196,8 +203,18 @@ impl Supervisor {
     /// Every helper executable `open.sock` accepts now.
     pub fn open_helpers(&self) -> Vec<PathBuf> {
         let mut all = lock(&self.open_helpers).clone();
-        all.push(self.placed_helper());
+        all.extend(self.placed_helpers());
         all
+    }
+
+    /// Who confirms a link to a file outside the added projects.
+    pub fn link_confirmer(&self) -> Arc<dyn Confirmer> {
+        lock(&self.link_confirmer).clone()
+    }
+
+    /// Replaces who confirms links (tests: a scripted confirmer).
+    pub fn set_link_confirmer(&self, confirmer: Arc<dyn Confirmer>) {
+        *lock(&self.link_confirmer) = confirmer;
     }
 
     /// Replaces what the companion's git takes from the supervisor itself (tests: a home folder and a git

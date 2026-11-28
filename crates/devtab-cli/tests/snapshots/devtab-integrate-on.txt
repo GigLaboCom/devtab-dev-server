@@ -13,24 +13,39 @@ alternative in the menu. Running it again copies the helper anew (after an updat
                    of places: secrets read-only, files that run by themselves editable
                    with a mark (`devtab help files`).
 
-url: links come in a later version; `all` is open-with today.
+url: copies the helper application DevTab.Dev Link.app (the same helper, declaring only the scheme
+devtab) to ~/Applications/DevTab.Dev/ and registers it with the system. A link
+devtab://file/<path>[?line=N[&column=M]] — from a terminal (`open 'devtab://file/…'`), a build's
+message, a document or a web page (the browser asks first) — then asks the companion to show that
+file on the DevTab.Dev page: a file of an added project opens as that project's file, a file already
+among your open files as it is there; a secret answers as if there were no such file, a file that
+runs by itself is refused. Running it again turns links on again after three cancels.
 
-What changes on this machine: ~/Applications/DevTab.Dev/DevTab.Dev Open.app (and the folders it
-needs), the system's list of applications (Launch Services), [integration.open_with] in config.toml,
-integration.json in the state folder.
+  --outside        a link to any other file: refuse (the default) or confirm — the
+                   companion's window asks (Cancel by default, two minutes), and a confirmed
+                   file opens read-only. This version has no window, so such a link is
+                   refused either way. Three cancels within ten minutes turn links off
+                   until `devtab integrate on url`.
 
-To undo: `devtab integrate off open-with` — it removes exactly what this put there.
+all: both.
+
+What changes on this machine: ~/Applications/DevTab.Dev/DevTab.Dev Open.app or DevTab.Dev Link.app
+(and the folders they need), the system's list of applications (Launch Services),
+[integration.open_with] or [integration.url] in config.toml, integration.json in the state folder.
+
+To undo: `devtab integrate off open-with` or `devtab integrate off url` — each removes exactly what
+`on` put there.
 
 Usage: devtab integrate on [OPTIONS] <ENTRY>
 
 Arguments:
   <ENTRY>
-          Which entry: open-with (Finder's Open With), url (a later version) or all
+          Which entry: open-with (Finder's Open With), url (links of the scheme devtab) or all
 
           Possible values:
           - open-with: Finder's Open With
-          - url:       Links of the companion's own scheme (a later version)
-          - all:       Every entry this version has (open-with)
+          - url:       Links of the companion's own scheme, devtab
+          - all:       Both: open-with and url
 
 Options:
       --types <TYPES>
@@ -45,6 +60,17 @@ Options:
           - accept: Accept them: secrets open read-only, files that run by themselves editable with
             a mark (the default)
           - refuse: Refuse them with a sentence
+
+      --outside <WHAT>
+          A link to a file outside the added projects: refuse it (the default) or confirm it in the
+          companion's window, then open it read-only (this version has no window, so it is refused
+          either way)
+
+          Possible values:
+          - refuse:  Refuse it in a sentence: links open only files of the added projects (the
+            default)
+          - confirm: Ask in the companion's window ("Cancel" by default); confirmed, the file opens
+            read-only
 
   -h, --help
           Print help (see a summary with '-h')
@@ -62,5 +88,15 @@ Examples:
   Refuse files without an extension (.zshrc, LICENSE):
   $ devtab integrate on open-with --no-extension refuse
 
-Exit codes: 0 done; 1 the helper could not be copied or registered; 2 wrong usage; 3 refused (url,
-or something that is not the companion's is in the way); 4 the companion is not running.
+  Links devtab://file/… (files of your projects, and files you opened):
+  $ devtab integrate on url
+
+  Then, for example:
+  $ open 'devtab://file/Volumes/work/shop/src/main.rs?line=42&column=7'
+
+  Both entries:
+  $ devtab integrate on all
+
+Exit codes: 0 done; 1 the helper could not be copied or registered, or a setting belongs to the
+other entry; 2 wrong usage; 3 refused (something that is not the companion's is in the way); 4 the
+companion is not running.

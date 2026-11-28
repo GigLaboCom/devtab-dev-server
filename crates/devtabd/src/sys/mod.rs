@@ -21,7 +21,7 @@
 //! | [`Trash`], [`trash`] | moving a file to the person's Trash (none yet: see [`trash`]) |
 //! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers |
 //! | `launch`, `notify`, `recorded_notifications` | starting a browser; telling the person (recorded only) |
-//! | `integration`, [`Registrar`] | the system's entries ("Open With"): the helper's item, where `devtab integrate on` puts it, the registrar that tells the system about it |
+//! | `integration`, [`Registrar`] | the system's entries ("Open With", links): the helpers' items, where `devtab integrate on` puts them, the registrar that tells the system about them and lists who else claims the companion's scheme |
 
 #[cfg(not(target_os = "macos"))]
 compile_error!(
@@ -90,6 +90,11 @@ pub trait Registrar: Send + Sync {
     fn unregister(&self, item: &Path) -> std::io::Result<()>;
     /// `None` when it cannot tell.
     fn known(&self, item: &Path) -> Option<bool>;
+    /// The bundle identifiers of every application the system lists for a URL scheme; `None` when it cannot tell
+    /// (the default).
+    fn scheme_handlers(&self, _scheme: &str) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// Why a file was not moved to the Trash. Nothing was deleted in any of these cases.

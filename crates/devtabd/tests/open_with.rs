@@ -1,8 +1,9 @@
 //! "Open With": the socket `open.sock` on a socket pair with the harness's supervisor (the one request, every
 //! refusal — an unknown field, a second request, another entry, a peer that is not the helper, a hostile path, a
 //! type not accepted, the flow limits — the mode by place, `via` and the journal, a page told, the browser started
-//! for no page), and `devtab integrate on|off|status` on fake roots with a scripted registrar: what is copied, which
-//! registration call is made, and that `off` undoes exactly what `on` did. Nothing is registered with the system.
+//! for no page), and `devtab integrate on|off|status` of both entries ("Open With" and links) on fake roots with a
+//! scripted registrar: what is copied, which registration call is made, and that `off` undoes exactly what `on` did.
+//! Nothing is registered with the system. What a link opens is `links.rs`.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,7 +18,9 @@
 mod common;
 
 use common::Harness;
-use devtab_companion_api::admin::{AdminRequest, AdminResponse, BrowserKind, IntegrationEntry};
+use devtab_companion_api::admin::{
+    AdminRequest, AdminResponse, BrowserKind, IntegrationEntry, LinkOutside,
+};
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::open::OpenAnswer;
 use devtabd::integration::{IntegrationRoots, IntegrationSystem};
@@ -34,6 +37,7 @@ const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
 const EXT: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
 const CHROME_DATA: &str = "Library/Application Support/Google/Chrome";
 const PLIST: &str = include_str!("../../../packaging/app/open/Info.plist.in");
+const LINK_PLIST: &str = include_str!("../../../packaging/app/link/Info.plist.in");
 
 fn frame(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
@@ -200,9 +204,19 @@ fn an_unknown_field_another_entry_or_not_a_request_is_refused_and_opens_nothing(
         let (code, _) = refusal(&ask_bytes(&h, &frame(&bad)));
         assert_eq!(code, "invalid-params", "{bad}");
     }
+    let (code, message) = refusal(&ask_bytes(
+        &h,
+        &frame(&json!({"entry": "folder", "raw": raw})),
+    ));
+    assert_eq!(code, "invalid-params");
+    assert!(
+        message.contains("only a file (entry \"file\") or a link (entry \"url\")"),
+        "{message}"
+    );
+    // A path is not a link.
     let (code, message) = refusal(&ask_bytes(&h, &frame(&json!({"entry": "url", "raw": raw}))));
     assert_eq!(code, "invalid-params");
-    assert!(message.contains("only files"), "{message}");
+    assert!(message.contains("only devtab://file/"), "{message}");
     // Not JSON, and a frame above the limit.
     assert_eq!(
         refusal(&ask_bytes(&h, &frame(&json!(null))[..4])).0,
@@ -380,6 +394,7 @@ fn files_without_an_extension_are_accepted_and_judged_by_the_places_unless_turne
             entry: IntegrationEntry::OpenWith,
             types: None,
             no_extension: Some(false),
+            outside: None,
         },
     )
     .unwrap();
@@ -409,6 +424,7 @@ fn files_without_an_extension_are_accepted_and_judged_by_the_places_unless_turne
             entry: IntegrationEntry::OpenWith,
             types: None,
             no_extension: Some(true),
+            outside: None,
         },
     )
     .unwrap();
@@ -533,12 +549,13 @@ fn with_no_page_the_browser_is_started_and_its_page_claims() {
 
 // ---- devtab integrate on fake roots ----
 
-/// A registrar that records every call; `register` fails when told to.
+/// A registrar that records every call; `register` fails when told to; `handlers` is what it says claims a scheme.
 #[derive(Default)]
 struct Recorder {
     calls: Mutex<Vec<String>>,
     fail: std::sync::atomic::AtomicBool,
     known: Mutex<Option<bool>>,
+    handlers: Mutex<Option<Vec<String>>>,
 }
 
 impl Registrar for Recorder {
@@ -567,6 +584,11 @@ impl Registrar for Recorder {
     fn known(&self, _item: &Path) -> Option<bool> {
         *self.known.lock().unwrap()
     }
+
+    fn scheme_handlers(&self, scheme: &str) -> Option<Vec<String>> {
+        assert_eq!(scheme, "devtab");
+        self.handlers.lock().unwrap().clone()
+    }
 }
 
 struct Scripted {
@@ -584,19 +606,25 @@ impl IntegrationSystem for Scripted {
     }
 }
 
-/// The assembled helper in a fake build folder: the bundle's identifier from its real `Info.plist`, but no document
-/// types (were the system to notice the stand-in, it would list it nowhere), and a stand-in executable.
+/// The assembled helpers in a fake build folder: both bundles of `assembled_one`.
 fn assembled(dir: &Path) -> PathBuf {
-    let app = dir.join(item::ASSEMBLED_IN).join(item::OPEN_WITH_ITEM);
+    assembled_one(dir, item::LINK_ITEM, item::LINK_ID, LINK_PLIST);
+    assembled_one(dir, item::OPEN_WITH_ITEM, item::OPEN_WITH_ID, PLIST)
+}
+
+/// One assembled helper: the bundle's identifier from its real `Info.plist`, but no document types and no URL types
+/// (were the system to notice the stand-in, it would list it nowhere and send it no link), and a stand-in executable.
+fn assembled_one(dir: &Path, name: &str, id: &str, plist: &str) -> PathBuf {
+    let app = dir.join(item::ASSEMBLED_IN).join(name);
     std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-    let real = PLIST.replace("@VERSION@", "0.1.0");
+    let real = plist.replace("@VERSION@", "0.1.0");
     let id_line = real
         .lines()
         .skip_while(|l| !l.contains("<key>CFBundleIdentifier</key>"))
         .take(2)
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(id_line.contains(item::OPEN_WITH_ID), "{id_line}");
+    assert!(id_line.contains(id), "{id_line}");
     std::fs::write(
         app.join("Contents/Info.plist"),
         format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n{id_line}\n</dict>\n</plist>\n"),
@@ -665,6 +693,7 @@ fn on(h: &Harness, types: Option<&str>) -> Result<Value, (String, String)> {
             entry: IntegrationEntry::OpenWith,
             types: types.map(|t| vec![t.to_owned()]),
             no_extension: None,
+            outside: None,
         },
     )
 }
@@ -900,51 +929,282 @@ fn a_registration_the_system_refuses_leaves_nothing_behind() {
     assert_eq!(shown["openWith"]["on"], json!(false));
 }
 
+fn on_entry(
+    h: &Harness,
+    entry: IntegrationEntry,
+    outside: Option<LinkOutside>,
+) -> Result<Value, (String, String)> {
+    integrate(
+        h,
+        AdminRequest::IntegrateOn {
+            entry,
+            types: None,
+            no_extension: None,
+            outside,
+        },
+    )
+}
+
+fn off_entry(h: &Harness, entry: IntegrationEntry) -> Result<Value, (String, String)> {
+    integrate(h, AdminRequest::IntegrateOff { entry })
+}
+
 #[test]
-fn url_is_a_later_version_and_all_is_open_with() {
-    let h = harness("int-entries", |_| {});
+fn url_copies_the_helper_of_links_registers_it_and_off_undoes_exactly_that() {
+    let h = harness("int-url", |_| {});
     let registrar = scripted(&h, true);
-    for request in [
-        AdminRequest::IntegrateOn {
-            entry: IntegrationEntry::Url,
-            types: None,
-            no_extension: None,
-        },
-        AdminRequest::IntegrateOff {
-            entry: IntegrationEntry::Url,
-        },
-    ] {
-        let (code, message) = integrate(&h, request).unwrap_err();
-        assert_eq!(code, "refused");
-        assert_eq!(
-            message,
-            "Links (the companion's own URL scheme) come in a later version; only `open-with` can be turned on or \
-             off now."
-        );
-    }
-    assert!(registrar.calls.lock().unwrap().is_empty());
-    integrate(
-        &h,
-        AdminRequest::IntegrateOn {
-            entry: IntegrationEntry::All,
-            types: None,
-            no_extension: None,
-        },
-    )
-    .unwrap();
-    assert!(
-        h.home()
-            .join("Applications/DevTab.Dev/DevTab.Dev Open.app")
-            .is_dir()
+    let before = tree(&h.home());
+    let status = integrate(&h, AdminRequest::IntegrateStatus).unwrap();
+    let u = &status["url"];
+    assert_eq!(
+        (&u["on"], &u["present"], &u["scheme"], &u["outside"]),
+        (
+            &json!(false),
+            &json!(false),
+            &json!("devtab"),
+            &json!("refuse")
+        )
     );
-    integrate(
+    assert_eq!(
+        u["place"],
+        json!("~/Applications/DevTab.Dev/DevTab.Dev Link.app")
+    );
+    assert!(
+        u["source"]
+            .as_str()
+            .unwrap()
+            .ends_with("build/helpers.noindex/DevTab.Dev Link.app")
+    );
+    assert_eq!(u["canConfirm"], json!(false));
+    let shown = on_entry(&h, IntegrationEntry::Url, None).unwrap();
+    let placed = h.home().join("Applications/DevTab.Dev/DevTab.Dev Link.app");
+    let source = h
+        .dir
+        .path()
+        .join("build")
+        .join(item::ASSEMBLED_IN)
+        .join(item::LINK_ITEM);
+    assert_eq!(tree(&placed), tree(&source));
+    assert_eq!(item::item_id(&placed).as_deref(), Some(item::LINK_ID));
+    assert!(
+        !h.home()
+            .join("Applications/DevTab.Dev/DevTab.Dev Open.app")
+            .exists()
+    );
+    assert_eq!(
+        *registrar.calls.lock().unwrap(),
+        vec![format!("register {}", placed.display())]
+    );
+    assert_eq!(shown["url"]["on"], json!(true));
+    assert_eq!(shown["url"]["present"], json!(true));
+    assert_eq!(shown["openWith"]["on"], json!(false));
+    let done: Vec<String> = serde_json::from_value(shown["done"].clone()).unwrap();
+    assert_eq!(
+        done,
+        vec![
+            "Copied the helper ~/Applications/DevTab.Dev/DevTab.Dev Link.app.".to_owned(),
+            "Registered it with the system: links devtab://file/… come to the companion, which opens only what the \
+             rules of links allow; the system's default applications do not change."
+                .to_owned(),
+            "A link opens only files of the added projects; a link to any other file is refused (`--outside \
+             confirm` asks you first)."
+                .to_owned(),
+        ]
+    );
+    let config = std::fs::read_to_string(h.sup.layout.config()).unwrap();
+    assert!(
+        config.contains("[integration.url]") && config.contains("on = true"),
+        "{config}"
+    );
+    // The placed helper of links is one `open.sock` accepts.
+    assert!(
+        h.sup
+            .open_helpers()
+            .contains(&placed.join("Contents/MacOS/devtab-open"))
+    );
+    let shown = off_entry(&h, IntegrationEntry::Url).unwrap();
+    assert_eq!(
+        registrar.calls.lock().unwrap().last().unwrap(),
+        &format!("unregister {}", placed.display())
+    );
+    assert_eq!(tree(&h.home()), before);
+    assert_eq!(shown["url"]["on"], json!(false));
+    assert!(
+        shown["done"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("links devtab://file/… no longer come to the companion.")
+    );
+    let shown = off_entry(&h, IntegrationEntry::Url).unwrap();
+    assert_eq!(
+        shown["done"],
+        json!(["Links were off: nothing of the companion was in the system."])
+    );
+    assert!(!shown["changed"].as_bool().unwrap());
+}
+
+#[test]
+fn both_entries_share_their_folder_and_off_in_either_order_leaves_nothing_behind() {
+    let h = harness("int-both", |_| {});
+    let registrar = scripted(&h, true);
+    let before = tree(&h.home());
+    on_entry(&h, IntegrationEntry::All, None).unwrap();
+    let place = h.home().join("Applications/DevTab.Dev");
+    assert!(place.join(item::OPEN_WITH_ITEM).is_dir() && place.join(item::LINK_ITEM).is_dir());
+    assert_eq!(registrar.calls.lock().unwrap().len(), 2);
+    // Open With off first: its folders still hold the helper of links, which removes them later.
+    off_entry(&h, IntegrationEntry::OpenWith).unwrap();
+    assert!(place.join(item::LINK_ITEM).is_dir() && !place.join(item::OPEN_WITH_ITEM).exists());
+    off_entry(&h, IntegrationEntry::Url).unwrap();
+    assert_eq!(tree(&h.home()), before);
+    // And the other way round, one at a time.
+    on_entry(&h, IntegrationEntry::OpenWith, None).unwrap();
+    on_entry(&h, IntegrationEntry::Url, None).unwrap();
+    off_entry(&h, IntegrationEntry::Url).unwrap();
+    assert!(place.join(item::OPEN_WITH_ITEM).is_dir());
+    off_entry(&h, IntegrationEntry::OpenWith).unwrap();
+    assert_eq!(tree(&h.home()), before);
+    on_entry(&h, IntegrationEntry::All, None).unwrap();
+    off_entry(&h, IntegrationEntry::All).unwrap();
+    assert_eq!(tree(&h.home()), before);
+    let record: Value =
+        serde_json::from_str(&std::fs::read_to_string(h.sup.layout.integration()).unwrap())
+            .unwrap();
+    assert_eq!(record, json!({"version": 1}));
+}
+
+#[test]
+fn a_setting_of_one_entry_is_refused_for_the_other_and_all_needs_both_helpers() {
+    let h = harness("int-mixed", |_| {});
+    let registrar = scripted(&h, true);
+    let before = tree(&h.home());
+    let (code, message) = integrate(
         &h,
-        AdminRequest::IntegrateOff {
-            entry: IntegrationEntry::All,
+        AdminRequest::IntegrateOn {
+            entry: IntegrationEntry::Url,
+            types: Some(vec!["md".into()]),
+            no_extension: None,
+            outside: None,
         },
     )
+    .unwrap_err();
+    assert_eq!(code, "invalid-params");
+    assert!(message.contains("settings of open-with"), "{message}");
+    let (code, message) =
+        on_entry(&h, IntegrationEntry::OpenWith, Some(LinkOutside::Confirm)).unwrap_err();
+    assert_eq!(code, "invalid-params");
+    assert!(message.contains("a setting of url"), "{message}");
+    // Without the assembled helper of links, `all` places neither.
+    std::fs::remove_dir_all(
+        h.dir
+            .path()
+            .join("build")
+            .join(item::ASSEMBLED_IN)
+            .join(item::LINK_ITEM),
+    )
     .unwrap();
-    assert!(!h.home().join("Applications").exists());
+    let (code, message) = on_entry(&h, IntegrationEntry::All, None).unwrap_err();
+    assert_eq!(code, "not-found");
+    assert!(
+        message.contains("helpers.noindex/DevTab.Dev Link.app is not next to devtabd"),
+        "{message}"
+    );
+    assert_eq!(tree(&h.home()), before);
+    assert!(registrar.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn outside_is_set_with_on_and_kept_by_off() {
+    let h = harness("int-outside", |_| {});
+    scripted(&h, true);
+    let shown = on_entry(&h, IntegrationEntry::Url, Some(LinkOutside::Confirm)).unwrap();
+    assert_eq!(shown["url"]["outside"], json!("confirm"));
+    assert_eq!(
+        shown["done"][2],
+        json!(
+            "A link to a file outside the added projects would ask you first in the companion's window; this \
+             version has none, so such a link is refused."
+        )
+    );
+    off_entry(&h, IntegrationEntry::Url).unwrap();
+    let config = std::fs::read_to_string(h.sup.layout.config()).unwrap();
+    assert!(
+        config.contains("outside = \"confirm\"") && config.contains("on = false"),
+        "{config}"
+    );
+    let shown = on_entry(&h, IntegrationEntry::Url, Some(LinkOutside::Refuse)).unwrap();
+    assert_eq!(shown["url"]["outside"], json!("refuse"));
+}
+
+#[test]
+fn doctor_says_whether_links_are_on_stopped_and_claimed_by_another_application() {
+    let h = harness("int-doctor-url", |_| {});
+    let registrar = scripted(&h, true);
+    let line = |h: &Harness, name: &str| -> Value {
+        let checks = match h.admin_no_tty(AdminRequest::Doctor, None) {
+            AdminResponse::Ok { result } => result,
+            other => panic!("{other:?}"),
+        };
+        checks
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == json!(name))
+            .cloned()
+            .unwrap_or_else(|| panic!("{name}: {checks}"))
+    };
+    assert_eq!(line(&h, "links")["level"], json!("ok"));
+    assert!(
+        line(&h, "links")["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("off")
+    );
+    assert!(
+        line(&h, "link scheme")["detail"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be told")
+    );
+    on_entry(&h, IntegrationEntry::Url, None).unwrap();
+    let on = line(&h, "links");
+    assert_eq!(on["level"], json!("ok"));
+    assert!(
+        on["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with("a link outside the added projects is refused"),
+        "{on}"
+    );
+    *registrar.handlers.lock().unwrap() =
+        Some(vec!["dev.devtab.link".into(), "com.example.other".into()]);
+    let other = line(&h, "link scheme");
+    assert_eq!(other["level"], json!("warn"));
+    assert!(
+        other["detail"]
+            .as_str()
+            .unwrap()
+            .contains("(com.example.other)"),
+        "{other}"
+    );
+    let shown = integrate(&h, AdminRequest::IntegrateStatus).unwrap();
+    assert_eq!(shown["url"]["otherHandlers"], json!(["com.example.other"]));
+    *registrar.handlers.lock().unwrap() = Some(vec!["dev.devtab.link".into()]);
+    assert_eq!(line(&h, "link scheme")["level"], json!("ok"));
+    h.sup.stop_links();
+    let stopped = line(&h, "links");
+    assert_eq!(stopped["level"], json!("warn"));
+    assert!(
+        stopped["detail"].as_str().unwrap().starts_with("stopped"),
+        "{stopped}"
+    );
+    // `on url` turns them on again.
+    on_entry(&h, IntegrationEntry::Url, None).unwrap();
+    assert!(!h.sup.links_stopped());
+    assert_eq!(line(&h, "links")["level"], json!("ok"));
+    // Confirm without a window to ask in is a warning.
+    on_entry(&h, IntegrationEntry::Url, Some(LinkOutside::Confirm)).unwrap();
+    assert_eq!(line(&h, "links")["level"], json!("warn"));
 }
 
 #[test]

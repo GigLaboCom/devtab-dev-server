@@ -452,15 +452,15 @@ pub enum IntegrateCommand {
 pub enum EntryChoice {
     /// Finder's Open With
     OpenWith,
-    /// Links of the companion's own scheme (a later version)
+    /// Links of the companion's own scheme, devtab
     Url,
-    /// Every entry this version has (open-with)
+    /// Both: open-with and url
     All,
 }
 
 #[derive(Debug, Args)]
 pub struct IntegrateOnArgs {
-    /// Which entry: open-with (Finder's Open With), url (a later version) or all
+    /// Which entry: open-with (Finder's Open With), url (links of the scheme devtab) or all
     #[arg(value_enum, value_name = "ENTRY")]
     pub entry: EntryChoice,
     /// The file types Open With opens: file name extensions separated by commas (md,txt,py), * for any file, or
@@ -471,6 +471,10 @@ pub struct IntegrateOnArgs {
     /// open is up to the rules of places) or refuse them
     #[arg(long, value_enum, value_name = "WHAT")]
     pub no_extension: Option<NoExtensionChoice>,
+    /// A link to a file outside the added projects: refuse it (the default) or confirm it in the companion's
+    /// window, then open it read-only (this version has no window, so it is refused either way)
+    #[arg(long, value_enum, value_name = "WHAT")]
+    pub outside: Option<OutsideChoice>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -481,9 +485,17 @@ pub enum NoExtensionChoice {
     Refuse,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum OutsideChoice {
+    /// Refuse it in a sentence: links open only files of the added projects (the default)
+    Refuse,
+    /// Ask in the companion's window ("Cancel" by default); confirmed, the file opens read-only
+    Confirm,
+}
+
 #[derive(Debug, Args)]
 pub struct IntegrateOffArgs {
-    /// Which entry: open-with (Finder's Open With), url (a later version) or all
+    /// Which entry: open-with (Finder's Open With), url (links of the scheme devtab) or all
     #[arg(value_enum, value_name = "ENTRY")]
     pub entry: EntryChoice,
 }

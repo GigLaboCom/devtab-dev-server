@@ -6,9 +6,9 @@
 //! - the peer is not sandboxed, by its audit token (`sandbox_check_by_audit_token`, private API); when the system
 //!   cannot tell, the connection is allowed and `devtab doctor` reports that detection is unavailable;
 //! - on `browser.sock` only: the peer's executable is the relay next to this supervisor; on `open.sock` only: the
-//!   peer's executable is the helper of "Open With" (`devtab-open` next to this supervisor, inside the assembled
-//!   bundle there, or inside the bundle `devtab integrate on` placed). In a signed build both checks become a
-//!   code-signature requirement.
+//!   peer's executable is the helper `devtab-open` (next to this supervisor, inside an assembled bundle there, or
+//!   inside a bundle `devtab integrate on` placed — of "Open With" or of links). In a signed build both checks
+//!   become a code-signature requirement.
 
 use crate::sys::{self, PeerCred};
 use std::os::unix::net::UnixStream;
@@ -99,8 +99,8 @@ pub fn relay_next_to_me() -> Option<PathBuf> {
     std::fs::canonicalize(relay).ok()
 }
 
-/// The helpers `open.sock` accepts in the folder of the running `devtabd`: `devtab-open`, and the one inside the
-/// assembled bundle there (the one `devtab integrate on` placed is added by the supervisor).
+/// The helpers `open.sock` accepts in the folder of the running `devtabd`: `devtab-open`, and the ones inside the
+/// assembled bundles there (the ones `devtab integrate on` placed are added by the supervisor).
 pub fn helpers_next_to_me() -> Vec<PathBuf> {
     let Some(dir) = std::env::current_exe()
         .ok()
@@ -108,12 +108,11 @@ pub fn helpers_next_to_me() -> Vec<PathBuf> {
     else {
         return Vec::new();
     };
+    let assembled = dir.join(sys::integration::ASSEMBLED_IN);
     [
         dir.join("devtab-open"),
-        sys::integration::helper_in(
-            &dir.join(sys::integration::ASSEMBLED_IN)
-                .join(sys::integration::OPEN_WITH_ITEM),
-        ),
+        sys::integration::helper_in(&assembled.join(sys::integration::OPEN_WITH_ITEM)),
+        sys::integration::helper_in(&assembled.join(sys::integration::LINK_ITEM)),
     ]
     .into_iter()
     .filter_map(|p| std::fs::canonicalize(p).ok())

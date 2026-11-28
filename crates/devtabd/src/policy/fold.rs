@@ -3,36 +3,14 @@
 //! names files is applied to the folded name — on a case-sensitive volume too, which is stricter than the file
 //! system. Ignorable characters (zero-width joiners and the like) are removed because HFS+ ignores them.
 
+use devtab_companion_api::open::ignorable;
 use unicode_normalization::UnicodeNormalization;
 
-/// Characters some file systems ignore in names: zero-width and format characters, variation selectors, the
-/// byte order mark.
-fn ignorable(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{034F}'
-            | '\u{061C}'
-            | '\u{115F}'..='\u{1160}'
-            | '\u{17B4}'..='\u{17B5}'
-            | '\u{180B}'..='\u{180F}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}'
-            | '\u{3164}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{FEFF}'
-            | '\u{FFA0}'
-            | '\u{1BCA0}'..='\u{1BCA3}'
-            | '\u{1D173}'..='\u{1D17A}'
-            | '\u{E0000}'..='\u{E0FFF}'
-    )
-}
-
 /// Whether a character must not be shown to a person as part of a path or a name (S13): control characters, and
-/// the invisible and bidirectional ones above (U+202E would show `exe.txt` as `txt.exe`).
+/// the invisible and bidirectional ones (U+202E would show `exe.txt` as `txt.exe`). The lists are shared with the
+/// check of links (`devtab_companion_api::open`).
 pub fn is_deceptive(c: char) -> bool {
-    c.is_control() || ignorable(c) || matches!(c, '\u{2028}' | '\u{2029}')
+    devtab_companion_api::open::deceptive(c)
 }
 
 /// The folded form of one name.

@@ -1,19 +1,27 @@
-//! The command line of `devtab-open`: `--file -- <path>`, `--help`, or nothing at all inside the application bundle
-//! (Launch Services starts it so). Anything else is wrong usage; nothing after `--` is an option.
+//! The command line of `devtab-open`: `--file -- <path>`, `--url -- <link>`, `--help`, or nothing at all inside an
+//! application bundle (Launch Services starts it so). Anything else is wrong usage; nothing after `--` is an option.
 
-use devtab_companion_api::open::path_from_argument;
+use devtab_companion_api::open::{parse_link, path_from_argument};
 use std::ffi::OsString;
 use std::path::Path;
 
 pub const USAGE: &str = "\
 usage: devtab-open --file -- <path>
+       devtab-open --url -- <link>
 
-Hands one file to the DevTab.Dev companion, the way Finder's \"Open With\" does: the companion opens it on the
-DevTab.Dev page (editable unless the place forbids it), or starts the browser on the page. <path> is the file's
-absolute path or a file:// address; it is taken as it is, never as an option.
+--file hands one file to the DevTab.Dev companion, the way Finder's \"Open With\" does: the companion opens it on
+the DevTab.Dev page (editable unless the place forbids it), or starts the browser on the page. <path> is the file's
+absolute path or a file:// address.
 
-Started by the system inside DevTab.Dev Open.app, without arguments, it receives the files Finder hands it.
-It shows no window. `devtab integrate on open-with` puts it into Finder's Open With menu.
+--url hands one link of the companion's scheme over, the way the system does when a link is clicked:
+devtab://file/<absolute path, percent-encoded>[?line=N[&column=M]]. A link is only a request: the companion opens
+a file of an added project or one already open, refuses a secret as if there were no such file, and refuses the rest.
+
+What follows -- is taken as it is, never as an option, and nothing in it is run.
+
+Started by the system inside DevTab.Dev Open.app or DevTab.Dev Link.app, without arguments, it receives the files
+Finder hands it, or the links. It shows no window. `devtab integrate on open-with` puts it into Finder's Open With
+menu, `devtab integrate on url` lets links in.
 
 Exit codes: 0 opened; 1 the companion is not running or did not answer; 2 wrong usage; 3 refused.";
 
@@ -22,9 +30,39 @@ Exit codes: 0 opened; 1 the companion is not running or did not answer; 2 wrong 
 pub enum Mode {
     /// Open one file named on the command line (already checked: an absolute path, no control characters).
     File(String),
-    /// Started by the system inside the bundle: wait for the "open documents" Apple events.
+    /// Hand one link over (already checked: the one form of a link).
+    Url(String),
+    /// Started by the system inside a bundle: wait for its Apple events.
     AppleEvents,
     Help,
+}
+
+/// Which entry a bundle is, by the identifier its `Info.plist` declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BundleEntry {
+    /// `DevTab.Dev Open.app`: files from Finder's Open With.
+    OpenWith,
+    /// `DevTab.Dev Link.app`: links of the companion's scheme.
+    Link,
+}
+
+/// The entry of the bundle whose executable is `exe`: the `CFBundleIdentifier` of `Contents/Info.plist` (an XML
+/// property list) — `dev.devtab.open` or `dev.devtab.link`; `None` for anything else.
+pub fn bundle_entry(exe: &Path) -> Option<BundleEntry> {
+    let plist = exe.parent()?.parent()?.join("Info.plist");
+    if !std::fs::symlink_metadata(&plist)
+        .is_ok_and(|m| m.file_type().is_file() && m.len() < 1 << 20)
+    {
+        return None;
+    }
+    let text = std::fs::read_to_string(plist).ok()?;
+    let after = text.split("<key>CFBundleIdentifier</key>").nth(1)?;
+    let value = after.trim_start().strip_prefix("<string>")?;
+    match value.split("</string>").next()?.trim() {
+        "dev.devtab.open" => Some(BundleEntry::OpenWith),
+        "dev.devtab.link" => Some(BundleEntry::Link),
+        _ => None,
+    }
 }
 
 /// Whether `exe` is the executable of an application bundle: `….app/Contents/MacOS/<name>`.
@@ -58,6 +96,15 @@ pub fn parse(args: &[OsString], in_bundle: bool) -> Result<Mode, String> {
         [Some("--file"), Some("--")] => Err("name the file after --".into()),
         [Some("--file"), Some("--"), ..] => Err("exactly one path after --".into()),
         [Some("--file"), ..] => Err("put -- before the path: devtab-open --file -- <path>".into()),
+        [Some("--url"), Some("--"), Some(link)] => parse_link(link)
+            .map(|_| Mode::Url((*link).to_owned()))
+            .map_err(str::to_owned),
+        [Some("--url"), Some("--"), None] => Err(
+            "the link is not UTF-8; a link is ASCII, with everything else percent-encoded".into(),
+        ),
+        [Some("--url"), Some("--")] => Err("name the link after --".into()),
+        [Some("--url"), Some("--"), ..] => Err("exactly one link after --".into()),
+        [Some("--url"), ..] => Err("put -- before the link: devtab-open --url -- <link>".into()),
         _ => Err("unknown arguments".into()),
     }
 }
@@ -92,6 +139,7 @@ mod tests {
             &["--file"],
             &["/a/b.md"],
             &["--url", "--", "devtab://x"],
+            &["--url", "--file", "--", "/a/b.md"],
             &["--file", "--", "-rf"],
             &["--file", "--", "--help"],
             &["--file", "--", "relative.md"],
@@ -122,5 +170,66 @@ mod tests {
         )));
         assert!(!is_in_bundle(Path::new("/repo/target/debug/devtab-open")));
         assert!(!is_in_bundle(Path::new("/x/Contents/MacOS/devtab-open")));
+    }
+
+    #[test]
+    fn exactly_one_link_after_the_separator_and_only_the_one_form() {
+        assert_eq!(
+            parse(&os(&["--url", "--", "devtab://file/a/b.md?line=3"]), false),
+            Ok(Mode::Url("devtab://file/a/b.md?line=3".into()))
+        );
+        for bad in [
+            &["--url", "--", "devtab://file/a", "devtab://file/b"][..],
+            &["--url", "--"],
+            &["--url", "devtab://file/a/b.md"],
+            &["--url"],
+            &["devtab://file/a/b.md"],
+            &["--url", "--", "--help"],
+            &["--url", "--", "-rf"],
+            &["--url", "--", "/a/b.md"],
+            &["--url", "--", "file:///a/b.md"],
+            &["--url", "--", "devtab://file/a/b.md?command=x"],
+            &["--url", "--", "devtab://file/a/../b.md"],
+            &["--url", "--", "devtab://file/a b.md"],
+            &["--url", "--", "devtab://file/a/b.md\"; rm -rf ~; \""],
+            &["--url", "--", "devtab://file/a/b.md$(touch x)"],
+            &["--file", "--", "devtab://file/a/b.md"],
+        ] {
+            assert!(parse(&os(bad), false).is_err(), "{bad:?}");
+        }
+        let not_utf8 = vec![
+            OsString::from("--url"),
+            OsString::from("--"),
+            OsString::from_vec(b"devtab://file/caf\xe9.md".to_vec()),
+        ];
+        assert!(parse(&not_utf8, false).unwrap_err().contains("UTF-8"));
+    }
+
+    #[test]
+    fn a_bundle_s_entry_is_what_its_identifier_says() {
+        let dir = std::env::temp_dir().join(format!("devtab-open-args-{}", std::process::id()));
+        for (name, id, entry) in [
+            ("Open.app", "dev.devtab.open", Some(BundleEntry::OpenWith)),
+            ("Link.app", "dev.devtab.link", Some(BundleEntry::Link)),
+            ("Other.app", "com.example.other", None),
+        ] {
+            let contents = dir.join(name).join("Contents");
+            std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+            std::fs::write(
+                contents.join("Info.plist"),
+                format!("<plist><dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>{id}</string>\n</dict></plist>"),
+            )
+            .unwrap();
+            assert_eq!(
+                bundle_entry(&contents.join("MacOS/devtab-open")),
+                entry,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            bundle_entry(Path::new("/nonexistent/x.app/Contents/MacOS/devtab-open")),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

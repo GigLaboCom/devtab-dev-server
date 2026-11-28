@@ -1,5 +1,6 @@
 //! Open files: one file outside the added projects that a person opened (`devtab open`, or "Open With" through
-//! the helper on `open.sock`; links later). The supervisor keeps the list (`open-files.json`, 0600), the openings waiting for a page (tokens, in
+//! the helper on `open.sock`), or that a link named and the person confirmed (read-only, `crate::links`). The
+//! supervisor keeps the list (`open-files.json`, 0600), the openings waiting for a page (tokens, in
 //! memory) and writes the files itself — never the server, which is not opened on the file's folder. For an open
 //! file nothing else is touched: no git, no hook, no listing of its folder, no other file read (not even an
 //! `.editorconfig`), nothing created, renamed or deleted but the temporary file of a write, renamed over the file.
@@ -140,6 +141,8 @@ struct State {
     pending: Vec<Pending>,
     /// When the recent openings were made (for `limits.opensPerTenSeconds`).
     opens: VecDeque<u64>,
+    /// The same for links, counted apart: a page that sends links in a loop does not hold up a person's openings.
+    link_opens: VecDeque<u64>,
 }
 
 /// The open files and the openings waiting for a page.
@@ -196,6 +199,11 @@ impl OpenFiles {
     /// One open file.
     pub fn get(&self, id: &str) -> Option<FileEntry> {
         self.with(|s| s.files.iter().find(|f| f.id == id).cloned())
+    }
+
+    /// The open file at a canonical path.
+    pub fn at(&self, path: &Path) -> Option<FileEntry> {
+        self.with(|s| s.files.iter().find(|f| f.path == path).cloned())
     }
 
     /// Every open file, the most recently opened first.
@@ -384,7 +392,7 @@ fn refused(code: ErrorCode, message: &str) -> ErrorBody {
     ErrorBody::new(code, message)
 }
 
-fn mode_name(mode: FileMode) -> &'static str {
+pub(crate) fn mode_name(mode: FileMode) -> &'static str {
     match mode {
         FileMode::Edit => "edit",
         FileMode::Read => "read",
@@ -593,7 +601,7 @@ impl Supervisor {
         }
         let now = self.clock.now_ms();
         self.prune_open_files();
-        self.room_for_an_opening(now)?;
+        self.room_for_an_opening(now, false)?;
         let display = self.display(&canonical);
         if let Some((project, rel)) = self.project_holding(&canonical)? {
             return self.open_project_file(project, rel, display, (line, column), via, ready, now);
@@ -686,7 +694,7 @@ impl Supervisor {
 
     /// An opening of a file inside an added project: the page opens it as that project's file.
     #[allow(clippy::too_many_arguments)] // the opening's facts, passed on as they are
-    fn open_project_file(
+    pub(crate) fn open_project_file(
         &self,
         project: String,
         rel: String,
@@ -737,17 +745,23 @@ impl Supervisor {
         })
     }
 
-    /// Refuses an opening above `limits.opensPerTenSeconds` or `limits.maxPendingOpens`.
-    fn room_for_an_opening(&self, now: u64) -> Result<(), ErrorBody> {
+    /// Refuses an opening above `limits.opensPerTenSeconds` (counted apart for links) or `limits.maxPendingOpens`
+    /// (all openings together).
+    pub(crate) fn room_for_an_opening(&self, now: u64, link: bool) -> Result<(), ErrorBody> {
         let per = usize::try_from(self.limits.opens_per_ten_seconds).unwrap_or(5);
         let max_pending = usize::try_from(self.limits.max_pending_opens).unwrap_or(8);
         let token_ms = self.limits.open_token_ms;
         self.open_files.with(|s| {
-            while s.opens.front().is_some_and(|t| now.saturating_sub(*t) >= 10_000) {
-                s.opens.pop_front();
+            let opens = if link {
+                &mut s.link_opens
+            } else {
+                &mut s.opens
+            };
+            while opens.front().is_some_and(|t| now.saturating_sub(*t) >= 10_000) {
+                opens.pop_front();
             }
-            if s.opens.len() >= per {
-                let wait = s.opens.front().map_or(10_000, |t| (t + 10_000).saturating_sub(now));
+            if opens.len() >= per {
+                let wait = opens.front().map_or(10_000, |t| (t + 10_000).saturating_sub(now));
                 return Err(refused(
                     ErrorCode::RateLimited,
                     "too many files were opened in the last ten seconds; try again in a moment",
@@ -762,14 +776,21 @@ impl Supervisor {
                 )
                 .with_data(json!({"retryAfterMs": 1000})));
             }
-            s.opens.push_back(now);
+            if link {
+                s.link_opens.push_back(now);
+            } else {
+                s.opens.push_back(now);
+            }
             Ok(())
         })
     }
 
     /// The added project whose root holds `canonical` (the deepest one) and the path inside it; a file under `.git`
     /// is refused.
-    fn project_holding(&self, canonical: &Path) -> Result<Option<(String, String)>, ErrorBody> {
+    pub(crate) fn project_holding(
+        &self,
+        canonical: &Path,
+    ) -> Result<Option<(String, String)>, ErrorBody> {
         let found = {
             let config = lock(&self.config);
             config
@@ -797,7 +818,7 @@ impl Supervisor {
 
     /// Adds an open file, or renews the one at the same path (a person's opening gives it the mode the rules give it
     /// now); drops the one opened longest ago when the list is full.
-    fn keep_open_file(&self, mut entry: FileEntry) -> Result<FileEntry, ErrorBody> {
+    pub(crate) fn keep_open_file(&self, mut entry: FileEntry) -> Result<FileEntry, ErrorBody> {
         let max = usize::try_from(self.limits.max_open_files).unwrap_or(20);
         let existing = self.open_files.with(|s| {
             s.files
@@ -844,7 +865,7 @@ impl Supervisor {
     /// Makes an opening wait for a page, calls `ready`, and tells the page with the latest focus, if one of the
     /// extension the settings name (`[browser] extension`; any, when no id is known) is connected. Whether a page was
     /// told, and the token.
-    fn offer(
+    pub(crate) fn offer(
         &self,
         target: Target,
         line: Option<u32>,

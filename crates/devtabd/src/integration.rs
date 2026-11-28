@@ -1,20 +1,26 @@
-//! The system's entries (`devtab integrate on|off|status`): today "Open With". Turning it on copies the assembled
-//! helper — the application bundle `helpers.noindex/DevTab.Dev Open.app` next to `devtabd` — to its place under the home folder
-//! (`sys::integration::PLACE_IN_HOME`) and registers it with the system; turning it off unregisters it and removes
-//! exactly what `on` put there, as `integration.json` recorded it. The system's defaults are never changed: the
-//! bundle declares its document types with the rank `Alternate`.
+//! The system's entries (`devtab integrate on|off|status`): "Open With" and links of the companion's scheme, one
+//! application bundle each, both off by default. Turning one on copies its assembled bundle —
+//! `helpers.noindex/DevTab.Dev Open.app` or `helpers.noindex/DevTab.Dev Link.app` next to `devtabd` — to its place
+//! under the home folder (`sys::integration::PLACE_IN_HOME`) and registers it with the system; turning it off
+//! unregisters it and removes exactly what `on` put there, as `integration.json` recorded it. The system's defaults
+//! are never changed: the bundle of "Open With" declares its document types with the rank `Alternate`, the bundle
+//! of links declares only the scheme `devtab`.
 //!
 //! What the system is asked to do goes through [`IntegrationSystem`]: the roots (the home folder, the folder of the
-//! assembled helper) and the registrar. The real one registers only in a release build; a debug build (the tests,
+//! assembled helpers) and the registrar. The real one registers only in a release build; a debug build (the tests,
 //! the development passes) registers nothing unless `DEVTAB_REGISTRAR` names a stand-in program, so that it never
 //! tells the machine's Launch Services anything.
 //!
 //! Which files "Open With" opens is the supervisor's: a file whose type is not in `[integration.open_with] types`
-//! is refused in a sentence (the bundle's document types are fixed when it is signed).
+//! is refused in a sentence (the bundle's document types are fixed when it is signed). What a link opens is the
+//! supervisor's too (`crate::links`).
 
 use crate::state::{Supervisor, lock};
 use crate::sys::{self, Registrar, integration as item};
-use devtab_companion_api::admin::{Check, IntegrationEntry, IntegrationShown, OpenWithShown};
+use devtab_companion_api::admin::{
+    Check, IntegrationEntry, IntegrationShown, LinkOutside, OpenWithShown, UrlShown,
+};
+use devtab_companion_api::open::LINK_SCHEME;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io;
@@ -203,8 +209,27 @@ pub fn accepts(types: &[String], no_extension: bool, path: &Path) -> Result<(), 
     }
 }
 
-/// Where the integration part looks: the home folder (where the helper goes) and the folder holding the assembled
-/// helper (next to `devtabd`).
+/// One entry's application bundle: its folder name and the bundle identifier its `Info.plist` declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bundle {
+    pub item: &'static str,
+    pub id: &'static str,
+}
+
+/// The bundle of "Open With".
+pub const OPEN_WITH: Bundle = Bundle {
+    item: item::OPEN_WITH_ITEM,
+    id: item::OPEN_WITH_ID,
+};
+
+/// The bundle of links.
+pub const LINK: Bundle = Bundle {
+    item: item::LINK_ITEM,
+    id: item::LINK_ID,
+};
+
+/// Where the integration part looks: the home folder (where the helpers go) and the folder holding the assembled
+/// helpers (next to `devtabd`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntegrationRoots {
     pub home: PathBuf,
@@ -212,24 +237,24 @@ pub struct IntegrationRoots {
 }
 
 impl IntegrationRoots {
-    /// Where the helper goes.
+    /// Where the helpers go.
     pub fn place(&self) -> PathBuf {
         self.home.join(item::PLACE_IN_HOME)
     }
 
-    /// The helper's bundle at its place.
-    pub fn placed(&self) -> PathBuf {
-        self.place().join(item::OPEN_WITH_ITEM)
+    /// A helper's bundle at its place.
+    pub fn placed(&self, bundle: Bundle) -> PathBuf {
+        self.place().join(bundle.item)
     }
 
-    /// The assembled helper, when it is there and is the companion's.
-    pub fn assembled(&self) -> Option<PathBuf> {
+    /// An assembled helper, when it is there and is the companion's.
+    pub fn assembled(&self, bundle: Bundle) -> Option<PathBuf> {
         let source = self
             .source
             .as_ref()?
             .join(item::ASSEMBLED_IN)
-            .join(item::OPEN_WITH_ITEM);
-        (item::item_id(&source).as_deref() == Some(item::OPEN_WITH_ID)
+            .join(bundle.item);
+        (item::item_id(&source).as_deref() == Some(bundle.id)
             && std::fs::symlink_metadata(item::helper_in(&source))
                 .is_ok_and(|m| m.file_type().is_file()))
         .then_some(source)
@@ -293,7 +318,8 @@ impl Registrar for NoRegistrar {
 }
 
 /// A debug build's stand-in registrar: the program `DEVTAB_REGISTRAR` names, run as `<program> register|unregister|
-/// known <item>` (for `known`: exit 0 yes, 1 no, anything else "cannot tell").
+/// known <item>` (for `known`: exit 0 yes, 1 no, anything else "cannot tell") and `<program> handlers <scheme>`
+/// (the bundle identifiers claiming the scheme, one a line; exit 0, anything else "cannot tell").
 pub struct CommandRegistrar(pub OsString);
 
 impl CommandRegistrar {
@@ -338,15 +364,40 @@ impl Registrar for CommandRegistrar {
             _ => None,
         }
     }
+
+    fn scheme_handlers(&self, scheme: &str) -> Option<Vec<String>> {
+        let out = std::process::Command::new(&self.0)
+            .arg("handlers")
+            .arg(scheme)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        Some(
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|l| devtab_companion_api::open::valid_bundle_id(l))
+                .take(20)
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
 }
 
-/// What `on` put into the system, as recorded in `integration.json`.
+/// What `on` put into the system, as recorded in `integration.json`, and whether links were stopped by cancels.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
     pub version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_with: Option<Placed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<Placed>,
+    /// Three cancels in a row within ten minutes turned links off, until `devtab integrate on url`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub url_stopped: bool,
 }
 
 /// The helper `on` copied: where, the folders it made for it (outermost first), and whether it registered it.
@@ -367,7 +418,7 @@ impl Record {
             .filter(|r| r.version == RECORD_VERSION)
             .unwrap_or(Record {
                 version: RECORD_VERSION,
-                open_with: None,
+                ..Record::default()
             })
     }
 
@@ -407,12 +458,35 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Removes a bundle only when it is the companion's helper (its `Info.plist` says so, and it is no symlink).
-fn remove_ours(item_path: &Path) -> io::Result<bool> {
-    if item::item_id(item_path).as_deref() != Some(item::OPEN_WITH_ID) {
+fn remove_ours(item_path: &Path, bundle: Bundle) -> io::Result<bool> {
+    if item::item_id(item_path).as_deref() != Some(bundle.id) {
         return Ok(false);
     }
     std::fs::remove_dir_all(item_path)?;
     Ok(true)
+}
+
+impl Record {
+    fn slot(&mut self, bundle: Bundle) -> &mut Option<Placed> {
+        if bundle == LINK {
+            &mut self.url
+        } else {
+            &mut self.open_with
+        }
+    }
+
+    fn get(&self, bundle: Bundle) -> Option<&Placed> {
+        if bundle == LINK {
+            self.url.as_ref()
+        } else {
+            self.open_with.as_ref()
+        }
+    }
+}
+
+/// What the person reads about one entry.
+fn name_of(bundle: Bundle) -> &'static str {
+    if bundle == LINK { "Links" } else { "Open With" }
 }
 
 impl Supervisor {
@@ -440,87 +514,211 @@ impl Supervisor {
         lock(&self.config).integration.open_with.no_extension
     }
 
-    /// Where the helper is now: the one `on` recorded, else its usual place.
-    fn placed_item(&self, roots: &IntegrationRoots) -> PathBuf {
+    /// Where a helper is now: the one `on` recorded, else its usual place.
+    fn placed_item(&self, roots: &IntegrationRoots, bundle: Bundle) -> PathBuf {
         Record::load(&self.layout.integration())
-            .open_with
-            .map_or_else(|| roots.placed(), |p| p.item)
+            .get(bundle)
+            .map_or_else(|| roots.placed(bundle), |p| p.item.clone())
     }
 
-    /// The executables `open.sock` accepts besides the ones next to `devtabd`: the helper `on` placed.
-    pub fn placed_helper(&self) -> PathBuf {
+    /// The executables `open.sock` accepts besides the ones next to `devtabd`: the helpers `on` placed.
+    pub fn placed_helpers(&self) -> Vec<PathBuf> {
         let roots = self.integration_system().roots();
-        item::helper_in(&self.placed_item(&roots))
+        [OPEN_WITH, LINK]
+            .into_iter()
+            .map(|b| item::helper_in(&self.placed_item(&roots, b)))
+            .collect()
+    }
+
+    /// Whether three cancels in a row turned links off (until `devtab integrate on url`).
+    pub fn links_stopped(&self) -> bool {
+        Record::load(&self.layout.integration()).url_stopped
+    }
+
+    /// Turns links off after three cancels in a row: recorded, so that a restart keeps them off.
+    pub fn stop_links(&self) {
+        let mut record = Record::load(&self.layout.integration());
+        record.version = RECORD_VERSION;
+        record.url_stopped = true;
+        if record.save(&self.layout.integration()).is_err() {
+            self.log
+                .warn("integration.json cannot be written: links are stopped until the companion restarts");
+        }
     }
 
     /// `devtab integrate status`, and the state after `on` and `off`.
     pub fn integration_shown(&self, done: Vec<String>, changed: bool) -> IntegrationShown {
         let system = self.integration_system();
         let roots = system.roots();
-        let placed = self.placed_item(&roots);
-        let present = item::item_id(&placed).as_deref() == Some(item::OPEN_WITH_ID);
-        let (on, default_types, when_closed) = {
+        let registrar = system.registrar();
+        let shown_item = |bundle: Bundle| {
+            let placed = self.placed_item(&roots, bundle);
+            let present = item::item_id(&placed).as_deref() == Some(bundle.id);
+            let known = if present {
+                registrar.known(&placed)
+            } else {
+                None
+            };
+            (self.display(&placed), present, known)
+        };
+        let (on, default_types, when_closed, url) = {
             let config = lock(&self.config);
             (
                 config.integration.open_with.on,
                 config.integration.open_with.types.is_none(),
                 config.integration.when_closed,
+                config.integration.url,
             )
         };
+        let (place, present, known) = shown_item(OPEN_WITH);
+        let (url_place, url_present, url_known) = shown_item(LINK);
         IntegrationShown {
             when_closed,
             open_with: OpenWithShown {
                 on,
-                place: self.display(&placed),
+                place,
                 present,
-                known: if present {
-                    system.registrar().known(&placed)
-                } else {
-                    None
-                },
+                known,
                 types: self.open_with_types(),
                 default_types,
                 no_extension: self.open_with_no_extension(),
-                source: roots.assembled().map(|s| self.display(&s)),
+                source: roots.assembled(OPEN_WITH).map(|s| self.display(&s)),
+            },
+            url: UrlShown {
+                on: url.on,
+                stopped: self.links_stopped(),
+                scheme: LINK_SCHEME.into(),
+                place: url_place,
+                present: url_present,
+                known: url_known,
+                other_handlers: registrar.scheme_handlers(LINK_SCHEME).map(|ids| {
+                    ids.into_iter()
+                        .filter(|id| !id.eq_ignore_ascii_case(LINK.id))
+                        .collect()
+                }),
+                outside: url.outside,
+                can_confirm: self.link_confirmer().available(),
+                source: roots.assembled(LINK).map(|s| self.display(&s)),
             },
             done,
             changed,
         }
     }
 
-    /// `devtab integrate on <entry> [--types …]`.
-    #[allow(clippy::too_many_lines)] // the steps of turning it on, in their order, each undone when a later one fails
+    /// `devtab integrate on <entry> [--types …] [--no-extension …] [--outside …]`.
     pub fn integrate_on(
         &self,
         entry: IntegrationEntry,
         types: Option<&[String]>,
         no_extension: Option<bool>,
+        outside: Option<LinkOutside>,
     ) -> Result<IntegrationShown, Refused> {
-        if entry == IntegrationEntry::Url {
-            return Err(Refused("refused", url_later()));
+        if entry == IntegrationEntry::Url && (types.is_some() || no_extension.is_some()) {
+            return Err(Refused(
+                "invalid-params",
+                "--types and --no-extension are settings of open-with, not of url".into(),
+            ));
+        }
+        if entry == IntegrationEntry::OpenWith && outside.is_some() {
+            return Err(Refused(
+                "invalid-params",
+                "--outside is a setting of url, not of open-with".into(),
+            ));
         }
         let types = types
             .map(normalise_types)
             .transpose()
             .map_err(|m| Refused("invalid-params", m))?;
+        let bundles: &[Bundle] = match entry {
+            IntegrationEntry::OpenWith => &[OPEN_WITH],
+            IntegrationEntry::Url => &[LINK],
+            IntegrationEntry::All => &[OPEN_WITH, LINK],
+        };
+        // Both helpers must be there before either is placed: `all` does both or neither.
+        let roots = self.integration_system().roots();
+        for bundle in bundles {
+            if roots.assembled(*bundle).is_none() {
+                return Err(Refused(
+                    "not-found",
+                    format!(
+                        "the assembled helper {}/{} is not next to devtabd{}; a development install puts it there \
+                         (packaging/install-dev.sh)",
+                        item::ASSEMBLED_IN,
+                        bundle.item,
+                        roots
+                            .source
+                            .as_ref()
+                            .map(|s| format!(" ({})", self.display(s)))
+                            .unwrap_or_default()
+                    ),
+                ));
+            }
+        }
+        let mut done = Vec::new();
+        for bundle in bundles {
+            done.extend(self.place_one(*bundle)?);
+            if *bundle == OPEN_WITH {
+                self.save_open_with(true, types.as_ref(), no_extension)?;
+                if let Some(t) = &types {
+                    done.push(match t {
+                        Some(list) => format!("It accepts these file types: {}.", list.join(", ")),
+                        None => "It accepts the default file types again.".into(),
+                    });
+                }
+                match no_extension {
+                    Some(true) => done.push(
+                        "It accepts files without an extension (.zshrc, LICENSE); the rules of places decide how \
+                         they open."
+                            .into(),
+                    ),
+                    Some(false) => {
+                        done.push("It refuses files without an extension (.zshrc, LICENSE).".into());
+                    }
+                    None => {}
+                }
+            } else {
+                self.save_url(true, outside)?;
+                done.push(match lock(&self.config).integration.url.outside {
+                    LinkOutside::Refuse => {
+                        "A link opens only files of the added projects; a link to any other file is refused \
+                         (`--outside confirm` asks you first)."
+                            .into()
+                    }
+                    LinkOutside::Confirm if self.link_confirmer().available() => {
+                        "A link to a file outside the added projects asks you first in the companion's window, and \
+                         opens it read-only."
+                            .into()
+                    }
+                    LinkOutside::Confirm => {
+                        "A link to a file outside the added projects would ask you first in the companion's window; \
+                         this version has none, so such a link is refused."
+                            .into()
+                    }
+                });
+            }
+        }
+        Ok(self.integration_shown(done, true))
+    }
+
+    /// Copies one assembled helper to its place and registers it; records what it did.
+    #[allow(clippy::too_many_lines)] // the steps of turning it on, in their order, each undone when a later one fails
+    fn place_one(&self, bundle: Bundle) -> Result<Vec<String>, Refused> {
         let system = self.integration_system();
         let roots = system.roots();
-        let source = roots.assembled().ok_or_else(|| {
+        let source = roots.assembled(bundle).ok_or_else(|| {
             Refused(
                 "not-found",
                 format!(
-                    "the assembled helper {}/{} is not next to devtabd{}; a development install puts it there \
-                     (packaging/install-dev.sh)",
+                    "the assembled helper {}/{} is gone",
                     item::ASSEMBLED_IN,
-                    item::OPEN_WITH_ITEM,
-                    roots.source.as_ref().map(|s| format!(" ({})", self.display(s))).unwrap_or_default()
+                    bundle.item
                 ),
             )
         })?;
         let place = roots.place();
-        let placed = roots.placed();
+        let placed = roots.placed(bundle);
         if std::fs::symlink_metadata(&placed).is_ok()
-            && item::item_id(&placed).as_deref() != Some(item::OPEN_WITH_ID)
+            && item::item_id(&placed).as_deref() != Some(bundle.id)
         {
             return Err(Refused(
                 "refused",
@@ -532,8 +730,7 @@ impl Supervisor {
         }
         let mut record = Record::load(&self.layout.integration());
         let mut created = record
-            .open_with
-            .as_ref()
+            .get(bundle)
             .map(|p| p.created.clone())
             .unwrap_or_default();
         let mut done = Vec::new();
@@ -557,8 +754,8 @@ impl Supervisor {
                 created.push(dir.clone());
             }
         }
-        let fresh = place.join(format!(".{}.devtab-new", item::OPEN_WITH_ITEM));
-        let old = place.join(format!(".{}.devtab-old", item::OPEN_WITH_ITEM));
+        let fresh = place.join(format!(".{}.devtab-new", bundle.item));
+        let old = place.join(format!(".{}.devtab-old", bundle.item));
         for stale in [&fresh, &old] {
             if std::fs::symlink_metadata(stale).is_ok() {
                 std::fs::remove_dir_all(stale).map_err(failed)?;
@@ -599,60 +796,73 @@ impl Supervisor {
                 format!("the system did not register the helper: {e}"),
             ));
         }
-        done.push(
+        done.push(if bundle == LINK {
+            "Registered it with the system: links devtab://file/… come to the companion, which opens only what the \
+             rules of links allow; the system's default applications do not change."
+                .into()
+        } else {
             "Registered it with the system: Finder's Open With lists DevTab.Dev for text and source files; the \
              system's default applications do not change."
-                .into(),
-        );
+                .into()
+        });
         record.version = RECORD_VERSION;
-        record.open_with = Some(Placed {
+        *record.slot(bundle) = Some(Placed {
             item: placed.clone(),
             created,
             registered: true,
         });
+        if bundle == LINK {
+            record.url_stopped = false;
+        }
         record
             .save(&self.layout.integration())
             .map_err(|e| Refused("failed", format!("integration.json cannot be written: {e}")))?;
-        self.save_open_with(true, types.as_ref(), no_extension)?;
-        if let Some(t) = &types {
-            done.push(match t {
-                Some(list) => format!("It accepts these file types: {}.", list.join(", ")),
-                None => "It accepts the default file types again.".into(),
-            });
-        }
-        match no_extension {
-            Some(true) => done.push(
-                "It accepts files without an extension (.zshrc, LICENSE); the rules of places decide how they open."
-                    .into(),
-            ),
-            Some(false) => done.push("It refuses files without an extension (.zshrc, LICENSE).".into()),
-            None => {}
-        }
-        Ok(self.integration_shown(done, true))
+        Ok(done)
     }
 
     /// `devtab integrate off <entry>`: undoes what `on` recorded (or, without a record, removes the companion's
     /// helper from its usual place).
     pub fn integrate_off(&self, entry: IntegrationEntry) -> Result<IntegrationShown, Refused> {
-        if entry == IntegrationEntry::Url {
-            return Err(Refused("refused", url_later()));
+        let bundles: &[Bundle] = match entry {
+            IntegrationEntry::OpenWith => &[OPEN_WITH],
+            IntegrationEntry::Url => &[LINK],
+            IntegrationEntry::All => &[OPEN_WITH, LINK],
+        };
+        let mut done = Vec::new();
+        let mut changed = false;
+        for bundle in bundles {
+            let (lines, did) = self.remove_one(*bundle)?;
+            done.extend(lines);
+            changed |= did;
         }
+        Ok(self.integration_shown(done, changed))
+    }
+
+    /// Unregisters one helper and removes what `on` put there; turns its setting off.
+    fn remove_one(&self, bundle: Bundle) -> Result<(Vec<String>, bool), Refused> {
         let system = self.integration_system();
         let roots = system.roots();
         let mut record = Record::load(&self.layout.integration());
-        let placed = record.open_with.clone().unwrap_or_else(|| Placed {
-            item: roots.placed(),
+        let recorded = record.get(bundle).cloned();
+        let placed = recorded.clone().unwrap_or_else(|| Placed {
+            item: roots.placed(bundle),
             created: Vec::new(),
             registered: true,
         });
         let mut done = Vec::new();
-        let ours = item::item_id(&placed.item).as_deref() == Some(item::OPEN_WITH_ID);
-        if ours || record.open_with.is_some() {
+        let mut kept_folders = Vec::new();
+        let ours = item::item_id(&placed.item).as_deref() == Some(bundle.id);
+        if ours || recorded.is_some() {
             if placed.registered {
                 match system.registrar().unregister(&placed.item) {
                     Ok(()) => done.push(format!(
-                        "Unregistered the helper {}: Finder's Open With no longer lists DevTab.Dev.",
-                        self.display(&placed.item)
+                        "Unregistered the helper {}: {}.",
+                        self.display(&placed.item),
+                        if bundle == LINK {
+                            "links devtab://file/… no longer come to the companion"
+                        } else {
+                            "Finder's Open With no longer lists DevTab.Dev"
+                        }
                     )),
                     Err(e) => done.push(format!(
                         "The system did not unregister the helper ({e}); removing it is enough, the system forgets a \
@@ -660,7 +870,7 @@ impl Supervisor {
                     )),
                 }
             }
-            match remove_ours(&placed.item) {
+            match remove_ours(&placed.item, bundle) {
                 Ok(true) => done.push(format!("Removed {}.", self.display(&placed.item))),
                 Ok(false) if std::fs::symlink_metadata(&placed.item).is_ok() => done.push(format!(
                     "Left {} in place: it is not the companion's helper.",
@@ -680,20 +890,51 @@ impl Supervisor {
                         "Removed the folder {} (made when it was turned on).",
                         self.display(dir)
                     ));
+                } else if dir.exists() {
+                    kept_folders.insert(0, dir.clone());
                 }
             }
         }
-        let changed = !done.is_empty() || lock(&self.config).integration.open_with.on;
+        let on = {
+            let config = lock(&self.config);
+            if bundle == LINK {
+                config.integration.url.on
+            } else {
+                config.integration.open_with.on
+            }
+        };
+        let changed = !done.is_empty() || on;
         if done.is_empty() {
-            done.push("Open With was off: nothing of the companion was in the system.".into());
+            done.push(format!(
+                "{} {} off: nothing of the companion was in the system.",
+                name_of(bundle),
+                if bundle == LINK { "were" } else { "was" }
+            ));
         }
-        if record.open_with.take().is_some() {
+        if record.slot(bundle).take().is_some() || (bundle == LINK && record.url_stopped) {
+            // A folder made for this helper that still holds the other one is the other's to remove.
+            let other = if bundle == LINK { OPEN_WITH } else { LINK };
+            if let Some(o) = record.slot(other).as_mut() {
+                for dir in kept_folders {
+                    if !o.created.contains(&dir) {
+                        o.created.push(dir);
+                    }
+                }
+                o.created.sort_by_key(|d| d.components().count());
+            }
+            if bundle == LINK {
+                record.url_stopped = false;
+            }
             record.save(&self.layout.integration()).map_err(|e| {
                 Refused("failed", format!("integration.json cannot be written: {e}"))
             })?;
         }
-        self.save_open_with(false, None, None)?;
-        Ok(self.integration_shown(done, changed))
+        if bundle == LINK {
+            self.save_url(false, None)?;
+        } else {
+            self.save_open_with(false, None, None)?;
+        }
+        Ok((done, changed))
     }
 
     fn save_open_with(
@@ -702,15 +943,33 @@ impl Supervisor {
         types: Option<&Option<Vec<String>>>,
         no_extension: Option<bool>,
     ) -> Result<(), Refused> {
+        self.save_integration(|next| {
+            next.open_with.on = on;
+            if let Some(n) = no_extension {
+                next.open_with.no_extension = n;
+            }
+            if let Some(t) = types {
+                next.open_with.types.clone_from(t);
+            }
+        })
+    }
+
+    fn save_url(&self, on: bool, outside: Option<LinkOutside>) -> Result<(), Refused> {
+        self.save_integration(|next| {
+            next.url.on = on;
+            if let Some(o) = outside {
+                next.url.outside = o;
+            }
+        })
+    }
+
+    fn save_integration(
+        &self,
+        change: impl FnOnce(&mut crate::config::IntegrationSection),
+    ) -> Result<(), Refused> {
         let mut config = lock(&self.config);
         let mut next = config.clone();
-        next.integration.open_with.on = on;
-        if let Some(n) = no_extension {
-            next.integration.open_with.no_extension = n;
-        }
-        if let Some(t) = types {
-            next.integration.open_with.types.clone_from(t);
-        }
+        change(&mut next.integration);
         if next != *config {
             next.save(&self.layout)
                 .map_err(|e| Refused("failed", format!("config.toml cannot be written: {e}")))?;
@@ -720,56 +979,148 @@ impl Supervisor {
     }
 
     /// The lines of `devtab doctor` about the system's entries.
+    #[allow(clippy::too_many_lines)] // one line per state of each entry
     pub fn integration_checks(&self, checks: &mut Vec<Check>) {
-        let shown = self.integration_shown(Vec::new(), false).open_with;
-        let check = |level: &str, detail: String| Check {
+        let shown = self.integration_shown(Vec::new(), false);
+        let check = |level: &str, name: &str, detail: String| Check {
             level: level.into(),
-            name: "open with".into(),
+            name: name.into(),
             detail,
         };
-        checks.push(match (shown.on, shown.present, shown.known) {
+        let o = &shown.open_with;
+        checks.push(match (o.on, o.present, o.known) {
             (false, false, _) => check(
                 "ok",
+                "open with",
                 "off: Finder's Open With does not list DevTab.Dev (`devtab integrate on open-with`)".into(),
             ),
             (false, true, _) => check(
                 "warn",
+                "open with",
                 format!(
                     "off, but the helper is still at {}: `devtab integrate off open-with` removes it",
-                    shown.place
+                    o.place
                 ),
             ),
             (true, false, _) => check(
                 "warn",
+                "open with",
                 format!(
                     "on, but the helper is gone from {}: `devtab integrate on open-with` puts it back",
-                    shown.place
+                    o.place
                 ),
             ),
             (true, true, Some(false)) => check(
                 "warn",
+                "open with",
                 format!(
                     "on, the helper is at {} but the system does not know it: `devtab integrate on open-with` \
                      registers it again",
-                    shown.place
+                    o.place
                 ),
             ),
             (true, true, known) => check(
                 "ok",
+                "open with",
                 format!(
                     "on: {}{}",
-                    shown.place,
-                    if known == Some(true) { ", known to the system" } else { "; whether the system knows it cannot be told" }
+                    o.place,
+                    if known == Some(true) {
+                        ", known to the system"
+                    } else {
+                        "; whether the system knows it cannot be told"
+                    }
                 ),
             ),
         });
+        let u = &shown.url;
+        checks.push(match (u.on, u.present, u.known) {
+            (false, false, _) => check(
+                "ok",
+                "links",
+                "off: links devtab://file/… do not come to the companion (`devtab integrate on url`)".into(),
+            ),
+            (false, true, _) => check(
+                "warn",
+                "links",
+                format!(
+                    "off, but the helper of links is still at {}: `devtab integrate off url` removes it",
+                    u.place
+                ),
+            ),
+            _ if u.stopped => check(
+                "warn",
+                "links",
+                "stopped after three cancels within ten minutes: `devtab integrate on url` turns links on again"
+                    .into(),
+            ),
+            (true, false, _) => check(
+                "warn",
+                "links",
+                format!(
+                    "on, but the helper of links is gone from {}: `devtab integrate on url` puts it back",
+                    u.place
+                ),
+            ),
+            (true, true, Some(false)) => check(
+                "warn",
+                "links",
+                format!(
+                    "on, the helper of links is at {} but the system does not know it: `devtab integrate on url` \
+                     registers it again",
+                    u.place
+                ),
+            ),
+            (true, true, known) => check(
+                if u.outside == LinkOutside::Confirm && !u.can_confirm {
+                    "warn"
+                } else {
+                    "ok"
+                },
+                "links",
+                format!(
+                    "on: {}{}; {}",
+                    u.place,
+                    if known == Some(true) {
+                        ", known to the system"
+                    } else {
+                        "; whether the system knows it cannot be told"
+                    },
+                    match (u.outside, u.can_confirm) {
+                        (LinkOutside::Refuse, _) => "a link outside the added projects is refused",
+                        (LinkOutside::Confirm, true) => {
+                            "a link outside the added projects asks you first, and opens read-only"
+                        }
+                        (LinkOutside::Confirm, false) => {
+                            "outside = confirm, but this version has no window to ask in: a link outside the added \
+                             projects is refused"
+                        }
+                    }
+                ),
+            ),
+        });
+        checks.push(match &u.other_handlers {
+            Some(others) if !others.is_empty() => check(
+                "warn",
+                "link scheme",
+                format!(
+                    "other applications claim devtab:// links too ({}); which one opens a link is the system's \
+                     choice",
+                    others.join(", ")
+                ),
+            ),
+            Some(_) => check(
+                "ok",
+                "link scheme",
+                "no other application claims devtab:// links".into(),
+            ),
+            None => check(
+                "ok",
+                "link scheme",
+                "whether another application claims devtab:// links cannot be told here".into(),
+            ),
+        });
     }
-}
-
-/// The one sentence about links.
-fn url_later() -> String {
-    "Links (the companion's own URL scheme) come in a later version; only `open-with` can be turned on or off now."
-        .into()
 }
 
 #[cfg(test)]

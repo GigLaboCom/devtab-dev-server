@@ -1,10 +1,19 @@
 The system's entries, each off until you turn it on:
 
-  devtab integrate status          what is on, where the helper is, whether the system knows it
+  devtab integrate status          what is on, where the helpers are, whether the system knows them
   devtab integrate on open-with    put DevTab.Dev into Finder's Open With menu (text, sources)
   devtab integrate off open-with   take it out again
+  devtab integrate on url          let links devtab://file/… ask the companion to show a file
+  devtab integrate off url         stop taking such links
 
-Links (the companion's own URL scheme) come in a later version.
+A link has one form, and asks only to show a file, at a line and column counted from 1:
+
+  devtab://file/<absolute path, percent-encoded>[?line=N[&column=M]]
+
+Any web page, message or program can make a link, so a link is only a request: it opens a file of an
+added project (as that project's file) or a file already among your open files, never a secret (it
+answers as if there were no such file) and never a file that runs by itself (~/.zshrc, launch
+agents); any other file is refused.
 
 With --when-closed start (the default), `devtab open` and Open With start your browser on the
 extension's page when no DevTab.Dev page is open (`devtab help browser`); with --when-closed notify
@@ -14,16 +23,19 @@ they only tell you, and the file waits two minutes for you to open the page. Wit
 What changes on this machine: [integration] in ~/Library/Application Support/DevTab.Dev/config.toml;
 `on` and `off` also what `devtab help integrate on` says.
 
-To undo: --when-closed with the other value; `devtab integrate off open-with` after `on`.
+To undo: --when-closed with the other value; `devtab integrate off open-with` or `off url` after
+`on`.
 
 Usage: devtab integrate [OPTIONS]
        devtab integrate <COMMAND>
 
 Commands:
-  status  Print what is on: Finder's Open With, its helper, the file types, what happens without a
-          page
-  on      Turn on an entry of the system: open-with puts DevTab.Dev into Finder's Open With menu
-  off     Turn off an entry of the system: open-with takes DevTab.Dev out of Finder's Open With menu
+  status  Print what is on: Finder's Open With and links, their helpers, the file types, what
+          happens without a page
+  on      Turn on an entry of the system: open-with puts DevTab.Dev into Finder's Open With menu,
+          url lets links devtab:// in
+  off     Turn off an entry of the system: open-with takes DevTab.Dev out of Finder's Open With
+          menu, url stops links devtab://
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -45,6 +57,9 @@ Examples:
 
   DevTab.Dev in Finder's Open With menu:
   $ devtab integrate on open-with
+
+  Links devtab://file/… to files of your projects:
+  $ devtab integrate on url
 
   Only tell me when no page is open:
   $ devtab integrate --when-closed notify
