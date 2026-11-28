@@ -19,6 +19,9 @@
 //! | `set_umask`, `close_inherited_on_exec`, `uid` | the process itself |
 //! | `folders` | the system's folders that never hold a project or a trusted folder; the default `PATH` and git of the companion's own git; the secret places and the files that run by themselves, for open files |
 //! | [`Trash`], [`trash`] | moving a file to the person's Trash (none yet: see [`trash`]) |
+//! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers |
+//! | `launch`, `notify`, `recorded_notifications` | starting a browser; telling the person (recorded only) |
+//! | `integration`, [`Registrar`] | the system's entries ("Open With"): the helper's item, where `devtab integrate on` puts it, the registrar that tells the system about it |
 
 #[cfg(not(target_os = "macos"))]
 compile_error!(
@@ -32,10 +35,10 @@ use macos as imp;
 
 pub use imp::{
     AuditToken, PLATFORM, PeerCred, browsers, case_sensitive, close_inherited_on_exec,
-    create_new_nofollow, folders, free_bytes, group_alive, has_controlling_tty, is_local_volume,
-    kill_group, launch, new_process_group, notify, open_read_nofollow, peer_cred, process_cwd,
-    process_path, recorded_notifications, sandbox_detection_available, sandboxed, set_umask,
-    term_group, uid, user_shell,
+    create_new_nofollow, folders, free_bytes, group_alive, has_controlling_tty, integration,
+    is_local_volume, kill_group, launch, new_process_group, notify, open_read_nofollow, peer_cred,
+    process_cwd, process_path, recorded_notifications, sandbox_detection_available, sandboxed,
+    set_umask, term_group, uid, user_shell,
 };
 
 use std::path::Path;
@@ -76,6 +79,17 @@ pub fn profile_folders(data: &Path) -> Vec<String> {
     };
     found.sort_by_key(|n| rank(n));
     found
+}
+
+/// Tells the system about an item of one of its entries, forgets it, and says whether it knows it: on macOS the
+/// helper's application bundle and Launch Services; on Linux a `.desktop` file and the desktop database, on Windows
+/// the registry's classes — later, as new implementations. The real one only in a release build
+/// (`crate::integration`); tests and development passes use a scripted one.
+pub trait Registrar: Send + Sync {
+    fn register(&self, item: &Path) -> std::io::Result<()>;
+    fn unregister(&self, item: &Path) -> std::io::Result<()>;
+    /// `None` when it cannot tell.
+    fn known(&self, item: &Path) -> Option<bool>;
 }
 
 /// Why a file was not moved to the Trash. Nothing was deleted in any of these cases.

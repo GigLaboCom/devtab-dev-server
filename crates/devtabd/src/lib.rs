@@ -5,6 +5,8 @@
 //! through its write policy after keeping a copy of what was there, and commits, rollbacks and undone commits with
 //! the person's own git (`git`). Outside the projects it writes only a file a person opened (`open_files`), itself;
 //! when no page is connected to show such an opening, it starts the browser on the extension's page (`browser`).
+//! The system's "Open With" reaches it through the helper `devtab-open` on `open.sock`; `devtab integrate` puts that
+//! helper into the system and takes it out again (`integration`).
 
 pub mod admin;
 pub mod api;
@@ -16,6 +18,7 @@ pub mod confirm;
 pub mod dirs;
 pub mod env;
 pub mod git;
+pub mod integration;
 pub mod journal;
 pub mod open_files;
 pub mod peer;
@@ -81,6 +84,7 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
         peer::relay_next_to_me(),
     );
     let _ = slot.set(Arc::downgrade(&sup));
+    sup.set_open_helpers(peer::helpers_next_to_me());
     sup.set_login_shell(env::capture::login_shell());
     if let Some(problem) = config_problem {
         log.warn("config.toml was not used; starting without projects");

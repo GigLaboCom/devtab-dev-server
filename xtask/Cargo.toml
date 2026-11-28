@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Repository tasks: generated documentation (docs/commands.md, docs/api.md, man pages, completions)"
+description = "Repository tasks: generated documentation (docs/commands.md, docs/api.md, man pages, completions), the helper's application bundle"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

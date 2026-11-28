@@ -1,6 +1,7 @@
-//! The two sockets (§2.4): the role is given by the socket, not by the message. `browser.sock` speaks only the
-//! browser's API and takes only the relay; `admin.sock` speaks only the command line's protocol. Both in `run/`
-//! (0700), both 0600, both refuse other users and sandboxed processes. No TCP port exists.
+//! The three sockets (§2.4): the role is given by the socket, not by the message. `browser.sock` speaks only the
+//! browser's API and takes only the relay; `admin.sock` speaks only the command line's protocol; `open.sock` takes
+//! only the helper of "Open With" and understands one request, "open this file" (`devtab_companion_api::open`). All
+//! in `run/` (0700), all 0600, all refuse other users and sandboxed processes. No TCP port exists.
 
 use crate::admin;
 use crate::api::{self, Flow, conn::Conn};
@@ -13,6 +14,9 @@ use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::frames::{is_too_large, read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, BROWSER_SOCKET, Layout};
+use devtab_companion_api::open::{
+    ENTRY_FILE, MAX_ANSWER_BYTES, MAX_REQUEST_BYTES, OPEN_SOCKET, OpenAnswer, OpenRequest,
+};
 use serde_json::json;
 use std::io;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -26,6 +30,7 @@ use std::sync::mpsc;
 pub struct Sockets {
     pub browser: UnixListener,
     pub admin: UnixListener,
+    pub open: UnixListener,
 }
 
 fn bind_one(name: &str) -> io::Result<UnixListener> {
@@ -45,19 +50,20 @@ fn bind_one(name: &str) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Binds both sockets by name inside `run/` (a socket path holds only 104 bytes). Changes the working directory to
+/// Binds the sockets by name inside `run/` (a socket path holds only 104 bytes). Changes the working directory to
 /// `run/`: call before other threads start.
 pub fn bind(layout: &Layout) -> io::Result<Sockets> {
     std::env::set_current_dir(layout.run())?;
     Ok(Sockets {
         browser: bind_one(BROWSER_SOCKET)?,
         admin: bind_one(ADMIN_SOCKET)?,
+        open: bind_one(OPEN_SOCKET)?,
     })
 }
 
 /// Removes the socket files (on a clean stop).
 pub fn remove(layout: &Layout) {
-    for name in [BROWSER_SOCKET, ADMIN_SOCKET] {
+    for name in [BROWSER_SOCKET, ADMIN_SOCKET, OPEN_SOCKET] {
         let path = layout.run().join(name);
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_socket()) {
             let _ = std::fs::remove_file(path);
@@ -91,6 +97,17 @@ pub fn serve(sup: &Arc<Supervisor>, sockets: Sockets) {
                     .spawn(move || admin_conn(&sup, stream));
             }
         });
+    let open_sup = sup.clone();
+    let _ = std::thread::Builder::new()
+        .name("open-accept".into())
+        .spawn(move || {
+            for stream in sockets.open.incoming().flatten() {
+                let sup = open_sup.clone();
+                let _ = std::thread::Builder::new()
+                    .name("open-conn".into())
+                    .spawn(move || open_conn(&sup, stream));
+            }
+        });
 }
 
 fn refuse_frame(
@@ -112,7 +129,7 @@ fn refuse_frame(
 /// One browser connection (through the relay).
 pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
     let out_max = usize::try_from(sup.limits.relay_max_out_bytes).unwrap_or(1 << 20);
-    if let Err(refusal) = peer::check(&stream, Role::Browser, sup.relay_path.as_deref()) {
+    if let Err(refusal) = peer::check(&stream, Role::Browser, sup.relay_path.as_slice()) {
         sup.log
             .warn(&format!("browser.sock refused {}", refusal.as_str()));
         sup.journal.record(
@@ -212,7 +229,7 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
 /// One command-line connection: one request, the questions of a confirmation if any, one answer.
 pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
     const MAX: usize = 1 << 20;
-    let peer = match peer::check(&stream, Role::Admin, None) {
+    let peer = match peer::check(&stream, Role::Admin, &[]) {
         Ok(peer) => peer,
         Err(refusal) => {
             sup.log
@@ -291,6 +308,128 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
     if stop {
         sup.journal.record("devtab", "stop", None, "ok", 0);
         crate::shutdown(sup);
+    }
+}
+
+fn answer_open(mut stream: &UnixStream, answer: &OpenAnswer) -> bool {
+    serde_json::to_vec(answer)
+        .is_ok_and(|bytes| write_frame(&mut stream, &bytes, MAX_ANSWER_BYTES).is_ok())
+}
+
+/// Whether the peer already sent more than its one request (read without waiting).
+fn sent_more(stream: &mut UnixStream) -> bool {
+    use std::io::Read as _;
+    if stream.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let mut byte = [0u8; 1];
+    let more = matches!(stream.read(&mut byte), Ok(n) if n > 0);
+    more || stream.set_nonblocking(false).is_err()
+}
+
+/// One connection of the helper of "Open With": exactly one request, `{entry: "file", raw}`; an `accepted` frame
+/// once the opening is made (before a page is told or a browser started), then what happened. A second request, an
+/// unknown field or another entry is refused and opens nothing.
+pub fn open_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
+    let started = sup.clock.now_ms();
+    let refuse = |stream: &mut UnixStream, code: &str, message: &str| {
+        sup.journal.record(
+            "open-with",
+            "open",
+            None,
+            code,
+            sup.clock.now_ms().saturating_sub(started),
+        );
+        answer_open(
+            stream,
+            &OpenAnswer::Refused {
+                code: code.into(),
+                message: message.into(),
+            },
+        );
+    };
+    if let Err(refusal) = peer::check(&stream, Role::Open, &sup.open_helpers()) {
+        sup.log
+            .warn(&format!("open.sock refused {}", refusal.as_str()));
+        refuse(
+            &mut stream,
+            ErrorCode::PeerNotAllowed.as_str(),
+            "this process may not use the companion's socket of Open With",
+        );
+        return;
+    }
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let request = match read_frame(&mut stream, MAX_REQUEST_BYTES) {
+        Ok(Some(bytes)) => serde_json::from_slice::<OpenRequest>(&bytes).ok(),
+        _ => None,
+    };
+    let Some(request) = request else {
+        refuse(
+            &mut stream,
+            "invalid-params",
+            "not a request of this companion: {\"entry\": \"file\", \"raw\": <path>}",
+        );
+        return;
+    };
+    if sent_more(&mut stream) {
+        refuse(
+            &mut stream,
+            "invalid-params",
+            "one request per connection; nothing was opened",
+        );
+        return;
+    }
+    if request.entry != ENTRY_FILE {
+        refuse(
+            &mut stream,
+            "invalid-params",
+            "only files are opened here (entry \"file\")",
+        );
+        return;
+    }
+    let outcome = sup.open_from_system(&request.raw, &|activate| {
+        answer_open(&stream, &OpenAnswer::Accepted { activate });
+    });
+    let ms = sup.clock.now_ms().saturating_sub(started);
+    match outcome {
+        Ok(o) => {
+            match (&o.file, &o.project) {
+                (Some(file), _) => sup.journal.record_file(
+                    "open-with",
+                    "open",
+                    Some(file),
+                    "ok",
+                    ms,
+                    Some(o.detail.clone()),
+                ),
+                (None, project) => {
+                    sup.journal.record_detail(
+                        "open-with",
+                        "open",
+                        project.as_deref(),
+                        "ok",
+                        ms,
+                        Some(o.detail.clone()),
+                    );
+                }
+            }
+            answer_open(
+                &stream,
+                &OpenAnswer::Done {
+                    message: o.answer.sentences().join(" "),
+                    target: o.answer.target.clone(),
+                    display_path: o.answer.display_path.clone(),
+                    mode: o.answer.mode.clone(),
+                    reason: o.answer.reason.clone(),
+                    delivered: o.answer.delivered,
+                    browser: o.answer.browser.clone(),
+                },
+            );
+        }
+        Err((code, message)) => {
+            sup.journal.record("open-with", "open", None, &code, ms);
+            answer_open(&stream, &OpenAnswer::Refused { code, message });
+        }
     }
 }
 

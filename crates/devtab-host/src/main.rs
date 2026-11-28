@@ -2,15 +2,13 @@
 
 use devtab_companion_api::errors::ErrorCode;
 use devtab_companion_api::frames::write_frame;
-use devtab_companion_api::layout::{BROWSER_SOCKET, Layout, connect_in};
+use devtab_companion_api::layout::{BROWSER_SOCKET, Layout};
 use devtab_companion_api::limits::Limits;
 use devtab_host::frames::{Ended, error_frame, pump_to_browser, pump_to_supervisor};
 use devtab_host::{origin, start};
 use std::io::Write as _;
-use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 /// Set when Chrome closed the port: the socket's end that follows is not the supervisor's doing.
 static BROWSER_CLOSED: AtomicBool = AtomicBool::new(false);
@@ -19,21 +17,6 @@ fn tell(code: ErrorCode, message: &str) {
     let mut out = std::io::stdout().lock();
     let _ = write_frame(&mut out, &error_frame(code, message), 1 << 20);
     let _ = out.flush();
-}
-
-fn connect(layout: &Layout) -> Option<UnixStream> {
-    if let Ok(s) = connect_in(&layout.run(), BROWSER_SOCKET) {
-        return Some(s);
-    }
-    start::kickstart(layout);
-    let deadline = Instant::now() + start::WAIT;
-    while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-        if let Ok(s) = connect_in(&layout.run(), BROWSER_SOCKET) {
-            return Some(s);
-        }
-    }
-    None
 }
 
 fn main() -> ExitCode {
@@ -61,7 +44,7 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(3);
     }
-    let Some(socket) = connect(&layout) else {
+    let Some(socket) = start::connect(&layout, BROWSER_SOCKET) else {
         tell(
             ErrorCode::NotRunning,
             "the companion is not running; run `devtab doctor`",

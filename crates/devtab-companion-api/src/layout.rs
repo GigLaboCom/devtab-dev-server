@@ -48,6 +48,10 @@ impl Layout {
     pub fn admin_socket(&self) -> PathBuf {
         self.run().join(ADMIN_SOCKET)
     }
+    /// `open.sock`: the system's entry "Open With" (`devtab-open`), one request per connection.
+    pub fn open_socket(&self) -> PathBuf {
+        self.run().join(crate::open::OPEN_SOCKET)
+    }
     pub fn lock(&self) -> PathBuf {
         self.run().join("devtabd.lock")
     }
@@ -71,6 +75,11 @@ impl Layout {
     /// `browser.json`: the install numbers pages named in `hello` and the browser profile each was found in, 0600.
     pub fn browser(&self) -> PathBuf {
         self.root.join("browser.json")
+    }
+    /// `integration.json`: what `devtab integrate on` put into the system (the copied helper, whether it was
+    /// registered), so that `off` undoes exactly that, 0600.
+    pub fn integration(&self) -> PathBuf {
+        self.root.join("integration.json")
     }
     /// `messages/`: the recent commit messages of each project, for the page's message history (0700, files 0600).
     pub fn messages(&self) -> PathBuf {

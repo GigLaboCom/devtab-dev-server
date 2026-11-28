@@ -1,0 +1,208 @@
+//! The helper from the outside: its command line (hostile arguments refused before anything is sent, never started
+//! as an application outside its bundle), what it says when the supervisor cannot be reached (launchd asked through a
+//! stand-in `launchctl`), and the bundle's `Info.plist` read as data (`plutil`): the document types, their rank, no
+//! window and no Dock icon. The Apple-event mode is never started here.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)] // test code
+
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PLIST: &str = include_str!("../../../packaging/app/open/Info.plist.in");
+
+/// A folder under the repository's ignored `.state/test-tmp/`, removed when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.state/test-tmp")
+            .join(format!("{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir.canonicalize().unwrap())
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs the helper with a temporary HOME (no companion there) and a stand-in `launchctl` that records its
+/// arguments and starts nothing.
+fn run(dir: &TempDir, args: &[&std::ffi::OsStr]) -> (i32, String, String) {
+    let home = dir.0.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let log = dir.0.join("launchctl.log");
+    let stand_in = dir.0.join("launchctl");
+    std::fs::write(
+        &stand_in,
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 0\n", log.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_devtab-open"))
+        .args(args)
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("DEVTAB_LAUNCHCTL", &stand_in)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn os(s: &str) -> &std::ffi::OsStr {
+    std::ffi::OsStr::new(s)
+}
+
+#[test]
+fn hostile_arguments_are_refused_before_anything_is_sent() {
+    let dir = TempDir::new("open-args");
+    let long = format!("/{}", "a".repeat(5000));
+    let cases: Vec<(Vec<&std::ffi::OsStr>, &str)> = vec![
+        (vec![], "name the file"),
+        (vec![os("--file"), os("--"), os("-rf")], "not absolute"),
+        (vec![os("--file"), os("--"), os("--help")], "not absolute"),
+        (
+            vec![os("--file"), os("--"), os("notes/todo.md")],
+            "not absolute",
+        ),
+        (
+            vec![os("--file"), os("--"), os("/a/x\n--rm.md")],
+            "control character",
+        ),
+        (
+            vec![os("--file"), os("--"), os("/a/b.md"), os("/c.md")],
+            "exactly one path",
+        ),
+        (vec![os("--file"), os("/a/b.md")], "put -- before the path"),
+        (
+            vec![os("--file"), os("--"), os(&long)],
+            "longer than the system allows",
+        ),
+        (
+            vec![os("--file"), os("--"), os("file://server/share/a.md")],
+            "another computer",
+        ),
+        (
+            vec![os("--file"), os("--"), os("file:///a/b.md?x=1")],
+            "query",
+        ),
+        (
+            vec![
+                os("--file"),
+                os("--"),
+                std::ffi::OsStr::from_bytes(b"/a/caf\xe9.md"),
+            ],
+            "not UTF-8",
+        ),
+        (
+            vec![os("--url"), os("--"), os("devtab://open")],
+            "unknown arguments",
+        ),
+        (vec![os("/a/b.md")], "unknown arguments"),
+    ];
+    for (args, says) in cases {
+        let (code, out, err) = run(&dir, &args);
+        assert_eq!(code, 2, "{args:?}: {err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert!(
+            err.contains(says) && err.contains("usage: devtab-open --file -- <path>"),
+            "{args:?}: {err}"
+        );
+    }
+    // Nothing reached for the companion: launchd was never asked.
+    assert!(!dir.0.join("launchctl.log").exists());
+    let (code, out, _) = run(&dir, &[os("--help")]);
+    assert_eq!(code, 0);
+    assert!(out.contains("Exit codes: 0 opened"), "{out}");
+}
+
+#[test]
+fn a_companion_that_is_not_running_is_asked_to_start_as_the_relay_does_then_named() {
+    let dir = TempDir::new("open-down");
+    let (code, out, err) = run(&dir, &[os("--file"), os("--"), os("file:///tmp/todo.md")]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        err.contains(
+            "the DevTab.Dev companion is not running and could not be started; run `devtab doctor`"
+        ),
+        "{err}"
+    );
+    let asked = std::fs::read_to_string(dir.0.join("launchctl.log")).unwrap();
+    assert!(
+        asked.starts_with("kickstart gui/") && asked.trim_end().ends_with("/dev.devtab.companion"),
+        "{asked}"
+    );
+}
+
+#[test]
+fn the_bundle_declares_text_and_source_files_with_the_rank_alternate_and_no_dock_icon() {
+    assert!(
+        !PLIST.replace("@VERSION@", "").contains('@'),
+        "one placeholder only"
+    );
+    let dir = TempDir::new("open-plist");
+    let file = dir.0.join("Info.plist");
+    std::fs::write(&file, PLIST.replace("@VERSION@", env!("CARGO_PKG_VERSION"))).unwrap();
+    let out = Command::new("/usr/bin/plutil")
+        .args(["-convert", "json", "-o", "-"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let p: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(p["CFBundleIdentifier"], "dev.devtab.open");
+    assert_eq!(p["CFBundleExecutable"], "devtab-open");
+    assert_eq!(p["CFBundlePackageType"], "APPL");
+    assert_eq!(p["CFBundleShortVersionString"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(p["LSUIElement"], true);
+    assert!(p.get("LSBackgroundOnly").is_none());
+    // Documents only: no URL scheme in this bundle (links are a bundle of their own, later).
+    assert!(p.get("CFBundleURLTypes").is_none());
+    let types = p["CFBundleDocumentTypes"].as_array().unwrap();
+    assert_eq!(types.len(), 1);
+    let t = &types[0];
+    assert_eq!(t["CFBundleTypeRole"], "Editor");
+    assert_eq!(t["LSHandlerRank"], "Alternate");
+    let utis: Vec<&str> = t["LSItemContentTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u.as_str().unwrap())
+        .collect();
+    for want in [
+        "public.plain-text",
+        "public.source-code",
+        "public.script",
+        "public.json",
+        "public.xml",
+        "public.yaml",
+        "net.daringfireball.markdown",
+        "public.comma-separated-values-text",
+    ] {
+        assert!(utis.contains(&want), "{want}");
+    }
+    // Never everything: not the broad types that would list it for any file, or for rich text and HTML.
+    for broad in [
+        "public.data",
+        "public.item",
+        "public.content",
+        "public.text",
+    ] {
+        assert!(!utis.contains(&broad), "{broad}");
+    }
+}

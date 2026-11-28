@@ -1,11 +1,15 @@
 //! Repository tasks.
 //!
 //!   cargo run -p xtask -- gen-docs [--check]
+//!   cargo run -p xtask -- assemble-open-app [--release]
 //!
 //! Generates from the definitions — never edited by hand: `docs/commands.md`, `man/devtab*.1` and
 //! `completions/` (from the command tree of `devtab`), `docs/api.md` and `contract/companion-api-v1/` (from the API
 //! types; the contract's `vectors/` come from `script/golden`). With `--check`, fails when a committed file
 //! differs.
+//!
+//! `assemble-open-app` builds the helper's application bundle `DevTab.Dev Open.app` from `packaging/app/open/` and a
+//! built `devtab-open`, into `target/<profile>/helpers.noindex/`.
 
 #![forbid(unsafe_code)]
 
@@ -173,11 +177,54 @@ fn gen_docs(check: bool) -> Result<(), String> {
     }
 }
 
+/// The helper's bundle, from its files in `packaging/app/open/` and a built `devtab-open`:
+/// `target/<profile>/helpers.noindex/DevTab.Dev Open.app` (next to `devtabd`, where `devtab integrate on open-with`
+/// looks for it; Spotlight does not index a `.noindex` folder, so the system does not find it there by itself).
+/// Assembles only; nothing is registered with the system or copied anywhere else.
+fn assemble_open_app(release: bool) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let profile = root()
+        .join("target")
+        .join(if release { "release" } else { "debug" });
+    let exe = profile.join("devtab-open");
+    if !exe.is_file() {
+        return Err(format!(
+            "{} is not built: cargo build -p devtab-open{}",
+            exe.display(),
+            if release { " --release" } else { "" }
+        ));
+    }
+    let app = profile.join("helpers.noindex/DevTab.Dev Open.app");
+    if std::fs::symlink_metadata(&app).is_ok() {
+        std::fs::remove_dir_all(&app).map_err(|e| format!("{}: {e}", app.display()))?;
+    }
+    let macos = app.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos).map_err(|e| format!("{}: {e}", macos.display()))?;
+    let template = std::fs::read_to_string(root().join("packaging/app/open/Info.plist.in"))
+        .map_err(|e| format!("packaging/app/open/Info.plist.in: {e}"))?;
+    let plist = template.replace("@VERSION@", env!("CARGO_PKG_VERSION"));
+    let write = |rel: &str, body: &[u8]| {
+        std::fs::write(app.join(rel), body).map_err(|e| format!("{rel}: {e}"))
+    };
+    write("Contents/Info.plist", plist.as_bytes())?;
+    write("Contents/PkgInfo", b"APPL????")?;
+    let helper = macos.join("devtab-open");
+    std::fs::copy(&exe, &helper).map_err(|e| format!("{}: {e}", helper.display()))?;
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("{}: {e}", helper.display()))?;
+    println!("assembled {}", app.display());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("gen-docs") => gen_docs(args.iter().any(|a| a == "--check")),
-        _ => Err("usage: cargo run -p xtask -- gen-docs [--check]".to_owned()),
+        Some("assemble-open-app") => assemble_open_app(args.iter().any(|a| a == "--release")),
+        _ => Err(
+            "usage: cargo run -p xtask -- gen-docs [--check] | assemble-open-app [--release]"
+                .to_owned(),
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

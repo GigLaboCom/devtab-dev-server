@@ -19,6 +19,10 @@
 //! - the process's file creation mask: `umask`;
 //! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`.
 //!
+//! - registering the helper of "Open With" with Launch Services and asking whether it knows it: `LSRegisterURL`,
+//!   `LSCopyApplicationURLsForBundleIdentifier` (`CoreServices`, public API), `lsregister -u` to unregister
+//!   (`integration`).
+//!
 //! Without `unsafe`: where the Chromium browsers keep their data and executables (`browsers`), starting a browser
 //! (`launch`, a process group of its own through the standard library) and telling the person (`notify`, recorded
 //! only in this version).
@@ -485,6 +489,17 @@ pub mod browsers {
         }
     }
 
+    /// The bundle identifier of a browser's application: what the helper of "Open With" yields its activation to.
+    pub fn bundle_id(kind: BrowserKind) -> &'static str {
+        match kind {
+            BrowserKind::Chrome => "com.google.Chrome",
+            BrowserKind::Edge => "com.microsoft.edgemac",
+            BrowserKind::Brave => "com.brave.Browser",
+            BrowserKind::Vivaldi => "com.vivaldi.Vivaldi",
+            BrowserKind::Chromium => "org.chromium.Chromium",
+        }
+    }
+
     /// The applications folders searched for a browser, for the home folder `home`: `/Applications`, then
     /// `~/Applications`. A debug build (the tests, the development passes) takes them from `DEVTAB_APPLICATIONS`
     /// (folders separated by `:`) when it is set, so that it never looks at the machine's own.
@@ -520,6 +535,210 @@ pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
             let _ = child.wait();
         });
     Ok(pid)
+}
+
+/// The system's entry "Open With": the helper's application bundle, where `devtab integrate on open-with` puts it,
+/// and the registrar that tells Launch Services about it. Every path is built from the roots given; nothing here
+/// looks at the system by itself but [`LaunchServices`], which tests never use.
+pub mod integration {
+
+    use std::ffi::c_void;
+    use std::io;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+
+    /// The helper's bundle: its folder name, its bundle identifier and the executable inside it.
+    pub const OPEN_WITH_ITEM: &str = "DevTab.Dev Open.app";
+    pub const OPEN_WITH_ID: &str = "dev.devtab.open";
+    pub const HELPER_IN_ITEM: &str = "Contents/MacOS/devtab-open";
+    /// Where `on` puts it, relative to the home folder: a folder of its own in `~/Applications`, where Launch
+    /// Services sees an application without being told (research of "Open With", §2.1; the owner's probe Н1 may move
+    /// it inside the companion's own bundle).
+    pub const PLACE_IN_HOME: &str = "Applications/DevTab.Dev";
+    /// The folder next to `devtabd` that holds the assembled helper: its name ends in `.noindex`, which Spotlight
+    /// does not index, so that the system does not find the helper there by itself and list it in Open With before
+    /// `devtab integrate on`.
+    pub const ASSEMBLED_IN: &str = "helpers.noindex";
+
+    /// The bundle identifier an application bundle declares (`CFBundleIdentifier` of its `Contents/Info.plist`, an
+    /// XML property list), read without following a symlink; `None` when there is none or the folder is a symlink.
+    pub fn item_id(item: &Path) -> Option<String> {
+        if !std::fs::symlink_metadata(item).is_ok_and(|m| m.file_type().is_dir()) {
+            return None;
+        }
+        let plist = item.join("Contents/Info.plist");
+        if !std::fs::symlink_metadata(&plist)
+            .is_ok_and(|m| m.file_type().is_file() && m.len() < 1 << 20)
+        {
+            return None;
+        }
+        let text = std::fs::read_to_string(plist).ok()?;
+        let after = text.split("<key>CFBundleIdentifier</key>").nth(1)?;
+        let value = after.trim_start().strip_prefix("<string>")?;
+        Some(value.split("</string>").next()?.trim().to_owned())
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFURLCreateFromFileSystemRepresentation(
+            allocator: *const c_void,
+            buffer: *const u8,
+            length: isize,
+            is_directory: u8,
+        ) -> *const c_void;
+        fn CFURLGetFileSystemRepresentation(
+            url: *const c_void,
+            resolve: u8,
+            buffer: *mut u8,
+            max: isize,
+        ) -> u8;
+        fn CFStringCreateWithBytes(
+            allocator: *const c_void,
+            bytes: *const u8,
+            length: isize,
+            encoding: u32,
+            external: u8,
+        ) -> *const c_void;
+        fn CFArrayGetCount(array: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+
+    #[link(name = "CoreServices", kind = "framework")]
+    unsafe extern "C" {
+        fn LSRegisterURL(url: *const c_void, update: u8) -> i32;
+        fn LSCopyApplicationURLsForBundleIdentifier(
+            id: *const c_void,
+            error: *mut *const c_void,
+        ) -> *const c_void;
+    }
+
+    const UTF8: u32 = 0x0800_0100;
+    const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+    /// A Core Foundation object owned here, released when dropped.
+    struct Owned(*const c_void);
+
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the pointer came from a Core Foundation "Create" or "Copy" function and is released once.
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    fn url_of(path: &Path) -> io::Result<Owned> {
+        let bytes = path.as_os_str().as_bytes();
+        let len = isize::try_from(bytes.len()).map_err(|_| io::Error::other("path too long"))?;
+        // SAFETY: `bytes` is valid for `len` bytes during the call; a null allocator is the default one.
+        let url = unsafe {
+            CFURLCreateFromFileSystemRepresentation(std::ptr::null(), bytes.as_ptr(), len, 1)
+        };
+        if url.is_null() {
+            return Err(io::Error::other("the path cannot be a URL"));
+        }
+        Ok(Owned(url))
+    }
+
+    fn path_of(url: *const c_void) -> Option<PathBuf> {
+        let mut buf = vec![0u8; 4096];
+        let max = isize::try_from(buf.len()).ok()?;
+        // SAFETY: `url` is a valid CFURL for the duration of the call (owned by the array that holds it); `buf` is
+        // writable for `max` bytes and receives a NUL-terminated path.
+        let ok = unsafe { CFURLGetFileSystemRepresentation(url, 1, buf.as_mut_ptr(), max) };
+        if ok == 0 {
+            return None;
+        }
+        let end = buf.iter().position(|&b| b == 0)?;
+        buf.truncate(end);
+        Some(PathBuf::from(
+            <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(buf),
+        ))
+    }
+
+    /// Launch Services: `LSRegisterURL` to register, the `lsregister -u` tool to unregister (there is no public
+    /// call for it), `LSCopyApplicationURLsForBundleIdentifier` to see whether the system knows the bundle. Only a
+    /// release build uses it (`crate::integration::RealIntegration`); no test, and no development pass, ever does.
+    pub struct LaunchServices;
+
+    impl super::super::Registrar for LaunchServices {
+        fn register(&self, item: &Path) -> io::Result<()> {
+            let url = url_of(item)?;
+            // SAFETY: `url.0` is a valid CFURL; `update` = true asks to register even a bundle seen before.
+            let status = unsafe { LSRegisterURL(url.0, 1) };
+            if status == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "Launch Services refused it (status {status})"
+                )))
+            }
+        }
+
+        fn unregister(&self, item: &Path) -> io::Result<()> {
+            let status = std::process::Command::new(LSREGISTER)
+                .arg("-u")
+                .arg(item)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "lsregister -u ended with {status}"
+                )))
+            }
+        }
+
+        fn known(&self, item: &Path) -> Option<bool> {
+            let id = OPEN_WITH_ID.as_bytes();
+            // SAFETY: `id` is valid UTF-8 for its length during the call; a null allocator is the default one.
+            let string = Owned(unsafe {
+                CFStringCreateWithBytes(
+                    std::ptr::null(),
+                    id.as_ptr(),
+                    isize::try_from(id.len()).ok()?,
+                    UTF8,
+                    0,
+                )
+            });
+            if string.0.is_null() {
+                return None;
+            }
+            let mut error: *const c_void = std::ptr::null();
+            // SAFETY: `string.0` is a valid CFString; `error` receives an owned CFError or stays null.
+            let urls = Owned(unsafe {
+                LSCopyApplicationURLsForBundleIdentifier(string.0, &raw mut error)
+            });
+            let _error = Owned(error);
+            if urls.0.is_null() {
+                return Some(false);
+            }
+            let want = std::fs::canonicalize(item).ok()?;
+            // SAFETY: `urls.0` is a valid CFArray of CFURLs owned here.
+            let count = unsafe { CFArrayGetCount(urls.0) };
+            Some((0..count).any(|i| {
+                // SAFETY: `i` is within the array's bounds; the value is borrowed from the array.
+                let url = unsafe { CFArrayGetValueAtIndex(urls.0, i) };
+                path_of(url)
+                    .and_then(|p| std::fs::canonicalize(p).ok())
+                    .is_some_and(|p| p == want)
+            }))
+        }
+    }
+
+    /// The system's registrar.
+    pub fn registrar() -> std::sync::Arc<dyn super::super::Registrar> {
+        std::sync::Arc::new(LaunchServices)
+    }
+
+    /// The executables of the helper's bundle `item`.
+    pub fn helper_in(item: &Path) -> PathBuf {
+        item.join(HELPER_IN_ITEM)
+    }
 }
 
 static NOTIFICATIONS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
@@ -560,7 +779,34 @@ mod tests {
                 browsers::executable_in_apps(kind).contains(".app/Contents/MacOS/"),
                 "{kind:?}"
             );
+            assert!(devtab_companion_api::open::valid_bundle_id(
+                browsers::bundle_id(kind)
+            ));
         }
+    }
+
+    #[test]
+    fn a_bundle_s_identifier_is_read_from_its_info_plist_never_through_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("devtabd-item-{}", std::process::id()));
+        let item = dir.join(integration::OPEN_WITH_ITEM);
+        std::fs::create_dir_all(item.join("Contents")).unwrap();
+        std::fs::write(
+            item.join("Contents/Info.plist"),
+            "<plist><dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>dev.devtab.open</string>\n</dict></plist>",
+        )
+        .unwrap();
+        assert_eq!(
+            integration::item_id(&item).as_deref(),
+            Some(integration::OPEN_WITH_ID)
+        );
+        std::os::unix::fs::symlink(&item, dir.join("link.app")).unwrap();
+        assert_eq!(integration::item_id(&dir.join("link.app")), None);
+        assert_eq!(integration::item_id(&dir.join("missing.app")), None);
+        assert!(
+            integration::helper_in(&item)
+                .ends_with("DevTab.Dev Open.app/Contents/MacOS/devtab-open")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

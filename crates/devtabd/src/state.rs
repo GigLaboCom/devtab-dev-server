@@ -102,6 +102,11 @@ pub struct Supervisor {
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
     /// The install numbers pages named, and the profiles they were found in.
     pub browser_memory: crate::browser::BrowserMemory,
+    /// The helper executables `open.sock` accepts besides the one `devtab integrate on` placed (S2): the
+    /// `devtab-open` next to this `devtabd` and the one inside the assembled bundle there.
+    open_helpers: Mutex<Vec<PathBuf>>,
+    /// Where the integration part looks and its registrar (scripted in tests).
+    pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
 }
 
 /// A project's git operation; the project is free again when dropped.
@@ -140,6 +145,10 @@ impl Supervisor {
                 home: layout.home.clone(),
             })),
             browser_memory: crate::browser::BrowserMemory::new(layout.browser()),
+            open_helpers: Mutex::new(Vec::new()),
+            integration_system: Mutex::new(Arc::new(crate::integration::RealIntegration {
+                home: layout.home.clone(),
+            })),
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
             writes: RateLimiter::new(limits.writes_per_second, clock.clone()),
@@ -177,6 +186,18 @@ impl Supervisor {
             git_busy: Mutex::new(std::collections::HashSet::new()),
             messages,
         })
+    }
+
+    /// Sets the helper executables `open.sock` accepts (besides the placed one; tests: the test's own executable).
+    pub fn set_open_helpers(&self, helpers: Vec<PathBuf>) {
+        *lock(&self.open_helpers) = helpers;
+    }
+
+    /// Every helper executable `open.sock` accepts now.
+    pub fn open_helpers(&self) -> Vec<PathBuf> {
+        let mut all = lock(&self.open_helpers).clone();
+        all.push(self.placed_helper());
+        all
     }
 
     /// Replaces what the companion's git takes from the supervisor itself (tests: a home folder and a git

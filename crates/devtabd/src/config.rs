@@ -85,12 +85,54 @@ impl BrowserSection {
 }
 
 /// `[integration]`: `when_closed`, what an opening does when no page is connected (`start`, the default, or
-/// `notify`). The registration of "Open With" and of links joins this section in a later version.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `notify`); `[integration.open_with]`, the entry "Open With" (`devtab integrate on|off open-with`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntegrationSection {
     #[serde(default)]
     pub when_closed: WhenClosed,
+    #[serde(default, skip_serializing_if = "OpenWithSection::is_default")]
+    pub open_with: OpenWithSection,
+}
+
+/// `[integration.open_with]`: whether "Open With" is on — off by default: the helper is in the system only after
+/// `devtab integrate on open-with` — the file types it accepts (file name extensions, `*` for any; unset: the
+/// default list, `crate::integration::DEFAULT_TYPES`), and whether it accepts files whose name has no extension
+/// (`.zshrc`, `LICENSE`, `id_rsa`; `true` by default — D42: the policy of places then decides how they open).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenWithSection {
+    #[serde(default)]
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub types: Option<Vec<String>>,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub no_extension: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_yes(b: &bool) -> bool {
+    *b
+}
+
+impl Default for OpenWithSection {
+    fn default() -> Self {
+        Self {
+            on: false,
+            types: None,
+            no_extension: true,
+        }
+    }
+}
+
+impl OpenWithSection {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl IntegrationSection {
@@ -295,6 +337,16 @@ impl Config {
                 "config.toml: [browser] profile is not a profile folder's name".into(),
             ));
         }
+        if let Some(types) = &config.integration.open_with.types
+            && (types.is_empty()
+                || types.len() > 200
+                || !types.iter().all(|t| crate::integration::valid_type(t)))
+        {
+            return Err(ConfigError(
+                "config.toml: [integration.open_with] types must be 1 to 200 file name extensions (md, txt) or *"
+                    .into(),
+            ));
+        }
         Ok(config)
     }
 
@@ -454,6 +506,7 @@ mod tests {
             },
             integration: IntegrationSection {
                 when_closed: WhenClosed::Notify,
+                open_with: OpenWithSection::default(),
             },
             ..Config::default()
         };
@@ -482,6 +535,57 @@ mod tests {
             "version = 1\n[browser]\nkind = \"chrome\"\nprofile = \"../Default\"\n",
             "version = 1\n[browser]\nkind = \"arc\"\n",
             "version = 1\n[integration]\nwhen_closed = \"later\"\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_open_with_setting_round_trips_is_off_by_default_and_is_checked() {
+        assert!(
+            !Config::parse("version = 1\n")
+                .unwrap()
+                .integration
+                .open_with
+                .on
+        );
+        assert!(
+            Config::parse("version = 1\n")
+                .unwrap()
+                .integration
+                .open_with
+                .no_extension
+        );
+        let c = Config {
+            integration: IntegrationSection {
+                when_closed: WhenClosed::Start,
+                open_with: OpenWithSection {
+                    on: true,
+                    types: Some(vec!["md".into(), "txt".into(), "*".into()]),
+                    no_extension: false,
+                },
+            },
+            ..Config::default()
+        };
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(
+            text.contains("[integration.open_with]")
+                && text.contains("on = true")
+                && text.contains("no_extension = false"),
+            "{text}"
+        );
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        // Turned off with the default types, nothing of it is written.
+        let off = Config {
+            integration: IntegrationSection::default(),
+            ..Config::default()
+        };
+        assert!(!toml::to_string_pretty(&off).unwrap().contains("open_with"));
+        for bad in [
+            "version = 1\n[integration.open_with]\ntypes = []\n",
+            "version = 1\n[integration.open_with]\ntypes = [\"a/b\"]\n",
+            "version = 1\n[integration.open_with]\non = \"yes\"\n",
+            "version = 1\n[integration.open_with]\nscheme = \"devtab\"\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }

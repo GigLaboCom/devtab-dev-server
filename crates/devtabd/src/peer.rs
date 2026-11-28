@@ -1,12 +1,14 @@
 //! Who may connect (§2.4, S2). Probe D2 (2026-11-27, macOS 26) showed that file permissions do not stop a
 //! sandboxed process of the same user, that several sandbox profiles coding agents use let unix sockets through,
-//! and that the peer's audit token tells whether it is sandboxed. So, on both sockets:
+//! and that the peer's audit token tells whether it is sandboxed. So, on every socket:
 //!
 //! - the peer runs as this user (a guard against wrong permissions, not authentication);
 //! - the peer is not sandboxed, by its audit token (`sandbox_check_by_audit_token`, private API); when the system
 //!   cannot tell, the connection is allowed and `devtab doctor` reports that detection is unavailable;
-//! - on `browser.sock` only: the peer's executable is the relay next to this supervisor (in a signed build this
-//!   becomes a code-signature requirement).
+//! - on `browser.sock` only: the peer's executable is the relay next to this supervisor; on `open.sock` only: the
+//!   peer's executable is the helper of "Open With" (`devtab-open` next to this supervisor, inside the assembled
+//!   bundle there, or inside the bundle `devtab integrate on` placed). In a signed build both checks become a
+//!   code-signature requirement.
 
 use crate::sys::{self, PeerCred};
 use std::os::unix::net::UnixStream;
@@ -17,6 +19,7 @@ use std::path::{Path, PathBuf};
 pub enum Role {
     Browser,
     Admin,
+    Open,
 }
 
 /// Why a peer is refused (for the journal and the debug log; the peer is told only `peer-not-allowed`).
@@ -26,6 +29,7 @@ pub enum Refusal {
     OtherUser,
     Sandboxed,
     NotTheRelay,
+    NotTheHelper,
 }
 
 impl Refusal {
@@ -35,6 +39,7 @@ impl Refusal {
             Refusal::OtherUser => "another user",
             Refusal::Sandboxed => "a sandboxed process",
             Refusal::NotTheRelay => "not the relay",
+            Refusal::NotTheHelper => "not the helper of Open With",
         }
     }
 }
@@ -47,14 +52,15 @@ pub struct Peer {
     pub sandboxed: Option<bool>,
 }
 
-/// The decision, from facts (kept apart from the system calls so that it is tested on its own).
+/// The decision, from facts (kept apart from the system calls so that it is tested on its own). `allowed` are the
+/// executables the role accepts (`browser.sock`: the relay; `open.sock`: the helpers; `admin.sock` looks at none).
 pub fn decide(
     role: Role,
     cred: &PeerCred,
     my_uid: u32,
     sandboxed: Option<bool>,
     exe: Option<&Path>,
-    relay: Option<&Path>,
+    allowed: &[PathBuf],
 ) -> Result<Peer, Refusal> {
     if cred.uid != my_uid {
         return Err(Refusal::OtherUser);
@@ -62,29 +68,28 @@ pub fn decide(
     if sandboxed == Some(true) {
         return Err(Refusal::Sandboxed);
     }
-    if role == Role::Browser {
-        let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        let same = matches!((exe, relay), (Some(e), Some(r)) if canonical(e) == canonical(r));
-        if !same {
-            return Err(Refusal::NotTheRelay);
-        }
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let one_of = || exe.is_some_and(|e| allowed.iter().any(|a| canonical(e) == canonical(a)));
+    match role {
+        Role::Browser if !one_of() => Err(Refusal::NotTheRelay),
+        Role::Open if !one_of() => Err(Refusal::NotTheHelper),
+        _ => Ok(Peer {
+            pid: cred.pid,
+            sandboxed,
+        }),
     }
-    Ok(Peer {
-        pid: cred.pid,
-        sandboxed,
-    })
 }
 
-/// Checks the peer of an accepted connection.
-pub fn check(stream: &UnixStream, role: Role, relay: Option<&Path>) -> Result<Peer, Refusal> {
+/// Checks the peer of an accepted connection against the executables its role accepts.
+pub fn check(stream: &UnixStream, role: Role, allowed: &[PathBuf]) -> Result<Peer, Refusal> {
     let cred = sys::peer_cred(stream).map_err(|_| Refusal::Credentials)?;
     let sandboxed = sys::sandboxed(cred.token);
-    let exe: Option<PathBuf> = if role == Role::Browser {
-        sys::process_path(cred.pid)
-    } else {
+    let exe: Option<PathBuf> = if role == Role::Admin {
         None
+    } else {
+        sys::process_path(cred.pid)
     };
-    decide(role, &cred, sys::uid(), sandboxed, exe.as_deref(), relay)
+    decide(role, &cred, sys::uid(), sandboxed, exe.as_deref(), allowed)
 }
 
 /// The relay `browser.sock` accepts: `devtab-host` in the folder of the running `devtabd`.
@@ -92,6 +97,27 @@ pub fn relay_next_to_me() -> Option<PathBuf> {
     let me = std::env::current_exe().ok()?;
     let relay = me.parent()?.join("devtab-host");
     std::fs::canonicalize(relay).ok()
+}
+
+/// The helpers `open.sock` accepts in the folder of the running `devtabd`: `devtab-open`, and the one inside the
+/// assembled bundle there (the one `devtab integrate on` placed is added by the supervisor).
+pub fn helpers_next_to_me() -> Vec<PathBuf> {
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|me| me.parent().map(Path::to_path_buf))
+    else {
+        return Vec::new();
+    };
+    [
+        dir.join("devtab-open"),
+        sys::integration::helper_in(
+            &dir.join(sys::integration::ASSEMBLED_IN)
+                .join(sys::integration::OPEN_WITH_ITEM),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|p| std::fs::canonicalize(p).ok())
+    .collect()
 }
 
 #[cfg(test)]
@@ -107,22 +133,33 @@ mod tests {
         }
     }
 
+    fn list(p: &str) -> Vec<PathBuf> {
+        vec![PathBuf::from(p)]
+    }
+
     #[test]
-    fn another_user_is_refused_on_both_sockets() {
-        for role in [Role::Browser, Role::Admin] {
+    fn another_user_is_refused_on_every_socket() {
+        for role in [Role::Browser, Role::Admin, Role::Open] {
             assert_eq!(
-                decide(role, &cred(7), 501, Some(false), None, None),
+                decide(role, &cred(7), 501, Some(false), None, &[]),
                 Err(Refusal::OtherUser)
             );
         }
     }
 
     #[test]
-    fn a_sandboxed_peer_is_refused_on_both_sockets() {
-        let relay = Path::new("/x/devtab-host");
-        for role in [Role::Browser, Role::Admin] {
+    fn a_sandboxed_peer_is_refused_on_every_socket() {
+        let exe = Path::new("/x/devtab-host");
+        for role in [Role::Browser, Role::Admin, Role::Open] {
             assert_eq!(
-                decide(role, &cred(501), 501, Some(true), Some(relay), Some(relay)),
+                decide(
+                    role,
+                    &cred(501),
+                    501,
+                    Some(true),
+                    Some(exe),
+                    &list("/x/devtab-host")
+                ),
                 Err(Refusal::Sandboxed)
             );
         }
@@ -131,68 +168,79 @@ mod tests {
     #[test]
     fn the_browser_socket_takes_only_the_relay() {
         let relay = Path::new("/x/devtab-host");
+        let ok = |exe: Option<&Path>, allowed: &[PathBuf]| {
+            decide(Role::Browser, &cred(501), 501, Some(false), exe, allowed)
+        };
+        assert!(ok(Some(relay), &list("/x/devtab-host")).is_ok());
+        assert_eq!(
+            ok(Some(Path::new("/usr/bin/python3")), &list("/x/devtab-host")),
+            Err(Refusal::NotTheRelay)
+        );
+        assert_eq!(ok(None, &list("/x/devtab-host")), Err(Refusal::NotTheRelay));
+        assert_eq!(ok(Some(relay), &[]), Err(Refusal::NotTheRelay));
+        // The command line's socket does not look at the executable.
+        assert!(decide(Role::Admin, &cred(501), 501, Some(false), None, &[]).is_ok());
+    }
+
+    #[test]
+    fn the_open_socket_takes_only_the_helpers() {
+        let helpers = vec![
+            PathBuf::from("/x/devtab-open"),
+            PathBuf::from(
+                "/h/Applications/DevTab.Dev/DevTab.Dev Open.app/Contents/MacOS/devtab-open",
+            ),
+        ];
+        let ok =
+            |exe: Option<&Path>| decide(Role::Open, &cred(501), 501, Some(false), exe, &helpers);
+        assert!(ok(Some(Path::new("/x/devtab-open"))).is_ok());
         assert!(
-            decide(
-                Role::Browser,
-                &cred(501),
-                501,
-                Some(false),
-                Some(relay),
-                Some(relay)
-            )
+            ok(Some(Path::new(
+                "/h/Applications/DevTab.Dev/DevTab.Dev Open.app/Contents/MacOS/devtab-open"
+            )))
             .is_ok()
         );
+        for other in ["/x/devtab-host", "/usr/bin/nc", "/tmp/devtab-open"] {
+            assert_eq!(
+                ok(Some(Path::new(other))),
+                Err(Refusal::NotTheHelper),
+                "{other}"
+            );
+        }
+        assert_eq!(ok(None), Err(Refusal::NotTheHelper));
+        // A helper is not the relay.
         assert_eq!(
             decide(
                 Role::Browser,
                 &cred(501),
                 501,
                 Some(false),
-                Some(Path::new("/usr/bin/python3")),
-                Some(relay)
+                Some(Path::new("/x/devtab-open")),
+                &list("/x/devtab-host")
             ),
             Err(Refusal::NotTheRelay)
         );
-        assert_eq!(
-            decide(
-                Role::Browser,
-                &cred(501),
-                501,
-                Some(false),
-                None,
-                Some(relay)
-            ),
-            Err(Refusal::NotTheRelay)
-        );
-        assert_eq!(
-            decide(
-                Role::Browser,
-                &cred(501),
-                501,
-                Some(false),
-                Some(relay),
-                None
-            ),
-            Err(Refusal::NotTheRelay)
-        );
-        // The command line's socket does not look at the executable.
-        assert!(decide(Role::Admin, &cred(501), 501, Some(false), None, None).is_ok());
     }
 
     #[test]
     fn undetectable_sandboxing_is_allowed_and_reported_as_unknown() {
-        let peer = decide(Role::Admin, &cred(501), 501, None, None, None).unwrap();
+        let peer = decide(Role::Admin, &cred(501), 501, None, None, &[]).unwrap();
         assert_eq!(peer.sandboxed, None);
     }
 
     #[test]
-    fn a_process_that_is_not_the_relay_is_refused_on_a_real_socket() {
+    fn a_process_that_is_not_the_relay_or_the_helper_is_refused_on_a_real_socket() {
         let (a, _b) = UnixStream::pair().unwrap();
-        let relay = Path::new("/nonexistent/devtab-host");
         assert_eq!(
-            check(&a, Role::Browser, Some(relay)),
+            check(&a, Role::Browser, &list("/nonexistent/devtab-host")),
             Err(Refusal::NotTheRelay)
         );
-        assert!(check(&a, Role::Admin, Some(relay)).is_ok());
+        assert_eq!(
+            check(&a, Role::Open, &list("/nonexistent/devtab-open")),
+            Err(Refusal::NotTheHelper)
+        );
+        assert!(check(&a, Role::Admin, &[]).is_ok());
+        // This test's own executable, named as a helper, is accepted.
+        let me = std::env::current_exe().unwrap();
+        assert!(check(&a, Role::Open, &[me]).is_ok());
     }
 }

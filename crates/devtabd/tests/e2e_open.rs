@@ -1,0 +1,482 @@
+//! "Open With" end to end with the built programs in a temporary HOME: `devtab-open --file -- <path>` (its
+//! command-line mode; the Apple-event mode is never started in a test) → `open.sock` of a running `devtabd` → the
+//! opening → a page connected through the relay `devtab-host` is told, claims and saves; with no page, the scripted
+//! fake browser in a temporary applications folder is started and the page it "opens" claims. Refusals: a type not
+//! accepted, a sandboxed helper, a process that is not the helper. A supervisor that is not running is started
+//! through a stand-in `launchctl`, as the relay does it. No server is needed: the supervisor runs without one.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::items_after_statements,
+    clippy::needless_pass_by_value,
+    clippy::too_many_lines,
+    clippy::unnecessary_wraps,
+    clippy::match_same_arms
+)] // test code
+
+mod common;
+
+use common::TempDir;
+use devtab_companion_api::envelope::ServerFrame;
+use devtab_companion_api::frames::{read_frame, write_frame};
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
+const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+
+fn bin(name: &str) -> Option<PathBuf> {
+    let p = Path::new(env!("CARGO_BIN_EXE_devtabd")).with_file_name(name);
+    if p.is_file() {
+        Some(p)
+    } else {
+        eprintln!(
+            "SKIPPED: {name} is not built; run the workspace's tests (`cargo test --workspace`)"
+        );
+        None
+    }
+}
+
+fn write_exe(path: &Path, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, body).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+struct Companion {
+    dir: TempDir,
+    home: PathBuf,
+    daemon: Option<Child>,
+}
+
+impl Companion {
+    /// A temporary HOME with the development extension allowed, a stand-in login shell, an applications folder of
+    /// its own; the supervisor started unless `started` is false.
+    fn new(label: &str, started: bool) -> Self {
+        let dir = TempDir::new(label);
+        let home = dir.path().join("home");
+        let state = home.join("Library/Application Support/DevTab.Dev");
+        std::fs::create_dir_all(&state).unwrap();
+        // No server: the supervisor runs without one, and opening a file needs none.
+        std::fs::write(
+            state.join("config.toml"),
+            format!(
+                "version = 1\n\n[server]\nbinary = \"{}\"\n",
+                dir.path().join("no-server").display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            state.join("host.toml"),
+            format!("allowed_origins = [\"{ORIGIN}\"]\nmanifests = []\n"),
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("Applications")).unwrap();
+        common::fake_shell(&dir.path().join("shell"), "export LANG=C");
+        let mut c = Self {
+            dir,
+            home,
+            daemon: None,
+        };
+        if started {
+            c.daemon = Some(c.devtabd().spawn().unwrap());
+            c.wait_for_socket();
+        }
+        c
+    }
+
+    fn devtabd(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_devtabd"));
+        cmd.env("HOME", &self.home)
+            .env("DEVTAB_APPLICATIONS", self.dir.path().join("Applications"))
+            .env("SHELL", self.dir.path().join("shell/fake-shell"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd
+    }
+
+    fn run_dir(&self) -> PathBuf {
+        self.home.join("Library/Application Support/DevTab.Dev/run")
+    }
+
+    fn wait_for_socket(&self) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !self.run_dir().join("open.sock").exists() {
+            assert!(Instant::now() < deadline, "devtabd did not bind open.sock");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn note(&self, rel: &str, text: &str) -> PathBuf {
+        let p = self.home.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+        p
+    }
+
+    /// The helper's command line, with a stand-in `launchctl` (never the real one).
+    fn helper(&self, args: &[&str]) -> Command {
+        let launchctl = self.dir.path().join("launchctl");
+        if !launchctl.exists() {
+            write_exe(&launchctl, "#!/bin/sh\nexit 1\n");
+        }
+        let mut cmd = Command::new(bin("devtab-open").unwrap());
+        cmd.args(args)
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("DEVTAB_LAUNCHCTL", &launchctl)
+            .stdin(Stdio::null());
+        cmd
+    }
+
+    fn open(&self, path: &Path) -> (i32, String) {
+        let out = self
+            .helper(&["--file", "--", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    }
+
+    fn journal(&self) -> String {
+        std::fs::read_to_string(
+            self.home
+                .join("Library/Application Support/DevTab.Dev/journal/actions.jsonl"),
+        )
+        .unwrap_or_default()
+    }
+}
+
+impl Drop for Companion {
+    fn drop(&mut self) {
+        if let Some(mut d) = self.daemon.take() {
+            let _ = d.kill();
+            let _ = d.wait();
+        }
+    }
+}
+
+/// A page connected the way Chrome connects one: the relay started with the origin, frames on its stdio.
+struct Page {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: ChildStdout,
+    next: u64,
+}
+
+impl Page {
+    fn open(home: &Path) -> Self {
+        let mut child = Command::new(bin("devtab-host").unwrap())
+            .arg(ORIGIN)
+            .env("HOME", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().unwrap();
+        let mut page = Self {
+            child,
+            stdin,
+            stdout,
+            next: 1,
+        };
+        page.send(&json!({"type": "hello", "extension": "e2e", "api": [1]}));
+        assert!(matches!(page.recv(), ServerFrame::Welcome(_)));
+        page
+    }
+
+    fn send(&mut self, v: &Value) {
+        write_frame(
+            self.stdin.as_mut().unwrap(),
+            v.to_string().as_bytes(),
+            1 << 20,
+        )
+        .unwrap();
+    }
+
+    fn recv(&mut self) -> ServerFrame {
+        let bytes = read_frame(&mut self.stdout, 1 << 20).unwrap().unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next;
+        self.next += 1;
+        self.send(&json!({"type": "call", "id": id, "method": method, "params": params}));
+        loop {
+            match self.recv() {
+                ServerFrame::Result { id: i, result } if i == id => return result,
+                ServerFrame::Error { id: Some(i), error } if i == id => {
+                    panic!("{method}: {error:?}")
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn next_event(&mut self) -> (String, Value) {
+        loop {
+            if let ServerFrame::Event { name, data, .. } = self.recv() {
+                return (name, data);
+            }
+        }
+    }
+
+    fn close(mut self) {
+        drop(self.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn the_helper_opens_a_file_on_the_connected_page_which_claims_and_saves() {
+    if bin("devtab-open").is_none() || bin("devtab-host").is_none() {
+        return;
+    }
+    let c = Companion::new("e2e-open-page", true);
+    let mut page = Page::open(&c.home);
+    page.call("page.activity", json!({"visible": true, "focusedAt": 1}));
+    let file = c.note("notes/todo.md", "- one\n");
+    let (code, out) = c.open(&file);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        out.trim_end(),
+        "Opened ~/notes/todo.md on the DevTab.Dev page: editable."
+    );
+    let (name, data) = page.next_event();
+    assert_eq!(name, "open.requested");
+    let claimed = page.call("openFile.claim", json!({"token": data["token"]}));
+    assert_eq!(claimed["kind"], json!("file"));
+    assert_eq!(claimed["mode"], json!("edit"));
+    let id = claimed["file"].clone();
+    let read = page.call("openFile.read", json!({ "file": id }));
+    assert_eq!(read["text"], json!("- one\n"));
+    page.call(
+        "openFile.save",
+        json!({"file": id, "baseHash": read["hash"], "text": "- one\n- two\n"}),
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "- one\n- two\n");
+    let list = page.call("openFile.list", json!({}));
+    assert_eq!(list[0]["via"], json!("open-with"));
+    // A file:// address is a path too.
+    let other = c.note("notes/My Notes.txt", "x\n");
+    let url = format!("file://{}", other.to_str().unwrap().replace(' ', "%20"));
+    let out = c.helper(&["--file", "--", &url]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("~/notes/My Notes.txt"));
+    page.close();
+    let journal = c.journal();
+    assert!(
+        journal.contains("\"channel\":\"open-with\"")
+            && journal.contains("\"entry\":\"open-with\""),
+        "{journal}"
+    );
+    assert!(!journal.contains("todo.md"), "{journal}");
+}
+
+#[test]
+fn with_no_page_the_scripted_browser_is_started_and_its_page_claims() {
+    if bin("devtab-open").is_none() || bin("devtab-host").is_none() {
+        return;
+    }
+    let c = Companion::new("e2e-open-browser", true);
+    let calls = c.dir.path().join("browser-calls.txt");
+    // The fake browser only records its arguments, one per line, and exits.
+    write_exe(
+        &c.dir
+            .path()
+            .join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        &format!(
+            "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '{}'\n",
+            calls.display()
+        ),
+    );
+    let profile = c
+        .home
+        .join("Library/Application Support/Google/Chrome/Default");
+    std::fs::create_dir_all(profile.join("Extensions").join(ID).join("1.0.0_0")).unwrap();
+    std::fs::write(profile.join("Preferences"), "{}").unwrap();
+    let file = c.note("notes/todo.md", "- one\n");
+    let helper = c
+        .helper(&["--file", "--", file.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let args = loop {
+        let text = std::fs::read_to_string(&calls).unwrap_or_default();
+        if text.lines().count() >= 2 {
+            break text.lines().map(str::to_owned).collect::<Vec<_>>();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the fake browser was not started"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(args[0], "--profile-directory=Default");
+    let token = args[1].rsplit('/').next().unwrap().to_owned();
+    assert_eq!(
+        args[1],
+        format!("chrome-extension://{ID}/src/app/index.html#/projects/open/{token}")
+    );
+    let mut page = Page::open(&c.home);
+    let claimed = page.call("openFile.claim", json!({ "token": token }));
+    assert_eq!(claimed["displayPath"], json!("~/notes/todo.md"));
+    let out = helper.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim_end(),
+        "Started Google Chrome; the DevTab.Dev page opened ~/notes/todo.md: editable."
+    );
+    page.close();
+}
+
+#[test]
+fn refusals_a_type_not_accepted_a_sandboxed_helper_and_a_process_that_is_not_the_helper() {
+    if bin("devtab-open").is_none() {
+        return;
+    }
+    let c = Companion::new("e2e-open-refuse", true);
+    let png = c.note("notes/photo.png", "text\n");
+    let (code, out) = c.open(&png);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("~/notes/photo.png is not a type of file Open With opens here"),
+        "{out}"
+    );
+    // A secret opens read-only (no page: it waits).
+    let key = c.note(".ssh/notes.txt", "secret\n");
+    let (code, out) = c.open(&key);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("~/.ssh/notes.txt waits two minutes") && out.contains("read-only (a secret)"),
+        "{out}"
+    );
+    // The same helper inside a sandbox.
+    let note = c.note("notes/a.md", "a\n");
+    let out = Command::new("/usr/bin/sandbox-exec")
+        .args(["-p", "(version 1)(allow default)"])
+        .arg(bin("devtab-open").unwrap())
+        .args(["--file", "--", note.to_str().unwrap()])
+        .env_clear()
+        .env("HOME", &c.home)
+        .env("DEVTAB_LAUNCHCTL", "/usr/bin/false")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    if err.contains("sandbox_apply") {
+        eprintln!("SKIPPED the sandboxed helper: sandbox-exec cannot apply a profile here ({err})");
+    } else {
+        assert_eq!(out.status.code(), Some(3), "{err}");
+        assert!(
+            err.contains("may not use the companion's socket of Open With"),
+            "{err}"
+        );
+    }
+    // Another program on the socket: nc speaks the frame, and is refused.
+    let mut request = Vec::new();
+    write_frame(
+        &mut request,
+        json!({"entry": "file", "raw": note.to_str().unwrap()})
+            .to_string()
+            .as_bytes(),
+        1 << 20,
+    )
+    .unwrap();
+    let mut nc = Command::new("/usr/bin/nc")
+        .args(["-U", "open.sock"])
+        .current_dir(c.run_dir())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(nc.stdin.as_mut().unwrap(), &request).unwrap();
+    let mut stdout = nc.stdout.take().unwrap();
+    let answer = read_frame(&mut stdout, 1 << 20).unwrap().unwrap();
+    let _ = nc.kill();
+    let _ = nc.wait();
+    let answer: Value = serde_json::from_slice(&answer).unwrap();
+    assert_eq!(answer["type"], json!("refused"));
+    assert_eq!(answer["code"], json!("peer-not-allowed"));
+    // Only the secret was opened.
+    let journal = c.journal();
+    assert_eq!(
+        journal
+            .matches("\"channel\":\"open-with\",\"method\":\"open\",\"project\":null,\"file\"")
+            .count(),
+        1,
+        "{journal}"
+    );
+}
+
+#[test]
+fn a_companion_that_is_not_running_is_started_through_launchd_as_the_relay_does() {
+    if bin("devtab-open").is_none() {
+        return;
+    }
+    let mut c = Companion::new("e2e-open-start", false);
+    // The stand-in launchctl: `kickstart` starts devtabd the way the registered agent would.
+    let devtabd = c.devtabd();
+    let env: Vec<String> = devtabd
+        .get_envs()
+        .filter_map(|(k, v)| Some(format!("{}='{}'", k.to_str()?, v?.to_str()?)))
+        .collect();
+    let pid_file = c.dir.path().join("devtabd.pid");
+    write_exe(
+        &c.dir.path().join("launchctl"),
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = kickstart ] || exit 1\n{} nohup '{}' >/dev/null 2>&1 &\necho $! > '{}'\n",
+            env.join(" "),
+            env!("CARGO_BIN_EXE_devtabd"),
+            pid_file.display()
+        ),
+    );
+    let file = c.note("notes/todo.md", "- one\n");
+    let (code, out) = c.open(&file);
+    let pid = std::fs::read_to_string(&pid_file).unwrap_or_default();
+    // The started supervisor is stopped by this test whatever happened.
+    if let Ok(pid) = pid.trim().parse::<i32>() {
+        c.daemon = None;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let _ = Command::new("/bin/kill").arg(pid.to_string()).status();
+        while Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            if Instant::now() > deadline {
+                let _ = Command::new("/bin/kill")
+                    .args(["-9", &pid.to_string()])
+                    .status();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("~/notes/todo.md waits two minutes"), "{out}");
+}

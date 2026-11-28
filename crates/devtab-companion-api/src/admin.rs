@@ -146,6 +146,20 @@ pub enum AdminRequest {
         #[serde(default)]
         when_closed: Option<WhenClosed>,
     },
+    /// What is on in the system, where the helper is and whether the system knows it (`devtab integrate status`).
+    IntegrateStatus,
+    /// Turn an entry of the system on (`devtab integrate on`): copy the helper to its place and register it;
+    /// `types` replaces the file types "Open With" accepts (`["default"]`: the default list).
+    IntegrateOn {
+        entry: IntegrationEntry,
+        #[serde(default)]
+        types: Option<Vec<String>>,
+        /// Whether files whose name has no extension (`.zshrc`, `LICENSE`) are accepted; `None` keeps the setting.
+        #[serde(default)]
+        no_extension: Option<bool>,
+    },
+    /// Turn an entry off (`devtab integrate off`): unregister the helper and remove what `on` put there.
+    IntegrateOff { entry: IntegrationEntry },
     /// What `devtab doctor` checks inside the supervisor.
     Doctor,
     /// The last `lines` lines of the action journal.
@@ -385,6 +399,66 @@ pub struct Opened {
     pub browser: Option<BrowserStart>,
 }
 
+/// How an open file may be used, in words: `editable`, `read-only (a secret)`, ….
+pub fn file_mode_words(mode: &str, reason: Option<&str>, executes: bool) -> String {
+    match (mode, reason) {
+        ("edit", _) if executes => "editable, marked as a file that runs by itself".into(),
+        ("edit", _) => "editable".into(),
+        (_, Some("secret")) => "read-only (a secret)".into(),
+        (_, Some("executes")) => {
+            "read-only (it runs by itself; `devtab files policy --executes edit` allows writing it)"
+                .into()
+        }
+        (_, Some("remote")) => "read-only (not on a local disk)".into(),
+        (_, Some("not-utf8")) => "read-only (not UTF-8 text)".into(),
+        (_, Some("read-only-file")) => "read-only (you cannot write it)".into(),
+        (_, Some("requested")) => "read-only (as asked)".into(),
+        (_, Some("replaced")) => "read-only (replaced or moved since it was opened)".into(),
+        _ => "read-only".into(),
+    }
+}
+
+impl Opened {
+    /// What happened, in plain words: one sentence, or the browser part's message and then where the file waits.
+    pub fn sentences(&self) -> Vec<String> {
+        let how = if self.target == "project" {
+            format!(
+                "in the project {} ({})",
+                self.id,
+                if self.mode == "mine" {
+                    "writable"
+                } else {
+                    "read-only"
+                }
+            )
+        } else {
+            file_mode_words(&self.mode, self.reason.as_deref(), self.executes)
+        };
+        match (&self.browser, self.delivered) {
+            (_, true) => vec![format!(
+                "Opened {} on the DevTab.Dev page: {how}.",
+                self.display_path
+            )],
+            (Some(b), false) if b.outcome == "claimed" => {
+                let browser = b.browser.map_or("the browser", BrowserKind::display_name);
+                vec![format!(
+                    "Started {browser}; the DevTab.Dev page opened {}: {how}.",
+                    self.display_path
+                )]
+            }
+            (b, false) => b
+                .as_ref()
+                .and_then(|b| b.message.clone())
+                .into_iter()
+                .chain(std::iter::once(format!(
+                    "{} waits two minutes for the DevTab.Dev page to be opened ({how}).",
+                    self.display_path
+                )))
+                .collect(),
+        }
+    }
+}
+
 /// A Chromium browser the companion can start (Arc is not supported).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -553,6 +627,58 @@ pub struct BrowserShown {
 pub struct IntegrateShown {
     pub when_closed: WhenClosed,
     pub changed: bool,
+}
+
+/// An entry of the system `devtab integrate on|off` names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IntegrationEntry {
+    /// "Open With" in Finder: the helper's application bundle, registered with the system.
+    OpenWith,
+    /// Links of the companion's own scheme (a later version).
+    Url,
+    /// Every entry this version has (today: `open-with`).
+    All,
+}
+
+/// `integrate-status`, `integrate-on` and `integrate-off`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntegrationShown {
+    pub when_closed: WhenClosed,
+    pub open_with: OpenWithShown,
+    /// What the request did, one sentence each, in order.
+    #[serde(default)]
+    pub done: Vec<String>,
+    /// Whether the request changed anything.
+    #[serde(default)]
+    pub changed: bool,
+}
+
+/// The entry "Open With".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // independent facts, each one line of `devtab integrate status`
+pub struct OpenWithShown {
+    /// `[integration.open_with] on`.
+    pub on: bool,
+    /// Where the helper is, or goes when it is turned on (`~/…`).
+    pub place: String,
+    /// Whether the helper is there.
+    pub present: bool,
+    /// Whether the system knows it; `None` when the system cannot tell, or nothing is there to ask about.
+    #[serde(default)]
+    pub known: Option<bool>,
+    /// The file types it accepts (file name extensions; `*` is any).
+    pub types: Vec<String>,
+    /// Whether `types` is the default list.
+    pub default_types: bool,
+    /// Whether files whose name has no extension are accepted (`[integration.open_with] no_extension`).
+    #[serde(default)]
+    pub no_extension: bool,
+    /// The assembled helper `on` copies, when this companion has one (`~/…`).
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 /// One open file of `files-list`.

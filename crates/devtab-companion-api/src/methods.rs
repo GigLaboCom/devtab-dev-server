@@ -1016,7 +1016,7 @@ pub enum ReadReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum OpenedVia {
-    /// "Open With" of the system (no version produces it yet).
+    /// "Open With" of the system (the helper `devtab-open`).
     OpenWith,
     /// `devtab open` in the person's terminal.
     Terminal,

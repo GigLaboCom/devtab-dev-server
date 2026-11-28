@@ -20,6 +20,7 @@ pub mod frames;
 pub mod layout;
 pub mod limits;
 pub mod methods;
+pub mod open;
 pub mod platform;
 pub mod schema;
 

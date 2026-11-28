@@ -1,12 +1,14 @@
 //! When the supervisor is not running (S15): the relay never starts `devtabd` itself — that process would inherit
 //! Chrome's environment and, likely, its privacy attribution. It asks launchd to start the registered agent
 //! (`launchctl kickstart gui/<uid>/dev.devtab.companion`), at most once in 10 seconds, and waits for the socket.
+//! The helper of "Open With" (`devtab-open`) reaches the supervisor the same way, with [`connect`].
 
 use devtab_companion_api::LAUNCHD_LABEL;
-use devtab_companion_api::layout::Layout;
+use devtab_companion_api::layout::{Layout, connect_in};
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Asks at most once in this many seconds.
 pub const KICKSTART_EVERY_S: u64 = 10;
@@ -62,6 +64,24 @@ pub fn kickstart(layout: &Layout) -> bool {
 
 /// How long to wait for the socket after a kickstart.
 pub const WAIT: Duration = Duration::from_secs(5);
+
+/// Connects to the supervisor's socket `name` in `run/`; when it is not there, asks launchd to start the supervisor
+/// ([`kickstart`]) and waits up to [`WAIT`] for it. Changes the working directory (`layout::connect_in`): for
+/// single-threaded processes.
+pub fn connect(layout: &Layout, name: &str) -> Option<UnixStream> {
+    if let Ok(s) = connect_in(&layout.run(), name) {
+        return Some(s);
+    }
+    kickstart(layout);
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Ok(s) = connect_in(&layout.run(), name) {
+            return Some(s);
+        }
+    }
+    None
+}
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,5 @@
-//! Open files: one file outside the added projects that a person opened (`devtab open`; "Open With" and links
-//! later). The supervisor keeps the list (`open-files.json`, 0600), the openings waiting for a page (tokens, in
+//! Open files: one file outside the added projects that a person opened (`devtab open`, or "Open With" through
+//! the helper on `open.sock`; links later). The supervisor keeps the list (`open-files.json`, 0600), the openings waiting for a page (tokens, in
 //! memory) and writes the files itself — never the server, which is not opened on the file's folder. For an open
 //! file nothing else is touched: no git, no hook, no listing of its folder, no other file read (not even an
 //! `.editorconfig`), nothing created, renamed or deleted but the temporary file of a write, renamed over the file.
@@ -359,7 +359,19 @@ pub fn replace(
     Ok((after.dev(), after.ino()))
 }
 
-/// What `devtab open` did.
+/// An opening a person made, and what it needs: the path as given, a line and column to show, whether they asked
+/// for read-only, how it came, and what to call once the opening is made (before a page is told).
+#[derive(Clone, Copy)]
+pub struct PersonOpening<'a> {
+    pub given: &'a Path,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub read_only: bool,
+    pub via: OpenedVia,
+    pub ready: &'a dyn Fn(),
+}
+
+/// What an opening did.
 pub struct OpenOutcome {
     pub answer: Opened,
     /// The journal's line: the file's id (or the project's) and the detail.
@@ -480,7 +492,6 @@ impl Supervisor {
     }
 
     /// `devtab open`: a person opened a file from the terminal.
-    #[allow(clippy::too_many_lines)] // the opening's checks in their order
     pub fn open_from_terminal(
         &self,
         given: &Path,
@@ -488,6 +499,85 @@ impl Supervisor {
         column: Option<u32>,
         read_only: bool,
     ) -> Result<OpenOutcome, ErrorBody> {
+        self.open_by_person(&PersonOpening {
+            given,
+            line,
+            column,
+            read_only,
+            via: OpenedVia::Terminal,
+            ready: &|| {},
+        })
+    }
+
+    /// "Open With": the helper on `open.sock` handed over a path from the system. The path is checked again, the
+    /// file's type must be one `[integration.open_with] types` accepts, then it opens as `devtab open` would (a
+    /// person's own act: editable unless the place forbids). `ready` gets the bundle identifier of the browser the
+    /// page is expected in, once the opening is made and before a page is told or a browser started. Refused: the
+    /// code and the sentence.
+    pub fn open_from_system(
+        &self,
+        raw: &str,
+        ready: &dyn Fn(Option<String>),
+    ) -> Result<OpenOutcome, (String, String)> {
+        let refused = |code: &str, message: &str| (code.to_owned(), message.to_owned());
+        devtab_companion_api::open::check_path(raw).map_err(|m| refused("invalid-params", m))?;
+        let given = Path::new(raw);
+        if let Ok(canonical) = std::fs::canonicalize(given)
+            && std::fs::metadata(&canonical).is_ok_and(|m| m.is_file())
+            && let Err(why) = crate::integration::accepts(
+                &self.open_with_types(),
+                self.open_with_no_extension(),
+                &canonical,
+            )
+        {
+            let message = match why {
+                crate::integration::NotAccepted::Type => format!(
+                    "{} is not a type of file Open With opens here (`devtab integrate on open-with --types …` \
+                     changes the types)",
+                    self.display(&canonical)
+                ),
+                crate::integration::NotAccepted::NoExtension => format!(
+                    "{} has no file name extension, and Open With opens such files only after `devtab integrate on \
+                     open-with --no-extension accept`",
+                    self.display(&canonical)
+                ),
+            };
+            return Err(refused("not-accepted", &message));
+        }
+        self.open_by_person(&PersonOpening {
+            given,
+            line: None,
+            column: None,
+            read_only: false,
+            via: OpenedVia::OpenWith,
+            ready: &|| ready(self.activation_target()),
+        })
+        .map_err(|e| (e.code.as_str().to_owned(), e.message))
+    }
+
+    /// The bundle identifier of the browser an opening's page is expected in: the one the browser part would
+    /// start, else the one set.
+    pub fn activation_target(&self) -> Option<String> {
+        let kind = self
+            .choose_browser()
+            .ok()
+            .and_then(|r| r.choice.ok())
+            .map(|c| c.kind)
+            .or(lock(&self.config).browser.kind)?;
+        Some(crate::sys::browsers::bundle_id(kind).to_owned())
+    }
+
+    /// An opening a person made: from the terminal or through "Open With".
+    #[allow(clippy::too_many_lines)] // the opening's checks in their order
+    pub fn open_by_person(&self, o: &PersonOpening) -> Result<OpenOutcome, ErrorBody> {
+        let PersonOpening {
+            given,
+            line,
+            column,
+            read_only,
+            via,
+            ready,
+        } = *o;
         let no_file = || refused(ErrorCode::NotFound, "no such file");
         if !given.is_absolute() {
             return Err(no_file());
@@ -506,7 +596,7 @@ impl Supervisor {
         self.room_for_an_opening(now)?;
         let display = self.display(&canonical);
         if let Some((project, rel)) = self.project_holding(&canonical)? {
-            return self.open_project_file(project, rel, display, line, column, now);
+            return self.open_project_file(project, rel, display, (line, column), via, ready, now);
         }
         let bytes = read_text_bytes(
             &canonical,
@@ -561,14 +651,15 @@ impl Supervisor {
             reason,
             secret: place == places::Place::Secret,
             executes,
-            via: OpenedVia::Terminal,
+            via,
             opened_ms: now,
         })?;
-        let (delivered, token) = self.offer(Target::File(entry.id.clone()), line, column, now)?;
+        let (delivered, token) =
+            self.offer(Target::File(entry.id.clone()), line, column, ready, now)?;
         let browser = (!delivered).then(|| self.start_browser_for(&token));
         let (mode, reason) = entry.effective(self.executes_policy());
-        let mut detail = json!({"entry": "terminal", "target": "file", "mode": mode_name(mode),
-                                "confirmed": "terminal", "executes": executes, "delivered": delivered});
+        let mut detail = json!({"entry": via_name(via), "target": "file", "mode": mode_name(mode),
+                                "confirmed": via_name(via), "executes": executes, "delivered": delivered});
         if let Some(r) = reason {
             detail["reason"] = json!(reason_name(r));
         }
@@ -594,13 +685,15 @@ impl Supervisor {
     }
 
     /// An opening of a file inside an added project: the page opens it as that project's file.
+    #[allow(clippy::too_many_arguments)] // the opening's facts, passed on as they are
     fn open_project_file(
         &self,
         project: String,
         rel: String,
         display: String,
-        line: Option<u32>,
-        column: Option<u32>,
+        (line, column): (Option<u32>, Option<u32>),
+        via: OpenedVia,
+        ready: &dyn Fn(),
         now: u64,
     ) -> Result<OpenOutcome, ErrorBody> {
         let class = {
@@ -617,10 +710,11 @@ impl Supervisor {
             },
             line,
             column,
+            ready,
             now,
         )?;
         let browser = (!delivered).then(|| self.start_browser_for(&token));
-        let mut detail = json!({"entry": "terminal", "target": "project", "confirmed": "terminal",
+        let mut detail = json!({"entry": via_name(via), "target": "project", "confirmed": via_name(via),
                                 "delivered": delivered});
         if let Some(b) = &browser {
             detail["browser"] = json!(b.outcome);
@@ -747,14 +841,15 @@ impl Supervisor {
         Ok(kept)
     }
 
-    /// Makes an opening wait for a page and tells the page with the latest focus, if one of the extension the
-    /// settings name (`[browser] extension`; any, when no id is known) is connected. Whether a page was told, and the
-    /// token.
+    /// Makes an opening wait for a page, calls `ready`, and tells the page with the latest focus, if one of the
+    /// extension the settings name (`[browser] extension`; any, when no id is known) is connected. Whether a page was
+    /// told, and the token.
     fn offer(
         &self,
         target: Target,
         line: Option<u32>,
         column: Option<u32>,
+        ready: &dyn Fn(),
         now: u64,
     ) -> Result<(bool, String), ErrorBody> {
         let token = random_hex(16).map_err(|_| crate::api::internal())?;
@@ -768,6 +863,7 @@ impl Supervisor {
                 column,
             });
         });
+        ready();
         let delivered = self
             .hub
             .pick_for_open_among(&self.expected_origins())

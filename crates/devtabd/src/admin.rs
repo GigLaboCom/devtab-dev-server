@@ -1,8 +1,8 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
 //! resume-requests, doctor (and its dry run of a project's `pre-commit` hook), journal, open files (open, list,
-//! forget, policy), the browser an opening starts (detect, set, show) and what it does without a page (integrate),
-//! stop. A raise for another folder than the caller's current one — which the system reports, not
+//! forget, policy), the browser an opening starts (detect, set, show), what it does without a page and the system's
+//! "Open With" (integrate: status, on, off), stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
 //! so is a purge of a project's history, unless `--yes` says the person decided. `open` needs no confirmation: the
 //! person chose the file (a sandboxed caller never reaches this socket).
@@ -243,6 +243,34 @@ pub fn handle(
             };
             ("integrate", answer)
         }
+        AdminRequest::IntegrateStatus => (
+            "integrate-status",
+            ok(sup.integration_shown(Vec::new(), false)),
+        ),
+        AdminRequest::IntegrateOn {
+            entry,
+            types,
+            no_extension,
+        } => {
+            note = Some((
+                None,
+                None,
+                json!({"entry": entry, "types": types.is_some(), "noExtension": no_extension}),
+            ));
+            let answer = match sup.integrate_on(*entry, types.as_deref(), *no_extension) {
+                Ok(shown) => ok(shown),
+                Err(crate::integration::Refused(code, message)) => error(code, message),
+            };
+            ("integrate-on", answer)
+        }
+        AdminRequest::IntegrateOff { entry } => {
+            note = Some((None, None, json!({ "entry": entry })));
+            let answer = match sup.integrate_off(*entry) {
+                Ok(shown) => ok(shown),
+                Err(crate::integration::Refused(code, message)) => error(code, message),
+            };
+            ("integrate-off", answer)
+        }
         AdminRequest::Stop => ("stop", ok(Value::Null)),
     };
     let outcome = match &answer {
@@ -471,6 +499,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         ("server state folder", layout.server_home(), 0o700),
         ("browser socket", layout.browser_socket(), 0o600),
         ("command-line socket", layout.admin_socket(), 0o600),
+        ("open-with socket", layout.open_socket(), 0o600),
     ] {
         match mode(&path) {
             Some(m) if m == want => checks.push(check("ok", name, format!("{m:o}"))),
@@ -516,7 +545,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         checks.push(check(
             "ok",
             "sandbox detection",
-            "sandboxed processes are refused on both sockets",
+            "sandboxed processes are refused on every socket",
         ));
     } else {
         checks.push(check(
@@ -533,8 +562,18 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         )),
         None => checks.push(check("fail", "relay check", "devtab-host is not next to devtabd: the browser socket accepts nothing")),
     }
+    let helpers = sup.open_helpers();
+    checks.push(check(
+        "warn",
+        "open-with helper check",
+        format!(
+            "development build: the open-with socket accepts the executables {}, not a signed helper",
+            helpers.iter().map(|h| sup.display(h)).collect::<Vec<_>>().join(", ")
+        ),
+    ));
     projects_and_folders(sup, &mut checks);
     sup.browser_checks(&mut checks);
+    sup.integration_checks(&mut checks);
     checks
 }
 
