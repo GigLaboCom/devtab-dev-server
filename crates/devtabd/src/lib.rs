@@ -92,6 +92,7 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
             }
         }
     }));
+    sup.start_history_worker();
     manager.start();
     sockets::serve(&sup, sockets);
     log.info(&format!(
@@ -105,10 +106,12 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// A clean stop: the server's stdin closed and waited for, the sockets removed, the process ended.
+/// A clean stop: the history notes when the companion stopped watching each project, the server's stdin closed
+/// and waited for, the sockets removed, the process ended.
 pub fn shutdown(sup: &Supervisor) -> ! {
     sup.stopping.store(true, Ordering::SeqCst);
     sup.log.info("stopping");
+    sup.history_watching();
     sup.server.stop();
     sockets::remove(&sup.layout);
     std::process::exit(0);

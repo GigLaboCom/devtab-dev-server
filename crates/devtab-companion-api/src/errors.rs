@@ -55,7 +55,7 @@ macro_rules! error_codes {
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
             /// trusted folders and confirmations), `"files"` (writing files), `"git"` (commit, rollback, undo),
-            /// all sent by this companion; `"write"` for the later part of the API (push, restore, pause).
+            /// all sent by this companion; `"write"` for the later part of the API (push, pause).
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
             }
@@ -75,7 +75,7 @@ error_codes! {
     NotFound = "not-found", "—", "read", "No such project, file or history point.";
     OutsideProject = "outside-project", "—", "read", "After canonicalisation the path lies outside the project root (a symlink leading out).";
     ProtectedPath = "protected-path", "{rule}", "read", "The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused; `git.rollback` does not bring back a file whose restoring would run a filter of the repository (`git-filter`), a submodule (`submodule`) or a symlink (`symlink`).";
-    SecretFile = "secret-file", "—", "files", "A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting.";
+    SecretFile = "secret-file", "—", "files", "A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting, restoring from history.";
     NotMine = "not-mine", "—", "classes", "A method that needs a writable (\"mine\") project, called in a view project.";
     Paused = "paused", "—", "write", "A write while writing is paused.";
     Binary = "binary", "{size}", "read", "The file is binary: not read, not edited.";
@@ -112,7 +112,7 @@ error_codes! {
     TrashUnavailable = "trash-unavailable", "—", "files", "The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`.";
     ConfirmationRequired = "confirmation-required", "{reason, files}", "write", "A commit or push waits for the companion's window.";
     DiskLow = "disk-low", "{freeBytes, floorBytes, usedBytes, budgetBytes}", "files", "Free disk space is below the floor, or the companion's \"before\" copies reached their budget; nothing was written.";
-    NotEncodable = "not-encodable", "{encoding}", "files", "The text has characters the file's encoding cannot hold; nothing was written.";
+    NotEncodable = "not-encodable", "{encoding}", "files", "The text has characters the file's encoding cannot hold, or (`history.restore`) a copy that is not UTF-8 would go into a file that is not `windows-1252`; nothing was written.";
     NotRunning = "not-running", "—", "read", "The relay could not reach the supervisor; sent by the relay just before it exits.";
     PeerNotAllowed = "peer-not-allowed", "—", "read", "The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes.";
     TooManyConnections = "too-many-connections", "{limit}", "read", "The supervisor already has as many browser connections as it allows.";

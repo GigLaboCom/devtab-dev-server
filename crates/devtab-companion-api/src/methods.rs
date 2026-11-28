@@ -483,7 +483,8 @@ pub struct GitHunks {
 pub enum PointSource {
     /// The server's local history.
     Server,
-    /// The companion's own snapshots (from a later stage).
+    /// The companion's own copies: before each write from the page, the baseline, the reconciliation after a stop,
+    /// the top-up beyond the server's limits.
     Companion,
     /// A commit that changed the file.
     Commit,
@@ -493,9 +494,12 @@ pub enum PointSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryPoint {
-    /// Opaque to the extension; pass it to `history.content` or `diff.sides`.
+    /// Opaque to the extension; pass it to `history.content`, `diff.sides` or `history.restore`.
     pub point: String,
-    /// `External change`, `Saved`, `Deleted`, a commit's summary, …
+    /// The server's `External change`, `Saved`, `Deleted`; the companion's `Before save`, `Before edit`,
+    /// `Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create`, `Uncommitted when
+    /// added`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`; a
+    /// commit's summary.
     pub label: String,
     pub source: PointSource,
     pub size: u64,
@@ -506,7 +510,9 @@ pub struct HistoryPoint {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryFile {
+    /// Newest first.
     pub points: Vec<HistoryPoint>,
+    /// Stretches of time in which the companion did not watch the project (the history may miss changes there).
     pub gaps: Vec<Gap>,
 }
 
@@ -542,9 +548,11 @@ pub struct ProjectPoint {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryProject {
+    /// Newest first.
     pub points: Vec<ProjectPoint>,
+    /// The cursor of the next page; null on the last one.
     pub next: Option<String>,
-    /// Files with history that no longer exist (empty until the companion keeps its own record of them).
+    /// Files with history that no longer exist on disk.
     pub deleted: Vec<RelPath>,
 }
 
@@ -560,8 +568,36 @@ pub struct PointParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryContent {
+    /// With `\n` line ends for the companion's copies; a copy that is not UTF-8 reads as `windows-1252`.
     pub text: String,
     pub secret: bool,
+}
+
+/// `history.restore` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestoreParams {
+    pub project: ProjectId,
+    pub path: RelPath,
+    /// A point of this file from `history.file` or `history.project`.
+    pub point: String,
+    /// The hash of the file's text as the page showed it (`file.read.hash`); null when the file does not exist.
+    pub current_hash: Option<String>,
+}
+
+/// `history.restore`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Restored {
+    /// The point now on disk (the one restored).
+    pub restored: String,
+    /// The companion's copy "Before restore" of what was there; restoring it undoes the restore. Null when the
+    /// file did not exist.
+    pub before: Option<String>,
+    /// The hash of the file's text now (the next `baseHash`).
+    pub hash: String,
+    /// The rule that marks the file as running code, if one does.
+    pub protected: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------

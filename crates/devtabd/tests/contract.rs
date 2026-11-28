@@ -21,8 +21,8 @@ use devtab_companion_api::methods::{
     ClassResult, CommitMessages, CommitResult, CompanionState, Created, CreatedVia, Deleted,
     DiffSides, Empty, EnvCaptured, FileText, FoundFile, GitHunks, GitIdentity, GitStatus,
     HistoryContent, HistoryFile, HistoryProject, LocationMode, LocationSummary, ProjectClass,
-    ProjectStateResult, ProjectSummary, RequestAdded, RolledBack, Saved, SearchDone, SearchFile,
-    ServerRunState, TreeList, UndoneCommit, Via, Written,
+    ProjectStateResult, ProjectSummary, RequestAdded, Restored, RolledBack, Saved, SearchDone,
+    SearchFile, ServerRunState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_server_client::spawn::ServerEnv;
 use devtabd::api::conn::Conn;
@@ -52,7 +52,10 @@ fn normalise(v: Value) -> Value {
                         {
                             json!(0)
                         }
-                        ("point" | "next", Value::String(s)) => json!(normalise_point(&s)),
+                        ("point" | "restored" | "before", Value::String(s)) => {
+                            json!(normalise_point(&s))
+                        }
+                        ("next", Value::String(_)) => json!("<CURSOR>"),
                         (_, other) => normalise(other),
                     };
                     (k, v)
@@ -64,16 +67,24 @@ fn normalise(v: Value) -> Value {
     }
 }
 
-/// Server points carry content ids and times of the run: `s:<ID>@0:<path>`.
+/// Server points carry content ids and times of the run: `s:<ID>@0:<path>`; the companion's copies their content's
+/// hash (the same in every run) and a time of the run: `c:<sha>@0:<path>`.
 fn normalise_point(s: &str) -> String {
-    match s
+    if let Some((_, path)) = s
         .strip_prefix("s:")
         .and_then(|r| r.split_once('@'))
         .and_then(|(_, r)| r.split_once(':'))
     {
-        Some((_, path)) => format!("s:<ID>@0:{path}"),
-        None => s.to_owned(),
+        return format!("s:<ID>@0:{path}");
     }
+    if let Some(((sha, _), path)) = s.strip_prefix("c:").and_then(|r| {
+        let (sha, rest) = r.split_once('@')?;
+        let (ms, path) = rest.split_once(':')?;
+        Some(((sha, ms), path))
+    }) {
+        return format!("c:{sha}@0:{path}");
+    }
+    s.to_owned()
 }
 
 fn check_type(method: &str, frame: &Value) {
@@ -113,6 +124,8 @@ fn check_type(method: &str, frame: &Value) {
         "git.rollback" => serde_json::from_value::<RolledBack>(result).is_ok(),
         "git.undoCommit" => serde_json::from_value::<UndoneCommit>(result).is_ok(),
         "git.messages" => serde_json::from_value::<CommitMessages>(result).is_ok(),
+        "history.restore" => serde_json::from_value::<Restored>(result).is_ok(),
+        "history.requestPurge" => serde_json::from_value::<Empty>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -416,6 +429,49 @@ fn contract_vectors_of_every_method() {
             .or_default()
             .push(json!({"request": request, "response": normalise(response)}));
     }
+    // Restoring from history (writable through `~/fx`): crlf.txt back to the copy kept before its save; a stale
+    // view; a point of another file; purging asks the person (no window in this version).
+    let before = {
+        let (_, f, _) = run.call("history.file", p("crlf.txt"));
+        f["result"]["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["source"] == "companion")
+            .and_then(|p| p["point"].as_str().map(str::to_owned))
+            .expect("a copy of crlf.txt kept before its save")
+    };
+    let current = {
+        let (_, f, _) = run.call("file.read", p("crlf.txt"));
+        f["result"]["hash"].as_str().unwrap().to_owned()
+    };
+    let history_writes: Vec<(&str, Value)> = vec![
+        (
+            "history.restore",
+            json!({"project": PROJECT, "path": "crlf.txt", "point": before, "currentHash": zero}),
+        ),
+        (
+            "history.restore",
+            json!({"project": PROJECT, "path": "docs/readme.md", "point": before, "currentHash": zero}),
+        ),
+        (
+            "history.restore",
+            json!({"project": PROJECT, "path": "crlf.txt", "point": before, "currentHash": current}),
+        ),
+        ("history.requestPurge", json!({"project": PROJECT})),
+    ];
+    for (method, params) in history_writes {
+        let (request, response, _) = run.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": normalise(request), "response": normalise(response)}));
+    }
+    assert_eq!(
+        std::fs::read(root.join("crlf.txt")).unwrap(),
+        b"first\r\nsecond\r\nthird\r\n"
+    );
     // The git writes (the project is writable through `~/fx`): the fixture's pre-commit hook refuses every commit.
     let status =
         |run: &mut Run| run.call("git.status", json!({"project": PROJECT})).1["result"].clone();

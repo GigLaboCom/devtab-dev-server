@@ -94,6 +94,7 @@ pub fn escape(text: &str) -> String {
 }
 
 /// Builds the content of a confirmation.
+#[allow(clippy::too_many_lines)]
 pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt, NotShown> {
     let path = show_path(&subject.display_path)?;
     let last = subject
@@ -117,6 +118,10 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
         Asked::ChangeEnv => (
             "Change the environment of a project's hooks?",
             "to change the environment git and the hooks of a project run with",
+        ),
+        Asked::PurgeHistory => (
+            "Delete a project's local history?",
+            "to delete the local history of a project",
         ),
     };
     let mut lines = vec![format!("{from} {action}.")];
@@ -177,6 +182,12 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
         Asked::ChangeEnv => {
             "When this project commits, git and its hooks run with what you add here: a folder in front of PATH, or \
              a variable with its value."
+                .to_owned()
+        }
+        Asked::PurgeHistory => {
+            "Every earlier version the companion and its server kept of this project's files is deleted, the copies \
+             kept before the page's writes too; it cannot be undone. The files themselves and their git history are \
+             not touched."
                 .to_owned()
         }
         Asked::CaptureEnv => String::new(),

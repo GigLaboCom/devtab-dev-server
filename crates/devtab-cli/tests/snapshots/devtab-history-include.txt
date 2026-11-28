@@ -1,0 +1,29 @@
+Removes a pattern `devtab history exclude` added; matching paths are copied again from now on. The
+defaults — .git, files git ignores, secrets, binary files, files above 5 MiB — cannot be taken back.
+The command prints the patterns left.
+
+What changes on this machine: the pattern leaves config.toml.
+
+To undo: `devtab history exclude` with the same pattern.
+
+Usage: devtab history include [OPTIONS] <PATTERN>
+
+Arguments:
+  <PATTERN>
+          The pattern: `*` any characters in a name, `?` one, `**` any folders; without / a name
+          anywhere, with / from the project's root; a trailing / matches folders only
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ cd ~/code/app && devtab history include '*.log'
+
+Exit codes: 0 done; 1 no such project, or the pattern is not excluded; 4 the companion is not
+running.

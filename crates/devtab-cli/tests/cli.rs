@@ -394,6 +394,54 @@ fn classes_and_trusted_folders_from_the_command_line() {
 }
 
 #[test]
+fn history_from_the_command_line() {
+    let h = Home::new("history");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let project = h.home().join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    assert!(h.devtab(&["add", "--write"], &project).status.success());
+    // Patterns: excluded, shown, taken back; a bad one and one not excluded are refused.
+    let out = h.devtab(&["history", "exclude", "*.log"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("Excluded besides the defaults: *.log"),
+        "{}",
+        text(&out)
+    );
+    let out = h.devtab(&["history", "exclude", "a/../b"], &project);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    let out = h.devtab(&["history", "include", "*.log"], &project);
+    assert!(text(&out).contains("nothing"), "{}", text(&out));
+    let out = h.devtab(&["history", "include", "*.log"], &project);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(text(&out).contains("is not excluded"), "{}", text(&out));
+    // A purge without a terminal asks for --yes; with it, the companion's folder of the project is gone.
+    let snapshots = h.state().join("snapshots");
+    let out = h.devtab(&["history", "purge"], &project);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(text(&out).contains("--yes"), "{}", text(&out));
+    let out = h.devtab(&["history", "purge", "--yes"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("Deleted the local history of ~/app"),
+        "{}",
+        text(&out)
+    );
+    let left: Vec<_> = std::fs::read_dir(&snapshots)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    // A removed project, by its folder: its id is forgotten afterwards.
+    assert!(h.devtab(&["remove"], &project).status.success());
+    let out = h.devtab(&["history", "purge", "--yes", "."], &project);
+    assert!(text(&out).contains("its id is forgotten"), "{}", text(&out));
+    let out = h.devtab(&["history", "purge", "--yes", "."], &project);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+}
+
+#[test]
 fn add_needs_the_companion() {
     let h = Home::new("add");
     let project = h.dir.join("p");

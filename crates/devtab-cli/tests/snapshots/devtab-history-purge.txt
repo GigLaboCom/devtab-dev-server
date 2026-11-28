@@ -1,0 +1,41 @@
+Closes the project in the companion's server, deletes the server's history folder of that project
+and the companion's copies of its files (also the copies kept before the page's writes, and its
+record of gaps), and opens the project again; history starts anew from then. The project's files and
+its git history are not touched, nor is any other folder. A removed project whose id the companion
+remembers can be purged too (by its folder or id); its id is then forgotten.
+
+You type the project's folder name on this terminal to confirm; --yes skips the question (for
+scripts). Without a terminal and without --yes it is refused. The page can ask for the same ("delete
+history"); that needs the companion's window, which this version does not have: the page shows this
+command instead.
+
+What changes on this machine: server-home/data/history/<key>/ of the project and snapshots/<id>/ are
+deleted.
+
+To undo: it cannot be undone; the versions are gone.
+
+Usage: devtab history purge [OPTIONS] [PATH|ID]
+
+Arguments:
+  [PATH|ID]
+          The project's folder (default: the current folder) or its id from `devtab list`; also a
+          removed project
+          
+          [default: .]
+
+Options:
+      --yes
+          Delete without asking (for scripts and sessions without a terminal)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Purge the history of the project you are in:
+  $ cd ~/code/app && devtab history purge
+
+  In a script, without the question:
+  $ devtab history purge ~/code/app --yes
+
+Exit codes: 0 deleted; 1 no such project, or a folder could not be deleted; 3 not confirmed, or no
+terminal to ask on (use --yes); 4 the companion is not running.

@@ -1,0 +1,32 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-history-exclude 1  "devtab-history-exclude " 
+.SH NAME
+devtab\-history\-exclude \- Leave paths matching a pattern out of a project\*(Aqs automatic copies
+.SH SYNOPSIS
+\fBdevtab history exclude\fR [\fB\-\-project\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIPATTERN\fR> 
+.SH DESCRIPTION
+The companion copies files by itself when a project is added or made writable, after it was not running, and what the server leaves out. A pattern leaves matching paths out of those copies from now on: `*` stands for any run of characters in a name, `?` for one character, `**` for any number of folders; a pattern without / matches a name anywhere (`*.log`, `build`), one with / matches from the project\*(Aqs root (`docs/private`); either matches a folder\*(Aqs contents; a trailing / matches folders only. The copy kept before a write from the page is always kept: without it the write could not be undone. Copies already kept stay until they age out or `devtab history purge`. The server\*(Aqs own history is not changed by a pattern.
+.PP
+What changes on this machine: the pattern in config.toml.
+.PP
+To undo: `devtab history include` with the same pattern.
+.SH OPTIONS
+.TP
+\fB\-\-project\fR \fI<PATH|ID>\fR [default: .]
+The project: its folder or its id from `devtab list` (default: the current folder)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIPATTERN\fR>
+The pattern: `*` any characters in a name, `?` one, `**` any folders; without / a name anywhere, with / from the project\*(Aqs root; a trailing / matches folders only
+.SH EXTRA
+Examples:
+  Leave log files out, in the project you are in:
+  $ cd ~/code/app && devtab history exclude \*(Aq*.log\*(Aq
+
+  Leave a folder out, by the project\*(Aqs id:
+  $ devtab history exclude \-\-project p_abcdefgh23 \*(Aqfixtures/large/\*(Aq
+
+Exit codes: 0 done; 1 no such project, or the pattern is refused; 4 the companion is not running.

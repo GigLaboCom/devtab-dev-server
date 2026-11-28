@@ -11,7 +11,7 @@ pub mod files_write;
 pub mod git_read;
 pub mod git_write;
 pub mod hello;
-pub mod history_read;
+pub mod history;
 pub mod projects;
 pub mod search;
 pub mod tree;

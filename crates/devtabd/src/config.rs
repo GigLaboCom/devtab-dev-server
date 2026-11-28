@@ -38,6 +38,10 @@ pub struct Config {
     /// Trusted folders (§3.7): changed only from the command line or the companion's window.
     #[serde(default)]
     pub locations: Vec<LocationEntry>,
+    /// What the companion's automatic copies of a project leave out besides the defaults (`devtab history
+    /// exclude`), by project id; kept while the id is remembered.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub history_exclude: BTreeMap<String, Vec<String>>,
 }
 
 fn default_delete() -> String {
@@ -151,6 +155,7 @@ impl Default for Config {
             projects: Vec::new(),
             removed: Vec::new(),
             locations: Vec::new(),
+            history_exclude: BTreeMap::new(),
         }
     }
 }

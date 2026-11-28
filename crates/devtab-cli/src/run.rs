@@ -1,8 +1,9 @@
 //! What each command does.
 
 use crate::cli::{
-    AboutArgs, AddArgs, Cli, Command, CompletionsArgs, DoctorArgs, EnvArgs, EnvCommand, InitArgs,
-    InstallHostArgs, JournalArgs, ReadOnlyArgs, RemoveArgs, Shell, TrustArgs, UntrustArgs,
+    AboutArgs, AddArgs, Cli, Command, CompletionsArgs, DoctorArgs, EnvArgs, EnvCommand,
+    HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, JournalArgs, ReadOnlyArgs, RemoveArgs,
+    Shell, TrustArgs, UntrustArgs,
 };
 use crate::doctor;
 use crate::elevate;
@@ -128,6 +129,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Trust(a) => trust(&layout, &a),
         Command::Untrust(a) => untrust(&layout, &a),
         Command::Env(a) => env(&layout, &a),
+        Command::History(a) => history(&layout, &a),
         Command::ResumeRequests => resume_requests(&layout),
         Command::Status => status(&layout),
         Command::Doctor(a) => doctor(&layout, &a),
@@ -524,6 +526,81 @@ fn env(layout: &Layout, a: &EnvArgs) -> Done {
                 );
             }
             print_env(&e);
+        }
+    }
+    Ok(())
+}
+
+/// A project key for the history: a folder or an id; a folder that no longer exists (a removed project) is passed
+/// as typed, absolute.
+fn history_key(project: &str) -> Result<String, Fail> {
+    if project.starts_with("p_") {
+        return Ok(project.to_owned());
+    }
+    let path = absolute(Path::new(project))?;
+    Ok(std::fs::canonicalize(&path)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned())
+}
+
+fn history(layout: &Layout, a: &HistoryArgs) -> Done {
+    use devtab_companion_api::admin::{HistoryPatterns, Purged};
+    match &a.command {
+        HistoryCommand::Purge(p) => {
+            let purged: Purged = parse(admin(
+                layout,
+                &AdminRequest::HistoryPurge {
+                    project: history_key(&p.project)?,
+                    yes: p.yes,
+                    tty: elevate::has_terminal(),
+                },
+            )?)?;
+            println!(
+                "Deleted the local history of {} ({}): the companion's copies and {} server history folder(s).",
+                purged.display_path, purged.id, purged.server_folders
+            );
+            if purged.added {
+                println!("The project is open again; its history starts anew from now.");
+            } else {
+                println!("The project was removed; its id is forgotten.");
+            }
+        }
+        HistoryCommand::Exclude(p) | HistoryCommand::Include(p) => {
+            let include = matches!(a.command, HistoryCommand::Include(_));
+            let project = project_key(&p.project)?;
+            let request = if include {
+                AdminRequest::HistoryInclude {
+                    project,
+                    pattern: p.pattern.clone(),
+                }
+            } else {
+                AdminRequest::HistoryExclude {
+                    project,
+                    pattern: p.pattern.clone(),
+                }
+            };
+            let patterns: HistoryPatterns = parse(admin(layout, &request)?)?;
+            if include {
+                println!(
+                    "Paths matching {} are copied again in {} ({}).",
+                    p.pattern, patterns.display_path, patterns.id
+                );
+            } else {
+                println!(
+                    "Paths matching {} are left out of the automatic copies of {} ({}). To undo: devtab history \
+                     include --project {} '{}'",
+                    p.pattern, patterns.display_path, patterns.id, patterns.id, p.pattern
+                );
+            }
+            if patterns.exclude.is_empty() {
+                println!("Excluded besides the defaults: nothing.");
+            } else {
+                println!(
+                    "Excluded besides the defaults: {}",
+                    patterns.exclude.join(", ")
+                );
+            }
         }
     }
     Ok(())

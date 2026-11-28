@@ -1,0 +1,34 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-history-purge 1  "devtab-history-purge " 
+.SH NAME
+devtab\-history\-purge \- Delete a project\*(Aqs local history: the server\*(Aqs and the companion\*(Aqs copies of its files
+.SH SYNOPSIS
+\fBdevtab history purge\fR [\fB\-\-yes\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH|ID\fR] 
+.SH DESCRIPTION
+Closes the project in the companion\*(Aqs server, deletes the server\*(Aqs history folder of that project and the companion\*(Aqs copies of its files (also the copies kept before the page\*(Aqs writes, and its record of gaps), and opens the project again; history starts anew from then. The project\*(Aqs files and its git history are not touched, nor is any other folder. A removed project whose id the companion remembers can be purged too (by its folder or id); its id is then forgotten.
+.PP
+You type the project\*(Aqs folder name on this terminal to confirm; \-\-yes skips the question (for scripts). Without a terminal and without \-\-yes it is refused. The page can ask for the same ("delete history"); that needs the companion\*(Aqs window, which this version does not have: the page shows this command instead.
+.PP
+What changes on this machine: server\-home/data/history/<key>/ of the project and snapshots/<id>/ are deleted.
+.PP
+To undo: it cannot be undone; the versions are gone.
+.SH OPTIONS
+.TP
+\fB\-\-yes\fR
+Delete without asking (for scripts and sessions without a terminal)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIPATH|ID\fR] [default: .]
+The project\*(Aqs folder (default: the current folder) or its id from `devtab list`; also a removed project
+.SH EXTRA
+Examples:
+  Purge the history of the project you are in:
+  $ cd ~/code/app && devtab history purge
+
+  In a script, without the question:
+  $ devtab history purge ~/code/app \-\-yes
+
+Exit codes: 0 deleted; 1 no such project, or a folder could not be deleted; 3 not confirmed, or no terminal to ask on (use \-\-yes); 4 the companion is not running.

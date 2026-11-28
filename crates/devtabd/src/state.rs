@@ -60,6 +60,15 @@ pub struct Supervisor {
     /// The "before" copies (§7.3) and the editing sessions that decide when one is taken.
     pub snapshots: crate::snapshots::store::Store,
     pub sessions: crate::snapshots::store::Sessions,
+    /// Where the companion's own history points come from (§7.2): baseline, reconciliation, top-up.
+    pub history: Arc<dyn crate::snapshots::HistorySource>,
+    /// The history's work in the background, and whether a thread of its own takes it.
+    pub history_jobs: crate::snapshots::worker::Jobs,
+    history_worker: AtomicBool,
+    /// Held by each job of the history and by a purge: a purge never runs in the middle of a job.
+    pub history_turn: Mutex<()>,
+    /// When retention last ran.
+    retention_ms: AtomicU64,
     /// The Trash deletions go to (none in this version; a scripted one in tests).
     trash: Mutex<Option<Arc<dyn crate::sys::Trash>>>,
     pub browser_slots: Slots,
@@ -122,6 +131,13 @@ impl Supervisor {
             write_lock: Mutex::new(()),
             snapshots: crate::snapshots::store::Store::new(layout.snapshots()),
             sessions: crate::snapshots::store::Sessions::default(),
+            history: Arc::new(crate::snapshots::CompanionSnapshots::new(
+                layout.snapshots(),
+            )),
+            history_jobs: crate::snapshots::worker::Jobs::default(),
+            history_worker: AtomicBool::new(false),
+            history_turn: Mutex::new(()),
+            retention_ms: AtomicU64::new(0),
             trash: Mutex::new(crate::sys::trash()),
             browser_slots: Slots::new(usize::try_from(limits.max_browser_connections).unwrap_or(4)),
             requests: RequestLimits::new(clock.clone()),
@@ -228,6 +244,89 @@ impl Supervisor {
             .collect()
     }
 
+    /// Queues work of the history (a full queue drops it: the next reconciliation covers it).
+    pub fn queue_history(&self, job: crate::snapshots::worker::Job) {
+        if !self.history_jobs.push(job) {
+            self.log
+                .warn("the history's queue is full: a batch of file events was not looked at");
+        }
+    }
+
+    fn run_history_job(&self, job: crate::snapshots::worker::Job) {
+        use crate::snapshots::worker::Job;
+        {
+            let _turn = lock(&self.history_turn);
+            match job {
+                Job::Opened(project, why, seen) => self.history.opened(self, &project, why, seen),
+                Job::Changed(project, batch) => self.history.changed(self, &project, &batch),
+            }
+        }
+        self.history_jobs.done();
+    }
+
+    /// Runs every job of the history waiting now, on this thread (a supervisor without its worker: tests).
+    pub fn run_history_jobs(&self) {
+        for job in self.history_jobs.take_all() {
+            self.run_history_job(job);
+        }
+    }
+
+    /// Starts the thread that does the history's work in the background.
+    pub fn start_history_worker(self: &Arc<Self>) {
+        if self.history_worker.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("history".into())
+            .spawn(move || {
+                loop {
+                    let Some(sup) = weak.upgrade() else { return };
+                    if sup.stopping.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if let Some(job) = sup.history_jobs.next(Duration::from_secs(1)) {
+                        sup.run_history_job(job);
+                    }
+                }
+            });
+    }
+
+    /// The companion watches its open projects now: written every minute, and when it stops.
+    pub fn history_watching(&self) {
+        let now = self.clock.now_ms();
+        let open: Vec<String> = lock(&self.runtime)
+            .iter()
+            .filter(|(_, r)| r.state == ProjectRunState::Open)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in open {
+            self.history.watching(&id, now);
+        }
+    }
+
+    /// Applies retention to every project's copies, at most once an hour.
+    fn history_retention(&self) {
+        let now = self.clock.now_ms();
+        let last = self.retention_ms.load(Ordering::SeqCst);
+        if last != 0 && now.saturating_sub(last) < 3600 * 1000 {
+            return;
+        }
+        self.retention_ms.store(now, Ordering::SeqCst);
+        let ids: Vec<String> = {
+            let config = lock(&self.config);
+            config
+                .projects
+                .iter()
+                .map(|p| p.id.clone())
+                .chain(config.removed.iter().map(|r| r.id.clone()))
+                .collect()
+        };
+        for id in ids {
+            self.history.retain(self, &id);
+        }
+    }
+
     /// Tells the journal about editing sessions that ended: their automatic saves, counted (§8.6а).
     pub fn journal_ended_sessions(&self) {
         let ended = self
@@ -276,6 +375,13 @@ impl Supervisor {
     /// Every problem: the supervisor's and each project's.
     pub fn all_problems(&self) -> Vec<String> {
         let mut all = lock(&self.problems).clone();
+        if self.snapshots.used_bytes() >= self.limits.snapshot_budget_bytes {
+            all.push(
+                "the companion's copies of files reached their budget: the page's writes are refused and no new \
+                 copies are kept. `devtab history purge` in a project's folder frees its share"
+                    .to_owned(),
+            );
+        }
         all.extend(
             lock(&self.project_problems)
                 .iter()
@@ -349,8 +455,18 @@ impl Supervisor {
             .map_or(ProjectRunState::Error, |r| r.state)
     }
 
-    /// Opens a project in its own server window (one window per root).
+    /// Opens a project in its own server window (one window per root); its history reconciles what changed while
+    /// nothing watched (see [`crate::snapshots::Opened::Start`]).
     pub fn open_project(&self, entry: &ProjectEntry) -> ProjectRunState {
+        self.open_project_as(entry, Some(crate::snapshots::Opened::Start))
+    }
+
+    /// Opens a project; once it is open, its history gets the work `why` names (none after a purge).
+    pub fn open_project_as(
+        &self,
+        entry: &ProjectEntry,
+        why: Option<crate::snapshots::Opened>,
+    ) -> ProjectRunState {
         let now = self.clock.now_ms();
         let state = match (
             std::fs::canonicalize(&entry.root),
@@ -383,6 +499,18 @@ impl Supervisor {
                 active_ms: now,
             },
         );
+        if state == ProjectRunState::Open
+            && let Some(why) = why
+        {
+            // When the companion last watched it, taken now: the minute's note of watching must not move it before
+            // the reconciliation ran.
+            let seen = self.history.known(&entry.id).seen_ms;
+            self.queue_history(crate::snapshots::worker::Job::Opened(
+                entry.id.clone(),
+                why,
+                seen,
+            ));
+        }
         state
     }
 
@@ -399,6 +527,8 @@ impl Supervisor {
     /// the person removed the keys.
     pub fn maintain(&self) {
         self.journal_ended_sessions();
+        self.history_watching();
+        self.history_retention();
         let now = self.clock.now_ms();
         let entries = lock(&self.config).projects.clone();
         for entry in entries {
@@ -418,14 +548,21 @@ impl Supervisor {
             }
             if due && let Some(window) = Window::for_project(&entry.id) {
                 let _ = self.server.invoke(&window, &Command::CloseProject);
-                self.open_project(&entry);
+                self.open_project_as(&entry, Some(crate::snapshots::Opened::Reopened));
                 self.log.info(&format!("reopened {}", entry.id));
             }
         }
     }
 
-    /// Closes a removed project in the server and forgets its runtime state and subscriptions.
+    /// Closes a removed project in the server and forgets its runtime state and subscriptions; its history notes when
+    /// the companion stopped watching it.
     pub fn close_project(&self, id: &str) {
+        if lock(&self.runtime)
+            .get(id)
+            .is_some_and(|r| r.state == ProjectRunState::Open)
+        {
+            self.history.watching(id, self.clock.now_ms());
+        }
         if let Some(window) = Window::for_project(id) {
             let _ = self.server.invoke(&window, &Command::CloseProject);
         }

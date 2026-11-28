@@ -47,6 +47,8 @@ pub enum Asked {
     CaptureEnv,
     /// Change what git and the hooks of a project run with (`devtab env path-add|keep --project`).
     ChangeEnv,
+    /// Delete a project's local history (`history.requestPurge`, `devtab history purge`).
+    PurgeHistory,
 }
 
 /// One confirmation: what was asked, by whom, and what the person reads.

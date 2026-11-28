@@ -17,6 +17,10 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab env show`](#devtab-env-show)
   - [`devtab env path-add`](#devtab-env-path-add)
   - [`devtab env keep`](#devtab-env-keep)
+- [`devtab history`](#devtab-history)
+  - [`devtab history purge`](#devtab-history-purge)
+  - [`devtab history exclude`](#devtab-history-exclude)
+  - [`devtab history include`](#devtab-history-include)
 - [`devtab status`](#devtab-status)
 - [`devtab doctor`](#devtab-doctor)
 - [`devtab journal`](#devtab-journal)
@@ -32,8 +36,8 @@ Every command's help, as `devtab <command> --help` prints it.
 ```text
 The DevTab.Dev companion lets the extension's Projects page look at local git repositories: the file
 tree, files, search, status, diffs and local history — and, in writable projects, save, create and
-rename files, and commit with your git (a commit runs the repository's hooks, as in your terminal).
-Nothing in a read-only project is run.
+rename files, put earlier versions back, and commit with your git (a commit runs the repository's
+hooks, as in your terminal). Nothing in a read-only project is run.
 
 Each project you add is read-only ("view") or writable ("mine"). In a writable project the page may
 change, create and rename files, never secrets (.env, keys) or anything under .git; the companion
@@ -55,6 +59,7 @@ Commands by group:
   Projects:         add, read-only, remove, list
   Trusted folders:  trust, untrust
   Environment:      env capture, env show, env path-add, env keep
+  History:          history purge, history exclude, history include
   Running:          start, stop, status, resume-requests
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
@@ -75,6 +80,8 @@ Commands:
   untrust          Stop trusting a folder; projects writable only through it become read-only
   env              The environment git and its hooks run with: capture it, show it, add folders and
                    variables
+  history          The local history of your projects: delete a project's, choose what the
+                   companion's copies leave out
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)
@@ -647,6 +654,174 @@ Examples:
 
 Exit codes: 0 done; 1 the name or value is refused or no such project; 3 not confirmed; 4 the
 companion is not running.
+```
+
+## devtab history
+
+```text
+The Projects page shows every earlier version of a file it can find: the local history of the
+companion's server (changes on disk and saves, while the companion runs), the companion's own copies
+(before each write from the page; the files with uncommitted changes when a project is added or made
+writable; what changed while the companion was not running, found when it starts again; what the
+server leaves out), and the commits. In a writable project the page can put a version back; a copy
+of what was there is kept first.
+
+The companion's copies leave out .git, files git ignores, secrets (.env, keys, …), binary files and
+files above 5 MiB; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application
+Support/DevTab.Dev/ (server-home/data/history/ and snapshots/), readable only by you, for five
+working days and at most 512 MiB per project, 2 GiB for all copies together.
+
+  devtab history purge     delete a project's local history (the server's and the companion's
+  copies)
+  devtab history exclude   leave paths matching a pattern out of a project's automatic copies
+  devtab history include   take such a pattern back
+
+What changes on this machine: `purge` deletes the project's history folders; `exclude` and `include`
+write config.toml.
+
+To undo: `include` takes back an `exclude`; a purge cannot be undone.
+
+Usage: devtab history <COMMAND>
+
+Commands:
+  purge    Delete a project's local history: the server's and the companion's copies of its files
+  exclude  Leave paths matching a pattern out of a project's automatic copies
+  include  Take back a pattern excluded from a project's automatic copies
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ cd ~/code/app && devtab history purge
+  $ devtab history exclude --project ~/code/app 'logs/'
+  $ devtab history include --project ~/code/app 'logs/'
+
+Exit codes: 0 done; 1 no such project, or the pattern is refused (the message says why); 3 not
+confirmed; 4 the companion is not running.
+```
+
+### devtab history purge
+
+```text
+Closes the project in the companion's server, deletes the server's history folder of that project
+and the companion's copies of its files (also the copies kept before the page's writes, and its
+record of gaps), and opens the project again; history starts anew from then. The project's files and
+its git history are not touched, nor is any other folder. A removed project whose id the companion
+remembers can be purged too (by its folder or id); its id is then forgotten.
+
+You type the project's folder name on this terminal to confirm; --yes skips the question (for
+scripts). Without a terminal and without --yes it is refused. The page can ask for the same ("delete
+history"); that needs the companion's window, which this version does not have: the page shows this
+command instead.
+
+What changes on this machine: server-home/data/history/<key>/ of the project and snapshots/<id>/ are
+deleted.
+
+To undo: it cannot be undone; the versions are gone.
+
+Usage: devtab history purge [OPTIONS] [PATH|ID]
+
+Arguments:
+  [PATH|ID]
+          The project's folder (default: the current folder) or its id from `devtab list`; also a
+          removed project
+          
+          [default: .]
+
+Options:
+      --yes
+          Delete without asking (for scripts and sessions without a terminal)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Purge the history of the project you are in:
+  $ cd ~/code/app && devtab history purge
+
+  In a script, without the question:
+  $ devtab history purge ~/code/app --yes
+
+Exit codes: 0 deleted; 1 no such project, or a folder could not be deleted; 3 not confirmed, or no
+terminal to ask on (use --yes); 4 the companion is not running.
+```
+
+### devtab history exclude
+
+```text
+The companion copies files by itself when a project is added or made writable, after it was not
+running, and what the server leaves out. A pattern leaves matching paths out of those copies from
+now on: `*` stands for any run of characters in a name, `?` for one character, `**` for any number
+of folders; a pattern without / matches a name anywhere (`*.log`, `build`), one with / matches from
+the project's root (`docs/private`); either matches a folder's contents; a trailing / matches
+folders only. The copy kept before a write from the page is always kept: without it the write could
+not be undone. Copies already kept stay until they age out or `devtab history purge`. The server's
+own history is not changed by a pattern.
+
+What changes on this machine: the pattern in config.toml.
+
+To undo: `devtab history include` with the same pattern.
+
+Usage: devtab history exclude [OPTIONS] <PATTERN>
+
+Arguments:
+  <PATTERN>
+          The pattern: `*` any characters in a name, `?` one, `**` any folders; without / a name
+          anywhere, with / from the project's root; a trailing / matches folders only
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Leave log files out, in the project you are in:
+  $ cd ~/code/app && devtab history exclude '*.log'
+
+  Leave a folder out, by the project's id:
+  $ devtab history exclude --project p_abcdefgh23 'fixtures/large/'
+
+Exit codes: 0 done; 1 no such project, or the pattern is refused; 4 the companion is not running.
+```
+
+### devtab history include
+
+```text
+Removes a pattern `devtab history exclude` added; matching paths are copied again from now on. The
+defaults — .git, files git ignores, secrets, binary files, files above 5 MiB — cannot be taken back.
+The command prints the patterns left.
+
+What changes on this machine: the pattern leaves config.toml.
+
+To undo: `devtab history exclude` with the same pattern.
+
+Usage: devtab history include [OPTIONS] <PATTERN>
+
+Arguments:
+  <PATTERN>
+          The pattern: `*` any characters in a name, `?` one, `**` any folders; without / a name
+          anywhere, with / from the project's root; a trailing / matches folders only
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ cd ~/code/app && devtab history include '*.log'
+
+Exit codes: 0 done; 1 no such project, or the pattern is not excluded; 4 the companion is not
+running.
 ```
 
 ## devtab status

@@ -211,6 +211,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "completions",
         "doctor",
         "env",
+        "history",
         "init",
         "install-host",
         "journal",
@@ -228,7 +229,15 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
     let nested: Vec<String> = nested().into_iter().map(|(n, _)| n).collect();
     assert_eq!(
         nested,
-        ["env capture", "env show", "env path-add", "env keep"]
+        [
+            "env capture",
+            "env show",
+            "env path-add",
+            "env keep",
+            "history purge",
+            "history exclude",
+            "history include"
+        ]
     );
 }
 
@@ -269,6 +278,14 @@ fn every_mode_of_add_trust_init_and_env_has_an_example() {
             ][..],
         ),
         ("doctor", &["devtab doctor --commit"][..]),
+        (
+            "history",
+            &[
+                "devtab history purge",
+                "devtab history exclude --project",
+                "devtab history include --project",
+            ][..],
+        ),
     ] {
         let text = after(command);
         for e in examples {

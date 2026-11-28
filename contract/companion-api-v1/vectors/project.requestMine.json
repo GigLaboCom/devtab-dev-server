@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 72,
+      "id": 78,
       "method": "project.requestMine",
       "params": {
         "project": "p_abcdefgh23"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 72,
+      "id": 78,
       "result": {
         "class": "mine"
       },
@@ -18,7 +18,7 @@
   },
   {
     "request": {
-      "id": 75,
+      "id": 81,
       "method": "project.requestMine",
       "params": {
         "project": "p_abcdefgh23"
@@ -34,7 +34,7 @@
         },
         "message": "the companion cannot show its window; run the command in a terminal instead"
       },
-      "id": 75,
+      "id": 81,
       "type": "error"
     }
   }

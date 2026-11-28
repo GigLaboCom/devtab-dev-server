@@ -77,6 +77,41 @@ pub fn put(blobs: &Path, bytes: &[u8]) -> io::Result<Stored> {
     })
 }
 
+/// Removes the copies under `blobs` that `keep` does not name. Only files named `<sha256>.zst` inside folders
+/// named by their first two characters are looked at; nothing is followed through a symlink.
+pub fn remove_unreferenced<S: std::hash::BuildHasher>(
+    blobs: &Path,
+    keep: &std::collections::HashSet<&str, S>,
+) -> io::Result<()> {
+    let Ok(folders) = std::fs::read_dir(blobs) else {
+        return Ok(());
+    };
+    for folder in folders.flatten() {
+        let name = folder.file_name();
+        let Some(prefix) = name.to_str() else {
+            continue;
+        };
+        if prefix.len() != 2 || !folder.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        for file in std::fs::read_dir(folder.path())?.flatten() {
+            let name = file.file_name();
+            let Some(sha) = name.to_str().and_then(|n| n.strip_suffix(".zst")) else {
+                continue;
+            };
+            if valid_sha(sha)
+                && sha.starts_with(prefix)
+                && !keep.contains(sha)
+                && file.file_type().is_ok_and(|t| t.is_file())
+            {
+                std::fs::remove_file(file.path())?;
+            }
+        }
+        let _ = std::fs::remove_dir(folder.path());
+    }
+    Ok(())
+}
+
 /// The bytes of the copy `sha`, checked against their hash.
 pub fn get(blobs: &Path, sha: &str) -> io::Result<Vec<u8>> {
     if !valid_sha(sha) {

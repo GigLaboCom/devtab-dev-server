@@ -1,0 +1,445 @@
+//! The history with the pinned server (§7, rows 7.1–7.4, gate З7, probe К3 repeated): the companion's copies fill
+//! what the server's history misses — what a restore overwrites, what changes while the companion is stopped, a
+//! batch of more than 400 paths — so that the repeat of probe К3 loses nothing; a CRLF file restored from an
+//! "External change" stays CRLF; a purge empties the project's history folders and the server opens the project
+//! again. Every wait polls with a generous limit: nothing depends on how fast the machine is. Needs
+//! `DEVTAB_TEST_SERVER`.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::needless_pass_by_value
+)] // test code
+
+mod common;
+
+use common::{TempDir, real_server};
+use devtab_companion_api::admin::AdminRequest;
+use devtab_companion_api::layout::Layout;
+use devtab_companion_api::methods::{ProjectClass, ProjectRunState, ServerRunState, Via};
+use devtab_server_client::spawn::ServerEnv;
+use devtabd::api::conn::Conn;
+use devtabd::api::{handle_frame, text_hash};
+use devtabd::clock::{Clock, SystemClock};
+use devtabd::config::{Config, ProjectEntry};
+use devtabd::journal::DebugLog;
+use devtabd::server::{ServerApi, ServerManager};
+use devtabd::state::Supervisor;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, Instant};
+
+const PROJECT: &str = "p_abcdefgh23";
+/// How long anything may take on a busy machine.
+const LIMIT: Duration = Duration::from_secs(120);
+
+/// A supervisor as `devtabd` runs it: the real server, its events, the history's worker.
+struct Live {
+    sup: Arc<Supervisor>,
+    conn: Arc<Conn>,
+    out: Receiver<Vec<u8>>,
+    next: u64,
+}
+
+impl Live {
+    fn start(binary: &Path, home: &Path, root: &Path) -> Self {
+        let layout = Layout::for_home(home);
+        devtabd::dirs::prepare(&layout).unwrap();
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
+        let env = ServerEnv {
+            binary: binary.to_path_buf(),
+            home: home.to_path_buf(),
+            tmpdir: std::env::temp_dir(),
+            server_home: layout.server_home(),
+            stderr_log: layout.logs().join("server.log"),
+        };
+        let slot: Arc<OnceLock<Weak<Supervisor>>> = Arc::new(OnceLock::new());
+        let events = slot.clone();
+        let manager = ServerManager::new(
+            env,
+            clock.clone(),
+            log.clone(),
+            Arc::new(move |window, event| {
+                if let Some(sup) = events.get().and_then(Weak::upgrade) {
+                    devtabd::api::events::on_server_event(&sup, window.as_deref(), &event);
+                }
+            }),
+        );
+        let mut config = Config::default();
+        config.limits.writes_per_second = 1000;
+        config.limits.min_save_interval_ms = 0;
+        config.limits.disk_floor_bytes = 0;
+        config.projects.push(ProjectEntry {
+            id: PROJECT.into(),
+            root: root.to_path_buf(),
+            class: ProjectClass::Mine,
+            via: Via::Terminal,
+            added_ms: 0,
+            env: devtabd::config::ProjectEnv::default(),
+        });
+        let server: Arc<dyn ServerApi> = manager.clone();
+        let sup = Supervisor::new(layout, config, server, clock, log, None);
+        let _ = slot.set(Arc::downgrade(&sup));
+        let weak = Arc::downgrade(&sup);
+        manager.set_on_ready(Box::new(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.open_all();
+            }
+        }));
+        sup.start_history_worker();
+        manager.start();
+        let deadline = Instant::now() + LIMIT;
+        while sup.server.status().state != ServerRunState::Running
+            || sup.project_state(PROJECT) != ProjectRunState::Open
+        {
+            assert!(Instant::now() < deadline, "the server did not start");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let (tx, out) = mpsc::sync_channel(4096);
+        let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+        let live = Self {
+            sup,
+            conn,
+            out,
+            next: 1,
+        };
+        handle_frame(
+            &live.sup,
+            &live.conn,
+            json!({"type": "hello", "extension": "test", "api": [1]})
+                .to_string()
+                .as_bytes(),
+        );
+        live.out.recv_timeout(Duration::from_secs(30)).unwrap();
+        live
+    }
+
+    /// Stops as `devtab stop` does: notes when the companion stopped watching, stops the server.
+    fn stop(self) {
+        self.wait_idle();
+        self.sup.stopping.store(true, Ordering::SeqCst);
+        self.sup.history_watching();
+        self.sup.server.stop();
+    }
+
+    /// Waits until the history's worker finished every job queued.
+    fn wait_idle(&self) {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            if self.sup.history_jobs.idle() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the history's work did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next;
+        self.next += 1;
+        let request = json!({"type": "call", "id": id, "method": method, "params": params});
+        handle_frame(&self.sup, &self.conn, request.to_string().as_bytes());
+        loop {
+            let frame: Value = serde_json::from_slice(
+                &self
+                    .out
+                    .recv_timeout(Duration::from_secs(60))
+                    .expect("an answer"),
+            )
+            .unwrap();
+            if (frame["type"] == "result" || frame["type"] == "error") && frame["id"] == id {
+                return frame;
+            }
+        }
+    }
+
+    fn result(&mut self, method: &str, params: Value) -> Value {
+        let f = self.call(method, params);
+        assert_eq!(f["type"], "result", "{method}: {f}");
+        f["result"].clone()
+    }
+
+    /// The feed of a file: (source, label, point).
+    fn feed(&mut self, path: &str) -> Vec<(String, String, String)> {
+        self.result("history.file", json!({"project": PROJECT, "path": path}))["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["source"].as_str().unwrap().to_owned(),
+                    p["label"].as_str().unwrap().to_owned(),
+                    p["point"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn content(&mut self, point: &str) -> String {
+        self.result(
+            "history.content",
+            json!({"project": PROJECT, "point": point}),
+        )["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// Every text the feed of a file can give back.
+    fn versions(&mut self, path: &str) -> Vec<String> {
+        let points = self.feed(path);
+        points
+            .iter()
+            .filter(|p| p.0 != "commit")
+            .filter_map(|p| {
+                let f = self.call("history.content", json!({"project": PROJECT, "point": p.2}));
+                f["result"]["text"].as_str().map(str::to_owned)
+            })
+            .collect()
+    }
+
+    /// Polls until `ok` holds for the feed of a file.
+    fn wait_feed(&mut self, path: &str, ok: impl Fn(&[(String, String, String)]) -> bool) {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            let feed = self.feed(path);
+            if ok(&feed) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the history of {path} is {feed:?}"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn restore(&mut self, path: &str, point: &str, current: &str) -> Value {
+        self.call(
+            "history.restore",
+            json!({"project": PROJECT, "path": path, "point": point, "currentHash": current}),
+        )
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.sup.server.stop();
+    }
+}
+
+fn server_point_with(
+    feed: &[(String, String, String)],
+    live: &mut Live,
+    text: &str,
+) -> Option<String> {
+    feed.iter()
+        .filter(|p| p.0 == "server")
+        .find(|p| live.content(&p.2) == text)
+        .map(|p| p.2.clone())
+}
+
+#[test]
+fn k3_again_with_a_stop_in_between_nothing_is_lost() {
+    let Some(binary) = real_server("k3_again_with_a_stop_in_between_nothing_is_lost") else {
+        return;
+    };
+    let dir = TempDir::new("history-k3");
+    let root = common::fixture(&dir.path().join("fx"));
+    std::fs::write(root.join("r.txt"), "v1\n").unwrap();
+    let mut live = Live::start(&binary, dir.path(), &root);
+    live.wait_idle();
+    // The baseline kept the uncommitted r.txt (v1).
+    live.wait_feed("r.txt", |f| {
+        f.iter()
+            .any(|p| p.0 == "companion" && p.1 == "Uncommitted when added")
+    });
+    // v2 on disk: the server's history keeps it.
+    std::thread::sleep(Duration::from_millis(1200));
+    std::fs::write(root.join("r.txt"), "v2\n").unwrap();
+    live.wait_feed("r.txt", |f| f.iter().any(|p| p.0 == "server"));
+    let mut v2 = None;
+    let deadline = Instant::now() + LIMIT;
+    while v2.is_none() {
+        let feed = live.feed("r.txt");
+        v2 = server_point_with(&feed, &mut live, "v2\n");
+        assert!(Instant::now() < deadline, "no server point of v2: {feed:?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let v2 = v2.unwrap();
+    let v1 = live
+        .feed("r.txt")
+        .into_iter()
+        .find(|p| p.1 == "Uncommitted when added")
+        .unwrap()
+        .2;
+    // К3, first part: v3 written and at once v1 restored — v3 is kept "Before restore".
+    std::fs::write(root.join("r.txt"), "v3\n").unwrap();
+    let r = live.restore("r.txt", &v1, &text_hash("v3\n"));
+    assert_eq!(r["type"], "result", "{r}");
+    assert_eq!(std::fs::read(root.join("r.txt")).unwrap(), b"v1\n");
+    let before = r["result"]["before"].as_str().unwrap().to_owned();
+    assert_eq!(live.content(&before), "v3\n");
+    // К3, second part: the companion stopped, v4 written meanwhile, started again — v4 is kept "Changed while away"
+    // and the stretch is a gap.
+    live.wait_idle();
+    live.stop();
+    std::thread::sleep(Duration::from_millis(1200));
+    std::fs::write(root.join("r.txt"), "v4\n").unwrap();
+    let mut live = Live::start(&binary, dir.path(), &root);
+    live.result("events.subscribe", json!({"project": PROJECT}));
+    live.wait_idle();
+    live.wait_feed("r.txt", |f| {
+        f.iter()
+            .any(|p| p.0 == "companion" && p.1 == "Changed while away")
+    });
+    let state = live.result("project.state", json!({"project": PROJECT}));
+    assert_eq!(state["historyGaps"].as_array().unwrap().len(), 1, "{state}");
+    // Then v2 restored over v4: v4 is kept again "Before restore".
+    let r = live.restore("r.txt", &v2, &text_hash("v4\n"));
+    assert_eq!(r["type"], "result", "{r}");
+    assert_eq!(std::fs::read(root.join("r.txt")).unwrap(), b"v2\n");
+    assert_eq!(
+        live.content(r["result"]["before"].as_str().unwrap()),
+        "v4\n"
+    );
+    // Nothing is lost: every version can be read back from the feed.
+    let versions = live.versions("r.txt");
+    for v in ["v1\n", "v2\n", "v3\n", "v4\n"] {
+        assert!(
+            versions.iter().any(|t| t == v),
+            "{v:?} is not in {versions:?}"
+        );
+    }
+    // A CRLF file restored from an "External change" stays CRLF, byte for byte.
+    std::fs::write(root.join("crlf.txt"), b"a\r\nb\r\n").unwrap();
+    let mut crlf = None;
+    let deadline = Instant::now() + LIMIT;
+    while crlf.is_none() {
+        let feed = live.feed("crlf.txt");
+        crlf = server_point_with(&feed, &mut live, "a\r\nb\r\n");
+        assert!(
+            Instant::now() < deadline,
+            "no server point of the CRLF text: {feed:?}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    std::thread::sleep(Duration::from_millis(1200));
+    std::fs::write(root.join("crlf.txt"), b"c\r\n").unwrap();
+    let r = live.restore("crlf.txt", &crlf.unwrap(), &text_hash("c\n"));
+    assert_eq!(r["type"], "result", "{r}");
+    assert_eq!(std::fs::read(root.join("crlf.txt")).unwrap(), b"a\r\nb\r\n");
+    live.stop();
+}
+
+#[test]
+fn a_batch_of_more_than_400_paths_is_topped_up_and_a_purge_empties_the_history() {
+    let Some(binary) =
+        real_server("a_batch_of_more_than_400_paths_is_topped_up_and_a_purge_empties_the_history")
+    else {
+        return;
+    };
+    let dir = TempDir::new("history-topup");
+    let root = common::fixture(&dir.path().join("fx"));
+    let mut live = Live::start(&binary, dir.path(), &root);
+    live.wait_idle();
+    // 700 files at once: whatever batches the server makes, every file has a point — the server's for the first
+    // 400 of a batch (its limit is 500), the companion's beyond.
+    std::fs::create_dir_all(root.join("gen")).unwrap();
+    let names: Vec<String> = (0..700).map(|i| format!("gen/f{i:03}.txt")).collect();
+    for n in &names {
+        std::fs::write(root.join(n), format!("{n}\n")).unwrap();
+    }
+    let deadline = Instant::now() + LIMIT;
+    let mut companion;
+    loop {
+        let mut with_point = std::collections::HashSet::new();
+        let mut cursor: Option<String> = None;
+        companion = 0;
+        loop {
+            let page = live.result(
+                "history.project",
+                json!({"project": PROJECT, "cursor": cursor, "limit": 500}),
+            );
+            for p in page["points"].as_array().unwrap() {
+                with_point.insert(p["path"].as_str().unwrap().to_owned());
+                if p["source"] == "companion" && p["label"] == "External change" {
+                    companion += 1;
+                }
+            }
+            match page["next"].as_str() {
+                Some(next) => cursor = Some(next.to_owned()),
+                None => break,
+            }
+        }
+        let missing: Vec<&String> = names.iter().filter(|n| !with_point.contains(*n)).collect();
+        if missing.is_empty() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} files without a point, e.g. {:?}",
+            missing.len(),
+            missing.first()
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    eprintln!("top-up: {companion} copies of the companion among 700 new files");
+    // A purge: the project's folders are emptied, the server opens the project again.
+    live.wait_idle();
+    let layout = Layout::for_home(dir.path());
+    let answer = devtabd::admin::handle(
+        &live.sup,
+        &AdminRequest::HistoryPurge {
+            project: PROJECT.into(),
+            yes: true,
+            tty: false,
+        },
+        &devtabd::admin::AdminCaller::default(),
+        &devtabd::confirm::UnavailableConfirmer,
+    );
+    assert!(
+        matches!(
+            answer,
+            devtab_companion_api::admin::AdminResponse::Ok { .. }
+        ),
+        "{answer:?}"
+    );
+    assert!(!layout.snapshots().join(PROJECT).exists());
+    let deadline = Instant::now() + LIMIT;
+    while live.sup.project_state(PROJECT) != ProjectRunState::Open {
+        assert!(
+            Instant::now() < deadline,
+            "the project was not opened again"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let history = devtabd::snapshots::purge::server_history_dirs(&layout.server_home(), &root);
+    for d in &history {
+        let index = d.join("index.jsonl");
+        assert!(
+            std::fs::read(&index).map_or(true, |b| b.is_empty()),
+            "the server's index is not empty"
+        );
+        assert!(
+            std::fs::read_dir(d.join("blobs")).map_or(true, |mut e| e.next().is_none()),
+            "the server's contents are not empty"
+        );
+    }
+    let page = live.result("history.project", json!({"project": PROJECT}));
+    assert!(page["points"].as_array().unwrap().is_empty(), "{page}");
+    // The project is open: reading works.
+    assert_eq!(
+        live.result(
+            "file.read",
+            json!({"project": PROJECT, "path": "docs/readme.md"})
+        )["text"],
+        "# Readme\n\nPlain text for the tree.\nsecond commit\n"
+    );
+    live.stop();
+}

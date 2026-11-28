@@ -88,8 +88,9 @@ fn methods_outside_the_allowlist_do_not_exist_for_the_browser() {
     let h = Harness::new("methods");
     for method in [
         // Stage 5 added file.save, file.create, folder.create, file.rename and file.delete (see `writes`); stage 6
-        // added git.commit, git.rollback, git.undoCommit and git.messages (see `git_write.rs`). No push, no amend,
-        // no explicit index, no restore.
+        // added git.commit, git.rollback, git.undoCommit and git.messages (see `git_write.rs`); stage 7 added
+        // history.restore and history.requestPurge (see `history`). No push, no amend, no explicit index, no purge
+        // or label without the person.
         "file.write",
         "file.remove",
         "folder.delete",
@@ -100,7 +101,11 @@ fn methods_outside_the_allowlist_do_not_exist_for_the_browser() {
         "git.discard",
         "git.commitAmend",
         "git.Commit",
-        "history.restore",
+        "history.purge",
+        "history.delete",
+        "history.putLabel",
+        "history.write",
+        "history.Restore",
         // Stage 4 added project.requestAdd, project.requestMine, project.setView, project.remove,
         // locations.list and env.requestCapture; nothing that trusts a folder or adds without asking exists.
         "project.add",
@@ -2204,5 +2209,705 @@ mod writes {
         h.server.clear();
         assert_eq!(h.code("file.delete", params("src/new.txt")), "ok");
         assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+}
+
+/// The history (§7, gate З7) on the fake server: restore through the write policy with a copy "Before restore"
+/// first, and S6 for every point it could write; a gone file's points; the baseline, the reconciliation after a stop
+/// and the top-up; what the companion's copies leave out (secrets, the person's patterns) and the budget; purging,
+/// which asks the person and removes only the companion's folders; exclude and include.
+mod history {
+    use super::*;
+    use common::{FakeServer, NoPrompt};
+    use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+    use devtab_server_client::Command;
+    use devtabd::clock::Clock as _;
+    use devtabd::confirm::{Outcome, ScriptedConfirmer};
+    use std::sync::Arc;
+
+    const ANY_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    fn hash(h: &Harness, path: &str) -> String {
+        h.result("file.read", params(path))["hash"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn writes_sent(server: &FakeServer) -> Vec<String> {
+        server
+            .calls()
+            .into_iter()
+            .filter(|c| Command::WRITES.contains(&c.as_str()))
+            .collect()
+    }
+
+    fn restore(h: &Harness, path: &str, point: &str, current: Option<&str>) -> ServerFrame {
+        h.call(
+            "history.restore",
+            json!({"project": PROJECT, "path": path, "point": point, "currentHash": current}),
+        )
+    }
+
+    fn code_of(frame: &ServerFrame) -> String {
+        match frame {
+            ServerFrame::Error { error, .. } => error.code.as_str().to_owned(),
+            ServerFrame::Result { .. } => "ok".into(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The points of a file in `history.file`: (source, label, point).
+    fn feed(h: &Harness, path: &str) -> Vec<(String, String, String)> {
+        h.result("history.file", params(path))["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["source"].as_str().unwrap().to_owned(),
+                    p["label"].as_str().unwrap().to_owned(),
+                    p["point"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn companion_point(h: &Harness, path: &str, label: &str) -> String {
+        feed(h, path)
+            .into_iter()
+            .find(|(s, l, _)| s == "companion" && l == label)
+            .unwrap_or_else(|| panic!("no {label} point of {path}: {:?}", feed(h, path)))
+            .2
+    }
+
+    /// The fake server answers from the file system, and these history and status answers.
+    fn with_answers(h: &Harness, f: impl Fn(&Command) -> Option<Value> + Send + Sync + 'static) {
+        let server = h.server.clone();
+        h.server.set_answer(move |c| {
+            if let Some(v) = f(c) {
+                return Ok(v);
+            }
+            if let Some(answer) = server.write_answer(c) {
+                return answer;
+            }
+            FakeServer::default_answer(c)
+        });
+    }
+
+    /// A server event of created paths, as the server sends it.
+    fn created(h: &Harness, rels: &[&str]) {
+        let paths: Vec<String> = rels
+            .iter()
+            .map(|r| h.root.join(r).to_string_lossy().into_owned())
+            .collect();
+        devtabd::api::events::on_server_event(
+            &h.sup,
+            Some(PROJECT),
+            &json!({"type": "fsChanged", "created": paths, "modified": [], "removed": []}),
+        );
+    }
+
+    #[test]
+    fn restore_needs_a_writable_project_and_follows_the_write_policy_and_s6() {
+        let view = Harness::new("h-view");
+        assert_eq!(
+            code_of(&restore(&view, "src/app.txt", "c:none@1:61", None)),
+            "not-mine"
+        );
+        assert!(view.server.calls().is_empty());
+
+        let h = Harness::mine("h-policy");
+        let root = h.root.clone();
+        with_answers(&h, move |c| match c {
+            Command::HistoryList { path } => Some(json!([
+                {"id": "a".repeat(64), "path": path.as_path(), "timestampMs": 5.0, "label": "External change", "size": 4},
+            ])),
+            Command::HistoryContent { .. } => Some(json!("old\n")),
+            Command::HistoryListDir { .. } => Some(json!({"entries": [
+                {"id": "a".repeat(64), "path": root.join("link-out"), "timestampMs": 5.0, "label": "External change", "size": 4},
+            ], "deleted": []})),
+            _ => None,
+        });
+        let server_point = |rel: &str| {
+            format!(
+                "s:{}@5:{}",
+                "a".repeat(64),
+                devtab_server_client::pin::hex(rel.as_bytes())
+            )
+        };
+        h.server.clear();
+        // A secret: readable with its history, never written.
+        let env = hash(&h, ".env");
+        assert_eq!(
+            code_of(&restore(&h, ".env", &server_point(".env"), Some(&env))),
+            "secret-file"
+        );
+        // .git in any spelling: refused before anything is read.
+        assert_eq!(
+            code_of(&restore(
+                &h,
+                ".GIT/config",
+                &server_point(".git/config"),
+                None
+            )),
+            "protected-path"
+        );
+        // S6: a symlink out of the project and one inside it are not restored, whatever the server holds.
+        for link in ["link-out", "link-in"] {
+            assert_eq!(
+                code_of(&restore(&h, link, &server_point(link), Some(ANY_HASH))),
+                "not-found",
+                "{link}"
+            );
+            assert_eq!(h.code("history.file", params(link)), "not-found");
+        }
+        assert!(
+            h.result("history.project", json!({"project": PROJECT}))["points"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        // A point of another file.
+        let app = hash(&h, "src/app.txt");
+        assert_eq!(
+            code_of(&restore(
+                &h,
+                "src/app.txt",
+                &server_point("docs/readme.md"),
+                Some(&app)
+            )),
+            "not-found"
+        );
+        // A stale view: conflict with the version on disk.
+        match restore(
+            &h,
+            "src/app.txt",
+            &server_point("src/app.txt"),
+            Some(ANY_HASH),
+        ) {
+            ServerFrame::Error { error, .. } => {
+                assert_eq!(error.code, ErrorCode::Conflict);
+                assert_eq!(error.data.unwrap()["currentHash"], app);
+            }
+            other => panic!("{other:?}"),
+        }
+        // A file that exists named as gone.
+        assert_eq!(
+            code_of(&restore(
+                &h,
+                "src/app.txt",
+                &server_point("src/app.txt"),
+                None
+            )),
+            "conflict"
+        );
+        // Strict parameters.
+        assert_eq!(
+            h.code(
+                "history.restore",
+                json!({"project": PROJECT, "path": "src/app.txt", "point": "s:zz@1:61", "currentHash": app})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code(
+                "history.restore",
+                json!({"project": PROJECT, "path": "src/app.txt", "point": server_point("src/app.txt"), "currentHash": "X"})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code(
+                "history.restore",
+                json!({"project": PROJECT, "path": "src/app.txt", "point": server_point("src/app.txt"), "currentHash": app, "force": true})
+            ),
+            "invalid-params"
+        );
+        assert!(writes_sent(&h.server).is_empty(), "{:?}", h.server.calls());
+        assert!(h.sup.snapshots.points(PROJECT).is_empty());
+        // The store full: disk-low, nothing written, no copy (a commit's version here).
+        let full = Harness::mine_with("h-full", |c| c.limits.snapshot_budget_bytes = 0);
+        let app = hash(&full, "src/app.txt");
+        with_answers(&full, |c| match c {
+            Command::VcsFileAt { .. } => Some(json!("from a commit\n")),
+            _ => None,
+        });
+        let e = full.error(
+            "history.restore",
+            json!({"project": PROJECT, "path": "src/app.txt", "point": format!("g:a5c8a8f@1:{}", devtab_server_client::pin::hex(b"src/app.txt")), "currentHash": app}),
+        );
+        assert_eq!(e.code, ErrorCode::DiskLow);
+        assert!(writes_sent(&full.server).is_empty());
+        assert!(full.sup.snapshots.points(PROJECT).is_empty());
+    }
+
+    #[test]
+    fn a_restore_keeps_a_copy_before_and_restoring_that_copy_undoes_it() {
+        let h = Harness::mine("h-restore");
+        let original = std::fs::read(h.root.join("src/app.txt")).unwrap();
+        let base = hash(&h, "src/app.txt");
+        // A save keeps a copy "Before save" of the original.
+        assert_eq!(
+            h.code(
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": base, "text": "mine\n"}),
+            ),
+            "ok"
+        );
+        let before_save = companion_point(&h, "src/app.txt", "Before save");
+        assert_eq!(
+            h.result(
+                "history.content",
+                json!({"project": PROJECT, "point": before_save})
+            )["text"],
+            String::from_utf8(original.clone()).unwrap()
+        );
+        h.clock.advance(1000);
+        let now = hash(&h, "src/app.txt");
+        h.server.clear();
+        let r = h.result(
+            "history.restore",
+            json!({"project": PROJECT, "path": "src/app.txt", "point": before_save, "currentHash": now}),
+        );
+        assert_eq!(std::fs::read(h.root.join("src/app.txt")).unwrap(), original);
+        assert_eq!(r["restored"], before_save);
+        assert_eq!(
+            h.server.calls(),
+            ["fs_probe", "doc_open", "doc_edit", "doc_save", "doc_close"]
+        );
+        assert_eq!(r["hash"], hash(&h, "src/app.txt"));
+        // "Before restore" holds what was overwritten — and restoring it undoes the restore.
+        let before = r["before"].as_str().unwrap().to_owned();
+        assert_eq!(before, companion_point(&h, "src/app.txt", "Before restore"));
+        assert_eq!(
+            h.result(
+                "history.content",
+                json!({"project": PROJECT, "point": before})
+            )["text"],
+            "mine\n"
+        );
+        h.clock.advance(1000);
+        let undo = h.result(
+            "history.restore",
+            json!({"project": PROJECT, "path": "src/app.txt", "point": before, "currentHash": r["hash"]}),
+        );
+        assert_eq!(
+            std::fs::read(h.root.join("src/app.txt")).unwrap(),
+            b"mine\n"
+        );
+        assert!(undo["before"].is_string());
+        // The journal has the restore, without a path.
+        let lines = h.journal();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("history.restore") && l.contains("\"files\":1")),
+            "{lines:?}"
+        );
+        assert!(lines.iter().all(|l| !l.contains("src/app.txt")));
+    }
+
+    #[test]
+    fn a_gone_file_is_served_from_its_copies_and_from_the_server_only_as_long_as_it_was_seen_regular()
+     {
+        let h = Harness::mine("h-gone");
+        // The clock near the real time: what the companion sees, it sees now.
+        let real = devtabd::clock::SystemClock.now_ms();
+        h.clock.advance(real - 1_000_000);
+        let seen_at = h.clock.now_ms();
+        let late = seen_at + 60_000;
+        let root = h.root.clone();
+        with_answers(&h, move |c| match c {
+            Command::HistoryList { path } if path.as_path().ends_with("notes.txt") => Some(json!([
+                {"id": "a".repeat(64), "path": path.as_path(), "timestampMs": 5.0, "label": "External change", "size": 4},
+                {"id": "b".repeat(64), "path": path.as_path(), "timestampMs": late, "label": "External change", "size": 9},
+                {"id": "a".repeat(64), "path": path.as_path(), "timestampMs": late + 1, "label": "Deleted", "size": 4},
+            ])),
+            Command::HistoryListDir { .. } => Some(json!({"entries": [
+                {"id": "a".repeat(64), "path": root.join("notes.txt"), "timestampMs": 5.0, "label": "External change", "size": 4},
+                {"id": "b".repeat(64), "path": root.join("notes.txt"), "timestampMs": late, "label": "External change", "size": 9},
+            ], "deleted": [root.join("notes.txt")]})),
+            Command::HistoryContent { .. } => Some(json!("old\n")),
+            _ => None,
+        });
+        // Never seen: a gone path's server points are not served.
+        assert!(feed(&h, "notes.txt").is_empty());
+        // Seen as a regular file (a batch of events), then gone.
+        std::fs::write(h.root.join("notes.txt"), "old\n").unwrap();
+        created(&h, &["notes.txt"]);
+        h.sup.run_history_jobs();
+        std::fs::remove_file(h.root.join("notes.txt")).unwrap();
+        let points = feed(&h, "notes.txt");
+        let labels: Vec<&str> = points.iter().map(|p| p.1.as_str()).collect();
+        // The point after the last sight with new content stays out; "Deleted" with the seen content is served.
+        assert_eq!(labels, ["Deleted", "External change"], "{points:?}");
+        let project = h.result("history.project", json!({"project": PROJECT}));
+        assert_eq!(project["deleted"], json!(["notes.txt"]));
+        // Restore creates it again.
+        let point = points[1].2.clone();
+        let r = h.result(
+            "history.restore",
+            json!({"project": PROJECT, "path": "notes.txt", "point": point, "currentHash": null}),
+        );
+        assert_eq!(
+            std::fs::read_to_string(h.root.join("notes.txt")).unwrap(),
+            "old\n"
+        );
+        assert!(r["before"].is_null());
+        // A symlink seen at the path: nothing of the server's is served for it once it is gone.
+        std::fs::remove_file(h.root.join("notes.txt")).unwrap();
+        std::os::unix::fs::symlink("../outside/secret.txt", h.root.join("notes.txt")).unwrap();
+        created(&h, &["notes.txt"]);
+        h.sup.run_history_jobs();
+        std::fs::remove_file(h.root.join("notes.txt")).unwrap();
+        assert!(
+            feed(&h, "notes.txt").iter().all(|p| p.0 != "server"),
+            "{:?}",
+            feed(&h, "notes.txt")
+        );
+        assert_eq!(
+            code_of(&restore(&h, "notes.txt", &point, None)),
+            "not-found"
+        );
+    }
+
+    #[test]
+    fn the_baseline_and_the_reconciliation_after_a_stop_keep_what_changed_and_tell_the_gap() {
+        let h = Harness::mine("h-reconcile");
+        let real = devtabd::clock::SystemClock.now_ms();
+        h.clock.advance(real - 1_000_000 - 120_000);
+        let root = h.root.clone();
+        with_answers(&h, move |c| match c {
+            Command::VcsStatus => Some(json!([
+                {"path": root.join("src/app.txt"), "unstaged": "modified"},
+                {"path": root.join("src/new.txt"), "unstaged": "untracked"},
+                {"path": root.join("gone.txt"), "unstaged": "deleted"},
+                {"path": root.join("link-out"), "unstaged": "untracked"},
+                {"path": root.join(".env.local"), "unstaged": "untracked"},
+                {"path": root.join("config/app.key"), "unstaged": "untracked"},
+            ])),
+            _ => None,
+        });
+        std::fs::write(h.root.join(".env.local"), "TOKEN=x\n").unwrap();
+        std::fs::create_dir_all(h.root.join("config")).unwrap();
+        std::fs::write(h.root.join("config/app.key"), "KEY\n").unwrap();
+        // Added: a baseline of the uncommitted files (not the deleted one, not the symlink, never a secret).
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        let points = h.sup.snapshots.points(PROJECT);
+        let mut copied: Vec<(&str, &str)> = points
+            .iter()
+            .map(|p| (p.path.as_str(), p.label.as_str()))
+            .collect();
+        copied.sort_unstable();
+        assert_eq!(
+            copied,
+            [
+                ("src/app.txt", "Uncommitted when added"),
+                ("src/new.txt", "Uncommitted when added"),
+            ]
+        );
+        // The companion stops (it notes when), files change and go meanwhile, it starts again.
+        h.sup.history_watching();
+        let stopped = h.clock.now_ms();
+        h.clock.advance(120_000);
+        std::fs::write(h.root.join("src/new.txt"), "changed while away\n").unwrap();
+        std::fs::remove_file(h.root.join("src/app.txt")).unwrap();
+        h.result("events.subscribe", json!({"project": PROJECT}));
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        let gap = loop {
+            match h.recv() {
+                ServerFrame::Event { name, data, .. } if name == "history.gap" => break data,
+                ServerFrame::Event { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(gap["from"], stopped);
+        assert_eq!(gap["to"], h.clock.now_ms());
+        assert_eq!(gap["paths"], 2);
+        assert_eq!(
+            h.result(
+                "history.content",
+                json!({"project": PROJECT, "point": companion_point(&h, "src/new.txt", "Changed while away")})
+            )["text"],
+            "changed while away\n"
+        );
+        assert!(
+            feed(&h, "src/app.txt")
+                .iter()
+                .any(|p| p.1 == "Deleted while away")
+        );
+        let state = h.result("project.state", json!({"project": PROJECT}));
+        assert_eq!(
+            state["historyGaps"],
+            json!([{"from": stopped, "to": h.clock.now_ms()}])
+        );
+        assert_eq!(
+            h.result("history.file", params("src/new.txt"))["gaps"],
+            state["historyGaps"]
+        );
+        // Nothing changed: started again, no new copies; the gone file's point is not repeated.
+        let count = h.sup.snapshots.points(PROJECT).len();
+        h.sup.history_watching();
+        h.clock.advance(1000);
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        assert_eq!(h.sup.snapshots.points(PROJECT).len(), count);
+        // The journal names no path.
+        let journal = h.journal().join("\n");
+        assert!(!journal.contains("src/new.txt"));
+    }
+
+    #[test]
+    fn the_top_up_copies_what_the_server_leaves_out_and_never_a_secret_or_an_excluded_path() {
+        let h = Harness::mine("h-topup");
+        std::fs::create_dir_all(h.root.join("many")).unwrap();
+        let mut rels: Vec<String> = (0..450).map(|i| format!("many/f{i:03}.txt")).collect();
+        for r in &rels {
+            std::fs::write(h.root.join(r), format!("{r}\n")).unwrap();
+        }
+        // Within the first 400: a windows-1252 file (the server keeps only UTF-8) and a secret.
+        std::fs::write(h.root.join("many/latin.txt"), b"caf\xe9\n").unwrap();
+        std::fs::write(h.root.join("many/.env.local"), "TOKEN=x\n").unwrap();
+        rels.insert(0, "many/latin.txt".into());
+        rels.insert(1, "many/.env.local".into());
+        // Beyond 400: another secret and an excluded path.
+        std::fs::write(h.root.join("many/z.log"), "log\n").unwrap();
+        rels.push(".env".into());
+        rels.push("many/z.log".into());
+        let answer = h.admin_no_tty(
+            AdminRequest::HistoryExclude {
+                project: PROJECT.into(),
+                pattern: "*.log".into(),
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&answer), "ok");
+        let batch: Vec<&str> = rels.iter().map(String::as_str).collect();
+        created(&h, &batch);
+        h.sup.run_history_jobs();
+        let points = h.sup.snapshots.points(PROJECT);
+        let mut paths: Vec<&str> = points.iter().map(|p| p.path.as_str()).collect();
+        paths.sort_unstable();
+        let mut expected: Vec<String> = rels[400..]
+            .iter()
+            .filter(|r| r.as_str() != ".env" && r.as_str() != "many/z.log")
+            .cloned()
+            .collect();
+        expected.push("many/latin.txt".into());
+        expected.sort();
+        assert_eq!(paths, expected);
+        assert!(points.iter().all(|p| p.label == "External change"));
+        // The same batch again: nothing new (same content).
+        created(&h, &batch);
+        h.sup.run_history_jobs();
+        assert_eq!(h.sup.snapshots.points(PROJECT).len(), points.len());
+        // Every copy is a private file in a private folder.
+        use std::os::unix::fs::PermissionsExt;
+        let store = h
+            .home()
+            .join("Library/Application Support/DevTab.Dev/snapshots")
+            .join(PROJECT);
+        let mut stack = vec![store];
+        while let Some(dir) = stack.pop() {
+            assert_eq!(
+                std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let m = std::fs::symlink_metadata(e.path()).unwrap();
+                if m.is_dir() {
+                    stack.push(e.path());
+                } else {
+                    assert_eq!(
+                        m.permissions().mode() & 0o777,
+                        0o600,
+                        "{}",
+                        e.path().display()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_copies_stop_at_the_budget_and_say_so() {
+        let h = Harness::mine_with("h-budget", |c| c.limits.snapshot_budget_bytes = 1);
+        std::fs::write(h.root.join("big-enough.txt"), b"caf\xe9\n").unwrap();
+        created(&h, &["big-enough.txt"]);
+        h.sup.run_history_jobs();
+        // The first copy fits under a budget not yet reached; after it, nothing more is kept.
+        std::fs::write(h.root.join("second.txt"), b"th\xe9\n").unwrap();
+        created(&h, &["second.txt"]);
+        h.sup.run_history_jobs();
+        let points = h.sup.snapshots.points(PROJECT);
+        assert!(points.len() <= 1, "{points:?}");
+        let state = h.result("companion.state", json!({}));
+        assert!(
+            state["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p.as_str().unwrap().contains("reached their budget")),
+            "{state}"
+        );
+    }
+
+    #[test]
+    fn a_purge_asks_the_person_and_removes_only_the_project_s_history_folders() {
+        let h = Harness::mine("h-purge");
+        let base = hash(&h, "src/app.txt");
+        assert_eq!(
+            h.code(
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": base, "text": "x\n"}),
+            ),
+            "ok"
+        );
+        let layout = devtab_companion_api::layout::Layout::for_home(&h.home());
+        let history = layout.server_home().join("data/history");
+        let mine = history.join("0123456789abcdef");
+        let other = history.join("fedcba9876543210");
+        for (d, root) in [
+            (&mine, h.root.to_string_lossy().into_owned()),
+            (&other, "/elsewhere/app".into()),
+        ] {
+            std::fs::create_dir_all(d.join("blobs")).unwrap();
+            std::fs::write(d.join("project-root"), root).unwrap();
+            std::fs::write(d.join("index.jsonl"), "{}\n").unwrap();
+        }
+        let own = layout.snapshots().join(PROJECT);
+        assert!(own.exists());
+        // The page: no window in this version, so the command to run instead; nothing removed.
+        let e = h.error("history.requestPurge", json!({"project": PROJECT}));
+        assert_eq!(e.code, ErrorCode::ConfirmationUnavailable);
+        let command = e.data.unwrap()["command"].as_str().unwrap().to_owned();
+        assert!(command.starts_with("devtab history purge "), "{command}");
+        assert!(!command.contains("--yes"));
+        assert!(own.exists() && mine.exists());
+        // The terminal without a terminal to ask on and without --yes: refused, says --yes.
+        let answer = h.admin_no_tty(
+            AdminRequest::HistoryPurge {
+                project: PROJECT.into(),
+                yes: false,
+                tty: false,
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&answer), "confirmation-unavailable");
+        match &answer {
+            AdminResponse::Error { message, .. } => assert!(message.contains("--yes"), "{message}"),
+            other => panic!("{other:?}"),
+        }
+        // The person declines in the window: nothing removed.
+        let scripted = Arc::new(ScriptedConfirmer::answers([Outcome::No, Outcome::YES]));
+        h.script(scripted.clone());
+        assert_eq!(
+            h.code("history.requestPurge", json!({"project": PROJECT})),
+            "confirmation-declined"
+        );
+        assert!(own.exists() && mine.exists());
+        // Confirmed: the project's folders go, nothing else; the server closed and opened the project again.
+        h.clock.advance(60_000);
+        h.server.clear();
+        assert_eq!(
+            h.code("history.requestPurge", json!({"project": PROJECT})),
+            "ok"
+        );
+        assert!(!own.exists(), "the companion's copies are still there");
+        assert!(!mine.exists(), "the server's history folder is still there");
+        assert!(other.join("index.jsonl").exists());
+        assert_eq!(h.server.calls(), ["close_project", "open_project"]);
+        let shown = scripted.shown();
+        assert!(
+            shown
+                .iter()
+                .all(|r| r.asked == devtabd::confirm::Asked::PurgeHistory)
+        );
+        assert!(
+            shown[0]
+                .prompt
+                .lines
+                .iter()
+                .any(|l| l.contains("cannot be undone"))
+        );
+        assert!(h.sup.snapshots.points(PROJECT).is_empty());
+        assert!(feed(&h, "src/app.txt").iter().all(|p| p.0 == "commit"));
+        assert!(h.journal().iter().any(|l| l.contains("history.purge")));
+        // From the terminal with --yes; a removed project too, whose id is then forgotten.
+        let answer = h.admin_no_tty(
+            AdminRequest::Remove {
+                project: PROJECT.into(),
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&answer), "ok");
+        let answer = h.admin(
+            AdminRequest::HistoryPurge {
+                project: PROJECT.into(),
+                yes: true,
+                tty: false,
+            },
+            None,
+            &devtabd::confirm::TtyConfirmer::new(false, Box::new(NoPrompt)),
+        );
+        assert_eq!(h.admin_code(&answer), "ok", "{answer:?}");
+        assert!(devtabd::state::lock(&h.sup.config).removed.is_empty());
+        let answer = h.admin_no_tty(
+            AdminRequest::HistoryPurge {
+                project: PROJECT.into(),
+                yes: true,
+                tty: false,
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&answer), "not-found");
+    }
+
+    #[test]
+    fn exclude_and_include_change_only_the_project_s_patterns() {
+        let h = Harness::mine("h-exclude");
+        let ask = |request| h.admin_no_tty(request, None);
+        let exclude = |pattern: &str| AdminRequest::HistoryExclude {
+            project: PROJECT.into(),
+            pattern: pattern.into(),
+        };
+        let include = |pattern: &str| AdminRequest::HistoryInclude {
+            project: PROJECT.into(),
+            pattern: pattern.into(),
+        };
+        for bad in ["", "!x", "a/../b", ".git", "a/.GIT/x"] {
+            assert_eq!(h.admin_code(&ask(exclude(bad))), "refused", "{bad:?}");
+        }
+        assert_eq!(h.admin_code(&ask(include("*.log"))), "refused");
+        match ask(exclude("*.log")) {
+            AdminResponse::Ok { result } => assert_eq!(result["exclude"], json!(["*.log"])),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(h.admin_code(&ask(exclude("*.log"))), "ok");
+        assert_eq!(
+            devtabd::state::lock(&h.sup.config).history_exclude[PROJECT],
+            ["*.log"]
+        );
+        match ask(include("*.log")) {
+            AdminResponse::Ok { result } => assert_eq!(result["exclude"], json!([])),
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            devtabd::state::lock(&h.sup.config)
+                .history_exclude
+                .is_empty()
+        );
+        assert_eq!(
+            h.admin_code(&ask(AdminRequest::HistoryExclude {
+                project: "p_zzzzzzzzzz".into(),
+                pattern: "x".into()
+            })),
+            "not-found"
+        );
+        let lines = h.journal();
+        assert!(lines.iter().all(|l| !l.contains("*.log")), "{lines:?}");
     }
 }

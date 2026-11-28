@@ -1,9 +1,12 @@
-//! The store of "before" copies (§7.3) and the editing sessions that decide when one is taken (§8.6а, S16).
+//! The store of the companion's own copies (§7.3) and the editing sessions that decide when a "before" copy is
+//! taken (§8.6а, S16).
 //!
 //! `snapshots/<project id>/points.jsonl` lists the points (when, which path, why, the content's SHA-256 and size)
 //! and `snapshots/<project id>/blobs/` holds the contents ([`super::blob`]); folders 0700, files 0600. Every write
-//! from the browser records a point first. This stage keeps them; the history feed, restoring and cleaning up
-//! come with stage 7.
+//! from the browser records a point first; the baseline, the reconciliation after a stop and the top-up beyond the
+//! server's limits record theirs (`super::baseline`, `super::reconcile`, `super::topup`). Retention rewrites the
+//! index and removes the contents no point refers to any more (`super::retention`); a purge removes the project's
+//! folder (`super::purge`).
 //!
 //! A session is the supervisor's, never the page's: a file's session ends after `limits.editSessionMs` without a
 //! write to it. One copy is taken when a session starts, and another whenever the file on disk is no longer what the
@@ -39,9 +42,11 @@ pub struct Point {
     pub time_ms: u64,
     /// The canonical path relative to the project root.
     pub path: String,
-    /// `Before edit`, `Before save`, `Before create`, `Before rename`, `Before delete`.
+    /// `Before edit`, `Before save`, `Before create`, `Before rename`, `Before delete`, `Before rollback`,
+    /// `Before restore`, `Uncommitted when added`, `Uncommitted when made writable`, `Changed while away`,
+    /// `Deleted while away`, `External change`.
     pub label: String,
-    /// The method that wrote.
+    /// The method that wrote, or what took the copy (`baseline`, `reconcile`, `top-up`).
     pub method: String,
     /// `file`, `folder` or `none`.
     pub kind: String,
@@ -166,6 +171,86 @@ impl Store {
     /// The bytes kept for a point's content.
     pub fn content(&self, project: &str, sha256: &str) -> io::Result<Vec<u8>> {
         blob::get(&self.project_dir(project)?.join("blobs"), sha256)
+    }
+
+    /// The content of the latest point of each path that has one (`None` for a point without content).
+    pub fn last_contents(&self, project: &str) -> HashMap<String, Option<String>> {
+        let mut last = HashMap::new();
+        for p in self.points(project) {
+            last.insert(p.path, p.sha256);
+        }
+        last
+    }
+
+    /// The point a history point of the API names: its content (`None` for none), time and path.
+    pub fn find(
+        &self,
+        project: &str,
+        sha: Option<&str>,
+        time_ms: u64,
+        path: &str,
+    ) -> Option<Point> {
+        self.points(project)
+            .into_iter()
+            .rev()
+            .find(|p| p.time_ms == time_ms && p.path == path && p.sha256.as_deref() == sha)
+    }
+
+    /// Bytes the project's folder takes.
+    pub fn project_bytes(&self, project: &str) -> u64 {
+        self.project_dir(project).map_or(0, |d| tree_bytes(&d))
+    }
+
+    /// Keeps the points `keep` marks (it gets them oldest first) and removes the contents no kept point refers
+    /// to. Nothing changes when every point is kept. Returns how many points went.
+    pub fn retain(&self, project: &str, keep: &dyn Fn(&[Point]) -> Vec<bool>) -> io::Result<usize> {
+        let dir = self.project_dir(project)?;
+        let _guard = lock(&self.write);
+        let points = self.points(project);
+        let mask = keep(&points);
+        let removed = mask.iter().filter(|k| !**k).count();
+        if removed == 0 || mask.len() != points.len() {
+            return Ok(0);
+        }
+        let kept: Vec<&Point> = points
+            .iter()
+            .zip(&mask)
+            .filter_map(|(p, k)| k.then_some(p))
+            .collect();
+        let mut text = String::new();
+        for p in &kept {
+            text.push_str(&serde_json::to_string(p).map_err(io::Error::other)?);
+            text.push('\n');
+        }
+        crate::dirs::write_private(&dir.join("points.jsonl"), text.as_bytes())?;
+        let referenced: std::collections::HashSet<&str> =
+            kept.iter().filter_map(|p| p.sha256.as_deref()).collect();
+        blob::remove_unreferenced(&dir.join("blobs"), &referenced)?;
+        *lock(&self.used) = None;
+        Ok(removed)
+    }
+
+    /// Removes the project's folder: its points, contents and known state. Only the folder named by the project's
+    /// id directly in the store is removed, and only when it is a folder (not a symlink).
+    pub fn remove_project(&self, project: &str) -> io::Result<()> {
+        let dir = self.project_dir(project)?;
+        let _guard = lock(&self.write);
+        let result = match std::fs::symlink_metadata(&dir) {
+            Ok(m) if m.file_type().is_dir() => std::fs::remove_dir_all(&dir),
+            Ok(_) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the project's snapshot folder is not a folder",
+            )),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        };
+        *lock(&self.used) = None;
+        result
+    }
+
+    /// The store's own folder.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 }
 

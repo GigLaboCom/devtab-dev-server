@@ -12,8 +12,8 @@ use crate::methods::{
     FileText, FindParams, FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile,
     HistoryProject, HistoryProjectParams, LocationSummary, NoParams, PathParams, PointParams,
     ProjectParams, ProjectStateResult, ProjectSummary, RenameParams, RequestAddParams,
-    RequestAdded, RollbackParams, RolledBack, SaveParams, Saved, SearchDone, SearchFile,
-    SearchParams, TreeList, UndoParams, UndoneCommit, Written,
+    RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack, SaveParams, Saved,
+    SearchDone, SearchFile, SearchParams, TreeList, UndoParams, UndoneCommit, Written,
 };
 use schemars::{Schema, schema_for};
 use serde_json::{Value, json};
@@ -162,7 +162,8 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "history.file",
         scope: Scope::AnyProject,
-        summary: "The history points of one regular file inside the project.",
+        summary: "The history points of one file (regular, inside the project, or gone): the server's, the \
+                  companion's copies, commits; and the gaps.",
         params: || schema_for!(PathParams),
         result: || schema_for!(HistoryFile),
         stream: None,
@@ -170,7 +171,7 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "history.project",
         scope: Scope::AnyProject,
-        summary: "The history points of the whole project, page by page.",
+        summary: "The history points of the whole project, newest first, page by page; the files that are gone.",
         params: || schema_for!(HistoryProjectParams),
         result: || schema_for!(HistoryProject),
         stream: None,
@@ -181,6 +182,23 @@ pub const METHODS: &[MethodInfo] = &[
         summary: "The text of one history point.",
         params: || schema_for!(PointParams),
         result: || schema_for!(HistoryContent),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.restore",
+        scope: Scope::MineProject,
+        summary: "Writes a history point's version over the file (or creates it again), after a copy \"Before \
+                  restore\" of what is there.",
+        params: || schema_for!(RestoreParams),
+        result: || schema_for!(Restored),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.requestPurge",
+        scope: Scope::AnyProject,
+        summary: "Asks the person to delete the project's local history (the server's and the companion's copies).",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(Empty),
         stream: None,
     },
     MethodInfo {
@@ -321,8 +339,12 @@ pub const WRITE_METHODS: &[&str] = &[
 ];
 
 /// The methods that write with the companion's own git (and `git.rollback`, which also writes files). Every one
-/// needs a writable ("mine") project. There is no push, no restore from history and nothing that trusts.
+/// needs a writable ("mine") project. There is no push and nothing that trusts.
 pub const GIT_WRITE_METHODS: &[&str] = &["git.commit", "git.rollback", "git.undoCommit"];
+
+/// The method that writes a file from its history. It needs a writable ("mine") project. Deleting the history is
+/// not a write of the page: `history.requestPurge` asks the person, who decides outside the browser.
+pub const HISTORY_WRITE_METHODS: &[&str] = &["history.restore"];
 
 /// The names of every method, as `welcome.methods` lists them.
 pub fn method_names() -> Vec<String> {
@@ -484,11 +506,12 @@ pub fn api_markdown() -> String {
          resolved, names compared after Unicode NFC and case folding): a path that leads out of the project is \
          `outside-project`; any segment that folds to `.git` — `.GIT`, `.Git`, a symlink into `.git` — is \
          `protected-path` and never read or listed. History points are served only for regular files inside the \
-         project.\n\n",
+         project, and for files that are gone (see History).\n\n",
     );
     classes_sections(&mut s);
     writes_section(&mut s);
     git_section(&mut s);
+    history_section(&mut s);
     reference_tables(&mut s);
     s
 }
@@ -610,6 +633,52 @@ fn git_section(s: &mut String) {
     );
 }
 
+/// The section of `docs/api.md` about the history: the feed, restoring, purging.
+fn history_section(s: &mut String) {
+    s.push_str("## History\n\n");
+    s.push_str(
+        "**The feed** merges three sources. `server`: the local history of the companion's server — `External \
+         change` (a change on disk, the bytes as they were, when they are UTF-8 text of at most 2 MiB), `Saved` (a \
+         save through the document layer: its text, with `\\n` line ends, without a byte order mark), `Deleted`; \
+         kept only while the project is open, at most 500 paths of one batch of file events, five working days and \
+         512 MiB per project. `companion`: the companion's own copies of what the server does not keep — `Before \
+         save`, `Before edit`, `Before rename`, `Before delete`, `Before create`, `Before rollback`, `Before restore` \
+         (the bytes before each write from the page; `Before create` without content); `Uncommitted when added` and \
+         `Uncommitted when made writable` (the files with uncommitted changes when the project was added or made \
+         writable); `Changed while away` and `Deleted while away` (what changed while the companion was not \
+         running, found when it started again); `External change` (what the server left out: a batch of more than \
+         400 paths from the 401st on, files above 2 MiB up to the text limit, files that are not UTF-8). Its copies \
+         leave out `.git`, files git ignores, secrets, binary files and files above the text limit, and what the \
+         person excludes (`devtab history exclude`). `commit`: the commits that changed the file (the last 100).\n\n\
+         **Points** are opaque: pass them back to `history.content`, `diff.sides` (`base: {point}`) and \
+         `history.restore`. A point is served only while its path is a regular file inside the project; a symlink \
+         at the path serves none of them (`not-found`). For a file that is gone, the companion's copies and the \
+         commits are served, and the server's points only when the companion itself saw a regular file there (and \
+         never a symlink). `history.content` of a companion copy has `\\n` line ends; a copy that is not UTF-8 reads \
+         as `windows-1252`. `history.project` is newest first, at most `limits.maxHistoryPage` points a page; \
+         `next` is the cursor of the next page (stable while new points arrive); `since` keeps points at or after a \
+         time; `deleted` lists the files with history that are gone.\n\n\
+         **Gaps.** The companion keeps its history only while it runs. When it starts again (and when the server \
+         restarts, and when a removed project is added again), it reconciles: files changed since it last watched \
+         get a copy `Changed while away`, files gone a point `Deleted while away`, and the stretch becomes a gap — \
+         the event `history.gap {from, to, paths}` to the pages subscribed to the project, `history.file.gaps` and \
+         `project.state.historyGaps`. Versions in between that were overwritten before the companion returned are \
+         not anywhere.\n\n\
+         **`history.restore`** works only in a `mine` project and goes through the write policy of the writes \
+         (`secret-file`, `protected-path`, `outside-project`, `disk-low`, `rate-limited`). `currentHash` is the hash \
+         of the file's text as the page showed it (null for a file that is gone); a file changed since is \
+         `conflict`. Before it writes, the companion always keeps a copy `Before restore` of what is there; \
+         `before` names it, and restoring it undoes the restore. The whole file is replaced through the server's \
+         document layer: it keeps its encoding, byte order mark and line ends; a file that is gone is created again \
+         with its folders (UTF-8, LF). A companion copy that is not UTF-8 goes back only into a `windows-1252` file \
+         (`not-encodable` otherwise). A point of another file, or one S6 does not serve, is `not-found`.\n\n\
+         **`history.requestPurge`** asks the person to delete the project's local history: the server's history \
+         folder of the project and the companion's copies; the project is closed in the server and opened again. \
+         The page cannot answer: this version has no window, so it answers `confirmation-unavailable` with \
+         `data.command` (`devtab history purge <folder>`), which asks on the terminal.\n\n",
+    );
+}
+
 /// The tables of methods, events and errors of `docs/api.md`.
 fn reference_tables(s: &mut String) {
     s.push_str("## Methods\n\n| Method | Scope | What it does |\n|---|---|---|\n");
@@ -623,9 +692,9 @@ fn reference_tables(s: &mut String) {
         let _ = writeln!(s, "| `{}` | {scope} | {}{stream} |", m.name, m.summary);
     }
     s.push_str(
-        "\nA method not in this table — including push and restoring from history, which later versions of the \
-         companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion \
-         offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.\n\n",
+        "\nA method not in this table — including push, which a later version of the companion adds — is answered \
+         with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: \
+         `contract/companion-api-v1/methods/<method>.schema.json`.\n\n",
     );
     s.push_str("## Events\n\n| Event | When |\n|---|---|\n");
     for e in EVENTS {
@@ -634,7 +703,7 @@ fn reference_tables(s: &mut String) {
     s.push_str("\n## Errors\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n");
     for c in ErrorCode::ALL {
         let since = if c.since() == "write" {
-            "later (push, restore)"
+            "later (push, pause)"
         } else {
             "this version"
         };
@@ -667,10 +736,30 @@ mod tests {
     }
 
     #[test]
-    fn only_the_file_and_git_writes_write_and_each_needs_a_writable_project() {
-        // Stage 5 added the writes of files, stage 6 the git writes (commit, rollback, undo); push, restore and
-        // trust are still not methods.
+    fn only_the_file_git_and_history_writes_write_and_each_needs_a_writable_project() {
+        // Stage 5 added the writes of files, stage 6 the git writes (commit, rollback, undo), stage 7 the restore
+        // from history; push and trust are still not methods, and purging the history is a request to the person.
         for m in METHODS {
+            let history_writes = m.name.starts_with("history.")
+                && [
+                    "restore", "put", "write", "save", "set", "delete", "purge", "label",
+                ]
+                .iter()
+                .any(|w| m.name.to_ascii_lowercase().contains(w));
+            if m.name == "history.requestPurge" {
+                assert_eq!(m.scope, Scope::AnyProject);
+            } else {
+                assert_eq!(
+                    history_writes,
+                    HISTORY_WRITE_METHODS.contains(&m.name),
+                    "{}",
+                    m.name
+                );
+            }
+            if HISTORY_WRITE_METHODS.contains(&m.name) {
+                assert_eq!(m.scope, Scope::MineProject, "{}", m.name);
+                continue;
+            }
             let writes = ["save", "create", "delete", "rename"]
                 .iter()
                 .any(|w| m.name.contains(w));
@@ -693,6 +782,8 @@ mod tests {
                 assert!(!m.name.contains(word), "{} looks like a write", m.name);
             }
         }
+        assert_eq!(HISTORY_WRITE_METHODS, ["history.restore"]);
+        assert!(METHODS.iter().any(|m| m.name == "history.restore"));
         assert_eq!(
             METHODS
                 .iter()

@@ -1,0 +1,41 @@
+The Projects page shows every earlier version of a file it can find: the local history of the
+companion's server (changes on disk and saves, while the companion runs), the companion's own copies
+(before each write from the page; the files with uncommitted changes when a project is added or made
+writable; what changed while the companion was not running, found when it starts again; what the
+server leaves out), and the commits. In a writable project the page can put a version back; a copy
+of what was there is kept first.
+
+The companion's copies leave out .git, files git ignores, secrets (.env, keys, …), binary files and
+files above 5 MiB; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application
+Support/DevTab.Dev/ (server-home/data/history/ and snapshots/), readable only by you, for five
+working days and at most 512 MiB per project, 2 GiB for all copies together.
+
+  devtab history purge     delete a project's local history (the server's and the companion's
+  copies)
+  devtab history exclude   leave paths matching a pattern out of a project's automatic copies
+  devtab history include   take such a pattern back
+
+What changes on this machine: `purge` deletes the project's history folders; `exclude` and `include`
+write config.toml.
+
+To undo: `include` takes back an `exclude`; a purge cannot be undone.
+
+Usage: devtab history <COMMAND>
+
+Commands:
+  purge    Delete a project's local history: the server's and the companion's copies of its files
+  exclude  Leave paths matching a pattern out of a project's automatic copies
+  include  Take back a pattern excluded from a project's automatic copies
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ cd ~/code/app && devtab history purge
+  $ devtab history exclude --project ~/code/app 'logs/'
+  $ devtab history include --project ~/code/app 'logs/'
+
+Exit codes: 0 done; 1 no such project, or the pattern is refused (the message says why); 3 not
+confirmed; 4 the companion is not running.

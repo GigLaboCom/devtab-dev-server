@@ -44,6 +44,20 @@ pub struct ProjectChanged {
 #[serde(deny_unknown_fields)]
 pub struct ProjectsChanged {}
 
+/// `history.gap`: the companion did not watch the project from `from` to `to` (it was stopped, the server
+/// restarted, or the project was removed); on its return it reconciled the files and kept copies of `paths` files
+/// changed or gone meanwhile. The history may miss versions in between.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryGap {
+    /// When the companion last watched the project (ms since the epoch).
+    pub from: u64,
+    /// When it watched again.
+    pub to: u64,
+    /// Files changed or gone in between that the companion kept a point of.
+    pub paths: u64,
+}
+
 /// The events this companion sends: name, what it means, and the schema of its data.
 pub struct EventInfo {
     pub name: &'static str,
@@ -71,6 +85,12 @@ pub const EVENTS: &[EventInfo] = &[
         name: "project.changed",
         summary: "The project's class or state changed (for example, its folder went missing).",
         schema: || schemars::schema_for!(ProjectChanged),
+    },
+    EventInfo {
+        name: "history.gap",
+        summary: "The companion did not watch the project for a while (stopped, server restarted, project removed); \
+                  it reconciled the files on its return: the history may miss versions from `from` to `to`.",
+        schema: || schemars::schema_for!(HistoryGap),
     },
     EventInfo {
         name: "projects.changed",

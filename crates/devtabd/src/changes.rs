@@ -16,7 +16,9 @@ use crate::policy::classes::{self, Channel, Need, RootFacts};
 use crate::policy::locations::{self, FolderRules};
 use crate::policy::roots::{self, RootRules};
 use crate::state::{Supervisor, lock};
-use devtab_companion_api::admin::{EnvShown, LocationLine, ProjectEnvLine, Trusted};
+use devtab_companion_api::admin::{
+    EnvShown, HistoryPatterns, LocationLine, ProjectEnvLine, Purged, Trusted,
+};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::events::ProjectChanged;
 use devtab_companion_api::methods::{CreatedVia, LocationMode, ProjectClass, Via};
@@ -217,7 +219,7 @@ impl Supervisor {
         drop(config);
         for entry in &entries {
             if !before.contains_key(&entry.id) {
-                self.open_project(entry);
+                self.open_project_as(entry, Some(crate::snapshots::Opened::Added));
             }
         }
         let channel = ctx.journal_channel();
@@ -255,6 +257,14 @@ impl Supervisor {
                     "by": by,
                 })),
             );
+            if was.is_some_and(|w| w.0 != ProjectClass::Mine) && *class == ProjectClass::Mine {
+                // Made writable: a baseline of what is uncommitted (§7.2).
+                self.queue_history(crate::snapshots::worker::Job::Opened(
+                    id.clone(),
+                    crate::snapshots::Opened::MadeWritable,
+                    None,
+                ));
+            }
             if was.is_some()
                 && let Ok(data) = serde_json::to_value(ProjectChanged {
                     class: Some(*class),
@@ -1154,6 +1164,175 @@ impl Supervisor {
             Some(json!({"pathEntries": entries, "vars": names})),
         );
         Ok(self.env_shown())
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // History
+
+    /// A project for the history's commands: added (by id or root), or removed with its id remembered. Returns the
+    /// id, the canonical root and whether it is added.
+    fn history_project(&self, key: &str) -> Result<(String, PathBuf, bool)> {
+        if let Ok(id) = self.find_project(key) {
+            let root = lock(&self.config)
+                .project(&id)
+                .map(|p| p.root.clone())
+                .ok_or_else(|| ChangeError::Failed("the project went away meanwhile".into()))?;
+            return Ok((id, root, true));
+        }
+        let config = lock(&self.config);
+        let root = std::fs::canonicalize(key).ok();
+        config
+            .removed
+            .iter()
+            .find(|r| {
+                r.id == key
+                    || root.as_ref().is_some_and(|c| *c == r.root)
+                    || r.root == Path::new(key)
+            })
+            .map(|r| (r.id.clone(), r.root.clone(), false))
+            .ok_or_else(|| ChangeError::Api(ErrorBody::new(ErrorCode::NotFound, "no such project")))
+    }
+
+    /// `history.requestPurge` (after the person's confirmation) and `devtab history purge` (asked on the terminal
+    /// unless `yes`): closes the project in the server, removes the server's history folder of the project and the
+    /// companion's copies, and opens the project again. Nothing outside those two folders is touched
+    /// (`snapshots::purge`). A removed project's remembered id is forgotten with its history.
+    pub fn purge_history(&self, key: &str, ctx: &Ctx<'_>, yes: bool) -> Result<Purged> {
+        let (id, root, added) = self.history_project(key)?;
+        let display = self.display(&root);
+        if !yes || ctx.browser() {
+            let command = if ctx.browser() {
+                format!("devtab history purge {}", shell_word(&display))
+            } else {
+                format!("devtab history purge {} --yes", shell_word(&display))
+            };
+            let _busy = self.gate(ctx, &command)?;
+            let subject = Subject {
+                display_path: display.clone(),
+                ..Subject::default()
+            };
+            self.ask(
+                ctx,
+                Asked::PurgeHistory,
+                &subject,
+                &root.to_string_lossy(),
+                &command,
+            )?;
+        }
+        let _turn = lock(&self.history_turn);
+        self.history_jobs.forget_project(&id);
+        let window = devtab_server_client::Window::for_project(&id);
+        if added && let Some(window) = &window {
+            let _ = self
+                .server
+                .invoke(window, &devtab_server_client::Command::CloseProject);
+            // Not watched while its history is removed: the minute's note must not write into it.
+            lock(&self.runtime).remove(&id);
+        }
+        let removed =
+            crate::snapshots::purge::remove_server_history(&self.layout.server_home(), &root);
+        let own = self.history.purge(self, &id);
+        let reopen = if added {
+            lock(&self.config).project(&id).cloned()
+        } else {
+            None
+        };
+        if let Some(entry) = &reopen {
+            self.open_project_as(entry, None);
+        }
+        let (Ok(server_folders), Ok(())) = (removed, own) else {
+            self.log.warn(&format!(
+                "history purge {id}: a folder could not be removed"
+            ));
+            return Err(ChangeError::Failed(
+                "the history could not be removed completely; see `devtab doctor`".into(),
+            ));
+        };
+        if !added {
+            self.change(ctx, "history.purge", ctx.journal_channel(), |cfg| {
+                cfg.removed.retain(|r| r.id != id);
+                cfg.history_exclude.remove(&id);
+                Ok(())
+            })?;
+        }
+        self.journal.record_detail(
+            ctx.journal_channel(),
+            "history.purge",
+            Some(&id),
+            "ok",
+            0,
+            Some(json!({"serverFolders": server_folders, "by": if yes && !ctx.browser() { "yes" } else { "confirmed" }})),
+        );
+        Ok(Purged {
+            id,
+            display_path: display,
+            server_folders,
+            added,
+        })
+    }
+
+    /// `devtab history exclude|include`: a pattern the project's automatic copies leave out, or take it back.
+    pub fn history_exclude(
+        &self,
+        key: &str,
+        raw: &str,
+        include: bool,
+        ctx: &Ctx<'_>,
+    ) -> Result<HistoryPatterns> {
+        use crate::snapshots::exclude::{MAX_PATTERNS, check_pattern};
+        let (id, root, _) = self.history_project(key)?;
+        let pattern = check_pattern(raw).map_err(|e| ChangeError::Refused(e.0.to_owned()))?;
+        let method = if include {
+            "history.include"
+        } else {
+            "history.exclude"
+        };
+        self.change(ctx, method, ctx.journal_channel(), |cfg| {
+            let list = cfg.history_exclude.entry(id.clone()).or_default();
+            if include {
+                if !list.contains(&pattern) {
+                    let now = if list.is_empty() {
+                        "nothing is excluded".to_owned()
+                    } else {
+                        format!("excluded now: {}", list.join(", "))
+                    };
+                    return Err(ChangeError::Refused(format!(
+                        "`{pattern}` is not excluded ({now}); the default exclusions (.git, ignored files, secrets, \
+                         binary and large files) cannot be taken back"
+                    )));
+                }
+                list.retain(|p| *p != pattern);
+            } else if !list.contains(&pattern) {
+                if list.len() >= MAX_PATTERNS {
+                    return Err(ChangeError::Refused(format!(
+                        "a project has at most {MAX_PATTERNS} patterns; take one back first"
+                    )));
+                }
+                list.push(pattern.clone());
+            }
+            if list.is_empty() {
+                cfg.history_exclude.remove(&id);
+            }
+            Ok(())
+        })?;
+        let exclude = lock(&self.config)
+            .history_exclude
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        self.journal.record_detail(
+            ctx.journal_channel(),
+            method,
+            Some(&id),
+            "ok",
+            0,
+            Some(json!({"patterns": exclude.len()})),
+        );
+        Ok(HistoryPatterns {
+            id,
+            display_path: self.display(&root),
+            exclude,
+        })
     }
 }
 

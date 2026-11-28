@@ -1,0 +1,43 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-history 1  "devtab-history " 
+.SH NAME
+devtab\-history \- The local history of your projects: delete a project\*(Aqs, choose what the companion\*(Aqs copies leave out
+.SH SYNOPSIS
+\fBdevtab history\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+The Projects page shows every earlier version of a file it can find: the local history of the companion\*(Aqs server (changes on disk and saves, while the companion runs), the companion\*(Aqs own copies (before each write from the page; the files with uncommitted changes when a project is added or made writable; what changed while the companion was not running, found when it starts again; what the server leaves out), and the commits. In a writable project the page can put a version back; a copy of what was there is kept first.
+.PP
+The companion\*(Aqs copies leave out .git, files git ignores, secrets (.env, keys, …), binary files and files above 5 MiB; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application Support/DevTab.Dev/ (server\-home/data/history/ and snapshots/), readable only by you, for five working days and at most 512 MiB per project, 2 GiB for all copies together.
+.PP
+  devtab history purge     delete a project\*(Aqs local history (the server\*(Aqs and the companion\*(Aqs copies)
+  devtab history exclude   leave paths matching a pattern out of a project\*(Aqs automatic copies
+  devtab history include   take such a pattern back
+.PP
+What changes on this machine: `purge` deletes the project\*(Aqs history folders; `exclude` and `include` write config.toml.
+.PP
+To undo: `include` takes back an `exclude`; a purge cannot be undone.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH SUBCOMMANDS
+.TP
+devtab\-history\-purge(1)
+Delete a project\*(Aqs local history: the server\*(Aqs and the companion\*(Aqs copies of its files
+.TP
+devtab\-history\-exclude(1)
+Leave paths matching a pattern out of a project\*(Aqs automatic copies
+.TP
+devtab\-history\-include(1)
+Take back a pattern excluded from a project\*(Aqs automatic copies
+.TP
+devtab\-history\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH EXTRA
+Examples:
+  $ cd ~/code/app && devtab history purge
+  $ devtab history exclude \-\-project ~/code/app \*(Aqlogs/\*(Aq
+  $ devtab history include \-\-project ~/code/app \*(Aqlogs/\*(Aq
+
+Exit codes: 0 done; 1 no such project, or the pattern is refused (the message says why); 3 not confirmed; 4 the companion is not running.

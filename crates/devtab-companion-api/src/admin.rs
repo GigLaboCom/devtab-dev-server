@@ -80,6 +80,19 @@ pub enum AdminRequest {
     /// Run a writable project's `pre-commit` hook as a commit would (`devtab doctor --commit`): the composed
     /// environment, a temporary index holding HEAD, the time limit.
     DoctorCommit { project: String },
+    /// Delete a project's local history (the server's and the companion's copies), by its root (absolute) or id —
+    /// also of a removed project whose id is remembered. Asked on the terminal unless `yes`.
+    HistoryPurge {
+        project: String,
+        #[serde(default)]
+        yes: bool,
+        #[serde(default)]
+        tty: bool,
+    },
+    /// Leave paths matching `pattern` out of a project's automatic copies.
+    HistoryExclude { project: String, pattern: String },
+    /// Take an excluded pattern back.
+    HistoryInclude { project: String, pattern: String },
     /// Accept the page's requests for a confirmation again (after three declines in ten minutes).
     ResumeRequests,
     /// What `devtab doctor` checks inside the supervisor.
@@ -271,4 +284,27 @@ pub struct Check {
     pub level: String,
     pub name: String,
     pub detail: String,
+}
+
+/// `history-purge`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Purged {
+    pub id: String,
+    pub display_path: String,
+    /// The server's history folders removed (normally one; none when it had kept nothing).
+    pub server_folders: usize,
+    /// Whether the project is still added (it was opened again); false for a removed project, whose id is now
+    /// forgotten.
+    pub added: bool,
+}
+
+/// `history-exclude`, `history-include`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPatterns {
+    pub id: String,
+    pub display_path: String,
+    /// The patterns the project's automatic copies leave out now, besides the defaults.
+    pub exclude: Vec<String>,
 }

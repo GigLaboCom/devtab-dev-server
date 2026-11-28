@@ -1,0 +1,687 @@
+//! The history (§4.6, §7.5, §7.6): `history.file`, `history.project`, `history.content`, `history.restore`,
+//! `history.requestPurge`. The feed merges three sources: the server's local history (`source: server`), the
+//! companion's own copies (`companion`, see `snapshots`) and the commits that changed the file (`commit`).
+//!
+//! S6: the server snapshots the *target* of a symlink into its history (a symlink inside the project to a file
+//! outside it becomes a point holding that file). So a point is listed, read, compared and restored only while its
+//! path is, by `lstat`, a regular file inside the root. A path that is gone: the companion's copies and commits are
+//! served (they never hold a symlink's target); the server's points only when the companion itself saw a regular
+//! file there and never a symlink, and only up to shortly after it last saw one (or with the same content as such a
+//! point). `history.content` checks that a server point's id is really in that path's history (ids are content
+//! hashes, so an id alone could name a symlink's snapshot).
+//!
+//! Points are opaque to the page: `s:<server id>@<ms>:<path in hex>` for the server's history,
+//! `c:<sha256>@<ms>:<path in hex>` for the companion's copies (`c:none@…` for a point without content),
+//! `g:<commit>@<ms>:<path in hex>` for commits that changed the file.
+
+use super::conn::Cancel;
+use super::{Call, internal, invalid_field, params, to_value};
+use crate::changes::{Caller, ChangeError, Ctx};
+use crate::policy::paths::{self, RelPath, Resolved, not_found};
+use crate::policy::secrets::is_secret;
+use crate::snapshots::known::Known;
+use crate::snapshots::store;
+use devtab_companion_api::errors::{ErrorBody, ErrorCode};
+use devtab_companion_api::methods::{
+    Empty, Gap, HistoryContent, HistoryFile, HistoryPoint, HistoryProject, HistoryProjectParams,
+    PathParams, PointParams, PointSource, ProjectParams, ProjectPoint, RestoreParams, Restored,
+};
+use devtab_server_client::commands::Rev;
+use devtab_server_client::types::{Commit, DirectoryHistory, HistoryEntry};
+use devtab_server_client::{Command, pin::hex};
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::PoisonError;
+
+/// A decoded history point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Point {
+    pub source: PointSource,
+    /// Server content id, commit id or the SHA-256 of a copy: lowercase hex; `none` for a copy without content.
+    pub id: String,
+    pub time_ms: u64,
+    /// The canonical project-relative path.
+    pub rel: String,
+}
+
+impl Point {
+    pub fn encode(&self) -> String {
+        let kind = match self.source {
+            PointSource::Server => 's',
+            PointSource::Companion => 'c',
+            PointSource::Commit => 'g',
+        };
+        format!(
+            "{kind}:{}@{}:{}",
+            self.id,
+            self.time_ms,
+            hex(self.rel.as_bytes())
+        )
+    }
+
+    pub fn decode(s: &str) -> Option<Self> {
+        if s.len() > 16_384 {
+            return None;
+        }
+        let (kind, rest) = s.split_once(':')?;
+        let source = match kind {
+            "s" => PointSource::Server,
+            "c" => PointSource::Companion,
+            "g" => PointSource::Commit,
+            _ => return None,
+        };
+        let (id, rest) = rest.split_once('@')?;
+        let (ms, path_hex) = rest.split_once(':')?;
+        let hex_id = |min: usize| {
+            (min..=64).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        let id_ok = match source {
+            PointSource::Companion => id == "none" || (id.len() == 64 && hex_id(64)),
+            _ => hex_id(7),
+        };
+        let ms_ok = !ms.is_empty() && ms.len() <= 16 && ms.bytes().all(|b| b.is_ascii_digit());
+        if !id_ok || !ms_ok || path_hex.is_empty() || path_hex.len() % 2 != 0 {
+            return None;
+        }
+        let bytes: Option<Vec<u8>> = (0..path_hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(path_hex.get(i..i + 2)?, 16).ok())
+            .collect();
+        let rel = String::from_utf8(bytes?).ok()?;
+        Some(Self {
+            source,
+            id: id.to_owned(),
+            time_ms: ms.parse().ok()?,
+            rel,
+        })
+    }
+
+    /// The API's point of one of the companion's own copies.
+    pub fn of_copy(p: &store::Point) -> Self {
+        Self {
+            source: PointSource::Companion,
+            id: p.sha256.clone().unwrap_or_else(|| "none".to_owned()),
+            time_ms: p.time_ms,
+            rel: p.path.clone(),
+        }
+    }
+}
+
+fn ms(t: Option<f64>) -> u64 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    t.map_or(0, |t| {
+        if t.is_finite() && t > 0.0 {
+            t as u64
+        } else {
+            0
+        }
+    })
+}
+
+fn snapshot(e: &HistoryEntry) -> bool {
+    e.kind.as_deref() != Some("label") && !e.id.is_empty()
+}
+
+/// A path's history as S6 allows it now.
+pub enum PathNow {
+    /// A regular file inside the root.
+    File(Resolved),
+    /// Nothing there now (the folders on the way resolve inside the root).
+    Gone(Resolved),
+}
+
+impl PathNow {
+    pub fn resolved(&self) -> &Resolved {
+        match self {
+            PathNow::File(r) | PathNow::Gone(r) => r,
+        }
+    }
+}
+
+/// Where `rel` stands now: a regular file, gone, or (a symlink, a folder, outside) `not-found`.
+pub fn path_now(root: &std::path::Path, rel: &RelPath) -> Result<PathNow, ErrorBody> {
+    if let Ok(r) = paths::regular_file_for_history(root, rel) {
+        return Ok(PathNow::File(r));
+    }
+    match paths::resolve_maybe_missing(root, rel) {
+        Ok((r, false)) => Ok(PathNow::Gone(r)),
+        _ => Err(not_found()),
+    }
+}
+
+/// The server points of a gone path that S6 allows: those up to shortly after the companion last saw a regular
+/// file there, and those with the same content as one of them; none after it saw a symlink there.
+fn gone_server_points<'a>(
+    known: &Known,
+    rel: &str,
+    entries: impl Iterator<Item = &'a HistoryEntry> + Clone,
+) -> Vec<&'a HistoryEntry> {
+    let Some(until) = known.deleted_served_until(rel) else {
+        return Vec::new();
+    };
+    let ids: BTreeSet<&str> = entries
+        .clone()
+        .filter(|e| ms(e.timestamp_ms) <= until)
+        .map(|e| e.id.as_str())
+        .collect();
+    entries.filter(|e| ids.contains(e.id.as_str())).collect()
+}
+
+/// The content of a point: a text (server, commit) or the bytes of a copy.
+pub enum Content {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+/// The text of a copy's bytes, with `\n` line ends and without a byte order mark: UTF-8, or else `windows-1252`
+/// (every byte has a character there). The second value says whether it was UTF-8.
+pub fn copy_text(bytes: &[u8]) -> (String, bool) {
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let (text, utf8) = match std::str::from_utf8(body) {
+        Ok(t) => (t.to_owned(), true),
+        Err(_) => (body.iter().map(|&b| windows_1252(b)).collect(), false),
+    };
+    let text = if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text
+    };
+    (text, utf8)
+}
+
+fn windows_1252(b: u8) -> char {
+    const HIGH: [u32; 32] = [
+        0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+        0x2039, 0x0152, 0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+        0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+    ];
+    match b {
+        0x80..=0x9F => char::from_u32(HIGH[usize::from(b - 0x80)]).unwrap_or('\u{fffd}'),
+        _ => char::from(b),
+    }
+}
+
+/// The content of a point after the S6 checks on its path; `not-found` when S6 or the store does not have it.
+pub fn point_content(call: &Call, point: &Point) -> Result<(Content, PathNow), ErrorBody> {
+    let project = call.project()?;
+    let rel = paths::parse(&point.rel, &call.sup.limits).map_err(|_| not_found())?;
+    let now = path_now(&project.root, &rel)?;
+    let file = now.resolved();
+    if file.canonical_rel != point.rel {
+        return Err(not_found());
+    }
+    let content = match point.source {
+        PointSource::Commit => {
+            let rev = Rev::commit(&point.id).ok_or_else(not_found)?;
+            match call.invoke(&Command::VcsFileAt {
+                path: file.abs.clone(),
+                rev,
+            })? {
+                Value::String(t) => Content::Text(t),
+                _ => return Err(not_found()),
+            }
+        }
+        PointSource::Server => {
+            let entries: Vec<HistoryEntry> = call.invoke_as(&Command::HistoryList {
+                path: file.abs.clone(),
+            })?;
+            let abs_text = file.abs.as_path().to_string_lossy().into_owned();
+            let of_path: Vec<&HistoryEntry> = entries
+                .iter()
+                .filter(|e| snapshot(e) && e.path == abs_text)
+                .collect();
+            let allowed: Vec<&HistoryEntry> = match &now {
+                PathNow::File(_) => of_path,
+                PathNow::Gone(_) => {
+                    let known = call.sup.history.known(&project.id);
+                    gone_server_points(&known, &point.rel, of_path.into_iter())
+                }
+            };
+            if !allowed
+                .iter()
+                .any(|e| e.id == point.id && ms(e.timestamp_ms) == point.time_ms)
+            {
+                return Err(not_found());
+            }
+            Content::Text(call.invoke_as::<String>(&Command::HistoryContent {
+                id: point.id.clone(),
+            })?)
+        }
+        PointSource::Companion => {
+            let sha = (point.id != "none").then_some(point.id.as_str());
+            let found = call
+                .sup
+                .snapshots
+                .find(&project.id, sha, point.time_ms, &point.rel)
+                .ok_or_else(not_found)?;
+            let sha = found.sha256.ok_or_else(not_found)?;
+            Content::Bytes(
+                call.sup
+                    .history
+                    .content(&call.sup, &project.id, &sha)
+                    .map_err(|_| not_found())?,
+            )
+        }
+    };
+    let size = match &content {
+        Content::Text(t) => t.len() as u64,
+        Content::Bytes(b) => b.len() as u64,
+    };
+    if size > call.sup.limits.max_text_bytes {
+        return Err(super::files::too_large(
+            size,
+            call.sup.limits.max_text_bytes,
+        ));
+    }
+    Ok((content, now))
+}
+
+/// The text of a point, after the S6 checks on its path.
+pub fn point_text(call: &Call, point: &Point) -> Result<String, ErrorBody> {
+    Ok(match point_content(call, point)?.0 {
+        Content::Text(t) => t,
+        Content::Bytes(b) => copy_text(&b).0,
+    })
+}
+
+fn gaps(call: &Call, project: &str) -> Vec<Gap> {
+    call.sup
+        .history
+        .known(project)
+        .gaps
+        .iter()
+        .map(|g| Gap {
+            from: g.from,
+            to: g.to,
+        })
+        .collect()
+}
+
+fn copy_point(p: &store::Point) -> HistoryPoint {
+    HistoryPoint {
+        point: Point::of_copy(p).encode(),
+        label: p.label.clone(),
+        source: PointSource::Companion,
+        size: p.size.unwrap_or(0),
+        time_ms: p.time_ms,
+    }
+}
+
+pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: PathParams = params(raw)?;
+    let project = call.project()?;
+    let rel = paths::parse(&p.path, &call.sup.limits)?;
+    let now = path_now(&project.root, &rel)?;
+    let resolved = now.resolved();
+    let abs_text = resolved.abs.as_path().to_string_lossy().into_owned();
+    let entries: Vec<HistoryEntry> = call.invoke_as(&Command::HistoryList {
+        path: resolved.abs.clone(),
+    })?;
+    let of_path = entries.iter().filter(|e| snapshot(e) && e.path == abs_text);
+    let served: Vec<&HistoryEntry> = match &now {
+        PathNow::File(_) => of_path.collect(),
+        PathNow::Gone(_) => {
+            let known = call.sup.history.known(&project.id);
+            gone_server_points(&known, &resolved.canonical_rel, of_path)
+        }
+    };
+    let mut points: Vec<HistoryPoint> = served
+        .into_iter()
+        .map(|e| {
+            let point = Point {
+                source: PointSource::Server,
+                id: e.id.clone(),
+                time_ms: ms(e.timestamp_ms),
+                rel: resolved.canonical_rel.clone(),
+            };
+            HistoryPoint {
+                point: point.encode(),
+                label: e.label.clone(),
+                source: PointSource::Server,
+                size: e.size,
+                time_ms: point.time_ms,
+            }
+        })
+        .collect();
+    points.extend(
+        call.sup
+            .history
+            .points(&call.sup, &project.id)
+            .iter()
+            .filter(|c| c.path == resolved.canonical_rel && c.kind != "folder")
+            .map(copy_point),
+    );
+    let commits: Vec<Commit> = call.invoke_as(&Command::VcsLog {
+        repo: project.abs_root.clone(),
+        path: resolved.abs.clone(),
+        limit: 100,
+    })?;
+    points.extend(
+        commits
+            .into_iter()
+            .filter(|c| Rev::commit(&c.id).is_some())
+            .map(|c| {
+                let point = Point {
+                    source: PointSource::Commit,
+                    id: c.id.to_ascii_lowercase(),
+                    time_ms: ms(c.time_ms),
+                    rel: resolved.canonical_rel.clone(),
+                };
+                HistoryPoint {
+                    point: point.encode(),
+                    label: c.summary,
+                    source: PointSource::Commit,
+                    size: 0,
+                    time_ms: point.time_ms,
+                }
+            }),
+    );
+    points.sort_by(|a, b| b.time_ms.cmp(&a.time_ms).then(a.point.cmp(&b.point)));
+    points.dedup_by(|a, b| a.point == b.point);
+    to_value(&HistoryFile {
+        points,
+        gaps: gaps(call, &project.id),
+    })
+}
+
+/// A page's position in `history.project`: after the point `point` at `time_ms` (newest first, then by point).
+fn cursor_of(p: &ProjectPoint) -> String {
+    format!("{}:{}", p.time_ms, p.point)
+}
+
+fn after_cursor(cursor: &str) -> Option<(u64, String)> {
+    let (t, point) = cursor.split_once(':')?;
+    if t.is_empty()
+        || t.len() > 16
+        || !t.bytes().all(|b| b.is_ascii_digit())
+        || point.len() > 16_384
+    {
+        return None;
+    }
+    Some((t.parse().ok()?, point.to_owned()))
+}
+
+#[allow(clippy::too_many_lines)]
+pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: HistoryProjectParams = params(raw)?;
+    let project = call.project()?;
+    let max = u32::try_from(call.sup.limits.max_history_page).unwrap_or(500);
+    let limit = p.limit.unwrap_or(max);
+    if limit == 0 || limit > max {
+        return Err(invalid_field("limit", "limit must be between 1 and 500"));
+    }
+    let after = match &p.cursor {
+        None => None,
+        Some(c) => Some(
+            after_cursor(c)
+                .ok_or_else(|| invalid_field("cursor", "not a cursor of this method"))?,
+        ),
+    };
+    let dir: DirectoryHistory = call.invoke_as(&Command::HistoryListDir {
+        path: project.abs_root.clone(),
+    })?;
+    let known = call.sup.history.known(&project.id);
+    // S6 for every path, once: a regular file, gone, or neither.
+    let mut standing: HashMap<String, Option<bool>> = HashMap::new();
+    let mut stands = |rel: &str| -> Option<bool> {
+        *standing.entry(rel.to_owned()).or_insert_with(|| {
+            let parsed: RelPath = paths::parse(rel, &call.sup.limits).ok()?;
+            match path_now(&project.root, &parsed).ok()? {
+                PathNow::File(r) => (r.canonical_rel == rel).then_some(true),
+                PathNow::Gone(r) => (r.canonical_rel == rel).then_some(false),
+            }
+        })
+    };
+    let mut by_path: HashMap<String, Vec<&HistoryEntry>> = HashMap::new();
+    for e in dir.entries.iter().filter(|e| snapshot(e)) {
+        if let Some(rel) = paths::server_path_to_rel(&project.root, &e.path) {
+            by_path.entry(rel).or_default().push(e);
+        }
+    }
+    let mut all: Vec<ProjectPoint> = Vec::new();
+    let mut deleted: BTreeSet<String> = BTreeSet::new();
+    for (rel, entries) in &by_path {
+        let served: Vec<&HistoryEntry> = match stands(rel) {
+            Some(true) => entries.clone(),
+            Some(false) => {
+                let served = gone_server_points(&known, rel, entries.iter().copied());
+                if !served.is_empty() {
+                    deleted.insert(rel.clone());
+                }
+                served
+            }
+            None => Vec::new(),
+        };
+        for e in served {
+            let point = Point {
+                source: PointSource::Server,
+                id: e.id.clone(),
+                time_ms: ms(e.timestamp_ms),
+                rel: rel.clone(),
+            };
+            all.push(ProjectPoint {
+                point: point.encode(),
+                path: rel.clone(),
+                label: e.label.clone(),
+                source: PointSource::Server,
+                size: e.size,
+                time_ms: point.time_ms,
+            });
+        }
+    }
+    for c in call.sup.history.points(&call.sup, &project.id) {
+        if c.kind == "folder" {
+            continue;
+        }
+        match stands(&c.path) {
+            Some(true) => {}
+            Some(false) => {
+                if c.sha256.is_some() {
+                    deleted.insert(c.path.clone());
+                }
+            }
+            None => continue,
+        }
+        let h = copy_point(&c);
+        all.push(ProjectPoint {
+            point: h.point,
+            path: c.path.clone(),
+            label: h.label,
+            source: PointSource::Companion,
+            size: h.size,
+            time_ms: h.time_ms,
+        });
+    }
+    all.retain(|pt| p.since.is_none_or(|s| pt.time_ms >= s));
+    all.sort_by(|a, b| b.time_ms.cmp(&a.time_ms).then(a.point.cmp(&b.point)));
+    all.dedup_by(|a, b| a.point == b.point);
+    if let Some((t, point)) = &after {
+        all.retain(|pt| pt.time_ms < *t || (pt.time_ms == *t && pt.point > *point));
+    }
+    let more = all.len() > limit as usize;
+    all.truncate(limit as usize);
+    let next = if more {
+        all.last().map(cursor_of)
+    } else {
+        None
+    };
+    to_value(&HistoryProject {
+        points: all,
+        next,
+        deleted: deleted.into_iter().collect(),
+    })
+}
+
+pub fn content(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: PointParams = params(raw)?;
+    let point =
+        Point::decode(&p.point).ok_or_else(|| invalid_field("point", "not a history point"))?;
+    let text = point_text(call, &point)?;
+    let leaf = point.rel.rsplit('/').next().ok_or_else(internal)?;
+    to_value(&HistoryContent {
+        text,
+        secret: is_secret(leaf),
+    })
+}
+
+fn check_hash(hash: &str) -> Result<(), ErrorBody> {
+    if hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        Ok(())
+    } else {
+        Err(invalid_field(
+            "currentHash",
+            "a hash is 64 lowercase hexadecimal characters, as file.read gives it",
+        ))
+    }
+}
+
+/// `history.restore` (§7.6): the file becomes the point's version, through the write policy, after a copy "Before
+/// restore" of what is there. Only in a writable project (the dispatcher answers `not-mine` first).
+pub fn restore(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    use super::files_write::{RestoreText, restore_new, restore_over, rules};
+    let p: RestoreParams = params(raw)?;
+    if let Some(h) = &p.current_hash {
+        check_hash(h)?;
+    }
+    let point =
+        Point::decode(&p.point).ok_or_else(|| invalid_field("point", "not a history point"))?;
+    let sup = &call.sup;
+    sup.writes.take()?;
+    let project = call.project()?;
+    let _one = crate::state::lock(&sup.write_lock);
+    let rel = paths::parse(&p.path, &sup.limits)?;
+    let target_now = path_now(&project.root, &rel)?;
+    if target_now.resolved().canonical_rel != point.rel {
+        return Err(ErrorBody::new(
+            ErrorCode::NotFound,
+            "the point is not one of this file's",
+        ));
+    }
+    let (content, _) = point_content(call, &point)?;
+    let what = match content {
+        Content::Text(t) => RestoreText::Text(t),
+        Content::Bytes(b) => RestoreText::Copy(b),
+    };
+    let rules = rules(call, project);
+    let (hash, before, protected) = match target_now {
+        PathNow::File(_) => {
+            let target = rules.existing(&p.path)?;
+            let (hash, before) =
+                restore_over(call, project, &target, p.current_hash.as_deref(), &what)?;
+            (hash, Some(before), target.protected)
+        }
+        PathNow::Gone(_) => {
+            let target = rules.new_path(&p.path, true)?;
+            if target.existing.is_some() || p.current_hash.is_some() {
+                return Err(ErrorBody::new(
+                    ErrorCode::Conflict,
+                    "the file changed on disk since it was read; nothing was written",
+                )
+                .with_data(json!({"currentHash": null})));
+            }
+            let hash = restore_new(call, project, &target, &what)?;
+            (hash, None, target.protected)
+        }
+    };
+    to_value(&Restored {
+        restored: p.point,
+        before,
+        hash,
+        protected,
+    })
+}
+
+/// `history.requestPurge`: asks the person (the page cannot answer), then removes the project's local history —
+/// the server's and the companion's — and opens the project again.
+pub fn request_purge(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let _p: ProjectParams = params(raw)?;
+    let id = call.project()?.id.clone();
+    call.conn
+        .cancels
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(
+            call.id,
+            Cancel {
+                flag: call.cancel.clone(),
+                server: None,
+            },
+        );
+    let confirmer = call.sup.browser_confirmer();
+    let ctx = Ctx {
+        caller: Caller::Browser,
+        confirmer: confirmer.as_ref(),
+        cancel: &call.cancel,
+    };
+    call.sup
+        .purge_history(&id, &ctx, false)
+        .map_err(ChangeError::for_page)?;
+    call.journal_skip();
+    to_value(&Empty {})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_round_trip_and_reject_forgeries() {
+        let p = Point {
+            source: PointSource::Server,
+            id: "ab".repeat(32),
+            time_ms: 1_795_777_737_192,
+            rel: "docs/readme.md".into(),
+        };
+        assert_eq!(Point::decode(&p.encode()).unwrap(), p);
+        let g = Point {
+            source: PointSource::Commit,
+            id: "a5c8a8f".into(),
+            time_ms: 1,
+            rel: "a b/é.txt".into(),
+        };
+        assert_eq!(Point::decode(&g.encode()).unwrap(), g);
+        for id in ["cd".repeat(32), "none".to_owned()] {
+            let c = Point {
+                source: PointSource::Companion,
+                id,
+                time_ms: 5,
+                rel: "src/app.txt".into(),
+            };
+            assert_eq!(Point::decode(&c.encode()).unwrap(), c);
+        }
+        for bad in [
+            "",
+            "x:ab@1:61",
+            "s:zz@1:61",
+            "s:abcdefg@x:61",
+            "s:abcdefg@1:6",
+            "s:abcdefg@1:",
+            "s:abcdefg@1:zz",
+            "s:ABCDEFG@1:61",
+            "c:abcdefg@1:61",
+            "c:None@1:61",
+            "s:none@1:61",
+        ] {
+            assert!(Point::decode(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn copies_read_as_utf_8_or_windows_1252_with_newlines() {
+        assert_eq!(
+            copy_text(b"\xEF\xBB\xBFa\r\nb\rc\n"),
+            ("a\nb\nc\n".into(), true)
+        );
+        assert_eq!(
+            copy_text(b"caf\xe9 \x80\x81\n"),
+            ("café €\u{81}\n".into(), false)
+        );
+    }
+}

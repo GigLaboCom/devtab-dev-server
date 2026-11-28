@@ -1,15 +1,52 @@
-//! The companion's own "before" copies (§7.2 source 4, §7.3): what a file was before the browser wrote to it. The
-//! server's history does not keep the bytes of a CRLF, BOM or `windows-1252` file it saves (only a normalised text),
-//! nor what a restore overwrote, so the supervisor keeps them itself. Budgets (§7.4, S16): a hard budget for the
-//! whole store and a floor of free space; either one refuses the write (`disk-low`), never pushes older copies out.
+//! The companion's own history (§7.2–§7.4): copies of files that the server's history does not keep.
+//!
+//! The server keeps its local history only while a project is open, at most 500 paths of one batch of file events,
+//! files of at most 2 MiB that are UTF-8 text, and not what a restore overwrites; for a CRLF, BOM or
+//! `windows-1252` file it saves it keeps a normalised text, not the bytes. The supervisor fills those holes itself,
+//! behind one seam, [`HistorySource`] (implemented by [`CompanionSnapshots`]):
+//!
+//! 1. **baseline** — when a project is added or made writable: the files with uncommitted changes
+//!    (`baseline.rs`);
+//! 2. **reconciliation after a stop** — when the companion starts and after the server restarts: the files changed
+//!    while nothing watched, with a gap in the history (`history.gap`; `reconcile.rs`);
+//! 3. **top-up** — a batch of file events of more than 400 paths, and files the server leaves out (above 2 MiB,
+//!    not UTF-8): copies of what the server did not keep (`topup.rs`);
+//! 4. **before every write from the page** (save, create, rename, delete, rollback, restore): the bytes that were
+//!    there (`api/files_write.rs`, `api/history.rs`).
+//!
+//! What the automatic copies leave out is in `exclude.rs` (`.git`, ignored files, secrets, binary, above 5 MiB, the
+//! person's patterns). Files are read without following a symlink (`O_NOFOLLOW` through the system boundary) and
+//! only when the path, folder by folder, is the path itself inside the project; copies are 0600 in 0700 folders.
+//! Budgets (§7.4, S16): a hard budget for the whole store and a floor of free space; either one refuses a write
+//! from the page (`disk-low`) and skips an automatic copy, and never pushes older copies out. Retention
+//! (`retention.rs`) keeps five working days and 512 MiB per project; copies taken before a write from the page live
+//! at least a day. A purge (`purge.rs`) removes a project's history — the server's and the companion's.
+//!
+//! The work after an opening and after a batch of events runs on one thread of its own (`worker.rs`), never on the
+//! thread that reads the server.
 
+pub mod baseline;
 pub mod blob;
+pub mod exclude;
+pub mod known;
+pub mod purge;
+pub mod reconcile;
+pub mod retention;
 pub mod store;
+pub mod topup;
+pub mod worker;
 
+use crate::state::Supervisor;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::limits::Limits;
 use serde_json::json;
-use std::path::Path;
+use std::collections::HashMap;
+use std::io::{self, Read as _};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+/// Most files one baseline, reconciliation or batch of the top-up looks at.
+pub const MAX_AUTOMATIC_FILES: usize = 5000;
 
 /// Refuses a write when the volume of the state folder or of the project has less free space than the floor, or
 /// when the store reached its budget.
@@ -38,4 +75,359 @@ pub fn check_room(
         })));
     }
     Ok(())
+}
+
+/// Why a project was opened, as its history sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    /// The companion started, the server restarted, or a project refused before opens now: reconcile (a baseline
+    /// when the companion has never watched the project).
+    Start,
+    /// The project was added (again: reconcile, the stretch since it was removed is a gap).
+    Added,
+    /// The project was made writable: a baseline of its uncommitted files.
+    MadeWritable,
+    /// The daily reopening while the companion runs: nothing was missed.
+    Reopened,
+}
+
+/// A batch of the server's file events: created and modified paths in the server's order (the order its history
+/// takes them in), removed paths; absolute, as the server reports them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Batch {
+    pub changed: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+/// Where the companion's own history points come from (§7.2). `CompanionSnapshots` is the store filled at the four
+/// moments of the module's text; a watcher of the companion's own (as IDEs do) would be another implementation —
+/// the feed, restore and cleanup do not change.
+pub trait HistorySource: Send + Sync {
+    /// A project was opened in the server; `seen_ms` is when the companion last watched it before.
+    fn opened(&self, sup: &Supervisor, project: &str, why: Opened, seen_ms: Option<u64>);
+    /// The server reported a batch of file events for a project.
+    fn changed(&self, sup: &Supervisor, project: &str, batch: &Batch);
+    /// The companion watches the project at `now_ms` (every minute, and when it stops watching).
+    fn watching(&self, project: &str, now_ms: u64);
+    /// The project's own points, oldest first.
+    fn points(&self, sup: &Supervisor, project: &str) -> Vec<store::Point>;
+    /// The bytes of an own point's content.
+    fn content(&self, sup: &Supervisor, project: &str, sha: &str) -> io::Result<Vec<u8>>;
+    /// What the companion itself knows about the project's files and the gaps in its history.
+    fn known(&self, project: &str) -> known::Known;
+    /// Applies retention to the project's own points.
+    fn retain(&self, sup: &Supervisor, project: &str);
+    /// Removes the project's own history.
+    fn purge(&self, sup: &Supervisor, project: &str) -> io::Result<()>;
+}
+
+/// The companion's snapshots: the store of `Supervisor::snapshots` and the known state of each project.
+pub struct CompanionSnapshots {
+    pub known: known::KnownStore,
+}
+
+impl CompanionSnapshots {
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            known: known::KnownStore::new(root),
+        }
+    }
+}
+
+impl HistorySource for CompanionSnapshots {
+    fn opened(&self, sup: &Supervisor, project: &str, why: Opened, seen: Option<u64>) {
+        let Some(at) = At::of(sup, project) else {
+            return;
+        };
+        match (why, seen) {
+            (Opened::Reopened, _) => self.watching(project, sup.clock.now_ms()),
+            (Opened::MadeWritable, _) => {
+                baseline::run(sup, self, &at, baseline::MADE_WRITABLE);
+            }
+            (Opened::Start | Opened::Added, None) => {
+                baseline::run(sup, self, &at, baseline::ADDED);
+            }
+            (Opened::Start | Opened::Added, Some(seen)) => {
+                reconcile::run(sup, self, &at, seen);
+            }
+        }
+    }
+
+    fn changed(&self, sup: &Supervisor, project: &str, batch: &Batch) {
+        if let Some(at) = At::of(sup, project) {
+            topup::run(sup, self, &at, batch);
+        }
+    }
+
+    fn watching(&self, project: &str, now_ms: u64) {
+        let _ = self.known.update(project, |k| k.seen_ms = Some(now_ms));
+    }
+
+    fn points(&self, sup: &Supervisor, project: &str) -> Vec<store::Point> {
+        sup.snapshots.points(project)
+    }
+
+    fn content(&self, sup: &Supervisor, project: &str, sha: &str) -> io::Result<Vec<u8>> {
+        sup.snapshots.content(project, sha)
+    }
+
+    fn known(&self, project: &str) -> known::Known {
+        self.known.get(project).unwrap_or_default()
+    }
+
+    fn retain(&self, sup: &Supervisor, project: &str) {
+        retention::run(sup, project);
+    }
+
+    fn purge(&self, sup: &Supervisor, project: &str) -> io::Result<()> {
+        let result = sup.snapshots.remove_project(project);
+        self.known.forget(project);
+        result
+    }
+}
+
+/// Where a project is, for the work in the background (looked up without marking the project as used).
+pub struct At {
+    pub id: String,
+    pub root: PathBuf,
+    pub window: devtab_server_client::Window,
+    /// The person's patterns of what automatic copies leave out.
+    pub patterns: Vec<String>,
+}
+
+impl At {
+    pub fn of(sup: &Supervisor, project: &str) -> Option<Self> {
+        let config = crate::state::lock(&sup.config);
+        let entry = config.project(project)?;
+        Some(Self {
+            id: entry.id.clone(),
+            root: entry.root.clone(),
+            window: devtab_server_client::Window::for_project(&entry.id)?,
+            patterns: config
+                .history_exclude
+                .get(&entry.id)
+                .cloned()
+                .unwrap_or_default(),
+        })
+    }
+}
+
+/// A file as an automatic copy sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnDisk {
+    /// A regular file inside the project, read without following a symlink: its bytes and modification time.
+    File { bytes: Vec<u8>, mtime_ms: u64 },
+    /// A regular file whose content is not copied: `binary` or `too-large`.
+    Left(&'static str),
+    /// Nothing at the path.
+    Missing,
+    /// A symlink, a special file, or a path whose folders do not lead to it inside the project.
+    Other,
+    /// A folder.
+    Folder,
+}
+
+/// Reads `rel` (canonical, relative to the canonical root) for a copy: every folder on the way must be the folder
+/// itself (no symlink), the file is opened with `O_NOFOLLOW` and must be the one `lstat` saw.
+pub fn read_for_copy(root: &Path, rel: &str, limits: &Limits) -> OnDisk {
+    if rel.is_empty()
+        || rel
+            .split('/')
+            .any(|s| s.is_empty() || s == "." || s == "..")
+    {
+        return OnDisk::Other;
+    }
+    let path = root.join(rel);
+    if let Some(parent) = path.parent()
+        && std::fs::canonicalize(parent).ok().as_deref() != Some(parent)
+    {
+        return if parent.exists() {
+            OnDisk::Other
+        } else {
+            OnDisk::Missing
+        };
+    }
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return OnDisk::Missing,
+        Err(_) => return OnDisk::Other,
+    };
+    if meta.file_type().is_dir() {
+        return OnDisk::Folder;
+    }
+    if !meta.file_type().is_file() {
+        return OnDisk::Other;
+    }
+    if meta.len() > limits.max_text_bytes {
+        return OnDisk::Left("too-large");
+    }
+    let Ok(file) = crate::sys::open_read_nofollow(&path) else {
+        return OnDisk::Other;
+    };
+    let same = file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && (m.dev(), m.ino()) == (meta.dev(), meta.ino()));
+    if !same {
+        return OnDisk::Other;
+    }
+    let mut bytes = Vec::new();
+    if file
+        .take(limits.max_text_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return OnDisk::Other;
+    }
+    if bytes.len() as u64 > limits.max_text_bytes {
+        return OnDisk::Left("too-large");
+    }
+    let sniffed = usize::try_from(limits.binary_sniff_bytes).unwrap_or(usize::MAX);
+    if bytes.iter().take(sniffed).any(|&b| b == 0) {
+        return OnDisk::Left("binary");
+    }
+    let mtime_ms = u64::try_from(meta.mtime())
+        .unwrap_or(0)
+        .saturating_mul(1000)
+        .saturating_add(u64::try_from(meta.mtime_nsec() / 1_000_000).unwrap_or(0));
+    OnDisk::File { bytes, mtime_ms }
+}
+
+/// What one automatic copy did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Copied {
+    Kept,
+    /// The latest point of the path holds the same content already.
+    Same,
+    /// Below the floor of free space or at the store's budget: skipped.
+    NoRoom,
+    Failed,
+}
+
+/// Records one automatic copy, unless the latest own point of the path holds the same content; `last` is the latest
+/// content of each path (`Store::last_contents`), kept up to date.
+pub fn copy<S: std::hash::BuildHasher>(
+    sup: &Supervisor,
+    at: &At,
+    rel: &str,
+    bytes: &[u8],
+    label: &str,
+    method: &str,
+    last: &mut HashMap<String, Option<String>, S>,
+) -> Copied {
+    let sha = blob::sha256_hex(bytes);
+    if last
+        .get(rel)
+        .is_some_and(|l| l.as_deref() == Some(sha.as_str()))
+    {
+        return Copied::Same;
+    }
+    if check_room(&sup.snapshots, &sup.layout.root, &at.root, &sup.limits).is_err() {
+        return Copied::NoRoom;
+    }
+    match sup.snapshots.record(
+        &at.id,
+        rel,
+        label,
+        method,
+        &store::Before::Bytes(bytes),
+        sup.clock.now_ms(),
+    ) {
+        Ok(_) => {
+            last.insert(rel.to_owned(), Some(sha));
+            Copied::Kept
+        }
+        Err(_) => Copied::Failed,
+    }
+}
+
+/// Counts of one run of automatic copies, for the debug log (never a path).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    pub kept: u64,
+    pub no_room: u64,
+    pub failed: u64,
+}
+
+impl Counts {
+    pub fn add(&mut self, c: Copied) {
+        match c {
+            Copied::Kept => self.kept += 1,
+            Copied::NoRoom => self.no_room += 1,
+            Copied::Failed => self.failed += 1,
+            Copied::Same => {}
+        }
+    }
+
+    pub fn log(&self, sup: &Supervisor, what: &str, project: &str) {
+        if self.no_room > 0 || self.failed > 0 {
+            sup.log.warn(&format!(
+                "{what} {project}: {} kept, {} skipped (no room), {} failed",
+                self.kept, self.no_room, self.failed
+            ));
+        } else if self.kept > 0 {
+            sup.log
+                .info(&format!("{what} {project}: {} kept", self.kept));
+        }
+    }
+}
+
+/// The project-relative paths the server's status names, with whether each is deleted.
+pub fn status_paths(sup: &Supervisor, at: &At) -> Vec<(String, bool)> {
+    let Ok(value) = sup
+        .server
+        .invoke(&at.window, &devtab_server_client::Command::VcsStatus)
+    else {
+        return Vec::new();
+    };
+    let entries: Vec<devtab_server_client::types::StatusEntry> =
+        serde_json::from_value(value).unwrap_or_default();
+    entries
+        .into_iter()
+        .filter_map(|e| {
+            let rel = crate::policy::paths::server_path_to_rel(&at.root, &e.path)?;
+            let kind = e.unstaged.or(e.staged).unwrap_or_default();
+            Some((rel, kind == "deleted"))
+        })
+        .take(MAX_AUTOMATIC_FILES)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_never_follows_a_symlink_on_the_way_or_at_the_end() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("devtabd-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("root");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::fs::write(outside.join("secret.txt"), "outside\n").unwrap();
+        std::fs::write(root.join("src/a.txt"), "inside\n").unwrap();
+        std::fs::write(root.join("bin.dat"), b"a\0b").unwrap();
+        symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
+        symlink(&outside, root.join("out")).unwrap();
+        let limits = Limits::default();
+        assert!(matches!(
+            read_for_copy(&root, "src/a.txt", &limits),
+            OnDisk::File { ref bytes, .. } if bytes == b"inside\n"
+        ));
+        assert_eq!(read_for_copy(&root, "link.txt", &limits), OnDisk::Other);
+        assert_eq!(
+            read_for_copy(&root, "out/secret.txt", &limits),
+            OnDisk::Other
+        );
+        assert_eq!(
+            read_for_copy(&root, "bin.dat", &limits),
+            OnDisk::Left("binary")
+        );
+        assert_eq!(read_for_copy(&root, "gone.txt", &limits), OnDisk::Missing);
+        assert_eq!(read_for_copy(&root, "src", &limits), OnDisk::Folder);
+        assert_eq!(read_for_copy(&root, "../x", &limits), OnDisk::Other);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -1,7 +1,8 @@
 //! Events (§4.7): `events.subscribe` / `events.unsubscribe`, and the translation of the server's notifications.
 //! Only `fsChanged` and `vcsChanged` are forwarded; paths become project-relative and those outside the root or
 //! under `.git` are dropped. Everything else the server sends (`indexState`, `task`, `projectTrustChanged`, …)
-//! stays inside the supervisor.
+//! stays inside the supervisor. Each `fsChanged` batch is also queued for the history's top-up
+//! (`snapshots::topup`); `history.gap` comes from the reconciliation (`snapshots::reconcile`).
 
 use super::{Call, params, to_value};
 use crate::policy::paths::server_path_to_rel;
@@ -33,6 +34,28 @@ pub fn on_server_event(sup: &Supervisor, window: Option<&str>, event: &Value) {
     };
     match event.get("type").and_then(Value::as_str) {
         Some("fsChanged") => {
+            let list = |key: &str| -> Vec<String> {
+                event
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            // The history's top-up looks at the batch in the server's order, on its own thread.
+            let mut changed = list("created");
+            changed.extend(list("modified"));
+            let removed = list("removed");
+            if !changed.is_empty() || !removed.is_empty() {
+                sup.queue_history(crate::snapshots::worker::Job::Changed(
+                    project.to_owned(),
+                    crate::snapshots::Batch { changed, removed },
+                ));
+            }
             let mut paths: Vec<String> = ["created", "modified", "removed"]
                 .iter()
                 .filter_map(|k| event.get(*k).and_then(Value::as_array))

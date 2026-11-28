@@ -196,6 +196,16 @@ pub fn project_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         behind: branch.behind,
         hooks,
         hooks_path: sets_hooks_path(&project.root),
-        history_gaps: Vec::new(),
+        history_gaps: call
+            .sup
+            .history
+            .known(&project.id)
+            .gaps
+            .iter()
+            .map(|g| devtab_companion_api::methods::Gap {
+                from: g.from,
+                to: g.to,
+            })
+            .collect(),
     })
 }

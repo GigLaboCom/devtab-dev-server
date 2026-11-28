@@ -1,0 +1,28 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-history-include 1  "devtab-history-include " 
+.SH NAME
+devtab\-history\-include \- Take back a pattern excluded from a project\*(Aqs automatic copies
+.SH SYNOPSIS
+\fBdevtab history include\fR [\fB\-\-project\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIPATTERN\fR> 
+.SH DESCRIPTION
+Removes a pattern `devtab history exclude` added; matching paths are copied again from now on. The defaults — .git, files git ignores, secrets, binary files, files above 5 MiB — cannot be taken back. The command prints the patterns left.
+.PP
+What changes on this machine: the pattern leaves config.toml.
+.PP
+To undo: `devtab history exclude` with the same pattern.
+.SH OPTIONS
+.TP
+\fB\-\-project\fR \fI<PATH|ID>\fR [default: .]
+The project: its folder or its id from `devtab list` (default: the current folder)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIPATTERN\fR>
+The pattern: `*` any characters in a name, `?` one, `**` any folders; without / a name anywhere, with / from the project\*(Aqs root; a trailing / matches folders only
+.SH EXTRA
+Examples:
+  $ cd ~/code/app && devtab history include \*(Aq*.log\*(Aq
+
+Exit codes: 0 done; 1 no such project, or the pattern is not excluded; 4 the companion is not running.

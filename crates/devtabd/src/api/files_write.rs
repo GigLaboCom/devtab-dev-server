@@ -12,7 +12,9 @@
 use super::files::{binary, read_bytes, too_large};
 use super::{Call, internal, invalid_field, params, text_hash, to_value};
 use crate::policy::delete::{DeletePolicy, trash_unavailable};
-use crate::policy::write::{Existing, Kind, WriteRules, exists, read_only_refused, written_inside};
+use crate::policy::write::{
+    Existing, Kind, New, WriteRules, exists, read_only_refused, written_inside,
+};
 use crate::snapshots::{check_room, store::Before, store::JournalTurn};
 use crate::state::{ProjectCtx, lock};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -440,6 +442,142 @@ pub fn create(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         hash,
         protected: target.protected,
     })
+}
+
+/// What `history.restore` writes: a text with `\n` line ends (a point of the server or a commit), or the bytes
+/// of one of the companion's copies.
+pub enum RestoreText {
+    Text(String),
+    Copy(Vec<u8>),
+}
+
+/// The text of a version for a document in `encoding`: a copy that is not UTF-8 is `windows-1252` text and can only
+/// go back into a `windows-1252` file (`not-encodable` otherwise: nothing is written with guessed characters).
+fn restore_text(what: &RestoreText, encoding: &str) -> Result<String, ErrorBody> {
+    match what {
+        RestoreText::Text(t) => Ok(normalise(t)),
+        RestoreText::Copy(bytes) => {
+            let (text, utf8) = super::history::copy_text(bytes);
+            if utf8 || encoding.eq_ignore_ascii_case("windows-1252") {
+                Ok(text)
+            } else {
+                Err(ErrorBody::new(
+                    ErrorCode::NotEncodable,
+                    "this version is not UTF-8 text and the file's encoding is not windows-1252; nothing was \
+                     written",
+                )
+                .with_data(json!({"encoding": encoding})))
+            }
+        }
+    }
+}
+
+/// `history.restore` over an existing file: the file must still hold the text `current_hash` names (else
+/// `conflict`); a copy "Before restore" of its bytes is always kept; then the whole text is replaced through the
+/// server's document layer (the file keeps its encoding, byte order mark and line ends), with the same last look
+/// before the write and check after it as `file.save`. Returns the new text's hash and the copy's point.
+pub fn restore_over(
+    call: &Call,
+    project: &ProjectCtx,
+    target: &Existing,
+    current_hash: Option<&str>,
+    what: &RestoreText,
+) -> Result<(String, String), ErrorBody> {
+    let sup = &call.sup;
+    if target.kind != Kind::File {
+        return Err(not_a_file());
+    }
+    admit(call, project)?;
+    let limit = sup.limits.max_text_bytes;
+    let bytes = text_bytes(call, &target.abs)?;
+    let probe: Probe = call.invoke_as(&Command::FsProbe {
+        path: target.abs.clone(),
+    })?;
+    if probe.binary {
+        return Err(binary(probe.size));
+    }
+    let doc = OpenDoc::open(call, &target.abs)?;
+    let current = text_hash(&doc.info.text);
+    if current_hash != Some(current.as_str()) {
+        return Err(conflict(&current));
+    }
+    if doc.info.read_only {
+        return Err(read_only_refused());
+    }
+    let before = read_bytes(target.abs.as_path(), limit)?;
+    if before != bytes {
+        return Err(conflict(&current));
+    }
+    let text = restore_text(what, &doc.info.encoding)?;
+    let point = sup
+        .snapshots
+        .record(
+            &project.id,
+            &target.rel,
+            "Before restore",
+            "history.restore",
+            &Before::Bytes(&before),
+            sup.clock.now_ms(),
+        )
+        .map_err(|_| store_failed(call))?;
+    let before_point = super::history::Point::of_copy(&point).encode();
+    let new_hash = text_hash(&text);
+    if new_hash != current {
+        doc.replace_and_save(&text, || {
+            let last = read_bytes(target.abs.as_path(), limit)?;
+            let same_file = std::fs::symlink_metadata(target.abs.as_path())
+                .is_ok_and(|m| m.file_type().is_file() && (m.dev(), m.ino()) == target.id);
+            if last == before && same_file {
+                Ok(())
+            } else {
+                Err(conflict(&current))
+            }
+        })?;
+    }
+    drop(doc);
+    if !written_inside(&project.root, &target.abs, Kind::File) {
+        return Err(written_outside(call));
+    }
+    sup.sessions.forget(&project.id, &target.rel);
+    detail(call, 1, target.protected.as_deref());
+    Ok((new_hash, before_point))
+}
+
+/// `history.restore` of a file that is gone: created again with its folders (UTF-8, LF, as `file.create`), then
+/// given the version's text. Returns the new text's hash.
+pub fn restore_new(
+    call: &Call,
+    project: &ProjectCtx,
+    target: &New,
+    what: &RestoreText,
+) -> Result<String, ErrorBody> {
+    let sup = &call.sup;
+    admit(call, project)?;
+    let text = restore_text(what, "utf-8")?;
+    check_text_size(call, &text)?;
+    call.invoke_mapping(
+        &Command::FsCreateFile {
+            path: target.abs.clone(),
+        },
+        exists_error,
+    )?;
+    if !written_inside(&project.root, &target.abs, Kind::File) {
+        return Err(written_outside(call));
+    }
+    if !text.is_empty() {
+        let doc = OpenDoc::open(call, &target.abs)?;
+        if !doc.info.text.is_empty() {
+            return Err(conflict(&text_hash(&doc.info.text)));
+        }
+        doc.replace_and_save(&text, || Ok(()))?;
+        drop(doc);
+        if !written_inside(&project.root, &target.abs, Kind::File) {
+            return Err(written_outside(call));
+        }
+    }
+    sup.sessions.forget(&project.id, &target.rel);
+    detail(call, 1, target.protected.as_deref());
+    Ok(text_hash(&text))
 }
 
 /// `folder.create`: a new folder (and missing folders on the way).

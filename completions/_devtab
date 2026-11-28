@@ -168,6 +168,80 @@ esac
     ;;
 esac
 ;;
+(history)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+":: :_devtab__subcmd__history_commands" \
+"*::: :->history" \
+&& ret=0
+
+    case $state in
+    (history)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-history-command-$line[1]:"
+        case $line[1] in
+            (purge)
+_arguments "${_arguments_options[@]}" : \
+'--yes[Delete without asking (for scripts and sessions without a terminal)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::project -- The project'\''s folder (default\: the current folder) or its id from `devtab list`; also a removed project:_default' \
+&& ret=0
+;;
+(exclude)
+_arguments "${_arguments_options[@]}" : \
+'--project=[The project\: its folder or its id from \`devtab list\` (default\: the current folder)]:PATH|ID:_default' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':pattern -- The pattern\: `*` any characters in a name, `?` one, `**` any folders; without / a name anywhere, with / from the project'\''s root; a trailing / matches folders only:_default' \
+&& ret=0
+;;
+(include)
+_arguments "${_arguments_options[@]}" : \
+'--project=[The project\: its folder or its id from \`devtab list\` (default\: the current folder)]:PATH|ID:_default' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':pattern -- The pattern\: `*` any characters in a name, `?` one, `**` any folders; without / a name anywhere, with / from the project'\''s root; a trailing / matches folders only:_default' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__history__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-history-help-command-$line[1]:"
+        case $line[1] in
+            (purge)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(exclude)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(include)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+;;
 (status)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
@@ -304,6 +378,34 @@ _arguments "${_arguments_options[@]}" : \
     ;;
 esac
 ;;
+(history)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help__subcmd__history_commands" \
+"*::: :->history" \
+&& ret=0
+
+    case $state in
+    (history)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-history-command-$line[1]:"
+        case $line[1] in
+            (purge)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(exclude)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(include)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
 (status)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -364,6 +466,7 @@ _devtab_commands() {
 'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
 'untrust:Stop trusting a folder; projects writable only through it become read-only' \
 'env:The environment git and its hooks run with\: capture it, show it, add folders and variables' \
+'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -475,6 +578,7 @@ _devtab__subcmd__help_commands() {
 'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
 'untrust:Stop trusting a folder; projects writable only through it become read-only' \
 'env:The environment git and its hooks run with\: capture it, show it, add folders and variables' \
+'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -543,6 +647,30 @@ _devtab__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help help commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__help__subcmd__history_commands] )) ||
+_devtab__subcmd__help__subcmd__history_commands() {
+    local commands; commands=(
+'purge:Delete a project'\''s local history\: the server'\''s and the companion'\''s copies of its files' \
+'exclude:Leave paths matching a pattern out of a project'\''s automatic copies' \
+'include:Take back a pattern excluded from a project'\''s automatic copies' \
+    )
+    _describe -t commands 'devtab help history commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__exclude_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__exclude_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history exclude commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__include_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__include_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history include commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__purge_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__purge_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history purge commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__help__subcmd__init_commands] )) ||
 _devtab__subcmd__help__subcmd__init_commands() {
     local commands; commands=()
@@ -602,6 +730,61 @@ _devtab__subcmd__help__subcmd__trust_commands() {
 _devtab__subcmd__help__subcmd__untrust_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help untrust commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history_commands] )) ||
+_devtab__subcmd__history_commands() {
+    local commands; commands=(
+'purge:Delete a project'\''s local history\: the server'\''s and the companion'\''s copies of its files' \
+'exclude:Leave paths matching a pattern out of a project'\''s automatic copies' \
+'include:Take back a pattern excluded from a project'\''s automatic copies' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab history commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__exclude_commands] )) ||
+_devtab__subcmd__history__subcmd__exclude_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history exclude commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help_commands] )) ||
+_devtab__subcmd__history__subcmd__help_commands() {
+    local commands; commands=(
+'purge:Delete a project'\''s local history\: the server'\''s and the companion'\''s copies of its files' \
+'exclude:Leave paths matching a pattern out of a project'\''s automatic copies' \
+'include:Take back a pattern excluded from a project'\''s automatic copies' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab history help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__exclude_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__exclude_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help exclude commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__include_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__include_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help include commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__purge_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__purge_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help purge commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__include_commands] )) ||
+_devtab__subcmd__history__subcmd__include_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history include commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__purge_commands] )) ||
+_devtab__subcmd__history__subcmd__purge_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history purge commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__init_commands] )) ||
 _devtab__subcmd__init_commands() {

@@ -1,8 +1,9 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
-//! trusted folders, the environment (capture, show, path-add, keep), resume-requests, doctor (and its dry run of a
-//! project's `pre-commit` hook), journal, stop. A raise for another folder than the
-//! caller's current one — which the system reports, not the request — is confirmed on the caller's terminal
-//! (`confirm::TtyConfirmer`), or refused without one (§3.3, S2).
+//! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
+//! resume-requests, doctor (and its dry run of a project's `pre-commit` hook), journal, stop. A raise for another
+//! folder than the caller's current one — which the system reports, not the request — is confirmed on the caller's
+//! terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2); so is a purge of a project's history,
+//! unless `--yes` says the person decided.
 
 use crate::changes::{Caller, ChangeError, Ctx, ProjectOutcome};
 use crate::confirm::Confirmer;
@@ -74,6 +75,7 @@ fn added(sup: &Supervisor, o: &ProjectOutcome) -> Added {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn handle(
     sup: &Arc<Supervisor>,
     request: &AdminRequest,
@@ -150,6 +152,18 @@ pub fn handle(
         AdminRequest::DoctorCommit { project } => {
             ("doctor-commit", changed(doctor_commit(sup, project)))
         }
+        AdminRequest::HistoryPurge { project, yes, .. } => (
+            "history-purge",
+            changed(sup.purge_history(project, &ctx, *yes)),
+        ),
+        AdminRequest::HistoryExclude { project, pattern } => (
+            "history-exclude",
+            changed(sup.history_exclude(project, pattern, false, &ctx)),
+        ),
+        AdminRequest::HistoryInclude { project, pattern } => (
+            "history-include",
+            changed(sup.history_exclude(project, pattern, true, &ctx)),
+        ),
         AdminRequest::ResumeRequests => {
             sup.requests.resume();
             ("resume-requests", ok(json!({ "resumed": true })))
@@ -390,10 +404,23 @@ fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
         if used >= limits.snapshot_budget_bytes { "fail" } else { "ok" },
         "copies of files",
         format!(
-            "{} MiB of {} MiB in snapshots/ (a copy is kept before each write from the page; when full, writes are \
-             refused)",
+            "{} MiB of {} MiB in snapshots/ (a copy before each write from the page, and the companion's own history; \
+             when full, the page's writes are refused and no new copies are kept)",
             used / (1024 * 1024),
             limits.snapshot_budget_bytes / (1024 * 1024)
+        ),
+    ));
+    let gaps: usize = lock(&sup.config)
+        .projects
+        .iter()
+        .map(|p| sup.history.known(&p.id).gaps.len())
+        .sum();
+    checks.push(check(
+        "ok",
+        "local history",
+        format!(
+            "{gaps} gap(s) in the projects' history (the companion was not running); five working days and 512 MiB \
+             per project are kept; `devtab history purge` deletes a project's"
         ),
     ));
     match sys::free_bytes(&sup.layout.root) {

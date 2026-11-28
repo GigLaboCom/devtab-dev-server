@@ -3,7 +3,7 @@
 //! any class, a read runs nothing a repository's configuration names (F13).
 
 use super::files::{Disk, read_disk, too_large};
-use super::history_read::{Point, point_text};
+use super::history::{Point, point_text};
 use super::{Call, invalid_field, params, text_hash, to_value};
 use crate::policy::paths::{self, RelPath};
 use devtab_companion_api::errors::ErrorBody;

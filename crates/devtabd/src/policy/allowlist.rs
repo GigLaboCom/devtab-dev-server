@@ -3,8 +3,7 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, events, files, files_write, git_read, git_write, history_read, projects, search,
-    tree,
+    Call, classes, events, files, files_write, git_read, git_write, history, projects, search, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -61,8 +60,10 @@ const fn waiting(
 /// Every method of this companion. They read, change what the supervisor knows about projects (adding, removing,
 /// classes), write files in a writable project (scope `MineProject`, through `policy::write`), or commit, roll back
 /// and undo a commit there with the companion's own git (scope `MineProject`; the server gets only reads, and
-/// `git.rollback` the document writes of `file.save`); none creates, changes or removes a trusted folder. No method
-/// may send `fs_delete`: it is not in the server enum.
+/// `git.rollback` the document writes of `file.save`), or restore a file from its history there (scope
+/// `MineProject`, through `policy::write`, the document writes of `file.save` and `file.create`); none creates,
+/// changes or removes a trusted folder. Purging a project's history is a request to the person
+/// (`history.requestPurge`). No method may send `fs_delete`: it is not in the server enum.
 pub const METHODS: &[MethodRule] = &[
     row(
         "companion.state",
@@ -165,19 +166,41 @@ pub const METHODS: &[MethodRule] = &[
         "history.file",
         Scope::AnyProject,
         &["history_list", "vcs_log"],
-        history_read::file,
+        history::file,
     ),
     row(
         "history.project",
         Scope::AnyProject,
         &["history_list_dir"],
-        history_read::project,
+        history::project,
     ),
     row(
         "history.content",
         Scope::AnyProject,
         &["history_list", "history_content", "vcs_file_at"],
-        history_read::content,
+        history::content,
+    ),
+    row(
+        "history.restore",
+        Scope::MineProject,
+        &[
+            "history_list",
+            "history_content",
+            "vcs_file_at",
+            "fs_probe",
+            "fs_create_file",
+            "doc_open",
+            "doc_edit",
+            "doc_save",
+            "doc_close",
+        ],
+        history::restore,
+    ),
+    waiting(
+        "history.requestPurge",
+        Scope::AnyProject,
+        &["close_project", "open_project"],
+        history::request_purge,
     ),
     row(
         "locations.list",
@@ -318,8 +341,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_file_writes_and_rollback_send_commands_that_write() {
+    fn only_the_file_writes_rollback_and_restore_send_commands_that_write() {
         // Stage 6: `git.rollback` writes HEAD's text the way `file.save` does; commit and undo send no write.
+        // Stage 7: `history.restore` writes a point's text the way `file.save` (and `file.create`) do.
         for rule in METHODS {
             let writes: Vec<&&str> = rule
                 .commands
@@ -330,13 +354,30 @@ mod tests {
                 assert_eq!(rule.scope, Scope::MineProject, "{}", rule.name);
                 assert!(
                     devtab_companion_api::schema::WRITE_METHODS.contains(&rule.name)
-                        || rule.name == "git.rollback",
+                        || rule.name == "git.rollback"
+                        || rule.name == "history.restore",
                     "{}",
                     rule.name
                 );
             }
         }
-        for name in ["git.commit", "git.undoCommit", "git.messages"] {
+        let restore = rule("history.restore").unwrap();
+        assert!(
+            restore
+                .commands
+                .iter()
+                .filter(|c| Command::WRITES.contains(c))
+                .all(|c| ["fs_create_file", "doc_edit", "doc_save"].contains(c))
+        );
+        for name in [
+            "git.commit",
+            "git.undoCommit",
+            "git.messages",
+            "history.file",
+            "history.project",
+            "history.content",
+            "history.requestPurge",
+        ] {
             let r = rule(name).unwrap();
             assert!(
                 r.commands.iter().all(|c| !Command::WRITES.contains(c)),

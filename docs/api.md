@@ -58,7 +58,7 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 
 ## Paths
 
-Paths are relative to the project root, with `/` separators; `""` is the root. Refused with `invalid-path`: absolute paths, `.`, `..` or empty segments, `\`, NUL and control characters, more than 4096 bytes or a segment of more than 255 bytes. Every rule is applied to the canonical path (symlinks resolved, names compared after Unicode NFC and case folding): a path that leads out of the project is `outside-project`; any segment that folds to `.git` — `.GIT`, `.Git`, a symlink into `.git` — is `protected-path` and never read or listed. History points are served only for regular files inside the project.
+Paths are relative to the project root, with `/` separators; `""` is the root. Refused with `invalid-path`: absolute paths, `.`, `..` or empty segments, `\`, NUL and control characters, more than 4096 bytes or a segment of more than 255 bytes. Every rule is applied to the canonical path (symlinks resolved, names compared after Unicode NFC and case folding): a path that leads out of the project is `outside-project`; any segment that folds to `.git` — `.GIT`, `.Git`, a symlink into `.git` — is `protected-path` and never read or listed. History points are served only for regular files inside the project, and for files that are gone (see History).
 
 ## Versions of a file
 
@@ -104,6 +104,18 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 
 `git.messages` returns the project's last 20 commit messages, kept by the companion (not in its journal).
 
+## History
+
+**The feed** merges three sources. `server`: the local history of the companion's server — `External change` (a change on disk, the bytes as they were, when they are UTF-8 text of at most 2 MiB), `Saved` (a save through the document layer: its text, with `\n` line ends, without a byte order mark), `Deleted`; kept only while the project is open, at most 500 paths of one batch of file events, five working days and 512 MiB per project. `companion`: the companion's own copies of what the server does not keep — `Before save`, `Before edit`, `Before rename`, `Before delete`, `Before create`, `Before rollback`, `Before restore` (the bytes before each write from the page; `Before create` without content); `Uncommitted when added` and `Uncommitted when made writable` (the files with uncommitted changes when the project was added or made writable); `Changed while away` and `Deleted while away` (what changed while the companion was not running, found when it started again); `External change` (what the server left out: a batch of more than 400 paths from the 401st on, files above 2 MiB up to the text limit, files that are not UTF-8). Its copies leave out `.git`, files git ignores, secrets, binary files and files above the text limit, and what the person excludes (`devtab history exclude`). `commit`: the commits that changed the file (the last 100).
+
+**Points** are opaque: pass them back to `history.content`, `diff.sides` (`base: {point}`) and `history.restore`. A point is served only while its path is a regular file inside the project; a symlink at the path serves none of them (`not-found`). For a file that is gone, the companion's copies and the commits are served, and the server's points only when the companion itself saw a regular file there (and never a symlink). `history.content` of a companion copy has `\n` line ends; a copy that is not UTF-8 reads as `windows-1252`. `history.project` is newest first, at most `limits.maxHistoryPage` points a page; `next` is the cursor of the next page (stable while new points arrive); `since` keeps points at or after a time; `deleted` lists the files with history that are gone.
+
+**Gaps.** The companion keeps its history only while it runs. When it starts again (and when the server restarts, and when a removed project is added again), it reconciles: files changed since it last watched get a copy `Changed while away`, files gone a point `Deleted while away`, and the stretch becomes a gap — the event `history.gap {from, to, paths}` to the pages subscribed to the project, `history.file.gaps` and `project.state.historyGaps`. Versions in between that were overwritten before the companion returned are not anywhere.
+
+**`history.restore`** works only in a `mine` project and goes through the write policy of the writes (`secret-file`, `protected-path`, `outside-project`, `disk-low`, `rate-limited`). `currentHash` is the hash of the file's text as the page showed it (null for a file that is gone); a file changed since is `conflict`. Before it writes, the companion always keeps a copy `Before restore` of what is there; `before` names it, and restoring it undoes the restore. The whole file is replaced through the server's document layer: it keeps its encoding, byte order mark and line ends; a file that is gone is created again with its folders (UTF-8, LF). A companion copy that is not UTF-8 goes back only into a `windows-1252` file (`not-encodable` otherwise). A point of another file, or one S6 does not serve, is `not-found`.
+
+**`history.requestPurge`** asks the person to delete the project's local history: the server's history folder of the project and the companion's copies; the project is closed in the server and opened again. The page cannot answer: this version has no window, so it answers `confirmation-unavailable` with `data.command` (`devtab history purge <folder>`), which asks on the terminal.
+
 ## Methods
 
 | Method | Scope | What it does |
@@ -121,9 +133,11 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 | `git.identity` | any project | git's user name and email and whether commits are signed. |
 | `diff.sides` | any project | Both sides of a file's diff: HEAD, the index, a commit or a history point against the disk. |
 | `git.hunks` | any project | The hunks of a file, HEAD against the disk. |
-| `history.file` | any project | The history points of one regular file inside the project. |
-| `history.project` | any project | The history points of the whole project, page by page. |
+| `history.file` | any project | The history points of one file (regular, inside the project, or gone): the server's, the companion's copies, commits; and the gaps. |
+| `history.project` | any project | The history points of the whole project, newest first, page by page; the files that are gone. |
 | `history.content` | any project | The text of one history point. |
+| `history.restore` | mine project | Writes a history point's version over the file (or creates it again), after a copy "Before restore" of what is there. |
+| `history.requestPurge` | any project | Asks the person to delete the project's local history (the server's and the companion's copies). |
 | `locations.list` | companion | The trusted folders, read-only: no method creates, changes or removes one. |
 | `project.requestAdd` | companion | Asks to add a folder (an absolute path). Inside a trusted folder: added at once. Elsewhere: only after the person confirms in the companion's window; every refusal of the folder is `not-found`. |
 | `project.requestMine` | any project | Asks to make a project writable ("mine"): at once inside a writable trusted folder, otherwise only after the person confirms in the companion's window. |
@@ -140,7 +154,7 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 | `git.undoCommit` | mine project | Undoes the last commit of the current branch when no remote branch has it: its changes become                   uncommitted again, its message comes back. |
 | `git.messages` | any project | The project's recent commit messages, newest first (at most 20). |
 
-A method not in this table — including push and restoring from history, which later versions of the companion add — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
+A method not in this table — including push, which a later version of the companion adds — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
 
 ## Events
 
@@ -150,6 +164,7 @@ A method not in this table — including push and restoring from history, which 
 | `git.changed` | Something under .git changed: branch, index, commits. |
 | `server.restarted` | A new server process is ready (sent to every connection); read again what is shown. |
 | `project.changed` | The project's class or state changed (for example, its folder went missing). |
+| `history.gap` | The companion did not watch the project for a while (stopped, server restarted, project removed); it reconciled the files on its return: the history may miss versions from `from` to `to`. |
 | `projects.changed` | Sent to every connection (`project` null): a project was added or removed, a class changed, or a trusted folder changed; read `projects.list` and `locations.list` again. |
 
 ## Errors
@@ -162,9 +177,9 @@ A method not in this table — including push and restoring from history, which 
 | `not-found` | `—` | this version | No such project, file or history point. |
 | `outside-project` | `—` | this version | After canonicalisation the path lies outside the project root (a symlink leading out). |
 | `protected-path` | `{rule}` | this version | The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused; `git.rollback` does not bring back a file whose restoring would run a filter of the repository (`git-filter`), a submodule (`submodule`) or a symlink (`symlink`). |
-| `secret-file` | `—` | this version | A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting. |
+| `secret-file` | `—` | this version | A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting, restoring from history. |
 | `not-mine` | `—` | this version | A method that needs a writable ("mine") project, called in a view project. |
-| `paused` | `—` | later (push, restore) | A write while writing is paused. |
+| `paused` | `—` | later (push, pause) | A write while writing is paused. |
 | `binary` | `{size}` | this version | The file is binary: not read, not edited. |
 | `too-large` | `{size, limit}` | this version | The text is above `limits.maxTextBytes`. |
 | `too-many-files` | `{size, limit}` | this version | A folder with too many files for the operation (`limits.maxFolderFiles`). |
@@ -181,14 +196,14 @@ A method not in this table — including push and restoring from history, which 
 | `signing-failed` | `{output}` | this version | Signing the commit failed (the signing program of the person's git configuration); nothing was committed. |
 | `undo-unavailable` | `{reason}` | this version | The last commit cannot be undone: `reason` is `moved` (HEAD is not the commit shown), `pushed` (a remote branch has it), `merge`, `root` (the first commit) or `detached` (no branch). |
 | `operation-in-progress` | `{operation}` | this version | A merge, rebase, cherry-pick or revert is in progress in the repository (`operation`): finish it in a terminal; nothing was committed. |
-| `push-rejected` | `{remote, branch}` | later (push, restore) | The remote branch has new commits (not a fast-forward). |
-| `push-remote-rejected` | `{output}` | later (push, restore) | The remote refused the push. |
-| `push-auth-failed` | `{remote}` | later (push, restore) | No credentials for the remote. |
-| `push-needs-input` | `{command}` | later (push, restore) | git or ssh wanted to ask something in a terminal. |
-| `push-remote-ambiguous` | `{remotes?}` | later (push, restore) | No remote can be chosen. |
-| `push-detached` | `—` | later (push, restore) | HEAD is detached. |
-| `push-timeout` | `{afterMs?}` | later (push, restore) | The push ran out of time. |
-| `push-network` | `—` | later (push, restore) | The network is unreachable. |
+| `push-rejected` | `{remote, branch}` | later (push, pause) | The remote branch has new commits (not a fast-forward). |
+| `push-remote-rejected` | `{output}` | later (push, pause) | The remote refused the push. |
+| `push-auth-failed` | `{remote}` | later (push, pause) | No credentials for the remote. |
+| `push-needs-input` | `{command}` | later (push, pause) | git or ssh wanted to ask something in a terminal. |
+| `push-remote-ambiguous` | `{remotes?}` | later (push, pause) | No remote can be chosen. |
+| `push-detached` | `—` | later (push, pause) | HEAD is detached. |
+| `push-timeout` | `{afterMs?}` | later (push, pause) | The push ran out of time. |
+| `push-network` | `—` | later (push, pause) | The network is unreachable. |
 | `confirmation-declined` | `—` | this version | The person declined in the companion's window, or did not answer within 120 seconds. |
 | `confirmation-unavailable` | `{reason, command}` | this version | The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead. |
 | `confirmation-busy` | `—` | this version | Another confirmation is already waiting. |
@@ -197,9 +212,9 @@ A method not in this table — including push and restoring from history, which 
 | `unsupported-version` | `{supported}` | this version | No API version in common (`hello`). |
 | `cancelled` | `—` | this version | The call was cancelled by a `cancel` frame. |
 | `trash-unavailable` | `—` | this version | The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`. |
-| `confirmation-required` | `{reason, files}` | later (push, restore) | A commit or push waits for the companion's window. |
+| `confirmation-required` | `{reason, files}` | later (push, pause) | A commit or push waits for the companion's window. |
 | `disk-low` | `{freeBytes, floorBytes, usedBytes, budgetBytes}` | this version | Free disk space is below the floor, or the companion's "before" copies reached their budget; nothing was written. |
-| `not-encodable` | `{encoding}` | this version | The text has characters the file's encoding cannot hold; nothing was written. |
+| `not-encodable` | `{encoding}` | this version | The text has characters the file's encoding cannot hold, or (`history.restore`) a copy that is not UTF-8 would go into a file that is not `windows-1252`; nothing was written. |
 | `not-running` | `—` | this version | The relay could not reach the supervisor; sent by the relay just before it exits. |
 | `peer-not-allowed` | `—` | this version | The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes. |
 | `too-many-connections` | `{limit}` | this version | The supervisor already has as many browser connections as it allows. |

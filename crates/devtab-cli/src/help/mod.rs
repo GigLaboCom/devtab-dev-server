@@ -7,8 +7,9 @@ pub const ROOT_ABOUT: &str = "The DevTab.Dev companion: lets the extension's Pro
 
 pub const ROOT_LONG: &str = "\
 The DevTab.Dev companion lets the extension's Projects page look at local git repositories: the file tree, files, \
-search, status, diffs and local history — and, in writable projects, save, create and rename files, and commit with \
-your git (a commit runs the repository's hooks, as in your terminal). Nothing in a read-only project is run.
+search, status, diffs and local history — and, in writable projects, save, create and rename files, put earlier \
+versions back, and commit with your git (a commit runs the repository's hooks, as in your terminal). Nothing in a \
+read-only project is run.
 
 Each project you add is read-only (\"view\") or writable (\"mine\"). In a writable project the page may change, \
 create and rename files, never secrets (.env, keys) or anything under .git; the companion keeps a copy of a file \
@@ -27,6 +28,7 @@ Commands by group:
   Projects:         add, read-only, remove, list
   Trusted folders:  trust, untrust
   Environment:      env capture, env show, env path-add, env keep
+  History:          history purge, history exclude, history include
   Running:          start, stop, status, resume-requests
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
@@ -588,3 +590,108 @@ Examples:
   $ devtab completions fish > ~/.config/fish/completions/devtab.fish
 
 Exit codes: 0.";
+
+pub const HISTORY_ABOUT: &str = "The local history of your projects: delete a project's, choose what the companion's copies leave out";
+
+pub const HISTORY_LONG: &str = "\
+The Projects page shows every earlier version of a file it can find: the local history of the companion's server \
+(changes on disk and saves, while the companion runs), the companion's own copies (before each write from the page; \
+the files with uncommitted changes when a project is added or made writable; what changed while the companion was \
+not running, found when it starts again; what the server leaves out), and the commits. In a writable project the \
+page can put a version back; a copy of what was there is kept first.
+
+The companion's copies leave out .git, files git ignores, secrets (.env, keys, …), binary files and files above \
+5 MiB; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application Support/DevTab.Dev/ \
+(server-home/data/history/ and snapshots/), readable only by you, for five working days and at most 512 MiB per \
+project, 2 GiB for all copies together.
+
+  devtab history purge     delete a project's local history (the server's and the companion's copies)
+  devtab history exclude   leave paths matching a pattern out of a project's automatic copies
+  devtab history include   take such a pattern back
+
+What changes on this machine: `purge` deletes the project's history folders; `exclude` and `include` write \
+config.toml.
+
+To undo: `include` takes back an `exclude`; a purge cannot be undone.";
+
+pub const HISTORY_AFTER: &str = "\
+Examples:
+  $ cd ~/code/app && devtab history purge
+  $ devtab history exclude --project ~/code/app 'logs/'
+  $ devtab history include --project ~/code/app 'logs/'
+
+Exit codes: 0 done; 1 no such project, or the pattern is refused (the message says why); 3 not confirmed; 4 the \
+companion is not running.";
+
+pub const HISTORY_PURGE_ABOUT: &str =
+    "Delete a project's local history: the server's and the companion's copies of its files";
+
+pub const HISTORY_PURGE_LONG: &str = "\
+Closes the project in the companion's server, deletes the server's history folder of that project and the \
+companion's copies of its files (also the copies kept before the page's writes, and its record of gaps), and opens \
+the project again; history starts anew from then. The project's files and its git history are not touched, nor is \
+any other folder. A removed project whose id the companion remembers can be purged too (by its folder or id); its \
+id is then forgotten.
+
+You type the project's folder name on this terminal to confirm; --yes skips the question (for scripts). Without a \
+terminal and without --yes it is refused. The page can ask for the same (\"delete history\"); that needs the \
+companion's window, which this version does not have: the page shows this command instead.
+
+What changes on this machine: server-home/data/history/<key>/ of the project and snapshots/<id>/ are deleted.
+
+To undo: it cannot be undone; the versions are gone.";
+
+pub const HISTORY_PURGE_AFTER: &str = "\
+Examples:
+  Purge the history of the project you are in:
+  $ cd ~/code/app && devtab history purge
+
+  In a script, without the question:
+  $ devtab history purge ~/code/app --yes
+
+Exit codes: 0 deleted; 1 no such project, or a folder could not be deleted; 3 not confirmed, or no terminal to ask \
+on (use --yes); 4 the companion is not running.";
+
+pub const HISTORY_EXCLUDE_ABOUT: &str =
+    "Leave paths matching a pattern out of a project's automatic copies";
+
+pub const HISTORY_EXCLUDE_LONG: &str = "\
+The companion copies files by itself when a project is added or made writable, after it was not running, and what \
+the server leaves out. A pattern leaves matching paths out of those copies from now on: `*` stands for any run of \
+characters in a name, `?` for one character, `**` for any number of folders; a pattern without / matches a name \
+anywhere (`*.log`, `build`), one with / matches from the project's root (`docs/private`); either matches a folder's \
+contents; a trailing / matches folders only. The copy kept before a write from the page is always kept: without it \
+the write could not be undone. Copies already kept stay until they age out or `devtab history purge`. The \
+server's own history is not changed by a pattern.
+
+What changes on this machine: the pattern in config.toml.
+
+To undo: `devtab history include` with the same pattern.";
+
+pub const HISTORY_EXCLUDE_AFTER: &str = "\
+Examples:
+  Leave log files out, in the project you are in:
+  $ cd ~/code/app && devtab history exclude '*.log'
+
+  Leave a folder out, by the project's id:
+  $ devtab history exclude --project p_abcdefgh23 'fixtures/large/'
+
+Exit codes: 0 done; 1 no such project, or the pattern is refused; 4 the companion is not running.";
+
+pub const HISTORY_INCLUDE_ABOUT: &str =
+    "Take back a pattern excluded from a project's automatic copies";
+
+pub const HISTORY_INCLUDE_LONG: &str = "\
+Removes a pattern `devtab history exclude` added; matching paths are copied again from now on. The defaults — .git, \
+files git ignores, secrets, binary files, files above 5 MiB — cannot be taken back. The command prints the patterns \
+left.
+
+What changes on this machine: the pattern leaves config.toml.
+
+To undo: `devtab history exclude` with the same pattern.";
+
+pub const HISTORY_INCLUDE_AFTER: &str = "\
+Examples:
+  $ cd ~/code/app && devtab history include '*.log'
+
+Exit codes: 0 done; 1 no such project, or the pattern is not excluded; 4 the companion is not running.";

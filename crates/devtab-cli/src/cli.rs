@@ -44,6 +44,13 @@ pub enum Command {
         subcommand_required = true
     )]
     Env(EnvArgs),
+    #[command(
+        about = h::HISTORY_ABOUT,
+        long_about = h::HISTORY_LONG,
+        after_long_help = h::HISTORY_AFTER,
+        subcommand_required = true
+    )]
+    History(HistoryArgs),
     #[command(about = h::STATUS_ABOUT, long_about = h::STATUS_LONG, after_long_help = h::STATUS_AFTER)]
     Status,
     #[command(about = h::DOCTOR_ABOUT, long_about = h::DOCTOR_LONG, after_long_help = h::DOCTOR_AFTER)]
@@ -187,6 +194,55 @@ pub struct EnvKeepArgs {
     /// Forget the name instead (give the name only)
     #[arg(long)]
     pub remove: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryArgs {
+    #[command(subcommand)]
+    pub command: HistoryCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HistoryCommand {
+    #[command(
+        about = h::HISTORY_PURGE_ABOUT,
+        long_about = h::HISTORY_PURGE_LONG,
+        after_long_help = h::HISTORY_PURGE_AFTER
+    )]
+    Purge(HistoryPurgeArgs),
+    #[command(
+        about = h::HISTORY_EXCLUDE_ABOUT,
+        long_about = h::HISTORY_EXCLUDE_LONG,
+        after_long_help = h::HISTORY_EXCLUDE_AFTER
+    )]
+    Exclude(HistoryPatternArgs),
+    #[command(
+        about = h::HISTORY_INCLUDE_ABOUT,
+        long_about = h::HISTORY_INCLUDE_LONG,
+        after_long_help = h::HISTORY_INCLUDE_AFTER
+    )]
+    Include(HistoryPatternArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryPurgeArgs {
+    /// The project's folder (default: the current folder) or its id from `devtab list`; also a removed project
+    #[arg(value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
+    /// Delete without asking (for scripts and sessions without a terminal)
+    #[arg(long)]
+    pub yes: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryPatternArgs {
+    /// The pattern: `*` any characters in a name, `?` one, `**` any folders; without / a name anywhere, with / from
+    /// the project's root; a trailing / matches folders only
+    #[arg(value_name = "PATTERN")]
+    pub pattern: String,
+    /// The project: its folder or its id from `devtab list` (default: the current folder)
+    #[arg(long, value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
 }
 
 #[derive(Debug, Args)]
