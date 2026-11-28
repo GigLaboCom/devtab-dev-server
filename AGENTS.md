@@ -12,7 +12,7 @@ of this one has only this one:
 - **`devtab-dev-web`** — the product site at `devtab.dev`.
 - **`devtab-dev-docs`** — the developer documents: decisions, the plan, research and the experiments. Private.
 - **This repository — `devtab-dev-server`** — the companion: the supervisor `devtabd`, the Native Messaging relay
-  `devtab-host` and the command line `devtab` (Rust, macOS). It reads local projects for the extension's Projects page.
+  `devtab-host`, the command line `devtab` and the helper of "Open With" `devtab-open` (Rust, macOS). It reads local projects for the extension's Projects page.
 
 This repository is public: nothing private is ever committed here (see "Commits"). Nothing is copied here from the
 developer documents — not the experiments, not their recorded output; what code needs from them is written anew for
@@ -44,11 +44,13 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 - **Golden answers only on neutral paths** (`<ROOT>`, `<HOME>`), taken again by `script/golden` on the fixture
   (`tests/fixtures/make-repo.sh`), never copied from elsewhere.
 - **What depends on the operating system sits behind one boundary.** System calls: `crates/devtabd/src/sys/`
-  (`mod.rs` names the interface, `macos.rs` implements it); paths, the launchd agent and the browsers' host
+  (`mod.rs` names the interface, `macos.rs` implements it; the registration of "Open With" too, behind
+  `sys::Registrar`); the helper's application bundle: `packaging/app/open/` and `crates/devtab-open/src/cocoa.rs`; paths, the launchd agent and the browsers' host
   manifests: `crates/devtab-companion-api/src/platform/`; the server pin: one entry per `<os>-<arch>` in
   `pins/openidea-server.toml`. Nothing outside them names a system's paths or calls. Linux and Windows come later
   as new implementation files (D41).
-- **`unsafe` lives in `crates/devtabd/src/sys/macos.rs` only**; every other crate and module forbids it.
+- **`unsafe` lives in `crates/devtabd/src/sys/macos.rs` and in the helper's Cocoa module
+  `crates/devtab-open/src/cocoa.rs` only**; every other crate and module forbids it.
 - **Help is part of a command.** Every command and flag has help with examples, what it changes, how to undo it;
   `docs/commands.md`, `docs/api.md`, `man/` and `completions/` are generated (`cargo run -p xtask -- gen-docs`) and
   checked by `script/check`.

@@ -12,6 +12,7 @@ person's own git (below, "Committing"). It pushes nothing in this version.
 |---|---|---|
 | The extension's page | Chrome starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | Chrome allows only the extension ids in the host manifest; the relay checks the origin again; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
 | `devtab` in a terminal | `run/admin.sock` | same user; not sandboxed |
+| Finder's Open With | the helper `devtab-open` connects to `run/open.sock` | one request, "open this file"; only the helper (its executable's path in development builds); same user; not sandboxed (below, "Finder's Open With") |
 | Anything else | — | there is no TCP port; the sockets are 0600 in a 0700 folder |
 
 **Sandboxed processes.** A coding agent run inside a sandbox may be allowed to reach unix sockets (several common
@@ -21,7 +22,8 @@ sandbox profiles allow them). The companion asks the system, for each connection
 
 **The relay check in development builds** compares the connecting process's executable with the relay's path. A
 process that is not sandboxed can run the relay itself — that gives it nothing it could not read anyway. In signed
-builds the check becomes a code-signature requirement.
+builds the check becomes a code-signature requirement. The same holds for the helper on `open.sock`: a program that
+runs `devtab-open` itself gets what `devtab open` gives it, a file it can already read shown on the page.
 
 ## What the page can do
 
@@ -216,7 +218,8 @@ and changes of patterns with counts only.
 ## Open files
 
 A person can give the page one file outside the projects: `devtab open <file>` in a terminal (the command is the
-consent; a sandboxed caller never reaches `admin.sock`). The page never names a path: the opening waits two minutes
+consent; a sandboxed caller never reaches `admin.sock`), or Open With → DevTab.Dev in Finder (below, "Finder's Open
+With"). The page never names a path: the opening waits two minutes
 as a one-time token of 128 random bits, sent as `open.requested` only to the page with the latest focus, and bound to
 the extension's origin, which the relay names to the supervisor as its own first frame; a page of another extension,
 or a connection without a named origin, cannot claim it. Rights are kept by the supervisor per file id: at most 20
@@ -240,6 +243,45 @@ a temporary file beside the file (created never over anything and never through 
 permissions), looks once more that the file is still the regular file of the same volume and inode with the same
 bytes, and renames it over the file. A file replaced by another inode, moved, or turned into a symlink falls to
 read-only until a person opens it again.
+
+## Finder's Open With
+
+"Open With → DevTab.Dev" on a file is the person's own act, like `devtab open`: the file opens editable unless the
+place forbids it (the rules above), without a window to confirm. The way in:
+
+- **The helper.** `DevTab.Dev Open.app` (`packaging/app/open/Info.plist.in`, executable `devtab-open`) declares
+  document types for text and source files (`public.plain-text`, `public.source-code`, `public.script`, JSON, XML,
+  YAML, Markdown, CSV) with the role Editor and the rank **Alternate**: Finder lists it, the system's default
+  applications never change, and the companion never asks to become one. `LSUIElement`: no Dock icon; it draws no
+  window. It declares no URL scheme. It never reads the file and never talks to the browser: it sends the path to
+  `run/open.sock` and, once the supervisor accepted the opening, yields its activation to the browser the supervisor
+  names (`yieldActivationToApplicationWithBundleIdentifier:`, macOS 14 and later), so that the page can bring its
+  window forward. A file opened while it runs is another Apple event, handled the same way; it quits after two idle
+  seconds. On the command line, `devtab-open --file -- <path>` takes exactly one argument after `--` as data — a path
+  or a `file://` address of this computer — and executes nothing; a relative path, a control or direction-changing
+  character, a path above 1024 bytes, another host, a query or a fragment are refused before anything is sent.
+- **`open.sock`** (0600, in `run/`) understands one request per connection, `{entry: "file", raw: <path>}` and
+  nothing else that could steer the supervisor: an unknown field, another entry, a second request already sent, or a
+  frame above 4 KiB is refused and opens nothing. It accepts only the helper — in a development build by the
+  executable's path (the `devtab-open` next to `devtabd`, the one in the assembled bundle there, the one `devtab
+  integrate on` placed), in a signed build by a code-signature requirement — from the same user, never a sandboxed
+  process. The path is checked again and canonicalized; a file whose name's extension is not in
+  `[integration.open_with] types` is refused in a sentence. A name without an extension — `.zshrc`, `.gitconfig`,
+  `LICENSE`, `id_rsa` — is accepted (`no_extension = true`, the default, so that the owner's decision D42 holds: a file
+  that runs by itself opens editable with the mark, a secret read-only); `devtab integrate on open-with
+  --no-extension refuse` refuses such names, and `types = ["*"]` takes any file. Then the opening is the one
+  `devtab open` makes: `via: open-with`, the policy of places, the limits of openings (shared with the terminal), the
+  journal line (channel `open-with`, `entry` and `confirmed` `open-with`, no path), the page told or the browser
+  started.
+- **Turning it on** is only the person's command outside the browser: `devtab integrate on open-with` copies the
+  assembled helper (`helpers.noindex/` next to `devtabd`: Spotlight does not index it, so the system does not find
+  it there by itself) to `~/Applications/DevTab.Dev/DevTab.Dev Open.app` — folders and regular files
+  only, nothing over something that is not the companion's helper — and registers it with Launch Services
+  (`LSRegisterURL`); `integration.json` (0600) records the copy, the folders made for it and the registration, and
+  `devtab integrate off open-with` undoes exactly that (`lsregister -u`, then the copy and the folders it made, when
+  empty). The page has no method that registers anything. Off by default. A debug build registers nothing unless
+  `DEVTAB_REGISTRAR` names a stand-in program: the tests and development passes never tell the machine's Launch
+  Services anything.
 
 ## Starting the browser
 
@@ -330,7 +372,9 @@ file (in its own state folder) is written by the supervisor before every start: 
 ## What the companion keeps
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
-captured environment and what the person added to it, the browser settings), `open-files.json` (the open files:
+captured environment and what the person added to it, the browser settings, whether Open With is on and its file
+types), `integration.json` (what `devtab integrate on` put into the system: the helper's copy, the folders made for
+it, whether it was registered), `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `browser.json` (install numbers pages named, and the browser
 profile folder each was found in), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
 included), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
@@ -339,7 +383,8 @@ symlinks), `journal/` (actions: time, method,
 project id, outcome; for a change of class: before, after, how it was confirmed; for a trusted folder: its id; for a
 write: how many files and the rule that marks a file as running code — no paths, no names, no contents), `logs/` (debug log without paths or
 contents; the server's own log may hold paths), `messages/` (the last 20 commit messages of each project, for the
-page), `run/` (sockets, lock, `git/` with the temporary index of a commit in progress).
+page), `run/` (sockets, lock, `git/` with the temporary index of a commit in progress). Outside it, only when Open
+With is on: `~/Applications/DevTab.Dev/DevTab.Dev Open.app` and its registration with Launch Services.
 
 ## Named risks
 
@@ -368,6 +413,15 @@ page), `run/` (sockets, lock, `git/` with the temporary index of a commit in pro
 - The browser the supervisor starts is its child process: on macOS a permission the browser asks for afterwards may
   be attributed to the supervisor (not checked). Anyone who can run `devtab open` — the person's own programs outside
   a recognised sandbox — can make the browser start on the extension's page; nothing else is in the command line.
+- Any program of the person outside a recognised sandbox can start the helper (`open -a "DevTab.Dev Open" <file>`,
+  or `devtab-open --file -- <file>`) and so open a file it can already read on the page, editable unless the place
+  forbids it — what `devtab open` already allows. A sandboxed agent that can make Launch Services start the helper
+  bypasses the socket's sandbox check (the helper itself is not sandboxed); it still cannot read the page.
+- Until signed builds exist, `open.sock` recognises the helper by its executable's path: a program that can replace
+  the file at one of those paths (the person's own programs can) is the helper.
+- How Finder shows an `LSUIElement` bundle in Open With, whether its registration survives a restart and a rebuild of
+  the Launch Services database, and whether the browser's window comes forward after the helper yields its activation
+  are not checked (the owner's probes Н1, Н2).
 - The install number is found by comparing the bytes of the extension's settings files, whose format is the browser's
   own (LevelDB); a number compressed or split by the browser is not found, and the person then chooses the profile.
 - The server parses every file of an added repository with the person's rights; a vulnerability in it is reachable

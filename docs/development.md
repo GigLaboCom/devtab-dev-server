@@ -9,7 +9,8 @@
 | `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server's process, its own git (`src/git/`), the environment of git (`src/env/`), journal |
 | `crates/devtab-host` | the Native Messaging relay |
 | `crates/devtab-cli` | `devtab` (help texts in `src/help/`) |
-| `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas |
+| `crates/devtab-open` | the helper of "Open With": its command line (`--file -- <path>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
+| `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-open-app`: the helper's bundle |
 
 ### What depends on the system
 
@@ -22,7 +23,15 @@ sits behind one boundary, with one implementation per system:
   keep their data folders and executables, starting a browser, telling the person); `macos.rs` implements it and is
   the only place with `unsafe`. Debug builds look for browser executables only in the folders `DEVTAB_APPLICATIONS`
   names (separated by `:`) when it is set — the tests and development passes set it to a temporary folder, so they
-  never find or start the machine's own browser.
+  never find or start the machine's own browser. The registration of "Open With" goes through `sys::Registrar`
+  (Launch Services in `macos.rs`); a debug build never uses it: it registers nothing unless `DEVTAB_REGISTRAR` names
+  a stand-in program (`<program> register|unregister|known <bundle>`; for `known` exit 0 yes, 1 no), and the tests
+  use a scripted one on fake roots (`crate::integration::IntegrationSystem`).
+- `packaging/app/open/` — the helper's application bundle (`Info.plist.in`); `cargo run -p xtask --
+  assemble-open-app [--release]` builds `target/<profile>/helpers.noindex/DevTab.Dev Open.app` from a built
+  `devtab-open`, next to `devtabd`, where `devtab integrate on open-with` looks for it. Assembling registers nothing;
+  the folder's `.noindex` keeps Spotlight from finding the bundle there and the system from listing it in Open With
+  by itself. The tests' stand-in bundles declare no document types for the same reason.
 - `crates/devtab-companion-api/src/platform/` — paths and names shared by the three programs: the state folder, the
   launchd agent's folder and `launchctl`, the browsers' profile folders and their Native Messaging hosts folder.
 - `pins/openidea-server.toml` — one entry per `<os>-<arch>` (`[targets.macos-aarch64]`); a system without an entry
@@ -95,6 +104,17 @@ new server allows in restricted mode.
   (`DEVTAB_UPDATE_SNAPSHOTS=1` writes them).
 - `crates/devtab-cli/tests/cli.rs` — `devtab` against a temporary `HOME`, a stand-in `launchctl` and a stand-in
   login shell.
+- `crates/devtabd/tests/open_with.rs` — `open.sock` on a socket pair (the one request and each refusal, the mode by
+  place, `via` and the journal, the page told, the browser started), and `devtab integrate on|off|status` on fake
+  roots with a scripted registrar (what is copied, which call is made, `off` undoes exactly `on`).
+- `crates/devtabd/tests/e2e_open.rs` — the built `devtab-open --file --` against a running `devtabd` in a temporary
+  `HOME`: a page through the relay claims and saves; with no page, the scripted fake browser is started; a sandboxed
+  helper and another program on the socket are refused; a supervisor that is not running is started through a stand-in
+  `launchctl`. Needs the workspace's binaries (`cargo test --workspace`), no server.
+- `crates/devtab-open/tests/helper.rs` — the helper's arguments (hostile ones refused before anything is sent), its
+  sentence when the companion cannot be started, and the bundle's `Info.plist` read with `plutil` (document types,
+  rank `Alternate`, `LSUIElement`). The Apple-event mode is never started by a test: it runs only inside the bundle,
+  started by Launch Services.
 
 Throwaway folders go to `.state/test-tmp/` (ignored by git) and are removed by the tests. git in the tests runs only
 in repositories made there, never with the machine's configuration, identity, hooks, helpers or keys. No test uses

@@ -161,3 +161,21 @@
 - API (additive): `hello.install`, the page's install number (optional; 16 to 64 characters `A–Z a–z 0–9 - _`), which
   tells the companion which browser profile holds the extension. When the settings name the extension, only its pages
   get `open.requested`.
+- Finder's "Open With": the new helper `devtab-open` (`crates/devtab-open`) and its application bundle
+  `DevTab.Dev Open.app` (`packaging/app/open/`, assembled by `cargo run -p xtask -- assemble-open-app`): document types
+  for text and source files with the role Editor and the rank Alternate (the system's defaults never change),
+  `LSUIElement`. It hands each file to the supervisor's new socket `open.sock` (one request, `{entry: "file", raw}`;
+  only the helper, never a sandboxed process) and yields its activation to the browser the supervisor names. The
+  opening is the one `devtab open` makes, with `via: open-with`, the same places, limits and journal line (channel
+  `open-with`); a file whose extension `[integration.open_with] types` does not list is refused; a name without an
+  extension (`.zshrc`, `LICENSE`) is accepted and judged by the policy of places (`no_extension`). `devtab-open --file --
+  <path>` does the same from a command line.
+- New commands: `devtab integrate status`, `devtab integrate on open-with [--types …] [--no-extension
+  accept|refuse]` (copies the helper to
+  `~/Applications/DevTab.Dev/` and registers it with the system), `devtab integrate off open-with` (unregisters and
+  removes exactly that); `url` comes in a later version, `all` is `open-with`. New setting `[integration.open_with]
+  on` (default off), `types` (default: text and source files, by extension) and `no_extension` (default true); new
+  state `integration.json`. `devtab doctor` says
+  whether Open With is on, the helper there and known to the system. A debug build registers nothing unless
+  `DEVTAB_REGISTRAR` names a stand-in. `packaging/install-dev.sh` installs the helper (unregistered);
+  `packaging/uninstall-dev.sh` turns Open With off first.

@@ -14,7 +14,7 @@ in a later version, behind its own review.
 
 ## What it is
 
-Three programs, all installed for one user:
+Four programs, all installed for one user:
 
 - **`devtabd`, the supervisor.** The only process that decides what is allowed. It keeps the list of projects you
   added with their classes, the folders you trust and the environment captured from your login shell, runs the
@@ -30,14 +30,18 @@ Three programs, all installed for one user:
   the environment for git hooks (`devtab env capture|show|path-add|keep`), local history
   (`devtab history purge|exclude|include`), opening one file outside the projects on the page (`devtab open`,
   `devtab files list|forget|policy`), the browser it starts when no page is open (`devtab browser
-  detect|set|show`, `devtab integrate --when-closed`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's
-  hooks).
+  detect|set|show`, `devtab integrate --when-closed`), Finder's Open With (`devtab integrate on|off|status
+  open-with`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's hooks).
+- **`devtab-open`, the helper of "Open With".** A small application without a window or a Dock icon
+  (`DevTab.Dev Open.app`), in Finder's Open With menu for text and source files only after
+  `devtab integrate on open-with` — never the default application. It hands the file you chose to the supervisor and
+  lets the browser come forward; it reads nothing itself.
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
 state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in
 all, never secrets), the last commit
 messages of each project (`messages/`), its journal and logs,
-and the two sockets (`run/browser.sock`, `run/admin.sock`, mode 0600 in
+and the three sockets (`run/browser.sock`, `run/admin.sock`, `run/open.sock`, mode 0600 in
 a 0700 folder). It opens no network port and makes no network request.
 
 ## What the browser can and cannot do
@@ -62,8 +66,8 @@ a 0700 folder). It opens no network port and makes no network request.
 - In a writable project it can restore an earlier version of a file — through the same write policy, after a copy
   "Before restore" of what is there, so a restore can be undone. A version reached through a symlink is never shown
   or restored. It can **ask** to delete a project's history; only you decide that (`devtab history purge`).
-- It can read and save one file outside your projects that you opened yourself (`devtab open <file>`), never by a
-  path of its own: secrets stay read-only, files that run by themselves (`~/.zshrc`, launch agents) are marked and
+- It can read and save one file outside your projects that you opened yourself (`devtab open <file>`, or Open With
+  → DevTab.Dev in Finder once `devtab integrate on open-with` put it there), never by a path of its own: secrets stay read-only, files that run by themselves (`~/.zshrc`, launch agents) are marked and
   copied before each write (`devtab files policy --executes read` makes them read-only), and the companion writes the
   file itself — no git, no hooks, no other file of the folder. `devtab files forget` takes it back. When no page is
   open, the companion starts your browser in the profile that holds the extension, on its page (`devtab browser
@@ -72,7 +76,8 @@ a 0700 folder). It opens no network port and makes no network request.
 - It cannot push, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
-- Only the relay may use the browser socket; sandboxed processes are refused on both sockets.
+- Only the relay may use the browser socket and only the helper the open-with socket; sandboxed processes are
+  refused on every socket.
 
 The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files, committing
 and local history, for people: [docs/guide/writes.md](docs/guide/writes.md),
