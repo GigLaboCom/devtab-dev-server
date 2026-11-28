@@ -18,8 +18,11 @@ sits behind one boundary, with one implementation per system:
 
 - `crates/devtabd/src/sys/` — the supervisor's calls into the system: `mod.rs` names the interface (peer
   credentials, sandbox detection, a process's folder and terminal, the login shell, volumes and free space, reading
-  without following a symlink, the system folders that never hold a project, the Trash); `macos.rs` implements it and
-  is the only place with `unsafe`.
+  without following a symlink, the system folders that never hold a project, the Trash, where the Chromium browsers
+  keep their data folders and executables, starting a browser, telling the person); `macos.rs` implements it and is
+  the only place with `unsafe`. Debug builds look for browser executables only in the folders `DEVTAB_APPLICATIONS`
+  names (separated by `:`) when it is set — the tests and development passes set it to a temporary folder, so they
+  never find or start the machine's own browser.
 - `crates/devtab-companion-api/src/platform/` — paths and names shared by the three programs: the state folder, the
   launchd agent's folder and `launchctl`, the browsers' profile folders and their Native Messaging hosts folder.
 - `pins/openidea-server.toml` — one entry per `<os>-<arch>` (`[targets.macos-aarch64]`); a system without an entry

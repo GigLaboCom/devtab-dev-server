@@ -241,6 +241,42 @@ permissions), looks once more that the file is still the regular file of the sam
 bytes, and renames it over the file. A file replaced by another inode, moved, or turned into a symlink falls to
 read-only until a person opens it again.
 
+## Starting the browser
+
+When an opening finds no connected page of the extension the settings name (`[browser] extension`: the store's, or
+in a development build the development ids `devtab install-host --dev` allowed; when no id is known, any page the
+relay named, as before), the supervisor starts the browser on the extension's page, unless `[integration] when_closed
+= "notify"` (then it only tells the person). Neither the browser nor the profile can be chosen by a page: they are the
+companion's settings (`devtab browser set`) or what it finds itself.
+
+- **The command line** is the browser's own executable — the one set, or the one at its usual place in `/Applications`
+  or `~/Applications` — and exactly two arguments: `--profile-directory=<folder>` and
+  `chrome-extension://<id>/src/app/index.html#/projects/open/<token>`. Nothing from a request, a path or an address
+  reaches it; the folder is one path segment without `/`, `\`, NUL or control characters, and goes in the same
+  argument as the switch, so a name with spaces, quotes or a leading dash stays a name. No shell runs; the browser runs
+  in a process group of its own, without the supervisor's stdin, stdout or stderr.
+- **The profile folder is checked before every start** — it exists and holds `Extensions/<id>` or
+  `Local Extension Settings/<id>` — because a browser given a missing `--profile-directory` silently creates an empty
+  profile; `--ignore-profile-directory-if-not-exists` is never used (it would take the last profile, maybe another).
+- **The token** in the address is the opening's one-time token (128 bits, two minutes, claimed once); it is bound to
+  the extension whose page was started, so another extension's page cannot claim it. In the browser's history it is
+  useless after the claim or two minutes.
+- **One repeat.** Not claimed within five seconds, a page of that extension that connected meanwhile is told, else the
+  same command line runs once more; not claimed five seconds later, the person is told (what `devtab open` prints, a
+  journal line, and a notification — recorded only in this version: a system notification needs the companion's
+  application bundle).
+
+**What the companion reads of the browsers' data folders** (secret places for open files; read here only for this):
+the listing of a browser's data folder and `lstat` of each profile's `Preferences`, `Extensions/<id>` and
+`Local Extension Settings/<id>`; with more than one profile holding the extension, the regular files of the
+extension's **own** settings folder (`Local Extension Settings/<id>/`, at most 64 files and 32 MiB, without following
+symlinks), compared as plain bytes with the install numbers pages named in `hello` — nothing of them is kept. Only
+`devtab browser detect` reads `Local State`, and of it only each profile's `name`, cleaned of control and
+bidirectional characters and cut to 60 characters, to label the choices on the terminal: never kept, journaled or
+sent to the page; the sign-in address and every other field are skipped unread into anything. `browser.json` (0600)
+keeps the install numbers pages named (at most 16) and the profile folder each was found in. The journal names the
+browser, the attempt and how the profile was found — never a path, a profile folder or a label.
+
 ## Trusted folders
 
 The person names them in a terminal (`devtab trust`). A project is inside when its canonical root lies in the
@@ -294,8 +330,9 @@ file (in its own state folder) is written by the supervisor before every start: 
 ## What the companion keeps
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
-captured environment and what the person added to it), `open-files.json` (the open files: canonical path, volume and
-inode, mode, when opened), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
+captured environment and what the person added to it, the browser settings), `open-files.json` (the open files:
+canonical path, volume and inode, mode, when opened), `browser.json` (install numbers pages named, and the browser
+profile folder each was found in), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
 included), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
 and `known.json`: when the companion last watched a project, the gaps, the paths it saw as regular files or as
 symlinks), `journal/` (actions: time, method,
@@ -328,6 +365,11 @@ page), `run/` (sockets, lock, `git/` with the temporary index of a commit in pro
 - A compromised page can write an open file that runs by itself (`~/.zshrc`, a launch agent) while it is open in mode
   `edit`: marked, journaled and copied first, not refused (with `[files] executes = "read"` such files are read-only).
   Between the last look and the rename (milliseconds), a change of the open file on disk is overwritten.
+- The browser the supervisor starts is its child process: on macOS a permission the browser asks for afterwards may
+  be attributed to the supervisor (not checked). Anyone who can run `devtab open` — the person's own programs outside
+  a recognised sandbox — can make the browser start on the extension's page; nothing else is in the command line.
+- The install number is found by comparing the bytes of the extension's settings files, whose format is the browser's
+  own (LevelDB); a number compressed or split by the browser is not found, and the person then chooses the profile.
 - The server parses every file of an added repository with the person's rights; a vulnerability in it is reachable
   by a hostile repository.
 - Tests in this repository show gaps of the pinned server (it reads outside a project if asked, it snapshots

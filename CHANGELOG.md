@@ -148,3 +148,16 @@
 - Fixed: commits made in the same second (commit times have whole seconds) came in the order of their ids in
   `history.file`; a child now always comes before its parents, and the server's order decides between unrelated
   commits (`vcs_log`'s `parents` are read).
+- Starting the browser: an opening with no connected page starts the browser (Chrome, Edge, Brave, Vivaldi or
+  Chromium; not Arc) in the profile that holds the extension, on
+  `chrome-extension://<id>/src/app/index.html#/projects/open/<token>`; not claimed in five seconds, once more; then the
+  person is told (`devtab open` prints it, a journal line, a notification recorded only in this version). Changed:
+  `devtab open` now starts the browser when no page is open (it waits up to ten seconds for the page). New commands:
+  `devtab browser detect`, `devtab browser set --browser … [--path …] [--profile …] [--extension store|dev] |
+  --reset` (`dev` only in a development build), `devtab browser show`, `devtab integrate [--when-closed
+  start|notify]`; new settings `[browser] kind, path, profile, extension` and `[integration] when_closed` (default
+  `start`); new state `browser.json`; `devtab doctor` says whether the browser, the profile and the extension in it are
+  found.
+- API (additive): `hello.install`, the page's install number (optional; 16 to 64 characters `A–Z a–z 0–9 - _`), which
+  tells the companion which browser profile holds the extension. When the settings name the extension, only its pages
+  get `open.requested`.

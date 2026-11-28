@@ -29,7 +29,8 @@ Three programs, all installed for one user:
   (`devtab add [--write]`, `devtab read-only`, `devtab remove`), trusted folders (`devtab trust`, `devtab untrust`),
   the environment for git hooks (`devtab env capture|show|path-add|keep`), local history
   (`devtab history purge|exclude|include`), opening one file outside the projects on the page (`devtab open`,
-  `devtab files list|forget|policy`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's
+  `devtab files list|forget|policy`), the browser it starts when no page is open (`devtab browser
+  detect|set|show`, `devtab integrate --when-closed`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's
   hooks).
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
@@ -64,7 +65,10 @@ a 0700 folder). It opens no network port and makes no network request.
 - It can read and save one file outside your projects that you opened yourself (`devtab open <file>`), never by a
   path of its own: secrets stay read-only, files that run by themselves (`~/.zshrc`, launch agents) are marked and
   copied before each write (`devtab files policy --executes read` makes them read-only), and the companion writes the
-  file itself — no git, no hooks, no other file of the folder. `devtab files forget` takes it back.
+  file itself — no git, no hooks, no other file of the folder. `devtab files forget` takes it back. When no page is
+  open, the companion starts your browser in the profile that holds the extension, on its page (`devtab browser
+  detect` shows which; `devtab integrate --when-closed notify` only tells you instead); the page cannot choose the
+  browser, the profile or anything in its command line.
 - It cannot push, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
