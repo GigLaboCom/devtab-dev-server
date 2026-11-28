@@ -179,3 +179,20 @@
   whether Open With is on, the helper there and known to the system. A debug build registers nothing unless
   `DEVTAB_REGISTRAR` names a stand-in. `packaging/install-dev.sh` installs the helper (unregistered);
   `packaging/uninstall-dev.sh` turns Open With off first.
+- Links of the companion's scheme, only requests: `devtab://file/<absolute path, percent-encoded>[?line=N[&column=M]]`
+  (one form, read as untrusted data; anything else, a fragment, another parameter, characters a URL does not hold,
+  invisible characters, `.`/`..` segments are refused). The second bundle `DevTab.Dev Link.app` (`packaging/app/link/`,
+  the same `devtab-open`, only the URL scheme `devtab`, `LSUIElement`), assembled with the first by
+  `cargo run -p xtask -- assemble-apps` (the former `assemble-open-app` still works). `devtab-open --url -- <link>`
+  hands one link over from a command line; `open.sock` takes `{entry: "url", raw: <link>}`. A link opens a file of an
+  added project as that project's file and a file already open as it is, without a window; a secret place or a file
+  that runs by itself is `not-found` (the same answer as no file, no window); any other file is refused
+  (`[integration.url] outside = "refuse"`, the default while the companion has no window), or with
+  `outside = "confirm"` asked in the companion's window and opened read-only (`via: link`). At most 5 links in ten
+  seconds, counted apart from a person's openings; one window at a time; three cancels within ten minutes turn links
+  off until `devtab integrate on url`. Journal channel `link`, saying what decided, without paths.
+- New commands: `devtab integrate on url [--outside refuse|confirm]`, `devtab integrate off url`; `all` is now both
+  entries. New setting `[integration.url] on` (default off) and `outside` (default `refuse`). `devtab integrate status`
+  and `devtab doctor` show the links: on, stopped, the helper there and known to the system, whether another
+  application claims the scheme. A debug build can name a stand-in for the confirmation window of links
+  (`DEVTAB_CONFIRMER`). `packaging/install-dev.sh` installs the helper of links too (unregistered).

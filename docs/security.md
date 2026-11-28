@@ -13,6 +13,7 @@ person's own git (below, "Committing"). It pushes nothing in this version.
 | The extension's page | Chrome starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | Chrome allows only the extension ids in the host manifest; the relay checks the origin again; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
 | `devtab` in a terminal | `run/admin.sock` | same user; not sandboxed |
 | Finder's Open With | the helper `devtab-open` connects to `run/open.sock` | one request, "open this file"; only the helper (its executable's path in development builds); same user; not sandboxed (below, "Finder's Open With") |
+| A link `devtab://file/…` (any web page, message or program) | the system starts the helper in `DevTab.Dev Link.app`, which connects to `run/open.sock` | one request, "open this link"; the same checks of the helper; the link is only a request (below, "Links") |
 | Anything else | — | there is no TCP port; the sockets are 0600 in a 0700 folder |
 
 **Sandboxed processes.** A coding agent run inside a sandbox may be allowed to reach unix sockets (several common
@@ -233,8 +234,8 @@ open read-only. Files that run by themselves (the shells' start-up files, `~/.gi
 launch agents, autostart entries, systemd user units, anything inside a repository's `.git`) are writable, marked
 `executes`, journaled and copied before each write, unless `[files] executes = "read"`. Not UTF-8, another volume, a
 file the person cannot write, or `--read-only`: read-only. Binary files and files above 5 MiB are not opened. A link
-of the URL scheme (a later version) would be refused for secret places and for files that run by themselves, and
-would never give writing; the rule is in `policy/places.rs` and tested though nothing calls it yet.
+of the URL scheme is refused for secret places and for files that run by themselves, and never gives writing
+(below, "Links"; the rule is in `policy/places.rs`).
 
 For an open file the supervisor reads and writes the file itself: no server command, no git, no hook, no listing of
 the folder, no other file read (no `.editorconfig`), nothing created, renamed or deleted but the temporary file of a
@@ -282,6 +283,63 @@ place forbids it (the rules above), without a window to confirm. The way in:
   empty). The page has no method that registers anything. Off by default. A debug build registers nothing unless
   `DEVTAB_REGISTRAR` names a stand-in program: the tests and development passes never tell the machine's Launch
   Services anything.
+
+## Links
+
+A link of the companion's scheme can come from anywhere — a terminal (`open 'devtab://…'`), a build's message, a
+document, a chat, any web page (the browser asks "Open DevTab.Dev?" once; with "always allow" for a site it no longer
+asks) — so a link is **only a request**: its power is bounded by the supervisor, not by the browser's question.
+
+- **One form, read as untrusted data** (`devtab_companion_api::open::parse_link`):
+  `devtab://file/<absolute path, percent-encoded as in a file:// address>[?line=N[&column=M]]`, `N` and `M` counted
+  from 1. It says only "show this file at this place": no command, no installation, no clone, no profile, no mode.
+  Refused before anything is looked at: another host, a fragment, another or a repeated parameter, a column without a
+  line, a number that is not 1–999 999 999 in plain digits, a character a URL does not hold (a space, a quote, a
+  backslash, anything not ASCII), more than 3200 bytes; once decoded, an encoded NUL, bytes that are not UTF-8,
+  control, invisible or bidirectional characters, `.`, `..` or empty segments, a path above 1024 bytes. The helper
+  checks the link before sending it; the supervisor checks it again.
+- **The helper.** `DevTab.Dev Link.app` (`packaging/app/link/Info.plist.in`) is the same `devtab-open` declaring only
+  the URL scheme `devtab` (`CFBundleURLTypes`, role Viewer) and no document types; `LSUIElement`, no window. Which
+  bundle it runs in it reads from the bundle's own `Info.plist`: in the bundle of links it hands over only links of
+  the scheme, in the bundle of "Open With" only files. On the command line, `devtab-open --url -- <link>` takes
+  exactly one argument after `--` as data and executes nothing (the lesson of CVE-2018-1000006: a registered command
+  on Windows will be `"…\devtab-open.exe" --url -- "%1"`). It waits up to 150 seconds for the answer (the window's two
+  minutes and the browser).
+- **What a link opens** (`crates/devtabd/src/links.rs`), in this order:
+  1. links are off (`[integration.url] on = false`, the default) or stopped after three cancels: refused (`off`);
+  2. at most 5 links in any ten seconds (counted apart from a person's openings, so that a page sending links in a
+     loop does not hold up `devtab open` or Open With) and 8 openings waiting for a page: `rate-limited`;
+  3. a secret place or a file that runs by itself, judged first on the path as given — before the file system is
+     asked anything — then on the canonical path (a symlink is judged by its target and by its name): `not-found`
+     with the sentence "no such file", the same answer as a file that does not exist, and no window — also inside an
+     added project (a link does not show a project's `.env` on the screen);
+  4. a file of an added project: opened as that project's file, with the project's class, without a window — the page
+     can open it anyway;
+  5. a file already among the open files: offered as it is there (its mode, which a person gave), without a window —
+     the page has it anyway; a link neither raises nor lowers its mode and does not renew its 30 days;
+  6. any other file: with `[integration.url] outside = "refuse"` (the default while the companion has no window of its
+     own) refused in one sentence (`outside-projects`); with `outside = "confirm"`, a binary file or one above 5 MiB is
+     refused first, then the companion's window asks — one at a time for the whole supervisor (`confirmation-busy`),
+     "Cancel" by default, two minutes, never on a terminal — showing the canonical path with `~` and saying it comes
+     from a link; confirmed, the file is checked again (the same canonical path, the same volume and inode; otherwise
+     nothing opens) and becomes an open file in mode **read**, `via: link`. Only a person makes it writable: `devtab
+     open` or Open With of the same file. This version has no window: `confirm` is refused as
+     `confirmation-unavailable` (a debug build can name a stand-in program, `DEVTAB_CONFIRMER`, for passes from the
+     terminal);
+  7. three cancels in a row (a window not answered in time counts; a confirmed link starts the count again) within ten
+     minutes turn links off until `devtab integrate on url`; this is recorded in `integration.json`, so a restart
+     keeps them off.
+- **The journal** has one line per link, channel `link`: for an opening, the target (`project` or `file`), the mode and
+  what decided (`confirmed`: `project`, `files-list` or `window`); for a refusal, the code and `why` (`off`, `stopped`,
+  `invalid`, `flow`, `missing`, `place`, `outside`, `content`, `unavailable`, `busy`, `declined`, `changed`) — never
+  a path or a name.
+- **Turning it on** is only the person's command outside the browser: `devtab integrate on url [--outside
+  confirm|refuse]` copies the assembled `DevTab.Dev Link.app` to `~/Applications/DevTab.Dev/` and registers it, as for
+  Open With; `devtab integrate off url` undoes exactly that (a folder both helpers share is removed by whichever is
+  turned off last). `devtab doctor` says whether the helper of links is there and known to the system, whether links
+  are stopped, and whether another application claims the scheme (`LSCopyAllHandlersForURLScheme`; which application
+  opens a link when two claim it is the system's choice). The companion never makes itself the default for the scheme
+  through an API; registering the only bundle that claims it is enough.
 
 ## Starting the browser
 
@@ -359,7 +417,8 @@ environment of git is composed from it: "Committing" above.
 At most 4 browser connections; 50 reads and 10 writes per second for the whole supervisor; one save of a file per
 half second; one search per connection; texts up to 5 MiB; requests up to 8 MiB; folders renamed or deleted up to
 2000 files; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB); at most 20 open files, 5
-openings in any ten seconds and 8 waiting for a page, each token two minutes. See [api.md](api.md).
+openings in any ten seconds (and, counted apart, 5 links) and 8 waiting for a page, each token two minutes; one
+confirmation window at a time; three cancels of links within ten minutes turn links off. See [api.md](api.md).
 
 ## The server
 
@@ -373,8 +432,9 @@ file (in its own state folder) is written by the supervisor before every start: 
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
 captured environment and what the person added to it, the browser settings, whether Open With is on and its file
-types), `integration.json` (what `devtab integrate on` put into the system: the helper's copy, the folders made for
-it, whether it was registered), `open-files.json` (the open files:
+types, whether links are on and what they do outside the projects), `integration.json` (what `devtab integrate on`
+put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
+stopped links), `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `browser.json` (install numbers pages named, and the browser
 profile folder each was found in), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
 included), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
@@ -384,7 +444,8 @@ project id, outcome; for a change of class: before, after, how it was confirmed;
 write: how many files and the rule that marks a file as running code — no paths, no names, no contents), `logs/` (debug log without paths or
 contents; the server's own log may hold paths), `messages/` (the last 20 commit messages of each project, for the
 page), `run/` (sockets, lock, `git/` with the temporary index of a commit in progress). Outside it, only when Open
-With is on: `~/Applications/DevTab.Dev/DevTab.Dev Open.app` and its registration with Launch Services.
+With or links are on: `~/Applications/DevTab.Dev/DevTab.Dev Open.app` and `DevTab.Dev Link.app` and their
+registrations with Launch Services.
 
 ## Named risks
 
@@ -419,6 +480,16 @@ With is on: `~/Applications/DevTab.Dev/DevTab.Dev Open.app` and its registration
   bypasses the socket's sandbox check (the helper itself is not sandboxed); it still cannot read the page.
 - Until signed builds exist, `open.sock` recognises the helper by its executable's path: a program that can replace
   the file at one of those paths (the person's own programs can) is the helper.
+- With links on, any web page can make the browser ask "Open DevTab.Dev?"; a person who allows it (or ticks "always
+  allow" for a site) lets that page show, on the DevTab.Dev page, any file of an added project or any file already
+  open — not write it, not a secret, not a file that runs by itself — and start the browser on the extension's page
+  up to 5 times in ten seconds, with at most 8 openings waiting. Whether such a file exists can be guessed from whether
+  the page comes up. With `outside = "confirm"` (once a window exists) a page can also ask the person, one window at a
+  time, until three cancels turn links off.
+- A link that arrives through the helper of links runs the helper unsandboxed, like Open With; a program that can
+  run `open 'devtab://…'` could as well run `devtab-open --file`, which is stronger.
+- What the browser shows for a link, what happens when two applications claim `devtab`, and whether macOS asks before
+  a program changes the default for a scheme are not checked (the owner's probe Н3).
 - How Finder shows an `LSUIElement` bundle in Open With, whether its registration survives a restart and a rebuild of
   the Launch Services database, and whether the browser's window comes forward after the helper yields its activation
   are not checked (the owner's probes Н1, Н2).

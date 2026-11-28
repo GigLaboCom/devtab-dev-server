@@ -30,12 +30,13 @@ Four programs, all installed for one user:
   the environment for git hooks (`devtab env capture|show|path-add|keep`), local history
   (`devtab history purge|exclude|include`), opening one file outside the projects on the page (`devtab open`,
   `devtab files list|forget|policy`), the browser it starts when no page is open (`devtab browser
-  detect|set|show`, `devtab integrate --when-closed`), Finder's Open With (`devtab integrate on|off|status
-  open-with`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's hooks).
-- **`devtab-open`, the helper of "Open With".** A small application without a window or a Dock icon
-  (`DevTab.Dev Open.app`), in Finder's Open With menu for text and source files only after
-  `devtab integrate on open-with` — never the default application. It hands the file you chose to the supervisor and
-  lets the browser come forward; it reads nothing itself.
+  detect|set|show`, `devtab integrate --when-closed`), Finder's Open With and links `devtab://` (`devtab integrate
+  on|off|status open-with|url`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's hooks).
+- **`devtab-open`, the helper of "Open With" and of links.** A small application without a window or a Dock icon, in
+  two bundles: `DevTab.Dev Open.app`, in Finder's Open With menu for text and source files only after
+  `devtab integrate on open-with` — never the default application; and `DevTab.Dev Link.app`, which takes links
+  `devtab://file/<path>[?line=N[&column=M]]` only after `devtab integrate on url`. It hands the file or the link to
+  the supervisor and lets the browser come forward; it reads nothing itself.
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
 state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in
@@ -73,10 +74,15 @@ a 0700 folder). It opens no network port and makes no network request.
   open, the companion starts your browser in the profile that holds the extension, on its page (`devtab browser
   detect` shows which; `devtab integrate --when-closed notify` only tells you instead); the page cannot choose the
   browser, the profile or anything in its command line.
+- A link `devtab://file/…` — which any web page, message or program can make — is only a request: once you turned
+  links on (`devtab integrate on url`), it shows a file of an added project, or a file you already opened, on the page;
+  a secret answers as if there were no such file, a file that runs by itself is refused, and any other file is
+  refused (later, the companion's own window will ask you, and such a file opens read-only). A link never makes a file
+  writable and runs nothing; three cancels within ten minutes turn links off.
 - It cannot push, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
-- Only the relay may use the browser socket and only the helper the open-with socket; sandboxed processes are
+- Only the relay may use the browser socket and only the helper the open socket; sandboxed processes are
   refused on every socket.
 
 The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files, committing

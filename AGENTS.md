@@ -12,7 +12,7 @@ of this one has only this one:
 - **`devtab-dev-web`** — the product site at `devtab.dev`.
 - **`devtab-dev-docs`** — the developer documents: decisions, the plan, research and the experiments. Private.
 - **This repository — `devtab-dev-server`** — the companion: the supervisor `devtabd`, the Native Messaging relay
-  `devtab-host`, the command line `devtab` and the helper of "Open With" `devtab-open` (Rust, macOS). It reads local projects for the extension's Projects page.
+  `devtab-host`, the command line `devtab` and the helper of "Open With" and of links `devtab-open` (Rust, macOS). It reads local projects for the extension's Projects page.
 
 This repository is public: nothing private is ever committed here (see "Commits"). Nothing is copied here from the
 developer documents — not the experiments, not their recorded output; what code needs from them is written anew for
@@ -44,8 +44,8 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 - **Golden answers only on neutral paths** (`<ROOT>`, `<HOME>`), taken again by `script/golden` on the fixture
   (`tests/fixtures/make-repo.sh`), never copied from elsewhere.
 - **What depends on the operating system sits behind one boundary.** System calls: `crates/devtabd/src/sys/`
-  (`mod.rs` names the interface, `macos.rs` implements it; the registration of "Open With" too, behind
-  `sys::Registrar`); the helper's application bundle: `packaging/app/open/` and `crates/devtab-open/src/cocoa.rs`; paths, the launchd agent and the browsers' host
+  (`mod.rs` names the interface, `macos.rs` implements it; the registration of "Open With" and of links too, behind
+  `sys::Registrar`); the helper's application bundles: `packaging/app/open/`, `packaging/app/link/` and `crates/devtab-open/src/cocoa.rs`; paths, the launchd agent and the browsers' host
   manifests: `crates/devtab-companion-api/src/platform/`; the server pin: one entry per `<os>-<arch>` in
   `pins/openidea-server.toml`. Nothing outside them names a system's paths or calls. Linux and Windows come later
   as new implementation files (D41).
