@@ -28,6 +28,11 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   write policy guards (`fs_create_file`, `fs_create_dir`, `fs_rename`, `doc_edit`, `doc_save`; never `fs_delete`)
   (`crates/devtab-server-client/src/commands.rs`), so they cannot be sent. The supervisor checks at start that the
   server's trust list is empty.
+- **The companion's own git** (`crates/devtabd/src/git/`) commits, rolls back and undoes in "mine" projects only.
+  Only `add` into the temporary index, the commit itself and `git hook run` use the person's whole configuration;
+  every other run goes through `Git::guarded` (nothing a repository's configuration names runs). Its environment is
+  `env::compose` and nothing else; a test's git never reads the machine's configuration (`Harness::git_isolated`,
+  `common::plain_git`).
 - **No pass-through.** The browser never names a server command, a server window or an absolute path; the
   supervisor builds every command from its own types after the policy checked the arguments.
 - **Golden answers only on neutral paths** (`<ROOT>`, `<HOME>`), taken again by `script/golden` on the fixture

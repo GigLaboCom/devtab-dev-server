@@ -49,3 +49,28 @@
   space.
 - Changed: what depends on the operating system is behind one boundary (`crates/devtabd/src/sys/`,
   `crates/devtab-companion-api/src/platform/`), and the server pin is a table by system and architecture.
+- Committing in writable projects, with the person's own git (the server stays restricted). New API methods
+  (additive, announced in `welcome.methods`): `git.commit` (the checked files and hunks, counted from HEAD, in a
+  temporary index of the companion's own; the person's index keeps what was staged in a terminal — `indexKept`;
+  `runHooks: false` is `--no-verify`; the output of git and the hooks is streamed; cancellable; a time limit),
+  `git.rollback` (whole files back to HEAD through the write policy, with a copy first), `git.undoCommit` (the last
+  commit of the branch when not pushed), `git.messages` (the last 20 commit messages of a project).
+- Error codes now sent: `stale-selection`, `hunks-unsupported` (`data.path` added), `nothing-selected`,
+  `identity-missing`, `hook-failed`, `hook-tool-missing`, `hook-timeout`, `index-locked`, `signing-failed`,
+  `undo-unavailable` (reason `detached` added); new `operation-in-progress`; `protected-path` has the rules
+  `git-filter` and `submodule`. `confirmation-required` stays reserved.
+- `git.status.files[].diskBytesHash`: SHA-256 of the bytes of a file without a text hash (binary, above the text
+  limit), so that a commit or rollback can tell it changed. `git.hunks.reason` adds `submodule` and `line-ends`.
+- The environment of git and its hooks is composed from exactly the captured variables, what the person added and
+  the supervisor's own (`HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `SSH_AUTH_SOCK`, `GIT_TERMINAL_PROMPT=0`,
+  `GIT_EDITOR=:`, `GIT_PAGER=cat`, `SSH_ASKPASS_REQUIRE=never`). New commands: `devtab env path-add [--project]
+  [--inside-project] [--remove]`, `devtab env keep [--project] [--remove] NAME[=VALUE]` (forbidden names refused),
+  `devtab doctor --commit <PATH|ID>` (runs the project's `pre-commit` hook as a commit would and names a missing
+  program). `devtab env show` shows what was added.
+- Every git the companion runs outside `add`, the commit itself and `git hook run` is guarded: fsmonitor, hooks,
+  filters, config-defined hooks, signature verifiers and the external diff of a repository never run.
+- New limits: `commitTimeoutMs` (5 minutes), `maxHookOutputBytes` (64 KiB), `maxHookStreamBytes` (1 MiB),
+  `maxGitPaths` (5000). New folders in the state: `messages/`, `run/git/`.
+- Changed: `project.state.hooks` looks in the folder `core.hooksPath` names in the repository's config.
+- Changed: the confirmation for making a project writable says that the page can commit there and that a commit runs
+  the repository's hooks.

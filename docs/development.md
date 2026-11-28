@@ -6,7 +6,7 @@
 |---|---|
 | `crates/devtab-companion-api` | the browser API's types, framing, chunking, the contract and `docs/api.md` generator (`--bin schema`) |
 | `crates/devtab-server-client` | the client of `openidea-server`: JSON-RPC over stdio, the command enum, handshake, pin, starting it |
-| `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server's process, journal |
+| `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server's process, its own git (`src/git/`), the environment of git (`src/env/`), journal |
 | `crates/devtab-host` | the Native Messaging relay |
 | `crates/devtab-cli` | `devtab` (help texts in `src/help/`) |
 | `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas |
@@ -43,7 +43,8 @@ rustfmt, clippy (pedantic, `-D warnings`), every test, the generated files, `car
 Tests that need `openidea-server` 0.1.44 run when `DEVTAB_TEST_SERVER` names the binary (or `.state/test-server`
 holds its path), and print `SKIPPED` otherwise. Its SHA-256 must match `pins/openidea-server.toml`. They are: the
 golden answers (`crates/devtab-server-client/tests/golden.rs`, the writes of files in `tests/golden/0.1.44-writes/`),
-the EditorConfig probe (`crates/devtab-server-client/tests/editorconfig.rs`), the contract vectors
+the EditorConfig probe (`crates/devtab-server-client/tests/editorconfig.rs`), F13 on a hostile repository
+(`crates/devtabd/tests/git_hostile.rs`), the contract vectors
 (`crates/devtabd/tests/contract.rs`), writing files byte for byte (`crates/devtabd/tests/files_write.rs`) and the
 end-to-end path through the relay (`crates/devtabd/tests/e2e_browser.rs`).
 
@@ -64,15 +65,25 @@ new server allows in restricted mode.
   kept byte for byte, `not-encodable`, `conflict`, `.editorconfig` ignored, create, folders, rename.
 - `crates/devtabd/tests/locations.rs` — every rule of the trusted folders' guard, symlinks, names, removing a folder.
 - `crates/devtabd/tests/confirm.rs` — confirmations on `ScriptedConfirmer`: answers, limits, cancel, what is shown.
-- `crates/devtabd/tests/env.rs` — capturing the environment with a stand-in login shell.
+- `crates/devtabd/tests/env.rs` — capturing the environment with a stand-in login shell; `devtab env keep` and
+  `path-add` and their refusals.
+- `crates/devtabd/tests/git_write.rs` — commit, rollback, undo with the companion's own git on the fixture: what a
+  hook sees (environment, descriptors, the temporary index), whole files and hunks with the person's index kept,
+  CRLF, no final newline, shifted hunks, hooks that pass, fail, miss a tool or hang, `runHooks: false`, identity,
+  signing with a stand-in signing program, locks, stale selections, a repository whose configuration names programs.
+  git there never reads the machine's configuration: `Harness::git_isolated` gives the companion's git the test's
+  home folder and no system file; `common::plain_git` does the same for the test's own git.
+- `crates/devtabd/tests/git_hostile.rs` — the pinned server's reads of a view project with a hostile repository
+  configuration run nothing (F13).
 - `crates/devtabd/tests/children.rs` — the server's process sees only descriptors 0–2.
 - `crates/devtab-cli/tests/help.rs` — every command and flag has help and examples; `--help` snapshots
   (`DEVTAB_UPDATE_SNAPSHOTS=1` writes them).
 - `crates/devtab-cli/tests/cli.rs` — `devtab` against a temporary `HOME`, a stand-in `launchctl` and a stand-in
   login shell.
 
-Throwaway folders go to `.state/test-tmp/` (ignored by git) and are removed by the tests. No test uses the real
-Trash: `file.delete` is tested on scripted Trashes (`Supervisor::set_trash`). No test runs the real login
+Throwaway folders go to `.state/test-tmp/` (ignored by git) and are removed by the tests. git in the tests runs only
+in repositories made there, never with the machine's configuration, identity, hooks, helpers or keys. No test uses
+the real Trash: `file.delete` is tested on scripted Trashes (`Supervisor::set_trash`). No test runs the real login
 shell: every `devtabd` a test starts gets `SHELL` pointing to a stand-in script, and a supervisor built inside a test
 runs no shell unless given one.
 

@@ -68,8 +68,8 @@ ask.
 
 ## The price
 
-A repository you clone into a trusted folder later is writable as soon as it is added — by you or by the page. When
-companion versions that commit arrive, a commit runs that repository's hooks, as a commit in your terminal does. Trust
+A repository you clone into a trusted folder later is writable as soon as it is added — by you or by the page — and
+a commit from the page runs that repository's hooks, as a commit in your terminal does. Trust
 folders of projects you work on, not folders where you collect code to look at.
 
 ## What is recorded

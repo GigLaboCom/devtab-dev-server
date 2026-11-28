@@ -4,10 +4,11 @@ The companion of [DevTab.Dev](https://devtab.dev): a program on the developer's 
 **Projects** page look at local git repositories — the file tree, files, search, status, diffs and local history —
 and edit files in the ones you made writable.
 
-**Status:** reading, classes and trusted folders, and writing files. Projects are read-only ("view") or writable
-("mine"); in a writable project the page can save, create and rename files, through the companion's write policy and
-with a copy of each file kept before it is written. Nothing is ever run from a project. Committing and pushing come
-in later versions, each behind its own review.
+**Status:** reading, classes and trusted folders, writing files, and committing. Projects are read-only ("view") or
+writable ("mine"); in a writable project the page can save, create and rename files, through the companion's write
+policy and with a copy of each file kept before it is written, and commit what you checked, roll files back and undo
+the last commit — with your own git, whose commit runs the repository's hooks as in your terminal. Nothing is run
+from a read-only project. Pushing comes in a later version, behind its own review.
 
 ## What it is
 
@@ -23,10 +24,12 @@ Three programs, all installed for one user:
   asks launchd to start it — it never starts it itself.
 - **`devtab`, the command line.** One-time setup (`devtab init`), adding projects read-only or writable
   (`devtab add [--write]`, `devtab read-only`, `devtab remove`), trusted folders (`devtab trust`, `devtab untrust`),
-  the environment for git hooks (`devtab env capture|show`), status, diagnosis.
+  the environment for git hooks (`devtab env capture|show|path-add|keep`), status, diagnosis
+  (`devtab doctor`, `devtab doctor --commit` for a project's hooks).
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
-state (local history), its copies of files from before each write (`snapshots/`, up to 2 GiB), its journal and logs,
+state (local history), its copies of files from before each write (`snapshots/`, up to 2 GiB), the last commit
+messages of each project (`messages/`), its journal and logs,
 and the two sockets (`run/browser.sock`, `run/admin.sock`, mode 0600 in
 a 0700 folder). It opens no network port and makes no network request.
 
@@ -44,13 +47,18 @@ a 0700 folder). It opens no network port and makes no network request.
   order mark and line ends. Never written: secrets, anything under `.git` at any depth, anything through a symlink.
   Files that run code (hooks, `package.json`, `.envrc`, tool settings) may be written and are marked and journaled.
   Deleting goes to the Trash or nowhere — and this version has no Trash, so it deletes nothing.
-- It cannot commit, push, run hooks, or reach the server's commands.
+- In a writable project it can commit the files and hunks you checked (your index keeps what you staged in a
+  terminal), roll files back to the last commit and undo the last commit that was not pushed. The commit is made by
+  your git with your configuration: its hooks run, with only the environment captured from your login shell (and what
+  you added); "Run Git hooks" unticked skips `pre-commit` and `commit-msg`. Every other git the companion runs runs
+  nothing a repository's configuration names. There is no confirmation before a commit — it can be undone.
+- It cannot push, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
 - Only the relay may use the browser socket; sandboxed processes are refused on both sockets.
 
-The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files, for people:
-[docs/guide/writes.md](docs/guide/writes.md).
+The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files and
+committing, for people: [docs/guide/writes.md](docs/guide/writes.md), [docs/guide/committing.md](docs/guide/committing.md).
 
 ## Install (development)
 

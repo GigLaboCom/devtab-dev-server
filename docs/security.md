@@ -2,8 +2,9 @@
 
 The companion lets a browser page read local repositories and edit files in the ones the person made writable. The
 page is treated as the least trusted part: it may be compromised, so everything it asks for is checked by the
-supervisor `devtabd`, and everything it may do is written down here. It writes only files, only in writable ("mine")
-projects, through the write policy below, after keeping a copy; it commits and pushes nothing in this version.
+supervisor `devtabd`, and everything it may do is written down here. It writes only in writable ("mine") projects:
+files, through the write policy below, after keeping a copy; and commits, rollbacks and undone commits with the
+person's own git (below, "Committing"). It pushes nothing in this version.
 
 ## Who may talk to the companion
 
@@ -32,9 +33,13 @@ builds the check becomes a code-signature requirement.
 - **Secrets** (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …) are readable and marked; nothing writes
   them. A compromised page can read them — that is the price of showing them, accepted on purpose.
 - **Writing files** in a writable project only: save, create, create a folder, rename (below, "Writing files").
-- **Nothing is run.** The server runs in restricted mode: no language servers, no hooks; its git runs with options
-  that turn off fsmonitor, hooks, external diff and text conversion. A project's own settings layer that would change
-  what the server keeps or how it writes keeps the project closed (below).
+- **Committing** in a writable project only: commit what the page checked, roll files back, undo the last commit
+  that was not pushed. A commit runs the repository's hooks, as a commit in a terminal does (below, "Committing").
+- **Nothing is run when reading**, in any project. The server runs in restricted mode: no language servers, no hooks;
+  its git runs with options that turn off fsmonitor, hooks, external diff and text conversion (tested on a repository
+  whose configuration names programs for each, through every allowed `vcs_*` command). A project's own settings layer
+  that would change what the server keeps or how it writes keeps the project closed (below). In a read-only project
+  the companion runs no git of its own at all.
 
 ## Classes and confirmations
 
@@ -114,6 +119,60 @@ of a file — the supervisor's session, ten minutes without a write, whatever th
 is not what the companion last wrote. All copies together have a hard budget (2 GiB); reaching it, or less than 2 GiB
 free on the volume of the state or of the project, refuses the write (`disk-low`) instead of dropping copies.
 
+## Committing
+
+The server stays restricted; the commit is made by the supervisor running the person's own git (the first `git` of
+the captured `PATH`) as a program. `git.commit`, `git.rollback` and `git.undoCommit` need a writable project
+(`not-mine` before anything else); one runs at a time per project.
+
+- **What is committed** is what the page checked — whole files and chosen hunks, counted from HEAD — gathered in a
+  temporary index in the supervisor's own folder (`run/git/`, 0700, the file 0600), never in `.git/`. The person's
+  index is left as it was, except that a committed path's entry moves to the new commit when it held HEAD's version
+  or exactly the committed one; a version staged in a terminal stays (`indexKept`). Before anything runs, HEAD and
+  every checked file must still be what the page showed (`stale-selection`); a file without a text hash (binary,
+  above 5 MiB) is compared by the hash of its bytes.
+- **No confirmation before a commit** (decided): the panel shows the branch, author, checked files
+  and hooks; a commit not yet pushed can be undone. A compromised page can therefore commit — and run the hooks — on
+  its own (named risk below). The proposal to ask in the companion's window after the page wrote a file that runs
+  code is not built (the person has not accepted it); the error code `confirmation-required` stays reserved.
+- **What runs.** Only three runs of git use the person's whole configuration: `add` into the temporary index, the
+  commit itself, and `git hook run pre-commit` of `devtab doctor --commit`. There, as in a terminal, the hooks
+  (`pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`), clean filters, fsmonitor and the signing program
+  run. `runHooks: false` adds `--no-verify` — only then — which skips `pre-commit` and `commit-msg`;
+  `prepare-commit-msg` and `post-commit` run all the same; the journal records it. Every other run of the
+  companion's git (`read-tree`, `apply --cached`, `write-tree`, `rev-parse`, `ls-tree`, `cat-file`, `diff-tree`,
+  `reset`, `branch -r --contains`, `log` with an explicit format, `check-attr`, `checkout` of a file in a rollback)
+  is guarded: fsmonitor off, hooks in a folder that cannot exist, every clean, smudge and process filter and every
+  config-defined hook the repository names emptied, every signature verifier pointed at a program that cannot exist,
+  `log.showSignature` off, no external diff, no automatic gc. Tested on a repository whose configuration names a
+  program for each: undo, rollback and the move of the index run none.
+- **The environment** of git and the hooks is composed for each run from exactly: the captured `PATH`, `LANG`,
+  `LC_CTYPE`, `GNUPGHOME` and names the person kept; folders and variables the person added; and, last, the
+  supervisor's own `HOME` (the state's home folder), `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `SSH_AUTH_SOCK`,
+  `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=:`, `GIT_PAGER=cat`, `SSH_ASKPASS_REQUIRE=never`. `LC_ALL` is not set. Forbidden
+  names — every `GIT_*` (`GIT_CONFIG_COUNT` and friends would run a program on the next `git status`), `DYLD_*`,
+  `NODE_OPTIONS`, `BASH_ENV`, `ENV`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `HOME`, `XDG_CONFIG_HOME`, `SSH_ASKPASS*`
+  — are refused by `devtab env keep` and dropped at every step, also from a hand-edited `config.toml`. `PATH` keeps
+  only absolute entries; captured entries inside an added project are dropped, and `devtab env path-add` into a
+  project needs `--inside-project`. Changing another project's environment than the current folder's needs the
+  typed confirmation on the terminal. Tested: a hook that prints its environment sees nothing else.
+- **The process.** stdin is `/dev/null`: nothing waits for an answer. git runs in a process group of its own; at the
+  time limit (5 minutes, `limits.commitTimeoutMs`) or on the page's `cancel`, the group gets SIGTERM, and SIGKILL
+  five seconds later; the run ends only when the whole group is gone. A lock file left by the stopped commit (made
+  after it started) is removed; any other lock is someone else's (`index-locked`). Children see only descriptors 0–2
+  (tested in a hook).
+- **What the page is told** of a failure: the hook's name and the end of its output (64 KiB; streamed up to 1 MiB),
+  the program it could not find, or the signing program's output. git's text about a missing identity (it carries a
+  guessed `account@host` address) is never passed on; the identity is checked before any hook runs.
+- **Rollback** goes through the write policy and keeps a "before" copy of each file; a changed text file is written
+  by the server's document layer like a save; a deleted, binary or line-ends-only file is written by the guarded git,
+  and refused when a filter attribute applies to it (the guard empties filters, so git would write the stored bytes);
+  new files go to the Trash only through the deletion policy — refused in this version.
+- **Undo** only of the last commit of the current branch, with one parent, that no remote branch contains.
+- **The journal** records a commit's id, how many files, whether hooks were skipped and how many index entries were
+  kept; for rollback and undo, how many files — never paths, messages, output, identities or environment values.
+  Recent commit messages are kept for the page in `messages/` (0600), not in the journal.
+
 ## Trusted folders
 
 The person names them in a terminal (`devtab trust`). A project is inside when its canonical root lies in the
@@ -128,9 +187,10 @@ folder later is writable as soon as it is added, by the person or by the page.
 
 `devtab init` and `devtab env capture` run the person's login shell once (`-ilc`, in the home folder, stdin closed,
 10 seconds, its whole process group killed afterwards) and keep only `PATH` (empty and relative entries dropped),
-`LANG`, `LC_CTYPE` and `GNUPGHOME`; everything else is dropped unread into any file. The shell is the supervisor's
-own `SHELL` or the account's shell, never one named by a request. Names that change what git runs (`GIT_*`,
-`DYLD_*`, `NODE_OPTIONS`, …) are never taken.
+`LANG`, `LC_CTYPE`, `GNUPGHOME` and the names the person kept (`devtab env keep NAME`); everything else is dropped
+unread into any file. The shell is the supervisor's own `SHELL` or the account's shell, never one named by a
+request. Names that change what git runs (`GIT_*`, `DYLD_*`, `NODE_OPTIONS`, …) are never taken. How the
+environment of git is composed from it: "Committing" above.
 
 ## How paths are checked
 
@@ -164,11 +224,12 @@ file (in its own state folder) is written by the supervisor before every start: 
 ## What the companion keeps
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
-captured environment), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
+captured environment and what the person added to it), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
 included), `snapshots/` (the copies kept before each write: never secrets), `journal/` (actions: time, method,
 project id, outcome; for a change of class: before, after, how it was confirmed; for a trusted folder: its id; for a
 write: how many files and the rule that marks a file as running code — no paths, no names, no contents), `logs/` (debug log without paths or
-contents; the server's own log may hold paths), `run/` (sockets, lock).
+contents; the server's own log may hold paths), `messages/` (the last 20 commit messages of each project, for the
+page), `run/` (sockets, lock, `git/` with the temporary index of a commit in progress).
 
 ## Named risks
 
@@ -177,8 +238,14 @@ contents; the server's own log may hold paths), `run/` (sockets, lock).
 - A compromised page can add every repository inside a trusted folder, writable, without asking (it can guess
   names; `locations.list` shows the folders), and then write files there.
 - A compromised page can change, in a writable project, files that run code — a hook, `.envrc`, a `lint-staged`
-  command in `package.json` — and the person's next commit in a terminal runs it. The write is marked, journaled
-  and kept as a copy before it; it is not refused (the person's decision for writable projects).
+  command in `package.json` — and then call `git.commit` itself: the hooks run as the person, without anyone at the
+  keyboard (also with "Run Git hooks" unticked: `prepare-commit-msg` and `post-commit` run), and `git.undoCommit` can
+  take the commit back. The write is marked, journaled and kept as a copy before it; the commit is journaled with
+  whether hooks were skipped. Neither is refused (the person's decisions: writable projects may edit such files, a
+  commit needs no confirmation). The proposal to ask before such a commit is not built.
+- A commit runs the person's hooks, filters and signing program with the person's rights; a project copied from
+  someone else (an archive, a shared folder) brings its own `.git/config` — only a commit runs what it names, as a
+  commit in a terminal would.
 - Between the supervisor's last check of a file and the server's write (milliseconds), a change on disk is
   overwritten; a folder that turns into a symlink in that moment sends the write out of the project — caught by the
   check after the write, not prevented.

@@ -25,8 +25,10 @@ page can show it.
 
 - writes to a read-only project, or writes a secret, anything under `.git`, or through a symlink in any project;
 - deletes a file other than through the Trash (and this version has no Trash, so it deletes nothing);
-- runs anything from a project: no hooks, no language servers, no build tools, no project settings (the only
-  program it runs besides the server is your login shell, when you capture the environment — in your home folder);
+- runs anything from a read-only project: no hooks, no language servers, no build tools, no project settings, no git
+  of its own (besides the server it runs only your login shell, when you capture the environment — in your home
+  folder). In a writable project, a commit runs the repository's hooks, as your terminal would ([Committing](committing.md));
+  reading never runs anything, in any project;
 - reads `.git` or follows a symlink out of the project — not even through the local history (it reads only
   `.git/HEAD`, the hooks' names and the keys of `.git/config` that name programs, to show you in a confirmation);
 - opens a network port or contacts any server;
@@ -35,7 +37,8 @@ page can show it.
 ## Where it keeps things
 
 `~/Library/Application Support/DevTab.Dev/`: the projects list with their classes, the trusted folders, the
-environment captured from your login shell (only `PATH`, `LANG`, `LC_CTYPE`, `GNUPGHOME`), the server's local history
+environment captured from your login shell (only `PATH`, `LANG`, `LC_CTYPE`, `GNUPGHOME` and names you kept), the
+last 20 commit messages of each project, the server's local history
 (five working days, up to 512 MB a project — it may contain earlier versions of files, secrets included), its own
 copies of files before each write (`snapshots/`, up to 2 GiB in all, never secrets), the action journal, logs and
 sockets. A command that deletes a project's history comes in a later version.
