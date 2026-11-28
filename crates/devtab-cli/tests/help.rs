@@ -246,7 +246,10 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "files policy",
             "browser detect",
             "browser set",
-            "browser show"
+            "browser show",
+            "integrate status",
+            "integrate on",
+            "integrate off"
         ]
     );
 }

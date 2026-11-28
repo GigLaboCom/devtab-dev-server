@@ -1,22 +1,35 @@
-With --when-closed start (the default), `devtab open` starts your browser on the extension's page
-when no DevTab.Dev page is open (`devtab help browser`); with --when-closed notify it only tells
-you, and the file waits two minutes for you to open the page. Without --when-closed the command
-prints the setting.
+The system's entries, each off until you turn it on:
 
-Opening files from Finder ("Open With") and from links is not part of this version; it will be
-switched on and off here.
+  devtab integrate status          what is on, where the helper is, whether the system knows it
+  devtab integrate on open-with    put DevTab.Dev into Finder's Open With menu (text, sources)
+  devtab integrate off open-with   take it out again
 
-What changes on this machine: [integration] when_closed in ~/Library/Application
-Support/DevTab.Dev/config.toml.
+Links (the companion's own URL scheme) come in a later version.
 
-To undo: run it again with the other value.
+With --when-closed start (the default), `devtab open` and Open With start your browser on the
+extension's page when no DevTab.Dev page is open (`devtab help browser`); with --when-closed notify
+they only tell you, and the file waits two minutes for you to open the page. Without a command or
+--when-closed, it prints the status.
+
+What changes on this machine: [integration] in ~/Library/Application Support/DevTab.Dev/config.toml;
+`on` and `off` also what `devtab help integrate on` says.
+
+To undo: --when-closed with the other value; `devtab integrate off open-with` after `on`.
 
 Usage: devtab integrate [OPTIONS]
+       devtab integrate <COMMAND>
+
+Commands:
+  status  Print what is on: Finder's Open With, its helper, the file types, what happens without a
+          page
+  on      Turn on an entry of the system: open-with puts DevTab.Dev into Finder's Open With menu
+  off     Turn off an entry of the system: open-with takes DevTab.Dev out of Finder's Open With menu
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
       --when-closed <WHAT>
-          What `devtab open` does when no DevTab.Dev page is open: `start` the browser on the page
-          (the default) or only `notify`; without it, print the setting
+          What `devtab open` and Open With do when no DevTab.Dev page is open: `start` the browser
+          on the page (the default) or only `notify`
 
           Possible values:
           - start:  Start the browser in the profile with the extension, on the extension's page
@@ -27,13 +40,16 @@ Options:
           Print help (see a summary with '-h')
 
 Examples:
+  What is on:
+  $ devtab integrate status
+
+  DevTab.Dev in Finder's Open With menu:
+  $ devtab integrate on open-with
+
   Only tell me when no page is open:
   $ devtab integrate --when-closed notify
 
   Start the browser again (the default):
   $ devtab integrate --when-closed start
-
-  Print the setting:
-  $ devtab integrate
 
 Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.

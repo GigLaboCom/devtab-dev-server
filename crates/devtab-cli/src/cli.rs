@@ -416,11 +416,76 @@ pub enum WhenClosedChoice {
 }
 
 #[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct IntegrateArgs {
-    /// What `devtab open` does when no DevTab.Dev page is open: `start` the browser on the page (the default) or
-    /// only `notify`; without it, print the setting
+    #[command(subcommand)]
+    pub command: Option<IntegrateCommand>,
+    /// What `devtab open` and Open With do when no DevTab.Dev page is open: `start` the browser on the page (the
+    /// default) or only `notify`
     #[arg(long, value_enum, value_name = "WHAT")]
     pub when_closed: Option<WhenClosedChoice>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum IntegrateCommand {
+    #[command(
+        about = h::INTEGRATE_STATUS_ABOUT,
+        long_about = h::INTEGRATE_STATUS_LONG,
+        after_long_help = h::INTEGRATE_STATUS_AFTER
+    )]
+    Status,
+    #[command(
+        about = h::INTEGRATE_ON_ABOUT,
+        long_about = h::INTEGRATE_ON_LONG,
+        after_long_help = h::INTEGRATE_ON_AFTER
+    )]
+    On(IntegrateOnArgs),
+    #[command(
+        about = h::INTEGRATE_OFF_ABOUT,
+        long_about = h::INTEGRATE_OFF_LONG,
+        after_long_help = h::INTEGRATE_OFF_AFTER
+    )]
+    Off(IntegrateOffArgs),
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum EntryChoice {
+    /// Finder's Open With
+    OpenWith,
+    /// Links of the companion's own scheme (a later version)
+    Url,
+    /// Every entry this version has (open-with)
+    All,
+}
+
+#[derive(Debug, Args)]
+pub struct IntegrateOnArgs {
+    /// Which entry: open-with (Finder's Open With), url (a later version) or all
+    #[arg(value_enum, value_name = "ENTRY")]
+    pub entry: EntryChoice,
+    /// The file types Open With opens: file name extensions separated by commas (md,txt,py), * for any file, or
+    /// default
+    #[arg(long, value_name = "TYPES")]
+    pub types: Option<String>,
+    /// Files whose name has no extension (.zshrc, .gitconfig, LICENSE, Makefile): accept them (the default; how they
+    /// open is up to the rules of places) or refuse them
+    #[arg(long, value_enum, value_name = "WHAT")]
+    pub no_extension: Option<NoExtensionChoice>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum NoExtensionChoice {
+    /// Accept them: secrets open read-only, files that run by themselves editable with a mark (the default)
+    Accept,
+    /// Refuse them with a sentence
+    Refuse,
+}
+
+#[derive(Debug, Args)]
+pub struct IntegrateOffArgs {
+    /// Which entry: open-with (Finder's Open With), url (a later version) or all
+    #[arg(value_enum, value_name = "ENTRY")]
+    pub entry: EntryChoice,
 }
 
 #[derive(Debug, Args)]
@@ -531,5 +596,50 @@ mod tests {
         assert!(parse(&["devtab", "browser", "set", "--reset"]).is_ok());
         assert!(parse(&["devtab", "integrate", "--when-closed", "notify"]).is_ok());
         assert!(parse(&["devtab", "integrate", "--when-closed", "later"]).is_err());
+        assert!(parse(&["devtab", "integrate"]).is_ok());
+        assert!(parse(&["devtab", "integrate", "status"]).is_ok());
+        assert!(parse(&["devtab", "integrate", "on", "open-with"]).is_ok());
+        assert!(
+            parse(&[
+                "devtab",
+                "integrate",
+                "on",
+                "open-with",
+                "--types",
+                "md,txt"
+            ])
+            .is_ok()
+        );
+        assert!(parse(&["devtab", "integrate", "off", "all"]).is_ok());
+        assert!(
+            parse(&[
+                "devtab",
+                "integrate",
+                "on",
+                "open-with",
+                "--no-extension",
+                "refuse"
+            ])
+            .is_ok()
+        );
+        assert!(
+            parse(&[
+                "devtab",
+                "integrate",
+                "on",
+                "open-with",
+                "--no-extension",
+                "maybe"
+            ])
+            .is_err()
+        );
+        assert!(parse(&["devtab", "integrate", "on", "url"]).is_ok());
+        assert!(parse(&["devtab", "integrate", "on"]).is_err());
+        assert!(parse(&["devtab", "integrate", "on", "finder"]).is_err());
+        assert!(parse(&["devtab", "integrate", "off", "open-with", "--types", "md"]).is_err());
+        assert!(
+            parse(&["devtab", "integrate", "--when-closed", "notify", "status"]).is_err(),
+            "the flag and a command do not mix"
+        );
     }
 }

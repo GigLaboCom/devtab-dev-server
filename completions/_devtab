@@ -398,11 +398,82 @@ esac
 ;;
 (integrate)
 _arguments "${_arguments_options[@]}" : \
-'--when-closed=[What \`devtab open\` does when no DevTab.Dev page is open\: \`start\` the browser on the page (the default) or only \`notify\`; without it, print the setting]:WHAT:((start\:"Start the browser in the profile with the extension, on the extension'\''s page (the default)"
+'--when-closed=[What \`devtab open\` and Open With do when no DevTab.Dev page is open\: \`start\` the browser on the page (the default) or only \`notify\`]:WHAT:((start\:"Start the browser in the profile with the extension, on the extension'\''s page (the default)"
 notify\:"Only tell you; the file waits two minutes for the page"))' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
+":: :_devtab__subcmd__integrate_commands" \
+"*::: :->integrate" \
 && ret=0
+
+    case $state in
+    (integrate)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-integrate-command-$line[1]:"
+        case $line[1] in
+            (status)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(on)
+_arguments "${_arguments_options[@]}" : \
+'--types=[The file types Open With opens\: file name extensions separated by commas (md,txt,py), * for any file, or default]:TYPES:_default' \
+'--no-extension=[Files whose name has no extension (.zshrc, .gitconfig, LICENSE, Makefile)\: accept them (the default; how they open is up to the rules of places) or refuse them]:WHAT:((accept\:"Accept them\: secrets open read-only, files that run by themselves editable with a mark (the default)"
+refuse\:"Refuse them with a sentence"))' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':entry -- Which entry\: open-with (Finder'\''s Open With), url (a later version) or all:((open-with\:"Finder'\''s Open With"
+url\:"Links of the companion'\''s own scheme (a later version)"
+all\:"Every entry this version has (open-with)"))' \
+&& ret=0
+;;
+(off)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':entry -- Which entry\: open-with (Finder'\''s Open With), url (a later version) or all:((open-with\:"Finder'\''s Open With"
+url\:"Links of the companion'\''s own scheme (a later version)"
+all\:"Every entry this version has (open-with)"))' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__integrate__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-integrate-help-command-$line[1]:"
+        case $line[1] in
+            (status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(on)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(off)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
 ;;
 (status)
 _arguments "${_arguments_options[@]}" : \
@@ -630,7 +701,31 @@ esac
 ;;
 (integrate)
 _arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help__subcmd__integrate_commands" \
+"*::: :->integrate" \
 && ret=0
+
+    case $state in
+    (integrate)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-integrate-command-$line[1]:"
+        case $line[1] in
+            (status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(on)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(off)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
 ;;
 (status)
 _arguments "${_arguments_options[@]}" : \
@@ -696,7 +791,7 @@ _devtab_commands() {
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
-'integrate:How the companion meets your system\: what \`devtab open\` does when no DevTab.Dev page is open' \
+'integrate:How the companion meets your system\: Finder'\''s Open With, and what happens when no DevTab.Dev page is open' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -922,7 +1017,7 @@ _devtab__subcmd__help_commands() {
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
-'integrate:How the companion meets your system\: what \`devtab open\` does when no DevTab.Dev page is open' \
+'integrate:How the companion meets your system\: Finder'\''s Open With, and what happens when no DevTab.Dev page is open' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -1075,8 +1170,27 @@ _devtab__subcmd__help__subcmd__install-host_commands() {
 }
 (( $+functions[_devtab__subcmd__help__subcmd__integrate_commands] )) ||
 _devtab__subcmd__help__subcmd__integrate_commands() {
-    local commands; commands=()
+    local commands; commands=(
+'status:Print what is on\: Finder'\''s Open With, its helper, the file types, what happens without a page' \
+'on:Turn on an entry of the system\: open-with puts DevTab.Dev into Finder'\''s Open With menu' \
+'off:Turn off an entry of the system\: open-with takes DevTab.Dev out of Finder'\''s Open With menu' \
+    )
     _describe -t commands 'devtab help integrate commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__integrate__subcmd__off_commands] )) ||
+_devtab__subcmd__help__subcmd__integrate__subcmd__off_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help integrate off commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__integrate__subcmd__on_commands] )) ||
+_devtab__subcmd__help__subcmd__integrate__subcmd__on_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help integrate on commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__integrate__subcmd__status_commands] )) ||
+_devtab__subcmd__help__subcmd__integrate__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help integrate status commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__journal_commands] )) ||
 _devtab__subcmd__help__subcmd__journal_commands() {
@@ -1200,8 +1314,58 @@ _devtab__subcmd__install-host_commands() {
 }
 (( $+functions[_devtab__subcmd__integrate_commands] )) ||
 _devtab__subcmd__integrate_commands() {
-    local commands; commands=()
+    local commands; commands=(
+'status:Print what is on\: Finder'\''s Open With, its helper, the file types, what happens without a page' \
+'on:Turn on an entry of the system\: open-with puts DevTab.Dev into Finder'\''s Open With menu' \
+'off:Turn off an entry of the system\: open-with takes DevTab.Dev out of Finder'\''s Open With menu' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
     _describe -t commands 'devtab integrate commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__integrate__subcmd__help_commands] )) ||
+_devtab__subcmd__integrate__subcmd__help_commands() {
+    local commands; commands=(
+'status:Print what is on\: Finder'\''s Open With, its helper, the file types, what happens without a page' \
+'on:Turn on an entry of the system\: open-with puts DevTab.Dev into Finder'\''s Open With menu' \
+'off:Turn off an entry of the system\: open-with takes DevTab.Dev out of Finder'\''s Open With menu' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab integrate help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__integrate__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__integrate__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab integrate help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__integrate__subcmd__help__subcmd__off_commands] )) ||
+_devtab__subcmd__integrate__subcmd__help__subcmd__off_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab integrate help off commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__integrate__subcmd__help__subcmd__on_commands] )) ||
+_devtab__subcmd__integrate__subcmd__help__subcmd__on_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab integrate help on commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__integrate__subcmd__help__subcmd__status_commands] )) ||
+_devtab__subcmd__integrate__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab integrate help status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__integrate__subcmd__off_commands] )) ||
+_devtab__subcmd__integrate__subcmd__off_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab integrate off commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__integrate__subcmd__on_commands] )) ||
+_devtab__subcmd__integrate__subcmd__on_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab integrate on commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__integrate__subcmd__status_commands] )) ||
+_devtab__subcmd__integrate__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab integrate status commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__journal_commands] )) ||
 _devtab__subcmd__journal_commands() {

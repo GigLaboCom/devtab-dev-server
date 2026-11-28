@@ -1,0 +1,40 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-integrate-off 1  "devtab-integrate-off " 
+.SH NAME
+devtab\-integrate\-off \- Turn off an entry of the system: open\-with takes DevTab.Dev out of Finder\*(Aqs Open With menu
+.SH SYNOPSIS
+\fBdevtab integrate off\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIENTRY\fR> 
+.SH DESCRIPTION
+open\-with: unregisters the helper application from the system and removes ~/Applications/DevTab.Dev/DevTab.Dev Open.app, and the folders `on` made for it when they are empty — exactly what `devtab integrate on open\-with` put there, nothing else. Files already open stay open; the file types you chose are kept for the next `on`.
+.PP
+What changes on this machine: the helper and its folders are removed, the system forgets it, [integration.open_with] on = false in config.toml.
+.PP
+To undo: `devtab integrate on open\-with`.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIENTRY\fR>
+Which entry: open\-with (Finder\*(Aqs Open With), url (a later version) or all
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+open\-with: Finder\*(Aqs Open With
+.IP \(bu 2
+url: Links of the companion\*(Aqs own scheme (a later version)
+.IP \(bu 2
+all: Every entry this version has (open\-with)
+.RE
+.SH EXTRA
+Examples:
+  $ devtab integrate off open\-with
+
+  Everything this version can turn on:
+  $ devtab integrate off all
+
+Exit codes: 0 done (also when it was off); 1 the helper could not be removed; 3 refused (url); 4 the companion is not running.

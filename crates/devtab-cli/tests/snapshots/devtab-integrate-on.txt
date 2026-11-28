@@ -1,0 +1,66 @@
+open-with: copies the helper application DevTab.Dev Open.app (it comes with the companion, next to
+devtabd) to ~/Applications/DevTab.Dev/ and registers it with the system. Finder's Open With then
+lists DevTab.Dev for text and source files; choosing it opens the file on the DevTab.Dev page —
+editable, unless it is a secret (read-only) — or starts your browser on the page. The helper shows
+no window and no Dock icon. Your default applications do not change: DevTab.Dev is only an
+alternative in the menu. Running it again copies the helper anew (after an update).
+
+  --types          the file types it opens: file name extensions (md,txt,py), * for any
+                   file, or default. A file of another type is refused with a sentence;
+                   Finder's menu itself lists DevTab.Dev for every text file.
+  --no-extension   accept (the default) or refuse files whose name has no extension:
+                   .zshrc, .gitconfig, LICENSE, id_rsa. Accepted, they open by the rules
+                   of places: secrets read-only, files that run by themselves editable
+                   with a mark (`devtab help files`).
+
+url: links come in a later version; `all` is open-with today.
+
+What changes on this machine: ~/Applications/DevTab.Dev/DevTab.Dev Open.app (and the folders it
+needs), the system's list of applications (Launch Services), [integration.open_with] in config.toml,
+integration.json in the state folder.
+
+To undo: `devtab integrate off open-with` — it removes exactly what this put there.
+
+Usage: devtab integrate on [OPTIONS] <ENTRY>
+
+Arguments:
+  <ENTRY>
+          Which entry: open-with (Finder's Open With), url (a later version) or all
+
+          Possible values:
+          - open-with: Finder's Open With
+          - url:       Links of the companion's own scheme (a later version)
+          - all:       Every entry this version has (open-with)
+
+Options:
+      --types <TYPES>
+          The file types Open With opens: file name extensions separated by commas (md,txt,py), *
+          for any file, or default
+
+      --no-extension <WHAT>
+          Files whose name has no extension (.zshrc, .gitconfig, LICENSE, Makefile): accept them
+          (the default; how they open is up to the rules of places) or refuse them
+
+          Possible values:
+          - accept: Accept them: secrets open read-only, files that run by themselves editable with
+            a mark (the default)
+          - refuse: Refuse them with a sentence
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  DevTab.Dev in Open With for text and source files:
+  $ devtab integrate on open-with
+
+  Only Markdown and plain text:
+  $ devtab integrate on open-with --types md,txt
+
+  The default file types again:
+  $ devtab integrate on open-with --types default
+
+  Refuse files without an extension (.zshrc, LICENSE):
+  $ devtab integrate on open-with --no-extension refuse
+
+Exit codes: 0 done; 1 the helper could not be copied or registered; 2 wrong usage; 3 refused (url,
+or something that is not the companion's is in the way); 4 the companion is not running.

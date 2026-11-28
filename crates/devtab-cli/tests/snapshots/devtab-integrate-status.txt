@@ -1,0 +1,15 @@
+Prints whether Open With is on, where its helper application is
+(~/Applications/DevTab.Dev/DevTab.Dev Open.app) and whether it is there and known to the system, the
+file types it opens, the assembled helper `on` would copy, and what happens when no DevTab.Dev page
+is open. Changes nothing.
+
+Usage: devtab integrate status
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab integrate status
+
+Exit codes: 0 done; 4 the companion is not running.

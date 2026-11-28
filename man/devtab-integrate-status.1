@@ -1,0 +1,18 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-integrate-status 1  "devtab-integrate-status " 
+.SH NAME
+devtab\-integrate\-status \- Print what is on: Finder\*(Aqs Open With, its helper, the file types, what happens without a page
+.SH SYNOPSIS
+\fBdevtab integrate status\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints whether Open With is on, where its helper application is (~/Applications/DevTab.Dev/DevTab.Dev Open.app) and whether it is there and known to the system, the file types it opens, the assembled helper `on` would copy, and what happens when no DevTab.Dev page is open. Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab integrate status
+
+Exit codes: 0 done; 4 the companion is not running.

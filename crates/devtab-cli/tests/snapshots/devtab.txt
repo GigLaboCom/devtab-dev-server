@@ -54,8 +54,8 @@ Commands:
                    files that run by themselves are writable
   browser          The browser `devtab open` starts when no DevTab.Dev page is open: find it, set
                    it, show it
-  integrate        How the companion meets your system: what `devtab open` does when no DevTab.Dev
-                   page is open
+  integrate        How the companion meets your system: Finder's Open With, and what happens when no
+                   DevTab.Dev page is open
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)

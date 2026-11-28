@@ -2,9 +2,10 @@
 
 use crate::cli::{
     AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
-    DoctorArgs, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand, HistoryArgs,
-    HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, JournalArgs, OpenArgs, ReadOnlyArgs,
-    RemoveArgs, Shell, TrustArgs, UntrustArgs, WhenClosedChoice,
+    DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
+    HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
+    JournalArgs, OpenArgs, ReadOnlyArgs, RemoveArgs, Shell, TrustArgs, UntrustArgs,
+    WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -576,24 +577,6 @@ fn line_and_column(raw: Option<&str>) -> Result<(Option<u32>, Option<u32>), Fail
 }
 
 /// How an open file may be used, in words.
-fn file_mode_words(mode: &str, reason: Option<&str>, executes: bool) -> String {
-    match (mode, reason) {
-        ("edit", _) if executes => "editable, marked as a file that runs by itself".into(),
-        ("edit", _) => "editable".into(),
-        (_, Some("secret")) => "read-only (a secret)".into(),
-        (_, Some("executes")) => {
-            "read-only (it runs by itself; `devtab files policy --executes edit` allows writing it)"
-                .into()
-        }
-        (_, Some("remote")) => "read-only (not on a local disk)".into(),
-        (_, Some("not-utf8")) => "read-only (not UTF-8 text)".into(),
-        (_, Some("read-only-file")) => "read-only (you cannot write it)".into(),
-        (_, Some("requested")) => "read-only (as asked)".into(),
-        (_, Some("replaced")) => "read-only (replaced or moved since it was opened)".into(),
-        _ => "read-only".into(),
-    }
-}
-
 fn open(layout: &Layout, a: &OpenArgs) -> Done {
     use devtab_companion_api::admin::Opened;
     let (line, column) = line_and_column(a.line.as_deref())?;
@@ -607,29 +590,8 @@ fn open(layout: &Layout, a: &OpenArgs) -> Done {
             read_only: a.read_only,
         },
     )?)?;
-    let how = if o.target == "project" {
-        format!("in the project {} ({})", o.id, class_words(&o.mode))
-    } else {
-        file_mode_words(&o.mode, o.reason.as_deref(), o.executes)
-    };
-    match (&o.browser, o.delivered) {
-        (_, true) => println!("Opened {} on the DevTab.Dev page: {how}.", o.display_path),
-        (Some(b), false) if b.outcome == "claimed" => {
-            let browser = b.browser.map_or("the browser", |k| k.display_name());
-            println!(
-                "Started {browser}; the DevTab.Dev page opened {}: {how}.",
-                o.display_path
-            );
-        }
-        (b, false) => {
-            if let Some(message) = b.as_ref().and_then(|b| b.message.as_deref()) {
-                println!("{message}");
-            }
-            println!(
-                "{} waits two minutes for the DevTab.Dev page to be opened ({how}).",
-                o.display_path
-            );
-        }
+    for line in o.sentences() {
+        println!("{line}");
     }
     if o.target == "file" {
         println!(
@@ -1079,8 +1041,120 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
     }
 }
 
+fn entry_of(e: EntryChoice) -> devtab_companion_api::admin::IntegrationEntry {
+    use devtab_companion_api::admin::IntegrationEntry;
+    match e {
+        EntryChoice::OpenWith => IntegrationEntry::OpenWith,
+        EntryChoice::Url => IntegrationEntry::Url,
+        EntryChoice::All => IntegrationEntry::All,
+    }
+}
+
+/// What `devtab integrate status` prints.
+pub fn integration_lines(s: &devtab_companion_api::admin::IntegrationShown) -> Vec<String> {
+    use devtab_companion_api::admin::WhenClosed;
+    let o = &s.open_with;
+    let there = match (o.present, o.known) {
+        (false, _) => "not there".to_owned(),
+        (true, Some(true)) => "there, known to the system".to_owned(),
+        (true, Some(false)) => "there, but the system does not know it".to_owned(),
+        (true, None) => "there; whether the system knows it cannot be told".to_owned(),
+    };
+    let types = if o.default_types {
+        let first: Vec<&str> = o.types.iter().take(8).map(String::as_str).collect();
+        format!(
+            "the default list: {}, … ({} in all)",
+            first.join(", "),
+            o.types.len()
+        )
+    } else {
+        o.types.join(", ")
+    };
+    vec![
+        format!(
+            "Open With   {}",
+            if o.on {
+                "on: Finder's Open With lists DevTab.Dev"
+            } else {
+                "off (`devtab integrate on open-with` turns it on)"
+            }
+        ),
+        format!("  helper      {} ({there})", o.place),
+        format!("  file types  {types}"),
+        format!(
+            "  no extension {}",
+            if o.no_extension {
+                "accepted (.zshrc, LICENSE: the rules of places decide how they open)"
+            } else {
+                "refused (`--no-extension accept` takes them)"
+            }
+        ),
+        format!(
+            "  assembled   {}",
+            o.source
+                .as_deref()
+                .unwrap_or("none next to devtabd: `on` has nothing to copy")
+        ),
+        "Links       not in this version".to_owned(),
+        format!(
+            "No page     {}",
+            match s.when_closed {
+                WhenClosed::Start => "start the browser on the page (when_closed = start)",
+                WhenClosed::Notify => "only tell you (when_closed = notify)",
+            }
+        ),
+    ]
+}
+
 fn integrate(layout: &Layout, a: &IntegrateArgs) -> Done {
-    use devtab_companion_api::admin::{IntegrateShown, WhenClosed};
+    use devtab_companion_api::admin::{IntegrateShown, IntegrationShown, WhenClosed};
+    let print = |s: &IntegrationShown| {
+        for line in &s.done {
+            println!("{line}");
+        }
+        if !s.done.is_empty() {
+            println!();
+        }
+        for line in integration_lines(s) {
+            println!("{line}");
+        }
+    };
+    match &a.command {
+        Some(IntegrateCommand::On(o)) => {
+            let shown: IntegrationShown = parse(admin(
+                layout,
+                &AdminRequest::IntegrateOn {
+                    entry: entry_of(o.entry),
+                    types: o.types.as_ref().map(|t| vec![t.clone()]),
+                    no_extension: o
+                        .no_extension
+                        .map(|n| matches!(n, crate::cli::NoExtensionChoice::Accept)),
+                },
+            )?)?;
+            print(&shown);
+            println!("To undo: devtab integrate off open-with");
+            return Ok(());
+        }
+        Some(IntegrateCommand::Off(o)) => {
+            let shown: IntegrationShown = parse(admin(
+                layout,
+                &AdminRequest::IntegrateOff {
+                    entry: entry_of(o.entry),
+                },
+            )?)?;
+            print(&shown);
+            if shown.changed {
+                println!("To undo: devtab integrate on open-with");
+            }
+            return Ok(());
+        }
+        Some(IntegrateCommand::Status) | None if a.when_closed.is_none() => {
+            let shown: IntegrationShown = parse(admin(layout, &AdminRequest::IntegrateStatus)?)?;
+            print(&shown);
+            return Ok(());
+        }
+        _ => {}
+    }
     let when_closed = a.when_closed.map(|w| match w {
         WhenClosedChoice::Start => WhenClosed::Start,
         WhenClosedChoice::Notify => WhenClosed::Notify,
