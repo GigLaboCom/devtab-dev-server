@@ -124,7 +124,10 @@ fn check_new_name(name: &str) -> Result<(), ErrorBody> {
 }
 
 impl WriteRules<'_> {
-    fn marked(&self, rel: &str) -> Option<String> {
+    /// Rule 6: the rule that marks the canonical project-relative path `rel` as running code — the folder of
+    /// `core.hooksPath` (`hooks-path`), else a rule of `protected.toml`. The one classification: every write's
+    /// `protected`, and `file.read.protected` and `tree.list`'s `protected` before any write.
+    pub fn marked(&self, rel: &str) -> Option<String> {
         if let Some(hooks) = &self.hooks_path
             && in_hooks_path(rel, hooks)
         {

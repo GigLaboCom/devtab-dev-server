@@ -78,13 +78,13 @@ A project is `view` (read-only) or `mine` (writable: the page may also write fil
 - a symlink as the file written, renamed or deleted, or as a folder on the way out of the project, is refused (`protected-path`, `rule: symlink`; `outside-project`); after each write the companion checks again that what was written is a plain file inside the project, and answers `internal` and writes a line to its journal if not;
 - secrets (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …) are never written: `secret-file`, also for creating one, renaming to or from one, and a folder holding one;
 - new names have no control characters and do not end with a space or a dot (`invalid-path`);
-- files that run code or change what git runs (hooks, hook managers' configuration, `package.json`, tool settings, `.envrc`, …) are written like any file, and marked: the answer's `protected` names the rule, and the journal records the write with it.
+- files that run code or change what git runs (hooks, hook managers' configuration, `package.json`, tool settings, `.envrc`, the folder of the repository's `core.hooksPath`, …) are written like any file, and marked: the answer's `protected` names the rule, and the journal records the write with it. `file.read.protected` and `tree.list`'s `protected` apply the same rules before any write.
 
 Before it writes, the companion keeps a "before" copy of what is there (compressed, in its own state folder, readable only by the person): one per editing session of a file — a session ends after 10 minutes without a write to the file, whatever `session` the page sends — and another whenever the file changed on disk since the companion last wrote it. Free space below `limits.diskFloorBytes` on the volume of the state or of the project, or the copies reaching `limits.snapshotBudgetBytes`, refuse the write (`disk-low`).
 
 `file.save` compares `baseHash` with the text on disk (decoded, `\n` line ends) and writes only if they are equal; just before the server writes, the file is read once more, and a file changed in between is not overwritten (`conflict`). The file keeps its encoding, byte order mark and line ends; a file with mixed line ends (`file.read.lineEnding: mixed`) is written with the line end most of its lines had. A text the encoding cannot hold is refused (`not-encodable`), never written with replacement characters. New files are UTF-8 without a byte order mark, with LF; `.editorconfig` files are not applied (the companion turns EditorConfig off for its server, so that a save keeps the file's own line ends).
 
-`file.delete` moves to the Trash or deletes nothing (`trash-unavailable`). This version has no Trash, so `file.delete` is not listed in `welcome.methods` and always answers `trash-unavailable`.
+`file.delete` moves to the Trash or deletes nothing (`trash-unavailable`). This version has no Trash, so `file.delete` is not listed in `welcome.methods`, always answers `trash-unavailable`, and `companion.state.deletePolicy` is `unavailable` (`trash` when deletions go to the Trash).
 
 Writes are limited to `limits.writesPerSecond` for the whole companion and one `file.save` of a file per `limits.minSaveIntervalMs` (`rate-limited`).
 
@@ -92,7 +92,7 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 
 `git.commit`, `git.rollback` and `git.undoCommit` work only in a `mine` project; the server stays restricted and the companion runs the person's own git as a program. One git operation runs at a time in a project (`rate-limited`).
 
-**What is committed** is what the page checked, counted from HEAD: whole files (`selection[].path`; a new file is added, a deleted one removed) and chosen hunks of a file (`selection[].chunks`, indices of `git.hunks`). The companion gathers them in a temporary index in its own state folder; the person's index is not used. Afterwards, the index entry of each committed path moves to the new commit only when it held HEAD's version or exactly the committed one; a version staged from a terminal stays (`indexKept`). Entries of other paths are not touched. Hunks can be chosen only when `git.hunks.chunkable` is true.
+**What is committed** is what the page checked, counted from HEAD: whole files (`selection[].path`; a new file is added, a deleted one removed) and chosen hunks of a file (`selection[].chunks`, indices of `git.hunks`). The companion gathers them in a temporary index in its own state folder; the person's index is not used. Afterwards, the index entry of each committed path moves to the new commit only when it held HEAD's version or exactly the committed one; a version staged from a terminal stays (`indexKept`). Entries of other paths are not touched. Hunks can be chosen only when `git.hunks.chunkable` is true; a file not in HEAD (untracked or newly added) is `chunkable: false`, `reason: new-file`, and is committed whole.
 
 **Before anything runs**, `expect` is compared with the repository: HEAD must be `expect.headSha`, and every checked file must still be the version `git.status` showed — `diskHash` for a text, `diskBytesHash` for a binary file or one above the text limit, both null for a deleted file. Otherwise `stale-selection`. A selection with no change against HEAD is `nothing-selected`; a git without `user.name`/`user.email` is `identity-missing` — before any hook runs.
 
@@ -100,7 +100,7 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 
 **Rollback** brings whole files back to HEAD through the write policy, after a "before" copy of each: a changed text file is written with HEAD's text through the server's document layer (keeping its encoding and line ends); a deleted, binary or line-ends-only changed file is restored by the companion's git; the index entry goes back to HEAD. A new file leaves the index and stays on disk; with `deleteAdded` it goes to the Trash through the deletion policy — this version has no Trash, so that is refused (`trash-unavailable`) before anything changes.
 
-**Undo commit** undoes the last commit of the current branch when it is `headSha`, has one parent and no remote branch contains it (`undo-unavailable` otherwise); its changes are uncommitted again, on disk as they were, and its message is returned. Every git the companion runs outside `add`, the commit itself and `git hook run` runs with guard options: nothing a repository's configuration names (fsmonitor, hooks, filters, signature verifiers, external diff) runs. In a `view` project the companion runs no git of its own.
+**Undo commit** undoes the last commit of the current branch when it is `headSha`, has one parent and no remote branch contains it (`undo-unavailable` otherwise); its changes are uncommitted again, on disk as they were, and its message is returned. `git.status.headUndoable` answers beforehand with the same check (and `headUndoReason` says why not: `not-mine`, `detached`, `root`, `merge`, `pushed`, or `unknown` when git could not tell), so that the page offers Undo only when it would work. Every git the companion runs outside `add`, the commit itself and `git hook run` runs with guard options: nothing a repository's configuration names (fsmonitor, hooks, filters, signature verifiers, external diff) runs. In a `view` project the companion runs no git of its own.
 
 `git.messages` returns the project's last 20 commit messages, kept by the companion (not in its journal).
 
@@ -129,7 +129,7 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 | `file.read` | any project | The text of a file (secrets too, flagged); binary and too large files are refused. |
 | `files.find` | any project | Files whose path matches a fuzzy query. |
 | `search.start` | any project | Text search in the project, streamed per file; cancellable. Streams. |
-| `git.status` | any project | Changed and unversioned files, grouped as in a commit window. |
+| `git.status` | any project | Changed and unversioned files, grouped as in a commit window; whether HEAD can be undone. |
 | `git.identity` | any project | git's user name and email and whether commits are signed. |
 | `diff.sides` | any project | Both sides of a file's diff: HEAD, the index, a commit or a history point against the disk. |
 | `git.hunks` | any project | The hunks of a file, HEAD against the disk. |
@@ -148,10 +148,10 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 | `file.create` | mine project | Creates a file (and missing folders on the way) with a text; never over an existing one. |
 | `folder.create` | mine project | Creates a folder (and missing folders on the way); never over an existing one. |
 | `file.rename` | mine project | Renames or moves a file or folder inside the project; both paths go through the write policy; never over an existing entry. |
-| `file.delete` | mine project | Moves a file or folder to the Trash, or refuses with nothing deleted. This version has no Trash: it answers `trash-unavailable` and is not listed in `welcome.methods`. |
-| `git.commit` | mine project | Commits the checked files and hunks (counted from HEAD) with the companion's own git, in a                   temporary index; the person's index keeps what they staged. Hooks run as in a terminal unless                   `runHooks` is false. Streams the output of git and the hooks; cancellable. Streams. |
-| `git.rollback` | mine project | Brings files back to HEAD, whole, through the write policy and with a "before" copy of each; new                   files leave the index, and go to the Trash only with `deleteAdded`. |
-| `git.undoCommit` | mine project | Undoes the last commit of the current branch when no remote branch has it: its changes become                   uncommitted again, its message comes back. |
+| `file.delete` | mine project | Moves a file or folder to the Trash, or refuses with nothing deleted. This version has no Trash: it answers `trash-unavailable`, is not listed in `welcome.methods`, and `companion.state.deletePolicy` is `unavailable`. |
+| `git.commit` | mine project | Commits the checked files and hunks (counted from HEAD) with the companion's own git, in a temporary index; the person's index keeps what they staged. Hooks run as in a terminal unless `runHooks` is false. Streams the output of git and the hooks; cancellable. Streams. |
+| `git.rollback` | mine project | Brings files back to HEAD, whole, through the write policy and with a "before" copy of each; new files leave the index, and go to the Trash only with `deleteAdded`. |
+| `git.undoCommit` | mine project | Undoes the last commit of the current branch when no remote branch has it: its changes become uncommitted again, its message comes back. `git.status.headUndoable` tells beforehand. |
 | `git.messages` | any project | The project's recent commit messages, newest first (at most 20). |
 
 A method not in this table — including push, which a later version of the companion adds — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
@@ -186,7 +186,7 @@ A method not in this table — including push, which a later version of the comp
 | `conflict` | `{currentHash}` | this version | The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. |
 | `exists` | `—` | this version | Create or rename over an existing file or folder. |
 | `stale-selection` | `{paths}` | this version | HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`); nothing was done. `paths` names the files that changed (empty when HEAD moved): read the status again. |
-| `hunks-unsupported` | `{reason, path}` | this version | Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, or `new-file`, `does-not-apply`); nothing was committed. |
+| `hunks-unsupported` | `{reason, path}` | this version | Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, `new-file` included, or `does-not-apply`); nothing was committed. |
 | `nothing-selected` | `—` | this version | A commit with nothing checked, or whose checked files hold no change against HEAD. |
 | `identity-missing` | `—` | this version | git has no `user.name` / `user.email` for the repository; checked before any hook runs. git's own text (with a guessed address) is not passed on. |
 | `hook-failed` | `{hook, exitCode, output}` | this version | A hook stopped the commit; nothing was committed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`). |

@@ -1691,6 +1691,99 @@ mod writes {
         }
     }
 
+    /// `file.read.protected` of each path, and `protected` of each entry `tree.list` gives for `folder`.
+    fn read_marks(
+        h: &Harness,
+        paths: &[&str],
+        folder: &str,
+    ) -> (Vec<bool>, std::collections::BTreeMap<String, bool>) {
+        let read = paths
+            .iter()
+            .map(|p| {
+                h.result("file.read", params(p))["protected"]
+                    .as_bool()
+                    .unwrap()
+            })
+            .collect();
+        let listed = h.result("tree.list", params(folder))["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["name"].as_str().unwrap().to_owned(),
+                    e["protected"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        (read, listed)
+    }
+
+    #[test]
+    fn reads_mark_what_a_write_marks_the_folder_of_core_hooks_path_included() {
+        // One classification for reads and writes: a file in the folder `core.hooksPath` names is marked by
+        // `file.read` and `tree.list` before any write, in a view project too, and exactly as a save marks it.
+        let paths = [
+            "tools/hooks/pre-commit",
+            "tools/other.txt",
+            "package.json",
+            "src/app.txt",
+        ];
+        for (label, mine, absolute) in
+            [("r-hooks-mine", true, false), ("r-hooks-view", false, true)]
+        {
+            let h = if mine {
+                Harness::mine(label)
+            } else {
+                Harness::new(label)
+            };
+            std::fs::create_dir_all(h.root.join("tools/hooks")).unwrap();
+            std::fs::write(h.root.join("tools/hooks/pre-commit"), "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::write(h.root.join("tools/other.txt"), "plain\n").unwrap();
+            std::fs::write(h.root.join("package.json"), "{\"name\": \"x\"}\n").unwrap();
+            // Without `core.hooksPath`, only `protected.toml` marks.
+            let (read, listed) = read_marks(&h, &paths, "tools");
+            assert_eq!(read, [false, false, true, false], "{label}");
+            assert!(!listed["hooks"], "{label}");
+            let hooks = if absolute {
+                h.root
+                    .canonicalize()
+                    .unwrap()
+                    .join("tools/hooks")
+                    .display()
+                    .to_string()
+            } else {
+                "tools/hooks".to_owned()
+            };
+            let mut config = std::fs::read_to_string(h.root.join(".git/config")).unwrap();
+            config.push_str("[core]\n\thooksPath = ");
+            config.push_str(&hooks);
+            config.push('\n');
+            std::fs::write(h.root.join(".git/config"), config).unwrap();
+            let (read, listed) = read_marks(&h, &paths, "tools");
+            assert_eq!(read, [true, false, true, false], "{label}");
+            assert!(listed["hooks"], "{label}");
+            assert!(!listed["other.txt"], "{label}");
+            let (_, inside) = read_marks(&h, &[], "tools/hooks");
+            assert!(inside["pre-commit"], "{label}");
+            if mine {
+                // A save of each file names a rule exactly when the read marked it.
+                for (path, marked) in paths.iter().zip(&read) {
+                    let saved = h.result(
+                        "file.save",
+                        json!({"project": PROJECT, "path": path, "baseHash": hash(&h, path),
+                               "text": "changed\n"}),
+                    );
+                    assert_eq!(!saved["protected"].is_null(), *marked, "{path}: {saved}");
+                }
+                assert_eq!(
+                    h.result("file.read", params("tools/hooks/pre-commit"))["protected"],
+                    true
+                );
+            }
+        }
+    }
+
     #[test]
     fn create_and_rename_never_go_over_an_existing_entry() {
         let h = Harness::mine("w-exists");
@@ -2009,8 +2102,11 @@ mod writes {
     #[test]
     fn delete_goes_to_the_trash_or_deletes_nothing() {
         let h = Harness::mine("w-delete");
-        // No Trash in this version: refused, the file intact, the method not announced.
+        let delete_policy =
+            |h: &Harness| h.result("companion.state", json!({}))["deletePolicy"].clone();
+        // No Trash in this version: refused, the file intact, the method not announced, and the state says so.
         assert!(!h.sup.offered_methods().contains(&"file.delete".to_owned()));
+        assert_eq!(delete_policy(&h), "unavailable");
         assert!(!Command::ALL.contains(&"fs_delete"));
         assert_eq!(
             h.code("file.delete", params("src/new.txt")),
@@ -2020,6 +2116,7 @@ mod writes {
         // A Trash that fails: refused, intact.
         h.sup.set_trash(Some(Arc::new(NoTrash)));
         assert!(h.sup.offered_methods().contains(&"file.delete".to_owned()));
+        assert_eq!(delete_policy(&h), "trash");
         assert_eq!(
             h.code("file.delete", params("src/new.txt")),
             "trash-unavailable"
@@ -2028,6 +2125,7 @@ mod writes {
         assert!(writes_sent(&h.server).is_empty());
         // A Trash that works: moved there, a copy kept first.
         let bin = with_trash(&h);
+        assert_eq!(delete_policy(&h), "trash");
         let stale = h.error(
             "file.delete",
             json!({"project": PROJECT, "path": "src/new.txt", "baseHash": ANY_HASH}),

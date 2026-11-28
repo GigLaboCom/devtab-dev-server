@@ -234,10 +234,22 @@ impl Supervisor {
         *lock(&self.trash) = trash;
     }
 
+    /// `companion.state.deletePolicy`: `trash` when there is a Trash to delete to (`delete = "trash"` is the only
+    /// policy this version accepts), `unavailable` otherwise — the same condition that announces `file.delete`.
+    pub fn delete_policy_state(&self) -> devtab_companion_api::methods::DeletePolicyState {
+        use devtab_companion_api::methods::DeletePolicyState;
+        if self.trash().is_some() {
+            DeletePolicyState::Trash
+        } else {
+            DeletePolicyState::Unavailable
+        }
+    }
+
     /// The methods `welcome` announces: every method of the allowlist, but `file.delete` only when there is a
     /// Trash to delete to.
     pub fn offered_methods(&self) -> Vec<String> {
-        let trash = self.trash().is_some();
+        let trash =
+            self.delete_policy_state() == devtab_companion_api::methods::DeletePolicyState::Trash;
         crate::policy::allowlist::method_names()
             .into_iter()
             .filter(|m| trash || m != "file.delete")

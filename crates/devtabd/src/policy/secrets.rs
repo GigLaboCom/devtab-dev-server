@@ -74,8 +74,10 @@ pub fn is_secret(name: &str) -> bool {
     SECRET_NAMES.iter().any(|p| matches(p, &name))
 }
 
-/// Whether a project-relative path is marked as running code.
-pub fn is_protected(rel: &str) -> bool {
+/// Whether a project-relative path matches a rule of `protected.toml` (tests; the API marks paths with
+/// `WriteRules::marked`, which adds the folder of `core.hooksPath`).
+#[cfg(test)]
+fn is_protected(rel: &str) -> bool {
     protected_rule(rel).is_some()
 }
 

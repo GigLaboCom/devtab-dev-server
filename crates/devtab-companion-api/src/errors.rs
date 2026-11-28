@@ -84,7 +84,7 @@ error_codes! {
     Conflict = "conflict", "{currentHash}", "files", "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now.";
     Exists = "exists", "—", "files", "Create or rename over an existing file or folder.";
     StaleSelection = "stale-selection", "{paths}", "git", "HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`); nothing was done. `paths` names the files that changed (empty when HEAD moved): read the status again.";
-    HunksUnsupported = "hunks-unsupported", "{reason, path}", "git", "Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, or `new-file`, `does-not-apply`); nothing was committed.";
+    HunksUnsupported = "hunks-unsupported", "{reason, path}", "git", "Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, `new-file` included, or `does-not-apply`); nothing was committed.";
     NothingSelected = "nothing-selected", "—", "git", "A commit with nothing checked, or whose checked files hold no change against HEAD.";
     IdentityMissing = "identity-missing", "—", "git", "git has no `user.name` / `user.email` for the repository; checked before any hook runs. git's own text (with a guessed address) is not passed on.";
     HookFailed = "hook-failed", "{hook, exitCode, output}", "git", "A hook stopped the commit; nothing was committed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`).";

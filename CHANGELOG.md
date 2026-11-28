@@ -97,3 +97,18 @@
   `devtab history exclude [--project] <PATTERN>`, `devtab history include [--project] <PATTERN>`.
 - Changed: `not-encodable` is also sent by `history.restore` (a copy that is not UTF-8 into a file that is not
   `windows-1252`); `secret-file` names restoring. New state in `snapshots/<project id>/known.json`.
+- API (additive, API version 1 unchanged): `git.status.headUndoable` and `git.status.headUndoReason` (`not-mine`,
+  `detached`, `root`, `merge`, `pushed`, `unknown`; null when undoable) — the check `git.undoCommit` makes, from the
+  same function, so that the page offers Undo only when it would work. In a writable project `git.status` now runs
+  the companion's own git for it, guarded (nothing a repository's configuration names runs); a view project runs
+  none.
+- API: `git.hunks` answers `chunkable: false`, `reason: new-file` for a file that is not in HEAD (untracked or only
+  added to the index), as `git.commit` answers `hunks-unsupported` with `new-file` for a choice of its hunks; it
+  used to give the server's hunks of such a file.
+- API: `companion.state.deletePolicy` is `unavailable` while the companion has no Trash (it said `trash`), `trash`
+  when deletions go to the Trash — the same condition that lists `file.delete` in `welcome.methods`; its schema is
+  now these two values instead of any string.
+- Fixed: `file.read.protected` and `tree.list`'s `protected` use the write policy's own classification, so a file
+  in the folder of the repository's `core.hooksPath` is marked before its first write, not only in a write's answer.
+- Fixed: the summaries of `git.commit`, `git.rollback` and `git.undoCommit` in the contract and `docs/api.md` held
+  runs of spaces; a test now refuses a run of spaces or an indented line in every summary and description.

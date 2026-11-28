@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 53,
+      "id": 54,
       "method": "history.restore",
       "params": {
         "currentHash": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -19,13 +19,13 @@
         },
         "message": "the file changed on disk since it was read; nothing was written"
       },
-      "id": 53,
+      "id": 54,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 54,
+      "id": 55,
       "method": "history.restore",
       "params": {
         "currentHash": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -40,13 +40,13 @@
         "code": "not-found",
         "message": "the point is not one of this file's"
       },
-      "id": 54,
+      "id": 55,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 55,
+      "id": 56,
       "method": "history.restore",
       "params": {
         "currentHash": "f22f40641abd9b2975ebfa2cd666c406abe35e420a9edeefab2dda50b35c32e5",
@@ -57,7 +57,7 @@
       "type": "call"
     },
     "response": {
-      "id": 55,
+      "id": 56,
       "result": {
         "before": "c:af720d9279b6675a942438fe0a9c3809228b23ba67573a32dcfb8d92ce571972@0:63726c662e747874",
         "hash": "f5c962601b413ccda2fc14d64d98479d9fc74c90c2dde15f25ee9922e57f5074",

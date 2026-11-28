@@ -54,8 +54,20 @@ pub struct CompanionState {
     pub paused: bool,
     /// Problems the person should know about, as short English sentences; `devtab doctor` explains each.
     pub problems: Vec<String>,
-    /// How deletions from the browser happen; the only value is `trash`.
-    pub delete_policy: String,
+    /// How deletions from the browser happen: `trash` when they go to the Trash, `unavailable` while the companion
+    /// has no Trash (`file.delete` is then not in `welcome.methods`, and every deletion is refused with
+    /// `trash-unavailable`, nothing deleted).
+    pub delete_policy: DeletePolicyState,
+}
+
+/// `companion.state.deletePolicy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeletePolicyState {
+    /// Deletions go to the person's Trash, or do not happen.
+    Trash,
+    /// The companion has no Trash: nothing is deleted from the browser (`trash-unavailable`).
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -200,7 +212,8 @@ pub struct TreeEntry {
     pub ignored: bool,
     pub hidden: bool,
     pub link: Option<LinkKind>,
-    /// A file that runs code or changes what git runs (hooks, tool settings): marked, not refused.
+    /// A file that runs code or changes what git runs (hooks, tool settings, the folder of `core.hooksPath`):
+    /// marked, not refused; the same rules that mark a write.
     pub protected: bool,
     /// A secret (`.env`, keys): readable, never written from the browser.
     pub secret: bool,
@@ -240,6 +253,8 @@ pub struct FileText {
     pub line_ending: LineEnding,
     pub large: bool,
     pub secret: bool,
+    /// A file that runs code or changes what git runs: the same rules that mark a write (`protected.toml` and the
+    /// folder of the repository's `core.hooksPath`).
     pub protected: bool,
 }
 
@@ -361,6 +376,45 @@ pub struct GitStatus {
     pub head_sha: Option<String>,
     pub branch: Option<String>,
     pub files: Vec<StatusFile>,
+    /// Whether `git.undoCommit` would undo HEAD now: the same check it makes (a writable project, a branch, a
+    /// commit with one parent that no remote branch contains). The page may still get `undo-unavailable` when HEAD
+    /// moves before it asks, and `rate-limited` while another git operation runs.
+    pub head_undoable: bool,
+    /// Why not, when `headUndoable` is false; null when it is true.
+    pub head_undo_reason: Option<HeadUndoReason>,
+}
+
+/// Why HEAD cannot be undone (`git.status.headUndoReason`). `detached`, `root`, `merge` and `pushed` are the
+/// `reason` that `git.undoCommit` answers with `undo-unavailable`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum HeadUndoReason {
+    /// The project is read-only (view): `git.undoCommit` answers `not-mine`.
+    NotMine,
+    /// HEAD is detached: there is no branch whose last commit could be undone.
+    Detached,
+    /// The last commit is the repository's first, or there is no commit.
+    Root,
+    /// The last commit is a merge.
+    Merge,
+    /// A remote branch contains the last commit: undoing it would need a force push.
+    Pushed,
+    /// The companion's git could not tell (`git.undoCommit` answers `internal`).
+    Unknown,
+}
+
+impl HeadUndoReason {
+    /// The reason as the contract names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HeadUndoReason::NotMine => "not-mine",
+            HeadUndoReason::Detached => "detached",
+            HeadUndoReason::Root => "root",
+            HeadUndoReason::Merge => "merge",
+            HeadUndoReason::Pushed => "pushed",
+            HeadUndoReason::Unknown => "unknown",
+        }
+    }
 }
 
 /// `git.identity`: only `user.name`, `user.email`, `commit.gpgsign` and `gpg.format` are read.
@@ -471,7 +525,8 @@ pub struct GitHunks {
     /// Whether hunks can be selected one by one.
     pub chunkable: bool,
     /// Why not, when `chunkable` is false: `binary`, `not-utf8`, `conflicted`, `renamed`, `deleted`,
-    /// `submodule`, `line-ends` (a line ends with a lone carriage return). Such a file is committed whole.
+    /// `submodule`, `line-ends` (a line ends with a lone carriage return), `new-file` (not in HEAD: untracked or
+    /// newly added). Such a file is committed whole.
     pub reason: Option<String>,
 }
 

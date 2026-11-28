@@ -1115,6 +1115,137 @@ fn undo_takes_back_the_last_commit_unless_it_was_pushed_or_is_a_merge_or_the_fir
     assert_eq!(e.data.unwrap()["reason"], "root");
 }
 
+/// `git.status.headUndoable` / `headUndoReason` as they are now, then what `git.undoCommit` of HEAD answers: the
+/// two must agree — undone when undoable, else the same reason (`not-mine` as the error's code). Returns the
+/// reason (`None` when undoable, and then HEAD was undone).
+fn status_and_undo_agree(h: &Harness) -> Option<String> {
+    let status = h.result("git.status", json!({"project": PROJECT}));
+    let undoable = status["headUndoable"].as_bool().unwrap();
+    let reason = status["headUndoReason"].as_str().map(str::to_owned);
+    assert_eq!(undoable, reason.is_none(), "{status}");
+    let Some(head) = head(&h.root) else {
+        // No commit: the page has no headSha to send.
+        assert_eq!(reason.as_deref(), Some("root"));
+        return reason;
+    };
+    match h.call(
+        "git.undoCommit",
+        json!({"project": PROJECT, "headSha": head}),
+    ) {
+        ServerFrame::Result { .. } => {
+            assert!(undoable, "undone though the status said {reason:?}");
+        }
+        ServerFrame::Error { error, .. } => {
+            let answered = if error.code.as_str() == "undo-unavailable" {
+                error.data.unwrap()["reason"].as_str().unwrap().to_owned()
+            } else {
+                error.code.as_str().to_owned()
+            };
+            assert_eq!(
+                Some(answered),
+                reason,
+                "git.status and git.undoCommit disagree"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    reason
+}
+
+#[test]
+fn git_status_says_beforehand_what_undo_commit_answers() {
+    let h = mine();
+    let root = h.root.clone();
+    // A commit of the page's, not pushed: undoable (and undone).
+    let r = h.result(
+        "git.commit",
+        commit_params(&h, "To undo", json!([{"path": "src/new.txt"}]), true),
+    );
+    assert_eq!(head(&root).as_deref(), r["sha"].as_str());
+    assert_eq!(status_and_undo_agree(&h), None);
+    assert!(root.join("src/new.txt").exists());
+    // Pushed: a remote branch holds it.
+    let r = h.result(
+        "git.commit",
+        commit_params(&h, "Pushed", json!([{"path": "src/new.txt"}]), true),
+    );
+    git_ok(
+        &root,
+        &[
+            "update-ref",
+            "refs/remotes/origin/main",
+            r["sha"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(status_and_undo_agree(&h).as_deref(), Some("pushed"));
+    // A merge.
+    git_ok(&root, &["checkout", "-q", "-b", "side", "HEAD~1"]);
+    git_ok(&root, &["commit", "-q", "--allow-empty", "-m", "side"]);
+    git_ok(&root, &["checkout", "-q", "main"]);
+    git_ok(&root, &["merge", "-q", "--no-edit", "--no-ff", "side"]);
+    assert_eq!(status_and_undo_agree(&h).as_deref(), Some("merge"));
+    // Detached.
+    git_ok(&root, &["checkout", "-q", "--detach"]);
+    assert_eq!(status_and_undo_agree(&h).as_deref(), Some("detached"));
+    // A branch without commits, then its first commit.
+    git_ok(&root, &["checkout", "-q", "--orphan", "empty"]);
+    assert_eq!(status_and_undo_agree(&h).as_deref(), Some("root"));
+    git_ok(&root, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    assert_eq!(status_and_undo_agree(&h).as_deref(), Some("root"));
+    // An ordinary commit on top of it: undoable again, and undone.
+    git_ok(&root, &["commit", "-q", "--allow-empty", "-m", "second"]);
+    assert_eq!(status_and_undo_agree(&h), None);
+    assert_eq!(git_ok(&root, &["log", "-1", "--format=%s"]).trim(), "first");
+    // A view project: `not-mine`, from the status as from the method; nothing changes.
+    let view = Harness::new("gitw-undo-view");
+    view.git_isolated(true);
+    let before = head(&view.root);
+    assert_eq!(status_and_undo_agree(&view).as_deref(), Some("not-mine"));
+    assert_eq!(head(&view.root), before);
+}
+
+#[test]
+fn git_hunks_of_a_file_not_in_head_is_new_file_as_the_commit_says() {
+    let h = mine();
+    let root = h.root.clone();
+    app_hunks(&h);
+    let tracked = h.result(
+        "git.hunks",
+        json!({"project": PROJECT, "path": "src/app.txt"}),
+    );
+    assert_eq!(tracked["chunkable"], true);
+    assert_eq!(tracked["reason"], Value::Null);
+    // Untracked, and added to the index only: whole files.
+    std::fs::write(root.join("src/added.txt"), "one\ntwo\n").unwrap();
+    git_ok(&root, &["add", "src/added.txt"]);
+    for path in ["src/new.txt", "src/added.txt"] {
+        h.line_hunks(
+            path,
+            json!([
+                {"kind": "added", "start": 0, "lines": 1, "oldStart": 0, "oldLines": 0, "oldText": ""},
+                {"kind": "added", "start": 1, "lines": 1, "oldStart": 0, "oldLines": 0, "oldText": ""},
+            ]),
+        );
+        let hunks = h.result("git.hunks", json!({"project": PROJECT, "path": path}));
+        assert_eq!(hunks["chunkable"], false, "{path}: {hunks}");
+        assert_eq!(hunks["reason"], "new-file", "{path}");
+        assert_eq!(hunks["hunks"], json!([]), "{path}");
+        assert_eq!(hunks["headHash"], Value::Null, "{path}");
+        assert_eq!(
+            hunks["diskHash"],
+            json!(hex(&std::fs::read(root.join(path)).unwrap())),
+            "{path}"
+        );
+        // The commit refuses a choice of its hunks with the same word.
+        let e = h.error(
+            "git.commit",
+            commit_params(&h, "Part", json!([{"path": path, "chunks": [0]}]), false),
+        );
+        assert_eq!(e.code.as_str(), "hunks-unsupported", "{path}");
+        assert_eq!(e.data.unwrap()["reason"], "new-file", "{path}");
+    }
+}
+
 #[test]
 fn rollback_brings_files_back_to_head_through_the_write_policy_with_a_copy_first() {
     let h = mine();
@@ -1419,8 +1550,8 @@ fn a_hostile_repository_configuration_runs_nothing_outside_add_and_the_commit() 
         Vec::<String>::new(),
         "the rollback ran a program of the configuration"
     );
-    // Reading the status and the hunks (the server's restricted git; the fake server here) and the messages: no
-    // git of the companion's at all.
+    // Reading the status and the hunks (the server's restricted git; the fake server here) and the messages: nothing
+    // runs — the status's undo check (`headUndoable`) is the companion's git, guarded.
     clear();
     for (m, p) in [
         ("git.status", json!({"project": PROJECT})),
@@ -1428,6 +1559,8 @@ fn a_hostile_repository_configuration_runs_nothing_outside_add_and_the_commit() 
     ] {
         assert_eq!(h.code(m, p), "ok");
     }
+    let status = h.result("git.status", json!({"project": PROJECT}));
+    assert_ne!(status["headUndoReason"], "unknown", "the undo check ran");
     assert_eq!(ran(), Vec::<String>::new());
 }
 

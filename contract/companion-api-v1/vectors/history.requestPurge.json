@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 56,
+      "id": 57,
       "method": "history.requestPurge",
       "params": {
         "project": "p_abcdefgh23"
@@ -17,7 +17,7 @@
         },
         "message": "the companion cannot show its window; run the command in a terminal instead"
       },
-      "id": 56,
+      "id": 57,
       "type": "error"
     }
   }

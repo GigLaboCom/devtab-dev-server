@@ -130,7 +130,7 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "git.status",
         scope: Scope::AnyProject,
-        summary: "Changed and unversioned files, grouped as in a commit window.",
+        summary: "Changed and unversioned files, grouped as in a commit window; whether HEAD can be undone.",
         params: || schema_for!(ProjectParams),
         result: || schema_for!(GitStatus),
         stream: None,
@@ -290,7 +290,8 @@ pub const METHODS: &[MethodInfo] = &[
         name: "file.delete",
         scope: Scope::MineProject,
         summary: "Moves a file or folder to the Trash, or refuses with nothing deleted. This version has no Trash: \
-                  it answers `trash-unavailable` and is not listed in `welcome.methods`.",
+                  it answers `trash-unavailable`, is not listed in `welcome.methods`, and \
+                  `companion.state.deletePolicy` is `unavailable`.",
         params: || schema_for!(DeleteParams),
         result: || schema_for!(Deleted),
         stream: None,
@@ -298,7 +299,9 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "git.commit",
         scope: Scope::MineProject,
-        summary: "Commits the checked files and hunks (counted from HEAD) with the companion's own git, in a                   temporary index; the person's index keeps what they staged. Hooks run as in a terminal unless                   `runHooks` is false. Streams the output of git and the hooks; cancellable.",
+        summary: "Commits the checked files and hunks (counted from HEAD) with the companion's own git, in a \
+                  temporary index; the person's index keeps what they staged. Hooks run as in a terminal unless \
+                  `runHooks` is false. Streams the output of git and the hooks; cancellable.",
         params: || schema_for!(CommitParams),
         result: || schema_for!(CommitResult),
         stream: Some(|| schema_for!(CommitOutput)),
@@ -306,7 +309,8 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "git.rollback",
         scope: Scope::MineProject,
-        summary: "Brings files back to HEAD, whole, through the write policy and with a \"before\" copy of each; new                   files leave the index, and go to the Trash only with `deleteAdded`.",
+        summary: "Brings files back to HEAD, whole, through the write policy and with a \"before\" copy of each; new \
+                  files leave the index, and go to the Trash only with `deleteAdded`.",
         params: || schema_for!(RollbackParams),
         result: || schema_for!(RolledBack),
         stream: None,
@@ -314,7 +318,8 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "git.undoCommit",
         scope: Scope::MineProject,
-        summary: "Undoes the last commit of the current branch when no remote branch has it: its changes become                   uncommitted again, its message comes back.",
+        summary: "Undoes the last commit of the current branch when no remote branch has it: its changes become \
+                  uncommitted again, its message comes back. `git.status.headUndoable` tells beforehand.",
         params: || schema_for!(UndoParams),
         result: || schema_for!(UndoneCommit),
         stream: None,
@@ -564,8 +569,9 @@ fn writes_section(s: &mut String) {
            also for creating one, renaming to or from one, and a folder holding one;\n\
          - new names have no control characters and do not end with a space or a dot (`invalid-path`);\n\
          - files that run code or change what git runs (hooks, hook managers' configuration, `package.json`, tool \
-           settings, `.envrc`, …) are written like any file, and marked: the answer's `protected` names the rule, \
-           and the journal records the write with it.\n\n\
+           settings, `.envrc`, the folder of the repository's `core.hooksPath`, …) are written like any file, and \
+           marked: the answer's `protected` names the rule, and the journal records the write with it. \
+           `file.read.protected` and `tree.list`'s `protected` apply the same rules before any write.\n\n\
          Before it writes, the companion keeps a \"before\" copy of what is there (compressed, in its own state \
          folder, readable only by the person): one per editing session of a file — a session ends after 10 \
          minutes without a write to the file, whatever `session` the page sends — and another whenever the file \
@@ -580,7 +586,8 @@ fn writes_section(s: &mut String) {
          files are UTF-8 without a byte order mark, with LF; `.editorconfig` files are not applied (the companion \
          turns EditorConfig off for its server, so that a save keeps the file's own line ends).\n\n\
          `file.delete` moves to the Trash or deletes nothing (`trash-unavailable`). This version has no Trash, so \
-         `file.delete` is not listed in `welcome.methods` and always answers `trash-unavailable`.\n\n\
+         `file.delete` is not listed in `welcome.methods`, always answers `trash-unavailable`, and \
+         `companion.state.deletePolicy` is `unavailable` (`trash` when deletions go to the Trash).\n\n\
          Writes are limited to `limits.writesPerSecond` for the whole companion and one `file.save` of a file per \
          `limits.minSaveIntervalMs` (`rate-limited`).\n\n",
     );
@@ -598,7 +605,8 @@ fn git_section(s: &mut String) {
          `git.hunks`). The companion gathers them in a temporary index in its own state folder; the person's index \
          is not used. Afterwards, the index entry of each committed path moves to the new commit only when it held \
          HEAD's version or exactly the committed one; a version staged from a terminal stays (`indexKept`). Entries \
-         of other paths are not touched. Hunks can be chosen only when `git.hunks.chunkable` is true.\n\n\
+         of other paths are not touched. Hunks can be chosen only when `git.hunks.chunkable` is true; a file not in \
+         HEAD (untracked or newly added) is `chunkable: false`, `reason: new-file`, and is committed whole.\n\n\
          **Before anything runs**, `expect` is compared with the repository: HEAD must be `expect.headSha`, and every \
          checked file must still be the version `git.status` showed — `diskHash` for a text, `diskBytesHash` for a \
          binary file or one above the text limit, both null for a deleted file. Otherwise `stale-selection`. A \
@@ -625,10 +633,12 @@ fn git_section(s: &mut String) {
          (`trash-unavailable`) before anything changes.\n\n\
          **Undo commit** undoes the last commit of the current branch when it is `headSha`, has one parent and no \
          remote branch contains it (`undo-unavailable` otherwise); its changes are uncommitted again, on disk as \
-         they were, and its message is returned. Every git the companion runs outside `add`, the commit itself and \
-         `git hook run` runs with guard options: nothing a repository's configuration names (fsmonitor, hooks, \
-         filters, signature verifiers, external diff) runs. In a `view` project the companion runs no git of its \
-         own.\n\n\
+         they were, and its message is returned. `git.status.headUndoable` answers beforehand with the same check \
+         (and `headUndoReason` says why not: `not-mine`, `detached`, `root`, `merge`, `pushed`, or `unknown` when \
+         git could not tell), so that the page offers Undo only when it would work. Every git the companion runs \
+         outside `add`, the commit itself and `git hook run` runs with guard options: nothing a repository's \
+         configuration names (fsmonitor, hooks, filters, signature verifiers, external diff) runs. In a `view` \
+         project the companion runs no git of its own.\n\n\
          `git.messages` returns the project's last 20 commit messages, kept by the companion (not in its journal).\n\n",
     );
 }
@@ -873,6 +883,68 @@ mod tests {
                 assert_eq!(names, ["path"], "project.requestAdd takes only a path");
             }
         }
+    }
+
+    /// Every `summary` and `description` anywhere in a JSON value, with where it is.
+    fn texts(v: &Value, at: &str, out: &mut Vec<(String, String)>) {
+        match v {
+            Value::Object(map) => {
+                for (k, child) in map {
+                    let here = format!("{at}/{k}");
+                    match (k.as_str(), child) {
+                        ("summary" | "description", Value::String(s)) => {
+                            out.push((here, s.clone()));
+                        }
+                        _ => texts(child, &here, out),
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    texts(child, &format!("{at}/{i}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn no_summary_or_description_holds_a_run_of_spaces_or_an_indented_line() {
+        // A Rust string continued on the next line without `\` keeps the next line's indent; it reached the
+        // contract once (the summaries of the git writes).
+        let mut all = Vec::new();
+        for (file, body) in contract_files() {
+            let value: Value = serde_json::from_str(&body).unwrap();
+            texts(&value, &file, &mut all);
+        }
+        all.extend(
+            METHODS
+                .iter()
+                .map(|m| (m.name.to_owned(), m.summary.to_owned())),
+        );
+        all.extend(
+            EVENTS
+                .iter()
+                .map(|e| (e.name.to_owned(), e.summary.to_owned())),
+        );
+        all.extend(
+            ErrorCode::ALL
+                .iter()
+                .map(|c| (c.as_str().to_owned(), c.description().to_owned())),
+        );
+        assert!(all.len() > 100, "{}", all.len());
+        let bad: Vec<String> = all
+            .iter()
+            .filter(|(_, s)| {
+                s.contains("  ")
+                    || s.contains("\n ")
+                    || s.contains('\t')
+                    || s.starts_with(char::is_whitespace)
+                    || s.ends_with(char::is_whitespace)
+            })
+            .map(|(at, s)| format!("{at}: {s:?}"))
+            .collect();
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     #[test]

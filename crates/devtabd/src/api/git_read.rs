@@ -1,6 +1,8 @@
-//! `git.status`, `git.identity`, `diff.sides`, `git.hunks` — all through the server's restricted git (its guard
-//! `-c` options keep fsmonitor, hooks, external diff and text conversion off), never through a git of our own: in
-//! any class, a read runs nothing a repository's configuration names (F13).
+//! `git.status`, `git.identity`, `diff.sides`, `git.hunks` — through the server's restricted git (its guard `-c`
+//! options keep fsmonitor, hooks, external diff and text conversion off): in any class, a read runs nothing a
+//! repository's configuration names (F13). The one exception is `git.status.headUndoable` in a writable project:
+//! the check of `git.undoCommit` (`git::undo::check`), with the companion's own git, guarded, which runs nothing a
+//! repository's configuration names either; a view project runs no git of the companion's.
 
 use super::files::{Disk, read_disk, too_large};
 use super::history::{Point, point_text};
@@ -8,9 +10,9 @@ use super::{Call, invalid_field, params, text_hash, to_value};
 use crate::policy::paths::{self, RelPath};
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::methods::{
-    Change, DiffBase, DiffFlags, DiffParams, DiffSides, GitHunks, GitIdentity, GitStatus, Hunk,
-    IndexedHunk, LineEnding, NamedBase, PathParams, ProjectParams, Side, Signing, StatusFile,
-    StatusGroup,
+    Change, DiffBase, DiffFlags, DiffParams, DiffSides, GitHunks, GitIdentity, GitStatus,
+    HeadUndoReason, Hunk, IndexedHunk, LineEnding, NamedBase, PathParams, ProjectParams, Side,
+    Signing, StatusFile, StatusGroup,
 };
 use devtab_server_client::commands::{ConfigKey, Rev};
 use devtab_server_client::types::{BranchInfo, LineHunk, StatusEntry};
@@ -115,10 +117,27 @@ pub fn status(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             })
         })
         .collect();
+    let head_undo_reason = head_undo_reason(call);
     to_value(&GitStatus {
         head_sha: branch.head_commit,
         branch: branch.head,
         files,
+        head_undoable: head_undo_reason.is_none(),
+        head_undo_reason,
+    })
+}
+
+/// Why `git.undoCommit` of HEAD would not pass its checks now, `None` when it would: its allowlist row's scope
+/// against the project's class, then the rule of `git::undo::check`.
+pub fn head_undo_reason(call: &Call) -> Option<HeadUndoReason> {
+    let Ok(project) = call.project() else {
+        return Some(HeadUndoReason::Unknown);
+    };
+    let Some(undo) = crate::policy::allowlist::rule("git.undoCommit") else {
+        return Some(HeadUndoReason::Unknown);
+    };
+    crate::git::undo::head_undoable(undo.scope, project.class, || {
+        call.sup.git_for(project).ok().map(|(git, _)| git)
     })
 }
 
@@ -347,6 +366,11 @@ pub fn hunks(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         if entry.renamed_from.is_some() {
             return not_chunkable("renamed", disk_hash);
         }
+    }
+    // Not in HEAD (untracked, or added to the index only): `git.commit` takes such a file whole and refuses a choice
+    // of its hunks (`hunks-unsupported`, `new-file`).
+    if head.is_none() {
+        return not_chunkable("new-file", disk_hash);
     }
     let raw_hunks: Vec<LineHunk> = call.invoke_as(&Command::VcsLineHunks {
         path: resolved.abs.clone(),

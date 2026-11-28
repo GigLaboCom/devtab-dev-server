@@ -201,7 +201,7 @@
           },
           {
             "const": "hunks-unsupported",
-            "description": "Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, or `new-file`, `does-not-apply`); nothing was committed.",
+            "description": "Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, `new-file` included, or `does-not-apply`); nothing was committed.",
             "type": "string"
           },
           {

@@ -322,6 +322,7 @@ fn contract_vectors_of_every_method() {
         ),
         ("git.hunks", p("src/app.txt")),
         ("git.hunks", p("image.bin")),
+        ("git.hunks", p("src/new.txt")),
         ("history.file", p("docs/readme.md")),
         ("history.file", p("link-in")),
         ("history.project", json!({"project": PROJECT, "limit": 10})),
@@ -561,6 +562,8 @@ fn contract_vectors_of_every_method() {
     let app = disk_hash(&st, "src/app.txt");
     let git_calls: Vec<(&str, Value)> = vec![
         ("git.messages", json!({"project": PROJECT})),
+        // The page's commit, not pushed: `headUndoable` before `git.undoCommit` undoes it.
+        ("git.status", json!({"project": PROJECT})),
         (
             "git.undoCommit",
             json!({"project": PROJECT, "headSha": head2}),
@@ -608,6 +611,8 @@ fn contract_vectors_of_every_method() {
         ("project.requestMine", json!({"project": PROJECT})),
         ("project.setView", json!({"project": PROJECT})),
         ("project.setView", json!({"project": PROJECT})),
+        // Read-only now: `headUndoReason: not-mine`, as `git.undoCommit` answers `not-mine`.
+        ("git.status", json!({"project": PROJECT})),
         ("project.requestMine", json!({"project": PROJECT})),
         ("env.requestCapture", json!({})),
         ("project.remove", json!({"project": PROJECT})),

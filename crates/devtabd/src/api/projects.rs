@@ -41,7 +41,7 @@ pub fn companion_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         },
         paused: false,
         problems,
-        delete_policy: lock(&call.sup.config).delete.clone(),
+        delete_policy: call.sup.delete_policy_state(),
     })
 }
 

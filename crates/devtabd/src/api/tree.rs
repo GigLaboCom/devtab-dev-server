@@ -5,7 +5,7 @@
 use super::{Call, internal, params, to_value};
 use crate::policy::fold::is_git;
 use crate::policy::paths::{self, link_stays_inside, not_found};
-use crate::policy::secrets::{is_protected, is_secret};
+use crate::policy::secrets::is_secret;
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::methods::{EntryKind, LinkKind, PathParams, TreeEntry, TreeList};
 use devtab_server_client::types::DirEntry;
@@ -26,6 +26,8 @@ pub fn list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         path: resolved.abs.clone(),
     })?;
     let max = usize::try_from(call.sup.limits.max_tree_entries).unwrap_or(5000);
+    // Files that run code: the write policy's own classification (rule 6), `core.hooksPath` included.
+    let rules = super::files_write::rules(call, project);
     let mut out = Vec::new();
     let mut skipped = 0u32;
     let mut truncated = false;
@@ -81,7 +83,7 @@ pub fn list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             ignored: e.ignored,
             hidden: e.hidden,
             link,
-            protected: is_protected(&canonical_child),
+            protected: rules.marked(&canonical_child).is_some(),
             secret: kind != EntryKind::Dir && is_secret(&e.name),
             name: e.name,
         });
