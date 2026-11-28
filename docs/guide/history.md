@@ -73,7 +73,9 @@ add a removed project again — it compares what is on disk with what it last sa
 - every file the server's status names (changed tracked files, files neither tracked nor ignored) and every file the
   companion saw before, **modified since the companion last watched** and with content it does not hold already, gets
   a copy `Changed while away`;
-- a file it saw before that is gone gets a point `Deleted while away` (its last content is in earlier points);
+- a file it saw before that is gone gets a point `Deleted while away` (its last content is in earlier points or in
+  its commits); the file is in the project's list of deleted files, also when that point is its only one, and is
+  restored from an earlier point or a commit;
 - the stretch from when it last watched to now becomes a **gap**: the page is told (`history.gap`) and shows "the
   history is incomplete: the companion did not run from … to …".
 
@@ -94,6 +96,10 @@ file and that version first, and says that the current version is kept.
 3. It writes the version over the whole file, through the same write policy as a save: the file keeps its encoding,
    byte order mark and line ends (a CRLF file stays CRLF). A file that is gone is created again with its folders
    (UTF-8, LF).
+
+A point that keeps no version — `Before create`, `Deleted while away`, a `Before …` of a binary file or of one above
+the text limit, the commit that deleted the file — is in the feed to say when something happened; it cannot be opened,
+compared or restored (the page knows it from the point's `content`).
 
 **To undo a restore**, restore its `Before restore` copy the same way — that is a restore too, and can be undone
 again. To take back only a part of a version, open it in "Compare code" next to the file, move the parts you want, and

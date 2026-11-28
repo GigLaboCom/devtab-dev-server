@@ -64,12 +64,15 @@ new server allows in restricted mode.
   Its module `history`: restore through the write policy and S6 (symlinks, gone files seen or not seen as regular
   files), the copy "Before restore" and undoing a restore, the baseline, the reconciliation after a stop and its gap,
   the top-up beyond 400 paths and the server's other limits, secrets and patterns left out, the budget, purging
-  (asked, confirmed, declined, `--yes`, a removed project; only the project's folders removed), exclude and include.
+  (asked, confirmed, declined, `--yes`, a removed project; only the project's folders removed), exclude and include,
+  each point's `content` against what `history.content` and `history.restore` answer (every source of points) and a
+  gone file with only `Deleted while away` and commits in `history.project.deleted`.
   The history's background work runs when a test says so (`Supervisor::run_history_jobs`); `devtabd` runs it on a
   thread of its own.
 - `crates/devtabd/tests/history.rs` — with the pinned server: probe К3 again with the companion stopped in between
   (nothing is lost), a CRLF file restored from an "External change", 700 new files at once all with a point, a purge
-  that empties the project's history folders while the server opens the project again.
+  that empties the project's history folders while the server opens the project again, each point's `content`
+  against `history.content` and `history.restore` (a commit that deleted a file included).
 - `crates/devtabd/tests/files_write.rs` — saving with the pinned server: CRLF, a byte order mark and `windows-1252`
   kept byte for byte, `not-encodable`, `conflict`, `.editorconfig` ignored, create, folders, rename.
 - `crates/devtabd/tests/locations.rs` — every rule of the trusted folders' guard, symlinks, names, removing a folder.
