@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# Removes a development install: stops the companion, removes the browser host manifests, unloads and removes the
-# launchd agent, the binaries and the devtab link. The state — projects, the server's local history, the journal
+# Removes a development install: takes DevTab.Dev out of Finder's Open With (`devtab integrate off all`), stops the
+# companion, removes the browser host manifests, unloads and removes the launchd agent, the binaries and the devtab
+# link. The state — projects, the server's local history, the journal
 # and logs — stays unless --purge.
 #
 #   packaging/uninstall-dev.sh [--purge] [--dry-run]
@@ -28,6 +29,7 @@ label="gui/$(id -u)/dev.devtab.companion"
 run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
 
 if [[ -x "$bin/devtab" ]]; then
+  run "$bin/devtab" integrate off all || true
   run "$bin/devtab" stop || true
   run "$bin/devtab" install-host --remove || true
 fi
