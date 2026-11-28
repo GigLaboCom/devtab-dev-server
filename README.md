@@ -28,8 +28,9 @@ Three programs, all installed for one user:
 - **`devtab`, the command line.** One-time setup (`devtab init`), adding projects read-only or writable
   (`devtab add [--write]`, `devtab read-only`, `devtab remove`), trusted folders (`devtab trust`, `devtab untrust`),
   the environment for git hooks (`devtab env capture|show|path-add|keep`), local history
-  (`devtab history purge|exclude|include`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a
-  project's hooks).
+  (`devtab history purge|exclude|include`), opening one file outside the projects on the page (`devtab open`,
+  `devtab files list|forget|policy`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's
+  hooks).
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
 state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in
@@ -60,6 +61,10 @@ a 0700 folder). It opens no network port and makes no network request.
 - In a writable project it can restore an earlier version of a file — through the same write policy, after a copy
   "Before restore" of what is there, so a restore can be undone. A version reached through a symlink is never shown
   or restored. It can **ask** to delete a project's history; only you decide that (`devtab history purge`).
+- It can read and save one file outside your projects that you opened yourself (`devtab open <file>`), never by a
+  path of its own: secrets stay read-only, files that run by themselves (`~/.zshrc`, launch agents) are marked and
+  copied before each write (`devtab files policy --executes read` makes them read-only), and the companion writes the
+  file itself — no git, no hooks, no other file of the folder. `devtab files forget` takes it back.
 - It cannot push, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.

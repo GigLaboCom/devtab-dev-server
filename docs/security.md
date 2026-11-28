@@ -213,6 +213,34 @@ window — none in this version, so the page gets `confirmation-unavailable` wit
 `devtab history purge` (typing the folder's name on the terminal, or `--yes`). The journal records restores, purges
 and changes of patterns with counts only.
 
+## Open files
+
+A person can give the page one file outside the projects: `devtab open <file>` in a terminal (the command is the
+consent; a sandboxed caller never reaches `admin.sock`). The page never names a path: the opening waits two minutes
+as a one-time token of 128 random bits, sent as `open.requested` only to the page with the latest focus, and bound to
+the extension's origin, which the relay names to the supervisor as its own first frame; a page of another extension,
+or a connection without a named origin, cannot claim it. Rights are kept by the supervisor per file id: at most 20
+files, each dropped after 30 days without a person opening it, or at once with `devtab files forget` or
+`openFile.forget`.
+
+The rules are applied to the canonical path, and also to the path as given (a symlink named `.env` is a secret too).
+Secret places — secrets' names, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, `~/.config/gh`,
+`~/.config/gcloud`, `~/.docker/config.json`, the keychains, the browsers' data folders, the companion's own state —
+open read-only. Files that run by themselves (the shells' start-up files, `~/.gitconfig`, the fish configuration,
+launch agents, autostart entries, systemd user units, anything inside a repository's `.git`) are writable, marked
+`executes`, journaled and copied before each write, unless `[files] executes = "read"`. Not UTF-8, another volume, a
+file the person cannot write, or `--read-only`: read-only. Binary files and files above 5 MiB are not opened. A link
+of the URL scheme (a later version) would be refused for secret places and for files that run by themselves, and
+would never give writing; the rule is in `policy/places.rs` and tested though nothing calls it yet.
+
+For an open file the supervisor reads and writes the file itself: no server command, no git, no hook, no listing of
+the folder, no other file read (no `.editorconfig`), nothing created, renamed or deleted but the temporary file of a
+write. A write compares the page's hash with the text on disk, keeps a "before" copy in `snapshots/<file id>/`, writes
+a temporary file beside the file (created never over anything and never through a symlink, with the file's
+permissions), looks once more that the file is still the regular file of the same volume and inode with the same
+bytes, and renames it over the file. A file replaced by another inode, moved, or turned into a symlink falls to
+read-only until a person opens it again.
+
 ## Trusted folders
 
 The person names them in a terminal (`devtab trust`). A project is inside when its canonical root lies in the
@@ -252,7 +280,8 @@ environment of git is composed from it: "Committing" above.
 
 At most 4 browser connections; 50 reads and 10 writes per second for the whole supervisor; one save of a file per
 half second; one search per connection; texts up to 5 MiB; requests up to 8 MiB; folders renamed or deleted up to
-2000 files; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB). See [api.md](api.md).
+2000 files; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB); at most 20 open files, 5
+openings in any ten seconds and 8 waiting for a page, each token two minutes. See [api.md](api.md).
 
 ## The server
 
@@ -265,7 +294,8 @@ file (in its own state folder) is written by the supervisor before every start: 
 ## What the companion keeps
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
-captured environment and what the person added to it), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
+captured environment and what the person added to it), `open-files.json` (the open files: canonical path, volume and
+inode, mode, when opened), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
 included), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
 and `known.json`: when the companion last watched a project, the gaps, the paths it saw as regular files or as
 symlinks), `journal/` (actions: time, method,
@@ -293,7 +323,11 @@ page), `run/` (sockets, lock, `git/` with the temporary index of a commit in pro
   overwritten; a folder that turns into a symlink in that moment sends the write out of the project — caught by the
   check after the write, not prevented.
 - A sandbox that the system cannot recognise, and that lets unix sockets through, can reach the companion; inside the
-  project it runs in, it can make that project writable without a confirmation.
+  project it runs in, it can make that project writable without a confirmation — and `devtab open` can give the page
+  any file it can name.
+- A compromised page can write an open file that runs by itself (`~/.zshrc`, a launch agent) while it is open in mode
+  `edit`: marked, journaled and copied first, not refused (with `[files] executes = "read"` such files are read-only).
+  Between the last look and the rename (milliseconds), a change of the open file on disk is overwritten.
 - The server parses every file of an added repository with the person's rights; a vulnerability in it is reachable
   by a hostile repository.
 - Tests in this repository show gaps of the pinned server (it reads outside a project if asked, it snapshots
