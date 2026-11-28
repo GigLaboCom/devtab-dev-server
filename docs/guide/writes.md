@@ -80,7 +80,8 @@ companion announces. `devtab doctor` shows the setting.
 Before every write the companion keeps a copy of what was there, in its own state folder:
 
 `~/Library/Application Support/DevTab.Dev/snapshots/<project id>/` — `points.jsonl` lists when, which file and why
-("Before edit", "Before save", "Before create", "Before rename", "Before delete"), and `blobs/` holds the contents,
+("Before edit", "Before save", "Before create", "Before rename", "Before delete", "Before rollback", "Before
+restore"), and `blobs/` holds the contents,
 compressed (Zstandard) and named by their SHA-256, so the same content is kept once. The folders are readable only by
 you (0700, files 0600).
 
@@ -92,9 +93,11 @@ you (0700, files 0600).
   renamed or deleted; renaming moves them unchanged.
 - **Space.** All copies together may take up to 2 GiB; when that is reached, or when less than 2 GiB is free on the
   volume, writes from the page are refused (`disk-low`) rather than older copies thrown away. `devtab doctor` shows
-  how much the copies take. In this version copies are kept and not yet shown: the history list on the page, restoring
-  a copy and removing old ones come with a later version. Until then you can remove the folder `snapshots/<project
-  id>/` yourself when the companion is stopped (`devtab stop`).
+  how much the copies take. Copies older than five working days, or above 512 MiB per project, go (a copy kept
+  before a write lives at least a day).
+- **They are history.** The copies appear in the file's history on the page next to the server's versions and the
+  commits; any of them can be compared with the file and, in a writable project, restored — after a copy "Before
+  restore" of what is there. `devtab history purge` deletes a project's history. See [Local history](history.md).
 
 The companion's journal (`devtab journal`) has one line per write: when, which method, which project, the outcome,
 how many files, and the rule when a file runs code — never a path or a file's content. Automatic saves within one

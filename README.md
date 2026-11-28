@@ -4,11 +4,13 @@ The companion of [DevTab.Dev](https://devtab.dev): a program on the developer's 
 **Projects** page look at local git repositories — the file tree, files, search, status, diffs and local history —
 and edit files in the ones you made writable.
 
-**Status:** reading, classes and trusted folders, writing files, and committing. Projects are read-only ("view") or
-writable ("mine"); in a writable project the page can save, create and rename files, through the companion's write
-policy and with a copy of each file kept before it is written, and commit what you checked, roll files back and undo
-the last commit — with your own git, whose commit runs the repository's hooks as in your terminal. Nothing is run
-from a read-only project. Pushing comes in a later version, behind its own review.
+**Status:** reading, classes and trusted folders, writing files, committing, and local history. Projects are
+read-only ("view") or writable ("mine"); in a writable project the page can save, create and rename files, through
+the companion's write policy and with a copy of each file kept before it is written, put earlier versions back, and
+commit what you checked, roll files back and undo the last commit — with your own git, whose commit runs the
+repository's hooks as in your terminal. The companion keeps its own copies of what the server's local history misses
+(what changed while it was stopped, what a restore overwrites). Nothing is run from a read-only project. Pushing comes
+in a later version, behind its own review.
 
 ## What it is
 
@@ -18,17 +20,20 @@ Three programs, all installed for one user:
   added with their classes, the folders you trust and the environment captured from your login shell, runs the
   pinned `openidea-server` as its child — always in its restricted mode, trusting nothing — and answers the browser
   through a small API of its own, never by passing commands or paths through. Before every write it keeps a copy of
-  the file.
+  the file; it also copies what the server's local history misses: uncommitted files when a project is added, what
+  changed while the companion was not running, files beyond the server's limits.
 - **`devtab-host`, the relay.** Chrome starts it for the extension (Native Messaging). It checks the extension's
   origin and forwards frames to the supervisor; it has no policy of its own. If the supervisor is not running, it
   asks launchd to start it — it never starts it itself.
 - **`devtab`, the command line.** One-time setup (`devtab init`), adding projects read-only or writable
   (`devtab add [--write]`, `devtab read-only`, `devtab remove`), trusted folders (`devtab trust`, `devtab untrust`),
-  the environment for git hooks (`devtab env capture|show|path-add|keep`), status, diagnosis
-  (`devtab doctor`, `devtab doctor --commit` for a project's hooks).
+  the environment for git hooks (`devtab env capture|show|path-add|keep`), local history
+  (`devtab history purge|exclude|include`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a
+  project's hooks).
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
-state (local history), its copies of files from before each write (`snapshots/`, up to 2 GiB), the last commit
+state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in
+all, never secrets), the last commit
 messages of each project (`messages/`), its journal and logs,
 and the two sockets (`run/browser.sock`, `run/admin.sock`, mode 0600 in
 a 0700 folder). It opens no network port and makes no network request.
@@ -52,13 +57,17 @@ a 0700 folder). It opens no network port and makes no network request.
   your git with your configuration: its hooks run, with only the environment captured from your login shell (and what
   you added); "Run Git hooks" unticked skips `pre-commit` and `commit-msg`. Every other git the companion runs runs
   nothing a repository's configuration names. There is no confirmation before a commit — it can be undone.
+- In a writable project it can restore an earlier version of a file — through the same write policy, after a copy
+  "Before restore" of what is there, so a restore can be undone. A version reached through a symlink is never shown
+  or restored. It can **ask** to delete a project's history; only you decide that (`devtab history purge`).
 - It cannot push, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
 - Only the relay may use the browser socket; sandboxed processes are refused on both sockets.
 
-The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files and
-committing, for people: [docs/guide/writes.md](docs/guide/writes.md), [docs/guide/committing.md](docs/guide/committing.md).
+The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files, committing
+and local history, for people: [docs/guide/writes.md](docs/guide/writes.md),
+[docs/guide/committing.md](docs/guide/committing.md), [docs/guide/history.md](docs/guide/history.md).
 
 ## Install (development)
 

@@ -74,3 +74,26 @@
 - Changed: `project.state.hooks` looks in the folder `core.hooksPath` names in the repository's config.
 - Changed: the confirmation for making a project writable says that the page can commit there and that a commit runs
   the repository's hooks.
+- Local history. The feed merges the server's local history, the companion's own copies (`source: companion`) and the
+  commits: `history.file` also serves files that are gone (their copies and commits; the server's points only when
+  the companion saw a regular file there, never after a symlink) and returns the gaps; `history.project` fills
+  `deleted`, its `next` is a cursor that stays valid while new points arrive. `history.content` serves the companion's
+  copies (`\n` line ends; a copy that is not UTF-8 reads as `windows-1252`); `diff.sides {point}` too.
+- The companion's own copies, besides those before each write: a baseline of the uncommitted files when a project is
+  added or made writable (`Uncommitted when added`, `Uncommitted when made writable`); after it was not running (at
+  start, after a server restart, when a removed project is added again) the files changed or gone meanwhile
+  (`Changed while away`, `Deleted while away`) and a gap (new event `history.gap {from, to, paths}`,
+  `project.state.historyGaps`, `history.file.gaps`); the top-up of what the server's history leaves out (a batch of
+  more than 400 paths from the 401st on, files above 2 MiB, files that are not UTF-8: `External change`). They leave
+  out `.git`, ignored files, secrets, binary files, files above 5 MiB and the person's patterns; files are read
+  without following a symlink. Retention: five working days and 512 MiB per project, copies before a write at least a
+  day; the hard budget of 2 GiB holds (an automatic copy is skipped, the problems list says so).
+- New API methods (additive, announced in `welcome.methods`): `history.restore {project, path, point, currentHash}` →
+  `{restored, before, hash, protected}` — writable projects only, through the write policy, after a copy `Before
+  restore`; `history.requestPurge {project}` — asks the person (this version answers `confirmation-unavailable` with
+  `devtab history purge <folder>`).
+- New commands: `devtab history purge [PATH|ID] [--yes]` (deletes the server's history folder of a project and the
+  companion's copies, then opens the project again; also for a removed project, whose id is then forgotten),
+  `devtab history exclude [--project] <PATTERN>`, `devtab history include [--project] <PATTERN>`.
+- Changed: `not-encodable` is also sent by `history.restore` (a copy that is not UTF-8 into a file that is not
+  `windows-1252`); `secret-file` names restoring. New state in `snapshots/<project id>/known.json`.

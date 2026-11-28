@@ -45,8 +45,8 @@ holds its path), and print `SKIPPED` otherwise. Its SHA-256 must match `pins/ope
 golden answers (`crates/devtab-server-client/tests/golden.rs`, the writes of files in `tests/golden/0.1.44-writes/`),
 the EditorConfig probe (`crates/devtab-server-client/tests/editorconfig.rs`), F13 on a hostile repository
 (`crates/devtabd/tests/git_hostile.rs`), the contract vectors
-(`crates/devtabd/tests/contract.rs`), writing files byte for byte (`crates/devtabd/tests/files_write.rs`) and the
-end-to-end path through the relay (`crates/devtabd/tests/e2e_browser.rs`).
+(`crates/devtabd/tests/contract.rs`), writing files byte for byte (`crates/devtabd/tests/files_write.rs`), the history
+(`crates/devtabd/tests/history.rs`) and the end-to-end path through the relay (`crates/devtabd/tests/e2e_browser.rs`).
 
 `script/golden` takes the golden answers and the vectors again; run it when the pin is raised and review the diff.
 Raising the pin: a new archive and both hashes in `pins/`, `script/golden`, the contract tests, and a read of what the
@@ -61,6 +61,15 @@ new server allows in restricted mode.
   Its module `writes`: each rule of the write policy against each write method (both ends of a rename), the copies
   before each write, sessions, conflicts, the race before the write and the check after it, disk and budget, rates,
   the Trash seam on scripted Trashes, the project's settings layer (S8).
+  Its module `history`: restore through the write policy and S6 (symlinks, gone files seen or not seen as regular
+  files), the copy "Before restore" and undoing a restore, the baseline, the reconciliation after a stop and its gap,
+  the top-up beyond 400 paths and the server's other limits, secrets and patterns left out, the budget, purging
+  (asked, confirmed, declined, `--yes`, a removed project; only the project's folders removed), exclude and include.
+  The history's background work runs when a test says so (`Supervisor::run_history_jobs`); `devtabd` runs it on a
+  thread of its own.
+- `crates/devtabd/tests/history.rs` — with the pinned server: probe К3 again with the companion stopped in between
+  (nothing is lost), a CRLF file restored from an "External change", 700 new files at once all with a point, a purge
+  that empties the project's history folders while the server opens the project again.
 - `crates/devtabd/tests/files_write.rs` — saving with the pinned server: CRLF, a byte order mark and `windows-1252`
   kept byte for byte, `not-encodable`, `conflict`, `.editorconfig` ignored, create, folders, rename.
 - `crates/devtabd/tests/locations.rs` — every rule of the trusted folders' guard, symlinks, names, removing a folder.

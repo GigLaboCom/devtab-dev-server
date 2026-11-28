@@ -35,6 +35,8 @@ builds the check becomes a code-signature requirement.
 - **Writing files** in a writable project only: save, create, create a folder, rename (below, "Writing files").
 - **Committing** in a writable project only: commit what the page checked, roll files back, undo the last commit
   that was not pushed. A commit runs the repository's hooks, as a commit in a terminal does (below, "Committing").
+- **Restoring from history** in a writable project only, through the write policy, after a copy of what is there;
+  **asking** to delete a project's history, which only the person decides (below, "Local history").
 - **Nothing is run when reading**, in any project. The server runs in restricted mode: no language servers, no hooks;
   its git runs with options that turn off fsmonitor, hooks, external diff and text conversion (tested on a repository
   whose configuration names programs for each, through every allowed `vcs_*` command). A project's own settings layer
@@ -173,6 +175,44 @@ the captured `PATH`) as a program. `git.commit`, `git.rollback` and `git.undoCom
   kept; for rollback and undo, how many files — never paths, messages, output, identities or environment values.
   Recent commit messages are kept for the page in `messages/` (0600), not in the journal.
 
+## Local history
+
+The feed merges the server's local history, the companion's own copies and the commits of a file. **What can be
+served** (S6): the server snapshots the *target* of a symlink, so a point — of any source — is listed, read, compared
+and restored only while its path is, by `lstat`, a regular file inside the root (a symlink anywhere answers
+`not-found`). For a file that is gone, the companion's copies and commits are served (they never hold a symlink's
+target); the server's points only when the companion itself saw a regular file at that path — at a baseline, a
+reconciliation or a batch of file events — never after it saw a symlink or a special file there, and only up to two
+seconds after it last saw a regular file (or with the same content as such a point): a symlink swapped in later and
+snapshotted by the server stays out. `history.content` checks that a server point's id is in that path's own history.
+
+**The companion's copies** (`snapshots/<project id>/`, 0700/0600, compressed, by SHA-256) are taken before each write
+from the page, of the uncommitted files when a project is added or made writable, of what changed while the companion
+did not run, and of what the server's history leaves out (a batch of more than 400 paths, files above 2 MiB or not
+UTF-8). A file is read with `O_NOFOLLOW` through the system boundary, only when every folder on its way is the folder
+itself and the file opened is the one `lstat` saw. They never hold secrets, `.git`, ignored files, binary files or
+files above 5 MiB, nor what the person excluded (`devtab history exclude`; a copy before a write is always kept). The
+list of files looked at comes from the server's restricted status and its file events: the companion runs no git of
+its own for history. The work runs on a thread of its own, never on the thread that reads the server.
+
+**Budgets** (S16): the copies of all projects share the hard budget of 2 GiB, and less than 2 GiB free on the volume
+of the state or of the project stops them: an automatic copy is skipped (the problems list says so) and a write from
+the page refused (`disk-low`) — older copies are never dropped to make room. Retention keeps five working days and
+512 MiB per project; a copy taken before a write from the page lives at least a day, never above the hard budget.
+
+**Restore** (`history.restore`) needs a writable project and goes through the write policy of a save (secrets,
+`.git`, symlinks, read-only files, the check after the write); the file must still be the version the page showed
+(`conflict`); a copy "Before restore" of what is there is kept first, always. It writes through the server's document
+layer like `file.save` (and `file.create` for a file that is gone); the server's `history_restore` is not in the
+command enum — it would not keep what it overwrites.
+
+**Purge** removes exactly two folders: the server's history folder of the project (`server-home/data/history/<16 hex
+characters>/`, a folder, not a symlink, whose `project-root` file holds exactly the project's canonical root) and
+`snapshots/<project id>/`. The page can only ask (`history.requestPurge`): the person confirms in the companion's
+window — none in this version, so the page gets `confirmation-unavailable` with the command — or runs
+`devtab history purge` (typing the folder's name on the terminal, or `--yes`). The journal records restores, purges
+and changes of patterns with counts only.
+
 ## Trusted folders
 
 The person names them in a terminal (`devtab trust`). A project is inside when its canonical root lies in the
@@ -201,9 +241,10 @@ environment of git is composed from it: "Committing" above.
 3. The path is resolved (`realpath`) against the canonical project root; a result outside the root (a symlink
    leading out) is refused; the rules of step 2 apply again to the resolved path (a symlink into `.git` is `.git`).
 4. Names are compared folded on every volume, case-sensitive or not: `.ENV` is a secret.
-5. **History** is served only for a path that is, by `lstat`, a regular file inside the root, and a point is served
-   only if it is in that file's own history: the server snapshots the *target* of a symlink, so a symlink to a file
-   outside the project would otherwise expose that file through history.
+5. **History** is served only for a path that is, by `lstat`, a regular file inside the root (or gone, under the
+   rules of "Local history" above), and a point is served only if it is in that file's own history: the server
+   snapshots the *target* of a symlink, so a symlink to a file outside the project would otherwise expose that file
+   through history.
 6. Paths the server reports (search results, file lists, events) are made relative; anything outside the root or
    under `.git` is dropped.
 
@@ -225,7 +266,9 @@ file (in its own state folder) is written by the supervisor before every start: 
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
 captured environment and what the person added to it), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
-included), `snapshots/` (the copies kept before each write: never secrets), `journal/` (actions: time, method,
+included), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
+and `known.json`: when the companion last watched a project, the gaps, the paths it saw as regular files or as
+symlinks), `journal/` (actions: time, method,
 project id, outcome; for a change of class: before, after, how it was confirmed; for a trusted folder: its id; for a
 write: how many files and the rule that marks a file as running code — no paths, no names, no contents), `logs/` (debug log without paths or
 contents; the server's own log may hold paths), `messages/` (the last 20 commit messages of each project, for the

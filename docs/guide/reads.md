@@ -16,7 +16,8 @@ For each project you added, read-only or writable, the page can read:
   never searched);
 - git status, diffs against HEAD, the index or a commit, and the hunks of a file;
 - git's user name and email and whether commits are signed;
-- the local history the server keeps of files changed while the companion runs, and the commits that changed a file.
+- the local history: what the server keeps of files changed while the companion runs, the companion's own copies,
+  and the commits that changed a file ([Local history](history.md)).
 
 Files a project's hooks or tools run (hook folders, `package.json`, `.envrc`, tool settings) are marked, so that the
 page can show it.
@@ -40,5 +41,5 @@ page can show it.
 environment captured from your login shell (only `PATH`, `LANG`, `LC_CTYPE`, `GNUPGHOME` and names you kept), the
 last 20 commit messages of each project, the server's local history
 (five working days, up to 512 MB a project — it may contain earlier versions of files, secrets included), its own
-copies of files before each write (`snapshots/`, up to 2 GiB in all, never secrets), the action journal, logs and
-sockets. A command that deletes a project's history comes in a later version.
+copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in all, never secrets), the
+action journal, logs and sockets. `devtab history purge` deletes a project's history ([Local history](history.md)).
