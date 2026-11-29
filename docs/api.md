@@ -69,7 +69,7 @@ Paths are relative to the project root, with `/` separators; `""` is the root. R
 
 ## Versions of a file
 
-`file.read.hash`, `git.hunks.diskHash` and `git.status.diskHash` are one hash: SHA-256 (hex) of the file's text as `file.read` returns it — decoded from its encoding, without a byte order mark, with `\n` line ends. A later write compares it with the file on disk before writing. A change of only the line ends or the encoding on disk does not change it. Binary files have none (`null`).
+`file.read.hash`, `git.hunks.diskHash` and `git.status.diskHash` are one hash: SHA-256 (hex) of the file's text as `file.read` returns it — decoded from its encoding, without a byte order mark, with `\n` line ends. A later write compares it with the file on disk before writing. A change of only the line ends or the encoding on disk does not change it. Binary files have none (`null`). A file that is not UTF-8 keeps the encoding it was first read in (`file.read.encoding`) from one read to the next while the companion runs, even when its bytes alone would suggest another single-byte encoding after a save; a file that becomes UTF-8 is read as UTF-8.
 
 ## Classes, trusted folders and confirmations
 

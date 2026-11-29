@@ -17,6 +17,7 @@ pub mod clock;
 pub mod config;
 pub mod confirm;
 pub mod dirs;
+pub mod encodings;
 pub mod env;
 pub mod git;
 pub mod integration;

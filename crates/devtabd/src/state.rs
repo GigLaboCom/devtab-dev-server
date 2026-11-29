@@ -60,6 +60,8 @@ pub struct Supervisor {
     /// The "before" copies (§7.3) and the editing sessions that decide when one is taken.
     pub snapshots: crate::snapshots::store::Store,
     pub sessions: crate::snapshots::store::Sessions,
+    /// The encoding each file that is not UTF-8 was first read in, kept from one read to the next.
+    pub encodings: crate::encodings::Remembered,
     /// Where the companion's own history points come from (§7.2): baseline, reconciliation, top-up.
     pub history: Arc<dyn crate::snapshots::HistorySource>,
     /// The history's work in the background, and whether a thread of its own takes it.
@@ -160,6 +162,7 @@ impl Supervisor {
             write_lock: Mutex::new(()),
             snapshots: crate::snapshots::store::Store::new(layout.snapshots()),
             sessions: crate::snapshots::store::Sessions::default(),
+            encodings: crate::encodings::Remembered::default(),
             history: Arc::new(crate::snapshots::CompanionSnapshots::new(
                 layout.snapshots(),
             )),

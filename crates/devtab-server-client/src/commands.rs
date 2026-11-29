@@ -8,7 +8,9 @@
 //! `fs_set_writable`, `doc_save_all`, every write of git (`vcs_stage*`, `vcs_commit`, …) and of history
 //! (`history_restore`, `history_put_label`). The writes of files it may send are five: `fs_create_file`,
 //! `fs_create_dir`, `fs_rename`, `doc_edit` (one replacement of the whole text) and `doc_save` — each only after the
-//! supervisor's write policy checked the paths.
+//! supervisor's write policy checked the paths. `doc_set_encoding` is in it only as [`Command::DocReloadAs`]:
+//! the open document read again from disk in a given encoding (`reload: true`), which writes nothing; its other
+//! form, which changes the encoding a later save writes, is not.
 //!
 //! ```compile_fail
 //! use devtab_server_client::Command;
@@ -170,6 +172,12 @@ pub enum Command {
     DocClose {
         doc: u64,
     },
+    /// Reads an open document again from disk, decoded as `encoding` (`doc_set_encoding` with `reload: true`):
+    /// nothing is written; a later `doc_save` writes in that encoding.
+    DocReloadAs {
+        doc: u64,
+        encoding: String,
+    },
     FindFiles {
         query: String,
         limit: u32,
@@ -259,6 +267,7 @@ impl Command {
         "fs_probe",
         "doc_open",
         "doc_close",
+        "doc_set_encoding",
         "find_files",
         "search_start",
         "cancel_request",
@@ -298,6 +307,7 @@ impl Command {
             Command::FsProbe { .. } => "fs_probe",
             Command::DocOpen { .. } => "doc_open",
             Command::DocClose { .. } => "doc_close",
+            Command::DocReloadAs { .. } => "doc_set_encoding",
             Command::FindFiles { .. } => "find_files",
             Command::SearchStart { .. } => "search_start",
             Command::CancelRequest { .. } => "cancel_request",
@@ -345,6 +355,9 @@ impl Command {
             }),
             Command::CloseProject | Command::ProjectTrustList | Command::VcsStatus => json!({}),
             Command::DocClose { doc } | Command::DocSave { doc } => json!({ "doc": doc }),
+            Command::DocReloadAs { doc, encoding } => {
+                json!({ "doc": doc, "encoding": encoding, "reload": true })
+            }
             Command::FindFiles { query, limit } => json!({ "query": query, "limit": limit }),
             Command::SearchStart { request, query } => json!({
                 "request": request,
@@ -408,6 +421,10 @@ mod tests {
             Command::FsProbe { path: p.clone() },
             Command::DocOpen { path: p.clone() },
             Command::DocClose { doc: 1 },
+            Command::DocReloadAs {
+                doc: 1,
+                encoding: "windows-1252".into(),
+            },
             Command::FindFiles {
                 query: "a".into(),
                 limit: 1,
@@ -469,6 +486,18 @@ mod tests {
         ];
         let names: Vec<_> = samples.iter().map(Command::name).collect();
         assert_eq!(names, Command::ALL);
+    }
+
+    #[test]
+    fn doc_set_encoding_only_reads_again() {
+        let reload = Command::DocReloadAs {
+            doc: 7,
+            encoding: "windows-1252".into(),
+        };
+        assert_eq!(
+            reload.args(None),
+            json!({"doc": 7, "encoding": "windows-1252", "reload": true})
+        );
     }
 
     #[test]

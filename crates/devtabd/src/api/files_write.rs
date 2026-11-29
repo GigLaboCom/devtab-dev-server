@@ -144,7 +144,7 @@ struct OpenDoc<'a> {
 
 impl<'a> OpenDoc<'a> {
     fn open(call: &'a Call, abs: &AbsPath) -> Result<Self, ErrorBody> {
-        let info: DocumentInfo = call.invoke_as(&Command::DocOpen { path: abs.clone() })?;
+        let info = super::files::open_doc(call, abs)?;
         Ok(Self { call, info })
     }
 

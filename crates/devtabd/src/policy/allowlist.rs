@@ -100,7 +100,7 @@ pub const METHODS: &[MethodRule] = &[
     row(
         "file.read",
         Scope::AnyProject,
-        &["fs_probe", "doc_open", "doc_close"],
+        &["fs_probe", "doc_open", "doc_set_encoding", "doc_close"],
         files::read,
     ),
     row(
@@ -125,6 +125,7 @@ pub const METHODS: &[MethodRule] = &[
             "vcs_branch_info",
             "fs_probe",
             "doc_open",
+            "doc_set_encoding",
             "doc_close",
         ],
         git_read::status,
@@ -141,6 +142,7 @@ pub const METHODS: &[MethodRule] = &[
         &[
             "fs_probe",
             "doc_open",
+            "doc_set_encoding",
             "doc_close",
             "vcs_file_at",
             "vcs_revision_children",
@@ -157,6 +159,7 @@ pub const METHODS: &[MethodRule] = &[
         &[
             "fs_probe",
             "doc_open",
+            "doc_set_encoding",
             "doc_close",
             "vcs_file_at",
             "vcs_line_hunks",
@@ -198,6 +201,7 @@ pub const METHODS: &[MethodRule] = &[
             "fs_probe",
             "fs_create_file",
             "doc_open",
+            "doc_set_encoding",
             "doc_edit",
             "doc_save",
             "doc_close",
@@ -249,7 +253,14 @@ pub const METHODS: &[MethodRule] = &[
     row(
         "file.save",
         Scope::MineProject,
-        &["fs_probe", "doc_open", "doc_edit", "doc_save", "doc_close"],
+        &[
+            "fs_probe",
+            "doc_open",
+            "doc_set_encoding",
+            "doc_edit",
+            "doc_save",
+            "doc_close",
+        ],
         files_write::save,
     ),
     row(
@@ -258,6 +269,7 @@ pub const METHODS: &[MethodRule] = &[
         &[
             "fs_create_file",
             "doc_open",
+            "doc_set_encoding",
             "doc_edit",
             "doc_save",
             "doc_close",
@@ -279,7 +291,7 @@ pub const METHODS: &[MethodRule] = &[
     row(
         "file.delete",
         Scope::MineProject,
-        &["fs_probe", "doc_open", "doc_close"],
+        &["fs_probe", "doc_open", "doc_set_encoding", "doc_close"],
         files_write::delete,
     ),
     MethodRule {
@@ -292,6 +304,7 @@ pub const METHODS: &[MethodRule] = &[
             "vcs_line_hunks",
             "fs_probe",
             "doc_open",
+            "doc_set_encoding",
             "doc_close",
         ],
         handler: git_write::commit,
@@ -302,6 +315,7 @@ pub const METHODS: &[MethodRule] = &[
         &[
             "fs_probe",
             "doc_open",
+            "doc_set_encoding",
             "doc_edit",
             "doc_save",
             "doc_close",

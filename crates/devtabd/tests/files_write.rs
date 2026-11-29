@@ -240,6 +240,43 @@ fn encodings_line_ends_and_byte_order_marks_are_kept_through_a_save() {
     assert_eq!(copy("mixed.txt"), b"a\r\nb\nc\r\n");
 }
 
+/// A short file that is not UTF-8 keeps the encoding the page was shown: after a save whose bytes the server would
+/// guess as another single-byte encoding (`na\xefve` reads as iso-8859-4 by itself), the file reads back as the
+/// text that was saved, with the hash the save returned, and the next save is not a conflict. Found by
+/// `devtab-probe`'s read-write scenario.
+#[test]
+fn a_file_that_is_not_utf8_keeps_its_encoding_from_one_read_to_the_next() {
+    let Some(mut live) = Live::start("write-encoding") else {
+        return;
+    };
+    std::fs::write(live.root.join("short.txt"), b"caf\xe9\n").unwrap();
+    let first = live.read("short.txt");
+    assert_eq!(first["encoding"], "windows-1252");
+    let saved = live.save("short.txt", "na\u{ef}ve\n");
+    assert_eq!(saved["type"], "result", "{saved}");
+    assert_eq!(live.bytes("short.txt"), b"na\xefve\n");
+    let again = live.read("short.txt");
+    assert_eq!(again["encoding"], "windows-1252", "{again}");
+    assert_eq!(again["text"], "na\u{ef}ve\n");
+    assert_eq!(again["hash"], saved["result"]["hash"]);
+    let next = live.call(
+        "file.save",
+        json!({"project": PROJECT, "path": "short.txt", "baseHash": saved["result"]["hash"], "text": "na\u{ef}ve!\n"}),
+    );
+    assert_eq!(next["type"], "result", "{next}");
+    assert_eq!(live.bytes("short.txt"), b"na\xefve!\n");
+    // git.status's version of the file is the same hash the page holds.
+    let status = live.call("git.status", json!({"project": PROJECT}));
+    let entry = status["result"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "short.txt")
+        .unwrap()
+        .clone();
+    assert_eq!(entry["diskHash"], next["result"]["hash"], "{entry}");
+}
+
 #[test]
 fn a_change_on_disk_since_the_read_is_a_conflict() {
     let Some(mut live) = Live::start("write-conflict") else {

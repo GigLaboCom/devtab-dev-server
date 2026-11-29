@@ -95,6 +95,30 @@ pub fn read_bytes(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, ErrorBo
     Ok(bytes)
 }
 
+/// Opens a document in the server, in the encoding the file was first read in when the server now guesses another
+/// for it (`crate::encodings`): the caller closes it.
+pub fn open_doc(call: &Call, abs: &AbsPath) -> Result<DocumentInfo, ErrorBody> {
+    let doc: DocumentInfo = call.invoke_as(&Command::DocOpen { path: abs.clone() })?;
+    let key = abs.as_path().to_string_lossy();
+    let Some(encoding) = call.sup.encodings.decide(&key, &doc.encoding, doc.has_bom) else {
+        return Ok(doc);
+    };
+    let reloaded = call.invoke(&Command::DocReloadAs {
+        doc: doc.id,
+        encoding: encoding.clone(),
+    });
+    if reloaded.is_err() {
+        // The server refused the encoding (the file holds bytes it cannot decode as it): the guess stands.
+        call.sup.encodings.forget(&key);
+        let _ = call.sup.encodings.decide(&key, &doc.encoding, doc.has_bom);
+        return Ok(doc);
+    }
+    // The document as it is now: opening it again gives its state and takes a second reference, closed here.
+    let again: DocumentInfo = call.invoke_as(&Command::DocOpen { path: abs.clone() })?;
+    let _ = call.invoke(&Command::DocClose { doc: doc.id });
+    Ok(again)
+}
+
 /// Reads a regular file through the server's document layer (`fs_probe`, then `doc_open` / `doc_close`; in
 /// restricted mode opening a document starts nothing).
 pub fn read_disk(call: &Call, abs: &AbsPath) -> Result<Disk, ErrorBody> {
@@ -116,7 +140,7 @@ pub fn read_disk(call: &Call, abs: &AbsPath) -> Result<Disk, ErrorBody> {
     if probe.binary {
         return Ok(Disk::Binary { size: probe.size });
     }
-    let doc: DocumentInfo = call.invoke_as(&Command::DocOpen { path: abs.clone() })?;
+    let doc = open_doc(call, abs)?;
     let _ = call.invoke(&Command::DocClose { doc: doc.id });
     if doc.text.len() as u64 > limits.max_text_bytes {
         return Err(too_large(doc.text.len() as u64, limits.max_text_bytes));
