@@ -118,7 +118,9 @@ With a companion release, in this order:
    workspace's exact versions win). Then compare `Cargo.lock` with upstream's (every third-party package at
    upstream's version but those) and check that no version is younger than two weeks.
 3. The toolchain: `rust-version` (the highest any package of the tree declares) and `rust-toolchain.toml`.
-4. `cargo deny check`: new licences or advisories are the owner's decision.
+4. `cargo deny check`: new licences or advisories are the owner's decision. The advisories ignored in `deny.toml`
+   are looked at again with every raise of the commit and when a fix turns two weeks old; `cargo deny` itself warns
+   about an ignored advisory that no longer matches anything.
 5. `script/golden`, review the diff of the answers and the vectors; the contract tests; and a read of what the new
    server allows in restricted mode.
 

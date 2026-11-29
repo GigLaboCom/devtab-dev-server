@@ -6,9 +6,31 @@ all-features = false
 
 [advisories]
 # The RustSec advisory database; unmaintained crates reported for direct
-# dependencies of the workspace only. No advisory is ignored.
+# dependencies of the workspace only. Every advisory ignored below comes with the OpenIDEA server's dependencies at
+# the versions of its Cargo.lock at the pinned commit (D51); each says why. They are looked at again with every raise
+# of the pinned commit and when a fix turns two weeks old (docs/development.md); `cargo deny` warns about an entry
+# that no longer matches anything.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+  # rsa 0.10.0-rc.18 through the server's SSH code (russh, ssh-key: ide-ssh) and its MySQL client (ide-db). The fixed
+  # rsa 0.10.0 cannot be taken: ide-db asks rsa for a feature `sha2` that 0.10.0 does not have.
+  { id = "RUSTSEC-2023-0071", reason = "rsa 0.10.0-rc.18 of the server's SSH code and MySQL client; the fixed 0.10.0 lacks the feature `sha2` the server asks for" },
+  # wasmtime and wasmtime-wasi 49.0.5, the server's plugin runtime. Temporary: the fixes are younger than two weeks
+  # (crates.io: 49.0.6 published 2026-11-16, 49.0.7 published 2026-11-19).
+  { id = "RUSTSEC-2026-0566", reason = "wasmtime 49.0.5; fixed in 49.0.6 (published 2026-11-16), younger than two weeks" },
+  { id = "RUSTSEC-2026-0567", reason = "wasmtime 49.0.5; fixed in 49.0.6 (published 2026-11-16), younger than two weeks" },
+  { id = "RUSTSEC-2026-0568", reason = "wasmtime 49.0.5; fixed in 49.0.6 (published 2026-11-16), younger than two weeks" },
+  { id = "RUSTSEC-2026-0569", reason = "wasmtime 49.0.5; fixed in 49.0.6 (published 2026-11-16), younger than two weeks" },
+  { id = "RUSTSEC-2026-0570", reason = "wasmtime 49.0.5; fixed in 49.0.6 (published 2026-11-16), younger than two weeks" },
+  { id = "RUSTSEC-2026-0571", reason = "wasmtime 49.0.5; fixed in 49.0.6 (published 2026-11-16), younger than two weeks" },
+  { id = "RUSTSEC-2026-0572", reason = "wasmtime 49.0.5; fixed in 49.0.6 (published 2026-11-16), younger than two weeks" },
+  { id = "RUSTSEC-2026-0573", reason = "wasmtime 49.0.5; fixed in 49.0.6 (published 2026-11-16), younger than two weeks" },
+  { id = "RUSTSEC-2026-0587", reason = "wasmtime-wasi 49.0.5, Windows only; fixed in 49.0.7 (published 2026-11-19), younger than two weeks" },
+  # url 2.5.8. Temporary: the fix is younger than two weeks.
+  { id = "RUSTSEC-2026-0592", reason = "url 2.5.8; fixed in 2.5.9 (published 2026-11-20), younger than two weeks" },
+  # curve25519-dalek 5.0.0, only its AVX-512 backend (x86_64). Temporary: the fix is younger than two weeks.
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 5.0.0, AVX-512 backend only; fixed in 5.1.0 (published 2026-11-29), younger than two weeks" },
+]
 
 [licenses]
 # Permissive licences only.
@@ -21,6 +43,12 @@ allow = [
   "ISC",
   "Unicode-3.0",
   "Zlib",
+  # The OpenIDEA server's dependencies (D51):
+  "MPL-2.0",             # nucleo-matcher, option-ext, spellbook: file-level copyleft, used unmodified
+  "CDLA-Permissive-2.0", # webpki-roots, webpki-root-certs: the Mozilla root certificates as data
+  "CC0-1.0",             # notify
+  "MIT-0",               # borrow-or-share
+  "Unlicense",           # win_uds (Windows only)
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
