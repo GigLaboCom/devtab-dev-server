@@ -85,6 +85,9 @@ new server allows in restricted mode.
   (asked, confirmed, declined, `--yes`, a removed project; only the project's folders removed), exclude and include,
   each point's `content` against what `history.content` and `history.restore` answer (every source of points) and a
   gone file with only `Deleted while away` and commits in `history.project.deleted`.
+  Its module `pause`: one row per write method of `PAUSED_WRITES` (`paused`, nothing reaching the server, the disk or
+  the copies), reads while paused, making a project read-only and removing it while paused, the page pausing but
+  never resuming, `devtab status`/`doctor` and the journal, the pause kept across a restart of the supervisor.
   The history's background work runs when a test says so (`Supervisor::run_history_jobs`); `devtabd` runs it on a
   thread of its own.
 - `crates/devtabd/tests/history.rs` — with the pinned server: probe К3 again with the companion stopped in between

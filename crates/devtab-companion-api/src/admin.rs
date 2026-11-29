@@ -95,6 +95,10 @@ pub enum AdminRequest {
     HistoryInclude { project: String, pattern: String },
     /// Accept the page's requests for a confirmation again (after three declines in ten minutes).
     ResumeRequests,
+    /// Pause writing everywhere (`devtab pause`): every write of the page answers `paused` until `resume`.
+    Pause,
+    /// Turn writing on again (`devtab resume`); only the command line can.
+    Resume,
     /// Open a file for the extension's page (`path` absolute, as typed; the supervisor canonicalises it): writable
     /// unless `read_only` or the rules of places say otherwise; a file inside an added project opens as that
     /// project's file. `line` and `column` are 0-based.
@@ -214,6 +218,33 @@ pub struct Status {
     pub projects: usize,
     pub browser_connections: usize,
     pub problems: Vec<String>,
+    /// Whether writing is paused, since when and by whom (absent: writing is on, or an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<PausedLine>,
+}
+
+/// Since when writing is paused, and by whom.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PausedLine {
+    /// Milliseconds since the epoch.
+    pub since_ms: u64,
+    /// `terminal` (`devtab pause`) or `browser` (the page's `companion.pause`).
+    pub by: String,
+}
+
+/// The answer of `pause` and `resume`: whether writing is paused now, whether this request changed it, and the pause
+/// it made, found or ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseShown {
+    pub paused: bool,
+    pub changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause: Option<PausedLine>,
+    /// A problem to tell the person (the pause could not be kept on disk).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 /// One project of `list`.

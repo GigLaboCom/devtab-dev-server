@@ -1,6 +1,6 @@
 //! The writes of files (§4.6, §5.4, §5.5, §7.3, §8.6а): `file.save`, `file.create`, `folder.create`,
 //! `file.rename`, `file.delete`. Only in a writable project (the dispatcher answers `not-mine` before anything
-//! else). Every write, in this order: its parameters; the write rate; one write at a time; the write policy on
+//! else, then `paused` while writing is paused). Every write, in this order: its parameters; the write rate; one write at a time; the write policy on
 //! every path it names (`policy::write`); room on disk and in the store of copies; a "before" copy; the server's
 //! commands; the check after the write (S20); a line in the journal with counts and the rule that marks a file
 //! as running code — never a path or a content.

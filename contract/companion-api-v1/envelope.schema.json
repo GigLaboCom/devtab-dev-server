@@ -387,7 +387,7 @@
           },
           {
             "const": "paused",
-            "description": "A write while writing is paused.",
+            "description": "A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again.",
             "type": "string"
           },
           {

@@ -24,6 +24,7 @@ pub mod integration;
 pub mod journal;
 pub mod links;
 pub mod open_files;
+pub mod pause;
 pub mod peer;
 pub mod policy;
 pub mod server;

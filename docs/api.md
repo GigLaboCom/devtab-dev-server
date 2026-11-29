@@ -151,11 +151,16 @@ Opening the same file again from the terminal gives it the mode the rules give i
 
 `openFile.read` answers as `file.read` does: `secret` for a secret place, `protected` for a file that runs by itself, `encoding` `utf-8` or `windows-1252`. `displayPath` starts with `~/` under the home folder and is the canonical absolute path elsewhere. `companion.state.openFiles.executes` is the setting. The journal records each opening (how it came, the mode, what confirmed it), each write (without path or content) and each forgetting.
 
+## Pausing writes
+
+One switch turns writing off everywhere: `devtab pause` in a terminal, or `companion.pause` from the page. While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, `history.restore`, `openFile.save`, `openFile.restore` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads work as before; so do the requests to the person, making a project read-only and removing one, which only take rights away or ask. A write that had already started when the pause came finishes. `companion.state.paused` says whether writing is paused; `companion.paused` and `companion.resumed` tell every connection when it changes. The pause is kept across restarts of the companion. Only a person at the terminal turns writing on again (`devtab resume`); the page has no method for it. The journal records who paused (channel `browser` or `devtab`) and each resume, with who had paused and for how long.
+
 ## Methods
 
 | Method | Scope | What it does |
 |---|---|---|
 | `companion.state` | companion | The companion's state: versions, server state, problems. |
+| `companion.pause` | companion | Pauses writing everywhere at once: every write answers `paused` until `devtab resume` in a terminal (the page cannot resume). |
 | `projects.list` | companion | The added projects with their class, branch and state. |
 | `project.state` | any project | One project: class, branch, upstream, hooks. |
 | `events.subscribe` | any project | Start sending this connection the project's events. |
@@ -212,6 +217,8 @@ A method not in this table — including push, which a later version of the comp
 | `history.gap` | The companion did not watch the project for a while (stopped, server restarted, project removed); it reconciled the files on its return: the history may miss versions from `from` to `to`. |
 | `projects.changed` | Sent to every connection (`project` null): a project was added or removed, a class changed, or a trusted folder changed; read `projects.list` and `locations.list` again. |
 | `open.requested` | Sent to one connection (`project` null): a person opened a file and this page reported the latest focus (`page.activity`); claim `token` with `openFile.claim`. |
+| `companion.paused` | Sent to every connection (`project` null): writing was paused (`devtab pause` or `companion.pause`); every write answers `paused` until `devtab resume`. |
+| `companion.resumed` | Sent to every connection (`project` null): writing is on again (`devtab resume` in a terminal). |
 
 ## Errors
 
@@ -225,7 +232,7 @@ A method not in this table — including push, which a later version of the comp
 | `protected-path` | `{rule}` | this version | The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused; `git.rollback` does not bring back a file whose restoring would run a filter of the repository (`git-filter`), a submodule (`submodule`) or a symlink (`symlink`). |
 | `secret-file` | `—` | this version | A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting, restoring from history. |
 | `not-mine` | `—` | this version | A method that needs a writable ("mine") project, called in a view project. |
-| `paused` | `—` | later (push, pause) | A write while writing is paused. |
+| `paused` | `—` | this version | A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again. |
 | `binary` | `{size}` | this version | The file is binary: not read, not edited. |
 | `too-large` | `{size, limit}` | this version | The text is above `limits.maxTextBytes`. |
 | `too-many-files` | `{size, limit}` | this version | A folder with too many files for the operation (`limits.maxFolderFiles`). |
@@ -242,14 +249,14 @@ A method not in this table — including push, which a later version of the comp
 | `signing-failed` | `{output}` | this version | Signing the commit failed (the signing program of the person's git configuration); nothing was committed. |
 | `undo-unavailable` | `{reason}` | this version | The last commit cannot be undone: `reason` is `moved` (HEAD is not the commit shown), `pushed` (a remote branch has it), `merge`, `root` (the first commit) or `detached` (no branch). |
 | `operation-in-progress` | `{operation}` | this version | A merge, rebase, cherry-pick or revert is in progress in the repository (`operation`): finish it in a terminal; nothing was committed. |
-| `push-rejected` | `{remote, branch}` | later (push, pause) | The remote branch has new commits (not a fast-forward). |
-| `push-remote-rejected` | `{output}` | later (push, pause) | The remote refused the push. |
-| `push-auth-failed` | `{remote}` | later (push, pause) | No credentials for the remote. |
-| `push-needs-input` | `{command}` | later (push, pause) | git or ssh wanted to ask something in a terminal. |
-| `push-remote-ambiguous` | `{remotes?}` | later (push, pause) | No remote can be chosen. |
-| `push-detached` | `—` | later (push, pause) | HEAD is detached. |
-| `push-timeout` | `{afterMs?}` | later (push, pause) | The push ran out of time. |
-| `push-network` | `—` | later (push, pause) | The network is unreachable. |
+| `push-rejected` | `{remote, branch}` | later (push) | The remote branch has new commits (not a fast-forward). |
+| `push-remote-rejected` | `{output}` | later (push) | The remote refused the push. |
+| `push-auth-failed` | `{remote}` | later (push) | No credentials for the remote. |
+| `push-needs-input` | `{command}` | later (push) | git or ssh wanted to ask something in a terminal. |
+| `push-remote-ambiguous` | `{remotes?}` | later (push) | No remote can be chosen. |
+| `push-detached` | `—` | later (push) | HEAD is detached. |
+| `push-timeout` | `{afterMs?}` | later (push) | The push ran out of time. |
+| `push-network` | `—` | later (push) | The network is unreachable. |
 | `confirmation-declined` | `—` | this version | The person declined in the companion's window, or did not answer within 120 seconds. |
 | `confirmation-unavailable` | `{reason, command}` | this version | The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead. |
 | `confirmation-busy` | `—` | this version | Another confirmation is already waiting. |
@@ -258,7 +265,7 @@ A method not in this table — including push, which a later version of the comp
 | `unsupported-version` | `{supported}` | this version | No API version in common (`hello`). |
 | `cancelled` | `—` | this version | The call was cancelled by a `cancel` frame. |
 | `trash-unavailable` | `—` | this version | The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`. |
-| `confirmation-required` | `{reason, files}` | later (push, pause) | A commit or push waits for the companion's window. |
+| `confirmation-required` | `{reason, files}` | later (push) | A commit or push waits for the companion's window. |
 | `disk-low` | `{freeBytes, floorBytes, usedBytes, budgetBytes}` | this version | Free disk space is below the floor, or the companion's "before" copies reached their budget; nothing was written. |
 | `not-encodable` | `{encoding}` | this version | The text has characters the file's encoding cannot hold, or (`history.restore`) a copy that is not UTF-8 would go into a file that is not `windows-1252`; nothing was written. |
 | `not-editable` | `{reason}` | this version | A write to an open file the page may only read (`openFile.save`, `openFile.restore`); nothing was written. `reason` is as `openFile.list.reason` — `replaced` when the file was replaced, moved or became a symlink since it was opened (it is read-only from now on, until a person opens it again). |

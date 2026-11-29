@@ -1,7 +1,7 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
-//! resume-requests, doctor (and its dry run of a project's `pre-commit` hook), journal, open files (open, list,
-//! forget, policy), the browser an opening starts (detect, set, show), what it does without a page and the system's
+//! resume-requests, pause and resume of writing, doctor (and its dry run of a project's `pre-commit` hook), journal,
+//! open files (open, list, forget, policy), the browser an opening starts (detect, set, show), what it does without a page and the system's
 //! entries "Open With" and links (integrate: status, on, off), stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
 //! so is a purge of a project's history, unless `--yes` says the person decided. `open` needs no confirmation: the
@@ -17,7 +17,7 @@ use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    OpenFileLine, ProjectLine, Status,
+    OpenFileLine, PauseShown, PausedLine, ProjectLine, Status,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use serde_json::{Value, json};
@@ -174,6 +174,30 @@ pub fn handle(
             sup.requests.resume();
             ("resume-requests", ok(json!({ "resumed": true })))
         }
+        AdminRequest::Pause => {
+            let switched = sup.pause_writes(crate::pause::PausedBy::Terminal);
+            note = Some((
+                None,
+                None,
+                json!({"by": "terminal", "changed": switched.changed, "kept": switched.warning.is_none()}),
+            ));
+            ("pause", ok(pause_shown(true, switched)))
+        }
+        AdminRequest::Resume => match sup.resume_writes() {
+            Ok(switched) => {
+                // Who had paused, and for how long (the line's own time is when writing came back on).
+                let detail = switched.pause.map_or_else(
+                    || json!({"changed": false}),
+                    |p| {
+                        json!({"changed": true, "pausedBy": p.by.as_str(),
+                               "pausedMs": sup.clock.now_ms().saturating_sub(p.since_ms)})
+                    },
+                );
+                note = Some((None, None, detail));
+                ("resume", ok(pause_shown(false, switched)))
+            }
+            Err(message) => ("resume", error("failed", message)),
+        },
         AdminRequest::Doctor => ("doctor", ok(doctor(sup))),
         AdminRequest::Journal { lines } => ("journal", ok(sup.journal.tail((*lines).min(10_000)))),
         AdminRequest::Open {
@@ -297,6 +321,41 @@ pub fn handle(
         None => sup.journal.record("devtab", name, None, &outcome, ms),
     }
     answer
+}
+
+/// "by the page 5 min ago", for `devtab doctor`.
+pub fn paused_words(p: crate::pause::Paused, now_ms: u64) -> String {
+    let by = match p.by {
+        crate::pause::PausedBy::Browser => "by the page",
+        crate::pause::PausedBy::Terminal => "by `devtab pause`",
+    };
+    if p.since_ms == 0 {
+        return format!("{by} (pause.json could not be read)");
+    }
+    let s = now_ms.saturating_sub(p.since_ms) / 1000;
+    let ago = match s {
+        0..60 => "just now".to_owned(),
+        60..3600 => format!("{} min ago", s / 60),
+        3600..86_400 => format!("{} h ago", s / 3600),
+        _ => format!("{} d ago", s / 86_400),
+    };
+    format!("{by}, {ago}")
+}
+
+fn paused_line(p: crate::pause::Paused) -> PausedLine {
+    PausedLine {
+        since_ms: p.since_ms,
+        by: p.by.as_str().to_owned(),
+    }
+}
+
+fn pause_shown(paused: bool, s: crate::pause::Switched) -> PauseShown {
+    PauseShown {
+        paused,
+        changed: s.changed,
+        pause: s.pause.map(paused_line),
+        warning: s.warning,
+    }
 }
 
 fn mode_word(mode: FileMode) -> &'static str {
@@ -462,6 +521,7 @@ fn status(sup: &Supervisor) -> Status {
         projects: lock(&sup.config).projects.len(),
         browser_connections: sup.browser_slots.in_use(),
         problems,
+        paused: sup.pause_state().map(paused_line),
     }
 }
 
@@ -581,6 +641,18 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
 
 /// The checks of writing files: the server's settings, deletions, the copies of files, free space.
 fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
+    match sup.pause_state() {
+        Some(p) => checks.push(check(
+            "warn",
+            "writing",
+            format!(
+                "paused {}: the page reads but writes nothing — no save, create, rename, delete, restore, commit, \
+                 rollback or undo, no write to an open file; `devtab resume` turns writing on again",
+                paused_words(p, sup.clock.now_ms())
+            ),
+        )),
+        None => checks.push(check("ok", "writing", "on (`devtab pause` switches it off everywhere)")),
+    }
     checks.push(check(
         "ok",
         "server settings",

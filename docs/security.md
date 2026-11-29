@@ -40,6 +40,9 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   that was not pushed. A commit runs the repository's hooks, as a commit in a terminal does (below, "Committing").
 - **Restoring from history** in a writable project only, through the write policy, after a copy of what is there;
   **asking** to delete a project's history, which only the person decides (below, "Local history").
+- **Pausing writes:** the page may switch every write off at once (`companion.pause`), as `devtab pause` does; it
+  cannot switch writing on again — only `devtab resume` in a terminal. While paused, every write answers `paused`
+  before anything else is looked at; reads go on. The pause is kept in `pause.json` across restarts.
 - **Nothing is run when reading**, in any project. The server runs in restricted mode: no language servers, no hooks;
   its git runs with options that turn off fsmonitor, hooks, external diff and text conversion (tested on a repository
   whose configuration names programs for each, through every allowed `vcs_*` command). A project's own settings layer
@@ -434,7 +437,8 @@ file (in its own state folder) is written by the supervisor before every start: 
 captured environment and what the person added to it, the browser settings, whether Open With is on and its file
 types, whether links are on and what they do outside the projects), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
-stopped links), `open-files.json` (the open files:
+stopped links), `pause.json` (only while writing is paused: since when, and whether the terminal or the page paused),
+`open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `browser.json` (install numbers pages named, and the browser
 profile folder each was found in), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
 included), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,

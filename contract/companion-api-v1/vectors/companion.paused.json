@@ -1,0 +1,10 @@
+[
+  {
+    "event": {
+      "data": {},
+      "name": "companion.paused",
+      "project": null,
+      "type": "event"
+    }
+  }
+]

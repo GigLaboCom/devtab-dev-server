@@ -108,6 +108,7 @@ fn check_type(method: &str, frame: &Value) {
     };
     let ok = match method {
         "companion.state" => serde_json::from_value::<CompanionState>(result).is_ok(),
+        "companion.pause" => serde_json::from_value::<Empty>(result).is_ok(),
         "projects.list" => serde_json::from_value::<Vec<ProjectSummary>>(result).is_ok(),
         "project.state" => serde_json::from_value::<ProjectStateResult>(result).is_ok(),
         "events.subscribe" | "events.unsubscribe" => {
@@ -815,6 +816,59 @@ fn contract_vectors_of_every_method() {
         "openFile.read",
         json!({"file": "f_zzzzzzzzzz"}),
     );
+    // The pause of writing: the page pauses (every page is told), a write answers `paused`, the state says so; only
+    // the terminal resumes.
+    let pause = json!({"type": "call", "id": run.next, "method": "companion.pause", "params": {}});
+    run.next += 1;
+    handle_frame(&run.sup, &run.conn, pause.to_string().as_bytes());
+    loop {
+        let frame: Value =
+            serde_json::from_slice(&run.out.recv_timeout(Duration::from_secs(30)).unwrap())
+                .unwrap();
+        if frame["type"] == "event" {
+            assert_eq!(frame["name"], "companion.paused", "{frame}");
+            vectors
+                .entry("companion.paused".into())
+                .or_default()
+                .push(json!({"event": frame}));
+        } else {
+            check_type("companion.pause", &frame);
+            vectors
+                .entry("companion.pause".into())
+                .or_default()
+                .push(json!({"request": pause, "response": frame}));
+            break;
+        }
+    }
+    record(&mut vectors, &mut run, "companion.pause", json!({}));
+    record(
+        &mut vectors,
+        &mut run,
+        "openFile.save",
+        json!({"file": file, "baseHash": base, "text": "- paused\n"}),
+    );
+    record(&mut vectors, &mut run, "companion.state", json!({}));
+    let no_terminal = devtabd::confirm::TtyConfirmer::new(false, Box::new(common::NoPrompt));
+    let resumed = devtabd::admin::handle(
+        &sup,
+        &devtab_companion_api::admin::AdminRequest::Resume,
+        &devtabd::admin::AdminCaller { cwd: None },
+        &no_terminal,
+    );
+    assert!(
+        matches!(
+            resumed,
+            devtab_companion_api::admin::AdminResponse::Ok { .. }
+        ),
+        "{resumed:?}"
+    );
+    let told: Value =
+        serde_json::from_slice(&run.out.recv_timeout(Duration::from_secs(30)).unwrap()).unwrap();
+    assert_eq!(told["name"], "companion.resumed", "{told}");
+    vectors
+        .entry("companion.resumed".into())
+        .or_default()
+        .push(json!({"event": told}));
     record(
         &mut vectors,
         &mut run,

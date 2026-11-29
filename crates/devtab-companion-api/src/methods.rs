@@ -51,7 +51,8 @@ pub struct CompanionState {
     pub companion: String,
     pub server: ServerState,
     pub env: EnvState,
-    /// Whether writing is paused (always false: this version has no pause).
+    /// Whether writing is paused (`devtab pause`, `companion.pause`): every write then answers `paused`, reads work;
+    /// only `devtab resume` in a terminal turns writing on again. Kept across restarts of the companion.
     pub paused: bool,
     /// Problems the person should know about, as short English sentences; `devtab doctor` explains each.
     pub problems: Vec<String>,

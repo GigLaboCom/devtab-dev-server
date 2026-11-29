@@ -61,11 +61,17 @@ _devtab() {
             devtab,open)
                 cmd="devtab__subcmd__open"
                 ;;
+            devtab,pause)
+                cmd="devtab__subcmd__pause"
+                ;;
             devtab,read-only)
                 cmd="devtab__subcmd__read__subcmd__only"
                 ;;
             devtab,remove)
                 cmd="devtab__subcmd__remove"
+                ;;
+            devtab,resume)
+                cmd="devtab__subcmd__resume"
                 ;;
             devtab,resume-requests)
                 cmd="devtab__subcmd__resume__subcmd__requests"
@@ -208,11 +214,17 @@ _devtab() {
             devtab__subcmd__help,open)
                 cmd="devtab__subcmd__help__subcmd__open"
                 ;;
+            devtab__subcmd__help,pause)
+                cmd="devtab__subcmd__help__subcmd__pause"
+                ;;
             devtab__subcmd__help,read-only)
                 cmd="devtab__subcmd__help__subcmd__read__subcmd__only"
                 ;;
             devtab__subcmd__help,remove)
                 cmd="devtab__subcmd__help__subcmd__remove"
+                ;;
+            devtab__subcmd__help,resume)
+                cmd="devtab__subcmd__help__subcmd__resume"
                 ;;
             devtab__subcmd__help,resume-requests)
                 cmd="devtab__subcmd__help__subcmd__resume__subcmd__requests"
@@ -335,7 +347,7 @@ _devtab() {
 
     case "${cmd}" in
         devtab)
-            opts="-h -V --help --version init add read-only remove list trust untrust env history open files browser integrate status doctor journal resume-requests install-host start stop about completions help"
+            opts="-h -V --help --version init add read-only remove list trust untrust env history open files browser integrate status doctor journal resume-requests pause resume install-host start stop about completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -843,7 +855,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help)
-            opts="init add read-only remove list trust untrust env history open files browser integrate status doctor journal resume-requests install-host start stop about completions help"
+            opts="init add read-only remove list trust untrust env history open files browser integrate status doctor journal resume-requests pause resume install-host start stop about completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1290,6 +1302,20 @@ _devtab() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        devtab__subcmd__help__subcmd__pause)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         devtab__subcmd__help__subcmd__read__subcmd__only)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
@@ -1305,6 +1331,20 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__remove)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__resume)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -1768,6 +1808,20 @@ _devtab() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        devtab__subcmd__pause)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         devtab__subcmd__read__subcmd__only)
             opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
@@ -1783,6 +1837,20 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__remove)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__resume)
             opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )

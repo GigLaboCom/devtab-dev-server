@@ -103,8 +103,9 @@ pub struct Supervisor {
     pub messages: crate::git::messages::Messages,
     /// The files a person opened outside the projects, and the openings waiting for a page.
     pub open_files: crate::open_files::OpenFiles,
-    /// Writing is switched off (`paused`). The writes of open files look at it; no command of this version sets it.
-    paused: AtomicBool,
+    /// The pause of writing (`devtab pause`, `companion.pause`; `crate::pause`): the one switch every write looks
+    /// at — the dispatcher for the methods of `PAUSED_WRITES`, any other write path through `writes_paused`.
+    pause: crate::pause::Pause,
     /// Where the browser part looks and how it starts a browser and tells the person (scripted in tests).
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
     /// The install numbers pages named, and the profiles they were found in.
@@ -145,9 +146,10 @@ impl Supervisor {
         let git_base = crate::env::compose::Base::from_process(&layout.home);
         let messages = crate::git::messages::Messages::new(layout.messages());
         let open_files = crate::open_files::OpenFiles::new(layout.open_files());
+        let (pause, pause_problem) = crate::pause::Pause::load(layout.pause());
         Arc::new(Self {
             open_files,
-            paused: AtomicBool::new(false),
+            pause,
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),
             })),
@@ -180,7 +182,7 @@ impl Supervisor {
             server,
             hub: EventHub::default(),
             log,
-            problems: Mutex::new(Vec::new()),
+            problems: Mutex::new(pause_problem.into_iter().collect()),
             project_problems: Mutex::new(BTreeMap::new()),
             runtime: Mutex::new(HashMap::new()),
             next_request: AtomicU64::new(1),
@@ -280,14 +282,51 @@ impl Supervisor {
         }
     }
 
-    /// Whether writing is paused (`companion.state.paused`).
+    /// Whether writing is paused (`companion.state.paused`). Every write path asks this one switch.
     pub fn writes_paused(&self) -> bool {
-        self.paused.load(Ordering::SeqCst)
+        self.pause.on()
     }
 
-    /// Switches writing off or on (tests; no command of this version pauses).
+    /// The pause, if writing is paused: since when and by whom.
+    pub fn pause_state(&self) -> Option<crate::pause::Paused> {
+        self.pause.current()
+    }
+
+    /// Pauses writing everywhere (kept across restarts) and tells every page (`companion.paused`) when it changed.
+    pub fn pause_writes(&self, by: crate::pause::PausedBy) -> crate::pause::Switched {
+        let switched = self.pause.pause(by, self.clock.now_ms());
+        if switched.changed {
+            self.log
+                .info(&format!("writing paused by the {}", by.as_str()));
+            self.hub
+                .broadcast("companion.paused", serde_json::json!({}));
+        }
+        if let Some(w) = &switched.warning {
+            self.log.warn(w);
+        }
+        switched
+    }
+
+    /// Turns writing on again (only the terminal calls this) and tells every page (`companion.resumed`) when it
+    /// changed; `Err` when the pause could not be ended.
+    pub fn resume_writes(&self) -> Result<crate::pause::Switched, String> {
+        let switched = self.pause.resume()?;
+        if switched.changed {
+            self.log.info("writing resumed");
+            lock(&self.problems).retain(|p| !p.starts_with("pause.json"));
+            self.hub
+                .broadcast("companion.resumed", serde_json::json!({}));
+        }
+        Ok(switched)
+    }
+
+    /// Switches writing off (as the terminal would) or on (tests).
     pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::SeqCst);
+        if paused {
+            self.pause_writes(crate::pause::PausedBy::Terminal);
+        } else {
+            let _ = self.resume_writes();
+        }
     }
 
     /// The Trash deletions go to, if there is one.

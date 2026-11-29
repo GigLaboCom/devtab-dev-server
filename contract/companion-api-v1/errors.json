@@ -51,8 +51,8 @@
     {
       "code": "paused",
       "data": "—",
-      "description": "A write while writing is paused.",
-      "since": "write"
+      "description": "A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again.",
+      "since": "pause"
     },
     {
       "code": "binary",

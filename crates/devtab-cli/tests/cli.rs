@@ -444,6 +444,54 @@ fn history_from_the_command_line() {
 }
 
 #[test]
+fn pause_and_resume_from_the_command_line() {
+    let h = Home::new("pause");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let out = h.devtab(&["pause"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("Writing is paused everywhere")
+            && text(&out).contains("To undo: devtab resume"),
+        "{}",
+        text(&out)
+    );
+    let again = text(&h.devtab(&["pause"], &h.home()));
+    assert!(
+        again.contains("already paused (by `devtab pause`, just now)"),
+        "{again}"
+    );
+    let status = text(&h.devtab(&["status"], &h.home()));
+    assert!(
+        status
+            .contains("writing    paused by `devtab pause`, just now: `devtab resume` turns it on"),
+        "{status}"
+    );
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(
+        doctor.contains("warn  writing: paused by `devtab pause`, just now"),
+        "{doctor}"
+    );
+    let out = h.devtab(&["resume"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("Writing is on again (it was paused by `devtab pause`, just now)"),
+        "{}",
+        text(&out)
+    );
+    let status = text(&h.devtab(&["status"], &h.home()));
+    assert!(status.contains("writing    on"), "{status}");
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(doctor.contains("ok    writing: on"), "{doctor}");
+    let again = text(&h.devtab(&["resume"], &h.home()));
+    assert!(again.contains("Writing was not paused."), "{again}");
+    let journal = text(&h.devtab(&["journal"], &h.home()));
+    assert!(
+        journal.contains(r#""method":"pause""#) && journal.contains(r#""pausedBy":"terminal""#),
+        "{journal}"
+    );
+}
+
+#[test]
 fn add_needs_the_companion() {
     let h = Home::new("add");
     let project = h.dir.join("p");
@@ -462,6 +510,10 @@ fn add_needs_the_companion() {
     );
     let status = h.devtab(&["status"], &h.home());
     assert_eq!(status.status.code(), Some(4));
+    for command in ["pause", "resume"] {
+        let out = h.devtab(&[command], &h.home());
+        assert_eq!(out.status.code(), Some(4), "{command}: {}", text(&out));
+    }
 }
 
 #[test]

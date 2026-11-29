@@ -1,0 +1,10 @@
+[
+  {
+    "event": {
+      "data": {},
+      "name": "companion.resumed",
+      "project": null,
+      "type": "event"
+    }
+  }
+]

@@ -83,6 +83,15 @@ pub const METHODS: &[MethodInfo] = &[
         stream: None,
     },
     MethodInfo {
+        name: "companion.pause",
+        scope: Scope::Companion,
+        summary: "Pauses writing everywhere at once: every write answers `paused` until `devtab resume` in a terminal \
+                  (the page cannot resume).",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
         name: "projects.list",
         scope: Scope::Companion,
         summary: "The added projects with their class, branch and state.",
@@ -613,6 +622,7 @@ pub fn api_markdown() -> String {
     git_section(&mut s);
     history_section(&mut s);
     open_files_section(&mut s);
+    pause_section(&mut s);
     reference_tables(&mut s);
     s
 }
@@ -907,6 +917,24 @@ fn open_files_section(s: &mut String) {
     );
 }
 
+/// The section of `docs/api.md` about the pause of writing.
+fn pause_section(s: &mut String) {
+    s.push_str("## Pausing writes\n\n");
+    s.push_str(
+        "One switch turns writing off everywhere: `devtab pause` in a terminal, or `companion.pause` from the page. \
+         While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, \
+         `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, \
+         `history.restore`, `openFile.save`, `openFile.restore` — checked after the project or the open file is \
+         found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads \
+         work as before; so do the requests to the person, making a project read-only and removing one, which only \
+         take rights away or ask. A write that had already started when the pause came finishes. \
+         `companion.state.paused` says whether writing is paused; `companion.paused` and `companion.resumed` tell \
+         every connection when it changes. The pause is kept across restarts of the companion. Only a person at \
+         the terminal turns writing on again (`devtab resume`); the page has no method for it. The journal records \
+         who paused (channel `browser` or `devtab`) and each resume, with who had paused and for how long.\n\n",
+    );
+}
+
 /// The tables of methods, events and errors of `docs/api.md`.
 fn reference_tables(s: &mut String) {
     s.push_str("## Methods\n\n| Method | Scope | What it does |\n|---|---|---|\n");
@@ -932,7 +960,7 @@ fn reference_tables(s: &mut String) {
     s.push_str("\n## Errors\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n");
     for c in ErrorCode::ALL {
         let since = if c.since() == "write" {
-            "later (push, pause)"
+            "later (push)"
         } else {
             "this version"
         };

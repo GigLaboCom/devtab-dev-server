@@ -31,7 +31,7 @@ Commands by group:
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
   Browser:          browser detect, browser set, browser show, integrate
-  Running:         start, stop, status, resume-requests
+  Running:          start, stop, status, pause, resume, resume-requests
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
 
@@ -391,6 +391,51 @@ Examples:
 
 Exit codes: 0 done; 4 the companion is not running.";
 
+pub const PAUSE_ABOUT: &str = "Switch writing off everywhere: the page keeps reading, but writes nothing until `devtab resume`";
+
+pub const PAUSE_LONG: &str = "\
+Pauses every write the page can make, in every project and every open file: saving, creating files and folders, \
+renaming, deleting, restoring from history, committing, rolling back, undoing a commit, and writing an open file. \
+Each of them is refused with `paused`, and the page shows the command that turns writing on again. Reading goes \
+on: the tree, files, search, status, diffs and history. Making a project read-only or removing it still works (they \
+only take rights away), and so do the page's requests to you. A write that had already started finishes.
+
+The page can pause writing too (its own switch), but only you, in a terminal, can turn it on again. The pause is \
+kept when the companion restarts or the computer reboots, until `devtab resume`. `devtab status` and `devtab \
+doctor` show it; the journal records who paused and when writing came back on.
+
+What changes on this machine: pause.json in the companion's state folder (removed by `devtab resume`); the pages \
+that are connected are told.
+
+To undo: devtab resume";
+
+pub const PAUSE_AFTER: &str = "\
+Examples:
+  Stop all writes while you look at something:
+  $ devtab pause
+  $ devtab status
+
+Exit codes: 0 paused (or already paused); 4 the companion is not running.";
+
+pub const RESUME_ABOUT: &str = "Switch writing on again after `devtab pause` or the page paused it";
+
+pub const RESUME_LONG: &str = "\
+Turns writing on again: the page can save, create, rename, delete, restore, commit, roll back, undo a commit and \
+write open files again, as the project's class and the rules allow. It does not matter who paused — you with \
+`devtab pause` or the page; only this command, typed in a terminal, resumes. It prints who had paused and how long \
+ago.
+
+What changes on this machine: pause.json leaves the companion's state folder; the pages that are connected are told.
+
+To undo: devtab pause";
+
+pub const RESUME_AFTER: &str = "\
+Examples:
+  $ devtab resume
+
+Exit codes: 0 writing is on (or was not paused); 1 the pause could not be ended (the message says why); 4 the \
+companion is not running.";
+
 pub const REMOVE_ABOUT: &str =
     "Remove a project from the companion (nothing in the project is touched)";
 
@@ -432,7 +477,8 @@ pub const STATUS_ABOUT: &str =
 
 pub const STATUS_LONG: &str = "\
 Prints the companion's version, who started it (launchd or a terminal), the state of the pinned openidea-server \
-(running, restarting, refused), the number of projects and of open browser connections, and any problem.
+(running, restarting, refused), the number of projects and of open browser connections, whether writing is on or \
+paused (by whom, how long ago; `devtab pause`, `devtab resume`), and any problem.
 
 Changes nothing. For a full check use `devtab doctor`.";
 
@@ -453,7 +499,7 @@ warning);
   - the relay and the supervisor binaries;
   - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the server's state, \
 version and pin, that the server trusts nothing, whether sandboxed processes can be recognised, that this version \
-has no confirmation window, whether the page's requests are off, the captured environment, trusted folders that \
+has no confirmation window, whether writing is paused (and by whom), whether the page's requests are off, the captured environment, trusted folders that \
 moved, each project's state, class and volume.
 
 With --commit <PATH|ID>, it also checks a writable project's commit: it prints the environment git and the hooks \

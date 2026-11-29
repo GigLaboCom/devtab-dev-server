@@ -81,6 +81,11 @@ impl Layout {
     pub fn integration(&self) -> PathBuf {
         self.root.join("integration.json")
     }
+    /// `pause.json`: whether writing is paused (`devtab pause`, `companion.pause`), since when and by whom; absent
+    /// when writing is on, 0600.
+    pub fn pause(&self) -> PathBuf {
+        self.root.join("pause.json")
+    }
     /// `messages/`: the recent commit messages of each project, for the page's message history (0700, files 0600).
     pub fn messages(&self) -> PathBuf {
         self.root.join("messages")

@@ -1,4 +1,24 @@
 {
+  "companion.paused": {
+    "data": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`companion.paused`: writing was paused (`devtab pause` or `companion.pause`); every write answers `paused` until\n`devtab resume`. No data.",
+      "title": "CompanionPaused",
+      "type": "object"
+    },
+    "summary": "Sent to every connection (`project` null): writing was paused (`devtab pause` or `companion.pause`); every write answers `paused` until `devtab resume`."
+  },
+  "companion.resumed": {
+    "data": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`companion.resumed`: writing is on again (`devtab resume`). No data.",
+      "title": "CompanionResumed",
+      "type": "object"
+    },
+    "summary": "Sent to every connection (`project` null): writing is on again (`devtab resume` in a terminal)."
+  },
   "files.changed": {
     "data": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

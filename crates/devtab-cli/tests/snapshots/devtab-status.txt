@@ -1,6 +1,7 @@
 Prints the companion's version, who started it (launchd or a terminal), the state of the pinned
 openidea-server (running, restarting, refused), the number of projects and of open browser
-connections, and any problem.
+connections, whether writing is on or paused (by whom, how long ago; `devtab pause`, `devtab
+resume`), and any problem.
 
 Changes nothing. For a full check use `devtab doctor`.
 

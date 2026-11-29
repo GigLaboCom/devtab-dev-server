@@ -3203,3 +3203,392 @@ mod history {
         }
     }
 }
+
+/// The pause of writing (§3, §9.1): one row per write method — `paused` while paused, nothing reaches the server or
+/// the disk — reads and what only takes rights away go on, the page pauses but never resumes, the pause survives a
+/// restart of the supervisor, and the journal names who paused and when writing came back.
+mod pause {
+    use super::*;
+    use common::Page;
+    use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+    use devtabd::policy::allowlist::{self, PAUSED_WRITES};
+    use devtabd::sys::{Trash, TrashError};
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    const EXT: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+    const ANY_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    struct MoveTrash(std::path::PathBuf);
+    impl Trash for MoveTrash {
+        fn trash(&self, path: &Path) -> Result<(), TrashError> {
+            std::fs::create_dir_all(&self.0).map_err(|_| TrashError::Unavailable)?;
+            std::fs::rename(path, self.0.join(path.file_name().unwrap()))
+                .map_err(|_| TrashError::Unavailable)
+        }
+    }
+
+    fn harness(label: &str) -> Harness {
+        let h = Harness::mine_with(label, |c| {
+            c.limits.opens_per_ten_seconds = 1000;
+            c.limits.max_pending_opens = 1000;
+            c.limits.min_save_interval_ms = 0;
+        });
+        h.sup
+            .set_trash(Some(Arc::new(MoveTrash(h.dir.path().join("trash")))));
+        h
+    }
+
+    fn result(answer: AdminResponse) -> Value {
+        match answer {
+            AdminResponse::Ok { result } => result,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A page with an open file it claimed: the page, the file's id, the file's hash, its path.
+    fn open_file(h: &Harness) -> (Page, String, String, std::path::PathBuf) {
+        let page = h.page(7, Some(EXT));
+        page.focused(true, 500);
+        let note = h.home().join("notes/a.txt");
+        std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+        std::fs::write(&note, b"a\n").unwrap();
+        h.opened(&note);
+        let token = page.open_requested().expect("open.requested");
+        let id = page.result("openFile.claim", json!({"token": token}))["file"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let hash = page.result("openFile.read", json!({"file": id}))["hash"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (page, id, hash, note)
+    }
+
+    /// The next event waiting for the page, skipping none.
+    fn event(page: &Page) -> Option<(String, Option<String>)> {
+        match page.waiting()? {
+            ServerFrame::Event { name, project, .. } => Some((name, project)),
+            other => panic!("not an event: {other:?}"),
+        }
+    }
+
+    fn project_writes(h: &Harness) -> Vec<(&'static str, Value)> {
+        let app = h.result("file.read", params("src/app.txt"))["hash"].clone();
+        vec![
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": app, "text": "x\n"}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": "n.txt", "text": "x\n"}),
+            ),
+            ("folder.create", params("n")),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "src/new.txt", "to": "m.txt"}),
+            ),
+            ("file.delete", params("src/new.txt")),
+            (
+                "git.commit",
+                json!({"project": PROJECT, "message": "m", "selection": [{"path": "src/new.txt"}],
+                       "runHooks": false, "expect": {"headSha": "0".repeat(40), "files": []}}),
+            ),
+            (
+                "git.rollback",
+                json!({"project": PROJECT, "paths": ["src/app.txt"], "deleteAdded": false,
+                       "expect": {"files": [{"path": "src/app.txt", "hash": ANY_HASH}]}}),
+            ),
+            (
+                "git.undoCommit",
+                json!({"project": PROJECT, "headSha": "0".repeat(40)}),
+            ),
+            (
+                "history.restore",
+                json!({"project": PROJECT, "path": "src/app.txt", "point": "s:zz@1:61", "currentHash": app}),
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_write_answers_paused_and_does_nothing_while_reads_work() {
+        let h = harness("pause-rows");
+        let (page, file, file_hash, note) = open_file(&h);
+        let app_before = std::fs::read(h.root.join("src/app.txt")).unwrap();
+        let shown = result(h.admin_no_tty(AdminRequest::Pause, None));
+        assert_eq!(shown["paused"], true);
+        assert_eq!(shown["changed"], true);
+        assert_eq!(shown["pause"]["by"], "terminal");
+        // Every connected page is told, as an event about the companion.
+        assert_eq!(event(&page), Some(("companion.paused".into(), None)));
+        let rows = project_writes(&h);
+        h.server.clear();
+        let mut tried = BTreeSet::new();
+        for (method, p) in rows {
+            let e = h.error(method, p);
+            assert_eq!(e.code, ErrorCode::Paused, "{method}");
+            assert!(e.message.contains("devtab resume"), "{method}");
+            tried.insert(method);
+        }
+        for (method, p) in [
+            (
+                "openFile.save",
+                json!({"file": file, "baseHash": file_hash, "text": "b\n"}),
+            ),
+            (
+                "openFile.restore",
+                json!({"file": file, "point": format!("f:{}@1", "0".repeat(64)), "currentHash": file_hash}),
+            ),
+        ] {
+            assert_eq!(page.code(method, p), "paused", "{method}");
+            tried.insert(method);
+        }
+        assert_eq!(
+            tried,
+            PAUSED_WRITES.iter().copied().collect::<BTreeSet<_>>(),
+            "a row per write method"
+        );
+        // Nothing reached the server, the disk or the copies.
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+        assert_eq!(
+            std::fs::read(h.root.join("src/app.txt")).unwrap(),
+            app_before
+        );
+        assert!(h.root.join("src/new.txt").exists());
+        assert!(!h.root.join("n.txt").exists() && !h.root.join("n").exists());
+        assert_eq!(std::fs::read(&note).unwrap(), b"a\n");
+        assert!(h.sup.snapshots.points(PROJECT).is_empty());
+        // Each refusal has its line, without a path.
+        let refused: Vec<String> = h
+            .journal()
+            .into_iter()
+            .filter(|l| l.contains("\"outcome\":\"paused\""))
+            .collect();
+        assert_eq!(refused.len(), PAUSED_WRITES.len(), "{refused:?}");
+        assert!(refused.iter().all(|l| !l.contains("app.txt")));
+        // Reads work.
+        assert_eq!(h.result("companion.state", json!({}))["paused"], true);
+        for (method, p) in [
+            ("projects.list", json!({})),
+            ("project.state", json!({"project": PROJECT})),
+            ("tree.list", params("")),
+            ("file.read", params("src/app.txt")),
+            ("git.status", json!({"project": PROJECT})),
+            ("history.project", json!({"project": PROJECT})),
+            ("history.file", params("src/app.txt")),
+            ("git.messages", json!({"project": PROJECT})),
+        ] {
+            assert_eq!(h.code(method, p), "ok", "{method}");
+        }
+        for (method, p) in [
+            ("openFile.list", json!({})),
+            ("openFile.read", json!({"file": file})),
+            ("openFile.history", json!({"file": file})),
+        ] {
+            assert_eq!(page.code(method, p), "ok", "{method}");
+        }
+        // Writing comes back with `devtab resume`, and the pages are told.
+        let resumed = result(h.admin_no_tty(AdminRequest::Resume, None));
+        assert_eq!(resumed["paused"], false);
+        assert_eq!(resumed["changed"], true);
+        assert_eq!(resumed["pause"]["by"], "terminal");
+        assert_eq!(event(&page), Some(("companion.resumed".into(), None)));
+        assert_eq!(h.result("companion.state", json!({}))["paused"], false);
+        let base = h.result("file.read", params("src/app.txt"))["hash"].clone();
+        assert_eq!(
+            h.code(
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": base, "text": "x\n"})
+            ),
+            "ok"
+        );
+        assert_eq!(
+            page.code(
+                "openFile.save",
+                json!({"file": file, "baseHash": file_hash, "text": "b\n"})
+            ),
+            "ok"
+        );
+        assert_eq!(std::fs::read(&note).unwrap(), b"b\n");
+    }
+
+    #[test]
+    fn what_only_takes_rights_away_goes_on_while_paused() {
+        let h = harness("pause-lower");
+        h.sup.set_paused(true);
+        assert_eq!(h.code("project.setView", json!({"project": PROJECT})), "ok");
+        // Read-only now: the class answers first.
+        assert_eq!(
+            h.code("folder.create", params("n")),
+            "not-mine",
+            "the class is checked before the pause"
+        );
+        assert_eq!(h.code("project.remove", json!({"project": PROJECT})), "ok");
+        assert_eq!(h.code("folder.create", params("n")), "not-found");
+    }
+
+    #[test]
+    fn the_page_pauses_but_only_the_terminal_resumes() {
+        let h = harness("pause-page");
+        let page = h.page(7, Some(EXT));
+        let other = h.page(8, Some(EXT));
+        // `welcome` offers the pause, and nothing that resumes.
+        assert!(h.sup.offered_methods().contains(&"companion.pause".into()));
+        assert!(
+            allowlist::method_names()
+                .iter()
+                .all(|m| !m.contains("resume") && !m.contains("unpause")),
+            "{:?}",
+            allowlist::method_names()
+        );
+        assert_eq!(page.result("companion.pause", json!({})), json!({}));
+        assert!(h.sup.writes_paused());
+        // The other page is told (the pausing page got the event before its answer).
+        assert_eq!(event(&other), Some(("companion.paused".into(), None)));
+        assert_eq!(
+            page.code("companion.pause", json!({"paused": false})),
+            "invalid-params"
+        );
+        for name in [
+            "companion.resume",
+            "companion.unpause",
+            "companion.setPaused",
+            "writes.resume",
+        ] {
+            assert_eq!(page.code(name, json!({})), "unknown-method", "{name}");
+        }
+        // Pausing again changes nothing (the first pause is kept: by the page).
+        assert_eq!(page.result("companion.pause", json!({})), json!({}));
+        assert!(h.sup.writes_paused());
+        assert_eq!(
+            h.code("folder.create", params("n")),
+            "paused",
+            "still paused"
+        );
+        let status = result(h.admin_no_tty(AdminRequest::Status, None));
+        assert_eq!(status["paused"]["by"], "browser");
+        let doctor = result(h.admin_no_tty(AdminRequest::Doctor, None));
+        let writing = doctor
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "writing")
+            .unwrap()
+            .clone();
+        assert_eq!(writing["level"], "warn");
+        assert!(
+            writing["detail"].as_str().unwrap().contains("by the page")
+                && writing["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("devtab resume"),
+            "{writing}"
+        );
+        let again = result(h.admin_no_tty(AdminRequest::Pause, None));
+        assert_eq!(again["changed"], false);
+        assert_eq!(again["pause"]["by"], "browser");
+        h.clock.advance(90_000);
+        let resumed = result(h.admin_no_tty(AdminRequest::Resume, None));
+        assert_eq!(resumed["changed"], true);
+        assert!(!h.sup.writes_paused());
+        assert!(
+            result(h.admin_no_tty(AdminRequest::Status, None))
+                .get("paused")
+                .is_none()
+        );
+        let doctor = result(h.admin_no_tty(AdminRequest::Doctor, None));
+        assert!(
+            doctor
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["name"] == "writing" && c["level"] == "ok")
+        );
+        let not_paused = result(h.admin_no_tty(AdminRequest::Resume, None));
+        assert_eq!(not_paused["changed"], false);
+        // The journal: who paused (the page, then the terminal found it paused), and the resume with who had paused
+        // and for how long.
+        let journal = h.journal();
+        let line = |method: &str| -> Vec<Value> {
+            journal
+                .iter()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap())
+                .filter(|v| v["method"] == method)
+                .collect()
+        };
+        let pauses = line("companion.pause");
+        assert_eq!(pauses[0]["channel"], "browser");
+        assert_eq!(pauses[0]["outcome"], "ok");
+        assert_eq!(pauses[0]["detail"]["by"], "browser");
+        assert_eq!(pauses[0]["detail"]["changed"], true);
+        assert_eq!(pauses[1]["outcome"], "invalid-params");
+        assert_eq!(pauses[2]["detail"]["changed"], false);
+        let terminal = line("pause");
+        assert_eq!(terminal[0]["channel"], "devtab");
+        assert_eq!(terminal[0]["detail"]["changed"], false);
+        let resume_lines = line("resume");
+        assert_eq!(resume_lines[0]["channel"], "devtab");
+        assert_eq!(resume_lines[0]["detail"]["pausedBy"], "browser");
+        assert_eq!(resume_lines[0]["detail"]["pausedMs"], 90_000);
+        assert_eq!(resume_lines[1]["detail"]["changed"], false);
+    }
+
+    #[test]
+    fn the_pause_survives_a_restart_of_the_supervisor() {
+        use devtabd::api::conn::Conn;
+        use devtabd::api::handle_frame;
+        use devtabd::clock::Clock;
+        let h = harness("pause-restart");
+        h.sup.pause_writes(devtabd::pause::PausedBy::Browser);
+        let restart = || {
+            let clock: Arc<dyn Clock> = h.clock.clone();
+            let log = Arc::new(devtabd::journal::DebugLog::new(
+                &h.sup.layout.logs(),
+                clock.clone(),
+                false,
+            ));
+            let config = devtabd::state::lock(&h.sup.config).clone();
+            devtabd::state::Supervisor::new(
+                h.sup.layout.clone(),
+                config,
+                FakeServer::new(),
+                clock,
+                log,
+                None,
+            )
+        };
+        let sup = restart();
+        assert!(sup.writes_paused());
+        assert_eq!(
+            sup.pause_state().map(|p| p.by),
+            Some(devtabd::pause::PausedBy::Browser)
+        );
+        let (tx, out) = std::sync::mpsc::sync_channel(64);
+        let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+        let send = |frame: Value| {
+            handle_frame(&sup, &conn, frame.to_string().as_bytes());
+            serde_json::from_slice::<Value>(&out.recv().unwrap()).unwrap()
+        };
+        send(json!({"type": "hello", "extension": "test", "api": [1]}));
+        let state =
+            send(json!({"type": "call", "id": 1, "method": "companion.state", "params": {}}));
+        assert_eq!(state["result"]["paused"], true);
+        let refused = send(
+            json!({"type": "call", "id": 2, "method": "folder.create", "params": params("n")}),
+        );
+        assert_eq!(refused["error"]["code"], "paused");
+        // Resumed in the restarted supervisor: the next start writes again.
+        let none = devtabd::confirm::TtyConfirmer::new(false, Box::new(common::NoPrompt));
+        let answer = devtabd::admin::handle(
+            &sup,
+            &AdminRequest::Resume,
+            &devtabd::admin::AdminCaller { cwd: None },
+            &none,
+        );
+        assert!(matches!(answer, AdminResponse::Ok { .. }), "{answer:?}");
+        assert!(!h.sup.layout.pause().exists());
+        assert!(!restart().writes_paused());
+    }
+}

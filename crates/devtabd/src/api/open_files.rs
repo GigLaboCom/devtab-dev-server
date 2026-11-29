@@ -3,11 +3,12 @@
 //! `openFile.forget` (see `crate::open_files` for the rules). The dispatcher finds the open file and checks its mode
 //! before a handler runs (`Scope::File`, `Scope::EditFile`).
 //!
-//! A write, in this order: its parameters; the write rate; not paused; one write at a time; the file is still the one
-//! opened (else it falls to read-only, `not-editable: replaced`), its mode, a local volume, the person may write it;
-//! UTF-8 text compared with the page's hash (`conflict`); room on disk and in the store; a "before" copy in the
-//! companion's own store (`snapshots/<file id>/`); the new bytes into a temporary file beside it, one more look, the
-//! rename; a line in the journal with counts and the mark `executes` — never a path or a content.
+//! A write, in this order (writing not paused, checked by the dispatcher first): its parameters; the write rate; one
+//! write at a time; the file is still the one opened (else it falls to read-only, `not-editable: replaced`), its
+//! mode, a local volume, the person may write it; UTF-8 text compared with the page's hash (`conflict`); room on
+//! disk and in the store; a "before" copy in the companion's own store (`snapshots/<file id>/`); the new bytes into
+//! a temporary file beside it, one more look, the rename; a line in the journal with counts and the mark `executes`
+//! — never a path or a content.
 
 use super::files::line_ending_of;
 use super::{Call, internal, invalid_field, params, text_hash, to_value};
@@ -257,17 +258,6 @@ fn admit(call: &Call, f: &FileEntry) -> Result<(), ErrorBody> {
     )
 }
 
-fn paused(call: &Call) -> Result<(), ErrorBody> {
-    if call.sup.writes_paused() {
-        Err(ErrorBody::new(
-            ErrorCode::Paused,
-            "writing is paused; nothing was written",
-        ))
-    } else {
-        Ok(())
-    }
-}
-
 /// Writes `new` over the file that held `expected` (whose text hash is `current`), and remembers the new file.
 fn write_over(
     call: &Call,
@@ -357,7 +347,6 @@ pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         ));
     }
     sup.writes.take()?;
-    paused(call)?;
     let _one = lock(&sup.write_lock);
     let f = writable_entry(call)?;
     let now = sup.clock.now_ms();
@@ -460,7 +449,6 @@ pub fn restore(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     check_hash("currentHash", &p.current_hash)?;
     let sup = &call.sup;
     sup.writes.take()?;
-    paused(call)?;
     let _one = lock(&sup.write_lock);
     let f = writable_entry(call)?;
     let (_, content) = point_bytes(call, &f, &p.point)?;

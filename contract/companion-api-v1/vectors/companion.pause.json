@@ -1,0 +1,28 @@
+[
+  {
+    "request": {
+      "id": 106,
+      "method": "companion.pause",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 106,
+      "result": {},
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 107,
+      "method": "companion.pause",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 107,
+      "result": {},
+      "type": "result"
+    }
+  }
+]

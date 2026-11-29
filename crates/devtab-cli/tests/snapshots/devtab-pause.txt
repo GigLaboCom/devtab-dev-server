@@ -1,0 +1,29 @@
+Pauses every write the page can make, in every project and every open file: saving, creating files
+and folders, renaming, deleting, restoring from history, committing, rolling back, undoing a commit,
+and writing an open file. Each of them is refused with `paused`, and the page shows the command that
+turns writing on again. Reading goes on: the tree, files, search, status, diffs and history. Making
+a project read-only or removing it still works (they only take rights away), and so do the page's
+requests to you. A write that had already started finishes.
+
+The page can pause writing too (its own switch), but only you, in a terminal, can turn it on again.
+The pause is kept when the companion restarts or the computer reboots, until `devtab resume`.
+`devtab status` and `devtab doctor` show it; the journal records who paused and when writing came
+back on.
+
+What changes on this machine: pause.json in the companion's state folder (removed by `devtab
+resume`); the pages that are connected are told.
+
+To undo: devtab resume
+
+Usage: devtab pause
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Stop all writes while you look at something:
+  $ devtab pause
+  $ devtab status
+
+Exit codes: 0 paused (or already paused); 4 the companion is not running.

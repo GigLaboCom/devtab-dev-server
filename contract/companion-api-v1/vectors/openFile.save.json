@@ -64,5 +64,25 @@
       "id": 104,
       "type": "error"
     }
+  },
+  {
+    "request": {
+      "id": 108,
+      "method": "openFile.save",
+      "params": {
+        "baseHash": "db85c80086685af004a35de9b8b138d77b68b7d8e881693aa16b87c5422de04d",
+        "file": "f_<ID>",
+        "text": "- paused\n"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "paused",
+        "message": "writing is paused; nothing was done. `devtab resume` in a terminal turns writing on again"
+      },
+      "id": 108,
+      "type": "error"
+    }
   }
 ]

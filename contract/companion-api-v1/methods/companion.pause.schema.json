@@ -1,0 +1,19 @@
+{
+  "method": "companion.pause",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "No parameters.",
+    "title": "NoParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "An empty result.",
+    "title": "Empty",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "Pauses writing everywhere at once: every write answers `paused` until `devtab resume` in a terminal (the page cannot resume)."
+}

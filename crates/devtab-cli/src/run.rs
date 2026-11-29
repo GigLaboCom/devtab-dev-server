@@ -14,7 +14,8 @@ use crate::install::{
     write_file,
 };
 use devtab_companion_api::admin::{
-    Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, ProjectLine, Status, Trusted,
+    Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, PauseShown, PausedLine,
+    ProjectLine, Status, Trusted,
 };
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
@@ -139,6 +140,8 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Browser(a) => browser(&layout, &a),
         Command::Integrate(a) => integrate(&layout, &a),
         Command::ResumeRequests => resume_requests(&layout),
+        Command::Pause => pause(&layout),
+        Command::Resume => resume(&layout),
         Command::Status => status(&layout),
         Command::Doctor(a) => doctor(&layout, &a),
         Command::Journal(a) => journal(&layout, &a),
@@ -765,6 +768,50 @@ fn resume_requests(layout: &Layout) -> Done {
     Ok(())
 }
 
+/// "by the page, 5 min ago".
+fn paused_by(p: &PausedLine) -> String {
+    let by = if p.by == "browser" {
+        "by the page"
+    } else {
+        "by `devtab pause`"
+    };
+    if p.since_ms == 0 {
+        by.to_owned()
+    } else {
+        format!("{by}, {}", ago(p.since_ms))
+    }
+}
+
+fn pause(layout: &Layout) -> Done {
+    let shown: PauseShown = parse(admin(layout, &AdminRequest::Pause)?)?;
+    match (&shown.pause, shown.changed) {
+        (Some(p), false) => println!("Writing was already paused ({}).", paused_by(p)),
+        _ => {
+            println!(
+                "Writing is paused everywhere: the page still reads, but saves, new files and folders, renames, \
+                 deletions, restores, commits, rollbacks, undone commits and writes to open files are refused."
+            );
+        }
+    }
+    if let Some(w) = &shown.warning {
+        println!("Warning: {w}");
+    }
+    println!("To undo: devtab resume");
+    Ok(())
+}
+
+fn resume(layout: &Layout) -> Done {
+    let shown: PauseShown = parse(admin(layout, &AdminRequest::Resume)?)?;
+    match &shown.pause {
+        Some(p) if shown.changed => {
+            println!("Writing is on again (it was paused {}).", paused_by(p));
+        }
+        _ => println!("Writing was not paused."),
+    }
+    println!("To undo: devtab pause");
+    Ok(())
+}
+
 fn status(layout: &Layout) -> Done {
     let s: Status = parse(admin(layout, &AdminRequest::Status)?)?;
     println!(
@@ -780,6 +827,13 @@ fn status(layout: &Layout) -> Done {
     );
     println!("projects   {}", s.projects);
     println!("browsers   {} connection(s)", s.browser_connections);
+    match &s.paused {
+        Some(p) => println!(
+            "writing    paused {}: `devtab resume` turns it on",
+            paused_by(p)
+        ),
+        None => println!("writing    on"),
+    }
     for p in s.problems {
         println!("problem    {p}");
     }

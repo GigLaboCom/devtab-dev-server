@@ -67,6 +67,17 @@ pub struct OpenRequested {
     pub token: String,
 }
 
+/// `companion.paused`: writing was paused (`devtab pause` or `companion.pause`); every write answers `paused` until
+/// `devtab resume`. No data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompanionPaused {}
+
+/// `companion.resumed`: writing is on again (`devtab resume`). No data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompanionResumed {}
+
 /// The events this companion sends: name, what it means, and the schema of its data.
 pub struct EventInfo {
     pub name: &'static str,
@@ -112,5 +123,16 @@ pub const EVENTS: &[EventInfo] = &[
         summary: "Sent to one connection (`project` null): a person opened a file and this page reported the latest \
                   focus (`page.activity`); claim `token` with `openFile.claim`.",
         schema: || schemars::schema_for!(OpenRequested),
+    },
+    EventInfo {
+        name: "companion.paused",
+        summary: "Sent to every connection (`project` null): writing was paused (`devtab pause` or `companion.pause`); \
+                  every write answers `paused` until `devtab resume`.",
+        schema: || schemars::schema_for!(CompanionPaused),
+    },
+    EventInfo {
+        name: "companion.resumed",
+        summary: "Sent to every connection (`project` null): writing is on again (`devtab resume` in a terminal).",
+        schema: || schemars::schema_for!(CompanionResumed),
     },
 ];

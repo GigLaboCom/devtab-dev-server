@@ -81,6 +81,10 @@ pub enum Command {
         after_long_help = h::RESUME_REQUESTS_AFTER
     )]
     ResumeRequests,
+    #[command(about = h::PAUSE_ABOUT, long_about = h::PAUSE_LONG, after_long_help = h::PAUSE_AFTER)]
+    Pause,
+    #[command(about = h::RESUME_ABOUT, long_about = h::RESUME_LONG, after_long_help = h::RESUME_AFTER)]
+    Resume,
     #[command(about = h::INSTALL_HOST_ABOUT, long_about = h::INSTALL_HOST_LONG, after_long_help = h::INSTALL_HOST_AFTER)]
     InstallHost(InstallHostArgs),
     #[command(about = h::START_ABOUT, long_about = h::START_LONG, after_long_help = h::START_AFTER)]

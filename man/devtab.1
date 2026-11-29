@@ -20,7 +20,7 @@ Commands by group:
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
   Browser:          browser detect, browser set, browser show, integrate
-  Running:         start, stop, status, resume\-requests
+  Running:          start, stop, status, pause, resume, resume\-requests
   Diagnosing:       doctor (\-\-commit), journal, about
   Shell:            completions
 .PP
@@ -84,6 +84,12 @@ Print the companion\*(Aqs action journal (no paths, no contents)
 .TP
 devtab\-resume\-requests(1)
 Accept the page\*(Aqs requests for confirmation again after three declines
+.TP
+devtab\-pause(1)
+Switch writing off everywhere: the page keeps reading, but writes nothing until `devtab resume`
+.TP
+devtab\-resume(1)
+Switch writing on again after `devtab pause` or the page paused it
 .TP
 devtab\-install\-host(1)
 Register the companion with the browsers (Native Messaging host manifests)

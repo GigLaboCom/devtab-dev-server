@@ -1,0 +1,21 @@
+Turns writing on again: the page can save, create, rename, delete, restore, commit, roll back, undo
+a commit and write open files again, as the project's class and the rules allow. It does not matter
+who paused — you with `devtab pause` or the page; only this command, typed in a terminal, resumes.
+It prints who had paused and how long ago.
+
+What changes on this machine: pause.json leaves the companion's state folder; the pages that are
+connected are told.
+
+To undo: devtab pause
+
+Usage: devtab resume
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab resume
+
+Exit codes: 0 writing is on (or was not paused); 1 the pause could not be ended (the message says
+why); 4 the companion is not running.

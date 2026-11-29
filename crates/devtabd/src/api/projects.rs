@@ -1,4 +1,4 @@
-//! `companion.state`, `projects.list`, `project.state`.
+//! `companion.state`, `companion.pause`, `projects.list`, `project.state`.
 
 use super::{Call, params, to_value};
 use crate::policy::classes;
@@ -46,6 +46,19 @@ pub fn companion_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             executes: call.sup.executes_policy(),
         },
     })
+}
+
+/// `companion.pause`: the page switches writing off everywhere (it only takes rights away, so no one is asked).
+/// There is no method to switch it on again: only `devtab resume` in a terminal. The journal names who paused.
+pub fn companion_pause(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let NoParams {} = params(raw)?;
+    let switched = call.sup.pause_writes(crate::pause::PausedBy::Browser);
+    call.journal_detail(serde_json::json!({
+        "by": "browser",
+        "changed": switched.changed,
+        "kept": switched.warning.is_none(),
+    }));
+    to_value(&devtab_companion_api::methods::Empty {})
 }
 
 fn branch_of(call: &Call, id: &str, root: &Path) -> Option<BranchInfo> {

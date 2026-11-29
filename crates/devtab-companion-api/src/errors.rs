@@ -55,8 +55,8 @@ macro_rules! error_codes {
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
             /// trusted folders and confirmations), `"files"` (writing files), `"git"` (commit, rollback, undo),
-            /// `"open"` (open files), all sent by this companion; `"write"` for the later part of the API (push,
-            /// pause).
+            /// `"open"` (open files), `"pause"` (the pause of writing), all sent by this companion; `"write"` for
+            /// the later part of the API (push).
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
             }
@@ -78,7 +78,7 @@ error_codes! {
     ProtectedPath = "protected-path", "{rule}", "read", "The path is in a protected place: any segment that folds to `.git` is never read, shown or written (`rule`: `git-dir`); a write through a symlink or to one (`symlink`) and a write to a file that is read-only on disk (`read-only-file`) are refused; `git.rollback` does not bring back a file whose restoring would run a filter of the repository (`git-filter`), a submodule (`submodule`) or a symlink (`symlink`).";
     SecretFile = "secret-file", "—", "files", "A write to a secret file (secrets are readable, never written from the browser): saving, creating, renaming, deleting, restoring from history.";
     NotMine = "not-mine", "—", "classes", "A method that needs a writable (\"mine\") project, called in a view project.";
-    Paused = "paused", "—", "write", "A write while writing is paused.";
+    Paused = "paused", "—", "pause", "A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again.";
     Binary = "binary", "{size}", "read", "The file is binary: not read, not edited.";
     TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes`.";
     TooManyFiles = "too-many-files", "{size, limit}", "files", "A folder with too many files for the operation (`limits.maxFolderFiles`).";

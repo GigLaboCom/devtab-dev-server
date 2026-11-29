@@ -196,3 +196,11 @@
   and `devtab doctor` show the links: on, stopped, the helper there and known to the system, whether another
   application claims the scheme. A debug build can name a stand-in for the confirmation window of links
   (`DEVTAB_CONFIRMER`). `packaging/install-dev.sh` installs the helper of links too (unregistered).
+- Pausing writes: `devtab pause` switches every write of the page off at once — saves, new files and folders,
+  renames, deletions, restores from history, commits, rollbacks, undone commits, writes to open files — each answers
+  `paused` (now sent); reads go on. Kept across restarts (`pause.json` in the state folder) until `devtab resume`, which
+  only a terminal can do. `devtab status` and `devtab doctor` show it; the journal records who paused and each resume.
+- API (additive, announced in `welcome.methods`): `companion.pause` (the page may pause, never resume); events
+  `companion.paused` and `companion.resumed` to every connection; `companion.state.paused` reflects the pause. The
+  supervisor checks the pause for every write method in one place (`PAUSED_WRITES` in the allowlist), after the project
+  or open file is found and before the parameters.

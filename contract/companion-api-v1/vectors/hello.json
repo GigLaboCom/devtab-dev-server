@@ -46,6 +46,7 @@
       },
       "methods": [
         "companion.state",
+        "companion.pause",
         "projects.list",
         "project.state",
         "events.subscribe",
@@ -141,6 +142,7 @@
       },
       "methods": [
         "companion.state",
+        "companion.pause",
         "projects.list",
         "project.state",
         "events.subscribe",

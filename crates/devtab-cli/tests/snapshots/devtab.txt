@@ -26,7 +26,7 @@ Commands by group:
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
   Browser:          browser detect, browser set, browser show, integrate
-  Running:         start, stop, status, resume-requests
+  Running:          start, stop, status, pause, resume, resume-requests
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
 
@@ -60,6 +60,9 @@ Commands:
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)
   resume-requests  Accept the page's requests for confirmation again after three declines
+  pause            Switch writing off everywhere: the page keeps reading, but writes nothing until
+                   `devtab resume`
+  resume           Switch writing on again after `devtab pause` or the page paused it
   install-host     Register the companion with the browsers (Native Messaging host manifests)
   start            Start the companion through launchd
   stop             Stop the companion and its server

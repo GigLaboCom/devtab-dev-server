@@ -27,5 +27,34 @@
       },
       "type": "result"
     }
+  },
+  {
+    "request": {
+      "id": 109,
+      "method": "companion.state",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 109,
+      "result": {
+        "companion": "0.1.0",
+        "deletePolicy": "unavailable",
+        "env": {
+          "capturedAt": null,
+          "path": []
+        },
+        "openFiles": {
+          "executes": "edit"
+        },
+        "paused": true,
+        "problems": [],
+        "server": {
+          "state": "running",
+          "version": "0.1.44"
+        }
+      },
+      "type": "result"
+    }
   }
 ]

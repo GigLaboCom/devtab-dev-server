@@ -38,6 +38,8 @@ Every command's help, as `devtab <command> --help` prints it.
 - [`devtab doctor`](#devtab-doctor)
 - [`devtab journal`](#devtab-journal)
 - [`devtab resume-requests`](#devtab-resume-requests)
+- [`devtab pause`](#devtab-pause)
+- [`devtab resume`](#devtab-resume)
 - [`devtab install-host`](#devtab-install-host)
 - [`devtab start`](#devtab-start)
 - [`devtab stop`](#devtab-stop)
@@ -75,7 +77,7 @@ Commands by group:
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
   Browser:          browser detect, browser set, browser show, integrate
-  Running:         start, stop, status, resume-requests
+  Running:          start, stop, status, pause, resume, resume-requests
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
 
@@ -109,6 +111,9 @@ Commands:
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)
   resume-requests  Accept the page's requests for confirmation again after three declines
+  pause            Switch writing off everywhere: the page keeps reading, but writes nothing until
+                   `devtab resume`
+  resume           Switch writing on again after `devtab pause` or the page paused it
   install-host     Register the companion with the browsers (Native Messaging host manifests)
   start            Start the companion through launchd
   stop             Stop the companion and its server
@@ -1474,7 +1479,8 @@ running.
 ```text
 Prints the companion's version, who started it (launchd or a terminal), the state of the pinned
 openidea-server (running, restarting, refused), the number of projects and of open browser
-connections, and any problem.
+connections, whether writing is on or paused (by whom, how long ago; `devtab pause`, `devtab
+resume`), and any problem.
 
 Changes nothing. For a full check use `devtab doctor`.
 
@@ -1500,8 +1506,9 @@ Checks, and prints one line per check (ok, warn or fail):
   - the relay and the supervisor binaries;
   - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the
   server's state, version and pin, that the server trusts nothing, whether sandboxed processes can
-  be recognised, that this version has no confirmation window, whether the page's requests are off,
-  the captured environment, trusted folders that moved, each project's state, class and volume.
+  be recognised, that this version has no confirmation window, whether writing is paused (and by
+  whom), whether the page's requests are off, the captured environment, trusted folders that moved,
+  each project's state, class and volume.
 
 With --commit <PATH|ID>, it also checks a writable project's commit: it prints the environment git
 and the hooks get (the PATH folders and the variable names), the hooks present, and runs the
@@ -1584,6 +1591,66 @@ Examples:
   $ devtab resume-requests
 
 Exit codes: 0 done; 4 the companion is not running.
+```
+
+## devtab pause
+
+```text
+Pauses every write the page can make, in every project and every open file: saving, creating files
+and folders, renaming, deleting, restoring from history, committing, rolling back, undoing a commit,
+and writing an open file. Each of them is refused with `paused`, and the page shows the command that
+turns writing on again. Reading goes on: the tree, files, search, status, diffs and history. Making
+a project read-only or removing it still works (they only take rights away), and so do the page's
+requests to you. A write that had already started finishes.
+
+The page can pause writing too (its own switch), but only you, in a terminal, can turn it on again.
+The pause is kept when the companion restarts or the computer reboots, until `devtab resume`.
+`devtab status` and `devtab doctor` show it; the journal records who paused and when writing came
+back on.
+
+What changes on this machine: pause.json in the companion's state folder (removed by `devtab
+resume`); the pages that are connected are told.
+
+To undo: devtab resume
+
+Usage: devtab pause
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Stop all writes while you look at something:
+  $ devtab pause
+  $ devtab status
+
+Exit codes: 0 paused (or already paused); 4 the companion is not running.
+```
+
+## devtab resume
+
+```text
+Turns writing on again: the page can save, create, rename, delete, restore, commit, roll back, undo
+a commit and write open files again, as the project's class and the rules allow. It does not matter
+who paused — you with `devtab pause` or the page; only this command, typed in a terminal, resumes.
+It prints who had paused and how long ago.
+
+What changes on this machine: pause.json leaves the companion's state folder; the pages that are
+connected are told.
+
+To undo: devtab pause
+
+Usage: devtab resume
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab resume
+
+Exit codes: 0 writing is on (or was not paused); 1 the pause could not be ended (the message says
+why); 4 the companion is not running.
 ```
 
 ## devtab install-host

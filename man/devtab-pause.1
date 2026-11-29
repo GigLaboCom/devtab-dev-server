@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-pause 1  "devtab-pause " 
+.SH NAME
+devtab\-pause \- Switch writing off everywhere: the page keeps reading, but writes nothing until `devtab resume`
+.SH SYNOPSIS
+\fBdevtab pause\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Pauses every write the page can make, in every project and every open file: saving, creating files and folders, renaming, deleting, restoring from history, committing, rolling back, undoing a commit, and writing an open file. Each of them is refused with `paused`, and the page shows the command that turns writing on again. Reading goes on: the tree, files, search, status, diffs and history. Making a project read\-only or removing it still works (they only take rights away), and so do the page\*(Aqs requests to you. A write that had already started finishes.
+.PP
+The page can pause writing too (its own switch), but only you, in a terminal, can turn it on again. The pause is kept when the companion restarts or the computer reboots, until `devtab resume`. `devtab status` and `devtab doctor` show it; the journal records who paused and when writing came back on.
+.PP
+What changes on this machine: pause.json in the companion\*(Aqs state folder (removed by `devtab resume`); the pages that are connected are told.
+.PP
+To undo: devtab resume
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  Stop all writes while you look at something:
+  $ devtab pause
+  $ devtab status
+
+Exit codes: 0 paused (or already paused); 4 the companion is not running.

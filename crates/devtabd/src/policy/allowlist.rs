@@ -64,13 +64,21 @@ const fn waiting(
 /// `git.rollback` the document writes of `file.save`), or restore a file from its history there (scope
 /// `MineProject`, through `policy::write`, the document writes of `file.save` and `file.create`); none creates,
 /// changes or removes a trusted folder. Purging a project's history is a request to the person
-/// (`history.requestPurge`). No method may send `fs_delete`: it is not in the server enum.
+/// (`history.requestPurge`). The page may pause writing (`companion.pause`), never resume it. No method may send
+/// `fs_delete`: it is not in the server enum.
 pub const METHODS: &[MethodRule] = &[
     row(
         "companion.state",
         Scope::Companion,
         &[],
         projects::companion_state,
+    ),
+    // Pausing only takes rights away: the page may do it; only `devtab resume` in a terminal undoes it.
+    row(
+        "companion.pause",
+        Scope::Companion,
+        &[],
+        projects::companion_pause,
     ),
     row(
         "projects.list",
@@ -363,6 +371,29 @@ pub const METHODS: &[MethodRule] = &[
     row("openFile.forget", Scope::File, &[], open_files::forget),
 ];
 
+/// The methods that write — project files, the companion's own git, a restore from history, open files. While
+/// writing is paused (`devtab pause`, `companion.pause`) each answers `paused` after its project or open file is
+/// found and before anything else (`api::call`). Every method that sends a server write, needs a writable project
+/// (but `project.setView`, which only takes rights away) or an open file in mode `edit` is here (tested below).
+pub const PAUSED_WRITES: &[&str] = &[
+    "file.save",
+    "file.create",
+    "folder.create",
+    "file.rename",
+    "file.delete",
+    "git.commit",
+    "git.rollback",
+    "git.undoCommit",
+    "history.restore",
+    "openFile.save",
+    "openFile.restore",
+];
+
+/// Whether a method is refused while writing is paused.
+pub fn paused_write(name: &str) -> bool {
+    PAUSED_WRITES.contains(&name)
+}
+
 /// Exact lookup: a method name is matched byte for byte.
 pub fn rule(name: &str) -> Option<&'static MethodRule> {
     METHODS.iter().find(|m| m.name == name)
@@ -436,6 +467,32 @@ mod tests {
                 r.commands.iter().all(|c| !Command::WRITES.contains(c)),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn every_method_that_writes_stops_while_paused_and_nothing_else_does() {
+        for rule in METHODS {
+            let writes = rule.commands.iter().any(|c| Command::WRITES.contains(c))
+                || (rule.scope == Scope::MineProject && rule.name != "project.setView")
+                || rule.scope == Scope::EditFile;
+            assert_eq!(writes, paused_write(rule.name), "{}", rule.name);
+        }
+        for name in PAUSED_WRITES {
+            assert!(rule(name).is_some(), "{name} is not a method");
+        }
+        // Reads, requests to the person and what only takes rights away go on while paused.
+        for name in [
+            "companion.state",
+            "companion.pause",
+            "project.setView",
+            "project.remove",
+            "project.requestAdd",
+            "project.requestMine",
+            "history.requestPurge",
+            "openFile.forget",
+        ] {
+            assert!(!paused_write(name), "{name}");
         }
     }
 

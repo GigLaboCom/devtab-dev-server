@@ -1,7 +1,7 @@
 //! The browser's API (§4): the handshake, then calls dispatched through the allowlist. Order of checks for every
 //! call: the method is in the allowlist; the supervisor-wide rate; the project exists (and its class allows the
-//! method), or the open file exists (and its mode allows the method) — all before the parameters' paths are looked
-//! at and before any server command. The relay's own frame naming the extension's origin is taken only as the very
+//! method), or the open file exists (and its mode allows the method); for a write (`allowlist::PAUSED_WRITES`),
+//! writing is not paused — all before the parameters' paths are looked at and before any server command. The relay's own frame naming the extension's origin is taken only as the very
 //! first frame of a connection.
 
 pub mod chunk;
@@ -74,6 +74,14 @@ pub fn params<T: DeserializeOwned>(value: Value) -> Result<T, ErrorBody> {
 
 pub fn invalid_field(field: &str, message: &str) -> ErrorBody {
     ErrorBody::new(ErrorCode::InvalidParams, message).with_data(json!({ "field": field }))
+}
+
+/// A write while writing is paused.
+pub fn paused() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Paused,
+        "writing is paused; nothing was done. `devtab resume` in a terminal turns writing on again",
+    )
 }
 
 pub fn internal() -> ErrorBody {
@@ -376,6 +384,9 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         seq: AtomicU64::new(0),
         journal: Mutex::new(JournalNote::default()),
     };
+    if refused_while_paused(&call, started) {
+        return;
+    }
     if rule.streams || rule.waits {
         // Streaming calls and calls that may wait for the person run on their own thread so that `cancel` frames
         // are read meanwhile.
@@ -401,6 +412,38 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         sup.clock.now_ms().saturating_sub(started),
     );
     reply(conn, id, result);
+}
+
+/// A write while writing is paused (`allowlist::PAUSED_WRITES`): answered `paused`, with its line in the journal
+/// (the project or the open file it named). True when refused.
+fn refused_while_paused(call: &Call, started: u64) -> bool {
+    let sup = &call.sup;
+    if !allowlist::paused_write(call.rule.name) || !sup.writes_paused() {
+        return false;
+    }
+    let e = paused();
+    let ms = sup.clock.now_ms().saturating_sub(started);
+    match &call.file {
+        Some(f) => {
+            sup.journal.record_file(
+                "browser",
+                call.rule.name,
+                Some(&f.id),
+                e.code.as_str(),
+                ms,
+                None,
+            );
+        }
+        None => sup.journal.record(
+            "browser",
+            call.rule.name,
+            call.project.as_ref().map(|p| p.id.as_str()),
+            e.code.as_str(),
+            ms,
+        ),
+    }
+    send_error(&call.conn, Some(call.id), e);
+    true
 }
 
 /// The project a call names, checked before its parameters are looked at: it exists, and its class allows the
