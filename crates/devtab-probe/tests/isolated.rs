@@ -1,5 +1,5 @@
 //! The tool against a real supervisor in a temporary home folder: `hello` and `call` of its command line, and the
-//! automatic scenarios — `contract-params` and `push-local` among them — with the pinned server (`DEVTAB_TEST_SERVER`; SKIPPED without it) — every scenario passes,
+//! automatic scenarios — `contract-params` and `push-local` among them — with the server inside that supervisor — every scenario passes,
 //! except the checks that are known findings about the companion (listed below, each in the report of the task);
 //! and the report holds no file's content, no whole token, no home path.
 
@@ -33,16 +33,12 @@ fn work(label: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
-fn probe(args: &[&str], work: &Path, server: Option<&Path>) -> (i32, String) {
+fn probe(args: &[&str], work: &Path) -> (i32, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_devtab-probe"));
     cmd.arg("--work-dir")
         .arg(work)
         .args(args)
         .stdin(Stdio::null());
-    match server {
-        Some(s) => cmd.arg("--server").arg(s),
-        None => cmd.arg("--no-server"),
-    };
     let out = cmd.output().unwrap();
     (
         out.status.code().unwrap_or(-1),
@@ -60,20 +56,20 @@ fn hello_and_call_speak_through_the_relay() {
         return;
     }
     let dir = work("cli");
-    let (code, out) = probe(&["hello"], &dir, None);
+    let (code, out) = probe(&["hello"], &dir);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("\"methods\"") && out.contains("companion.state: result"),
         "{out}"
     );
-    let (code, out) = probe(&["call", "locations.list"], &dir, None);
+    let (code, out) = probe(&["call", "locations.list"], &dir);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("→ call locations.list {}") && out.contains("= result in"),
         "{out}"
     );
     assert!(out.contains("= the result matches the contract"), "{out}");
-    let (code, out) = probe(&["call", "no.such.method"], &dir, None);
+    let (code, out) = probe(&["call", "no.such.method"], &dir);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("unknown-method"), "{out}");
     // Nothing is left of the isolated companions.
@@ -111,13 +107,6 @@ fn holds_token(text: &str) -> bool {
 
 #[test]
 fn the_automatic_scenarios_pass_against_the_real_supervisor() {
-    let Some(server) = std::env::var_os("DEVTAB_TEST_SERVER")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    else {
-        eprintln!("SKIPPED: DEVTAB_TEST_SERVER is not set");
-        return;
-    };
     if !bins_ready() {
         return;
     }
@@ -141,7 +130,6 @@ fn the_automatic_scenarios_pass_against_the_real_supervisor() {
             "read-docs",
         ],
         &dir,
-        Some(&server),
     );
     let json: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(dir.join("report.json"))

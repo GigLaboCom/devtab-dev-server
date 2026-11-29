@@ -51,12 +51,6 @@ struct Cli {
     /// The folder of the companion's programs (default: this tool's folder)
     #[arg(long, global = true, value_name = "DIR")]
     bin_dir: Option<PathBuf>,
-    /// The pinned openidea-server for the isolated companion (default: `DEVTAB_TEST_SERVER` or `.state/test-server`)
-    #[arg(long, global = true, value_name = "PATH")]
-    server: Option<PathBuf>,
-    /// Run the isolated companion without the pinned server (what needs it is skipped)
-    #[arg(long, global = true, conflicts_with = "server")]
-    no_server: bool,
     /// Where the isolated run's folder (or, with --installed, the throwaway folder) is made
     #[arg(long, global = true, value_name = "DIR")]
     work_dir: Option<PathBuf>,
@@ -169,27 +163,11 @@ fn open_target(cli: &Cli) -> Result<Target, String> {
             work_parent: cli.work_dir.clone(),
         })?
     } else {
-        let server = if cli.no_server {
-            None
-        } else {
-            cli.server.clone().or_else(target::default_server)
-        };
-        if let Some(s) = server.as_ref().filter(|s| !s.is_file()) {
-            return Err(format!("the server {} is not a file", s.display()));
-        }
-        println!(
-            "devtab-probe: starting an isolated companion{}…",
-            if server.is_some() {
-                ""
-            } else {
-                " without the pinned server"
-            }
-        );
+        println!("devtab-probe: starting an isolated companion…");
         let mut t = Target::isolated(
             Bins::in_dir(cli.bin_dir.as_deref()),
             &IsolatedOpts {
                 base: cli.work_dir.clone().unwrap_or_else(target::default_base),
-                server,
                 keep: cli.keep,
             },
         )?;

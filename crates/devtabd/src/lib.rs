@@ -1,10 +1,11 @@
 //! `devtabd`, the companion's supervisor (§2): the only process that decides what is allowed. It owns the policy,
 //! the projects and their classes, the trusted folders, confirmations, the environment captured from the login
-//! shell, the pinned `openidea-server` (a child it restricts), the sockets of the browser's relay and of the
-//! command line, and its journal. It writes to a project only in a writable project: the browser's file methods,
-//! through its write policy after keeping a copy of what was there, and commits, rollbacks and undone commits with
-//! the person's own git (`git`). Outside the projects it writes only a file a person opened (`open_files`), itself;
-//! when no page is connected to show such an opening, it starts the browser on the extension's page (`browser`).
+//! shell, the pinned `OpenIDEA` server (inside this process, restricted: `server`), the sockets of the browser's relay
+//! and of the command line, and its journal. It writes to a project only in a writable project: the browser's file
+//! methods, through its write policy after keeping a copy of what was there, and commits, rollbacks and undone commits
+//! with the person's own git (`git`). Outside the projects it writes only a file a person opened (`open_files`),
+//! itself; when no page is connected to show such an opening, it starts the browser on the extension's page
+//! (`browser`).
 //! The system's "Open With" and links of its scheme (`links`, only requests) reach it through the helper
 //! `devtab-open` on `open.sock`; `devtab integrate` puts the helper's bundles into the system and takes them out
 //! again (`integration`).
@@ -36,16 +37,37 @@ pub mod sys;
 use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
 use crate::journal::DebugLog;
-use crate::server::{ServerApi, ServerManager};
+use crate::server::{EXIT_SERVER_FAILED, Failure, ServerApi, ServerManager};
 use crate::state::Supervisor;
 use devtab_companion_api::layout::Layout;
-use devtab_server_client::spawn::ServerEnv;
+use devtab_server_client::setup::ServerEnv;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
-/// Runs the supervisor until `devtab stop` (or a signal) ends the process.
+/// The environment of the server, which `devtabd` makes its own (D51): `HOME` the person's, `TMPDIR` as `devtabd` was
+/// started with it, the server's state folder.
+pub fn server_env(layout: &Layout) -> ServerEnv {
+    ServerEnv {
+        home: layout.home.clone(),
+        tmpdir: env::inherited::var_os("TMPDIR")
+            .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from),
+        server_home: layout.server_home(),
+    }
+}
+
+/// Keeps the environment `devtabd` was started with (`env::inherited`) and replaces the process's own with the
+/// server's ([`server_env`]): the server inside the process reads it and passes it on to every program it starts,
+/// which so see what a separate server process saw. First thing in `main`, while the process has one thread; `false`
+/// (and nothing changed) when it has more.
+pub fn adopt_server_environment(layout: &Layout) -> bool {
+    env::inherited::keep();
+    sys::replace_environment(&server_env(layout).vars())
+}
+
+/// Runs the supervisor until `devtab stop` (or a signal) ends the process; `devtabd` ends with
+/// [`EXIT_SERVER_FAILED`] when its server fails.
 pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
     sys::close_inherited_on_exec();
     sys::set_umask(0o077);
@@ -59,18 +81,14 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
     };
     // Before any thread starts: binding changes the working directory to run/.
     let sockets = sockets::bind(layout).map_err(|e| format!("cannot bind the sockets: {e}"))?;
-    let env = ServerEnv {
-        binary: config.server_binary(layout),
-        home: layout.home.clone(),
-        tmpdir: std::env::var_os("TMPDIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from),
-        server_home: layout.server_home(),
-        stderr_log: layout.logs().join("server.log"),
-    };
+    // The server's warnings, as a server process wrote them to its stderr.
+    if let Ok(file) = dirs::open_private_append(&layout.logs().join("server.log")) {
+        devtab_server::log_to(std::sync::Mutex::new(file));
+    }
     let slot: Arc<OnceLock<Weak<Supervisor>>> = Arc::new(OnceLock::new());
     let events_slot = slot.clone();
     let manager = ServerManager::new(
-        env,
-        clock.clone(),
+        server::in_process(layout.server_home()),
         log.clone(),
         Arc::new(move |window, event| {
             if let Some(sup) = events_slot.get().and_then(Weak::upgrade) {
@@ -78,6 +96,9 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
             }
         }),
     );
+    if config.server.binary.is_some() {
+        log.warn("config.toml names [server] binary, which is no longer used: the server is inside devtabd");
+    }
     let server: Arc<dyn ServerApi> = manager.clone();
     let sup = Supervisor::new(
         layout.clone(),
@@ -94,13 +115,15 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
         log.warn("config.toml was not used; starting without projects");
         sup.add_problem(problem);
     }
+    let failed_sup = Arc::downgrade(&sup);
+    manager.set_on_failure(Box::new(move |failure| match failed_sup.upgrade() {
+        Some(sup) => fail(&sup, failure),
+        None => std::process::exit(i32::from(EXIT_SERVER_FAILED)),
+    }));
     let ready_sup = Arc::downgrade(&sup);
-    manager.set_on_ready(Box::new(move |restarted| {
+    manager.set_on_ready(Box::new(move || {
         if let Some(sup) = ready_sup.upgrade() {
             sup.open_all();
-            if restarted {
-                sup.hub.broadcast("server.restarted", serde_json::json!({}));
-            }
         }
     }));
     sup.start_history_worker();
@@ -117,7 +140,7 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// A clean stop: the history notes when the companion stopped watching each project, the server's stdin closed
+/// A clean stop: the history notes when the companion stopped watching each project, the server's input closed
 /// and waited for, the sockets removed, the process ended.
 pub fn shutdown(sup: &Supervisor) -> ! {
     sup.stopping.store(true, Ordering::SeqCst);
@@ -126,4 +149,22 @@ pub fn shutdown(sup: &Supervisor) -> ! {
     sup.server.stop();
     sockets::remove(&sup.layout);
     std::process::exit(0);
+}
+
+/// The stop after the server failed (`server`): its library keeps state for the whole process, so only a new process
+/// has a clean server. The journal and the debug log say why (never a path or the server's own words), the history
+/// notes when the companion stopped watching each project, the sockets are removed, and the process ends with
+/// [`EXIT_SERVER_FAILED`]; launchd (autostart) or the relay (the next page) starts it again. The server is not waited
+/// for: it may be the thing that hangs.
+pub fn fail(sup: &Supervisor, failure: Failure) -> ! {
+    sup.stopping.store(true, Ordering::SeqCst);
+    sup.log.warn(&format!(
+        "stopping: {}; launchd or the relay starts the companion again",
+        failure.reason()
+    ));
+    sup.journal
+        .record("companion", "stop", None, failure.code(), 0);
+    sup.history_watching();
+    sockets::remove(&sup.layout);
+    std::process::exit(i32::from(EXIT_SERVER_FAILED));
 }

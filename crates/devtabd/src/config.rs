@@ -1,8 +1,8 @@
 //! `config.toml` (0600): the projects with their canonical roots and classes, the ids of removed projects (a
 //! project added again gets its id back), the trusted folders, the environment captured from the login shell and
-//! what the person added to it (`devtab env path-add`, `devtab env keep`, also per project), the server binary and
-//! the deletion policy, the permissions to push (`[push_allowed]`), the setting of open files (`[files]`). Versioned.
-//! The open files themselves are kept apart, in `open-files.json` (`crate::open_files`).
+//! what the person added to it (`devtab env path-add`, `devtab env keep`, also per project), the server binary (no
+//! longer used) and the deletion policy, the permissions to push (`[push_allowed]`), the setting of open files
+//! (`[files]`). Versioned. The open files themselves are kept apart, in `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::admin::{BrowserKind, ExtensionChannel, LinkOutside, WhenClosed};
 use devtab_companion_api::layout::Layout;
@@ -184,7 +184,8 @@ impl FilesSection {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerSection {
-    /// The pinned `openidea-server`; default `bin/openidea-server` in the state directory.
+    /// No longer used: the server runs inside `devtabd` (D51). Still read, so that a `config.toml` written by an
+    /// earlier version loads; `devtabd` notes it in its debug log.
     #[serde(default)]
     pub binary: Option<PathBuf>,
 }
@@ -402,13 +403,6 @@ impl Config {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         let header = "# The companion's configuration. `devtab` changes it; see `devtab help`.\n";
         crate::dirs::write_private(&layout.config(), format!("{header}{text}").as_bytes())
-    }
-
-    pub fn server_binary(&self, layout: &Layout) -> PathBuf {
-        self.server
-            .binary
-            .clone()
-            .unwrap_or_else(|| layout.bin().join("openidea-server"))
     }
 
     pub fn project(&self, id: &str) -> Option<&ProjectEntry> {

@@ -650,7 +650,7 @@ impl Supervisor {
         state
     }
 
-    /// Opens every project (at start and after a server restart).
+    /// Opens every project (at start, once the server answered its handshake).
     pub fn open_all(&self) {
         let entries = lock(&self.config).projects.clone();
         for entry in &entries {

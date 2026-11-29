@@ -22,8 +22,8 @@ devtab untrust ~/work
   `devtab trust` on it again (`devtab trust --list` marks it `LOST`).
 - **The rules of a project stay.** Every project inside must still be a git repository on a local volume, outside
   your sensitive folders.
-- **The server trusts nothing.** A trusted folder is the companion's own notion; `openidea-server` still runs every
-  project in its restricted mode.
+- **The server trusts nothing.** A trusted folder is the companion's own notion; the server inside `devtabd` still
+  runs every project in its restricted mode.
 - **The page only reads the list.** It shows the folders and their names; it cannot create, change or remove one.
 
 ## Names

@@ -1,0 +1,32 @@
+[package]
+name = "devtab-server"
+description = "The OpenIDEA server inside the companion: upstream's ide-host at the pinned commit, started by the companion's own code over an in-memory channel; and a helper that runs it over stdio for the tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+# A development helper for the tests (one server per process), never packaged.
+[[bin]]
+name = "devtab-server-stdio"
+path = "src/bin/devtab-server-stdio.rs"
+test = false
+
+[dependencies]
+ide-host.workspace = true
+ide-language.workspace = true
+ide-tools.workspace = true
+ide-dap.workspace = true
+ide-sdk.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+devtab-server-client.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,7 +1,8 @@
 //! The contract shared with the extension (§11.3): `contract/companion-api-v1/vectors/*.json` — request and answer
 //! pairs of every method, errors included, taken from the supervisor's dispatcher running the pinned server on the
 //! fixture. Each answer is also parsed into its Rust type (strict: an unknown field fails). `DEVTAB_UPDATE_VECTORS=1`
-//! (script/golden) writes them; otherwise they must match. Needs `DEVTAB_TEST_SERVER`.
+//! (script/golden) writes them; otherwise they must match. The server runs in a process of its own
+//! (`common::test_server`).
 
 #![allow(
     clippy::unwrap_used,
@@ -15,7 +16,7 @@
 
 mod common;
 
-use common::{TempDir, real_server, workspace};
+use common::{TempDir, workspace};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
     Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, Created, CreatedVia,
@@ -25,7 +26,7 @@ use devtab_companion_api::methods::{
     ProjectStateResult, ProjectSummary, Pushed, RequestAdded, Restored, RolledBack, Saved,
     SearchDone, SearchFile, ServerRunState, TreeList, UndoneCommit, Via, Written,
 };
-use devtab_server_client::spawn::ServerEnv;
+use devtab_server_client::setup::ServerEnv;
 use devtabd::api::conn::Conn;
 use devtabd::api::handle_frame;
 use devtabd::clock::{Clock, SystemClock};
@@ -190,23 +191,24 @@ impl Run {
 
 #[test]
 fn contract_vectors_of_every_method() {
-    let Some(binary) = real_server("contract_vectors_of_every_method") else {
-        return;
-    };
+    let binary = common::test_server();
     let dir = TempDir::new("contract");
     let root = common::fixture(&dir.path().join("fx"));
     let layout = Layout::for_home(dir.path());
     devtabd::dirs::prepare(&layout).unwrap();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
+    let server_log = layout.logs().join("server.log");
     let env = ServerEnv {
-        binary,
         home: dir.path().to_path_buf(),
         tmpdir: std::env::temp_dir(),
         server_home: layout.server_home(),
-        stderr_log: layout.logs().join("server.log"),
     };
-    let manager = ServerManager::new(env, clock.clone(), log.clone(), Arc::new(|_, _| {}));
+    let manager = ServerManager::new(
+        common::stdio_server(&binary, env, server_log),
+        log.clone(),
+        Arc::new(|_, _| {}),
+    );
     let mut config = Config::default();
     // Vectors must not depend on how fast the machine is: the write rates and the free space are out of the way
     // (their refusals have their own tests in tests/policy.rs).
@@ -256,7 +258,7 @@ fn contract_vectors_of_every_method() {
         ],
     });
     let weak = Arc::downgrade(&sup);
-    manager.set_on_ready(Box::new(move |_| {
+    manager.set_on_ready(Box::new(move || {
         if let Some(s) = weak.upgrade() {
             s.open_all();
         }

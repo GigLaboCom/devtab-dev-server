@@ -1,6 +1,6 @@
 //! Shared by the supervisor's tests: throwaway folders under the repository's ignored `.state/`, the fixture
-//! repository, a fake server that records every command, a supervisor wired to it, and the real pinned server
-//! when one is configured (`DEVTAB_TEST_SERVER`).
+//! repository, a fake server that records every command, a supervisor wired to it, and the real server — the
+//! companion's start-up of it in a process of its own (`devtab-server-stdio`), one per test.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,13 +17,15 @@ use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{ProjectClass, Via};
+use devtab_server_client::setup::{ServerEnv, prepare_home};
+use devtab_server_client::stdio::child_command;
 use devtab_server_client::{Command, ServerError, StreamItem, Window};
 use devtabd::api::conn::Conn;
 use devtabd::api::{Flow, handle_frame};
 use devtabd::clock::{Clock, ManualClock};
 use devtabd::config::{Config, ProjectEntry};
 use devtabd::journal::DebugLog;
-use devtabd::server::{ServerApi, ServerStatus};
+use devtabd::server::{Failure, ServerApi, ServerStatus, Starter, Transport};
 use devtabd::state::Supervisor;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -79,18 +81,55 @@ pub fn fixture(dir: &Path) -> PathBuf {
     dir.join("repo").canonicalize().unwrap()
 }
 
-/// The pinned server for tests that need it, or `None` with a message saying why the test is skipped.
-pub fn real_server(test: &str) -> Option<PathBuf> {
-    match std::env::var_os("DEVTAB_TEST_SERVER").map(PathBuf::from) {
-        Some(p) if p.is_file() => Some(p),
-        _ => {
-            eprintln!(
-                "SKIPPED {test}: no pinned openidea-server configured; set DEVTAB_TEST_SERVER to the binary \
-                 (SHA-256 in pins/openidea-server.toml)"
-            );
-            None
-        }
-    }
+/// The companion's start-up of the server as a program of its own (`devtab-server-stdio` of `devtab-server`, built
+/// next to `devtabd`). A supervisor built inside a test runs its server there, not in the test's process: the server's
+/// library keeps state for the whole process, and the tests of one file share a process.
+pub fn test_server() -> PathBuf {
+    let program = Path::new(env!("CARGO_BIN_EXE_devtabd")).with_file_name("devtab-server-stdio");
+    assert!(
+        program.is_file(),
+        "{} is not built: run the workspace's tests (`cargo test --workspace`) or `cargo build -p devtab-server` first",
+        program.display()
+    );
+    program
+}
+
+/// How a supervisor built inside a test starts its server: `program` (`test_server`) over its stdio, with the
+/// environment `env` and nothing else, its stderr appended to `log`; its end reported as `devtabd`'s server reports
+/// it.
+pub fn stdio_server(program: &Path, env: ServerEnv, log: PathBuf) -> Starter {
+    let program = program.to_path_buf();
+    Box::new(move |on_end| {
+        prepare_home(&env.server_home)?;
+        let stderr = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)?;
+        let mut child = child_command(&program, &env.vars(), stderr)
+            .arg("--stdio")
+            .spawn()?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            return Err(std::io::Error::other("no stdio pipes"));
+        };
+        let pid = child.id().to_string();
+        std::thread::spawn(move || {
+            let failure = match child.wait().map(|s| s.code()) {
+                Ok(Some(code)) => Failure::Ended(code),
+                _ => Failure::Panicked,
+            };
+            on_end(failure);
+        });
+        Ok(Transport {
+            reader: Box::new(stdout),
+            writer: Box::new(stdin),
+            kill: Box::new(move || {
+                let _ = std::process::Command::new("kill")
+                    .args(["-9", &pid])
+                    .status();
+            }),
+        })
+    })
 }
 
 type Answer = Box<dyn Fn(&Command) -> Result<Value, ServerError> + Send + Sync>;

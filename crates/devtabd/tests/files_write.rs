@@ -2,7 +2,8 @@
 //! `windows-1252` file keep their bytes through a save, apart from the change itself; a character the encoding
 //! cannot hold is refused and nothing is written; a change on disk since the read is a conflict; `file.read` says
 //! the line ends of the file itself; `.editorconfig` files — in the project and above it — change neither what is
-//! read nor what is written; creating, folders, renaming; a copy before every write. Needs `DEVTAB_TEST_SERVER`.
+//! read nor what is written; creating, folders, renaming; a copy before every write. The server runs in a process of
+//! its own (`common::test_server`).
 
 #![allow(
     clippy::unwrap_used,
@@ -13,10 +14,10 @@
 
 mod common;
 
-use common::{TempDir, real_server};
+use common::TempDir;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{ProjectClass, ProjectRunState, ServerRunState, Via};
-use devtab_server_client::spawn::ServerEnv;
+use devtab_server_client::setup::ServerEnv;
 use devtabd::api::conn::Conn;
 use devtabd::api::{handle_frame, text_hash};
 use devtabd::clock::{Clock, SystemClock};
@@ -44,8 +45,8 @@ struct Live {
 impl Live {
     /// A supervisor with the real server and the fixture as a writable project. `.editorconfig` files above the
     /// root and in it ask for LF, a UTF-8 BOM and trimmed lines: the companion's server must ignore them.
-    fn start(test: &str) -> Option<Self> {
-        let binary = real_server(test)?;
+    fn start(test: &str) -> Self {
+        let binary = common::test_server();
         let dir = TempDir::new(test);
         let fx = dir.path().join("fx");
         let root = common::fixture(&fx);
@@ -63,14 +64,17 @@ impl Live {
         devtabd::dirs::prepare(&layout).unwrap();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
+        let server_log = layout.logs().join("server.log");
         let env = ServerEnv {
-            binary,
             home: dir.path().to_path_buf(),
             tmpdir: std::env::temp_dir(),
             server_home: layout.server_home(),
-            stderr_log: layout.logs().join("server.log"),
         };
-        let manager = ServerManager::new(env, clock.clone(), log.clone(), Arc::new(|_, _| {}));
+        let manager = ServerManager::new(
+            common::stdio_server(&binary, env, server_log),
+            log.clone(),
+            Arc::new(|_, _| {}),
+        );
         let mut config = Config::default();
         config.limits.writes_per_second = 1000;
         config.limits.min_save_interval_ms = 0;
@@ -86,7 +90,7 @@ impl Live {
         let server: Arc<dyn ServerApi> = manager.clone();
         let sup = Supervisor::new(layout, config, server, clock, log, None);
         let weak = Arc::downgrade(&sup);
-        manager.set_on_ready(Box::new(move |_| {
+        manager.set_on_ready(Box::new(move || {
             if let Some(s) = weak.upgrade() {
                 s.open_all();
             }
@@ -117,7 +121,7 @@ impl Live {
                 .as_bytes(),
         );
         live.out.recv_timeout(Duration::from_secs(30)).unwrap();
-        Some(live)
+        live
     }
 
     fn call(&mut self, method: &str, params: Value) -> Value {
@@ -165,9 +169,7 @@ impl Drop for Live {
 
 #[test]
 fn encodings_line_ends_and_byte_order_marks_are_kept_through_a_save() {
-    let Some(mut live) = Live::start("write-k4") else {
-        return;
-    };
+    let mut live = Live::start("write-k4");
     // What file.read says: the file's own line ends, whatever .editorconfig asks for.
     let crlf = live.read("crlf.txt");
     assert_eq!(crlf["lineEnding"], "crlf");
@@ -246,9 +248,7 @@ fn encodings_line_ends_and_byte_order_marks_are_kept_through_a_save() {
 /// `devtab-probe`'s read-write scenario.
 #[test]
 fn a_file_that_is_not_utf8_keeps_its_encoding_from_one_read_to_the_next() {
-    let Some(mut live) = Live::start("write-encoding") else {
-        return;
-    };
+    let mut live = Live::start("write-encoding");
     std::fs::write(live.root.join("short.txt"), b"caf\xe9\n").unwrap();
     let first = live.read("short.txt");
     assert_eq!(first["encoding"], "windows-1252");
@@ -279,9 +279,7 @@ fn a_file_that_is_not_utf8_keeps_its_encoding_from_one_read_to_the_next() {
 
 #[test]
 fn a_change_on_disk_since_the_read_is_a_conflict() {
-    let Some(mut live) = Live::start("write-conflict") else {
-        return;
-    };
+    let mut live = Live::start("write-conflict");
     let base = live.read("src/app.txt")["hash"]
         .as_str()
         .unwrap()
@@ -316,9 +314,7 @@ fn a_change_on_disk_since_the_read_is_a_conflict() {
 
 #[test]
 fn create_folders_rename_and_what_is_refused() {
-    let Some(mut live) = Live::start("write-create") else {
-        return;
-    };
+    let mut live = Live::start("write-create");
     let created = live.call(
         "file.create",
         json!({"project": PROJECT, "path": "notes/today.txt", "text": "one\ntwo\n"}),

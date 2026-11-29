@@ -5,7 +5,7 @@ use crate::cli::{
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
     JournalArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, Shell,
-    TrustArgs, UntrustArgs, WhenClosedChoice,
+    StatusArgs, TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -21,6 +21,7 @@ use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
 use devtab_companion_api::methods::{CreatedVia, LocationMode};
 use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL};
+use devtab_server_client::pin::{SERVER_VERSION, UPSTREAM_COMMIT, UPSTREAM_REPOSITORY};
 use serde_json::Value;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -32,7 +33,6 @@ pub const EXIT_USAGE: u8 = 2;
 pub const EXIT_REFUSED: u8 = 3;
 pub const EXIT_NOT_RUNNING: u8 = 4;
 
-const PIN_TOML: &str = include_str!("../../../pins/openidea-server.toml");
 const SERVER_LICENSE: &str = include_str!("../../../licenses/openidea-server/LICENSE");
 const SERVER_NOTICE: &str = include_str!("../../../licenses/openidea-server/NOTICE");
 const COMPANION_LICENSE: &str = include_str!("../../../LICENSE.md");
@@ -144,7 +144,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::ResumeRequests => resume_requests(&layout),
         Command::Pause => pause(&layout),
         Command::Resume => resume(&layout),
-        Command::Status => status(&layout),
+        Command::Status(a) => status(&layout, &a),
         Command::Doctor(a) => doctor(&layout, &a),
         Command::Journal(a) => journal(&layout, &a),
         Command::InstallHost(a) => install_host(&layout, &a),
@@ -858,7 +858,7 @@ fn resume(layout: &Layout) -> Done {
     Ok(())
 }
 
-fn status(layout: &Layout) -> Done {
+fn status(layout: &Layout, a: &StatusArgs) -> Done {
     let s: Status = parse(admin(layout, &AdminRequest::Status)?)?;
     println!(
         "companion  {} (pid {}, started by {})",
@@ -871,6 +871,16 @@ fn status(layout: &Layout) -> Done {
             .map(|v| format!(" (openidea-server {v})"))
             .unwrap_or_default()
     );
+    if a.verbose {
+        match &s.server_commit {
+            Some(commit) => {
+                println!("           built from {UPSTREAM_REPOSITORY} at commit {commit}");
+            }
+            None => {
+                println!("           built from an unknown commit (an older companion is running)");
+            }
+        }
+    }
     println!("projects   {}", s.projects);
     println!("browsers   {} connection(s)", s.browser_connections);
     match &s.paused {
@@ -1755,18 +1765,6 @@ fn stop(layout: &Layout) -> Done {
 
 #[allow(clippy::unnecessary_wraps)] // every command returns `Done`
 fn about(layout: &Layout, a: &AboutArgs) -> Done {
-    let pin: toml::Table = toml::from_str(PIN_TOML).unwrap_or_default();
-    let version = pin
-        .get("version")
-        .and_then(toml::Value::as_str)
-        .unwrap_or("?");
-    let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-    let sha = pin
-        .get("targets")
-        .and_then(|t| t.get(&target))
-        .and_then(|u| u.get("binary_sha256"))
-        .and_then(toml::Value::as_str)
-        .unwrap_or("?");
     println!(
         "devtab {COMPANION_VERSION} (DevTab.Dev companion; it writes files only in writable projects)"
     );
@@ -1774,7 +1772,8 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
         "  Licensed under the Fair Core License, Version 1.0, ALv2 Future License (FCL-1.0-ALv2): LICENSE.md of the"
     );
     println!("  companion's repository; `devtab about --licence` prints it.");
-    println!("openidea-server {version}, SHA-256 {sha}");
+    println!("openidea-server {SERVER_VERSION}, inside devtabd, built from {UPSTREAM_REPOSITORY}");
+    println!("  at commit {UPSTREAM_COMMIT}");
     println!(
         "  OpenIDEA's server, licensed under the Apache License 2.0; `devtab about --licence` prints the licence"
     );

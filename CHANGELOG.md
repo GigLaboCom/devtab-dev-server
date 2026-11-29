@@ -217,3 +217,12 @@
   command `devtab push-allow [remote]` in the project's folder; `devtab push-forget [remote]` forgets it. The
   permission names the remote and a hash of its push address after `insteadOf`/`pushInsteadOf` (a new address asks
   again) and is forgotten when the project is made read-only, its trusted folder removed, or the project removed.
+- Changed: the server runs inside `devtabd` (D51). It is built from OpenIDEA's source at one commit (the `rev` of its
+  crates in `Cargo.toml`, version 0.1.44) and started by the companion's own code over an in-memory channel; there is
+  no separate `openidea-server` file, no `pins/openidea-server.toml` and no state "no server is pinned for this
+  system", and `packaging/install-dev.sh` takes no `--server`. Programs the server starts (git, language servers) see
+  the same environment as before: `devtabd` makes its own environment the server's once, at start. A server that
+  fails — its thread panics, its loop ends, or it stops answering — ends `devtabd` with exit code 70 and the reason in
+  the journal; launchd or the relay starts it again. `[server] binary` in `config.toml` is no longer used.
+- New: `devtab status --verbose` names the repository and commit the server is built from; `devtab about` names them
+  instead of the SHA-256 of a binary.

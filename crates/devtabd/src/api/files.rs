@@ -48,12 +48,16 @@ pub fn line_ending_of(bytes: &[u8], encoding: &str) -> LineEnding {
     let units: Box<dyn Iterator<Item = u16>> = match encoding.as_str() {
         "utf-16le" => Box::new(
             bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| u16::from_le_bytes([c[0], c[1]])),
         ),
         "utf-16be" => Box::new(
             bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| u16::from_be_bytes([c[0], c[1]])),
         ),
         _ => Box::new(bytes.iter().map(|&b| u16::from(b))),

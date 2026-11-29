@@ -1,6 +1,6 @@
 [package]
 name = "devtab-server-client"
-description = "The supervisor's client of the pinned openidea-server: JSON-RPC over stdio, the command enum, the handshake and the pin"
+description = "The supervisor's client of the pinned OpenIDEA server: JSON-RPC over a channel, the command enum, the handshake, the pin and what the server is given"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,8 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
+
+[dev-dependencies]
 toml.workspace = true
 
 [lints]

@@ -1,7 +1,6 @@
 //! The real path, end to end: a client speaking Chrome's framing to the relay `devtab-host`, the relay to
-//! `devtabd`, `devtabd` to the pinned server on the fixture. Who may connect (S2), the connection limit (S16), a
-//! server restart, what the server's process inherits (S19), and the empty trust list. Needs the pinned server
-//! (`DEVTAB_TEST_SERVER`); the refused-pin case does not.
+//! `devtabd`, `devtabd` to the server inside it on the fixture. Who may connect (S2), the connection limit (S16), the
+//! empty trust list, and a server that fails: `devtabd` ends (D51) and the page is told.
 
 #![allow(
     clippy::unwrap_used,
@@ -15,7 +14,7 @@
 
 mod common;
 
-use common::{TempDir, fixture, real_server};
+use common::{TempDir, fixture};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::errors::ErrorCode;
 use devtab_companion_api::frames::{read_frame, write_frame};
@@ -47,20 +46,18 @@ struct Companion {
 }
 
 impl Companion {
-    fn start(label: &str, server: &Path) -> Self {
+    fn start(label: &str) -> Self {
+        Self::start_with(label, &[])
+    }
+
+    /// With variables added to `devtabd`'s environment.
+    fn start_with(label: &str, vars: &[(&str, &str)]) -> Self {
         let dir = TempDir::new(label);
         let repo = fixture(dir.path());
         let home = dir.path().join("home");
         let state = home.join("Library/Application Support/DevTab.Dev");
         std::fs::create_dir_all(&state).unwrap();
-        std::fs::write(
-            state.join("config.toml"),
-            format!(
-                "version = 1\n\n[server]\nbinary = \"{}\"\n",
-                server.display()
-            ),
-        )
-        .unwrap();
+        std::fs::write(state.join("config.toml"), "version = 1\n").unwrap();
         std::fs::write(
             state.join("host.toml"),
             format!("allowed_origins = [\"{ORIGIN}\"]\nmanifests = []\n"),
@@ -75,6 +72,7 @@ impl Companion {
                 "SHELL",
                 common::fake_shell(&dir.path().join("shell"), "export LANG=en_US.UTF-8"),
             )
+            .envs(vars.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -139,19 +137,6 @@ impl Companion {
 
     fn run_dir(&self) -> PathBuf {
         self.home.join("Library/Application Support/DevTab.Dev/run")
-    }
-
-    fn server_pid(&self) -> Option<u32> {
-        let out = Command::new("pgrep")
-            .args(["-P", &self.daemon.id().to_string()])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .next()?
-            .trim()
-            .parse()
-            .ok()
     }
 
     fn stop(mut self) {
@@ -266,13 +251,10 @@ fn result(frame: ServerFrame) -> Value {
 
 #[test]
 fn browser_to_server_end_to_end() {
-    let Some(server) = real_server("browser_to_server_end_to_end") else {
-        return;
-    };
     if bin("devtab-host").is_none() || bin("devtab").is_none() {
         return;
     }
-    let c = Companion::start("e2e", &server);
+    let c = Companion::start("e2e");
     let (code, out) = c.devtab(&["add"], &c.repo);
     assert_eq!(code, 0, "{out}");
     std::fs::write(c.repo.join("src/large.txt"), "ab\u{e9}\"\n".repeat(600_000)).unwrap();
@@ -357,39 +339,6 @@ fn browser_to_server_end_to_end() {
     let _ = direct.read_to_end(&mut rest);
     assert!(rest.is_empty(), "the socket closed after the refusal");
 
-    // The server's process holds none of the supervisor's sockets, lock or logs (S19).
-    let server_pid = c.server_pid().expect("the server runs as devtabd's child");
-    let lsof = Command::new("/usr/sbin/lsof")
-        .args(["-n", "-P", "-p", &server_pid.to_string()])
-        .output()
-        .unwrap();
-    let fds = String::from_utf8_lossy(&lsof.stdout);
-    for leak in [
-        "browser.sock",
-        "admin.sock",
-        "devtabd.lock",
-        "actions.jsonl",
-        "devtabd.log",
-    ] {
-        assert!(!fds.contains(leak), "the server inherited {leak}:\n{fds}");
-    }
-
-    // The server dies: devtabd starts a new one and tells every connection.
-    let (frame, _) = port.call("events.subscribe", json!({"project": pid}));
-    result(frame);
-    Command::new("kill")
-        .arg("-9")
-        .arg(server_pid.to_string())
-        .status()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let (_, frame) = port.recv().expect("the connection stays open");
-        if matches!(&frame, ServerFrame::Event { name, .. } if name == "server.restarted") {
-            break;
-        }
-        assert!(Instant::now() < deadline, "no server.restarted");
-    }
     let tree = result(
         port.call("tree.list", json!({"project": pid, "path": "src"}))
             .0,
@@ -422,13 +371,10 @@ fn browser_to_server_end_to_end() {
 /// sees, removing the folder — and the server still trusts nothing (`project_trust_list` empty: no `folder: true`).
 #[test]
 fn classes_and_trusted_folders_end_to_end() {
-    let Some(server) = real_server("classes_and_trusted_folders_end_to_end") else {
-        return;
-    };
     if bin("devtab-host").is_none() || bin("devtab").is_none() {
         return;
     }
-    let c = Companion::start("e2e-classes", &server);
+    let c = Companion::start("e2e-classes");
     let work = c.home.join("work");
     let git_init = |dir: &Path| {
         std::fs::create_dir_all(dir).unwrap();
@@ -561,13 +507,10 @@ impl Port {
 #[test]
 fn open_files_end_to_end() {
     const OTHER: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/";
-    let Some(server) = real_server("open_files_end_to_end") else {
-        return;
-    };
     if bin("devtab-host").is_none() || bin("devtab").is_none() {
         return;
     }
-    let c = Companion::start("e2e-open", &server);
+    let c = Companion::start("e2e-open");
     std::fs::write(
         c.home
             .join("Library/Application Support/DevTab.Dev/host.toml"),
@@ -646,58 +589,49 @@ fn open_files_end_to_end() {
     c.stop();
 }
 
+/// A server that fails ends `devtabd` (D51): the server's library keeps state for the whole process, so only a new
+/// process has a clean server. A debug build's server panics on its thread when asked (`DEVTAB_TEST_PANIC_MS`):
+/// `devtabd` ends with its own exit code, its debug log and its journal say why, its sockets are gone, and a page
+/// connected through the relay is told that the companion stopped (launchd or the relay starts it again).
 #[test]
-fn a_server_binary_that_breaks_the_pin_is_refused() {
-    if bin("devtab").is_none() {
+fn a_server_that_panics_ends_devtabd_and_the_page_is_told() {
+    if bin("devtab-host").is_none() || bin("devtab").is_none() {
         return;
     }
-    let dir = TempDir::new("pin");
-    let fake = dir.path().join("openidea-server");
-    std::fs::write(&fake, "#!/bin/sh\necho not the server\n").unwrap();
-    let c = Companion::start_refused("pin-refused", &fake);
-    let (code, out) = c.devtab(&["doctor"], &c.home);
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("does not match its pin"), "{out}");
-    c.stop();
-}
-
-impl Companion {
-    fn start_refused(label: &str, server: &Path) -> Self {
-        let dir = TempDir::new(label);
-        let home = dir.path().join("home");
-        let state = home.join("Library/Application Support/DevTab.Dev");
-        std::fs::create_dir_all(&state).unwrap();
-        std::fs::write(
-            state.join("config.toml"),
-            format!(
-                "version = 1\n\n[server]\nbinary = \"{}\"\n",
-                server.display()
-            ),
-        )
-        .unwrap();
-        let daemon = Command::new(env!("CARGO_BIN_EXE_devtabd"))
-            .env("HOME", &home)
-            .env("DEVTAB_APPLICATIONS", dir.path().join("Applications"))
-            .env(
-                "SHELL",
-                common::fake_shell(&dir.path().join("shell"), "export LANG=C"),
-            )
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let repo = dir.path().to_path_buf();
-        let c = Self {
-            _dir: dir,
-            home,
-            repo,
-            daemon,
-        };
-        c.wait_for(
-            |s| s.contains("server     refused"),
-            Duration::from_secs(60),
-        );
-        c
-    }
+    let mut c = Companion::start_with("panic", &[("DEVTAB_TEST_PANIC_MS", "4000")]);
+    let mut port = Port::open(&c.home, ORIGIN);
+    assert!(matches!(port.hello(), ServerFrame::Welcome(_)));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = c.daemon.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "devtabd did not end");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(
+        status.code(),
+        Some(i32::from(devtabd::server::EXIT_SERVER_FAILED))
+    );
+    let (_, frame) = port.recv().expect("the relay's last frame");
+    assert!(
+        matches!(&frame, ServerFrame::Error { id: None, error } if error.code == ErrorCode::NotRunning),
+        "{frame:?}"
+    );
+    assert_eq!(port.close(), 1);
+    let state = c.home.join("Library/Application Support/DevTab.Dev");
+    let log = std::fs::read_to_string(state.join("logs/devtabd.log")).unwrap();
+    assert!(
+        log.contains(
+            "stopping: the server's thread panicked; launchd or the relay starts the companion again"
+        ),
+        "{log}"
+    );
+    let journal = std::fs::read_to_string(state.join("journal/actions.jsonl")).unwrap();
+    assert!(
+        journal.contains(r#""channel":"companion","method":"stop""#)
+            && journal.contains(r#""outcome":"server-panicked""#),
+        "{journal}"
+    );
+    assert!(!c.run_dir().join("browser.sock").exists());
 }

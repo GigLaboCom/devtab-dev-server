@@ -227,6 +227,9 @@ pub struct Status {
     pub started_by: String,
     pub server_state: String,
     pub server_version: Option<String>,
+    /// The commit of `OpenIDEA` the server inside `devtabd` is built from (absent: an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_commit: Option<String>,
     pub projects: usize,
     pub browser_connections: usize,
     pub problems: Vec<String>,

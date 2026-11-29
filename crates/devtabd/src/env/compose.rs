@@ -42,7 +42,8 @@ pub const FIXED: &[(&str, &str)] = &[
     ("SSH_ASKPASS_REQUIRE", "never"),
 ];
 
-/// Taken from the supervisor's own environment (the launchd agent's) when set.
+/// Taken from the supervisor's own environment (the launchd agent's, as `devtabd` was started:
+/// `env::inherited`) when set.
 pub const FROM_SUPERVISOR: &[&str] = &["USER", "LOGNAME", "SHELL", "TMPDIR", "SSH_AUTH_SOCK"];
 
 /// What the supervisor takes from itself: the home folder of its state, and the variables of
@@ -62,7 +63,7 @@ impl Base {
         let from_process = FROM_SUPERVISOR
             .iter()
             .filter_map(|name| {
-                let value = std::env::var(name).ok()?;
+                let value = crate::env::inherited::var(name)?;
                 (!value.is_empty() && !value.chars().any(char::is_control))
                     .then(|| ((*name).to_owned(), value))
             })

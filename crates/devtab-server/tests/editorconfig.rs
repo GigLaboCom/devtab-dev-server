@@ -2,10 +2,10 @@
 //! 0.1.44 resolves `.editorconfig` files on every `doc_open` — in the project and in the folders above it — and
 //! takes `end_of_line` as the document's line ends, so `doc_save` rewrites a CRLF file as LF, gives an LF file CRLF
 //! when a folder above the project says so, and `fs_create_file` writes the `charset` BOM. The settings the
-//! companion writes for its server (`spawn::SERVER_SETTINGS`) switch that off: line ends, the byte order mark and
+//! companion writes for its server (`setup::SERVER_SETTINGS`) switch that off: line ends, the byte order mark and
 //! trailing spaces stay as they are in the file. A project's own `.openidea/settings.toml` can switch it on again;
-//! that is why the supervisor does not open a project whose settings layer names it (S8). Needs
-//! `DEVTAB_TEST_SERVER`.
+//! that is why the supervisor does not open a project whose settings layer names it (S8). Each probe runs the
+//! companion's start-up of the server in a process of its own (`devtab-server-stdio`).
 
 #![allow(
     clippy::unwrap_used,
@@ -15,7 +15,8 @@
 )] // test code
 
 use devtab_server_client::rpc::{read_message, write_message};
-use devtab_server_client::spawn::{ServerEnv, child_command, prepare_home};
+use devtab_server_client::setup::{ServerEnv, prepare_home};
+use devtab_server_client::stdio::child_command;
 use serde_json::{Value, json};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -27,16 +28,9 @@ fn workspace() -> PathBuf {
         .unwrap()
 }
 
-fn server() -> Option<PathBuf> {
-    let p = std::env::var_os("DEVTAB_TEST_SERVER")
-        .map(PathBuf::from)
-        .filter(|p| p.is_file());
-    if p.is_none() {
-        eprintln!(
-            "SKIPPED editorconfig probe: set DEVTAB_TEST_SERVER to the pinned openidea-server"
-        );
-    }
-    p
+/// The companion's start-up of the server as a program of its own.
+fn server() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_devtab-server-stdio"))
 }
 
 struct Scratch(PathBuf);
@@ -59,13 +53,11 @@ impl Raw {
     fn start(dir: &Path, binary: &Path) -> Self {
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let env = ServerEnv {
-            binary: binary.to_path_buf(),
             home: dir.join("home"),
             tmpdir: std::env::temp_dir(),
             server_home: dir.join("server-home"),
-            stderr_log: dir.join("server.log"),
         };
-        let stderr = std::fs::File::create(&env.stderr_log).unwrap();
+        let stderr = std::fs::File::create(dir.join("server.log")).unwrap();
         let mut child = child_command(binary, &env.vars(), stderr)
             .arg("--stdio")
             .spawn()
@@ -172,7 +164,7 @@ fn probe(dir: &Path, binary: &Path, companion_settings: bool, project_layer: Opt
 
 #[test]
 fn editorconfig_changes_line_ends_unless_the_companion_turns_it_off() {
-    let Some(binary) = server() else { return };
+    let binary = server();
     let base = workspace()
         .join(".state/test-tmp")
         .join(format!("editorconfig-{}", std::process::id()));
@@ -191,7 +183,7 @@ fn editorconfig_changes_line_ends_unless_the_companion_turns_it_off() {
             md_after: b"one\r\ntwo\r\nadded\r\n".to_vec(),
             created: vec![0xEF, 0xBB, 0xBF],
         },
-        "the pinned server's EditorConfig behaviour changed: re-read spawn::SERVER_SETTINGS"
+        "the pinned server's EditorConfig behaviour changed: re-read setup::SERVER_SETTINGS"
     );
 
     // The companion's settings: the file's own line ends are kept, trailing spaces too; new files are empty UTF-8.

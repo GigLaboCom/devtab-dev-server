@@ -287,7 +287,7 @@ impl IntegrationSystem for RealIntegration {
 
     fn registrar(&self) -> Arc<dyn Registrar> {
         if cfg!(debug_assertions) {
-            return match std::env::var_os("DEVTAB_REGISTRAR") {
+            return match crate::env::inherited::var_os("DEVTAB_REGISTRAR") {
                 Some(program) if Path::new(&program).is_absolute() => {
                     Arc::new(CommandRegistrar(program))
                 }
@@ -324,7 +324,7 @@ pub struct CommandRegistrar(pub OsString);
 
 impl CommandRegistrar {
     fn run(&self, what: &str, item: &Path) -> io::Result<std::process::ExitStatus> {
-        std::process::Command::new(&self.0)
+        crate::env::inherited::restore(&mut std::process::Command::new(&self.0))
             .arg(what)
             .arg(item)
             .stdin(std::process::Stdio::null())
@@ -366,7 +366,7 @@ impl Registrar for CommandRegistrar {
     }
 
     fn scheme_handlers(&self, scheme: &str) -> Option<Vec<String>> {
-        let out = std::process::Command::new(&self.0)
+        let out = crate::env::inherited::restore(&mut std::process::Command::new(&self.0))
             .arg("handlers")
             .arg(scheme)
             .stdin(std::process::Stdio::null())

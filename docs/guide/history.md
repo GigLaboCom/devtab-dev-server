@@ -67,8 +67,8 @@ Removing a project (`devtab remove`) keeps its history; adding the same folder a
 
 ## "While I was away"
 
-The companion keeps history only while it runs. When it starts again — and when its server restarts, and when you
-add a removed project again — it compares what is on disk with what it last saw:
+The companion keeps history only while it runs. When it starts again — also after its server failed and ended it —
+and when you add a removed project again, it compares what is on disk with what it last saw:
 
 - every file the server's status names (changed tracked files, files neither tracked nor ignored) and every file the
   companion saw before, **modified since the companion last watched** and with content it does not hold already, gets

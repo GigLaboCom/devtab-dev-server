@@ -493,6 +493,7 @@ esac
 ;;
 (status)
 _arguments "${_arguments_options[@]}" : \
+'--verbose[Also print where the server comes from\: the repository and the commit of its source]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0

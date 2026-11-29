@@ -1961,7 +1961,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__status)
-            opts="-h --help"
+            opts="-h --verbose --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0

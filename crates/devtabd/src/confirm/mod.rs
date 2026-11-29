@@ -133,7 +133,7 @@ pub fn for_link() -> Arc<dyn Confirmer> {
         return w;
     }
     if cfg!(debug_assertions)
-        && let Some(program) = std::env::var_os("DEVTAB_CONFIRMER")
+        && let Some(program) = crate::env::inherited::var_os("DEVTAB_CONFIRMER")
         && std::path::Path::new(&program).is_absolute()
     {
         return Arc::new(command::CommandConfirmer(program));

@@ -112,8 +112,6 @@ pub fn run(cmd: &mut Command) -> CmdOut {
 pub struct IsolatedOpts {
     /// Where the run's temporary folder goes (not under a system folder: the companion refuses projects there).
     pub base: PathBuf,
-    /// The pinned `openidea-server`; none: the companion runs without one, and what needs it is skipped.
-    pub server: Option<PathBuf>,
     /// Keep the temporary folder afterwards (to look at the journal).
     pub keep: bool,
 }
@@ -142,7 +140,7 @@ pub struct Target {
     /// The `PATH` for `devtab` and `devtab-open`.
     path: Option<OsString>,
     sandbox: Option<Sandbox>,
-    /// Whether the pinned server was configured (isolated) or is assumed (installed).
+    /// Whether the companion has its server (always, now that it runs inside `devtabd`).
     pub has_server: bool,
 }
 
@@ -169,10 +167,6 @@ fn write_exe(path: &Path, body: &str) -> io::Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
     }
     Ok(())
-}
-
-fn toml_string(s: &str) -> String {
-    toml::Value::String(s.to_owned()).to_string()
 }
 
 impl Target {
@@ -203,19 +197,12 @@ impl Target {
         let home = root.join("home");
         let layout = Layout::for_home(&home);
         std::fs::create_dir_all(&layout.root).map_err(io)?;
-        let server = opts
-            .server
-            .clone()
-            .unwrap_or_else(|| root.join("no-server"));
         // Links are turned on as `devtab integrate on url --outside confirm` would leave them (the companion's window
         // is the stand-in below, which cancels); registering the scheme in the system is what an isolated run must
         // never do, so the setting is written directly.
         std::fs::write(
             layout.config(),
-            format!(
-                "version = 1\n\n[server]\nbinary = {}\n\n[integration.url]\non = true\noutside = \"confirm\"\n",
-                toml_string(&server.to_string_lossy())
-            ),
+            "version = 1\n\n[integration.url]\non = true\noutside = \"confirm\"\n",
         )
         .map_err(io)?;
         // The companion's git reads this home's configuration only: an identity of the tool's, no signing.
@@ -306,7 +293,7 @@ impl Target {
                 daemon,
                 keep: opts.keep,
             }),
-            has_server: opts.server.is_some(),
+            has_server: true,
         };
         target.wait_ready()?;
         Ok(target)
@@ -571,16 +558,4 @@ pub fn default_base() -> PathBuf {
     } else {
         PathBuf::from(".devtab-probe")
     }
-}
-
-/// The pinned server for isolated runs: `DEVTAB_TEST_SERVER`, else `.state/test-server` of the repository (as
-/// `script/check` finds it).
-pub fn default_server() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("DEVTAB_TEST_SERVER").filter(|p| !p.is_empty()) {
-        return Some(PathBuf::from(p));
-    }
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.state/test-server");
-    let line = std::fs::read_to_string(file).ok()?;
-    let p = PathBuf::from(line.lines().next()?.trim());
-    p.is_file().then_some(p)
 }

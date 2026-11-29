@@ -9,7 +9,7 @@ Usage: devtabd [--foreground]
 
 Runs in the foreground until `devtab stop`. launchd starts it as the agent dev.devtab.companion; you can also run
 it in a terminal to watch it (`--foreground` only says so; it is the default). It reads and writes only its state
-folder, ~/Library/Application Support/DevTab.Dev/, and starts the pinned openidea-server.
+folder, ~/Library/Application Support/DevTab.Dev/, and runs the pinned OpenIDEA server inside itself.
 
 Options:
   --foreground   Run in the foreground and also print the debug log to stderr
@@ -41,6 +41,11 @@ fn main() -> ExitCode {
         eprintln!("devtabd: HOME is not set to an absolute path");
         return ExitCode::from(2);
     };
+    // Before any thread: the server inside reads this process's environment and passes it on (D51).
+    if !devtabd::adopt_server_environment(&layout) {
+        eprintln!("devtabd: cannot set the server's environment: another thread is running");
+        return ExitCode::FAILURE;
+    }
     match devtabd::run(&layout, echo) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

@@ -71,10 +71,10 @@ is the only time the companion uses the network. The first push of a project to 
 permission: `devtab push-allow` in the project's folder (the companion's window, in a later
 version).
 
-It is three programs: `devtabd`, the supervisor, which runs the pinned openidea-server in its
-restricted mode and decides what the browser may do; `devtab-host`, the relay Chrome starts for the
-extension; and `devtab`, this command line. Everything they keep is in ~/Library/Application
-Support/DevTab.Dev/.
+It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside
+itself, in its restricted mode, and decides what the browser may do; `devtab-host`, the relay Chrome
+starts for the extension; and `devtab`, this command line. Everything they keep is in
+~/Library/Application Support/DevTab.Dev/.
 
 Commands by group:
   Setting up:       init, install-host
@@ -1564,20 +1564,25 @@ running.
 
 ```text
 Prints the companion's version, who started it (launchd or a terminal), the state of the pinned
-openidea-server (running, restarting, refused), the number of projects and of open browser
-connections, whether writing is on or paused (by whom, how long ago; `devtab pause`, `devtab
-resume`), and any problem.
+OpenIDEA server inside it (running, restarting, refused) and its version, the number of projects and
+of open browser connections, whether writing is on or paused (by whom, how long ago; `devtab pause`,
+`devtab resume`), and any problem. With --verbose, also where the server comes from: OpenIDEA's
+repository and the commit it is built from.
 
 Changes nothing. For a full check use `devtab doctor`.
 
-Usage: devtab status
+Usage: devtab status [OPTIONS]
 
 Options:
+      --verbose
+          Also print where the server comes from: the repository and the commit of its source
+
   -h, --help
           Print help (see a summary with '-h')
 
 Examples:
   $ devtab status
+  $ devtab status --verbose
 
 Exit codes: 0 running; 4 not running.
 ```
@@ -1591,8 +1596,8 @@ Checks, and prints one line per check (ok, warn or fail):
   development id is a warning);
   - the relay and the supervisor binaries;
   - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the
-  server's state, version and pin, that the server trusts nothing, whether sandboxed processes can
-  be recognised, that this version has no confirmation window, whether writing is paused (and by
+  server's state, version and commit, that the server trusts nothing, whether sandboxed processes
+  can be recognised, that this version has no confirmation window, whether writing is paused (and by
   whom), whether the page's requests are off, the captured environment, trusted folders that moved,
   each project's state, class and volume.
 
@@ -1850,9 +1855,9 @@ Exit codes: 0 stopped; 4 it was not running.
 
 ```text
 Prints the companion's version and licence (Fair Core License, Version 1.0, ALv2 Future License:
-FCL-1.0-ALv2), the pinned openidea-server's version and SHA-256, and where the server's licence
-(Apache License 2.0) and notices are; with --licence, prints the companion's licence and the
-server's licence and notices in full.
+FCL-1.0-ALv2), the version of the OpenIDEA server inside devtabd and the commit of OpenIDEA it is
+built from, and where the server's licence (Apache License 2.0) and notices are; with --licence,
+prints the companion's licence and the server's licence and notices in full.
 
 Changes nothing.
 

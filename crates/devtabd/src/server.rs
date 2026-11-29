@@ -1,23 +1,38 @@
-//! The server process (§2.6): verified against the pin, started with the D5 environment, handshake, empty trust
-//! list; restarted with back-off (1, 2, 4 … 60 s) when it exits; projects reopened after a restart and once a day
-//! when idle; stopped by closing its stdin.
+//! The server (§2.6, D51): the `OpenIDEA` server runs inside this process (`devtab_server`), on a thread and a runtime
+//! of its own, behind an in-memory channel; the client, the handshake and the check of its empty trust list are those
+//! of a server process. Its library keeps state for the whole process, so the server is never restarted in place:
+//! when it fails — its thread panics or its loop ends by itself, or after a command that took longer than
+//! [`COMMAND_TIMEOUT`] it does not answer within [`ANSWER_LIMIT`] — the failure is reported once
+//! ([`ServerManager::set_on_failure`]) and `devtabd` ends with [`EXIT_SERVER_FAILED`], to be started again by
+//! launchd or the relay. Projects are reopened once a day when idle; the server is stopped by closing its input.
 
-use crate::clock::Clock;
 use crate::journal::DebugLog;
 use devtab_companion_api::methods::ServerRunState;
 use devtab_server_client::handshake::{HandshakeError, handshake};
-use devtab_server_client::pin::{Pin, PinError};
-use devtab_server_client::spawn::{Running, ServerEnv, SpawnError, spawn};
+use devtab_server_client::pin::Pin;
+use devtab_server_client::rpc::Protocol;
 use devtab_server_client::{Client, Command, ServerError, StreamItem, Window};
-use serde_json::Value;
-use std::process::Child;
+use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 /// How long a command may take.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long the server has to answer a request for its list of commands after a command took longer than
+/// [`COMMAND_TIMEOUT`]; a server that does not has stopped answering for good.
+pub const ANSWER_LIMIT: Duration = Duration::from_secs(15);
+
+/// How long a stop waits for the server to end after its input closed (it gives its language servers 10 s).
+const STOP_LIMIT: Duration = Duration::from_secs(15);
+
+/// The exit code of `devtabd` after its server failed: launchd (which starts the agent again when it does not exit
+/// with 0) or the relay start it again, with a clean server.
+pub const EXIT_SERVER_FAILED: u8 = 70;
 
 /// What the supervisor needs of a server: the real one or a fake in tests.
 pub trait ServerApi: Send + Sync {
@@ -40,13 +55,8 @@ pub trait ServerApi: Send + Sync {
 pub struct ServerStatus {
     pub state: ServerRunState,
     pub version: Option<String>,
-    /// Why the server is refused or restarting, in plain words.
+    /// Why the server is refused or not running, in plain words.
     pub problem: Option<String>,
-}
-
-/// The pause before restart attempt `attempt` (0-based): 1, 2, 4 … 60 seconds.
-pub fn backoff_ms(attempt: u32) -> u64 {
-    1000u64.saturating_mul(1u64 << attempt.min(6)).min(60_000)
 }
 
 /// Whether a project open since `opened_ms` and idle since `active_ms` is due to be reopened (the server prunes
@@ -57,37 +67,134 @@ pub fn reopen_due(opened_ms: u64, active_ms: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(opened_ms) >= DAY && now_ms.saturating_sub(active_ms) >= IDLE
 }
 
+/// Why the server failed. Never carries a path or a message of the server: the debug log takes the reason only (the
+/// message of a panic goes to `devtabd`'s stderr, as Rust prints it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// It did not complete its start: no channel, or no answer in the handshake.
+    Start,
+    /// Code of the server panicked on its thread.
+    Panicked,
+    /// Its loop ended by itself, with this code.
+    Ended(i32),
+    /// A command took longer than [`COMMAND_TIMEOUT`], and then it did not answer within [`ANSWER_LIMIT`].
+    Unresponsive,
+}
+
+impl Failure {
+    /// The reason in plain words.
+    pub fn reason(self) -> String {
+        match self {
+            Failure::Start => "the server did not start".to_owned(),
+            Failure::Panicked => "the server's thread panicked".to_owned(),
+            Failure::Ended(code) => format!("the server ended by itself (code {code})"),
+            Failure::Unresponsive => "the server stopped answering".to_owned(),
+        }
+    }
+
+    /// A short code for the journal.
+    pub fn code(self) -> &'static str {
+        match self {
+            Failure::Start => "server-start-failed",
+            Failure::Panicked => "server-panicked",
+            Failure::Ended(_) => "server-ended",
+            Failure::Unresponsive => "server-unresponsive",
+        }
+    }
+}
+
+/// How the supervisor reaches a server: what it writes, its input, and how to make it end when it does not end by
+/// itself after its input closed (nothing to do for the server inside this process).
+pub struct Transport {
+    pub reader: Box<dyn Read + Send>,
+    pub writer: Box<dyn Write + Send>,
+    pub kill: KillFn,
+}
+
+/// Called once when the server ended, with why (its end after a stop is not a failure).
+pub type OnEnd = Box<dyn FnOnce(Failure) + Send>;
+
+/// Starts a server and returns how to reach it: the server inside this process ([`in_process`]), or in the tests a
+/// server process of their own.
+pub type Starter = Box<dyn Fn(OnEnd) -> std::io::Result<Transport> + Send + Sync>;
+
+/// The server inside this process, in the state folder `server_home` (its settings written first). Once per process:
+/// a second start is refused.
+pub fn in_process(server_home: PathBuf) -> Starter {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    Box::new(move |on_end: OnEnd| {
+        if STARTED.swap(true, Ordering::SeqCst) {
+            return Err(std::io::Error::other(
+                "the server was started in this process already",
+            ));
+        }
+        devtab_server_client::setup::prepare_home(&server_home)?;
+        let on_end: Box<dyn FnOnce(devtab_server::Ended) + Send> = Box::new(move |ended| {
+            on_end(match ended {
+                devtab_server::Ended::Returned(code) => Failure::Ended(code),
+                devtab_server::Ended::Panicked(_) => Failure::Panicked,
+            });
+        });
+        let channel = match test_panic_after() {
+            Some(after) => {
+                devtab_server::start_panicking_after(server_home.clone(), after, on_end)?
+            }
+            None => devtab_server::start(server_home.clone(), on_end)?,
+        };
+        Ok(Transport {
+            reader: Box::new(channel.reader),
+            writer: Box::new(channel.writer),
+            kill: Box::new(|| {}),
+        })
+    })
+}
+
+/// A debug build's server panics on its thread this many milliseconds after it started when `DEVTAB_TEST_PANIC_MS`
+/// was in `devtabd`'s environment: for the tests of a failed server.
+fn test_panic_after() -> Option<Duration> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    crate::env::inherited::var("DEVTAB_TEST_PANIC_MS")?
+        .parse()
+        .ok()
+        .map(Duration::from_millis)
+}
+
 type EventFn = Arc<dyn Fn(Option<String>, Value) + Send + Sync>;
-type ReadyFn = Box<dyn Fn(bool) + Send + Sync>;
+type ReadyFn = Box<dyn Fn() + Send + Sync>;
+type FailureFn = Box<dyn Fn(Failure) + Send + Sync>;
+type KillFn = Box<dyn Fn() + Send + Sync>;
 
 /// The real server.
 pub struct ServerManager {
-    env: ServerEnv,
-    pin: Pin,
-    clock: Arc<dyn Clock>,
+    me: Weak<Self>,
+    starter: Starter,
     log: Arc<DebugLog>,
     on_event: EventFn,
-    /// Called after each successful start; `true` after a restart.
+    /// Called once the server answered its handshake.
     on_ready: OnceLock<ReadyFn>,
-    current: Mutex<Option<(Client, Child)>>,
+    /// Called once when the server failed (`devtabd` ends there).
+    on_failure: OnceLock<FailureFn>,
+    current: Mutex<Option<(Client, KillFn)>>,
     status: Mutex<ServerStatus>,
     stopping: AtomicBool,
+    failed: AtomicBool,
+    /// Whether the server ended, for a stop to wait on.
+    ended: (Mutex<bool>, Condvar),
+    watching: AtomicBool,
+    limits: Mutex<(Duration, Duration)>,
 }
 
 impl ServerManager {
-    pub fn new(
-        env: ServerEnv,
-        clock: Arc<dyn Clock>,
-        log: Arc<DebugLog>,
-        on_event: EventFn,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            env,
-            pin: Pin::pinned(),
-            clock,
+    pub fn new(starter: Starter, log: Arc<DebugLog>, on_event: EventFn) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
+            starter,
             log,
             on_event,
             on_ready: OnceLock::new(),
+            on_failure: OnceLock::new(),
             current: Mutex::new(None),
             status: Mutex::new(ServerStatus {
                 state: ServerRunState::Restarting,
@@ -95,6 +202,10 @@ impl ServerManager {
                 problem: None,
             }),
             stopping: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            ended: (Mutex::new(false), Condvar::new()),
+            watching: AtomicBool::new(false),
+            limits: Mutex::new((COMMAND_TIMEOUT, ANSWER_LIMIT)),
         })
     }
 
@@ -102,116 +213,136 @@ impl ServerManager {
         let _ = self.on_ready.set(f);
     }
 
+    pub fn set_on_failure(&self, f: FailureFn) {
+        let _ = self.on_failure.set(f);
+    }
+
+    /// Other limits than [`COMMAND_TIMEOUT`] and [`ANSWER_LIMIT`] (the tests of a server that hangs).
+    pub fn set_limits(&self, command: Duration, answer: Duration) {
+        *lock(&self.limits) = (command, answer);
+    }
+
     fn set_status(&self, state: ServerRunState, version: Option<String>, problem: Option<String>) {
-        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = ServerStatus {
+        *lock(&self.status) = ServerStatus {
             state,
             version,
             problem,
         };
     }
 
-    /// Starts the server and the thread that restarts it.
+    /// Starts the server on a thread of the supervisor's.
     pub fn start(self: &Arc<Self>) {
         let me = self.clone();
         let _ = std::thread::Builder::new()
-            .name("server-supervisor".into())
-            .spawn(move || me.supervise());
+            .name("server-start".into())
+            .spawn(move || me.start_now());
     }
 
-    fn supervise(self: Arc<Self>) {
-        let mut attempt = 0u32;
-        let mut restarted = false;
-        while !self.stopping.load(Ordering::SeqCst) {
-            let (closed_tx, closed_rx) = mpsc::channel::<()>();
-            let started_at = self.clock.now_ms();
-            match self.start_once(Box::new(move || {
-                let _ = closed_tx.send(());
-            })) {
-                Ok(version) => {
-                    self.log.info(&format!("server {version} ready"));
-                    self.set_status(ServerRunState::Running, Some(version), None);
-                    if let Some(ready) = self.on_ready.get() {
-                        ready(restarted);
-                    }
-                    let _ = closed_rx.recv();
-                    if self.stopping.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    self.reap();
-                    self.log.warn("server exited; restarting");
-                    // A server that ran for a while starts the back-off again.
-                    if self.clock.now_ms().saturating_sub(started_at) > 600_000 {
-                        attempt = 0;
-                    }
-                }
-                Err(Start::Refused(reason)) => {
-                    self.log.warn(&format!("server refused: {reason}"));
-                    self.set_status(ServerRunState::Refused, None, Some(reason));
-                    self.reap();
-                    return;
-                }
-                Err(Start::Failed(reason)) => {
-                    self.log.warn(&format!("server did not start: {reason}"));
-                    self.reap();
+    fn start_now(self: &Arc<Self>) {
+        match self.start_once() {
+            Ok(version) => {
+                self.log
+                    .info(&format!("server {version} ready inside devtabd"));
+                self.set_status(ServerRunState::Running, Some(version), None);
+                if let Some(ready) = self.on_ready.get() {
+                    ready();
                 }
             }
-            self.set_status(
-                ServerRunState::Restarting,
-                None,
-                Some("the server is restarting".into()),
-            );
-            self.clock.sleep_ms(backoff_ms(attempt));
-            attempt = attempt.saturating_add(1);
-            restarted = true;
+            Err(Start::Refused(reason)) => {
+                self.log.warn(&format!("server refused: {reason}"));
+                self.set_status(ServerRunState::Refused, None, Some(reason));
+            }
+            Err(Start::Failed) => self.fail(Failure::Start),
         }
     }
 
-    fn start_once(&self, on_close: Box<dyn FnOnce() + Send>) -> Result<String, Start> {
-        let on_event = self.on_event.clone();
-        let Running { child, client } = spawn(
-            &self.env,
-            &self.pin,
-            Box::new(move |w, e| on_event(w, e)),
-            on_close,
-        )
-        .map_err(|e| match e {
-            SpawnError::Pin(PinError::Mismatch { .. }) => Start::Refused(
-                "the server binary does not match its pin (pins/openidea-server.toml)".into(),
-            ),
-            SpawnError::Pin(PinError::Unreadable(_)) => {
-                Start::Refused("the server binary is missing or unreadable".into())
+    fn start_once(self: &Arc<Self>) -> Result<String, Start> {
+        let weak: Weak<Self> = Arc::downgrade(self);
+        let Transport {
+            reader,
+            writer,
+            kill,
+        } = (self.starter)(Box::new(move |failure| {
+            if let Some(me) = weak.upgrade() {
+                me.ended(failure);
             }
-            SpawnError::Pin(e @ PinError::NoTarget(_)) => Start::Refused(e.to_string()),
-            SpawnError::Io(e) => Start::Failed(e.to_string()),
+        }))
+        .map_err(|e| {
+            self.log
+                .warn(&format!("the server could not be started: {e}"));
+            Start::Failed
         })?;
-        *self.current.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((client.clone(), child));
-        handshake(&client, &self.pin).map_err(|e| match e {
-            HandshakeError::Server(e) => Start::Failed(e.to_string()),
+        let on_event = self.on_event.clone();
+        let client = Client::start(
+            reader,
+            writer,
+            Box::new(move |w, e| on_event(w, e)),
+            Box::new(|| {}),
+        );
+        *lock(&self.current) = Some((client.clone(), kill));
+        handshake(&client, &Pin::pinned()).map_err(|e| match e {
+            HandshakeError::Server(_) => Start::Failed,
             other => Start::Refused(other.to_string()),
         })
     }
 
-    fn reap(&self) {
-        if let Some((client, mut child)) = self
-            .current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+    /// The server ended: after a stop that is expected; otherwise it failed.
+    fn ended(&self, failure: Failure) {
         {
-            client.close_input();
-            wait_or_kill(&mut child, Duration::from_secs(10));
+            let (done, cv) = &self.ended;
+            *lock(done) = true;
+            cv.notify_all();
+        }
+        if !self.stopping.load(Ordering::SeqCst) {
+            self.fail(failure);
+        }
+    }
+
+    /// Reports a failure once: the status says so (calls are refused as while the server starts), the debug log
+    /// gives the reason, and the supervisor is told.
+    fn fail(&self, failure: Failure) {
+        if self.failed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.log.warn(&failure.reason());
+        self.set_status(
+            ServerRunState::Restarting,
+            None,
+            Some(format!("{}; the companion restarts", failure.reason())),
+        );
+        if let Some(on_failure) = self.on_failure.get() {
+            on_failure(failure);
+        }
+    }
+
+    /// After a command timed out: asks the server for its commands on a thread of its own (the caller has its answer
+    /// already); no answer within the limit is a failure.
+    fn watch(&self, client: Client) {
+        let Some(me) = self.me.upgrade() else { return };
+        if self.watching.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let answer = lock(&self.limits).1;
+        let spawned = std::thread::Builder::new()
+            .name("server-watch".into())
+            .spawn(move || {
+                let reply = client.request(Protocol::Commands, &json!({}), answer);
+                me.watching.store(false, Ordering::SeqCst);
+                if reply == Err(ServerError::Timeout) {
+                    me.fail(Failure::Unresponsive);
+                }
+            });
+        if spawned.is_err() {
+            self.watching.store(false, Ordering::SeqCst);
         }
     }
 
     fn client(&self) -> Result<Client, ServerError> {
-        let status = self.status();
+        let status = ServerApi::status(self);
         if status.state != ServerRunState::Running {
             return Err(ServerError::Closed);
         }
-        self.current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        lock(&self.current)
             .as_ref()
             .map(|(c, _)| c.clone())
             .ok_or(ServerError::Closed)
@@ -219,30 +350,23 @@ impl ServerManager {
 }
 
 enum Start {
-    /// Never retried: the binary or the server breaks the pin or an invariant.
+    /// The server breaks an invariant of the handshake (version, commands, trust list): it is not used.
     Refused(String),
-    /// Retried with back-off.
-    Failed(String),
-}
-
-fn wait_or_kill(child: &mut Child, limit: Duration) {
-    let deadline = std::time::Instant::now() + limit;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => return,
-            Ok(None) if std::time::Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    }
+    /// It did not start or did not answer.
+    Failed,
 }
 
 impl ServerApi for ServerManager {
+    /// One command; a command that takes longer than the limit is answered [`ServerError::Timeout`], as before, and
+    /// makes the manager check that the server still answers at all.
     fn invoke(&self, window: &Window, command: &Command) -> Result<Value, ServerError> {
-        self.client()?.invoke(window, command, COMMAND_TIMEOUT)
+        let client = self.client()?;
+        let limit = lock(&self.limits).0;
+        let reply = client.invoke(window, command, limit);
+        if reply == Err(ServerError::Timeout) {
+            self.watch(client);
+        }
+        reply
     }
 
     fn invoke_stream(
@@ -254,16 +378,26 @@ impl ServerApi for ServerManager {
     }
 
     fn status(&self) -> ServerStatus {
-        self.status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        lock(&self.status).clone()
     }
 
-    /// Closes the server's stdin (its normal stop) and waits up to 10 s, then kills it.
+    /// Closes the server's input (its normal stop) and waits up to [`STOP_LIMIT`] for it to end.
     fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
-        self.reap();
+        let Some((client, kill)) = lock(&self.current).take() else {
+            return;
+        };
+        client.close_input();
+        let (done, cv) = &self.ended;
+        let (guard, waited) = cv
+            .wait_timeout_while(lock(done), STOP_LIMIT, |ended| !*ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(guard);
+        if waited.timed_out() {
+            self.log
+                .warn("the server did not end in time after its input closed");
+            kill();
+        }
     }
 
     fn trust_empty(&self) -> Option<bool> {
@@ -272,18 +406,16 @@ impl ServerApi for ServerManager {
     }
 }
 
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn backoff_doubles_up_to_a_minute() {
-        let pauses: Vec<u64> = (0..9).map(backoff_ms).collect();
-        assert_eq!(
-            pauses,
-            [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000]
-        );
-    }
+    use devtab_server_client::rpc::{read_message, write_message};
+    use std::io::BufReader;
+    use std::sync::mpsc;
 
     #[test]
     fn reopening_waits_for_a_day_and_six_idle_hours() {
@@ -292,5 +424,156 @@ mod tests {
         assert!(reopen_due(0, 0, 24 * h));
         assert!(!reopen_due(0, 20 * h, 25 * h));
         assert!(reopen_due(0, 20 * h, 26 * h));
+    }
+
+    /// What the stand-in server does with a command (the handshake it always answers).
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Then {
+        /// Commands are never answered; requests for the list of commands are.
+        HangOnCommands,
+        /// Nothing is answered after the handshake.
+        HangOnEverything,
+    }
+
+    /// A stand-in server on a thread, over pipes: it answers the handshake, then behaves as `then`; when its input
+    /// ends it tells `on_end` it returned 0. `ended` lets a test end it as if it panicked.
+    fn stand_in(then: Then, ended: Arc<Mutex<Option<OnEnd>>>) -> Starter {
+        Box::new(move |on_end: OnEnd| {
+            let (from_server, to_client) = std::io::pipe()?;
+            let (from_client, to_server) = std::io::pipe()?;
+            *ended.lock().unwrap() = Some(on_end);
+            let ended = ended.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(from_client);
+                let mut out = to_client;
+                let mut handshaken = false;
+                while let Ok(Some(body)) = read_message(&mut reader) {
+                    let m: Value = serde_json::from_slice(&body).unwrap();
+                    let id = m["id"].clone();
+                    let method = m["method"].as_str().unwrap_or_default();
+                    let cmd = m["params"]["cmd"].as_str().unwrap_or_default();
+                    let result = match (method, cmd) {
+                        ("initialize", _) => json!({"version": "0.1.44", "protocol": 2}),
+                        ("commands", _) if !handshaken || then == Then::HangOnCommands => {
+                            json!(Command::ALL)
+                        }
+                        ("invoke", "project_trust_list") if !handshaken => {
+                            handshaken = true;
+                            json!({"locations": [], "projects": []})
+                        }
+                        _ => continue,
+                    };
+                    let _ = write_message(
+                        &mut out,
+                        &json!({"jsonrpc": "2.0", "id": id, "result": result}),
+                    );
+                }
+                if let Some(on_end) = ended.lock().unwrap().take() {
+                    on_end(Failure::Ended(0));
+                }
+            });
+            Ok(Transport {
+                reader: Box::new(from_server),
+                writer: Box::new(to_server),
+                kill: Box::new(|| {}),
+            })
+        })
+    }
+
+    fn manager(
+        then: Then,
+    ) -> (
+        Arc<ServerManager>,
+        Arc<Mutex<Option<OnEnd>>>,
+        Receiver<Failure>,
+    ) {
+        let dir = std::env::temp_dir().join(format!(
+            "devtabd-server-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let log = Arc::new(DebugLog::new(
+            &dir,
+            Arc::new(crate::clock::SystemClock),
+            false,
+        ));
+        let ended = Arc::new(Mutex::new(None));
+        let manager = ServerManager::new(stand_in(then, ended.clone()), log, Arc::new(|_, _| {}));
+        manager.set_limits(Duration::from_millis(200), Duration::from_millis(500));
+        let (tx, failures) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        manager.set_on_failure(Box::new(move |f| {
+            let _ = tx.lock().unwrap().send(f);
+        }));
+        manager.start();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while manager.status().state != ServerRunState::Running {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{:?}",
+                manager.status()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (manager, ended, failures)
+    }
+
+    fn a_command() -> Command {
+        Command::VcsStatus
+    }
+
+    #[test]
+    fn a_command_over_the_limit_is_refused_as_before_and_a_server_that_still_answers_goes_on() {
+        let (manager, _ended, failures) = manager(Then::HangOnCommands);
+        let w = Window::for_project("p_abcdefgh23").unwrap();
+        assert_eq!(manager.invoke(&w, &a_command()), Err(ServerError::Timeout));
+        assert!(failures.recv_timeout(Duration::from_secs(2)).is_err());
+        assert_eq!(manager.status().state, ServerRunState::Running);
+        manager.stop();
+    }
+
+    #[test]
+    fn a_server_that_stops_answering_fails_once() {
+        let (manager, _ended, failures) = manager(Then::HangOnEverything);
+        let w = Window::for_project("p_abcdefgh23").unwrap();
+        assert_eq!(manager.invoke(&w, &a_command()), Err(ServerError::Timeout));
+        assert_eq!(
+            failures.recv_timeout(Duration::from_secs(5)),
+            Ok(Failure::Unresponsive)
+        );
+        assert_eq!(manager.invoke(&w, &a_command()), Err(ServerError::Closed));
+        assert!(
+            failures.recv_timeout(Duration::from_secs(2)).is_err(),
+            "once"
+        );
+        let status = manager.status();
+        assert_eq!(status.state, ServerRunState::Restarting);
+        assert_eq!(
+            status.problem.as_deref(),
+            Some("the server stopped answering; the companion restarts")
+        );
+    }
+
+    #[test]
+    fn the_end_of_the_server_is_a_failure_but_not_after_a_stop() {
+        let (_first, ended, failures) = manager(Then::HangOnCommands);
+        let on_end = ended.lock().unwrap().take().unwrap();
+        on_end(Failure::Panicked);
+        assert_eq!(
+            failures.recv_timeout(Duration::from_secs(5)),
+            Ok(Failure::Panicked)
+        );
+        let (manager, _ended, failures) = self::manager(Then::HangOnCommands);
+        manager.stop();
+        assert!(failures.recv_timeout(Duration::from_secs(2)).is_err());
+        drop(manager);
+        assert_eq!(Failure::Panicked.code(), "server-panicked");
+        assert_eq!(
+            Failure::Ended(1).reason(),
+            "the server ended by itself (code 1)"
+        );
     }
 }

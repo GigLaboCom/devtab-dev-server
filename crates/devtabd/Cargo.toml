@@ -1,6 +1,6 @@
 [package]
 name = "devtabd"
-description = "The companion's supervisor: owns the policy, the projects and the pinned server; serves the browser and the command line"
+description = "The companion's supervisor: owns the policy, the projects and the pinned server (inside it); serves the browser and the command line"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,6 +15,7 @@ dev = []
 [dependencies]
 devtab-companion-api.workspace = true
 devtab-server-client.workspace = true
+devtab-server.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -22,6 +23,11 @@ toml.workspace = true
 unicode-normalization.workspace = true
 libc.workspace = true
 ruzstd.workspace = true
+
+# One server inside the test's own process, started as `devtabd` starts it: its own `main`, no other thread.
+[[test]]
+name = "server_in_process"
+harness = false
 
 [lints]
 workspace = true

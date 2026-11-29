@@ -4,16 +4,16 @@ The companion runs on macOS. This version is installed from the repository (a si
 
 ## 1. Install
 
-You need the pinned `openidea-server` 0.1.44 binary (its SHA-256 is in `pins/openidea-server.toml`; the install
-refuses any other).
+The server the companion uses, `openidea-server` 0.1.44 of OpenIDEA, is built into `devtabd` from its source at a
+pinned commit: the first build fetches that source and takes several minutes.
 
 ```sh
-packaging/install-dev.sh --server <path to openidea-server>
+packaging/install-dev.sh
 ```
 
-This builds the companion and copies `devtabd`, `devtab-host`, `devtab` and the server into
-`~/Library/Application Support/DevTab.Dev/bin/`, and links `~/.local/bin/devtab` to it. It registers nothing yet.
-Add `--dry-run` to see what it would do.
+This builds the companion and copies `devtabd` (with the server inside), `devtab-host`, `devtab` and `devtab-open`
+into `~/Library/Application Support/DevTab.Dev/bin/`, and links `~/.local/bin/devtab` to it. It registers nothing
+yet. Add `--dry-run` to see what it would do.
 
 ## 2. Set up once: `devtab init`
 

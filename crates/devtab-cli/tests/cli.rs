@@ -522,8 +522,8 @@ fn about_and_completions() {
     let about = h.devtab(&["about"], &h.home());
     let t = text(&about);
     assert!(
-        t.contains("openidea-server 0.1.44")
-            && t.contains("95ae453f")
+        t.contains("openidea-server 0.1.44, inside devtabd")
+            && t.contains(devtab_server_client::pin::UPSTREAM_COMMIT)
             && t.contains("Apache License 2.0")
             && t.contains("FCL-1.0-ALv2"),
         "{t}"

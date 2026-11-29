@@ -16,7 +16,7 @@
 //! | `is_local_volume`, `case_sensitive`, `free_bytes` | about the volume of a path |
 //! | `open_read_nofollow` | opens a file for reading without following a symlink in its last component |
 //! | `create_new_nofollow` | creates a new file, never over an existing entry nor through a symlink |
-//! | `set_umask`, `close_inherited_on_exec`, `uid` | the process itself |
+//! | `set_umask`, `close_inherited_on_exec`, `uid`, `thread_count`, `replace_environment`, `SYSTEM_VARIABLES` | the process itself (the environment is replaced once, at start, while the process has one thread; the system's own variables stay) |
 //! | `folders` | the system's folders that never hold a project or a trusted folder; the default `PATH` and git of the companion's own git; the secret places and the files that run by themselves, for open files |
 //! | [`Trash`], [`trash`] | moving a file to the person's Trash (none yet: see [`trash`]) |
 //! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers |
@@ -34,11 +34,12 @@ mod macos;
 use macos as imp;
 
 pub use imp::{
-    AuditToken, PLATFORM, PeerCred, browsers, case_sensitive, close_inherited_on_exec,
-    create_new_nofollow, folders, free_bytes, group_alive, has_controlling_tty, integration,
-    is_local_volume, kill_group, launch, new_process_group, new_session, notify,
-    open_read_nofollow, peer_cred, process_cwd, process_path, recorded_notifications,
-    sandbox_detection_available, sandboxed, set_umask, term_group, uid, user_shell,
+    AuditToken, PLATFORM, PeerCred, SYSTEM_VARIABLES, browsers, case_sensitive,
+    close_inherited_on_exec, create_new_nofollow, folders, free_bytes, group_alive,
+    has_controlling_tty, integration, is_local_volume, kill_group, launch, new_process_group,
+    new_session, notify, open_read_nofollow, peer_cred, process_cwd, process_path,
+    recorded_notifications, replace_environment, sandbox_detection_available, sandboxed, set_umask,
+    term_group, thread_count, uid, user_shell,
 };
 
 use std::path::Path;

@@ -714,7 +714,7 @@ impl BrowserMemory {
                 install: install.to_owned(),
                 seen_ms: now,
             });
-            s.installs.sort_by(|a, b| b.seen_ms.cmp(&a.seen_ms));
+            s.installs.sort_by_key(|i| std::cmp::Reverse(i.seen_ms));
             s.installs.truncate(MAX_INSTALLS);
             let kept: Vec<(String, String)> = s
                 .installs
@@ -731,7 +731,7 @@ impl BrowserMemory {
     pub fn installs(&self, origins: &[String]) -> Vec<String> {
         self.with(|s| {
             let mut list = s.installs.clone();
-            list.sort_by(|a, b| b.seen_ms.cmp(&a.seen_ms));
+            list.sort_by_key(|i| std::cmp::Reverse(i.seen_ms));
             list.into_iter()
                 .filter(|i| origins.contains(&i.origin))
                 .map(|i| i.install)

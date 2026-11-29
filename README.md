@@ -19,7 +19,7 @@ Four programs, all installed for one user:
 
 - **`devtabd`, the supervisor.** The only process that decides what is allowed. It keeps the list of projects you
   added with their classes, the folders you trust and the environment captured from your login shell, runs the
-  pinned `openidea-server` as its child — always in its restricted mode, trusting nothing — and answers the browser
+  pinned OpenIDEA server inside itself — always in its restricted mode, trusting nothing — and answers the browser
   through a small API of its own, never by passing commands or paths through. Before every write it keeps a copy of
   the file; it also copies what the server's local history misses: uncommitted files when a project is added, what
   changed while the companion was not running, files beyond the server's limits.
@@ -106,7 +106,7 @@ Platform: **macOS** (Apple silicon), Chrome or another Chromium browser. Linux a
 the system is kept behind one boundary in the code (see [docs/development.md](docs/development.md)).
 
 ```sh
-packaging/install-dev.sh --server <path to openidea-server 0.1.44>
+packaging/install-dev.sh
 devtab init --extension-id <the development extension's id, from chrome://extensions>
 cd ~/code/your-project && devtab add            # read-only; `devtab add --write` for writable
 devtab trust ~/work --name Work                 # optional: projects added in ~/work are writable
@@ -119,11 +119,11 @@ Remove everything with `packaging/uninstall-dev.sh` (add `--purge` to remove the
 
 ## Build and test
 
-Rust (the version in `rust-toolchain.toml`) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny).
+Rust (the version in `rust-toolchain.toml`) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). The first
+build fetches the server's source from GitHub and takes minutes; its build output takes several gigabytes.
 
 ```sh
-script/check                                        # what CI runs
-DEVTAB_TEST_SERVER=<openidea-server> script/check   # also the tests against the pinned server
+script/check                                        # what CI runs, the tests against the server included
 ```
 
 More in [docs/development.md](docs/development.md). `devtab-probe` is a development tool, not part of a release: it
@@ -132,12 +132,13 @@ talks to the companion through the relay as the extension's page does and runs s
 
 ## Based on openidea-server
 
-The companion runs `openidea-server`, the server of [OpenIDEA](https://github.com/l0ng-ai/openidea), as a separate,
-pinned binary (`pins/openidea-server.toml`: version 0.1.44 and the SHA-256 of the binary for each system); its code is
-not linked. It is licensed
-under the [Apache License 2.0](https://github.com/l0ng-ai/openidea/blob/main/LICENSE). Its licence and notice are
-in [licenses/openidea-server/](licenses/openidea-server/), go with every package that includes the server, and are
-printed by `devtab about --licence`.
+The companion runs `openidea-server`, the server of [OpenIDEA](https://github.com/l0ng-ai/openidea), inside `devtabd`:
+it is built from OpenIDEA's source at one pinned commit (the `rev` of its crates in `Cargo.toml`, version 0.1.44) and
+started by the companion's own code, which talks to it through its protocol as a client would
+([docs/development.md](docs/development.md) says how the commit is raised). It is licensed under the
+[Apache License 2.0](https://github.com/l0ng-ai/openidea/blob/main/LICENSE). Its licence and notice are in
+[licenses/openidea-server/](licenses/openidea-server/), go with every package of the companion (`devtabd` contains the
+server), and are printed by `devtab about --licence`.
 
 ## Without the companion
 
@@ -156,5 +157,5 @@ itself is what counts:
 - You may not remove, change or get around a licence key check that protects paid features.
 - Each version becomes available under the Apache License, Version 2.0 two years after it is published.
 
-`devtab about` names this licence and `devtab about --licence` prints it. The name DevTab.Dev is not licensed. `openidea-server` is not part of this source and keeps its own licence
+`devtab about` names this licence and `devtab about --licence` prints it. The name DevTab.Dev is not licensed. `openidea-server` is not part of this source (it is fetched from its own repository when the companion is built) and keeps its own licence
 ([above](#based-on-openidea-server)).

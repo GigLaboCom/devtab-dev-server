@@ -23,6 +23,11 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 - **The policy is data; every refusal has a test.** What the browser may call is the table in
   `crates/devtabd/src/policy/allowlist.rs` (method → who may call it → the only server commands it may send). A new
   method is a row, its schema in `contract/`, and a test of each refusal in `crates/devtabd/tests/policy.rs`.
+- **The server is inside `devtabd`** (`crates/devtab-server`: OpenIDEA's crates at the `rev` of `Cargo.toml`, started
+  by the companion's own code, spoken to only through its protocol). `devtabd` makes its environment the server's
+  once, first thing in `main` (`devtab_server_client::setup::ServerEnv`), and reads its own from `env::inherited`; a
+  server that fails ends `devtabd` (`server::EXIT_SERVER_FAILED`). Tests that need the server run it in a process of
+  their own (`devtab-server-stdio`), one per test: its library keeps state for the whole process.
 - **The server never trusts.** `openidea-server` always runs in its restricted mode; `project_trust_set` and every
   command that grants trust or runs code are not in the command enum, nor any write but the five file writes the
   write policy guards (`fs_create_file`, `fs_create_dir`, `fs_rename`, `doc_edit`, `doc_save`; never `fs_delete`)
@@ -46,8 +51,7 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 - **What depends on the operating system sits behind one boundary.** System calls: `crates/devtabd/src/sys/`
   (`mod.rs` names the interface, `macos.rs` implements it; the registration of "Open With" and of links too, behind
   `sys::Registrar`); the helper's application bundles: `packaging/app/open/`, `packaging/app/link/` and `crates/devtab-open/src/cocoa.rs`; paths, the launchd agent and the browsers' host
-  manifests: `crates/devtab-companion-api/src/platform/`; the server pin: one entry per `<os>-<arch>` in
-  `pins/openidea-server.toml`. Nothing outside them names a system's paths or calls. Linux and Windows come later
+  manifests: `crates/devtab-companion-api/src/platform/`. Nothing outside them names a system's paths or calls. Linux and Windows come later
   as new implementation files (D41).
 - **`unsafe` lives in `crates/devtabd/src/sys/macos.rs` and in the helper's Cocoa module
   `crates/devtab-open/src/cocoa.rs` only**; every other crate and module forbids it.
@@ -60,14 +64,16 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 ## Checks
 
 `script/check` runs what CI runs: rustfmt, clippy (pedantic, warnings as errors), the tests, the generated files,
-`cargo deny`. Set `DEVTAB_TEST_SERVER` to the pinned `openidea-server` to run the tests that need it. Heavy runs
-(the first build, the full tests) one at a time on a shared machine.
+`cargo deny`; the tests that need the server always run. Heavy runs (the first build, the full tests) one at a time
+on a shared machine.
 
 ## Dependencies
 
 Only from public registries: crates.io for Rust, the public npm registry (`registry.npmjs.org`) for JavaScript. Never
 read or change the global `~/.npmrc` or another registry configuration, and run every install from the project
-directory. Exact versions, at least two weeks old. No git hooks manager (husky, lint-staged).
+directory. Exact versions, at least two weeks old. The one exception is the server: OpenIDEA's repository and its
+fork of `sqlx`, git sources pinned by commit (`rev`, allowed in `deny.toml`); the server's own dependencies take the
+versions of its `Cargo.lock` at that commit (`docs/development.md`). No git hooks manager (husky, lint-staged).
 
 ## No Agent Attribution
 

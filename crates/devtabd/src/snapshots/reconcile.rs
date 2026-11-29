@@ -1,4 +1,4 @@
-//! The reconciliation after a stop (§7.2 source 2): when the companion starts, after the server restarts, and when
+//! The reconciliation after a stop (§7.2 source 2): when the companion starts (also after its server failed), and when
 //! a removed project is added again, nothing watched the project since the companion last did (`seenMs`). The files
 //! changed in between — modified after that time and not what the companion holds already (by modification time,
 //! then by the hash of the content) — get a copy "Changed while away"; files the companion knew that are gone get a

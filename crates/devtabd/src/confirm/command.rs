@@ -18,7 +18,7 @@ impl Confirmer for CommandConfirmer {
     }
 
     fn confirm(&self, request: &Request, cancel: &AtomicBool) -> Outcome {
-        let Ok(mut child) = Command::new(&self.0)
+        let Ok(mut child) = crate::env::inherited::restore(&mut Command::new(&self.0))
             .arg(&request.prompt.title)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

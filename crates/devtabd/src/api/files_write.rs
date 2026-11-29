@@ -6,7 +6,7 @@
 //! as running code — never a path or a content.
 //!
 //! The server writes (`doc_save` keeps the file's encoding, byte order mark and line ends — the companion turns
-//! `EditorConfig` off for it, see `spawn::SERVER_SETTINGS`); the supervisor never writes into a project itself. It
+//! `EditorConfig` off for it, see `setup::SERVER_SETTINGS`); the supervisor never writes into a project itself. It
 //! does not delete through the server either: `file.delete` goes to the Trash through `policy::delete`, or nowhere.
 
 use super::files::{binary, read_bytes, too_large};

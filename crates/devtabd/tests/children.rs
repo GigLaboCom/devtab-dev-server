@@ -1,7 +1,8 @@
 //! S19: children of the supervisor see only file descriptors 0–2 — not its sockets, locks, logs or the pipes of
 //! another child. The supervisor marks every descriptor it inherited close-on-exec at start
-//! (`sys::close_inherited_on_exec`), opens its own close-on-exec, and starts every child through
-//! `spawn::child_command`.
+//! (`sys::close_inherited_on_exec`) and opens its own close-on-exec, so neither the programs it starts nor those the
+//! server inside it starts (git, a language server) get them; here a child started as the tests start their server
+//! processes (`stdio::child_command`).
 
 #![allow(
     clippy::unwrap_used,
@@ -13,7 +14,7 @@
     clippy::match_same_arms
 )] // test code
 
-use devtab_server_client::spawn::child_command;
+use devtab_server_client::stdio::child_command;
 use std::io::Read as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 

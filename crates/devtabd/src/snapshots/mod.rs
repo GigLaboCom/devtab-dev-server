@@ -7,7 +7,7 @@
 //!
 //! 1. **baseline** — when a project is added or made writable: the files with uncommitted changes
 //!    (`baseline.rs`);
-//! 2. **reconciliation after a stop** — when the companion starts and after the server restarts: the files changed
+//! 2. **reconciliation after a stop** — when the companion starts (also after its server failed): the files changed
 //!    while nothing watched, with a gap in the history (`history.gap`; `reconcile.rs`);
 //! 3. **top-up** — a batch of file events of more than 400 paths, and files the server leaves out (above 2 MiB,
 //!    not UTF-8): copies of what the server did not keep (`topup.rs`);
@@ -80,7 +80,7 @@ pub fn check_room(
 /// Why a project was opened, as its history sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opened {
-    /// The companion started, the server restarted, or a project refused before opens now: reconcile (a baseline
+    /// The companion started, or a project refused before opens now: reconcile (a baseline
     /// when the companion has never watched the project).
     Start,
     /// The project was added (again: reconcile, the stretch since it was removed is a gap).

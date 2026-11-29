@@ -74,7 +74,7 @@ pub enum Command {
     #[command(about = h::INTEGRATE_ABOUT, long_about = h::INTEGRATE_LONG, after_long_help = h::INTEGRATE_AFTER)]
     Integrate(IntegrateArgs),
     #[command(about = h::STATUS_ABOUT, long_about = h::STATUS_LONG, after_long_help = h::STATUS_AFTER)]
-    Status,
+    Status(StatusArgs),
     #[command(about = h::DOCTOR_ABOUT, long_about = h::DOCTOR_LONG, after_long_help = h::DOCTOR_AFTER)]
     Doctor(DoctorArgs),
     #[command(about = h::JOURNAL_ABOUT, long_about = h::JOURNAL_LONG, after_long_help = h::JOURNAL_AFTER)]
@@ -520,6 +520,13 @@ pub struct IntegrateOffArgs {
     /// Which entry: open-with (Finder's Open With), url (links of the scheme devtab) or all
     #[arg(value_enum, value_name = "ENTRY")]
     pub entry: EntryChoice,
+}
+
+#[derive(Debug, Args)]
+pub struct StatusArgs {
+    /// Also print where the server comes from: the repository and the commit of its source
+    #[arg(long)]
+    pub verbose: bool,
 }
 
 #[derive(Debug, Args)]

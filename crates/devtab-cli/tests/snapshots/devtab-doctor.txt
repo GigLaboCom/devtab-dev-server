@@ -4,8 +4,8 @@ Checks, and prints one line per check (ok, warn or fail):
   development id is a warning);
   - the relay and the supervisor binaries;
   - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the
-  server's state, version and pin, that the server trusts nothing, whether sandboxed processes can
-  be recognised, that this version has no confirmation window, whether writing is paused (and by
+  server's state, version and commit, that the server trusts nothing, whether sandboxed processes
+  can be recognised, that this version has no confirmation window, whether writing is paused (and by
   whom), whether the page's requests are off, the captured environment, trusted folders that moved,
   each project's state, class and volume.
 

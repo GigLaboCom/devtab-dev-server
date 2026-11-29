@@ -2,6 +2,7 @@
 members = [
   "crates/devtab-companion-api",
   "crates/devtab-server-client",
+  "crates/devtab-server",
   "crates/devtabd",
   "crates/devtab-host",
   "crates/devtab-cli",
@@ -14,7 +15,7 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.96"
 # Fair Core License (FCL-1.0-ALv2): the text is the repository's LICENSE.md.
 license-file = "LICENSE.md"
 publish = false
@@ -23,6 +24,7 @@ publish = false
 # Exact versions, each published at least two weeks before it was added (transitive ones too: Cargo.lock).
 devtab-companion-api = { path = "crates/devtab-companion-api" }
 devtab-server-client = { path = "crates/devtab-server-client" }
+devtab-server = { path = "crates/devtab-server" }
 devtab-cli = { path = "crates/devtab-cli" }
 devtab-host = { path = "crates/devtab-host" }
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -37,6 +39,19 @@ clap_complete = "=4.6.11"
 clap_mangen = "=0.3.3"
 # Zstandard frames for the "before" copies of files (pure Rust, MIT).
 ruzstd = "=0.9.1"
+# The OpenIDEA server (Apache-2.0), built from its source at one commit: `rev` is the pin of the server (D51), the same
+# for every crate of it; raising it is in docs/development.md. Its own dependencies take the versions of its
+# Cargo.lock at that commit, among them its fork of sqlx (a git source as well).
+ide-host = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
+ide-language = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
+ide-tools = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
+ide-dap = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
+ide-sdk = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
+# What the server's start-up uses besides it, at the versions of the server's Cargo.lock.
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "io-util", "io-std"] }
+tokio-util = { version = "=0.7.20", features = ["io-util", "rt"] }
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "fmt"] }
 # AppKit for the helper of "Open With" only (crates/devtab-open, macOS): its event loop and the yield of activation.
 objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
@@ -57,7 +72,6 @@ enum_glob_use = "warn"
 explicit_into_iter_loop = "warn"
 filter_map_next = "warn"
 flat_map_option = "warn"
-from_iter_instead_of_collect = "warn"
 implicit_clone = "warn"
 inconsistent_struct_constructor = "warn"
 inefficient_to_string = "warn"
@@ -79,13 +93,16 @@ module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
+# New in pedantic with Rust 1.100: `assert!(x.is_empty())` in the tests reads better than the `assert_eq!` with a typed
+# empty array it asks for.
+assert_is_empty = "allow"
 # No unwrap or expect outside tests and startup (clippy.toml allows them in tests).
 unwrap_used = "warn"
 expect_used = "warn"
 
-# The supervisor hashes the 140 MB server binary at every start; an unoptimised SHA-256 takes seconds.
-[profile.dev.package.sha2]
-opt-level = 3
+# The server's dependencies would make debug binaries of half a gigabyte: no debug information for dependencies.
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 lto = "thin"

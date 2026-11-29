@@ -12,7 +12,7 @@ Each project you add is read\-only ("view") or writable ("mine"). In a writable 
 .PP
 Pushing from the page sends the current branch to its remote with your git and your credentials, and is the only time the companion uses the network. The first push of a project to a remote needs your permission: `devtab push\-allow` in the project\*(Aqs folder (the companion\*(Aqs window, in a later version).
 .PP
-It is three programs: `devtabd`, the supervisor, which runs the pinned openidea\-server in its restricted mode and decides what the browser may do; `devtab\-host`, the relay Chrome starts for the extension; and `devtab`, this command line. Everything they keep is in ~/Library/Application Support/DevTab.Dev/.
+It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside itself, in its restricted mode, and decides what the browser may do; `devtab\-host`, the relay Chrome starts for the extension; and `devtab`, this command line. Everything they keep is in ~/Library/Application Support/DevTab.Dev/.
 .PP
 Commands by group:
   Setting up:       init, install\-host

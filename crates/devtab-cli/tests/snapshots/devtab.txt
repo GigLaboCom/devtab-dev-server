@@ -18,10 +18,10 @@ is the only time the companion uses the network. The first push of a project to 
 permission: `devtab push-allow` in the project's folder (the companion's window, in a later
 version).
 
-It is three programs: `devtabd`, the supervisor, which runs the pinned openidea-server in its
-restricted mode and decides what the browser may do; `devtab-host`, the relay Chrome starts for the
-extension; and `devtab`, this command line. Everything they keep is in ~/Library/Application
-Support/DevTab.Dev/.
+It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside
+itself, in its restricted mode, and decides what the browser may do; `devtab-host`, the relay Chrome
+starts for the extension; and `devtab`, this command line. Everything they keep is in
+~/Library/Application Support/DevTab.Dev/.
 
 Commands by group:
   Setting up:       init, install-host

@@ -17,7 +17,10 @@
 //!   one is gone;
 //! - whether a volume is local and case-sensitive, and its free space: `statfs`, `pathconf(_PC_CASE_SENSITIVE)`;
 //! - the process's file creation mask: `umask`;
-//! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`.
+//! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`;
+//! - the process's environment, replaced once at start while it has one thread (`std::env::set_var` and
+//!   `remove_var`, `unsafe` since Rust 2024), the number of its threads checked first with `proc_pidinfo`
+//!   (`PROC_PIDTASKINFO`).
 //!
 //! - registering the helper of "Open With" with Launch Services and asking whether it knows it: `LSRegisterURL`,
 //!   `LSCopyApplicationURLsForBundleIdentifier` (`CoreServices`, public API), `lsregister -u` to unregister
@@ -246,6 +249,46 @@ pub fn close_inherited_on_exec() {
             unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
         }
     }
+}
+
+/// The number of threads of this process, as the system counts them.
+pub fn thread_count() -> Option<u32> {
+    // SAFETY: `proc_taskinfo` is plain data; zeroed is a valid value that the call overwrites.
+    let zeroed: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let info = pid_info(
+        i32::try_from(std::process::id()).ok()?,
+        libc::PROC_PIDTASKINFO,
+        zeroed,
+    )?;
+    u32::try_from(info.pti_threadnum).ok()
+}
+
+/// The variables the system sets in every process for itself and that [`replace_environment`] keeps: CoreFoundation
+/// puts the user's text encoding into the environment of each process that loads it, so a separate server process,
+/// started with an empty environment, had it too and passed it on.
+pub const SYSTEM_VARIABLES: &[&str] = &["__CF_USER_TEXT_ENCODING"];
+
+/// Replaces this process's environment with `vars` and the system's own variables ([`SYSTEM_VARIABLES`]), nothing
+/// else; returns `false` and changes nothing when the process has more than one thread (or the count is unknown).
+/// `devtabd` calls it first thing in `main`: the server inside it reads the process's environment and passes it on to
+/// every program it starts (D51).
+pub fn replace_environment(vars: &[(&str, String)]) -> bool {
+    if thread_count() != Some(1) {
+        return false;
+    }
+    let names: Vec<std::ffi::OsString> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| !SYSTEM_VARIABLES.iter().any(|s| name.as_os_str() == *s))
+        .collect();
+    for name in names {
+        // SAFETY: the process has one thread (checked above), so nothing else reads the environment meanwhile.
+        unsafe { std::env::remove_var(name) };
+    }
+    for (name, value) in vars {
+        // SAFETY: as above.
+        unsafe { std::env::set_var(name, value) };
+    }
+    true
 }
 
 /// The real user id of this process.
@@ -522,7 +565,7 @@ pub mod browsers {
     /// (folders separated by `:`) when it is set, so that it never looks at the machine's own.
     pub fn applications(home: &Path) -> Vec<PathBuf> {
         if cfg!(debug_assertions)
-            && let Some(list) = std::env::var_os("DEVTAB_APPLICATIONS")
+            && let Some(list) = crate::env::inherited::var_os("DEVTAB_APPLICATIONS")
         {
             return std::env::split_paths(&list)
                 .filter(|p| p.is_absolute())
@@ -537,7 +580,7 @@ pub mod browsers {
 /// already running takes the command line over and the started process exits at once.
 pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
     use std::os::unix::process::CommandExt as _;
-    let mut child = std::process::Command::new(exe)
+    let mut child = crate::env::inherited::restore(&mut std::process::Command::new(exe))
         .args(args)
         .current_dir("/")
         .stdin(std::process::Stdio::null())
@@ -707,13 +750,14 @@ pub mod integration {
         }
 
         fn unregister(&self, item: &Path) -> io::Result<()> {
-            let status = std::process::Command::new(LSREGISTER)
-                .arg("-u")
-                .arg(item)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()?;
+            let status =
+                crate::env::inherited::restore(&mut std::process::Command::new(LSREGISTER))
+                    .arg("-u")
+                    .arg(item)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()?;
             if status.success() {
                 Ok(())
             } else {

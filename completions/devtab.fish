@@ -163,6 +163,7 @@ complete -c devtab -n "__fish_devtab_using_subcommand integrate; and __fish_seen
 complete -c devtab -n "__fish_devtab_using_subcommand integrate; and __fish_seen_subcommand_from help" -f -a "on" -d 'Turn on an entry of the system: open-with puts DevTab.Dev into Finder\'s Open With menu, url lets links devtab:// in'
 complete -c devtab -n "__fish_devtab_using_subcommand integrate; and __fish_seen_subcommand_from help" -f -a "off" -d 'Turn off an entry of the system: open-with takes DevTab.Dev out of Finder\'s Open With menu, url stops links devtab://'
 complete -c devtab -n "__fish_devtab_using_subcommand integrate; and __fish_seen_subcommand_from help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
+complete -c devtab -n "__fish_devtab_using_subcommand status" -l verbose -d 'Also print where the server comes from: the repository and the commit of its source'
 complete -c devtab -n "__fish_devtab_using_subcommand status" -s h -l help -d 'Print help (see more with \'--help\')'
 complete -c devtab -n "__fish_devtab_using_subcommand doctor" -l commit -d 'Also check a writable project\'s commit: its environment, its hooks, and a real run of its pre-commit hook (the project\'s folder or its id)' -r
 complete -c devtab -n "__fish_devtab_using_subcommand doctor" -l verbose -d 'Also print project folders and file paths'

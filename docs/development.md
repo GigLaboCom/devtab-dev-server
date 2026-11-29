@@ -5,8 +5,9 @@
 | Crate | What |
 |---|---|
 | `crates/devtab-companion-api` | the browser API's types, framing, chunking, the contract and `docs/api.md` generator (`--bin schema`) |
-| `crates/devtab-server-client` | the client of `openidea-server`: JSON-RPC over stdio, the command enum, handshake, pin, starting it |
-| `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server's process, its own git (`src/git/`), the environment of git (`src/env/`), journal |
+| `crates/devtab-server-client` | the client of `openidea-server`: JSON-RPC over a channel, the command enum, handshake, pin (version, protocol, commit), what the server is given (`setup`: its environment, its settings), a server process for the tests (`stdio`) |
+| `crates/devtab-server` | the server inside the companion: OpenIDEA's `ide-host` at the pinned commit, started by the companion's own code on a thread and a runtime of its own over an in-memory channel (`start`, `serve`); `devtab-server-stdio`, a development helper never packaged, runs the same start-up over stdio for the tests; the golden answers and the EditorConfig probe (`tests/`) |
+| `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server inside it (`src/server.rs`), its own git (`src/git/`), the environment of git and the one it was started with (`src/env/`), journal |
 | `crates/devtab-host` | the Native Messaging relay |
 | `crates/devtab-cli` | `devtab` (help texts in `src/help/`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
@@ -40,10 +41,8 @@ sits behind one boundary, with one implementation per system:
   types and no URL types for the same reason.
 - `crates/devtab-companion-api/src/platform/` — paths and names shared by the three programs: the state folder, the
   launchd agent's folder and `launchctl`, the browsers' profile folders and their Native Messaging hosts folder.
-- `pins/openidea-server.toml` — one entry per `<os>-<arch>` (`[targets.macos-aarch64]`); a system without an entry
-  runs no server.
-
-A new system is a new file in each of the two folders and an entry in the pin; nothing else should name a system.
+A new system is a new file in each of the two folders; nothing else should name a system. The server is built from
+source for every system the companion is built for.
 
 Generated, never edited by hand: `docs/commands.md`, `docs/api.md`, `man/`, `completions/`,
 `contract/companion-api-v1/` (`cargo run -p xtask -- gen-docs`; the vectors come from `script/golden`).
@@ -56,19 +55,72 @@ script/check
 
 rustfmt, clippy (pedantic, `-D warnings`), every test, the generated files, `cargo deny`. CI runs the same on macOS.
 
-## The pinned server
+## The server inside `devtabd`
 
-Tests that need `openidea-server` 0.1.44 run when `DEVTAB_TEST_SERVER` names the binary (or `.state/test-server`
-holds its path), and print `SKIPPED` otherwise. Its SHA-256 must match `pins/openidea-server.toml`. They are: the
-golden answers (`crates/devtab-server-client/tests/golden.rs`, the writes of files in `tests/golden/0.1.44-writes/`),
-the EditorConfig probe (`crates/devtab-server-client/tests/editorconfig.rs`), F13 on a hostile repository
-(`crates/devtabd/tests/git_hostile.rs`), the contract vectors
-(`crates/devtabd/tests/contract.rs`), writing files byte for byte (`crates/devtabd/tests/files_write.rs`), the history
-(`crates/devtabd/tests/history.rs`) and the end-to-end path through the relay (`crates/devtabd/tests/e2e_browser.rs`).
+`openidea-server` 0.1.44 (Apache-2.0, [OpenIDEA](https://github.com/l0ng-ai/openidea)) is built from its source as part
+of the companion and runs inside `devtabd`: one process (D51). Where it comes from is the `rev` of its crates
+(`ide-host`, `ide-language`, `ide-tools`, `ide-dap`, `ide-sdk`) in the workspace's `Cargo.toml` — one commit, recorded in
+`Cargo.lock`; it brings its fork of `sqlx` as a second git source. `devtab_server_client::pin` names the same commit,
+version and protocol, and a test of `devtab-server` fails when they part. The first build fetches both repositories
+from GitHub and takes minutes; the build output takes about 10 GB.
 
-`script/golden` takes the golden answers and the vectors again; run it when the pin is raised and review the diff.
-Raising the pin: a new archive and both hashes in `pins/`, `script/golden`, the contract tests, and a read of what the
-new server allows in restricted mode.
+How it runs (`crates/devtab-server`, `crates/devtabd/src/server.rs`):
+
+- the companion's own start-up instead of upstream's program: the same loop (`Host::new`, `Dispatcher::standard`,
+  `rpc::serve`) on a thread `openidea-server` with a runtime of its own, over an in-memory channel the client speaks
+  as it spoke to a process's stdio; no login shell, no change of `PATH`, no `OPENIDEA_TRUSTED_ROOT`, no
+  `process::exit`, `project_environment: false`; its warnings go to `logs/server.log`;
+- its environment is the process's: `devtabd` makes its own environment the server's set (`setup::ServerEnv`: the
+  fixed `PATH`, `HOME`, `TMPDIR`, `LANG`, `OPENIDEA_SERVER_HOME`, `OPENIDEA_SKIP_SHELL_ENV`, `OPENIDEA_LIFECYCLE_DONE`,
+  `OPENIDEA_LOG`, and the system's own `__CF_USER_TEXT_ENCODING`) once, first thing in `main`, while it has one thread
+  (`sys::replace_environment`). What the supervisor needs of the environment it was started with — `SHELL`, `USER`,
+  `LOGNAME`, `TMPDIR`, `SSH_AUTH_SOCK` for its own git and the login shell, the stand-ins of a debug build — it reads
+  from `env::inherited`, and the programs it starts without composing their environment (a browser, the confirmer
+  and the registrar of a debug build, `lsregister`) get that environment back;
+- its library keeps state for the whole process (counters, caches, its own runtimes): the server starts once per
+  process and is never restarted in place. A panic on its thread, its loop ending by itself, or no answer within 15 s
+  to a request for its commands after a command took longer than 30 s ends `devtabd` with exit code 70, the reason in
+  the debug log and the journal (`companion` `stop`); launchd (autostart) or the relay (the next page) starts it again.
+  A single command over 30 s is refused as before (`internal`). A debug build's server panics on purpose when
+  `DEVTAB_TEST_PANIC_MS` is in `devtabd`'s environment (the tests of that path).
+
+Tests that need the server always run. Each one runs it in a process of its own — `devtab-server-stdio`, the same
+start-up over stdio, given the same environment — because the library's counters are shared by the whole process:
+the golden answers (`crates/devtab-server/tests/golden.rs`, the answers in
+`crates/devtab-server-client/tests/golden/0.1.44/` and the writes of files in `0.1.44-writes/`), the EditorConfig probe
+(`crates/devtab-server/tests/editorconfig.rs`), F13 on a hostile repository (`crates/devtabd/tests/git_hostile.rs`),
+the contract vectors (`crates/devtabd/tests/contract.rs`), writing files byte for byte
+(`crates/devtabd/tests/files_write.rs`) and the history (`crates/devtabd/tests/history.rs`); a supervisor built inside
+a test gets that server through `common::stdio_server`. `devtab-server-stdio` is built with the workspace (`cargo test
+--workspace`, or `cargo build -p devtab-server`); a test of `devtabd` alone finds it next to `devtabd`. The true
+in-process path is tested where one server per process is certain: `crates/devtabd/tests/server_in_process.rs` (its
+own `main`: the environment, what a program the server starts sees, compared with a server process) and the
+end-to-end tests with the built `devtabd` (`crates/devtabd/tests/e2e_browser.rs`, a panicking server among them).
+
+### Raising the pinned commit
+
+With a companion release, in this order:
+
+1. The new commit in `Cargo.toml`: the same `rev` for each of the server's crates, and in
+   `crates/devtab-server-client/src/pin.rs` (`UPSTREAM_COMMIT`, and `SERVER_VERSION` / `SERVER_PROTOCOL` when they
+   changed). Compare upstream's `crates/ide-host/src/bin/server.rs` at the new commit with `devtab_server::serve`
+   and carry over what changed in the loop, never what only a process of its own does.
+2. The server's dependencies at the versions it was tested with, from upstream's `Cargo.lock` at that commit
+   (cargo would otherwise take the newest, some younger than two weeks):
+
+   ```sh
+   git -C <a clone of OpenIDEA> show <commit>:Cargo.lock > /tmp/upstream.lock
+   cargo run -p xtask -- seed-lock /tmp/upstream.lock     # adds its packages to Cargo.lock
+   cargo metadata --format-version 1 > /dev/null          # resolves: keeps those versions, drops what is unused
+   ```
+
+   `seed-lock` leaves a package out where the workspace has a version of it that Cargo can keep only one of (the
+   workspace's exact versions win). Then compare `Cargo.lock` with upstream's (every third-party package at
+   upstream's version but those) and check that no version is younger than two weeks.
+3. The toolchain: `rust-version` (the highest any package of the tree declares) and `rust-toolchain.toml`.
+4. `cargo deny check`: new licences or advisories are the owner's decision.
+5. `script/golden`, review the diff of the answers and the vectors; the contract tests; and a read of what the new
+   server allows in restricted mode.
 
 ## Tests
 
@@ -115,7 +167,11 @@ new server allows in restricted mode.
   rate, cancel, the time limit. The refusals before any git runs are the module `push` of `tests/policy.rs`.
 - `crates/devtabd/tests/git_hostile.rs` — the pinned server's reads of a view project with a hostile repository
   configuration run nothing (F13).
-- `crates/devtabd/tests/children.rs` — the server's process sees only descriptors 0–2.
+- `crates/devtabd/tests/children.rs` — a program the supervisor or the server inside it starts sees only descriptors
+  0–2.
+- `crates/devtabd/tests/server_in_process.rs` — the server inside the test's own process, started as `devtabd` starts
+  it (no test harness): the environment made the server's while the supervisor's own reads stay, and what a program
+  the server starts sees, compared with a server process.
 - `crates/devtab-cli/tests/help.rs` — every command and flag has help and examples; `--help` snapshots
   (`DEVTAB_UPDATE_SNAPSHOTS=1` writes them).
 - `crates/devtab-cli/tests/cli.rs` — `devtab` against a temporary `HOME`, a stand-in `launchctl` and a stand-in
@@ -159,7 +215,6 @@ HOME=$PWD/.state/try/home target/debug/devtabd --foreground     # a temporary HO
 HOME=$PWD/.state/try/home target/debug/devtab status
 ```
 
-With a temporary `HOME`, put `[server] binary = "<path>"` into its `Library/Application Support/DevTab.Dev/config.toml`
-and the allowed origin into `host.toml` (`devtab install-host --dev --extension-id <id> --browser-dir <folder>`
-writes it). Start `devtabd` with `SHELL` set to a stand-in script if you try `devtab env capture` or `devtab init`
+With a temporary `HOME`, put the allowed origin into its `Library/Application Support/DevTab.Dev/host.toml`
+(`devtab install-host --dev --extension-id <id> --browser-dir <folder>` writes it). Start `devtabd` with `SHELL` set to a stand-in script if you try `devtab env capture` or `devtab init`
 there, so that your own shell's startup files are not run.

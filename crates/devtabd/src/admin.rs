@@ -662,6 +662,7 @@ fn status(sup: &Supervisor) -> Status {
         },
         server_state: run_state_name(server.state).to_owned(),
         server_version: server.version,
+        server_commit: Some(devtab_server_client::pin::UPSTREAM_COMMIT.to_owned()),
         projects: lock(&sup.config).projects.len(),
         browser_connections: sup.browser_slots.in_use(),
         problems,
@@ -723,8 +724,9 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
             "ok",
             "server",
             format!(
-                "openidea-server {} running, handshake passed",
-                server.version.unwrap_or_default()
+                "openidea-server {} running inside devtabd (OpenIDEA commit {}), handshake passed",
+                server.version.unwrap_or_default(),
+                devtab_server_client::pin::UPSTREAM_COMMIT
             ),
         )),
         ServerRunState::Restarting => checks.push(check("warn", "server", "restarting")),

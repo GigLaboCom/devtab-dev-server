@@ -28,8 +28,8 @@ target/debug/devtab-probe shell                 # a console: "method {json}" per
   no browser is found or started); the companion's git sees an identity of the tool's, an ssh agent socket of the
   run's and a GPG home of the run's. Links are on with `outside = "confirm"`, written into the configuration as
   `devtab integrate on url --outside confirm` would leave them — registering the scheme is what an isolated run never
-  does. Everything is removed afterwards (`--keep` keeps it, to read the journal). The pinned server comes from
-  `--server`, `DEVTAB_TEST_SERVER` or `.state/test-server`; without one (`--no-server`) what needs it is skipped.
+  does. Everything is removed afterwards (`--keep` keeps it, to read the journal). The server is inside that
+  `devtabd`.
 - **`--installed`: the companion installed on this machine.** The relay and the extension are those of the
   installed host manifest (`host.toml`; `--relay`, `--origin` to choose). For the owner, on their machine or in a
   virtual machine with a clean user. The tool configures nothing: no `devtab trust`, `devtab integrate` or

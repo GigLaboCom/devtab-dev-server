@@ -2,8 +2,8 @@
 //! what the server's history misses — what a restore overwrites, what changes while the companion is stopped, a
 //! batch of more than 400 paths — so that the repeat of probe К3 loses nothing; a CRLF file restored from an
 //! "External change" stays CRLF; a purge empties the project's history folders and the server opens the project
-//! again. Every wait polls with a generous limit: nothing depends on how fast the machine is. Needs
-//! `DEVTAB_TEST_SERVER`.
+//! again. Every wait polls with a generous limit: nothing depends on how fast the machine is. The server runs in a
+//! process of its own (`common::test_server`).
 
 #![allow(
     clippy::unwrap_used,
@@ -14,11 +14,11 @@
 
 mod common;
 
-use common::{TempDir, real_server};
+use common::TempDir;
 use devtab_companion_api::admin::AdminRequest;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{ProjectClass, ProjectRunState, ServerRunState, Via};
-use devtab_server_client::spawn::ServerEnv;
+use devtab_server_client::setup::ServerEnv;
 use devtabd::api::conn::Conn;
 use devtabd::api::{handle_frame, text_hash};
 use devtabd::clock::{Clock, SystemClock};
@@ -51,18 +51,16 @@ impl Live {
         devtabd::dirs::prepare(&layout).unwrap();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
+        let server_log = layout.logs().join("server.log");
         let env = ServerEnv {
-            binary: binary.to_path_buf(),
             home: home.to_path_buf(),
             tmpdir: std::env::temp_dir(),
             server_home: layout.server_home(),
-            stderr_log: layout.logs().join("server.log"),
         };
         let slot: Arc<OnceLock<Weak<Supervisor>>> = Arc::new(OnceLock::new());
         let events = slot.clone();
         let manager = ServerManager::new(
-            env,
-            clock.clone(),
+            common::stdio_server(binary, env, server_log),
             log.clone(),
             Arc::new(move |window, event| {
                 if let Some(sup) = events.get().and_then(Weak::upgrade) {
@@ -87,7 +85,7 @@ impl Live {
         let sup = Supervisor::new(layout, config, server, clock, log, None);
         let _ = slot.set(Arc::downgrade(&sup));
         let weak = Arc::downgrade(&sup);
-        manager.set_on_ready(Box::new(move |_| {
+        manager.set_on_ready(Box::new(move || {
             if let Some(s) = weak.upgrade() {
                 s.open_all();
             }
@@ -247,9 +245,7 @@ fn server_point_with(
 
 #[test]
 fn k3_again_with_a_stop_in_between_nothing_is_lost() {
-    let Some(binary) = real_server("k3_again_with_a_stop_in_between_nothing_is_lost") else {
-        return;
-    };
+    let binary = common::test_server();
     let dir = TempDir::new("history-k3");
     let root = common::fixture(&dir.path().join("fx"));
     std::fs::write(root.join("r.txt"), "v1\n").unwrap();
@@ -340,11 +336,7 @@ fn k3_again_with_a_stop_in_between_nothing_is_lost() {
 
 #[test]
 fn a_batch_of_more_than_400_paths_is_topped_up_and_a_purge_empties_the_history() {
-    let Some(binary) =
-        real_server("a_batch_of_more_than_400_paths_is_topped_up_and_a_purge_empties_the_history")
-    else {
-        return;
-    };
+    let binary = common::test_server();
     let dir = TempDir::new("history-topup");
     let root = common::fixture(&dir.path().join("fx"));
     let mut live = Live::start(&binary, dir.path(), &root);
@@ -450,11 +442,7 @@ fn a_batch_of_more_than_400_paths_is_topped_up_and_a_purge_empties_the_history()
 /// that deleted one (the commit's folder, as the server lists it, does not have the file).
 #[test]
 fn every_point_says_whether_its_text_is_kept_as_the_pinned_server_answers() {
-    let Some(binary) =
-        real_server("every_point_says_whether_its_text_is_kept_as_the_pinned_server_answers")
-    else {
-        return;
-    };
+    let binary = common::test_server();
     let dir = TempDir::new("history-content");
     let root = common::fixture(&dir.path().join("fx"));
     common::git_ok(&root, &["rm", "-q", "latin1.txt"]);

@@ -2,23 +2,17 @@
 #
 # Takes the pinned server's golden answers and the contract's vectors again, on the fixture repository and on
 # neutral paths: crates/devtab-server-client/tests/golden/<version>/ and contract/companion-api-v1/vectors/.
-# Run it when the pin is raised (with a new server) or when the fixture or an answer changes on purpose, then
-# review the diff.
+# Run it when the pin is raised (a new `rev` of the server's crates in Cargo.toml) or when the fixture or an answer
+# changes on purpose, then review the diff.
 #
-#   DEVTAB_TEST_SERVER=<path to the pinned openidea-server> script/golden
+#   script/golden
 
 set -euo pipefail
 
 root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 cd "$root"
-if [[ -z "${DEVTAB_TEST_SERVER:-}" && -f .state/test-server ]]; then
-  DEVTAB_TEST_SERVER="$(head -n 1 .state/test-server)"
-fi
-if [[ -z "${DEVTAB_TEST_SERVER:-}" ]]; then
-  echo "golden: set DEVTAB_TEST_SERVER to the pinned openidea-server" >&2
-  exit 1
-fi
-export DEVTAB_TEST_SERVER DEVTAB_UPDATE_GOLDEN=1 DEVTAB_UPDATE_VECTORS=1
-cargo test --locked -p devtab-server-client --test golden
+export DEVTAB_UPDATE_GOLDEN=1 DEVTAB_UPDATE_VECTORS=1
+cargo build --locked -p devtab-server --bin devtab-server-stdio
+cargo test --locked -p devtab-server --test golden
 cargo test --locked -p devtabd --test contract
 git status --short -- crates/devtab-server-client/tests/golden contract/companion-api-v1/vectors

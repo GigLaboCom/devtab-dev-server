@@ -2,8 +2,8 @@
 //! smudge and process filters, an external diff, text conversion, hooks (a hooks folder and hooks defined in the
 //! config), and a signature verifier with `log.showSignature` on a commit with a forged signature — is read through
 //! every method that sends an allowed `vcs_*` command to the pinned server (§4.10), and none of those programs runs.
-//! Plain git on the same repository runs them (checked first, so that the test proves something). Needs
-//! `DEVTAB_TEST_SERVER`; git here never reads the machine's configuration.
+//! Plain git on the same repository runs them (checked first, so that the test proves something). The server runs in
+//! a process of its own (`common::test_server`); git here never reads the machine's configuration.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,10 +14,10 @@
 
 mod common;
 
-use common::{TempDir, git_ok, plain_git, real_server};
+use common::{TempDir, git_ok, plain_git};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{ProjectClass, ProjectRunState, ServerRunState, Via};
-use devtab_server_client::spawn::ServerEnv;
+use devtab_server_client::setup::ServerEnv;
 use devtabd::api::conn::Conn;
 use devtabd::api::handle_frame;
 use devtabd::clock::{Clock, SystemClock};
@@ -111,11 +111,7 @@ fn hostile(dir: &Path, root: &Path, marks: &Path) {
 
 #[test]
 fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
-    let Some(binary) =
-        real_server("a_view_project_s_reads_run_nothing_its_repository_configuration_names")
-    else {
-        return;
-    };
+    let binary = common::test_server();
     let dir = TempDir::new("hostile");
     let root = common::fixture(&dir.path().join("fx"));
     let marks = dir.path().join("marks");
@@ -138,14 +134,17 @@ fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
     devtabd::dirs::prepare(&layout).unwrap();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
+    let server_log = layout.logs().join("server.log");
     let env = ServerEnv {
-        binary,
         home: dir.path().to_path_buf(),
         tmpdir: std::env::temp_dir(),
         server_home: layout.server_home(),
-        stderr_log: layout.logs().join("server.log"),
     };
-    let manager = ServerManager::new(env, clock.clone(), log.clone(), Arc::new(|_, _| {}));
+    let manager = ServerManager::new(
+        common::stdio_server(&binary, env, server_log),
+        log.clone(),
+        Arc::new(|_, _| {}),
+    );
     let mut config = Config::default();
     config.limits.disk_floor_bytes = 0;
     config.projects.push(ProjectEntry {
@@ -159,7 +158,7 @@ fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
     let server: Arc<dyn ServerApi> = manager.clone();
     let sup = Supervisor::new(layout, config, server, clock, log, None);
     let weak = Arc::downgrade(&sup);
-    manager.set_on_ready(Box::new(move |_| {
+    manager.set_on_ready(Box::new(move || {
         if let Some(s) = weak.upgrade() {
             s.open_all();
         }

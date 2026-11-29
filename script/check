@@ -6,24 +6,13 @@
 #
 #   script/check
 #
-# The tests that need the pinned openidea-server (golden answers, contract vectors, end to end) run when
-# DEVTAB_TEST_SERVER names the binary, and print SKIPPED otherwise; its SHA-256 must match
-# pins/openidea-server.toml. A local default can live in .state/test-server (one line: the path; ignored by git).
+# The tests that need the server (golden answers, contract vectors, end to end) always run: the server is built
+# from its source with the workspace (crates/devtab-server), and each such test runs it in a process of its own.
 
 set -euo pipefail
 
 root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 cd "$root"
-
-if [[ -z "${DEVTAB_TEST_SERVER:-}" && -f .state/test-server ]]; then
-  DEVTAB_TEST_SERVER="$(head -n 1 .state/test-server)"
-fi
-if [[ -n "${DEVTAB_TEST_SERVER:-}" ]]; then
-  export DEVTAB_TEST_SERVER
-  echo "check: tests run against the pinned server at $DEVTAB_TEST_SERVER"
-else
-  echo "check: DEVTAB_TEST_SERVER is not set: the tests that need the pinned server are SKIPPED"
-fi
 
 step() { echo; echo "== $*"; }
 

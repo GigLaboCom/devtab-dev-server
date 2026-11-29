@@ -10,7 +10,7 @@ Checks, and prints one line per check (ok, warn or fail):
   \- the launchd agent\*(Aqs file and whether launchd has it loaded;
   \- the Native Messaging host manifests in each browser and the extension ids they allow (a development id is a warning);
   \- the relay and the supervisor binaries;
-  \- from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the server\*(Aqs state, version and pin, that the server trusts nothing, whether sandboxed processes can be recognised, that this version has no confirmation window, whether writing is paused (and by whom), whether the page\*(Aqs requests are off, the captured environment, trusted folders that moved, each project\*(Aqs state, class and volume.
+  \- from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the server\*(Aqs state, version and commit, that the server trusts nothing, whether sandboxed processes can be recognised, that this version has no confirmation window, whether writing is paused (and by whom), whether the page\*(Aqs requests are off, the captured environment, trusted folders that moved, each project\*(Aqs state, class and volume.
 .PP
 With \-\-commit <PATH|ID>, it also checks a writable project\*(Aqs commit: it prints the environment git and the hooks get (the PATH folders and the variable names), the hooks present, and runs the project\*(Aqs pre\-commit hook the way a commit would — `git hook run pre\-commit`, with a temporary index holding HEAD, within the commit\*(Aqs time limit — and prints what it printed. When the hook cannot find a program, it names it and says how to add its folder. The hook really runs: whatever it does, it does.
 .PP

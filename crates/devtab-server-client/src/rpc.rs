@@ -1,6 +1,6 @@
-//! JSON-RPC 2.0 with `Content-Length` framing over the server's stdio, on plain threads: one reader thread routes
-//! answers to waiting callers, `event` notifications to a callback and `channel` values to streams; the server's
-//! own requests (`plugin_secret`) are answered `null`.
+//! JSON-RPC 2.0 with `Content-Length` framing over the server's channel (in memory inside `devtabd`, a process's stdio
+//! in the tests), on plain threads: one reader thread routes answers to waiting callers, `event` notifications to a
+//! callback and `channel` values to streams; the server's own requests (`plugin_secret`) are answered `null`.
 
 use crate::commands::{Command, Window};
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ pub const MAX_BODY: usize = 256 * 1024 * 1024;
 /// A failed request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerError {
-    /// The server's stdio is closed (it exited or was stopped).
+    /// The server's channel is closed (it ended or was stopped).
     Closed,
     /// No answer in time.
     Timeout,
@@ -252,13 +252,13 @@ impl Client {
         }
     }
 
-    /// Closes the server's stdin — its normal signal to stop. Requests after this fail with `Closed`.
+    /// Closes the server's input — its normal signal to stop. Requests after this fail with `Closed`.
     pub fn close_input(&self) {
         *lock(&self.shared.writer) = Box::new(io::sink());
         self.shared.closed.store(true, Ordering::SeqCst);
     }
 
-    /// Whether the server's stdio has closed.
+    /// Whether the server's channel has closed.
     pub fn is_closed(&self) -> bool {
         self.shared.closed.load(Ordering::SeqCst)
     }

@@ -3,7 +3,9 @@
 //! `tests/golden/0.1.44/`. A change in the shape of an answer fails here before it reaches the supervisor.
 //! `DEVTAB_UPDATE_GOLDEN=1` (script/golden) writes them again; the writes of files in `tests/golden/0.1.44-writes/`.
 //! Also: what the restricted server refuses, and that it snapshots a symlink's target (the gap S6 closes in the
-//! supervisor). Needs `DEVTAB_TEST_SERVER`.
+//! supervisor). Each test runs the companion's start-up of the server in a process of its own
+//! (`devtab-server-stdio`): the server's library keeps state for the whole process. The answers live with the
+//! client, in `crates/devtab-server-client/tests/golden/`.
 
 #![allow(
     clippy::unwrap_used,
@@ -19,7 +21,8 @@ use devtab_server_client::commands::{ConfigKey, Rev, SearchQuery};
 use devtab_server_client::handshake::handshake;
 use devtab_server_client::pin::Pin;
 use devtab_server_client::rpc::{read_message, write_message};
-use devtab_server_client::spawn::{ServerEnv, spawn};
+use devtab_server_client::setup::ServerEnv;
+use devtab_server_client::stdio::spawn;
 use devtab_server_client::{AbsPath, Command, StreamItem, Window};
 use serde_json::{Map, Value, json};
 use std::io::BufReader;
@@ -34,14 +37,14 @@ fn workspace() -> PathBuf {
         .unwrap()
 }
 
-fn server() -> Option<PathBuf> {
-    let p = std::env::var_os("DEVTAB_TEST_SERVER")
-        .map(PathBuf::from)
-        .filter(|p| p.is_file());
-    if p.is_none() {
-        eprintln!("SKIPPED golden tests: set DEVTAB_TEST_SERVER to the pinned openidea-server");
-    }
-    p
+/// The companion's start-up of the server as a program of its own.
+fn server() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_devtab-server-stdio"))
+}
+
+/// The golden answers, kept with the client.
+fn goldens() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../devtab-server-client/tests/golden")
 }
 
 struct Scratch(PathBuf);
@@ -69,14 +72,12 @@ fn scratch(label: &str) -> (Scratch, PathBuf, PathBuf) {
     (Scratch(dir.clone()), dir, repo)
 }
 
-fn env_for(dir: &Path, binary: &Path) -> ServerEnv {
+fn env_for(dir: &Path) -> ServerEnv {
     std::fs::create_dir_all(dir.join("home")).unwrap();
     ServerEnv {
-        binary: binary.to_path_buf(),
         home: dir.join("home"),
         tmpdir: std::env::temp_dir(),
         server_home: dir.join("server-home"),
-        stderr_log: dir.join("server.log"),
     }
 }
 
@@ -171,20 +172,19 @@ fn result_or_error(r: Result<Value, devtab_server_client::ServerError>) -> Value
 
 #[test]
 fn golden_answers_of_the_pinned_server() {
-    let Some(binary) = server() else { return };
+    let binary = server();
     let (_keep, dir, repo) = scratch("golden");
     let update = std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden")
-        .join(Pin::pinned().version);
+    let golden = goldens().join(Pin::pinned().version);
     if update {
         let _ = std::fs::remove_dir_all(&golden);
         std::fs::create_dir_all(&golden).unwrap();
     }
     let (events_tx, events_rx) = mpsc::channel::<Value>();
     let running = spawn(
-        &env_for(&dir, &binary),
-        &Pin::pinned(),
+        &binary,
+        &env_for(&dir),
+        &dir.join("server.log"),
         Box::new(move |_, e| {
             let _ = events_tx.send(e);
         }),
@@ -408,9 +408,9 @@ struct Raw {
 
 impl Raw {
     fn start(dir: &Path, binary: &Path) -> Self {
-        let env = env_for(dir, binary);
+        let env = env_for(dir);
         let stderr = std::fs::File::create(dir.join("raw-server.log")).unwrap();
-        let mut child = devtab_server_client::spawn::child_command(binary, &env.vars(), stderr)
+        let mut child = devtab_server_client::stdio::child_command(binary, &env.vars(), stderr)
             .arg("--stdio")
             .spawn()
             .unwrap();
@@ -448,7 +448,7 @@ impl Raw {
 
 #[test]
 fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
-    let Some(binary) = server() else { return };
+    let binary = server();
     let (_keep, dir, repo) = scratch("raw");
     let mut raw = Raw::start(&dir, &binary);
     let root = repo.to_string_lossy().into_owned();
@@ -502,19 +502,18 @@ fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
 /// Also: a save keeps CRLF, and a character the encoding cannot hold is refused with nothing written.
 #[test]
 fn golden_answers_of_the_writes() {
-    let Some(binary) = server() else { return };
+    let binary = server();
     let (_keep, dir, repo) = scratch("golden-writes");
     let update = std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden")
-        .join(format!("{}-writes", Pin::pinned().version));
+    let golden = goldens().join(format!("{}-writes", Pin::pinned().version));
     if update {
         let _ = std::fs::remove_dir_all(&golden);
         std::fs::create_dir_all(&golden).unwrap();
     }
     let running = spawn(
-        &env_for(&dir, &binary),
-        &Pin::pinned(),
+        &binary,
+        &env_for(&dir),
+        &dir.join("server.log"),
         Box::new(|_, _| {}),
         Box::new(|| {}),
     )

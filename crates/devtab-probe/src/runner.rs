@@ -41,12 +41,6 @@ pub fn run(
     if contract.is_none() {
         notes.push("the contract was not found: answers were not checked against it".to_owned());
     }
-    if target.is_isolated() && !target.has_server {
-        notes.push(
-            "the isolated companion ran without the pinned server (set DEVTAB_TEST_SERVER or --server): what needs it was skipped"
-                .to_owned(),
-        );
-    }
     let coverage = crate::report::CoverageReport::new(&seen.coverage, &seen.methods, contract);
     Report {
         coverage,

@@ -457,11 +457,26 @@ confirmation window at a time; three cancels of links within ten minutes turn li
 
 ## The server
 
-`openidea-server` is an external binary pinned by version and SHA-256 (`pins/openidea-server.toml`); a binary with
-another hash is not run, and a server reporting another version, lacking a command, or trusting anything is not
-used. It runs with an explicit environment (nothing inherited, no login shell), its own state folder, `umask 077`,
-and sees only file descriptors 0–2 of the supervisor. It is sent only the commands of a fixed enum. Its settings
-file (in its own state folder) is written by the supervisor before every start: EditorConfig off.
+`openidea-server` runs inside `devtabd`: it is built from OpenIDEA's source at one commit (the `rev` of its crates in
+`Cargo.toml`, recorded with every dependency in `Cargo.lock`) and started by the companion's own code on a thread and
+a runtime of its own; the supervisor talks to it only through its protocol, over an in-memory channel, and sends
+only the commands of a fixed enum. A server reporting another version, lacking a command, or trusting anything is
+not used. The start-up skips what upstream's own program does for a process of its own: it reads no login shell,
+extends no `PATH`, trusts no folder named in the environment, applies no project's `devcontainer.json`, and never
+ends the process. Its environment is the process's, set once at the start of `devtabd` (before any thread) to an
+explicit set — the fixed `PATH`, `HOME`, `TMPDIR`, `LANG`, its state folder and three settings of its own — so git
+and the language servers it starts see that set and nothing of launchd's or the terminal's environment; the
+supervisor keeps its own environment apart for its own git and the programs it starts. The server has its own state
+folder and `umask 077`; the programs it starts get none of the supervisor's descriptors (everything is
+close-on-exec). Its settings file (in its own state folder) is written by the supervisor before it starts:
+EditorConfig off.
+
+The policy does not depend on where the server runs: the page talks only to the supervisor, and what it may do is
+the supervisor's table of methods and commands. What one process changes is the failure: a panic of the server's
+thread, its loop ending, or a server that stops answering ends `devtabd` (exit code 70, the reason in the journal
+and the debug log), and launchd or the relay starts it again — the server's library keeps state for the whole
+process, so only a new process has a clean server. A single command that takes longer than 30 seconds is refused
+as before.
 
 ## What the companion keeps
 
@@ -539,6 +554,8 @@ registrations with Launch Services.
 - The install number is found by comparing the bytes of the extension's settings files, whose format is the browser's
   own (LevelDB); a number compressed or split by the browser is not found, and the person then chooses the profile.
 - The server parses every file of an added repository with the person's rights; a vulnerability in it is reachable
-  by a hostile repository.
+  by a hostile repository. Inside `devtabd`, such a vulnerability runs in the supervisor's process: memory that only
+  the supervisor held (its sockets, its configuration) is within its reach, which a separate server process did not
+  have.
 - Tests in this repository show gaps of the pinned server (it reads outside a project if asked, it snapshots
   symlink targets); the companion closes them with its own checks.
