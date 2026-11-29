@@ -196,3 +196,16 @@
   and `devtab doctor` show the links: on, stopped, the helper there and known to the system, whether another
   application claims the scheme. A debug build can name a stand-in for the confirmation window of links
   (`DEVTAB_CONFIRMER`). `packaging/install-dev.sh` installs the helper of links too (unregistered).
+- Push from the Projects page (§6.9). New API methods (additive, announced in `welcome.methods`): `git.outgoing`
+  (what a push of the current branch would send and where; the guarded git, no network) and `git.push` (the current
+  branch to its upstream, or to the branch of the same name with `--set-upstream`; never forced, never `--no-verify`,
+  never tags; streamed output with credentials in addresses written `***`; cancellable; `limits.pushTimeoutMs`,
+  `limits.minPushIntervalMs`). The `push-*` errors are now sent, with `data` (`push-auth-failed`, `push-needs-input`
+  and `push-network` also carry `output`; `push-remote-ambiguous` carries `command`); `hook-failed` and
+  `hook-tool-missing` also name `pre-push`. No question ever reaches the page: `GIT_TERMINAL_PROMPT=0`, no askpass, no
+  input, no terminal — a push that would ask is `push-needs-input` with the command for the terminal. Pushing is the
+  only time the companion uses the network.
+- The first push of a project to a remote's address needs the person: the companion's window (none yet) or the new
+  command `devtab push-allow [remote]` in the project's folder; `devtab push-forget [remote]` forgets it. The
+  permission names the remote and a hash of its push address after `insteadOf`/`pushInsteadOf` (a new address asks
+  again) and is forgotten when the project is made read-only, its trusted folder removed, or the project removed.

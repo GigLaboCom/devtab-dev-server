@@ -103,6 +103,13 @@ new server allows in restricted mode.
   signing with a stand-in signing program, locks, stale selections, a repository whose configuration names programs.
   git there never reads the machine's configuration: `Harness::git_isolated` gives the companion's git the test's
   home folder and no system file; `common::plain_git` does the same for the test's own git.
+- `crates/devtabd/tests/git_push.rs` — the push, only ever to a bare repository in the test's folder (`file://`):
+  the upstream and `--set-upstream`, the rules that choose a remote, several remotes, a detached HEAD, a stale page,
+  not a fast-forward, a server hook, a failing `pre-push`, a push that wants to ask (a stand-in `ssh` through
+  `core.sshCommand`, no network: what it sees — no askpass, no input, no terminal), credentials redacted in the
+  stream, the errors and the journal, the first push and its permission (scripted window, `devtab push-allow`, a new
+  address, forgotten on read-only, untrust, remove, `devtab push-forget`), the bounded list of `git.outgoing`, the
+  rate, cancel, the time limit. The refusals before any git runs are the module `push` of `tests/policy.rs`.
 - `crates/devtabd/tests/git_hostile.rs` — the pinned server's reads of a view project with a hostile repository
   configuration run nothing (F13).
 - `crates/devtabd/tests/children.rs` — the server's process sees only descriptors 0–2.

@@ -11,7 +11,9 @@
    write and the space they may take.
 7. [Committing, rolling back, undoing a commit](committing.md) — what is committed, what the hooks see, every error
    you can meet and what to do.
-8. [Local history](history.md) — where the versions come from, what is kept, where and how much, "while I was
+8. [Pushing](push.md) — what goes and where, the first push to a remote (`devtab push-allow`), credentials and why
+   nothing asks on the page, the network, every error and what to do.
+9. [Local history](history.md) — where the versions come from, what is kept, where and how much, "while I was
    away", restoring a version, deleting the history and excluding paths, every refusal and what to do.
 
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

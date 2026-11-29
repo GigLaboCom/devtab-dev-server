@@ -4,7 +4,8 @@ The companion lets a browser page read local repositories and edit files in the 
 page is treated as the least trusted part: it may be compromised, so everything it asks for is checked by the
 supervisor `devtabd`, and everything it may do is written down here. It writes only in writable ("mine") projects:
 files, through the write policy below, after keeping a copy; and commits, rollbacks and undone commits with the
-person's own git (below, "Committing"). It pushes nothing in this version.
+person's own git (below, "Committing"); and pushes the current branch with the person's git and credentials (below,
+"Pushing") — the only time the companion uses the network.
 
 ## Who may talk to the companion
 
@@ -38,6 +39,8 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
 - **Writing files** in a writable project only: save, create, create a folder, rename (below, "Writing files").
 - **Committing** in a writable project only: commit what the page checked, roll files back, undo the last commit
   that was not pushed. A commit runs the repository's hooks, as a commit in a terminal does (below, "Committing").
+- **Pushing** in a writable project only: the current branch to its upstream, never forced, never skipping
+  `pre-push`, never tags; the first push to a remote's address waits for the person (below, "Pushing").
 - **Restoring from history** in a writable project only, through the write policy, after a copy of what is there;
   **asking** to delete a project's history, which only the person decides (below, "Local history").
 - **Nothing is run when reading**, in any project. The server runs in restricted mode: no language servers, no hooks;
@@ -177,6 +180,35 @@ the captured `PATH`) as a program. `git.commit`, `git.rollback` and `git.undoCom
 - **The journal** records a commit's id, how many files, whether hooks were skipped and how many index entries were
   kept; for rollback and undo, how many files — never paths, messages, output, identities or environment values.
   Recent commit messages are kept for the page in `messages/` (0600), not in the journal.
+
+## Pushing
+
+- **What goes** is decided by the supervisor: the current branch to its upstream (`branch.<name>.remote` and
+  `.merge`, a remote of the repository and a branch), or without one to the branch of the same name on
+  `branch.<name>.pushRemote`, `remote.pushDefault`, the only remote or `origin`, setting the upstream. The page names
+  nothing but what it saw (`expect`: HEAD, the remote's name, the branch — anything else is `stale-selection`): no
+  address, refspec, flag or other branch. The command is `git -c core.askPass= push --porcelain --no-follow-tags
+  --recurse-submodules=no [--set-upstream] <remote> refs/heads/<branch>:refs/heads/<target>`; a test checks that no
+  `--force*`, `--no-verify`, `--tags`, `--mirror`, `--all`, `--delete`, `--prune` or `+` refspec is ever built.
+- **What runs**: the person's whole configuration, as a push in a terminal — the `pre-push` hook, `core.sshCommand`,
+  the credential helper — with the composed environment of the commit's hooks, `LC_MESSAGES=C`, stdin from
+  `/dev/null`, in a session of its own without a controlling terminal (nothing can wait on `/dev/tty`), within
+  `limits.pushTimeoutMs` (5 minutes) and cancellable (SIGTERM to everything it started, SIGKILL after five seconds).
+  `git.outgoing` reads what would go with the guarded git, which runs nothing a repository's configuration names.
+- **No question reaches the page**: `GIT_TERMINAL_PROMPT=0`, `GIT_ASKPASS` and `SSH_ASKPASS` unset, `core.askPass`
+  emptied, `SSH_ASKPASS_REQUIRE=never`. A push that needs an answer is `push-needs-input` with the command for the
+  terminal. A window of the system (the keychain, an agent) may still appear.
+- **Credentials never reach the page or the journal**: every address with a user or a password in git's output is
+  written `scheme://***@host/…` (also a bare `user:password@host`) before it is streamed or put in an error; the
+  stream is redacted in whole words, so an address is never cut in two. The journal records the branch, the remote's
+  name, the number of commits and the outcome — never an address or an output.
+- **The first push of a project to a remote** waits for the person: the companion's window (none in this version:
+  `confirmation-unavailable` naming `devtab push-allow <remote>`, which the person runs in the project's folder). The
+  permission is kept for (project id, remote's name, push addresses after `insteadOf` and `pushInsteadOf`) as a hash in
+  `config.toml` — never the address — so a changed address asks again (S14). It is forgotten when the project stops
+  being writable (made read-only, its trusted folder removed), is removed, or by `devtab push-forget`.
+- **Rates**: one git operation per project at a time, one push per project in `limits.minPushIntervalMs` (10 s), the
+  write rate; not while writing is paused.
 
 ## Local history
 
@@ -431,7 +463,8 @@ file (in its own state folder) is written by the supervisor before every start: 
 ## What the companion keeps
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
-captured environment and what the person added to it, the browser settings, whether Open With is on and its file
+captured environment and what the person added to it, the permissions to push — a remote's name and a hash of its
+address, the browser settings, whether Open With is on and its file
 types, whether links are on and what they do outside the projects), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
 stopped links), `open-files.json` (the open files:
@@ -441,13 +474,19 @@ included), `snapshots/` (the companion's copies — before each write, baseline,
 and `known.json`: when the companion last watched a project, the gaps, the paths it saw as regular files or as
 symlinks), `journal/` (actions: time, method,
 project id, outcome; for a change of class: before, after, how it was confirmed; for a trusted folder: its id; for a
-write: how many files and the rule that marks a file as running code — no paths, no names, no contents), `logs/` (debug log without paths or
+write: how many files and the rule that marks a file as running code; for a push: the branch, the remote's name and
+how many commits — no paths, no addresses, no names, no contents), `logs/` (debug log without paths or
 contents; the server's own log may hold paths), `messages/` (the last 20 commit messages of each project, for the
 page), `run/` (sockets, lock, `git/` with the temporary index of a commit in progress). Outside it, only when Open
 With or links are on: `~/Applications/DevTab.Dev/DevTab.Dev Open.app` and `DevTab.Dev Link.app` and their
 registrations with Launch Services.
 
 ## Named risks
+
+- Once the person allowed pushes of a project to a remote, a compromised page can commit there (see below) and push
+  without anyone at the keyboard — also a secret it read from any project, written into a file first. The person's
+  `pre-push` hook still runs; the push is journaled. The proposal to check outgoing lines for the values of secret
+  files before a push is not built (the person has not accepted it).
 
 - A compromised extension page can read every added project, secrets included, and could carry what it read away
   by opening a web address.

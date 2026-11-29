@@ -6,7 +6,7 @@ runs for reading stays restricted and commits nothing. In a read-only ("view") p
 (`not-mine`), and the companion runs no git of its own there at all.
 
 There is no confirmation before a commit: the commit panel shows the branch, the author, what is checked and which
-hooks will run, and **Undo commit** takes a commit back as long as it was not pushed. This version does not push.
+hooks will run, and **Undo commit** takes a commit back as long as it was not pushed. Pushing: [Pushing](push.md).
 
 ## What is committed
 
