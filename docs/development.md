@@ -86,7 +86,16 @@ How it runs (`crates/devtab-server`, `crates/devtabd/src/server.rs`):
   starts its server, its sockets open and the server `restarting` meanwhile; a server that ran longer than a minute
   before it failed starts the count again.
   A single command over 30 s is refused as before (`internal`). A debug build's server panics on purpose when
-  `DEVTAB_TEST_PANIC_MS` is in `devtabd`'s environment (the tests of that path).
+  `DEVTAB_TEST_PANIC_MS` is in `devtabd`'s environment (the tests of that path). To see the same in a release build,
+  turn on debug assertions for `devtabd`'s own crate only (the server's crates stay as released):
+  `cargo build --release --config 'profile.release.package.devtabd.debug-assertions=true' -p devtabd -p devtab-host
+  -p devtab-cli -p devtab-open`, then start that `devtabd` in a temporary `HOME` with `DEVTAB_TEST_PANIC_MS=4000`: it
+  ends with exit code 70.
+
+The debug build's linker warns `__eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact
+unwind table`: the debug `devtabd` has about 30 MB of unwind tables, and for the functions whose entry lies past
+16 MB the compact table cannot point at it, so the unwinder finds it by scanning the section — a panic there is
+slower to unwind, not lost. The release build's tables are about 5 MB and it does not warn.
 
 Tests that need the server always run. Each one runs it in a process of its own — `devtab-server-stdio`, the same
 start-up over stdio, given the same environment — because the library's counters are shared by the whole process:
