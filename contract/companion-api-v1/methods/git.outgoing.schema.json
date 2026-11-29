@@ -1,0 +1,136 @@
+{
+  "method": "git.outgoing",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Parameters naming a project.",
+    "properties": {
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project"
+    ],
+    "title": "ProjectParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "OutgoingCommit": {
+        "additionalProperties": false,
+        "description": "One commit a push would send.",
+        "properties": {
+          "author": {
+            "description": "The author's name.",
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "short": {
+            "description": "The abbreviated id, as git abbreviates it in this repository.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The first line of the message.",
+            "type": "string"
+          },
+          "timeMs": {
+            "description": "The author's time.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha",
+          "short",
+          "summary",
+          "author",
+          "timeMs"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.outgoing`: what a push of the current branch would send and where — read with the companion's own git,\nguarded (nothing a repository's configuration names runs), without touching the network.",
+    "properties": {
+      "allowed": {
+        "description": "The person already allowed pushes of this project to this remote's address (the companion's window or\n`devtab push-allow`); when false, the first `git.push` asks in the companion's window, or — without a\nwindow — answers `confirmation-unavailable` naming the command.",
+        "type": "boolean"
+      },
+      "behindAtLastFetch": {
+        "description": "Commits of the upstream the branch does not have, as of the person's last fetch (the companion does not\nfetch); null without an upstream.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "branch": {
+        "description": "The current branch.",
+        "type": "string"
+      },
+      "commits": {
+        "description": "The commits that would go, newest first: `@{upstream}..HEAD`, or without an upstream (or before the first\nfetch of it) `HEAD --not --remotes`; at most 100.",
+        "items": {
+          "$ref": "#/$defs/OutgoingCommit"
+        },
+        "type": "array"
+      },
+      "headSha": {
+        "description": "HEAD (null on a branch without commits); `git.push` takes it back in `expect.headSha`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "host": {
+        "description": "The host of the remote's push address (null for a local path or `file://`); never credentials.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "more": {
+        "description": "There are more than the ones listed.",
+        "type": "boolean"
+      },
+      "remote": {
+        "description": "The remote's name.",
+        "type": "string"
+      },
+      "setUpstream": {
+        "description": "The push sets the upstream (`--set-upstream`): the branch has none yet.",
+        "type": "boolean"
+      },
+      "target": {
+        "description": "The branch on the remote the push updates (the upstream's, or the same name).",
+        "type": "string"
+      },
+      "upstream": {
+        "description": "The upstream as git names it (`origin/main`); null when the branch has none.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "branch",
+      "remote",
+      "target",
+      "setUpstream",
+      "commits",
+      "more",
+      "allowed"
+    ],
+    "title": "Outgoing",
+    "type": "object"
+  },
+  "scope": "mine",
+  "summary": "What a push of the current branch would send and where: the remote, the branch on it, whether the upstream is set, the outgoing commits (at most 100), whether the person already allowed pushes there. Reads only; no network."
+}

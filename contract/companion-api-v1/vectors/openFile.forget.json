@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 106,
+      "id": 112,
       "method": "openFile.forget",
       "params": {
         "file": "f_<ID>"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 106,
+      "id": 112,
       "result": {},
       "type": "result"
     }

@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 92,
+      "id": 98,
       "method": "openFile.claim",
       "params": {
         "token": "<TOKEN>"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 92,
+      "id": 98,
       "result": {
         "column": null,
         "displayPath": "~/notes/todo.md",
@@ -26,7 +26,7 @@
   },
   {
     "request": {
-      "id": 93,
+      "id": 99,
       "method": "openFile.claim",
       "params": {
         "token": "<TOKEN>"
@@ -38,13 +38,13 @@
         "code": "not-found",
         "message": "no such opening: it was claimed already, it expired, or it is for another extension"
       },
-      "id": 93,
+      "id": 99,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 94,
+      "id": 100,
       "method": "openFile.claim",
       "params": {
         "token": "x"
@@ -59,7 +59,7 @@
         },
         "message": "a token is 32 lowercase hexadecimal characters"
       },
-      "id": 94,
+      "id": 100,
       "type": "error"
     }
   }

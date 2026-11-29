@@ -12,6 +12,8 @@ Every command's help, as `devtab <command> --help` prints it.
 - [`devtab list`](#devtab-list)
 - [`devtab trust`](#devtab-trust)
 - [`devtab untrust`](#devtab-untrust)
+- [`devtab push-allow`](#devtab-push-allow)
+- [`devtab push-forget`](#devtab-push-forget)
 - [`devtab env`](#devtab-env)
   - [`devtab env capture`](#devtab-env-capture)
   - [`devtab env show`](#devtab-env-show)
@@ -62,6 +64,11 @@ inside a folder writable. The page can only ask; what it asks outside trusted fo
 companion's window, which this version does not have yet (the page then shows the command to run
 instead).
 
+Pushing from the page sends the current branch to its remote with your git and your credentials, and
+is the only time the companion uses the network. The first push of a project to a remote needs your
+permission: `devtab push-allow` in the project's folder (the companion's window, in a later
+version).
+
 It is three programs: `devtabd`, the supervisor, which runs the pinned openidea-server in its
 restricted mode and decides what the browser may do; `devtab-host`, the relay Chrome starts for the
 extension; and `devtab`, this command line. Everything they keep is in ~/Library/Application
@@ -71,6 +78,7 @@ Commands by group:
   Setting up:       init, install-host
   Projects:         add, read-only, remove, list
   Trusted folders:  trust, untrust
+  Push:             push-allow, push-forget
   Environment:      env capture, env show, env path-add, env keep
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
@@ -93,6 +101,9 @@ Commands:
   trust            Trust a folder: projects added inside it are writable without asking; or list
                    trusted folders
   untrust          Stop trusting a folder; projects writable only through it become read-only
+  push-allow       Let the page push the project of the current folder to a remote (the first push
+                   needs it)
+  push-forget      Forget the page's permissions to push the project of the current folder
   env              The environment git and its hooks run with: capture it, show it, add folders and
                    variables
   history          The local history of your projects: delete a project's, choose what the
@@ -227,9 +238,9 @@ Classes:
   also save,
          create and rename files — never secrets or anything under .git, a copy kept before each
          write — and
-         commit, roll back and undo a commit with your git; a commit runs the repository's hooks.
-         Later companion
-         versions add push.
+         commit, roll back and undo a commit with your git; a commit runs the repository's hooks —
+         and push
+         (the first push to each remote after `devtab push-allow`).
 An added project with --write becomes writable. A project you made read-only (`devtab read-only`)
 stays read-only inside a trusted folder until you run --write.
 
@@ -474,6 +485,81 @@ Examples:
   $ devtab untrust Work
 
 Exit codes: 0 done; 1 no such trusted folder; 4 the companion is not running.
+```
+
+## devtab push-allow
+
+```text
+Allows the extension's Projects page to push the project of the current folder (a writable one) to a
+remote: the remote you name, or the one a push of the current branch goes to — its upstream's
+remote, or for a branch without one `branch.<name>.pushRemote`, `remote.pushDefault`, the only
+remote, `origin`. A push sends the current branch only, never forced, never skipping the pre-push
+hook, never tags, with your git's own credentials (its credential helper, your ssh agent); nothing
+ever asks for a password on the page.
+
+The permission is for the remote's push address as it is now, after `url.<base>.insteadOf` and
+`pushInsteadOf`: when the address changes (you change it, a file your git configuration includes
+changes it), the next push needs your permission again. It is forgotten when the project is made
+read-only (`devtab read-only`, the page's "read-only", the trusted folder that made it writable
+removed), when it is removed, and by `devtab push-forget`. Without it, the page's first push answers
+with this command; the companion's window will ask instead in a later version.
+
+What changes on this machine: config.toml keeps the remote's name and a hash of its push address
+(never the address, which may carry a token).
+
+To undo: `devtab push-forget` in the project's folder.
+
+Usage: devtab push-allow [REMOTE]
+
+Arguments:
+  [REMOTE]
+          The remote's name (default: the remote a push of the current branch goes to)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Allow pushes to the remote the current branch goes to:
+  $ cd ~/work/shop && devtab push-allow
+
+  Allow pushes to the remote named upstream:
+  $ cd ~/work/shop && devtab push-allow upstream
+
+Exit codes: 0 done (or already allowed); 3 refused (not in a writable project, no such remote, no
+remote can be chosen); 4 the companion is not running.
+```
+
+## devtab push-forget
+
+```text
+Forgets what `devtab push-allow` (or the companion's window) allowed for the project of the current
+folder: the permission for the remote you name, or every one. The page's next push to such a remote
+needs your permission again. Pushes already made are not touched.
+
+What changes on this machine: the project's permissions leave config.toml.
+
+To undo: `devtab push-allow` in the project's folder.
+
+Usage: devtab push-forget [REMOTE]
+
+Arguments:
+  [REMOTE]
+          The remote's name (default: every remote of the project)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Forget every permission of the project you are in:
+  $ cd ~/work/shop && devtab push-forget
+
+  Forget only the one for origin:
+  $ cd ~/work/shop && devtab push-forget origin
+
+Exit codes: 0 done (also when there was nothing to forget); 3 refused (not in a writable project); 4
+the companion is not running.
 ```
 
 ## devtab env

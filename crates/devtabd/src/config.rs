@@ -1,8 +1,8 @@
 //! `config.toml` (0600): the projects with their canonical roots and classes, the ids of removed projects (a
 //! project added again gets its id back), the trusted folders, the environment captured from the login shell and
 //! what the person added to it (`devtab env path-add`, `devtab env keep`, also per project), the server binary and
-//! the deletion policy, the setting of open files (`[files]`). Versioned. The open files themselves are kept apart,
-//! in `open-files.json` (`crate::open_files`).
+//! the deletion policy, the permissions to push (`[push_allowed]`), the setting of open files (`[files]`). Versioned.
+//! The open files themselves are kept apart, in `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::admin::{BrowserKind, ExtensionChannel, LinkOutside, WhenClosed};
 use devtab_companion_api::layout::Layout;
@@ -44,6 +44,10 @@ pub struct Config {
     /// exclude`), by project id; kept while the id is remembered.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub history_exclude: BTreeMap<String, Vec<String>>,
+    /// The person's permissions for the page to push (§6.9, S14), by project id: each for a remote's name and its
+    /// push address (`crate::git::allow`). Forgotten when the project stops being writable or is removed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub push_allowed: BTreeMap<String, Vec<PushAllowed>>,
     /// Open files (`devtab open`): whether the ones that run by themselves are writable (`edit`, the default) or
     /// read-only (`read`); `devtab files policy` changes it.
     #[serde(default, skip_serializing_if = "FilesSection::is_default")]
@@ -238,6 +242,18 @@ impl ProjectEnv {
     }
 }
 
+/// A permission to push: a remote's name and a hash of its push address(es) as git resolves them, so that the
+/// configuration never holds an address (one may carry a token). How it was given (`window` or `terminal`) and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushAllowed {
+    pub remote: String,
+    /// SHA-256 (hex) of the push addresses, one per line, after `insteadOf` and `pushInsteadOf`.
+    pub address: String,
+    pub via: String,
+    pub allowed_ms: u64,
+}
+
 /// A trusted folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -285,6 +301,7 @@ impl Default for Config {
             removed: Vec::new(),
             locations: Vec::new(),
             history_exclude: BTreeMap::new(),
+            push_allowed: BTreeMap::new(),
             files: FilesSection::default(),
             browser: BrowserSection::default(),
             integration: IntegrationSection::default(),

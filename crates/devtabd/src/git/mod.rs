@@ -4,8 +4,8 @@
 //! Two ways to run it:
 //!
 //! - **full** — the person's whole configuration, as in their terminal: only `add` into the temporary index, the
-//!   commit itself and `git hook run` of `devtab doctor --commit` (filters, fsmonitor, hooks and signing run there,
-//!   as they would in a terminal);
+//!   commit itself, `git hook run` of `devtab doctor --commit` (filters, fsmonitor, hooks and signing run there,
+//!   as they would in a terminal) and the push (`pre-push`, `core.sshCommand`, the credential helper);
 //! - **guarded** — everything else (`read-tree`, `apply --cached`, `write-tree`, `rev-parse`, `ls-tree`, `reset`,
 //!   `branch -r --contains`, `log` with an explicit format, `checkout` of a deleted file): with the `-c` options of
 //!   the server's restricted git and more (S12) — fsmonitor off, hooks in a folder that cannot exist, the clean,
@@ -15,13 +15,19 @@
 //!
 //! Modules: `run` (process group, limit, cancel, streaming), `patch` (the patch HEAD → disk of chosen hunks),
 //! `tempindex` (the commit's index in the supervisor's own folder), `commit`, `realindex` (the person's index after a
-//! commit), `undo`, `rollback`, `errors` (git's failures as the API's codes), `messages` (recent commit messages).
+//! commit), `undo`, `rollback`, `errors` (git's failures as the API's codes), `messages` (recent commit messages);
+//! for a push (§6.9): `push` (where it goes, its run, its failures), `outgoing` (what it would send), `allow` (the
+//! person's permissions), `redact` (credentials out of git's output).
 
+pub mod allow;
 pub mod commit;
 pub mod errors;
 pub mod messages;
+pub mod outgoing;
 pub mod patch;
+pub mod push;
 pub mod realindex;
+pub mod redact;
 pub mod rollback;
 pub mod run;
 pub mod tempindex;
@@ -201,6 +207,7 @@ impl Git {
             limit: GUARDED_LIMIT,
             cancel: None,
             keep: GUARDED_KEEP,
+            session: false,
         };
         run::run(&self.program, &spec, &mut |_| {}).map_err(|_| GitError::Start)
     }
@@ -263,6 +270,34 @@ impl Git {
             limit,
             cancel,
             keep,
+            session: false,
+        };
+        run::run(&self.program, &spec, on_output).map_err(|_| GitError::Start)
+    }
+
+    /// A push with the person's whole configuration (the `pre-push` hook, `core.sshCommand`, the credential
+    /// helper), in a session of its own without a terminal, git's own messages in English (`LC_MESSAGES=C`; they
+    /// are parsed, and `LC_CTYPE` stays the person's), streamed to `on_output`. Nothing is added to `args`.
+    pub fn push_run(
+        &self,
+        args: &[OsString],
+        limit: Duration,
+        cancel: Option<&AtomicBool>,
+        keep: usize,
+        on_output: &mut dyn FnMut(&[u8]),
+    ) -> Result<Output, GitError> {
+        let mut env = self.env_with(None, false);
+        env.retain(|(k, _)| k != "LC_MESSAGES");
+        env.push(("LC_MESSAGES".into(), "C".into()));
+        let spec = Spec {
+            args: args.to_vec(),
+            env: &env,
+            cwd: &self.root,
+            stdin: None,
+            limit,
+            cancel,
+            keep,
+            session: true,
         };
         run::run(&self.program, &spec, on_output).map_err(|_| GitError::Start)
     }
@@ -301,6 +336,7 @@ impl Git {
             limit: GUARDED_LIMIT,
             cancel: None,
             keep: 1 << 20,
+            session: false,
         };
         let out = run::run(&self.program, &spec, &mut |_| {}).map_err(|_| GitError::Start)?;
         match out.code {

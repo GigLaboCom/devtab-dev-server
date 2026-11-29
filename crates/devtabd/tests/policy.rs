@@ -89,12 +89,15 @@ fn methods_outside_the_allowlist_do_not_exist_for_the_browser() {
     for method in [
         // Stage 5 added file.save, file.create, folder.create, file.rename and file.delete (see `writes`); stage 6
         // added git.commit, git.rollback, git.undoCommit and git.messages (see `git_write.rs`); stage 7 added
-        // history.restore and history.requestPurge (see `history`). No push, no amend, no explicit index, no purge
-        // or label without the person.
+        // history.restore and history.requestPurge (see `history`); stage 6a git.outgoing and git.push (see
+        // `push`, `git_push.rs`). No force, fetch or pull, no amend, no explicit index, no purge or label without
+        // the person.
+        "git.forcePush",
+        "git.fetch",
+        "git.pull",
         "file.write",
         "file.remove",
         "folder.delete",
-        "git.push",
         "git.amend",
         "git.stage",
         "git.unstage",
@@ -763,6 +766,101 @@ fn a_fake_server_is_only_ever_sent_commands_of_the_enum() {
                 && !name.starts_with("term_")
                 && (!name.contains("save") || guarded_write)
         );
+    }
+}
+
+/// The push's refusals (§6.9, §4.8, gate З6а), each before any git runs and without a server command; what git
+/// answers is in `git_push.rs`.
+mod push {
+    use super::common::{Harness, PROJECT};
+    use serde_json::{Value, json};
+
+    fn params() -> Value {
+        json!({"project": PROJECT, "expect": {"headSha": "0".repeat(40), "remote": "origin", "branch": "main"}})
+    }
+
+    #[test]
+    fn a_view_project_refuses_outgoing_and_push() {
+        let h = Harness::new("push-view");
+        assert_eq!(
+            h.code("git.outgoing", json!({"project": PROJECT})),
+            "not-mine"
+        );
+        assert_eq!(h.code("git.push", params()), "not-mine");
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn an_unknown_project_is_not_found() {
+        let h = Harness::mine("push-unknown");
+        let mut p = params();
+        p["project"] = json!("p_zzzzzzzzzz");
+        assert_eq!(h.code("git.push", p), "not-found");
+        assert_eq!(
+            h.code("git.outgoing", json!({"project": "p_zzzzzzzzzz"})),
+            "not-found"
+        );
+    }
+
+    #[test]
+    fn a_push_while_writing_is_paused_is_refused() {
+        let h = Harness::mine("push-paused");
+        h.git_isolated(true);
+        h.sup.set_paused(true);
+        assert_eq!(h.code("git.push", params()), "paused");
+        h.sup.set_paused(false);
+        assert_ne!(h.code("git.push", params()), "paused");
+        assert!(h.server.calls().is_empty());
+    }
+
+    #[test]
+    fn one_git_operation_per_project_at_a_time() {
+        let h = Harness::mine("push-turn");
+        h.git_isolated(true);
+        let turn = h.sup.git_turn(PROJECT).unwrap();
+        let e = h.error("git.push", params());
+        assert_eq!(e.code.as_str(), "rate-limited");
+        assert!(e.data.unwrap()["retryAfterMs"].is_u64());
+        drop(turn);
+        assert_ne!(h.code("git.push", params()), "rate-limited");
+    }
+
+    #[test]
+    fn one_push_per_project_in_ten_seconds() {
+        let h = Harness::mine("push-interval");
+        h.git_isolated(true);
+        assert_eq!(h.sup.limits.min_push_interval_ms, 10_000);
+        h.sup.push_starts(PROJECT);
+        h.clock.advance(4_000);
+        let e = h.error("git.push", params());
+        assert_eq!(e.code.as_str(), "rate-limited");
+        assert_eq!(e.data.unwrap()["retryAfterMs"], 6_000);
+        h.clock.advance(6_000);
+        assert_ne!(h.code("git.push", params()), "rate-limited");
+    }
+
+    #[test]
+    fn the_write_rate_counts_pushes() {
+        let h = Harness::mine_with("push-rate", |c| c.limits.writes_per_second = 1);
+        h.git_isolated(true);
+        let _ = h.code("git.push", params());
+        assert_eq!(h.code("git.push", params()), "rate-limited");
+    }
+
+    #[test]
+    fn parameters_name_only_what_the_page_saw() {
+        let h = Harness::mine("push-params");
+        for bad in [
+            json!({"project": PROJECT}),
+            json!({"project": PROJECT, "expect": {"headSha": "HEAD", "remote": "origin", "branch": "main"}}),
+            json!({"project": PROJECT, "expect": {"headSha": "0".repeat(40), "remote": "origin\n", "branch": "main"}}),
+            json!({"project": PROJECT, "expect": {"headSha": "0".repeat(40), "remote": "origin", "branch": "main"}, "force": true}),
+            json!({"project": PROJECT, "expect": {"headSha": "0".repeat(40), "remote": "origin", "branch": "main"}, "refspec": "+main:main"}),
+            json!({"project": PROJECT, "expect": {"headSha": "0".repeat(40), "remote": "origin", "branch": "main", "url": "https://x"}}),
+        ] {
+            assert_eq!(h.code("git.push", bad.clone()), "invalid-params", "{bad}");
+        }
+        assert!(h.server.calls().is_empty());
     }
 }
 

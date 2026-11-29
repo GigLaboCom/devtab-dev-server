@@ -108,6 +108,9 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
         Origin::Terminal => "The command line asks",
         Origin::Link => "A link — from a web page, a message or another program — asks",
     };
+    if asked == Asked::Push {
+        return Err(NotShown("a push is shown by push_prompt"));
+    }
     if asked == Asked::OpenLink {
         if last.is_empty() {
             return Err(NotShown("the file has no name"));
@@ -126,7 +129,7 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
         });
     }
     let (title, action) = match asked {
-        Asked::OpenLink => unreachable!("answered above"),
+        Asked::OpenLink | Asked::Push => unreachable!("answered above"),
         Asked::AddProject => ("Add a project?", "to add a project"),
         Asked::MakeWritable => ("Make a project writable?", "to make a project writable"),
         Asked::TrustFolder => ("Trust a folder?", "to trust a folder"),
@@ -191,7 +194,8 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
             "Writable (\"mine\"): the page can change, create and rename files here — files that run code too \
              (hooks, .envrc, package.json); only .git and secrets stay closed, and a copy of each file is kept before \
              it is written. The page can also commit here: a commit runs this repository's hooks with the \
-             environment captured from your login shell. Later companion versions also push."
+             environment captured from your login shell. Pushing to a remote needs your permission once per \
+             remote."
                 .to_owned()
         }
         Asked::TrustFolder => {
@@ -209,7 +213,7 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
              not touched."
                 .to_owned()
         }
-        Asked::CaptureEnv | Asked::OpenLink => String::new(),
+        Asked::CaptureEnv | Asked::OpenLink | Asked::Push => String::new(),
     });
     if let Some(parent) = &subject.offer_trust_parent {
         lines.push(format!(
@@ -224,6 +228,58 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
         title: title.into(),
         lines,
         answer: last,
+    })
+}
+
+/// What the first push of a project to a remote shows (§6.9).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PushFacts {
+    /// The project's folder, `~`-shortened.
+    pub display_path: String,
+    pub remote: String,
+    /// The push address, credentials replaced by `***`.
+    pub address: String,
+    pub branch: String,
+    /// The branch on the remote.
+    pub target: String,
+    pub commits: u32,
+}
+
+/// The content of the confirmation of a first push: the page asks, the project, the remote with its host and path,
+/// the branches, the number of commits, and what saying yes allows.
+pub fn push_prompt(origin: Origin, facts: &PushFacts) -> Result<Prompt, NotShown> {
+    let path = show_path(&facts.display_path)?;
+    let address = show_path(&facts.address).map_err(|_| {
+        NotShown("the remote's address has control, invisible or bidirectional characters")
+    })?;
+    let from = match origin {
+        Origin::Browser => "The extension's Projects page asks",
+        Origin::Terminal => "The command line asks",
+        Origin::Link => return Err(NotShown("a link never pushes")),
+    };
+    let s = if facts.commits == 1 { "" } else { "s" };
+    Ok(Prompt {
+        title: "Push to a remote repository?".into(),
+        lines: vec![
+            format!("{from} to push a project for the first time to this remote."),
+            format!("  Folder:         {path}"),
+            format!("  Remote:         {}", escape(&facts.remote)),
+            format!("  Address:        {address}"),
+            format!(
+                "  Branch:         {} → {}/{}",
+                escape(&facts.branch),
+                escape(&facts.remote),
+                escape(&facts.target)
+            ),
+            format!("  Commits:        {}", facts.commits),
+            format!(
+                "Pushing sends commits off this computer, under your name, with your git's credentials. If you allow \
+                 it, the page can push this project to this address again without asking, until the project is made \
+                 read-only or removed, or you run `devtab push-forget`. {} commit{s} would go now.",
+                facts.commits
+            ),
+        ],
+        answer: facts.remote.clone(),
     })
 }
 
@@ -407,6 +463,38 @@ mod tests {
         assert!(prompt(Origin::Link, Asked::OpenLink, &hidden).is_err());
     }
 
+    /// What the person reads before the first push of a project to a remote.
+    #[test]
+    fn the_content_of_a_push_s_confirmation() {
+        let facts = PushFacts {
+            display_path: "~/work/shop".into(),
+            remote: "origin".into(),
+            address: "https://***@example.invalid/team/shop.git".into(),
+            branch: "main".into(),
+            target: "main".into(),
+            commits: 2,
+        };
+        let p = push_prompt(Origin::Browser, &facts).unwrap();
+        assert_eq!(p.title, "Push to a remote repository?");
+        assert_eq!(
+            p.lines[..6],
+            [
+                "The extension's Projects page asks to push a project for the first time to this remote.",
+                "  Folder:         ~/work/shop",
+                "  Remote:         origin",
+                "  Address:        https://***@example.invalid/team/shop.git",
+                "  Branch:         main → origin/main",
+                "  Commits:        2",
+            ]
+        );
+        assert_eq!(p.answer, "origin");
+        let bidi = PushFacts {
+            address: "https://example.invalid/a\u{202E}b".into(),
+            ..facts
+        };
+        assert!(push_prompt(Origin::Browser, &bidi).is_err());
+    }
+
     /// The text of a confirmation, as a snapshot: what the person reads for a nested root with programs named.
     #[test]
     fn the_content_of_a_confirmation() {
@@ -436,7 +524,8 @@ mod tests {
             "Writable (\"mine\"): the page can change, create and rename files here — files that run code too \
              (hooks, .envrc, package.json); only .git and secrets stay closed, and a copy of each file is kept before \
              it is written. The page can also commit here: a commit runs this repository's hooks with the \
-             environment captured from your login shell. Later companion versions also push.",
+             environment captured from your login shell. Pushing to a remote needs your permission once per \
+             remote.",
             "  [ ] Trust all projects in ~/work/mono/packages (not ticked)",
         ];
         assert_eq!(p.lines, expected);

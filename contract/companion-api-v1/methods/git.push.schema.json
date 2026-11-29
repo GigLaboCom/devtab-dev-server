@@ -1,0 +1,98 @@
+{
+  "method": "git.push",
+  "params": {
+    "$defs": {
+      "PushExpect": {
+        "additionalProperties": false,
+        "description": "What the page showed when the person chose Push (from `git.outgoing`).",
+        "properties": {
+          "branch": {
+            "description": "The current branch (`git.outgoing.branch`).",
+            "type": "string"
+          },
+          "headSha": {
+            "description": "HEAD (`git.outgoing.headSha`).",
+            "type": "string"
+          },
+          "remote": {
+            "description": "The remote's name (`git.outgoing.remote`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "headSha",
+          "remote",
+          "branch"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.push` parameters: only what the page saw. The remote, the branches and every flag are the companion's.",
+    "properties": {
+      "expect": {
+        "$ref": "#/$defs/PushExpect"
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "expect"
+    ],
+    "title": "PushParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.push`.",
+    "properties": {
+      "branch": {
+        "description": "The local branch.",
+        "type": "string"
+      },
+      "pushed": {
+        "description": "The commits that went (0 when the remote branch was up to date).",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "remote": {
+        "description": "The remote's name.",
+        "type": "string"
+      },
+      "setUpstream": {
+        "description": "The upstream was set by this push.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "pushed",
+      "remote",
+      "branch",
+      "setUpstream"
+    ],
+    "title": "Pushed",
+    "type": "object"
+  },
+  "scope": "mine",
+  "stream": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "One `stream` frame of `git.push`: output of git, the `pre-push` hook and the remote, in the order it came,\nwith credentials in addresses replaced by `***`.",
+    "properties": {
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "title": "PushOutput",
+    "type": "object"
+  },
+  "summary": "Pushes the current branch to its upstream (or, without one, sets it) with the person's own git and credentials: never forced, never skipping `pre-push`, never tags. The first push of a project to a remote's address waits for the person's permission. Streams git's output with credentials replaced by `***`; cancellable."
+}

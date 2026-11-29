@@ -21,9 +21,9 @@ use devtab_companion_api::methods::{
     Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, Created, CreatedVia,
     Deleted, DiffSides, Empty, EnvCaptured, FileHistory, FileRestored, FileSaved, FileText,
     FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject,
-    LocationMode, LocationSummary, OpenFileSummary, PendingOpens, ProjectClass, ProjectStateResult,
-    ProjectSummary, RequestAdded, Restored, RolledBack, Saved, SearchDone, SearchFile,
-    ServerRunState, TreeList, UndoneCommit, Via, Written,
+    LocationMode, LocationSummary, OpenFileSummary, Outgoing, PendingOpens, ProjectClass,
+    ProjectStateResult, ProjectSummary, Pushed, RequestAdded, Restored, RolledBack, Saved,
+    SearchDone, SearchFile, ServerRunState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_server_client::spawn::ServerEnv;
 use devtabd::api::conn::Conn;
@@ -138,6 +138,8 @@ fn check_type(method: &str, frame: &Value) {
         "git.commit" => serde_json::from_value::<CommitResult>(result).is_ok(),
         "git.rollback" => serde_json::from_value::<RolledBack>(result).is_ok(),
         "git.undoCommit" => serde_json::from_value::<UndoneCommit>(result).is_ok(),
+        "git.outgoing" => serde_json::from_value::<Outgoing>(result).is_ok(),
+        "git.push" => serde_json::from_value::<Pushed>(result).is_ok(),
         "git.messages" => serde_json::from_value::<CommitMessages>(result).is_ok(),
         "history.restore" => serde_json::from_value::<Restored>(result).is_ok(),
         "history.requestPurge" => serde_json::from_value::<Empty>(result).is_ok(),
@@ -370,10 +372,7 @@ fn contract_vectors_of_every_method() {
         ("history.file", p("docs/readme.md")),
         ("history.file", p("link-in")),
         ("history.project", json!({"project": PROJECT, "limit": 10})),
-        (
-            "git.push",
-            json!({"project": PROJECT, "expect": {"headSha": head}}),
-        ),
+        ("git.amend", json!({"project": PROJECT})),
     ];
     let mut server_point = None;
     for (method, params) in calls {
@@ -395,8 +394,8 @@ fn contract_vectors_of_every_method() {
         if !stream.is_empty() {
             vector["stream"] = Value::Array(stream.into_iter().map(normalise).collect());
         }
-        // A method this companion does not offer (push comes later) is filed under its error.
-        let file = if method == "git.push" {
+        // A method this companion does not offer is filed under its error.
+        let file = if method == "git.amend" {
             "unknown-method"
         } else {
             method
@@ -647,6 +646,116 @@ fn contract_vectors_of_every_method() {
             .or_default()
             .push(json!({"request": request, "response": normalise(response)}));
     }
+    // Push, to a bare repository in the test's folder (`file://`; addresses in the stream written `<HOME>`): what
+    // would go, the first push without a window, `devtab push-allow` in the project's folder, the push, a stale
+    // page, nothing left to go.
+    let remote = dir.path().join("remote.git");
+    let plain = |cwd: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("/usr/bin/git")
+            .args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", dir.path().join(".no-home"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    plain(
+        dir.path(),
+        &["init", "-q", "--bare", "-b", "main", "remote.git"],
+    );
+    let remote = remote.canonicalize().unwrap();
+    plain(
+        &root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("file://{}", remote.display()),
+        ],
+    );
+    let homes: Vec<String> = [dir.path().to_path_buf(), dir.path().canonicalize().unwrap()]
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    let neutral = |v: Value| -> Value {
+        let mut text = v.to_string();
+        for h in &homes {
+            text = text.replace(h.as_str(), "<HOME>");
+        }
+        serde_json::from_str(&text).unwrap()
+    };
+    let push_vector =
+        |vectors: &mut BTreeMap<String, Vec<Value>>, run: &mut Run, method: &str, params: Value| {
+            let (request, response, stream) = run.call(method, params);
+            check_type(method, &response);
+            let mut vector =
+                json!({"request": request, "response": neutral(normalise(response.clone()))});
+            if let Some(first) = stream.first() {
+                // git writes to two pipes: how its output is cut into frames differs from run to run, so the
+                // vector holds it as one frame.
+                let text: String = stream
+                    .iter()
+                    .map(|f| f["data"]["text"].as_str().unwrap_or_default())
+                    .collect();
+                let mut one = first.clone();
+                one["data"]["text"] = json!(text);
+                vector["stream"] = neutral(json!([one]));
+            }
+            vectors.entry(method.to_owned()).or_default().push(vector);
+            response
+        };
+    let o = push_vector(
+        &mut vectors,
+        &mut run,
+        "git.outgoing",
+        json!({"project": PROJECT}),
+    );
+    let expect = json!({"project": PROJECT, "expect": {"headSha": o["result"]["headSha"],
+                        "remote": "origin", "branch": o["result"]["branch"]}});
+    push_vector(&mut vectors, &mut run, "git.push", expect.clone());
+    let allowed = devtabd::admin::handle(
+        &run.sup,
+        &devtab_companion_api::admin::AdminRequest::PushAllow { remote: None },
+        &devtabd::admin::AdminCaller {
+            cwd: Some(root.clone()),
+        },
+        &devtabd::confirm::UnavailableConfirmer,
+    );
+    assert!(
+        matches!(
+            allowed,
+            devtab_companion_api::admin::AdminResponse::Ok { .. }
+        ),
+        "{allowed:?}"
+    );
+    push_vector(
+        &mut vectors,
+        &mut run,
+        "git.outgoing",
+        json!({"project": PROJECT}),
+    );
+    push_vector(
+        &mut vectors,
+        &mut run,
+        "git.push",
+        json!({"project": PROJECT,
+        "expect": {"headSha": "0".repeat(40), "remote": "origin", "branch": o["result"]["branch"]}}),
+    );
+    push_vector(&mut vectors, &mut run, "git.push", expect.clone());
+    push_vector(
+        &mut vectors,
+        &mut run,
+        "git.outgoing",
+        json!({"project": PROJECT}),
+    );
     // Classes and trusted folders; `project.remove` last.
     let fx = dir.path().join("fx");
     let classes: Vec<(&str, Value)> = vec![

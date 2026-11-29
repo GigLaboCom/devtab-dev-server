@@ -326,6 +326,23 @@ pub fn new_process_group(command: &mut std::process::Command) {
     command.process_group(0);
 }
 
+/// Starts the child of `command` in a new session of its own (`setsid`): its pid is the session's and the process
+/// group's id, as with [`new_process_group`], and it has no controlling terminal — nothing it starts (ssh, a
+/// credential helper) can open `/dev/tty` and wait there for an answer nobody gives.
+pub fn new_session(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure runs in the child between fork and exec and calls only `setsid`, which is
+    // async-signal-safe, and reads `errno` on failure.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Sends SIGKILL to a process group (one the supervisor started with its own group); `pgid` must be positive.
 pub fn kill_group(pgid: i32) {
     if pgid > 1 {

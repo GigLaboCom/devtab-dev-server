@@ -1,6 +1,6 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
-//! resume-requests, doctor (and its dry run of a project's `pre-commit` hook), journal, open files (open, list,
+//! push-allow, push-forget, resume-requests, doctor (and its dry run of a project's `pre-commit` hook), journal, open files (open, list,
 //! forget, policy), the browser an opening starts (detect, set, show), what it does without a page and the system's
 //! entries "Open With" and links (integrate: status, on, off), stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
@@ -170,6 +170,28 @@ pub fn handle(
             "history-include",
             changed(sup.history_exclude(project, pattern, true, &ctx)),
         ),
+        AdminRequest::PushAllow { remote } => {
+            let answer = push_allow(sup, caller, remote.as_deref());
+            if let Ok(a) = &answer {
+                note = Some((
+                    None,
+                    Some(a.id.clone()),
+                    json!({"remote": crate::git::redact::redact(&a.remote), "changed": a.changed}),
+                ));
+            }
+            ("push-allow", changed(answer))
+        }
+        AdminRequest::PushForget { remote } => {
+            let answer = push_forget(sup, caller, remote.as_deref());
+            if let Ok(f) = &answer {
+                note = Some((
+                    None,
+                    Some(f.id.clone()),
+                    json!({"forgotten": f.remotes.len()}),
+                ));
+            }
+            ("push-forget", changed(answer))
+        }
         AdminRequest::ResumeRequests => {
             sup.requests.resume();
             ("resume-requests", ok(json!({ "resumed": true })))
@@ -377,6 +399,127 @@ fn files_policy(sup: &Supervisor, executes: Option<FileMode>) -> AdminResponse {
 /// environment, a temporary index holding HEAD in `GIT_INDEX_FILE`, its own process group, the commit's time limit —
 /// and reports what it printed and, when it could not find a program, which. Only in a writable project: in a
 /// read-only one the companion runs nothing.
+/// The writable project whose folder holds the caller's current folder (the deepest one).
+fn project_here(
+    sup: &Supervisor,
+    caller: &AdminCaller,
+    command: &str,
+) -> Result<crate::state::ProjectCtx, ChangeError> {
+    use devtab_companion_api::methods::ProjectClass;
+    let cwd = caller
+        .cwd
+        .as_deref()
+        .and_then(|c| std::fs::canonicalize(c).ok());
+    let id = cwd.and_then(|cwd| {
+        lock(&sup.config)
+            .projects
+            .iter()
+            .filter(|p| cwd.starts_with(&p.root))
+            .max_by_key(|p| p.root.components().count())
+            .map(|p| p.id.clone())
+    });
+    let Some(id) = id else {
+        return Err(ChangeError::Refused(format!(
+            "the current folder is not in a project the companion has; run it in the project's folder: cd <project> \
+             && devtab {command}"
+        )));
+    };
+    let project = sup.project(&id).map_err(ChangeError::Api)?;
+    if project.class != ProjectClass::Mine {
+        return Err(ChangeError::Refused(
+            "the project is read-only (view): the page cannot push from it; `devtab add --write` in its folder makes \
+             it writable"
+                .into(),
+        ));
+    }
+    Ok(project)
+}
+
+/// `devtab push-allow [remote]`: the page may push the project of the current folder to the remote at its push
+/// address as it is now (the remote a push of the current branch goes to, when none is named).
+fn push_allow(
+    sup: &Arc<Supervisor>,
+    caller: &AdminCaller,
+    remote: Option<&str>,
+) -> Result<devtab_companion_api::admin::PushAllowed, ChangeError> {
+    use crate::git::push;
+    let project = project_here(sup, caller, "push-allow")?;
+    let (git, _) = sup.git_for(&project).map_err(ChangeError::Api)?;
+    let failed = |_| ChangeError::Failed("git could not read the repository's remotes".into());
+    let (remote, urls) = if let Some(name) = remote {
+        let remotes = push::remotes_of(&git).map_err(failed)?;
+        if !remotes.iter().any(|r| r == name) {
+            return Err(ChangeError::Refused(format!(
+                "this repository has no remote named {}; its remotes: {}",
+                crate::git::redact::redact(name),
+                if remotes.is_empty() {
+                    "none".to_owned()
+                } else {
+                    remotes.join(", ")
+                }
+            )));
+        }
+        (name.to_owned(), push::urls_of(&git, name).map_err(failed)?)
+    } else {
+        let folder = crate::changes::shell_word(&sup.display(&project.root));
+        match push::resolve(&git, &folder) {
+            Ok(t) => (t.remote, t.urls),
+            Err(push::ResolveError::Api(e)) => {
+                return Err(ChangeError::Refused(format!(
+                    "{}; name the remote: devtab push-allow <remote>",
+                    e.message
+                )));
+            }
+            Err(push::ResolveError::Git(e)) => return Err(failed(e)),
+        }
+    };
+    if urls.is_empty() {
+        return Err(ChangeError::Refused(format!(
+            "the remote {remote} has no address to push to"
+        )));
+    }
+    let changed = sup
+        .allow_push(&project.id, &remote, &urls, "terminal")
+        .map_err(|e| ChangeError::Failed(format!("config.toml cannot be written: {e}")))?;
+    Ok(devtab_companion_api::admin::PushAllowed {
+        id: project.id.clone(),
+        display_path: sup.display(&project.root),
+        address: urls
+            .iter()
+            .map(|u| crate::git::push::shown_address(u))
+            .collect::<Vec<_>>()
+            .join(", "),
+        remote,
+        changed,
+    })
+}
+
+/// `devtab push-forget [remote]`: forgets the permissions of the project of the current folder (also of a project
+/// that is read-only now: there is none to forget then).
+fn push_forget(
+    sup: &Arc<Supervisor>,
+    caller: &AdminCaller,
+    remote: Option<&str>,
+) -> Result<devtab_companion_api::admin::PushForgotten, ChangeError> {
+    let project = match project_here(sup, caller, "push-forget") {
+        Ok(p) => p,
+        Err(ChangeError::Refused(m)) if m.starts_with("the project is read-only") => {
+            return Err(ChangeError::Refused(
+                "the project is read-only (view): it has no permission to push to forget".into(),
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    let remotes = sup
+        .forget_push(&project.id, remote)
+        .map_err(|e| ChangeError::Failed(format!("config.toml cannot be written: {e}")))?;
+    Ok(devtab_companion_api::admin::PushForgotten {
+        id: project.id.clone(),
+        display_path: sup.display(&project.root),
+        remotes,
+    })
+}
+
 fn doctor_commit(sup: &Arc<Supervisor>, key: &str) -> Result<CommitCheck, ChangeError> {
     use devtab_companion_api::methods::ProjectClass;
     let id = sup.find_project(key)?;

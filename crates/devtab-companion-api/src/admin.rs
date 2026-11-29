@@ -93,6 +93,18 @@ pub enum AdminRequest {
     HistoryExclude { project: String, pattern: String },
     /// Take an excluded pattern back.
     HistoryInclude { project: String, pattern: String },
+    /// Allow the page's pushes of the project in the caller's current folder to a remote (its name; `None`: the
+    /// remote a push of the current branch goes to) at the remote's push address as it is now.
+    PushAllow {
+        #[serde(default)]
+        remote: Option<String>,
+    },
+    /// Forget the permissions to push of the project in the caller's current folder: to one remote (its name), or
+    /// every one (`None`).
+    PushForget {
+        #[serde(default)]
+        remote: Option<String>,
+    },
     /// Accept the page's requests for a confirmation again (after three declines in ten minutes).
     ResumeRequests,
     /// Open a file for the extension's page (`path` absolute, as typed; the supervisor canonicalises it): writable
@@ -246,6 +258,29 @@ pub struct Added {
     /// Whether its class changed.
     #[serde(default)]
     pub changed: bool,
+}
+
+/// The answer of `push-allow`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushAllowed {
+    pub id: String,
+    pub display_path: String,
+    pub remote: String,
+    /// The push address as the permission names it, credentials replaced by `***`.
+    pub address: String,
+    /// False when it was already allowed.
+    pub changed: bool,
+}
+
+/// The answer of `push-forget`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushForgotten {
+    pub id: String,
+    pub display_path: String,
+    /// The remotes whose permission was forgotten.
+    pub remotes: Vec<String>,
 }
 
 /// One trusted folder of `trust-list`.

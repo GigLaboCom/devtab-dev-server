@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 90,
+      "id": 96,
       "method": "page.activity",
       "params": {
         "focusedAt": 1767225600000,
@@ -10,7 +10,7 @@
       "type": "call"
     },
     "response": {
-      "id": 90,
+      "id": 96,
       "result": {},
       "type": "result"
     }
