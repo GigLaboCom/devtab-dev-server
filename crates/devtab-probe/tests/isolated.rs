@@ -1,5 +1,5 @@
 //! The tool against a real supervisor in a temporary home folder: `hello` and `call` of its command line, and the
-//! automatic scenarios — `contract-params` among them — with the pinned server (`DEVTAB_TEST_SERVER`; SKIPPED without it) — every scenario passes,
+//! automatic scenarios — `contract-params` and `push-local` among them — with the pinned server (`DEVTAB_TEST_SERVER`; SKIPPED without it) — every scenario passes,
 //! except the checks that are known findings about the companion (listed below, each in the report of the task);
 //! and the report holds no file's content, no whole token, no home path.
 
@@ -137,6 +137,7 @@ fn the_automatic_scenarios_pass_against_the_real_supervisor() {
             "open-file",
             "link",
             "limits",
+            "push-local",
             "read-docs",
         ],
         &dir,
@@ -183,6 +184,7 @@ fn the_automatic_scenarios_pass_against_the_real_supervisor() {
         "TOKEN=dummy-value-for-a-probe",
         "not for the page",
         "changed in a terminal",
+        "probe-secret-7f3a",
     ] {
         assert!(
             !text.contains(content),

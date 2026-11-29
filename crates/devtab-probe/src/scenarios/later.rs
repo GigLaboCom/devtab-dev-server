@@ -1,11 +1,13 @@
-//! Written ahead for what the companion does not offer yet; each is skipped with one sentence until its method
-//! appears in `welcome`, and then runs by itself.
+//! Scenarios that need what an isolated run does not have: a real remote of the person's (the push scenarios,
+//! skipped without `--remote`), or what the companion does not offer yet (skipped with one sentence until its method
+//! appears in `welcome`, and then running by itself).
 //!
-//! - `push-https`, `push-ssh`, `push-hook`, `push-asks`, `push-locked-keychain` (Д9–Д13): after stage 6a; the
-//!   remote is a throwaway repository the person names with `--remote` (without it: skipped). The parameters follow
-//!   the plan of stage 6a (`git.push` with `project`; the errors `push-*` of the contract) and are checked against
-//!   the contract once it has the method.
-//! - `trash` (Д8): when `companion.state.deletePolicy` is `trash`.
+//! - `push-https`, `push-ssh`, `push-hook`, `push-asks`, `push-locked-keychain` (Д9–Д13): the owner's pushes to a
+//!   real remote — a throwaway repository the person names with `--remote` (without it: skipped). They follow the
+//!   contract of stage 6a: the page's commit, `devtab push-allow` in the project's folder as the person runs it (the
+//!   first push of a project to a remote needs it), `git.outgoing`, then `git.push` with what it gave. The same
+//!   flow on local bare repositories, without a person or the network, is `push-local` (`push.rs`).
+//! - `trash` (Д8), written ahead: when `companion.state.deletePolicy` is `trash`.
 
 use crate::scenario::{Cx, Flow, Kind, Meta, OrFail, Scenario};
 use serde_json::{Value, json};
@@ -69,13 +71,19 @@ pub fn all() -> Vec<Push> {
 
 impl Scenario for Push {
     fn meta(&self) -> Meta {
-        Meta::new(self.id, Some(self.probe), Kind::Later, self.summary)
-            .methods(&["git.push", "git.commit"])
+        let kind = if matches!(self.variant, Variant::LockedKeychain) {
+            Kind::Asks
+        } else {
+            Kind::Auto
+        };
+        Meta::new(self.id, Some(self.probe), kind, self.summary)
+            .methods(&["git.push", "git.outgoing", "git.commit"])
             .needs(&["server", "git", "--remote"])
             .tags(&["git", "push"])
             .changes()
     }
 
+    #[allow(clippy::too_many_lines)] // a scenario's steps, in their order
     fn run(&self, cx: &mut Cx) -> Flow<()> {
         let Some(remote) = cx.opts.remote.clone() else {
             return cx.skip("needs a throwaway remote repository: --remote <url>");
@@ -92,6 +100,17 @@ impl Scenario for Push {
         repo.write("notes.txt", "first\n").or_fail()?;
         repo.commit_all("First").or_fail()?;
         repo.git(&["remote", "add", "origin", &remote]).or_fail()?;
+        // A branch of its own on the throwaway remote, so that the scenarios and repeated runs never meet.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let branch = format!("devtab-probe/{}-{stamp}", self.id);
+        repo.git(&["checkout", "-q", "-b", &branch]).or_fail()?;
+        let shown = cx.redactor().text(&remote);
+        cx.undo(format!(
+            "git push {} --delete {branch}   # if the push went",
+            crate::scenario::shell_quote(&shown)
+        ));
         if matches!(self.variant, Variant::Hook) {
             repo.hook(
                 "pre-push",
@@ -100,12 +119,15 @@ impl Scenario for Push {
             .or_fail()?;
         }
         if matches!(self.variant, Variant::Asks) {
+            // ssh: a host key never seen, to be confirmed; https: no credential helper, so git would ask for a
+            // user name. Only this throwaway repository's configuration is changed.
             repo.git(&[
                 "config",
                 "core.sshCommand",
-                "ssh -o StrictHostKeyChecking=ask",
+                "ssh -o StrictHostKeyChecking=ask -o UserKnownHostsFile=/dev/null",
             ])
             .or_fail()?;
+            repo.git(&["config", "credential.helper", ""]).or_fail()?;
         }
         let p = cx.add(&repo, true)?;
         repo.write("notes.txt", "pushed by the probe\n").or_fail()?;
@@ -123,14 +145,38 @@ impl Scenario for Push {
                 return cx.skip("the keychain was not locked");
             }
         }
+        let undo = format!(
+            "cd {} && devtab push-forget",
+            crate::scenario::shell_quote(&repo.root.to_string_lossy())
+        );
+        let out = cx.person(&["push-allow"], &repo.root, Some(undo))?;
+        if cx.target.is_isolated() {
+            cx.ensure(
+                "devtab push-allow succeeds",
+                out.code == 0,
+                out.text().trim(),
+            )?;
+        }
+        let o = cx.ok("git.outgoing", json!({"project": p}))?;
+        cx.check(
+            "git.outgoing: the remote is origin, allowed, the page's commit outgoing",
+            o["remote"] == "origin"
+                && o["allowed"] == true
+                && o["commits"][0]["summary"] == "Probe: to push",
+            format!("{o}"),
+        );
         let opts = crate::port::CallOpts {
-            timeout: std::time::Duration::from_secs(120),
+            timeout: std::time::Duration::from_secs(360),
             cancel_after: None,
         };
-        let ex = cx.call_with("git.push", json!({"project": p}), opts)?;
+        let ex = cx.call_with(
+            "git.push",
+            json!({"project": p, "expect": {"headSha": o["headSha"], "remote": o["remote"], "branch": o["branch"]}}),
+            opts,
+        )?;
         let expected: &[&str] = match self.variant {
             Variant::Https | Variant::Ssh => &[],
-            Variant::Hook => &["push-remote-rejected", "hook-failed"],
+            Variant::Hook => &["hook-failed", "push-remote-rejected"],
             Variant::Asks => &["push-needs-input"],
             Variant::LockedKeychain => &["push-auth-failed", "push-needs-input"],
         };

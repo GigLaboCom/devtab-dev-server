@@ -137,7 +137,7 @@ new server allows in restricted mode.
 
 - `crates/devtab-probe/tests/isolated.rs` — the tool against a real `devtabd` in a temporary home: `hello` and
   `call`, and with the pinned server the automatic scenarios (`state`, `refusals`, `read-write`, `commit`,
-  `history`, `open-file`, `link`, `limits`, `read-docs`): each passes but for the checks listed there as known
+  `history`, `open-file`, `link`, `limits`, `push-local`, `read-docs`): each passes but for the checks listed there as known
   findings about the companion; the report holds no file content, no whole token, no home path.
   `crates/devtab-probe/tests/fake.rs` — against `devtab-probe-fake-relay`: a method missing from `welcome` skips a
   scenario, scenarios that ask run with answers from a file, the report's two files.
