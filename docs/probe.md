@@ -48,6 +48,7 @@ it.
 | Scenario | Probe | How | What it checks |
 |---|---|---|---|
 | `state` | — | automatic | handshake, `companion.state`, `locations.list`, `projects.list`; a version not shared; hello twice; a first frame that is not hello |
+| `contract-params` | — | automatic | for every method offered, params made from the contract's schemas: an unknown field, each required field missing or of the wrong type, refused paths — each refused, never `internal`, never carried out (only what does not hold is recorded) |
 | `refusals` | — | automatic | another extension's origin at the relay; folders outside the trusted ones; `..`, absolute paths, symlinks out and into `.git`; unknown project, method, field; a trusted folder adding at once |
 | `read-write` | — | automatic | read, save, conflicts, above the text limit, binary, windows-1252, a read-only file, secrets, create, folders, rename |
 | `commit` | — | automatic | status, hunks, messages, a commit of a hunk and a new file, stale selection, nothing selected, a refusing hook, `runHooks: false`, undo, rollback, git without an identity |
@@ -103,6 +104,15 @@ write = "app/src/a.txt"       # change a file on disk between calls
 text = "three\n"
 
 [[step]]
+remove = "app/src/a.txt"      # remove a file on disk
+
+[[step]]
+call = "history.project"
+params = { project = "${app}" }
+retry = 15                    # repeat for up to 15 s until the expectation and the checks hold
+check = [{ at = "/deleted", contains = "src/a.txt" }]
+
+[[step]]
 devtab = ["status"]           # cwd = "${app.root}", code = 0, contains = "running"
 
 [[step]]
@@ -120,13 +130,26 @@ what needs logic: loops over the tools of the system, several connections, timin
 (a call that must succeed), `err` (a call that must fail with a code), `call`, `judge`, `check` (a soft check: the
 scenario goes on), `ensure` (a hard one), `repo`, `add`, `expect_for` (what a commit or rollback expects), `person`
 (run in the isolated home, printed and waited for with the installed companion), `ask` and `confirm` (a "no" is a
-failure), `limit`, `new_port`, `skip`, `fail`; `Pacer` keeps to the companion's rates.
+failure), `limit`, `new_port`, `skip`, `fail`, `quiet_judge` (for scenarios of hundreds of calls: recorded only
+when something does not hold); `Pacer` keeps to the companion's rates.
+
+## What every call is held to
+
+Whatever a scenario expects, every answer is checked, and a step that breaks one of these fails:
+
+- **the contract**: the result and each `stream` frame match `contract/companion-api-v1/methods/<method>.schema.json`
+  (marked `CONTRACT`);
+- **no `internal`**: the companion knew what went wrong (marked `INVARIANT`), unless the scenario asked for it;
+- **no absolute path of the companion's home folder** in a result or a message: the page sees `~/` (the output of
+  git and hooks, `output` and `stream` frames, is the person's own tools' and is not checked).
 
 ## The report
 
 `--report <file.md>` (default `.state/probe/report-<time>.md`) and a `.json` beside it with the same data. At the
 top: the system, the companion's, server's and tool's versions, the mode, the counts. Then a summary table, the
-commands to undo what was asked of the person, the probes outside the tool, and every scenario's steps: what was sent,
+commands to undo what was asked of the person, the **coverage of the contract** (methods called, methods offered
+and never called, methods of the contract not offered, error codes received and never received), the probes
+outside the tool, and every scenario's steps: what was sent,
 what came (stream frames and events on the way, chunks), how long it took, whether it held. A step whose answer
 differs from the contract is a failure marked `CONTRACT`, whatever the scenario expected. Exit code: 0 when nothing
 failed (skips are fine), 1 when a scenario failed, 2 when the run could not start.
