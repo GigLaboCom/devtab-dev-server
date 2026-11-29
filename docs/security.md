@@ -475,7 +475,8 @@ The policy does not depend on where the server runs: the page talks only to the 
 the supervisor's table of methods and commands. What one process changes is the failure: a panic of the server's
 thread, its loop ending, or a server that stops answering ends `devtabd` (exit code 70, the reason in the journal
 and the debug log), and launchd or the relay starts it again — the server's library keeps state for the whole
-process, so only a new process has a clean server. A single command that takes longer than 30 seconds is refused
+process, so only a new process has a clean server. A server that fails again and again is started after a growing
+pause (1, 2, 4 … 60 seconds). A single command that takes longer than 30 seconds is refused
 as before.
 
 ## What the companion keeps
@@ -486,6 +487,7 @@ address, the browser settings, whether Open With is on and its file
 types, whether links are on and what they do outside the projects), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
 stopped links), `pause.json` (only while writing is paused: since when, and whether the terminal or the page paused),
+`server-failures.json` (only once the server failed: how many times in a row, and when last),
 `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `browser.json` (install numbers pages named, and the browser
 profile folder each was found in), `server-home/` (the server's local history, which may hold earlier versions of files, secrets

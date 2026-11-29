@@ -81,6 +81,10 @@ How it runs (`crates/devtab-server`, `crates/devtabd/src/server.rs`):
   process and is never restarted in place. A panic on its thread, its loop ending by itself, or no answer within 15 s
   to a request for its commands after a command took longer than 30 s ends `devtabd` with exit code 70, the reason in
   the debug log and the journal (`companion` `stop`); launchd (autostart) or the relay (the next page) starts it again.
+  Failures in a row are counted across processes in `server-failures.json` (`crates/devtabd/src/restarts.rs`): a
+  `devtabd` started within 1, 2, 4 … 60 seconds of the first, second, third … failure waits out the rest before it
+  starts its server, its sockets open and the server `restarting` meanwhile; a server that ran longer than a minute
+  before it failed starts the count again.
   A single command over 30 s is refused as before (`internal`). A debug build's server panics on purpose when
   `DEVTAB_TEST_PANIC_MS` is in `devtabd`'s environment (the tests of that path).
 

@@ -226,3 +226,7 @@
   the journal; launchd or the relay starts it again. `[server] binary` in `config.toml` is no longer used.
 - New: `devtab status --verbose` names the repository and commit the server is built from; `devtab about` names them
   instead of the SHA-256 of a binary.
+- A server that fails again and again is started after a growing pause, as before it moved inside: a `devtabd`
+  started within 1, 2, 4 … 60 seconds of the server's first, second, third … failure in a row waits out the rest
+  before it starts the server (the page is told `server-restarting` meanwhile); the count, kept in
+  `server-failures.json` of the state folder, starts again once the server ran longer than a minute.

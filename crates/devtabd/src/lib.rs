@@ -28,6 +28,7 @@ pub mod open_files;
 pub mod pause;
 pub mod peer;
 pub mod policy;
+pub mod restarts;
 pub mod server;
 pub mod snapshots;
 pub mod sockets;
@@ -42,7 +43,7 @@ use crate::state::Supervisor;
 use devtab_companion_api::layout::Layout;
 use devtab_server_client::setup::ServerEnv;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
@@ -115,10 +116,21 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
         log.warn("config.toml was not used; starting without projects");
         sup.add_problem(problem);
     }
+    // The failures in a row, across processes: the pause before this process starts its server, and the record of
+    // its failure before it ends.
+    let restarts = Arc::new(restarts::Restarts::new(
+        layout.server_failures(),
+        clock.clone(),
+    ));
+    let started_ms = Arc::new(AtomicU64::new(clock.now_ms()));
     let failed_sup = Arc::downgrade(&sup);
-    manager.set_on_failure(Box::new(move |failure| match failed_sup.upgrade() {
-        Some(sup) => fail(&sup, failure),
-        None => std::process::exit(i32::from(EXIT_SERVER_FAILED)),
+    let (failed_restarts, failed_started) = (restarts.clone(), started_ms.clone());
+    manager.set_on_failure(Box::new(move |failure| {
+        failed_restarts.record_failure(failed_started.load(Ordering::SeqCst));
+        match failed_sup.upgrade() {
+            Some(sup) => fail(&sup, failure),
+            None => std::process::exit(i32::from(EXIT_SERVER_FAILED)),
+        }
     }));
     let ready_sup = Arc::downgrade(&sup);
     manager.set_on_ready(Box::new(move || {
@@ -127,7 +139,18 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
         }
     }));
     sup.start_history_worker();
-    manager.start();
+    let (pause_log, pause_clock) = (log.clone(), clock.clone());
+    manager.start_after(move || {
+        let failures = restarts.failures();
+        let pause = restarts.pause_ms();
+        if pause > 0 {
+            pause_log.warn(&format!(
+                "the server failed before ({failures} in a row): starting it in {pause} ms"
+            ));
+            restarts.wait();
+        }
+        started_ms.store(pause_clock.now_ms(), Ordering::SeqCst);
+    });
     sockets::serve(&sup, sockets);
     log.info(&format!(
         "devtabd {} listening",

@@ -86,6 +86,11 @@ impl Layout {
     pub fn pause(&self) -> PathBuf {
         self.root.join("pause.json")
     }
+    /// `server-failures.json`: how many times in a row the server inside the supervisor failed and when it last did,
+    /// for the pause before the next supervisor starts it; absent until it first fails, 0600.
+    pub fn server_failures(&self) -> PathBuf {
+        self.root.join("server-failures.json")
+    }
     /// `messages/`: the recent commit messages of each project, for the page's message history (0700, files 0600).
     pub fn messages(&self) -> PathBuf {
         self.root.join("messages")

@@ -232,10 +232,19 @@ impl ServerManager {
 
     /// Starts the server on a thread of the supervisor's.
     pub fn start(self: &Arc<Self>) {
+        self.start_after(|| {});
+    }
+
+    /// Starts the server on a thread of the supervisor's once `pause` returned (the pause after earlier failures,
+    /// `restarts`): until then the server is `restarting`, as while it starts.
+    pub fn start_after(self: &Arc<Self>, pause: impl FnOnce() + Send + 'static) {
         let me = self.clone();
         let _ = std::thread::Builder::new()
             .name("server-start".into())
-            .spawn(move || me.start_now());
+            .spawn(move || {
+                pause();
+                me.start_now();
+            });
     }
 
     fn start_now(self: &Arc<Self>) {
@@ -519,6 +528,37 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         (manager, ended, failures)
+    }
+
+    #[test]
+    fn a_server_started_after_a_pause_is_restarting_until_the_pause_ends() {
+        let dir = std::env::temp_dir().join(format!("devtabd-server-pause-{}", std::process::id()));
+        let log = Arc::new(DebugLog::new(
+            &dir,
+            Arc::new(crate::clock::SystemClock),
+            false,
+        ));
+        let ended = Arc::new(Mutex::new(None));
+        let manager = ServerManager::new(
+            stand_in(Then::HangOnCommands, ended),
+            log,
+            Arc::new(|_, _| {}),
+        );
+        let (release, pause) = mpsc::channel::<()>();
+        manager.start_after(move || {
+            let _ = pause.recv();
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(manager.status().state, ServerRunState::Restarting);
+        let w = Window::for_project("p_abcdefgh23").unwrap();
+        assert_eq!(manager.invoke(&w, &a_command()), Err(ServerError::Closed));
+        release.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while manager.status().state != ServerRunState::Running {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        manager.stop();
     }
 
     fn a_command() -> Command {

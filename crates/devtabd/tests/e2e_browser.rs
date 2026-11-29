@@ -39,7 +39,7 @@ fn bin(name: &str) -> Option<PathBuf> {
 }
 
 struct Companion {
-    _dir: TempDir,
+    dir: TempDir,
     home: PathBuf,
     repo: PathBuf,
     daemon: Child,
@@ -63,23 +63,9 @@ impl Companion {
             format!("allowed_origins = [\"{ORIGIN}\"]\nmanifests = []\n"),
         )
         .unwrap();
-        let daemon = Command::new(env!("CARGO_BIN_EXE_devtabd"))
-            .env("HOME", &home)
-            // Never the machine's browsers: an applications folder of the test's own (none in it).
-            .env("DEVTAB_APPLICATIONS", dir.path().join("Applications"))
-            // A stand-in login shell: the real one never runs in a test.
-            .env(
-                "SHELL",
-                common::fake_shell(&dir.path().join("shell"), "export LANG=en_US.UTF-8"),
-            )
-            .envs(vars.iter().copied())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let daemon = spawn_devtabd(dir.path(), &home, vars);
         let c = Self {
-            _dir: dir,
+            dir,
             home,
             repo,
             daemon,
@@ -135,6 +121,11 @@ impl Companion {
         }
     }
 
+    /// Another `devtabd` in the same home, as launchd or the relay start one after the last ended; not waited for.
+    fn start_again(&mut self) {
+        self.daemon = spawn_devtabd(self.dir.path(), &self.home, &[]);
+    }
+
     fn run_dir(&self) -> PathBuf {
         self.home.join("Library/Application Support/DevTab.Dev/run")
     }
@@ -148,6 +139,25 @@ impl Companion {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+}
+
+/// `devtabd` in `home`, with variables added to its environment.
+fn spawn_devtabd(dir: &Path, home: &Path, vars: &[(&str, &str)]) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_devtabd"))
+        .env("HOME", home)
+        // Never the machine's browsers: an applications folder of the test's own (none in it).
+        .env("DEVTAB_APPLICATIONS", dir.join("Applications"))
+        // A stand-in login shell: the real one never runs in a test.
+        .env(
+            "SHELL",
+            common::fake_shell(&dir.join("shell"), "export LANG=en_US.UTF-8"),
+        )
+        .envs(vars.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
 }
 
 impl Drop for Companion {
@@ -634,4 +644,36 @@ fn a_server_that_panics_ends_devtabd_and_the_page_is_told() {
         "{journal}"
     );
     assert!(!c.run_dir().join("browser.sock").exists());
+
+    // The failure is counted for the next process (`restarts`). As if it had been the fourth in a row just now, the
+    // next devtabd waits 8 s before it starts its server: its sockets answer, the server is restarting.
+    let failures = state.join("server-failures.json");
+    let record = std::fs::read_to_string(&failures).unwrap();
+    assert!(record.starts_with(r#"{"failures":1,"lastMs":"#), "{record}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    std::fs::write(&failures, format!(r#"{{"failures":4,"lastMs":{now}}}"#)).unwrap();
+    let again = Instant::now();
+    c.start_again();
+    c.wait_for(
+        |s| s.contains("server     restarting"),
+        Duration::from_secs(5),
+    );
+    c.wait_for(
+        |s| s.contains("server     running"),
+        Duration::from_secs(60),
+    );
+    assert!(
+        again.elapsed() >= Duration::from_secs(7),
+        "{:?}",
+        again.elapsed()
+    );
+    let log = std::fs::read_to_string(state.join("logs/devtabd.log")).unwrap();
+    assert!(
+        log.contains("the server failed before (4 in a row): starting it in "),
+        "{log}"
+    );
+    c.stop();
 }
