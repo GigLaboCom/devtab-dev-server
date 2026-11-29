@@ -207,6 +207,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "devtab-probe"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "devtab-companion-api",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+]
+
+[[package]]
 name = "devtab-server-client"
 version = "0.1.0"
 dependencies = [

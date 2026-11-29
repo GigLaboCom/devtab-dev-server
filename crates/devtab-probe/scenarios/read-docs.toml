@@ -1,0 +1,33 @@
+# An example of a scenario written as a file: no Rust, no rebuild. See docs/probe.md for every key.
+id = "read-docs"
+summary = "a read-only project: the tree, a file read back as written, a write refused as not-mine"
+methods = ["tree.list", "file.read", "file.save"]
+needs = ["server"]
+tags = ["read", "example"]
+
+[[project]]
+name = "docs"
+write = false
+files = { "README.md" = "# Docs\n", "guide/start.md" = "one\ntwo\n" }
+changes = { "guide/start.md" = "one\ntwo\nthree\n" }
+
+[[step]]
+call = "tree.list"
+params = { project = "${docs}", path = "" }
+check = [{ at = "/entries/0/name", exists = true }]
+
+[[step]]
+call = "file.read"
+params = { project = "${docs}", path = "guide/start.md" }
+save = { hash = "/hash" }
+check = [{ at = "/text", equals = "one\ntwo\nthree\n" }, { at = "/encoding", equals = "utf-8" }]
+
+[[step]]
+call = "file.save"
+params = { project = "${docs}", path = "guide/start.md", baseHash = "${hash}", text = "changed\n" }
+expect = "error:not-mine"
+
+[[step]]
+call = "file.read"
+params = { project = "${docs}", path = "../outside.txt" }
+expect = "error:invalid-path"

@@ -6,6 +6,7 @@ members = [
   "crates/devtab-host",
   "crates/devtab-cli",
   "crates/devtab-open",
+  "crates/devtab-probe",
   "xtask",
 ]
 resolver = "2"
