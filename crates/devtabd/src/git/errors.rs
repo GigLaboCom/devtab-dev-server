@@ -102,6 +102,10 @@ fn names_signing(text: &str) -> bool {
         || lower.contains("couldn't sign")
         || lower.contains("signing failed")
         || (lower.contains("ssh-keygen") && lower.contains("sign"))
+        // gpg.format = ssh: ssh-keygen -Y sign through the agent or with a key file.
+        || lower.contains("couldn't find key in agent")
+        || lower.contains("couldn't load public key")
+        || lower.contains("no private key found")
 }
 
 fn names_identity(text: &str) -> bool {
@@ -166,7 +170,12 @@ impl Failure<'_> {
         if names_lock(&text) {
             return index_locked();
         }
-        if names_signing(&text) || (self.signing && self.message_written && text.contains("gpg")) {
+        // Signing is on, the hooks before the message passed, and git could not write the commit object: the
+        // signing program failed, whatever its words (gpg's, ssh-keygen's, another program's).
+        let signing_stopped_it = self.signing
+            && self.message_written
+            && (text.contains("gpg") || text.contains("failed to write commit object"));
+        if names_signing(&text) || signing_stopped_it {
             return ErrorBody::new(
                 ErrorCode::SigningFailed,
                 "signing the commit failed; nothing was committed. Check the signing program and its agent \
@@ -214,11 +223,15 @@ mod tests {
     }
 
     fn failure(o: &Output, hooks: &[&str], written: bool) -> ErrorBody {
+        failure_signing(o, hooks, written, false)
+    }
+
+    fn failure_signing(o: &Output, hooks: &[&str], written: bool, signing: bool) -> ErrorBody {
         Failure {
             out: o,
             hooks: hooks.iter().map(|h| (*h).to_owned()).collect(),
             message_written: written,
-            signing: false,
+            signing,
             captured_ms: Some(5),
             limit: 64,
         }
@@ -308,6 +321,37 @@ mod tests {
         assert_eq!(e.code, ErrorCode::SigningFailed);
         let e = failure(&out("fatal: something else\n", 128), &[], false);
         assert_eq!(e.code, ErrorCode::Internal);
+    }
+
+    #[test]
+    fn ssh_signing_that_fails_is_signing_failed() {
+        // ssh-keygen through an agent without the key, as git prints it.
+        let agent = out(
+            "error: Couldn't find key in agent?\n\nfatal: failed to write commit object\n",
+            128,
+        );
+        let e = failure(&agent, &[], true);
+        assert_eq!(e.code, ErrorCode::SigningFailed);
+        assert!(
+            e.data.unwrap()["output"]
+                .as_str()
+                .unwrap()
+                .contains("agent")
+        );
+        // Words of no known program, but signing is on and the object could not be written.
+        let other = out(
+            "error: whatever\nfatal: failed to write commit object\n",
+            128,
+        );
+        assert_eq!(
+            failure_signing(&other, &["pre-commit"], true, true).code,
+            ErrorCode::SigningFailed
+        );
+        // Without signing the same words are not a signing failure.
+        assert_eq!(
+            failure_signing(&other, &[], true, false).code,
+            ErrorCode::Internal
+        );
     }
 
     #[test]

@@ -911,6 +911,53 @@ fn signing_that_fails_is_signing_failed_and_commits_nothing() {
     );
 }
 
+/// `gpg.format = ssh`: an ssh signing program that cannot sign (the agent lacks the key) is `signing-failed` with
+/// its output, and nothing is committed; one that signs makes a signed commit.
+#[test]
+fn ssh_signing_that_fails_is_signing_failed_and_commits_nothing() {
+    let h = mine();
+    let root = h.root.clone();
+    let program = h.dir.path().join("fake-ssh-keygen");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncat > /dev/null\necho \"Couldn't find key in agent?\" >&2\nexit 255\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git_ok(&root, &["config", "gpg.format", "ssh"]);
+    git_ok(&root, &["config", "commit.gpgSign", "true"]);
+    git_ok(
+        &root,
+        &["config", "gpg.ssh.program", program.to_str().unwrap()],
+    );
+    git_ok(
+        &root,
+        &[
+            "config",
+            "user.signingKey",
+            "key::ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFakeFakeFakeFakeFakeFakeFakeFake",
+        ],
+    );
+    let before = head(&root);
+    let e = h.error(
+        "git.commit",
+        commit_params(
+            &h,
+            "Signed with ssh",
+            json!([{"path": "src/new.txt"}]),
+            true,
+        ),
+    );
+    assert_eq!(e.code.as_str(), "signing-failed", "{e:?}");
+    assert!(
+        e.data.unwrap()["output"]
+            .as_str()
+            .unwrap()
+            .contains("Couldn't find key in agent")
+    );
+    assert_eq!(head(&root), before, "nothing committed");
+}
+
 #[test]
 fn locks_of_another_git_and_stale_selections_refuse_and_change_nothing() {
     let h = mine();
