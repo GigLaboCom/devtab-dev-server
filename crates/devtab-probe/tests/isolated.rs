@@ -9,11 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Checks that fail because of the companion, not the tool: found by this tool, reported, not fixed here.
-const KNOWN: &[&str] = &[
-    // A windows-1252 file saved by the companion reads back in another single-byte encoding (iso-8859-4): the
-    // hash of the save is not the version the page reads next, so the next save is a conflict.
-    "the hash file.save returned is the version file.read gives afterwards",
-];
+const KNOWN: &[&str] = &[];
 
 fn bins_ready() -> bool {
     let me = Path::new(env!("CARGO_BIN_EXE_devtab-probe"));
