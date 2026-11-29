@@ -107,17 +107,46 @@ impl Scenario for State {
             );
         }
 
-        // hello twice on one connection: what the page would get.
+        // hello twice on one connection, and a frame that is not a message: invalid-params with a null id, and
+        // the connection stays open.
         let mut port = cx.new_port()?;
         cx.hello_on(&mut port)?;
-        let _ = port.send_value(&json!({"type": "hello", "extension": "probe", "api": [1]}));
-        let second = match port.next(Duration::from_secs(5)) {
-            Next::Frame(r) => serde_json::to_string(&r.frame).unwrap_or_default(),
-            other => format!("{other:?}"),
-        };
-        cx.note(format!("a second hello on the same connection: {second}"));
-        let ex = cx.call_on(&mut port, "companion.state", json!({}));
-        cx.note(format!("a call after the second hello: {}", ex.summary()));
+        for (label, frame) in [
+            (
+                "a second hello",
+                json!({"type": "hello", "extension": "probe", "api": [1]}),
+            ),
+            (
+                "a frame that is not a message",
+                json!({"type": "invoke", "id": 9}),
+            ),
+        ] {
+            let _ = port.send_value(&frame);
+            let (ok, detail) = match port.next(Duration::from_secs(5)) {
+                Next::Frame(r) => match &r.frame {
+                    ServerFrame::Error { id: None, error } => {
+                        cx.cover_error(error.code.as_str());
+                        (
+                            error.code.as_str() == "invalid-params",
+                            error.message.clone(),
+                        )
+                    }
+                    other => (false, format!("{other:?}")),
+                },
+                other => (false, format!("{other:?}")),
+            };
+            cx.check(
+                format!("{label} after hello is invalid-params with a null id"),
+                ok,
+                detail,
+            );
+            let ex = cx.call_on(&mut port, "companion.state", json!({}));
+            cx.check(
+                format!("…and the connection stays open after {label}"),
+                ex.result().is_some(),
+                ex.summary(),
+            );
+        }
         drop(port);
 
         // A first frame that is not hello.

@@ -95,14 +95,11 @@ impl Scenario for Limits {
             },
             Some("expected invalid-params".to_owned()),
         );
-        cx.note(format!(
-            "after a frame above maxRequestBytes the connection {}",
-            if matches!(ex.outcome, crate::port::Outcome::Closed(_)) {
-                "is closed (the page must connect again)"
-            } else {
-                "stays open"
-            }
-        ));
+        cx.check(
+            "after a frame above maxRequestBytes the connection closes",
+            matches!(ex.outcome, crate::port::Outcome::Closed(_)),
+            ex.summary(),
+        );
         cx.close_port();
 
         // A burst of reads above readsPerSecond, sent without waiting as a busy page could.

@@ -236,17 +236,23 @@ impl Scenario for ContractParams {
                 }
             }
         }
-        // With an id nothing knows, the open file is looked up before the params are checked.
-        if cx.offers("openFile.read")? {
-            let ex = cx.exchange(
+        // The project or the open file a call names is looked up before its other params: an unknown one is
+        // not-found whatever else the call carries.
+        let unknown = [
+            (
+                "tree.list",
+                json!({"project": "p_nosuchproj", "path": "", "probeUnknownField": 1}),
+            ),
+            (
                 "openFile.read",
                 json!({"file": "f_nosuchfile", "probeUnknownField": 1}),
-                opts,
-            )?;
-            cx.note(format!(
-                "an unknown open file with an unknown field: {} (a project's method answers invalid-params first)",
-                ex.summary()
-            ));
+            ),
+        ];
+        for (method, params) in unknown {
+            if cx.offers(method)? {
+                let ex = cx.exchange(method, params, opts)?;
+                cx.judge(&ex, &Expect::error("not-found"));
+            }
         }
         cx.note(format!(
             "{refused} of {calls} calls refused as expected, over {} methods",
