@@ -13,5 +13,13 @@
    you can meet and what to do.
 8. [Local history](history.md) — where the versions come from, what is kept, where and how much, "while I was
    away", restoring a version, deleting the history and excluding paths, every refusal and what to do.
+9. [Opening one file](open-files.md) — `devtab open` for a file outside your projects, how it differs from a project,
+   when a file opens read-only and why, files that run by themselves, the list of open files and forgetting, the
+   copies kept before each write.
+10. [The browser and its profile](browser.md) — how the companion finds the browser and the profile with the
+    extension, `devtab browser detect|set|show`, the extension in two profiles, what happens when the browser is
+    closed.
+11. [Open With and links](open-with.md) — DevTab.Dev in Finder's Open With menu and links `devtab://file/…`: what
+    turning them on puts into the system and how `off` takes it back, which files are taken, what a link opens.
 
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

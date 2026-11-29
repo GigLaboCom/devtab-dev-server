@@ -87,7 +87,9 @@ a 0700 folder). It opens no network port and makes no network request.
 
 The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files, committing
 and local history, for people: [docs/guide/writes.md](docs/guide/writes.md),
-[docs/guide/committing.md](docs/guide/committing.md), [docs/guide/history.md](docs/guide/history.md).
+[docs/guide/committing.md](docs/guide/committing.md), [docs/guide/history.md](docs/guide/history.md); opening one
+file, the browser it starts, Open With and links: [docs/guide/open-files.md](docs/guide/open-files.md),
+[docs/guide/browser.md](docs/guide/browser.md), [docs/guide/open-with.md](docs/guide/open-with.md).
 
 ## Install (development)
 
