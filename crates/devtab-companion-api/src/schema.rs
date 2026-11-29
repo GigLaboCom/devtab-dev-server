@@ -587,16 +587,7 @@ pub fn api_markdown() -> String {
     ] {
         let _ = writeln!(s, "| `{frame}` | {dir} | {shape} |");
     }
-    s.push_str(
-        "\nThe first frame must be `hello`; anything else is answered with `invalid-params` and the connection \
-         closes. `api` lists the versions the extension speaks; the companion picks the highest it shares or \
-         answers `unsupported-version` with `data.supported`. `install` (optional; older pages omit it) is the \
-         page's install number: a random string of 16 to 64 characters `A–Z a–z 0–9 - _` (for example \
-         `crypto.randomUUID()`), made once and kept in the extension's own `chrome.storage.local`, and the same in \
-         every `hello` of that installation. The companion looks for it, as plain bytes, in the extension's own \
-         settings folder of each browser profile to know which profile to start (see Open files); a malformed one is \
-         ignored, and `hello` is answered the same either way.\n\n",
-    );
+    handshake_paragraph(&mut s);
     s.push_str("## Chunking\n\n");
     let _ = writeln!(
         s,
@@ -640,6 +631,25 @@ fn limits_section(s: &mut String, limits: &Limits) {
     }
 }
 
+/// The paragraph after the table of frames: the handshake, errors without a call id, what is looked up first.
+fn handshake_paragraph(s: &mut String) {
+    s.push_str(
+        "\nThe first frame must be `hello`; anything else is answered with `invalid-params` and the connection \
+         closes. After `hello`, a frame that is not a valid message and a second `hello` are answered with \
+         `invalid-params` and a null `id`, and the connection stays open. An `error` with a null `id` is the last \
+         frame of a connection only when it is `unsupported-version`, `peer-not-allowed`, `too-many-connections`, \
+         `not-running`, or `invalid-params` for a frame above `limits.maxRequestBytes` (the companion cannot tell \
+         where the next frame would start): connect again. The project or the open file a call names is looked up \
+         before its other parameters: an unknown one is `not-found`, whatever else the call carries. `api` lists the versions the extension speaks; the companion picks the highest it shares or \
+         answers `unsupported-version` with `data.supported`. `install` (optional; older pages omit it) is the \
+         page's install number: a random string of 16 to 64 characters `A–Z a–z 0–9 - _` (for example \
+         `crypto.randomUUID()`), made once and kept in the extension's own `chrome.storage.local`, and the same in \
+         every `hello` of that installation. The companion looks for it, as plain bytes, in the extension's own \
+         settings folder of each browser profile to know which profile to start (see Open files); a malformed one is \
+         ignored, and `hello` is answered the same either way.\n\n",
+    );
+}
+
 /// The sections of `docs/api.md` about versions of a file, classes, trusted folders and confirmations.
 fn classes_sections(s: &mut String) {
     s.push_str("## Versions of a file\n\n");
@@ -668,9 +678,10 @@ fn classes_sections(s: &mut String) {
          (`confirmation-busy`); no new request about the same folder within 30 seconds of a decline \
          (`rate-limited`); after three declines in ten minutes the page's requests are refused \
          (`confirmation-unavailable`, `reason: requests-off`) until `devtab resume-requests`; a window not \
-         answered within 120 seconds is a decline; `cancel` closes it. Every refusal of the folder by \
-         `project.requestAdd` — no such folder, not a repository, not allowed — is the same `not-found`, so that \
-         the answer does not tell whether a path exists.\n\n",
+         answered within 120 seconds is a decline; `cancel` closes it. Inside a trusted folder, every refusal \
+         of the folder by `project.requestAdd` — no such folder, not a repository, not allowed — is the same \
+         `not-found`; outside the trusted folders, every path is answered alike before anything about it is looked \
+         at (in this version `confirmation-unavailable`), so that the answer never tells whether a path exists.\n\n",
     );
 }
 

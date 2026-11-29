@@ -70,7 +70,7 @@ macro_rules! error_codes {
 }
 
 error_codes! {
-    InvalidParams = "invalid-params", "{field}", "read", "The request does not match the method's schema: an unknown field, a wrong type, a frame above the limit.";
+    InvalidParams = "invalid-params", "{field}", "read", "The request does not match the method's schema: an unknown field, a wrong type, a frame above the limit (the connection closes after it).";
     UnknownMethod = "unknown-method", "{method}", "read", "The method is not one this companion knows or offers; `welcome.methods` lists those it offers.";
     InvalidPath = "invalid-path", "—", "read", "The path breaks the path rules: absolute, `.`/`..`/empty segments, `\\`, NUL or control characters, too long.";
     NotFound = "not-found", "—", "read", "No such project, file or history point.";
