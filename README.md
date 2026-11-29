@@ -136,9 +136,11 @@ The companion runs `openidea-server`, the server of [OpenIDEA](https://github.co
 it is built from OpenIDEA's source at one pinned commit (the `rev` of its crates in `Cargo.toml`, version 0.1.44) and
 started by the companion's own code, which talks to it through its protocol as a client would
 ([docs/development.md](docs/development.md) says how the commit is raised). It is licensed under the
-[Apache License 2.0](https://github.com/l0ng-ai/openidea/blob/main/LICENSE). Its licence and notice are in
-[licenses/openidea-server/](licenses/openidea-server/), go with every package of the companion (`devtabd` contains the
-server), and are printed by `devtab about --licence`.
+[Apache License 2.0](https://github.com/l0ng-ai/openidea/blob/main/LICENSE). Its licence, its notice and its notices
+of the third-party parts it builds in (`THIRD_PARTY_LICENSES.md`) are in
+[licenses/openidea-server/](licenses/openidea-server/), copied from OpenIDEA at the pinned commit, and go with every
+package of the companion (`devtabd` contains the server); `devtab about --licence` prints the licence and the notice
+and names the third-party notices.
 
 ## Without the companion
 

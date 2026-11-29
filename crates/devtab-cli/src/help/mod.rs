@@ -672,7 +672,7 @@ pub const ABOUT_ABOUT: &str = "Print versions, licences, and the pinned server's
 pub const ABOUT_LONG: &str = "\
 Prints the companion's version and licence (Fair Core License, Version 1.0, ALv2 Future License: FCL-1.0-ALv2), \
 the version of the OpenIDEA server inside devtabd and the commit of OpenIDEA it is built from, and where the \
-server's licence (Apache License 2.0) and notices are; with --licence, prints the companion's licence and the server's licence and notices in full.
+server's licence (Apache License 2.0) and notices are; with --licence, prints the companion's licence and the server's licence and notice in full, and names the file of the notices of the third-party parts built into the server.
 
 Changes nothing.";
 

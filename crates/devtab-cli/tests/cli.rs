@@ -535,6 +535,11 @@ fn about_and_completions() {
         l.contains("Fair Core License"),
         "the companion's own licence"
     );
+    assert!(
+        l.contains("THIRD_PARTY_LICENSES.md in ~/Library/Application Support/DevTab.Dev/bin/licenses/openidea-server")
+            && !l.contains("Project Lombok"),
+        "the server's third-party notices are named, not printed: {l}"
+    );
     let zsh = h.devtab(&["completions", "zsh"], &h.home());
     assert!(text(&zsh).contains("#compdef devtab"));
 }

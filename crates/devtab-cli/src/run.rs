@@ -35,6 +35,9 @@ pub const EXIT_NOT_RUNNING: u8 = 4;
 
 const SERVER_LICENSE: &str = include_str!("../../../licenses/openidea-server/LICENSE");
 const SERVER_NOTICE: &str = include_str!("../../../licenses/openidea-server/NOTICE");
+/// The server's notices of the third-party parts it builds in: installed next to the binaries, named by
+/// `devtab about --licence`, never printed (it is long).
+const SERVER_THIRD_PARTY: &str = "THIRD_PARTY_LICENSES.md";
 const COMPANION_LICENSE: &str = include_str!("../../../LICENSE.md");
 
 /// A command's failure: the exit code and the message (which names the command that fixes it).
@@ -1782,6 +1785,10 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
     if a.licence {
         println!("\n{COMPANION_LICENSE}");
         println!("\nopenidea-server:\n\n{SERVER_NOTICE}\n{SERVER_LICENSE}");
+        println!(
+            "The notices of the third-party parts built into the server (not printed here): {SERVER_THIRD_PARTY} in {} and in licenses/openidea-server/ of the companion's repository.",
+            layout.display(&layout.bin().join("licenses/openidea-server"))
+        );
     }
     Ok(())
 }

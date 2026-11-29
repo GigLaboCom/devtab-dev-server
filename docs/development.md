@@ -104,7 +104,9 @@ With a companion release, in this order:
 1. The new commit in `Cargo.toml`: the same `rev` for each of the server's crates, and in
    `crates/devtab-server-client/src/pin.rs` (`UPSTREAM_COMMIT`, and `SERVER_VERSION` / `SERVER_PROTOCOL` when they
    changed). Compare upstream's `crates/ide-host/src/bin/server.rs` at the new commit with `devtab_server::serve`
-   and carry over what changed in the loop, never what only a process of its own does.
+   and carry over what changed in the loop, never what only a process of its own does. Update the three files in
+   `licenses/openidea-server/` (`LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES.md`) byte for byte from upstream at the
+   new commit (`git -C <a clone of OpenIDEA> show <commit>:<file>`).
 2. The server's dependencies at the versions it was tested with, from upstream's `Cargo.lock` at that commit
    (cargo would otherwise take the newest, some younger than two weeks):
 
