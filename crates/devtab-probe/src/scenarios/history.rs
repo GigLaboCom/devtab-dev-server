@@ -71,6 +71,8 @@ impl Scenario for History {
         repo.write("f.txt", "version 1\n").or_fail()?;
         repo.write("gone.txt", "will be deleted\n").or_fail()?;
         repo.write("other.txt", "another file\n").or_fail()?;
+        repo.write("untouched.txt", "never read, never written\n")
+            .or_fail()?;
         repo.commit_all("First").or_fail()?;
         let p = cx.add(&repo, true)?;
         cx.ok("events.subscribe", json!({"project": p}))?;
@@ -154,26 +156,46 @@ impl Scenario for History {
             }
         }
 
-        // A file that is gone.
+        // A file that is gone. It is listed in `deleted` once it has a point in the feed — here the companion's
+        // "Before save" of a save from the page. A committed file nothing ever touched has none: the server keeps
+        // no history of files it never held, and commits are not points of the project's feed.
+        let read = cx.ok("file.read", json!({"project": p, "path": "gone.txt"}))?;
+        cx.ok(
+            "file.save",
+            json!({"project": p, "path": "gone.txt", "baseHash": read["hash"], "text": "saved, then deleted\n"}),
+        )?;
         repo.remove("gone.txt").or_fail()?;
+        repo.remove("untouched.txt").or_fail()?;
         let deadline = Instant::now() + Duration::from_secs(15);
-        let mut gone = false;
-        while !gone && Instant::now() < deadline {
+        let listed = loop {
             let ex = cx.exchange(
                 "history.project",
                 json!({"project": p}),
                 crate::port::CallOpts::default(),
             )?;
-            gone = ex
+            let deleted = ex
                 .result()
-                .is_some_and(|v| v["deleted"].to_string().contains("gone.txt"));
-            if gone || Instant::now() >= deadline {
+                .map(|v| v["deleted"].to_string())
+                .unwrap_or_default();
+            if deleted.contains("gone.txt") || Instant::now() >= deadline {
                 cx.record_exchange(&ex, crate::scenario::StepStatus::Info, None);
-            } else {
-                std::thread::sleep(Duration::from_millis(500));
+                break deleted;
             }
-        }
-        cx.check("history.project lists the file that is gone", gone, "");
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        cx.check(
+            "history.project lists a gone file that has a point in the feed",
+            listed.contains("gone.txt"),
+            "",
+        );
+        cx.note(format!(
+            "a committed file nothing touched, deleted on disk: {} in history.project.deleted",
+            if listed.contains("untouched.txt") {
+                "listed"
+            } else {
+                "not listed (it has no point in the feed)"
+            }
+        ));
         let gone_file = cx.ok("history.file", json!({"project": p, "path": "gone.txt"}))?;
         cx.check(
             "history.file of a gone file has its commits",

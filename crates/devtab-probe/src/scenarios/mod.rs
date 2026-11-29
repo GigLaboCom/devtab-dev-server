@@ -15,6 +15,7 @@ mod hooks;
 mod later;
 mod limits;
 mod open;
+mod params;
 mod refusals;
 mod signed;
 mod state;
@@ -24,6 +25,7 @@ pub fn builtin() -> Vec<Box<dyn Scenario>> {
     let mut all: Vec<Box<dyn Scenario>> = vec![
         Box::new(state::State),
         Box::new(refusals::Refusals),
+        Box::new(params::ContractParams),
         Box::new(files::ReadWrite),
         Box::new(commit::Commit),
         Box::new(hooks::CommitHooks),

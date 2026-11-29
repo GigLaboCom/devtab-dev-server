@@ -141,6 +141,9 @@ impl Scenario for Limits {
                 Next::Bad(_) => {}
             }
         }
+        if limited > 0 {
+            cx.cover_error("rate-limited");
+        }
         cx.check(
             format!("{burst} reads at once: some answered rate-limited with retryAfterMs"),
             limited > 0 && retry.is_some(),
@@ -158,6 +161,7 @@ impl Scenario for Limits {
         }
         let mut over = cx.new_port()?;
         let hello = over.hello("probe", &[1], None, Duration::from_secs(10));
+        cx.cover_hello(&hello);
         cx.check(
             format!("connection {} is too-many-connections", connections + 1),
             matches!(&hello, crate::port::Hello::Error(e) if e.code.as_str() == "too-many-connections"),

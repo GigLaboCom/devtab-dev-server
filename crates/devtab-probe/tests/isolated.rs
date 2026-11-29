@@ -1,5 +1,5 @@
 //! The tool against a real supervisor in a temporary home folder: `hello` and `call` of its command line, and the
-//! automatic scenarios with the pinned server (`DEVTAB_TEST_SERVER`; SKIPPED without it) — every scenario passes,
+//! automatic scenarios — `contract-params` among them — with the pinned server (`DEVTAB_TEST_SERVER`; SKIPPED without it) — every scenario passes,
 //! except the checks that are known findings about the companion (listed below, each in the report of the task);
 //! and the report holds no file's content, no whole token, no home path.
 
@@ -13,8 +13,6 @@ const KNOWN: &[&str] = &[
     // A windows-1252 file saved by the companion reads back in another single-byte encoding (iso-8859-4): the
     // hash of the save is not the version the page reads next, so the next save is a conflict.
     "the hash file.save returned is the version file.read gives afterwards",
-    // A committed file deleted on disk while the project is open does not appear in history.project.deleted.
-    "history.project lists the file that is gone",
 ];
 
 fn bins_ready() -> bool {
@@ -136,6 +134,7 @@ fn the_automatic_scenarios_pass_against_the_real_supervisor() {
             "run",
             "state",
             "refusals",
+            "contract-params",
             "read-write",
             "commit",
             "history",

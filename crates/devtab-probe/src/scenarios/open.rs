@@ -14,7 +14,7 @@ fn now_ms() -> u64 {
 }
 
 /// Tells the companion this page has the focus (so `open.requested` comes here).
-fn focus(cx: &mut Cx) -> Flow<()> {
+pub(crate) fn focus(cx: &mut Cx) -> Flow<()> {
     cx.ok(
         "page.activity",
         json!({"visible": true, "focusedAt": now_ms()}),
@@ -23,7 +23,7 @@ fn focus(cx: &mut Cx) -> Flow<()> {
 }
 
 /// The token of the next `open.requested` on the scenario's port.
-fn next_token(cx: &mut Cx) -> Flow<Option<String>> {
+pub(crate) fn next_token(cx: &mut Cx) -> Flow<Option<String>> {
     let event = cx
         .port()?
         .wait_event("open.requested", Duration::from_secs(10));

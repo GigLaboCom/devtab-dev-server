@@ -51,6 +51,58 @@ pub struct Outside {
     pub needs: String,
 }
 
+/// What the run touched of the contract, and what it never did.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CoverageReport {
+    /// Methods the scenarios called.
+    pub methods_called: Vec<String>,
+    /// Methods the companion offers that no scenario called.
+    pub methods_not_called: Vec<String>,
+    /// Methods of the contract the companion does not offer.
+    pub methods_not_offered: Vec<String>,
+    /// Error codes received.
+    pub errors_seen: Vec<String>,
+    /// Error codes this companion may send that no scenario received.
+    pub errors_not_seen: Vec<String>,
+}
+
+impl CoverageReport {
+    pub fn new(
+        seen: &crate::scenario::Coverage,
+        offered: &[String],
+        contract: Option<&crate::contract::Contract>,
+    ) -> Self {
+        let known =
+            |m: &str| offered.iter().any(|o| o == m) || contract.is_some_and(|c| c.knows(m));
+        let called: Vec<String> = seen.methods.iter().filter(|m| known(m)).cloned().collect();
+        let not_called = offered
+            .iter()
+            .filter(|m| !seen.methods.contains(*m))
+            .cloned()
+            .collect();
+        let not_offered = contract
+            .map(|c| {
+                c.methods()
+                    .filter(|m| !offered.iter().any(|o| o == m))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let errors_not_seen = devtab_companion_api::errors::ErrorCode::ALL
+            .iter()
+            .filter(|c| c.since() != "write" && !seen.errors.contains(c.as_str()))
+            .map(|c| c.as_str().to_owned())
+            .collect();
+        Self {
+            methods_called: called,
+            methods_not_called: not_called,
+            methods_not_offered: not_offered,
+            errors_seen: seen.errors.iter().cloned().collect(),
+            errors_not_seen,
+        }
+    }
+}
+
 /// The whole run.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
@@ -66,6 +118,7 @@ pub struct Report {
     pub started: u64,
     pub ms: u64,
     pub scenarios: Vec<ScenarioReport>,
+    pub coverage: CoverageReport,
     pub outside: Vec<Outside>,
     pub notes: Vec<String>,
 }
@@ -157,6 +210,23 @@ impl Report {
             }
             let _ = writeln!(o, "```");
         }
+        let c = &self.coverage;
+        if !c.methods_called.is_empty() {
+            let _ = writeln!(
+                o,
+                "\n## Coverage of the contract\n\n- methods called ({}): {}\n- offered, never called ({}): {}\n- in the contract, not offered ({}): {}\n- errors received ({}): {}\n- errors never received ({}): {}",
+                c.methods_called.len(),
+                list(&c.methods_called),
+                c.methods_not_called.len(),
+                list(&c.methods_not_called),
+                c.methods_not_offered.len(),
+                list(&c.methods_not_offered),
+                c.errors_seen.len(),
+                list(&c.errors_seen),
+                c.errors_not_seen.len(),
+                list(&c.errors_not_seen)
+            );
+        }
         if !self.outside.is_empty() {
             let _ = writeln!(
                 o,
@@ -234,6 +304,18 @@ impl Report {
 #[allow(clippy::cast_precision_loss)] // milliseconds of a run
 fn secs(ms: u64) -> f64 {
     ms as f64 / 1000.0
+}
+
+fn list(items: &[String]) -> String {
+    if items.is_empty() {
+        "—".to_owned()
+    } else {
+        items
+            .iter()
+            .map(|i| format!("`{i}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 fn cell(s: &str) -> String {

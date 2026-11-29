@@ -19,6 +19,7 @@ struct Seen {
     server: Option<String>,
     api: Option<u32>,
     methods: Vec<String>,
+    coverage: crate::scenario::Coverage,
 }
 
 /// Runs `scenarios` against `target`.
@@ -46,7 +47,9 @@ pub fn run(
                 .to_owned(),
         );
     }
+    let coverage = crate::report::CoverageReport::new(&seen.coverage, &seen.methods, contract);
     Report {
+        coverage,
         tool: format!("devtab-probe {}", env!("CARGO_PKG_VERSION")),
         os: std::env::consts::OS.to_owned(),
         arch: std::env::consts::ARCH.to_owned(),
@@ -135,7 +138,9 @@ fn run_one(
     })();
     cx.close_port();
     let unanswered = meta.kind == crate::scenario::Kind::Asks && cx.all_answers_skipped();
-    let (steps, soft_failures, undo) = cx.into_record();
+    let record = cx.into_record();
+    seen.coverage.merge(&record.coverage);
+    let (steps, soft_failures, undo) = (record.steps, record.failures, record.undo);
     let (verdict, reason) = match flow {
         Ok(()) if unanswered => (
             Verdict::Skipped,

@@ -66,6 +66,7 @@ impl Scenario for State {
         // A version the companion does not speak.
         let mut port = cx.new_port()?;
         let hello = port.hello("probe", &[99], None, Duration::from_secs(10));
+        cx.cover_hello(&hello);
         let (ok, detail) = match &hello {
             Hello::Error(e) => (
                 e.code.as_str() == "unsupported-version"
@@ -98,6 +99,7 @@ impl Scenario for State {
         ] {
             let mut port = cx.new_port()?;
             let hello = port.hello("probe", &[1], Some(install), Duration::from_secs(10));
+            cx.cover_hello(&hello);
             cx.check(
                 format!("hello with {label} is welcomed"),
                 matches!(hello, Hello::Welcome(_)),

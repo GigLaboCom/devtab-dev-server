@@ -98,11 +98,17 @@ impl Exchange {
         }
     }
 
+    /// The error that answered the call — also one after which the companion closed the connection.
     pub fn error(&self) -> Option<&ErrorBody> {
         match &self.outcome {
-            Outcome::Error(e) => Some(e),
+            Outcome::Error(e) | Outcome::Closed(Some(e)) => Some(e),
             _ => None,
         }
+    }
+
+    /// Whether the connection closed with this call.
+    pub fn outcome_closed(&self) -> bool {
+        matches!(self.outcome, Outcome::Closed(_))
     }
 
     /// The error's code on the wire, when the call failed.

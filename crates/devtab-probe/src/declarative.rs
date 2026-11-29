@@ -24,6 +24,15 @@
 //! check = [{ at = "/text", equals = "two\n" }, { at = "/encoding", equals = "utf-8" }]
 //!
 //! [[step]]
+//! remove = "app/src/a.txt"      # a file removed on disk
+//!
+//! [[step]]
+//! call = "history.project"
+//! params = { project = "${app}" }
+//! retry = 15                    # repeated for up to 15 s until the expectation and the checks hold
+//! check = [{ at = "/deleted", contains = "src/a.txt" }]
+//!
+//! [[step]]
 //! devtab = ["status"]           # also: cwd = "${app.root}", code = 0, contains = "running"
 //!
 //! [[step]]
@@ -125,6 +134,13 @@ pub struct StepSpec {
     pub write: Option<String>,
     #[serde(default)]
     pub text: Option<String>,
+    /// Removes a file of a project (`"<project>/<path>"`) from disk.
+    #[serde(default)]
+    pub remove: Option<String>,
+    /// For a call: repeat it for up to this many seconds until the expectation and every check hold (what the
+    /// companion learns from the disk a moment later).
+    #[serde(default)]
+    pub retry: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -153,13 +169,14 @@ impl FileScenario {
                 step.devtab.is_some(),
                 step.ask.is_some(),
                 step.write.is_some(),
+                step.remove.is_some(),
             ]
             .iter()
             .filter(|k| **k)
             .count();
             if kinds > 1 || (kinds == 0 && step.note.is_none()) {
                 return Err(format!(
-                    "{}: step {} must be one of call, devtab, ask, write or note",
+                    "{}: step {} must be one of call, devtab, ask, write, remove or note",
                     file.display(),
                     i + 1
                 ));
@@ -292,6 +309,35 @@ pub fn check(
     Ok(())
 }
 
+/// Whether an exchange meets the step's expectation and checks (for `retry`).
+fn holds(
+    ex: &crate::port::Exchange,
+    expect: Option<&Expect>,
+    checks: &[CheckSpec],
+    vars: &BTreeMap<String, Value>,
+) -> bool {
+    let expected = match expect {
+        None => true,
+        Some(Expect::Result) => ex.result().is_some(),
+        Some(Expect::Error(code)) => ex.error_code() == Some(code.as_str()),
+        Some(Expect::Either(codes)) => {
+            ex.result().is_some()
+                || ex
+                    .error_code()
+                    .is_some_and(|c| codes.iter().any(|x| x == c))
+        }
+        Some(Expect::OneOf(codes)) => ex
+            .error_code()
+            .is_some_and(|c| codes.iter().any(|x| x == c)),
+    };
+    let subject = ex
+        .result()
+        .cloned()
+        .or_else(|| ex.error().and_then(|e| serde_json::to_value(e).ok()))
+        .unwrap_or(Value::Null);
+    expected && checks.iter().all(|c| check(&subject, c, vars).is_ok())
+}
+
 impl Scenario for FileScenario {
     fn meta(&self) -> Meta {
         Meta {
@@ -358,7 +404,22 @@ impl Scenario for FileScenario {
                         .unwrap_or(std::time::Duration::from_secs(30)),
                     cancel_after: None,
                 };
-                let ex = cx.exchange(method, params, opts)?;
+                let deadline = std::time::Instant::now()
+                    + std::time::Duration::from_secs(step.retry.unwrap_or(0));
+                let mut tries = 0;
+                let ex = loop {
+                    tries += 1;
+                    let ex = cx.exchange(method, params.clone(), opts)?;
+                    if std::time::Instant::now() >= deadline
+                        || holds(&ex, expect.as_ref(), &step.check, &vars)
+                    {
+                        break ex;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                };
+                if tries > 1 {
+                    cx.note(format!("{method}: {tries} tries"));
+                }
                 match &expect {
                     Some(e) => {
                         cx.judge(&ex, e);
@@ -440,6 +501,11 @@ impl Scenario for FileScenario {
                 repo.write(path, step.text.as_deref().unwrap_or_default())
                     .or_fail()?;
                 cx.note(format!("wrote {path} in {name}"));
+            } else if let Some(target) = &step.remove {
+                let (name, path) = target.split_once('/').or_fail()?;
+                let repo = repos.get(name).or_fail()?;
+                repo.remove(path).or_fail()?;
+                cx.note(format!("removed {path} in {name}"));
             } else if let Some(n) = &step.note {
                 cx.note(n.clone());
             }

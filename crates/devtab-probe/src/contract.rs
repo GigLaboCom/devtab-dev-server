@@ -64,6 +64,11 @@ impl Contract {
         self.methods.keys().map(String::as_str)
     }
 
+    /// The schema of a method's params (and the schema its references resolve against: the same value).
+    pub fn params_schema(&self, method: &str) -> Option<&Value> {
+        self.methods.get(method)?.get("params")
+    }
+
     /// Differences of a call's result from its schema; `None` when the contract has no such method.
     pub fn check_result(&self, method: &str, value: &Value) -> Option<Vec<String>> {
         self.check_part(method, "result", value)

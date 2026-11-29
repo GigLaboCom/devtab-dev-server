@@ -31,6 +31,7 @@ impl Scenario for Refusals {
         let other = devtab_companion_api::layout::extension_origin(OTHER_EXTENSION_ID);
         let mut port = cx.new_port_as(&other)?;
         let hello = port.hello("probe", &[1], None, Duration::from_secs(10));
+        cx.cover_hello(&hello);
         cx.check(
             "another extension's origin is peer-not-allowed",
             matches!(&hello, Hello::Error(e) if e.code.as_str() == "peer-not-allowed"),

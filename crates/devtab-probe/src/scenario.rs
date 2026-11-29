@@ -196,6 +196,8 @@ pub enum Expect {
     Error(String),
     /// A result, or one of these errors (what the companion may answer either way).
     Either(Vec<String>),
+    /// One of these errors (a refusal, whichever check comes first).
+    OneOf(Vec<String>),
 }
 
 impl Expect {
@@ -218,6 +220,31 @@ pub struct Cx<'a> {
     soft_failures: usize,
     undo: Vec<String>,
     repos: usize,
+    coverage: Coverage,
+}
+
+/// What a run touched of the contract: methods called, error codes received.
+#[derive(Debug, Clone, Default)]
+pub struct Coverage {
+    pub methods: std::collections::BTreeSet<String>,
+    pub errors: std::collections::BTreeSet<String>,
+}
+
+impl Coverage {
+    pub fn merge(&mut self, other: &Self) {
+        self.methods.extend(other.methods.iter().cloned());
+        self.errors.extend(other.errors.iter().cloned());
+    }
+}
+
+/// What a scenario leaves for the report.
+pub struct Record {
+    pub steps: Vec<Step>,
+    /// Failed soft checks.
+    pub failures: usize,
+    /// Commands to undo what a person was asked to do.
+    pub undo: Vec<String>,
+    pub coverage: Coverage,
 }
 
 fn ms(d: Duration) -> u64 {
@@ -249,6 +276,7 @@ impl<'a> Cx<'a> {
             soft_failures: 0,
             undo: Vec::new(),
             repos: 0,
+            coverage: Coverage::default(),
         }
     }
 
@@ -261,9 +289,14 @@ impl<'a> Cx<'a> {
         &self.redactor
     }
 
-    /// The steps so far, the number of failed soft checks, and the commands to undo what a person did.
-    pub fn into_record(self) -> (Vec<Step>, usize, Vec<String>) {
-        (self.steps, self.soft_failures, self.undo)
+    /// What the scenario leaves for the report.
+    pub fn into_record(self) -> Record {
+        Record {
+            steps: self.steps,
+            failures: self.soft_failures,
+            undo: self.undo,
+            coverage: self.coverage,
+        }
     }
 
     fn timeout(&self) -> Duration {
@@ -494,11 +527,15 @@ impl<'a> Cx<'a> {
                         .error_code()
                         .is_some_and(|c| codes.iter().any(|x| x == c))
             }
+            Expect::OneOf(codes) => ex
+                .error_code()
+                .is_some_and(|c| codes.iter().any(|x| x == c)),
         };
         let what = match expect {
             Expect::Result => "expected a result".to_owned(),
             Expect::Error(code) => format!("expected error {code}"),
             Expect::Either(codes) => format!("expected a result or error {}", codes.join(" / ")),
+            Expect::OneOf(codes) => format!("expected error {}", codes.join(" or ")),
         };
         self.record_exchange(
             ex,
@@ -510,6 +547,49 @@ impl<'a> Cx<'a> {
             Some(what),
         );
         ok
+    }
+
+    /// Counts an error code received outside a recorded call (a refused `hello`, a burst of raw calls).
+    pub fn cover_error(&mut self, code: &str) {
+        self.coverage.errors.insert(code.to_owned());
+    }
+
+    /// Counts the error of a refused handshake.
+    pub fn cover_hello(&mut self, hello: &crate::port::Hello) {
+        if let crate::port::Hello::Error(e) = hello {
+            self.cover_error(e.code.as_str());
+        }
+    }
+
+    /// Checks an exchange against `expect`, the contract and the invariants, and records it only when something
+    /// does not hold (for scenarios that make hundreds of calls); it counts for the coverage either way.
+    pub fn quiet_judge(&mut self, ex: &Exchange, expect: &Expect) -> bool {
+        let ok = match expect {
+            Expect::Result => ex.result().is_some(),
+            Expect::Error(code) => ex.error_code() == Some(code.as_str()),
+            Expect::Either(codes) => {
+                ex.result().is_some()
+                    || ex
+                        .error_code()
+                        .is_some_and(|c| codes.iter().any(|x| x == c))
+            }
+            Expect::OneOf(codes) => ex
+                .error_code()
+                .is_some_and(|c| codes.iter().any(|x| x == c)),
+        };
+        let internal_expected = matches!(expect, Expect::Error(c) if c == "internal");
+        if ok
+            && self.invariants(ex, internal_expected).is_empty()
+            && self.contract_differences(ex).is_empty()
+        {
+            self.coverage.methods.insert(ex.method.clone());
+            if let Some(code) = ex.error_code() {
+                self.coverage.errors.insert(code.to_owned());
+            }
+            return true;
+        }
+        self.judge(ex, expect);
+        false
     }
 
     /// Records an exchange; differences from the contract turn the step into a failure.
@@ -553,6 +633,19 @@ impl<'a> Cx<'a> {
             status = StepStatus::Fail;
             details.push(format!("CONTRACT: {}", contract.join("; ")));
         }
+        let broken = self.invariants(ex, expectation_is_internal(&details));
+        if !broken.is_empty() {
+            status = StepStatus::Fail;
+            details.push(format!("INVARIANT: {}", broken.join("; ")));
+        }
+        self.coverage.methods.insert(ex.method.clone());
+        let code = match &ex.outcome {
+            Outcome::Error(e) | Outcome::Closed(Some(e)) => Some(e.code.as_str()),
+            _ => None,
+        };
+        if let Some(code) = code {
+            self.coverage.errors.insert(code.to_owned());
+        }
         let got = match &ex.outcome {
             Outcome::Result(v) => Some(self.redactor.value(v)),
             Outcome::Error(e) | Outcome::Closed(Some(e)) => {
@@ -582,6 +675,44 @@ impl<'a> Cx<'a> {
             detail: Some(self.redactor.text(&details.join("; "))),
             answer: None,
         });
+    }
+
+    /// What must hold of every answer, whatever the scenario expects: no `internal` (the companion did not know
+    /// what went wrong), and no absolute path of the companion's home folder in a result or a message (the page
+    /// sees `~/`). The output of git and hooks (`output`, stream frames) is the person's own tools' text and is
+    /// not checked.
+    fn invariants(&self, ex: &Exchange, internal_expected: bool) -> Vec<String> {
+        let mut broken = Vec::new();
+        let error = match &ex.outcome {
+            Outcome::Error(e) | Outcome::Closed(Some(e)) => Some(e),
+            _ => None,
+        };
+        if let Some(e) = error
+            && e.code.as_str() == "internal"
+            && !internal_expected
+        {
+            broken.push(format!("the companion answered internal: {}", e.message));
+        }
+        if self.target.home != self.target.work {
+            let home = format!("{}/", self.target.home.display());
+            let mut subject = ex.result().cloned().unwrap_or(Value::Null);
+            if let Some(e) = error {
+                subject = json!({"message": e.message, "data": e.data});
+            }
+            let mut hits = Vec::new();
+            find_strings(&subject, None, &mut |key, s| {
+                if key != Some("output") && s.contains(&home) {
+                    hits.push(key.unwrap_or("?").to_owned());
+                }
+            });
+            if !hits.is_empty() {
+                broken.push(format!(
+                    "the home folder's absolute path in {}",
+                    hits.join(", ")
+                ));
+            }
+        }
+        broken
     }
 
     fn contract_differences(&self, ex: &Exchange) -> Vec<String> {
@@ -867,6 +998,20 @@ impl Pacer {
             }
         }
         self.times.push_back(Instant::now());
+    }
+}
+
+fn expectation_is_internal(details: &[String]) -> bool {
+    details.iter().any(|d| d == "expected error internal")
+}
+
+/// Calls `f` with every string of `v` and the key it is under.
+fn find_strings(v: &Value, key: Option<&str>, f: &mut dyn FnMut(Option<&str>, &str)) {
+    match v {
+        Value::String(s) => f(key, s),
+        Value::Array(items) => items.iter().for_each(|i| find_strings(i, key, f)),
+        Value::Object(map) => map.iter().for_each(|(k, i)| find_strings(i, Some(k), f)),
+        _ => {}
     }
 }
 
