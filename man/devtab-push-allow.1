@@ -1,0 +1,31 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-push-allow 1  "devtab-push-allow " 
+.SH NAME
+devtab\-push\-allow \- Let the page push the project of the current folder to a remote (the first push needs it)
+.SH SYNOPSIS
+\fBdevtab push\-allow\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIREMOTE\fR] 
+.SH DESCRIPTION
+Allows the extension\*(Aqs Projects page to push the project of the current folder (a writable one) to a remote: the remote you name, or the one a push of the current branch goes to — its upstream\*(Aqs remote, or for a branch without one `branch.<name>.pushRemote`, `remote.pushDefault`, the only remote, `origin`. A push sends the current branch only, never forced, never skipping the pre\-push hook, never tags, with your git\*(Aqs own credentials (its credential helper, your ssh agent); nothing ever asks for a password on the page.
+.PP
+The permission is for the remote\*(Aqs push address as it is now, after `url.<base>.insteadOf` and `pushInsteadOf`: when the address changes (you change it, a file your git configuration includes changes it), the next push needs your permission again. It is forgotten when the project is made read\-only (`devtab read\-only`, the page\*(Aqs "read\-only", the trusted folder that made it writable removed), when it is removed, and by `devtab push\-forget`. Without it, the page\*(Aqs first push answers with this command; the companion\*(Aqs window will ask instead in a later version.
+.PP
+What changes on this machine: config.toml keeps the remote\*(Aqs name and a hash of its push address (never the address, which may carry a token).
+.PP
+To undo: `devtab push\-forget` in the project\*(Aqs folder.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIREMOTE\fR]
+The remote\*(Aqs name (default: the remote a push of the current branch goes to)
+.SH EXTRA
+Examples:
+  Allow pushes to the remote the current branch goes to:
+  $ cd ~/work/shop && devtab push\-allow
+
+  Allow pushes to the remote named upstream:
+  $ cd ~/work/shop && devtab push\-allow upstream
+
+Exit codes: 0 done (or already allowed); 3 refused (not in a writable project, no such remote, no remote can be chosen); 4 the companion is not running.

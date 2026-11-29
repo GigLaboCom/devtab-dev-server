@@ -10,12 +10,15 @@ The DevTab.Dev companion lets the extension\*(Aqs Projects page look at local gi
 .PP
 Each project you add is read\-only ("view") or writable ("mine"). In a writable project the page may change, create and rename files, never secrets (.env, keys) or anything under .git; the companion keeps a copy of a file before every write, in its state folder. Deleting from the page goes to the Trash or not at all (delete = "trash", the only value, not changeable); this version has no Trash yet, so it is refused. You decide in your terminal: `devtab add` in a project\*(Aqs folder adds it read\-only, `devtab add \-\-write` writable, and `devtab trust <folder>` makes every project you add inside a folder writable. The page can only ask; what it asks outside trusted folders needs the companion\*(Aqs window, which this version does not have yet (the page then shows the command to run instead).
 .PP
+Pushing from the page sends the current branch to its remote with your git and your credentials, and is the only time the companion uses the network. The first push of a project to a remote needs your permission: `devtab push\-allow` in the project\*(Aqs folder (the companion\*(Aqs window, in a later version).
+.PP
 It is three programs: `devtabd`, the supervisor, which runs the pinned openidea\-server in its restricted mode and decides what the browser may do; `devtab\-host`, the relay Chrome starts for the extension; and `devtab`, this command line. Everything they keep is in ~/Library/Application Support/DevTab.Dev/.
 .PP
 Commands by group:
   Setting up:       init, install\-host
   Projects:         add, read\-only, remove, list
   Trusted folders:  trust, untrust
+  Push:             push\-allow, push\-forget
   Environment:      env capture, env show, env path\-add, env keep
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
@@ -54,6 +57,12 @@ Trust a folder: projects added inside it are writable without asking; or list tr
 .TP
 devtab\-untrust(1)
 Stop trusting a folder; projects writable only through it become read\-only
+.TP
+devtab\-push\-allow(1)
+Let the page push the project of the current folder to a remote (the first push needs it)
+.TP
+devtab\-push\-forget(1)
+Forget the page\*(Aqs permissions to push the project of the current folder
 .TP
 devtab\-env(1)
 The environment git and its hooks run with: capture it, show it, add folders and variables

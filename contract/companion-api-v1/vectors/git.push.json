@@ -1,0 +1,90 @@
+[
+  {
+    "request": {
+      "id": 77,
+      "method": "git.push",
+      "params": {
+        "expect": {
+          "branch": "main",
+          "headSha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+          "remote": "origin"
+        },
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "confirmation-unavailable",
+        "data": {
+          "command": "cd ~/fx/repo && devtab push-allow origin",
+          "reason": "no-window"
+        },
+        "message": "the first push of this project to `origin` needs your permission, and the companion cannot show its window; run `cd ~/fx/repo && devtab push-allow origin` in a terminal, then push again"
+      },
+      "id": 77,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 79,
+      "method": "git.push",
+      "params": {
+        "expect": {
+          "branch": "main",
+          "headSha": "0000000000000000000000000000000000000000",
+          "remote": "origin"
+        },
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "stale-selection",
+        "data": {
+          "paths": []
+        },
+        "message": "HEAD, the branch or the remote changed since the page showed the push; nothing was pushed. Read it again"
+      },
+      "id": 79,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 80,
+      "method": "git.push",
+      "params": {
+        "expect": {
+          "branch": "main",
+          "headSha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+          "remote": "origin"
+        },
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 80,
+      "result": {
+        "branch": "main",
+        "pushed": 3,
+        "remote": "origin",
+        "setUpstream": true
+      },
+      "type": "result"
+    },
+    "stream": [
+      {
+        "data": {
+          "text": "To file://<HOME>/remote.git\n*\trefs/heads/main:refs/heads/main\t[new branch]\nbranch 'main' set up to track 'origin/main'.\nDone\n"
+        },
+        "id": 80,
+        "seq": 0,
+        "type": "stream"
+      }
+    ]
+  }
+]

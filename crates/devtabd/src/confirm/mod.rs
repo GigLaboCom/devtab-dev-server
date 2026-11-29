@@ -1,5 +1,6 @@
 //! Confirmations (§3.3): the seam `Confirmer`. When the page asks for more than it may decide alone (a project
-//! outside trusted folders, a writable class, capturing the environment), or `devtab` asks for another folder
+//! outside trusted folders, a writable class, capturing the environment, the first push of a project to a
+//! remote), or `devtab` asks for another folder
 //! than its own, the person decides outside the browser — in a window the supervisor draws, or on the terminal.
 //! The page has no way to answer: nothing in the API answers a confirmation.
 //!
@@ -59,6 +60,8 @@ pub enum Asked {
     PurgeHistory,
     /// Show a file outside the added projects that a link names, read-only.
     OpenLink,
+    /// Let the page push a project to a remote for the first time (§6.9).
+    Push,
 }
 
 /// One confirmation: what was asked, by whom, and what the person reads.

@@ -83,6 +83,20 @@ _arguments "${_arguments_options[@]}" : \
 ':location -- The trusted folder, or its name:_default' \
 && ret=0
 ;;
+(push-allow)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::remote -- The remote'\''s name (default\: the remote a push of the current branch goes to):_default' \
+&& ret=0
+;;
+(push-forget)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::remote -- The remote'\''s name (default\: every remote of the project):_default' \
+&& ret=0
+;;
 (env)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
@@ -593,6 +607,14 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(push-allow)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(push-forget)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (env)
 _arguments "${_arguments_options[@]}" : \
 ":: :_devtab__subcmd__help__subcmd__env_commands" \
@@ -808,6 +830,8 @@ _devtab_commands() {
 'list:List the projects with their class, state and folder' \
 'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
 'untrust:Stop trusting a folder; projects writable only through it become read-only' \
+'push-allow:Let the page push the project of the current folder to a remote (the first push needs it)' \
+'push-forget:Forget the page'\''s permissions to push the project of the current folder' \
 'env:The environment git and its hooks run with\: capture it, show it, add folders and variables' \
 'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
@@ -1036,6 +1060,8 @@ _devtab__subcmd__help_commands() {
 'list:List the projects with their class, state and folder' \
 'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
 'untrust:Stop trusting a folder; projects writable only through it become read-only' \
+'push-allow:Let the page push the project of the current folder to a remote (the first push needs it)' \
+'push-forget:Forget the page'\''s permissions to push the project of the current folder' \
 'env:The environment git and its hooks run with\: capture it, show it, add folders and variables' \
 'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
@@ -1238,6 +1264,16 @@ _devtab__subcmd__help__subcmd__pause_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help pause commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__help__subcmd__push-allow_commands] )) ||
+_devtab__subcmd__help__subcmd__push-allow_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help push-allow commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__push-forget_commands] )) ||
+_devtab__subcmd__help__subcmd__push-forget_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help push-forget commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__help__subcmd__read-only_commands] )) ||
 _devtab__subcmd__help__subcmd__read-only_commands() {
     local commands; commands=()
@@ -1422,6 +1458,16 @@ _devtab__subcmd__open_commands() {
 _devtab__subcmd__pause_commands() {
     local commands; commands=()
     _describe -t commands 'devtab pause commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__push-allow_commands] )) ||
+_devtab__subcmd__push-allow_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab push-allow commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__push-forget_commands] )) ||
+_devtab__subcmd__push-forget_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab push-forget commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__read-only_commands] )) ||
 _devtab__subcmd__read-only_commands() {

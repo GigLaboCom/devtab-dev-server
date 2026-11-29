@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 96,
+      "id": 102,
       "method": "openFile.read",
       "params": {
         "file": "f_<ID>"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 96,
+      "id": 102,
       "result": {
         "bom": false,
         "encoding": "utf-8",
@@ -27,7 +27,7 @@
   },
   {
     "request": {
-      "id": 105,
+      "id": 111,
       "method": "openFile.read",
       "params": {
         "file": "f_<ID>"
@@ -39,7 +39,7 @@
         "code": "not-found",
         "message": "no such open file"
       },
-      "id": 105,
+      "id": 111,
       "type": "error"
     }
   }

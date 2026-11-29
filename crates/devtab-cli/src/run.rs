@@ -4,8 +4,8 @@ use crate::cli::{
     AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
-    JournalArgs, OpenArgs, ReadOnlyArgs, RemoveArgs, Shell, TrustArgs, UntrustArgs,
-    WhenClosedChoice,
+    JournalArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, Shell,
+    TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -133,6 +133,8 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::List => list(&layout),
         Command::Trust(a) => trust(&layout, &a),
         Command::Untrust(a) => untrust(&layout, &a),
+        Command::PushAllow(a) => push_allow(&layout, &a),
+        Command::PushForget(a) => push_forget(&layout, &a),
         Command::Env(a) => env(&layout, &a),
         Command::History(a) => history(&layout, &a),
         Command::Open(a) => open(&layout, &a),
@@ -254,6 +256,50 @@ fn read_only(layout: &Layout, a: &ReadOnlyArgs) -> Done {
          `devtab add --write` in its folder does.",
         added.display_path, added.id
     );
+    Ok(())
+}
+
+fn push_allow(layout: &Layout, a: &PushAllowArgs) -> Done {
+    let allowed: devtab_companion_api::admin::PushAllowed = parse(admin(
+        layout,
+        &AdminRequest::PushAllow {
+            remote: a.remote.clone(),
+        },
+    )?)?;
+    let already = if allowed.changed {
+        ""
+    } else {
+        " (it already was)"
+    };
+    println!(
+        "The page may push {} ({}) to {} at {}{already}. A new address of the remote needs this again; \
+         `devtab push-forget` takes it back.",
+        allowed.display_path, allowed.id, allowed.remote, allowed.address
+    );
+    Ok(())
+}
+
+fn push_forget(layout: &Layout, a: &PushForgetArgs) -> Done {
+    let forgotten: devtab_companion_api::admin::PushForgotten = parse(admin(
+        layout,
+        &AdminRequest::PushForget {
+            remote: a.remote.clone(),
+        },
+    )?)?;
+    if forgotten.remotes.is_empty() {
+        println!(
+            "{} ({}) had no permission to push to forget.",
+            forgotten.display_path, forgotten.id
+        );
+    } else {
+        println!(
+            "Forgot the permission to push {} ({}) to {}. The page's next push there needs `devtab push-allow` \
+             again.",
+            forgotten.display_path,
+            forgotten.id,
+            forgotten.remotes.join(", ")
+        );
+    }
     Ok(())
 }
 

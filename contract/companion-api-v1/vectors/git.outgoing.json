@@ -1,0 +1,127 @@
+[
+  {
+    "request": {
+      "id": 76,
+      "method": "git.outgoing",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 76,
+      "result": {
+        "allowed": false,
+        "behindAtLastFetch": null,
+        "branch": "main",
+        "commits": [
+          {
+            "author": "Contract",
+            "sha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+            "short": "5b6b5f7",
+            "summary": "Change line 15 only",
+            "timeMs": 1767398400000
+          },
+          {
+            "author": "Fixture",
+            "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+            "short": "a5c8a8f",
+            "summary": "Second commit",
+            "timeMs": 1767312000000
+          },
+          {
+            "author": "Fixture",
+            "sha": "0c7a861fca255928ca618426f5393578e9d2d984",
+            "short": "0c7a861",
+            "summary": "First commit",
+            "timeMs": 1767225600000
+          }
+        ],
+        "headSha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+        "host": null,
+        "more": false,
+        "remote": "origin",
+        "setUpstream": true,
+        "target": "main",
+        "upstream": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 78,
+      "method": "git.outgoing",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 78,
+      "result": {
+        "allowed": true,
+        "behindAtLastFetch": null,
+        "branch": "main",
+        "commits": [
+          {
+            "author": "Contract",
+            "sha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+            "short": "5b6b5f7",
+            "summary": "Change line 15 only",
+            "timeMs": 1767398400000
+          },
+          {
+            "author": "Fixture",
+            "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+            "short": "a5c8a8f",
+            "summary": "Second commit",
+            "timeMs": 1767312000000
+          },
+          {
+            "author": "Fixture",
+            "sha": "0c7a861fca255928ca618426f5393578e9d2d984",
+            "short": "0c7a861",
+            "summary": "First commit",
+            "timeMs": 1767225600000
+          }
+        ],
+        "headSha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+        "host": null,
+        "more": false,
+        "remote": "origin",
+        "setUpstream": true,
+        "target": "main",
+        "upstream": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 81,
+      "method": "git.outgoing",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 81,
+      "result": {
+        "allowed": true,
+        "behindAtLastFetch": 0,
+        "branch": "main",
+        "commits": [],
+        "headSha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+        "host": null,
+        "more": false,
+        "remote": "origin",
+        "setUpstream": false,
+        "target": "main",
+        "upstream": "origin/main"
+      },
+      "type": "result"
+    }
+  }
+]

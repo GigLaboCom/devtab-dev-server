@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 88,
+      "id": 94,
       "method": "project.remove",
       "params": {
         "project": "p_abcdefgh23"
@@ -9,14 +9,14 @@
       "type": "call"
     },
     "response": {
-      "id": 88,
+      "id": 94,
       "result": {},
       "type": "result"
     }
   },
   {
     "request": {
-      "id": 89,
+      "id": 95,
       "method": "project.remove",
       "params": {
         "project": "p_abcdefgh23"
@@ -28,7 +28,7 @@
         "code": "not-found",
         "message": "no such project"
       },
-      "id": 89,
+      "id": 95,
       "type": "error"
     }
   }

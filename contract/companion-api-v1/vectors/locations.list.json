@@ -1,13 +1,13 @@
 [
   {
     "request": {
-      "id": 76,
+      "id": 82,
       "method": "locations.list",
       "params": {},
       "type": "call"
     },
     "response": {
-      "id": 76,
+      "id": 82,
       "result": [
         {
           "createdVia": "terminal",

@@ -52,10 +52,12 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxSegmentBytes` | 255 |
 | `maxTextBytes` | 5242880 |
 | `maxTreeEntries` | 5000 |
+| `minPushIntervalMs` | 10000 |
 | `minSaveIntervalMs` | 500 |
 | `openFileIdleMs` | 2592000000 |
 | `openTokenMs` | 120000 |
 | `opensPerTenSeconds` | 5 |
+| `pushTimeoutMs` | 300000 |
 | `readsPerSecond` | 50 |
 | `relayMaxInBytes` | 67108864 |
 | `relayMaxOutBytes` | 1048576 |
@@ -110,6 +112,20 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 **Undo commit** undoes the last commit of the current branch when it is `headSha`, has one parent and no remote branch contains it (`undo-unavailable` otherwise); its changes are uncommitted again, on disk as they were, and its message is returned. `git.status.headUndoable` answers beforehand with the same check (and `headUndoReason` says why not: `not-mine`, `detached`, `root`, `merge`, `pushed`, or `unknown` when git could not tell), so that the page offers Undo only when it would work. Every git the companion runs outside `add`, the commit itself and `git hook run` runs with guard options: nothing a repository's configuration names (fsmonitor, hooks, filters, signature verifiers, external diff) runs. In a `view` project the companion runs no git of its own.
 
 `git.messages` returns the project's last 20 commit messages, kept by the companion (not in its journal).
+
+## Pushing
+
+`git.outgoing` and `git.push` work only in a `mine` project. Pushing is the one thing that takes something off the machine — under the person's name, to the person's remote — and the only time the companion uses the network: through the person's git, when the page asks. Nothing is fetched before a push; `behindAtLastFetch` counts from the person's last fetch.
+
+**What goes**: the current branch, to its upstream (the upstream's remote and branch). A branch without an upstream is pushed to the branch of the same name and its upstream is set (`setUpstream`), on the remote `branch.<name>.pushRemote` names, else `remote.pushDefault`, else the only remote, else `origin`; when none of these chooses a remote of the repository: `push-remote-ambiguous` with the remotes' names and a command for the terminal. A detached HEAD is `push-detached`. Never `--force` in any form, never `--no-verify` (the `pre-push` hook always runs), never tags (`--no-follow-tags`), never submodules, never another branch. `git.outgoing` answers what would go — the commits of `@{upstream}..HEAD`, or without an upstream `HEAD --not --remotes` (at most 100, `more` beyond) — with the companion's guarded git, which runs nothing a repository's configuration names; it answers the same `push-detached` and `push-remote-ambiguous` as the push would.
+
+**Before the push**, `expect` (HEAD, the remote's name, the branch, as `git.outgoing` gave them) is compared with the repository: anything different is `stale-selection`. Writing is not paused (`paused`); one git operation at a time in a project and one push per project in `limits.minPushIntervalMs` (`rate-limited`).
+
+**The first push of a project to a remote** waits for the person: the companion's window shows the project, the remote's name, the host and path of its push address, the branch and the number of commits, and the page cannot answer it. The permission is remembered for the project, the remote's name and its push address after `url.<base>.insteadOf` and `pushInsteadOf` — a new address asks again — until the project is made read-only (`project.setView`, `devtab read-only`, the trusted folder that made it writable removed), removed, or `devtab push-forget` forgets it. This version has no window: the push answers `confirmation-unavailable` with `data.command` — `devtab push-allow <remote>` in the project's folder — and pushes after the person ran it. `git.outgoing.allowed` tells beforehand.
+
+**Credentials** are only the person's git's: the credential helper for `https://`, the ssh agent and `~/.ssh/config` for ssh. No question ever reaches the page: `GIT_TERMINAL_PROMPT=0`, no askpass program (`GIT_ASKPASS`, `SSH_ASKPASS` unset, `core.askPass` emptied, `SSH_ASKPASS_REQUIRE=never`), stdin empty, and git runs in a session of its own without a terminal. A push that needs an answer — a user name, a password, a key's passphrase, a host key to confirm — is `push-needs-input` with the push to run in a terminal. A window of the system (the keychain, an agent's Touch ID) may still appear: it is the system's, not the page's. The page never sees credentials: every address with a user or a password (`https://user:token@host/…`) is written `https://***@host/…` in the streamed output and in every error, and the journal holds no address at all.
+
+**The run**: the person's whole configuration (the `pre-push` hook, `core.sshCommand`, the credential helper run as in a terminal), the environment of the commit's hooks, a process group of its own, `limits.pushTimeoutMs` and `cancel` (SIGTERM to everything it started, SIGKILL five seconds later): `push-timeout`, `cancelled`. The output is streamed (`stream` frames with `text`, at most `limits.maxHookStreamBytes`). The result counts the commits that went. Errors: `push-rejected` (the remote branch has new commits: pull in a terminal), `push-remote-rejected` (a hook of the server, a protected branch, or another failure, with git's output), `push-auth-failed`, `push-needs-input`, `push-network`, `hook-failed` / `hook-tool-missing` with `hook: pre-push`. A push is never undone by the companion. The journal records the branch, the remote's name, the number of commits and the outcome — never an address or an output.
 
 ## History
 
@@ -193,6 +209,8 @@ One switch turns writing off everywhere: `devtab pause` in a terminal, or `compa
 | `git.rollback` | mine project | Brings files back to HEAD, whole, through the write policy and with a "before" copy of each; new files leave the index, and go to the Trash only with `deleteAdded`. |
 | `git.undoCommit` | mine project | Undoes the last commit of the current branch when no remote branch has it: its changes become uncommitted again, its message comes back. `git.status.headUndoable` tells beforehand. |
 | `git.messages` | any project | The project's recent commit messages, newest first (at most 20). |
+| `git.outgoing` | mine project | What a push of the current branch would send and where: the remote, the branch on it, whether the upstream is set, the outgoing commits (at most 100), whether the person already allowed pushes there. Reads only; no network. |
+| `git.push` | mine project | Pushes the current branch to its upstream (or, without one, sets it) with the person's own git and credentials: never forced, never skipping `pre-push`, never tags. The first push of a project to a remote's address waits for the person's permission. Streams git's output with credentials replaced by `***`; cancellable. Streams. |
 | `page.activity` | companion | The page tells whether it is visible and when it last got the focus; `open.requested` goes to the page with the latest focus, and never to one that did not report. |
 | `openFile.pending` | companion | The tokens of openings waiting for a page of this extension (a page that connects later asks). |
 | `openFile.claim` | companion | Claims a token, once: the open file (its id, mode and marks), or the project's file it names. |
@@ -204,7 +222,7 @@ One switch turns writing off everywhere: `devtab pause` in a terminal, or `compa
 | `openFile.restore` | open file, edit | Writes a copy's version over an open file, after a copy "Before restore" of what is there. |
 | `openFile.forget` | open file | Forgets an open file at once: the page loses its right to it and the companion's copies of it go. |
 
-A method not in this table — including push, which a later version of the companion adds — is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
+A method not in this table is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
 
 ## Events
 
@@ -238,34 +256,34 @@ A method not in this table — including push, which a later version of the comp
 | `too-many-files` | `{size, limit}` | this version | A folder with too many files for the operation (`limits.maxFolderFiles`). |
 | `conflict` | `{currentHash}` | this version | The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. |
 | `exists` | `—` | this version | Create or rename over an existing file or folder. |
-| `stale-selection` | `{paths}` | this version | HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`); nothing was done. `paths` names the files that changed (empty when HEAD moved): read the status again. |
+| `stale-selection` | `{paths}` | this version | HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`), or HEAD, the branch or the remote a push would go to changed since `git.outgoing` (`git.push`); nothing was done. `paths` names the files that changed (empty when HEAD moved, and for a push): read the status again. |
 | `hunks-unsupported` | `{reason, path}` | this version | Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, `new-file` included, or `does-not-apply`); nothing was committed. |
 | `nothing-selected` | `—` | this version | A commit with nothing checked, or whose checked files hold no change against HEAD. |
 | `identity-missing` | `—` | this version | git has no `user.name` / `user.email` for the repository; checked before any hook runs. git's own text (with a guessed address) is not passed on. |
-| `hook-failed` | `{hook, exitCode, output}` | this version | A hook stopped the commit; nothing was committed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`). |
-| `hook-tool-missing` | `{hook, tool, output, pathCapturedAt}` | this version | A hook could not find a program ("command not found", "No such file or directory"); nothing was committed. `pathCapturedAt` is when the environment's `PATH` was captured (null: never, the default `PATH` was used). |
+| `hook-failed` | `{hook, exitCode, output}` | this version | A hook stopped the commit, or the `pre-push` hook stopped a push; nothing was committed or pushed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`; for a push with credentials in addresses replaced by `***`). |
+| `hook-tool-missing` | `{hook, tool, output, pathCapturedAt}` | this version | A hook (also `pre-push`) could not find a program ("command not found", "No such file or directory"); nothing was committed or pushed. `pathCapturedAt` is when the environment's `PATH` was captured (null: never, the default `PATH` was used). |
 | `hook-timeout` | `{hook?, afterMs}` | this version | The commit ran out of time (`limits.commitTimeoutMs`): git and everything it started were stopped, no lock file of it is left; nothing was committed. |
 | `index-locked` | `—` | this version | A lock file of the repository (`.git/index.lock`, a ref's lock) belongs to another git; nothing was done. |
 | `signing-failed` | `{output}` | this version | Signing the commit failed (the signing program of the person's git configuration); nothing was committed. |
 | `undo-unavailable` | `{reason}` | this version | The last commit cannot be undone: `reason` is `moved` (HEAD is not the commit shown), `pushed` (a remote branch has it), `merge`, `root` (the first commit) or `detached` (no branch). |
 | `operation-in-progress` | `{operation}` | this version | A merge, rebase, cherry-pick or revert is in progress in the repository (`operation`): finish it in a terminal; nothing was committed. |
-| `push-rejected` | `{remote, branch}` | later (push) | The remote branch has new commits (not a fast-forward). |
-| `push-remote-rejected` | `{output}` | later (push) | The remote refused the push. |
-| `push-auth-failed` | `{remote}` | later (push) | No credentials for the remote. |
-| `push-needs-input` | `{command}` | later (push) | git or ssh wanted to ask something in a terminal. |
-| `push-remote-ambiguous` | `{remotes?}` | later (push) | No remote can be chosen. |
-| `push-detached` | `—` | later (push) | HEAD is detached. |
-| `push-timeout` | `{afterMs?}` | later (push) | The push ran out of time. |
-| `push-network` | `—` | later (push) | The network is unreachable. |
+| `push-rejected` | `{remote, branch}` | this version | The remote branch has commits the local branch does not (not a fast-forward); nothing was pushed. Pull in a terminal, then push again. `remote` is the remote's name, `branch` the local branch. |
+| `push-remote-rejected` | `{output}` | this version | The remote refused the push (a hook of the server, a protected branch), or git failed for a reason no other code names; `output` is the end of git's output with credentials in addresses replaced by `***`. |
+| `push-auth-failed` | `{remote, output}` | this version | The person's credential helper or ssh agent gave no credentials the remote accepted; nothing was pushed. `output` as for `push-remote-rejected`. |
+| `push-needs-input` | `{command, output}` | this version | git or ssh wanted to ask something in a terminal (a user name, a password, a key's passphrase, a host key to confirm) — the companion never asks, and never lets the page answer; nothing was pushed. `command` is the push to run in a terminal; `output` as for `push-remote-rejected`. |
+| `push-remote-ambiguous` | `{remotes, command}` | this version | The branch has no upstream and no rule chooses a remote (`branch.<name>.pushRemote`, `remote.pushDefault`, the only remote, `origin`), or the branch's upstream is not a remote of the repository; `remotes` lists the remotes' names, `command` sets the upstream in a terminal. |
+| `push-detached` | `—` | this version | HEAD is detached: there is no branch to push. |
+| `push-timeout` | `{afterMs}` | this version | The push ran longer than `limits.pushTimeoutMs`: git and everything it started (the `pre-push` hook, ssh, the credential helper) were stopped. |
+| `push-network` | `{output}` | this version | The remote could not be reached (no network, a name that does not resolve, a refused connection); nothing was pushed. `output` as for `push-remote-rejected`. |
 | `confirmation-declined` | `—` | this version | The person declined in the companion's window, or did not answer within 120 seconds. |
-| `confirmation-unavailable` | `{reason, command}` | this version | The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead. |
+| `confirmation-unavailable` | `{reason, command}` | this version | The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead — for the first push of a project to a remote, `devtab push-allow <remote>` in the project's folder. |
 | `confirmation-busy` | `—` | this version | Another confirmation is already waiting. |
 | `rate-limited` | `{retryAfterMs}` | this version | Too many calls; retry after the given time. |
 | `server-restarting` | `{retryAfterMs}` | this version | The server is restarting; retry after the given time. |
 | `unsupported-version` | `{supported}` | this version | No API version in common (`hello`). |
 | `cancelled` | `—` | this version | The call was cancelled by a `cancel` frame. |
 | `trash-unavailable` | `—` | this version | The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`. |
-| `confirmation-required` | `{reason, files}` | later (push) | A commit or push waits for the companion's window. |
+| `confirmation-required` | `{reason, files}` | later | A commit or push waits for the companion's window. |
 | `disk-low` | `{freeBytes, floorBytes, usedBytes, budgetBytes}` | this version | Free disk space is below the floor, or the companion's "before" copies reached their budget; nothing was written. |
 | `not-encodable` | `{encoding}` | this version | The text has characters the file's encoding cannot hold, or (`history.restore`) a copy that is not UTF-8 would go into a file that is not `windows-1252`; nothing was written. |
 | `not-editable` | `{reason}` | this version | A write to an open file the page may only read (`openFile.save`, `openFile.restore`); nothing was written. `reason` is as `openFile.list.reason` — `replaced` when the file was replaced, moved or became a symlink since it was opened (it is read-only from now on, until a person opens it again). |

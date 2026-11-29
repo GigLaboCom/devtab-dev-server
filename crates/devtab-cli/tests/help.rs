@@ -221,6 +221,8 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "list",
         "open",
         "pause",
+        "push-allow",
+        "push-forget",
         "read-only",
         "remove",
         "resume",

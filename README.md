@@ -9,8 +9,9 @@ read-only ("view") or writable ("mine"); in a writable project the page can save
 the companion's write policy and with a copy of each file kept before it is written, put earlier versions back, and
 commit what you checked, roll files back and undo the last commit — with your own git, whose commit runs the
 repository's hooks as in your terminal. The companion keeps its own copies of what the server's local history misses
-(what changed while it was stopped, what a restore overwrites). Nothing is run from a read-only project. Pushing comes
-in a later version, behind its own review.
+(what changed while it was stopped, what a restore overwrites). Nothing is run from a read-only project. From a
+writable project the page can push the current branch to its remote with your git and credentials — the first push to
+each remote only after you allowed it (`devtab push-allow`); that is the only time the companion uses the network.
 
 ## What it is
 
@@ -43,7 +44,8 @@ state (local history), its own copies of files (`snapshots/`, five working days 
 all, never secrets), the last commit
 messages of each project (`messages/`), its journal and logs,
 and the three sockets (`run/browser.sock`, `run/admin.sock`, `run/open.sock`, mode 0600 in
-a 0700 folder). It opens no network port and makes no network request.
+a 0700 folder). It opens no network port, and makes no network request of its own: the only traffic is your git's,
+when the page pushes ([docs/guide/push.md](docs/guide/push.md)).
 
 ## What the browser can and cannot do
 
@@ -79,17 +81,24 @@ a 0700 folder). It opens no network port and makes no network request.
   a secret answers as if there were no such file, a file that runs by itself is refused, and any other file is
   refused (later, the companion's own window will ask you, and such a file opens read-only). A link never makes a file
   writable and runs nothing; three cancels within ten minutes turn links off.
-- It cannot push, or reach the server's commands. In a read-only project it runs nothing at all.
+- In a writable project it can push the current branch to its upstream (or set one) with your git and your
+  credentials — never forced, never skipping `pre-push`, never tags. The first push of a project to a remote's address
+  waits for you (this version: `devtab push-allow` in the project's folder; later the companion's window); the
+  permission is forgotten when the project is made read-only or removed, or by `devtab push-forget`. Nothing ever asks
+  for a password on the page: a push that needs an answer is refused with the command for your terminal, and
+  credentials in addresses are shown as `***`.
+- It cannot force a push, fetch, pull, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
 - Only the relay may use the browser socket and only the helper the open socket; sandboxed processes are
   refused on every socket.
 
-The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files, committing
-and local history, for people: [docs/guide/writes.md](docs/guide/writes.md),
-[docs/guide/committing.md](docs/guide/committing.md), [docs/guide/history.md](docs/guide/history.md); opening one
-file, the browser it starts, Open With and links: [docs/guide/open-files.md](docs/guide/open-files.md),
-[docs/guide/browser.md](docs/guide/browser.md), [docs/guide/open-with.md](docs/guide/open-with.md).
+The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files, committing,
+pushing and local history, for people: [docs/guide/writes.md](docs/guide/writes.md),
+[docs/guide/committing.md](docs/guide/committing.md), [docs/guide/push.md](docs/guide/push.md),
+[docs/guide/history.md](docs/guide/history.md); opening one file, the browser it starts, Open With and links:
+[docs/guide/open-files.md](docs/guide/open-files.md), [docs/guide/browser.md](docs/guide/browser.md),
+[docs/guide/open-with.md](docs/guide/open-with.md).
 
 ## Install (development)
 

@@ -55,8 +55,8 @@ macro_rules! error_codes {
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
             /// trusted folders and confirmations), `"files"` (writing files), `"git"` (commit, rollback, undo),
-            /// `"open"` (open files), `"pause"` (the pause of writing), all sent by this companion; `"write"` for
-            /// the later part of the API (push).
+            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), all sent by this companion;
+            /// `"write"` for the part of the API not sent yet.
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
             }
@@ -84,27 +84,27 @@ error_codes! {
     TooManyFiles = "too-many-files", "{size, limit}", "files", "A folder with too many files for the operation (`limits.maxFolderFiles`).";
     Conflict = "conflict", "{currentHash}", "files", "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now.";
     Exists = "exists", "—", "files", "Create or rename over an existing file or folder.";
-    StaleSelection = "stale-selection", "{paths}", "git", "HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`); nothing was done. `paths` names the files that changed (empty when HEAD moved): read the status again.";
+    StaleSelection = "stale-selection", "{paths}", "git", "HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`), or HEAD, the branch or the remote a push would go to changed since `git.outgoing` (`git.push`); nothing was done. `paths` names the files that changed (empty when HEAD moved, and for a push): read the status again.";
     HunksUnsupported = "hunks-unsupported", "{reason, path}", "git", "Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, `new-file` included, or `does-not-apply`); nothing was committed.";
     NothingSelected = "nothing-selected", "—", "git", "A commit with nothing checked, or whose checked files hold no change against HEAD.";
     IdentityMissing = "identity-missing", "—", "git", "git has no `user.name` / `user.email` for the repository; checked before any hook runs. git's own text (with a guessed address) is not passed on.";
-    HookFailed = "hook-failed", "{hook, exitCode, output}", "git", "A hook stopped the commit; nothing was committed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`).";
-    HookToolMissing = "hook-tool-missing", "{hook, tool, output, pathCapturedAt}", "git", "A hook could not find a program (\"command not found\", \"No such file or directory\"); nothing was committed. `pathCapturedAt` is when the environment's `PATH` was captured (null: never, the default `PATH` was used).";
+    HookFailed = "hook-failed", "{hook, exitCode, output}", "git", "A hook stopped the commit, or the `pre-push` hook stopped a push; nothing was committed or pushed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`; for a push with credentials in addresses replaced by `***`).";
+    HookToolMissing = "hook-tool-missing", "{hook, tool, output, pathCapturedAt}", "git", "A hook (also `pre-push`) could not find a program (\"command not found\", \"No such file or directory\"); nothing was committed or pushed. `pathCapturedAt` is when the environment's `PATH` was captured (null: never, the default `PATH` was used).";
     HookTimeout = "hook-timeout", "{hook?, afterMs}", "git", "The commit ran out of time (`limits.commitTimeoutMs`): git and everything it started were stopped, no lock file of it is left; nothing was committed.";
     IndexLocked = "index-locked", "—", "git", "A lock file of the repository (`.git/index.lock`, a ref's lock) belongs to another git; nothing was done.";
     SigningFailed = "signing-failed", "{output}", "git", "Signing the commit failed (the signing program of the person's git configuration); nothing was committed.";
     UndoUnavailable = "undo-unavailable", "{reason}", "git", "The last commit cannot be undone: `reason` is `moved` (HEAD is not the commit shown), `pushed` (a remote branch has it), `merge`, `root` (the first commit) or `detached` (no branch).";
     OperationInProgress = "operation-in-progress", "{operation}", "git", "A merge, rebase, cherry-pick or revert is in progress in the repository (`operation`): finish it in a terminal; nothing was committed.";
-    PushRejected = "push-rejected", "{remote, branch}", "write", "The remote branch has new commits (not a fast-forward).";
-    PushRemoteRejected = "push-remote-rejected", "{output}", "write", "The remote refused the push.";
-    PushAuthFailed = "push-auth-failed", "{remote}", "write", "No credentials for the remote.";
-    PushNeedsInput = "push-needs-input", "{command}", "write", "git or ssh wanted to ask something in a terminal.";
-    PushRemoteAmbiguous = "push-remote-ambiguous", "{remotes?}", "write", "No remote can be chosen.";
-    PushDetached = "push-detached", "—", "write", "HEAD is detached.";
-    PushTimeout = "push-timeout", "{afterMs?}", "write", "The push ran out of time.";
-    PushNetwork = "push-network", "—", "write", "The network is unreachable.";
+    PushRejected = "push-rejected", "{remote, branch}", "push", "The remote branch has commits the local branch does not (not a fast-forward); nothing was pushed. Pull in a terminal, then push again. `remote` is the remote's name, `branch` the local branch.";
+    PushRemoteRejected = "push-remote-rejected", "{output}", "push", "The remote refused the push (a hook of the server, a protected branch), or git failed for a reason no other code names; `output` is the end of git's output with credentials in addresses replaced by `***`.";
+    PushAuthFailed = "push-auth-failed", "{remote, output}", "push", "The person's credential helper or ssh agent gave no credentials the remote accepted; nothing was pushed. `output` as for `push-remote-rejected`.";
+    PushNeedsInput = "push-needs-input", "{command, output}", "push", "git or ssh wanted to ask something in a terminal (a user name, a password, a key's passphrase, a host key to confirm) — the companion never asks, and never lets the page answer; nothing was pushed. `command` is the push to run in a terminal; `output` as for `push-remote-rejected`.";
+    PushRemoteAmbiguous = "push-remote-ambiguous", "{remotes, command}", "push", "The branch has no upstream and no rule chooses a remote (`branch.<name>.pushRemote`, `remote.pushDefault`, the only remote, `origin`), or the branch's upstream is not a remote of the repository; `remotes` lists the remotes' names, `command` sets the upstream in a terminal.";
+    PushDetached = "push-detached", "—", "push", "HEAD is detached: there is no branch to push.";
+    PushTimeout = "push-timeout", "{afterMs}", "push", "The push ran longer than `limits.pushTimeoutMs`: git and everything it started (the `pre-push` hook, ssh, the credential helper) were stopped.";
+    PushNetwork = "push-network", "{output}", "push", "The remote could not be reached (no network, a name that does not resolve, a refused connection); nothing was pushed. `output` as for `push-remote-rejected`.";
     ConfirmationDeclined = "confirmation-declined", "—", "classes", "The person declined in the companion's window, or did not answer within 120 seconds.";
-    ConfirmationUnavailable = "confirmation-unavailable", "{reason, command}", "classes", "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead.";
+    ConfirmationUnavailable = "confirmation-unavailable", "{reason, command}", "classes", "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead — for the first push of a project to a remote, `devtab push-allow <remote>` in the project's folder.";
     ConfirmationBusy = "confirmation-busy", "—", "classes", "Another confirmation is already waiting.";
     RateLimited = "rate-limited", "{retryAfterMs}", "read", "Too many calls; retry after the given time.";
     ServerRestarting = "server-restarting", "{retryAfterMs}", "read", "The server is restarting; retry after the given time.";

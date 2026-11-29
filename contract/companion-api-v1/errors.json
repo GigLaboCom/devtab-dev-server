@@ -87,7 +87,7 @@
     {
       "code": "stale-selection",
       "data": "{paths}",
-      "description": "HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`); nothing was done. `paths` names the files that changed (empty when HEAD moved): read the status again.",
+      "description": "HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`), or HEAD, the branch or the remote a push would go to changed since `git.outgoing` (`git.push`); nothing was done. `paths` names the files that changed (empty when HEAD moved, and for a push): read the status again.",
       "since": "git"
     },
     {
@@ -111,13 +111,13 @@
     {
       "code": "hook-failed",
       "data": "{hook, exitCode, output}",
-      "description": "A hook stopped the commit; nothing was committed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`).",
+      "description": "A hook stopped the commit, or the `pre-push` hook stopped a push; nothing was committed or pushed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`; for a push with credentials in addresses replaced by `***`).",
       "since": "git"
     },
     {
       "code": "hook-tool-missing",
       "data": "{hook, tool, output, pathCapturedAt}",
-      "description": "A hook could not find a program (\"command not found\", \"No such file or directory\"); nothing was committed. `pathCapturedAt` is when the environment's `PATH` was captured (null: never, the default `PATH` was used).",
+      "description": "A hook (also `pre-push`) could not find a program (\"command not found\", \"No such file or directory\"); nothing was committed or pushed. `pathCapturedAt` is when the environment's `PATH` was captured (null: never, the default `PATH` was used).",
       "since": "git"
     },
     {
@@ -153,50 +153,50 @@
     {
       "code": "push-rejected",
       "data": "{remote, branch}",
-      "description": "The remote branch has new commits (not a fast-forward).",
-      "since": "write"
+      "description": "The remote branch has commits the local branch does not (not a fast-forward); nothing was pushed. Pull in a terminal, then push again. `remote` is the remote's name, `branch` the local branch.",
+      "since": "push"
     },
     {
       "code": "push-remote-rejected",
       "data": "{output}",
-      "description": "The remote refused the push.",
-      "since": "write"
+      "description": "The remote refused the push (a hook of the server, a protected branch), or git failed for a reason no other code names; `output` is the end of git's output with credentials in addresses replaced by `***`.",
+      "since": "push"
     },
     {
       "code": "push-auth-failed",
-      "data": "{remote}",
-      "description": "No credentials for the remote.",
-      "since": "write"
+      "data": "{remote, output}",
+      "description": "The person's credential helper or ssh agent gave no credentials the remote accepted; nothing was pushed. `output` as for `push-remote-rejected`.",
+      "since": "push"
     },
     {
       "code": "push-needs-input",
-      "data": "{command}",
-      "description": "git or ssh wanted to ask something in a terminal.",
-      "since": "write"
+      "data": "{command, output}",
+      "description": "git or ssh wanted to ask something in a terminal (a user name, a password, a key's passphrase, a host key to confirm) — the companion never asks, and never lets the page answer; nothing was pushed. `command` is the push to run in a terminal; `output` as for `push-remote-rejected`.",
+      "since": "push"
     },
     {
       "code": "push-remote-ambiguous",
-      "data": "{remotes?}",
-      "description": "No remote can be chosen.",
-      "since": "write"
+      "data": "{remotes, command}",
+      "description": "The branch has no upstream and no rule chooses a remote (`branch.<name>.pushRemote`, `remote.pushDefault`, the only remote, `origin`), or the branch's upstream is not a remote of the repository; `remotes` lists the remotes' names, `command` sets the upstream in a terminal.",
+      "since": "push"
     },
     {
       "code": "push-detached",
       "data": "—",
-      "description": "HEAD is detached.",
-      "since": "write"
+      "description": "HEAD is detached: there is no branch to push.",
+      "since": "push"
     },
     {
       "code": "push-timeout",
-      "data": "{afterMs?}",
-      "description": "The push ran out of time.",
-      "since": "write"
+      "data": "{afterMs}",
+      "description": "The push ran longer than `limits.pushTimeoutMs`: git and everything it started (the `pre-push` hook, ssh, the credential helper) were stopped.",
+      "since": "push"
     },
     {
       "code": "push-network",
-      "data": "—",
-      "description": "The network is unreachable.",
-      "since": "write"
+      "data": "{output}",
+      "description": "The remote could not be reached (no network, a name that does not resolve, a refused connection); nothing was pushed. `output` as for `push-remote-rejected`.",
+      "since": "push"
     },
     {
       "code": "confirmation-declined",
@@ -207,7 +207,7 @@
     {
       "code": "confirmation-unavailable",
       "data": "{reason, command}",
-      "description": "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead.",
+      "description": "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead — for the first push of a project to a remote, `devtab push-allow <remote>` in the project's folder.",
       "since": "classes"
     },
     {

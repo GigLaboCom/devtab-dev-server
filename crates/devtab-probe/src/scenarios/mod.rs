@@ -16,6 +16,7 @@ mod later;
 mod limits;
 mod open;
 mod params;
+mod push;
 mod refusals;
 mod signed;
 mod state;
@@ -34,6 +35,7 @@ pub fn builtin() -> Vec<Box<dyn Scenario>> {
         Box::new(open::OpenFile),
         Box::new(open::Link),
         Box::new(limits::Limits),
+        Box::new(push::PushLocal),
     ];
     for push in later::all() {
         all.push(Box::new(push));

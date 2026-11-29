@@ -1,0 +1,38 @@
+Allows the extension's Projects page to push the project of the current folder (a writable one) to a
+remote: the remote you name, or the one a push of the current branch goes to — its upstream's
+remote, or for a branch without one `branch.<name>.pushRemote`, `remote.pushDefault`, the only
+remote, `origin`. A push sends the current branch only, never forced, never skipping the pre-push
+hook, never tags, with your git's own credentials (its credential helper, your ssh agent); nothing
+ever asks for a password on the page.
+
+The permission is for the remote's push address as it is now, after `url.<base>.insteadOf` and
+`pushInsteadOf`: when the address changes (you change it, a file your git configuration includes
+changes it), the next push needs your permission again. It is forgotten when the project is made
+read-only (`devtab read-only`, the page's "read-only", the trusted folder that made it writable
+removed), when it is removed, and by `devtab push-forget`. Without it, the page's first push answers
+with this command; the companion's window will ask instead in a later version.
+
+What changes on this machine: config.toml keeps the remote's name and a hash of its push address
+(never the address, which may carry a token).
+
+To undo: `devtab push-forget` in the project's folder.
+
+Usage: devtab push-allow [REMOTE]
+
+Arguments:
+  [REMOTE]
+          The remote's name (default: the remote a push of the current branch goes to)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Allow pushes to the remote the current branch goes to:
+  $ cd ~/work/shop && devtab push-allow
+
+  Allow pushes to the remote named upstream:
+  $ cd ~/work/shop && devtab push-allow upstream
+
+Exit codes: 0 done (or already allowed); 3 refused (not in a writable project, no such remote, no
+remote can be chosen); 4 the companion is not running.

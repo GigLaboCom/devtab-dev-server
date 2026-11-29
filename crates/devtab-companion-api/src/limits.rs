@@ -64,10 +64,17 @@ pub struct Limits {
     /// Longest a commit with its hooks (and `devtab doctor --commit`) may take, in milliseconds: then git and
     /// everything it started are stopped (`hook-timeout`).
     pub commit_timeout_ms: u64,
-    /// Most bytes of a hook's output in an error's `data.output` (the end is kept, the cut marked).
+    /// Most bytes of a hook's output in an error's `data.output` (the end is kept, the cut marked); also of git's
+    /// output in the errors of `git.push`.
     pub max_hook_output_bytes: u64,
-    /// Most bytes of git's and the hooks' output streamed by one `git.commit` (the rest is not streamed).
+    /// Most bytes of git's and the hooks' output streamed by one `git.commit` or `git.push` (the rest is not
+    /// streamed).
     pub max_hook_stream_bytes: u64,
+    /// Longest a push with its `pre-push` hook, ssh and the credential helper may take, in milliseconds: then git
+    /// and everything it started are stopped (`push-timeout`).
+    pub push_timeout_ms: u64,
+    /// Least time between the start of two pushes of one project, in milliseconds (`rate-limited` sooner).
+    pub min_push_interval_ms: u64,
     /// Most paths one `git.commit` or `git.rollback` names (`invalid-params` above it).
     pub max_git_paths: u64,
     /// Most open files the companion keeps (`openFile.list`); opening one more drops the one opened longest ago,
@@ -112,6 +119,8 @@ impl Default for Limits {
             commit_timeout_ms: 5 * 60 * 1000,
             max_hook_output_bytes: 64 * 1024,
             max_hook_stream_bytes: MIB,
+            push_timeout_ms: 5 * 60 * 1000,
+            min_push_interval_ms: 10_000,
             max_git_paths: 5000,
             max_open_files: 20,
             open_file_idle_ms: 30 * 24 * 3600 * 1000,

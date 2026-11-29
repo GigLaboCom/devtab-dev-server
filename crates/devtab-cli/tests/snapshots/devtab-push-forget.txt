@@ -1,0 +1,27 @@
+Forgets what `devtab push-allow` (or the companion's window) allowed for the project of the current
+folder: the permission for the remote you name, or every one. The page's next push to such a remote
+needs your permission again. Pushes already made are not touched.
+
+What changes on this machine: the project's permissions leave config.toml.
+
+To undo: `devtab push-allow` in the project's folder.
+
+Usage: devtab push-forget [REMOTE]
+
+Arguments:
+  [REMOTE]
+          The remote's name (default: every remote of the project)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Forget every permission of the project you are in:
+  $ cd ~/work/shop && devtab push-forget
+
+  Forget only the one for origin:
+  $ cd ~/work/shop && devtab push-forget origin
+
+Exit codes: 0 done (also when there was nothing to forget); 3 refused (not in a writable project); 4
+the companion is not running.

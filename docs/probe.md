@@ -42,7 +42,7 @@ target/debug/devtab-probe shell                 # a console: "method {json}" per
 ## Scenarios
 
 `devtab-probe list` prints them with what each needs. A scenario whose method is missing from `welcome` is skipped
-with one sentence ("this companion does not offer git.push yet") and starts working by itself once a companion offers
+with one sentence ("this companion does not offer file.delete yet") and starts working by itself once a companion offers
 it.
 
 | Scenario | Probe | How | What it checks |
@@ -58,7 +58,8 @@ it.
 | `open-file` | O1–O5 | automatic | `devtab open` → `open.requested` → claim → read → save → history → restore → forget; a token twice; secret, not UTF-8, `--read-only`, a file that runs, binary; a project's file |
 | `link` | O5 | automatic | `devtab-open --url` to a project's file; outside the projects cancelled three times, then links off; a secret; a hostile link |
 | `limits` | — | automatic | chunks within `maxFrameBytes`, a cancelled stream, a request above `maxRequestBytes`, a burst above `readsPerSecond`, `maxBrowserConnections`, `opensPerTenSeconds`, `maxOpenFiles` |
-| `push-https`, `push-ssh`, `push-hook`, `push-asks`, `push-locked-keychain` | Д9–Д13 | written ahead | after stage 6a; a throwaway remote given with `--remote` |
+| `push-local` | — | automatic | push to bare repositories in the run's folder (`file://`, no network, no `--remote`): `git.outgoing`, the first push without permission (`confirmation-unavailable` naming `devtab push-allow`) and after it, a page's commit then the push with `--set-upstream`, several remotes without upstream, not a fast-forward, a failing `pre-push`, credentials in the output written `***`, a push that wants to ask (a stand-in `ssh` through `core.sshCommand`: no askpass, no terminal), cancel, a detached HEAD |
+| `push-https`, `push-ssh`, `push-hook`, `push-asks`, `push-locked-keychain` | Д9–Д13 | automatic (Д13 asks), with `--remote` | the owner's pushes to a real throwaway remote (`--remote <url>`; skipped without it): the page's commit, `devtab push-allow` as the person runs it, `git.outgoing`, `git.push` to a branch of its own (`devtab-probe/<scenario>-<time>`, its deletion listed as the undo); `push-asks` empties the throwaway repository's credential helper and asks ssh to confirm an unknown host key; `push-locked-keychain` asks the person to lock the keychain first |
 | `trash` | Д8 | written ahead | when `companion.state.deletePolicy` is `trash` |
 | `open-with-menu` | Н1 | asks | DevTab.Dev in Open With for `.txt .md .py .rs .toml`, not the default |
 | `focus` | Н2 | asks | the window comes forward with the keyboard: Chrome behind, in another Space, in full screen |

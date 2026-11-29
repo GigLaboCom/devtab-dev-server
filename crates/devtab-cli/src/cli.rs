@@ -37,6 +37,10 @@ pub enum Command {
     Trust(TrustArgs),
     #[command(about = h::UNTRUST_ABOUT, long_about = h::UNTRUST_LONG, after_long_help = h::UNTRUST_AFTER)]
     Untrust(UntrustArgs),
+    #[command(about = h::PUSH_ALLOW_ABOUT, long_about = h::PUSH_ALLOW_LONG, after_long_help = h::PUSH_ALLOW_AFTER)]
+    PushAllow(PushAllowArgs),
+    #[command(about = h::PUSH_FORGET_ABOUT, long_about = h::PUSH_FORGET_LONG, after_long_help = h::PUSH_FORGET_AFTER)]
+    PushForget(PushForgetArgs),
     #[command(
         about = h::ENV_ABOUT,
         long_about = h::ENV_LONG,
@@ -130,6 +134,20 @@ pub struct ReadOnlyArgs {
     /// The project's folder (default: the current folder) or its id from `devtab list`
     #[arg(value_name = "PATH|ID", default_value = ".")]
     pub project: String,
+}
+
+#[derive(Debug, Args)]
+pub struct PushAllowArgs {
+    /// The remote's name (default: the remote a push of the current branch goes to)
+    #[arg(value_name = "REMOTE")]
+    pub remote: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct PushForgetArgs {
+    /// The remote's name (default: every remote of the project)
+    #[arg(value_name = "REMOTE")]
+    pub remote: Option<String>,
 }
 
 #[derive(Debug, Args)]

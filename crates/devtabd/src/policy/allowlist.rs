@@ -3,8 +3,8 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, events, files, files_write, git_read, git_write, history, open_files, projects,
-    search, tree,
+    Call, classes, events, files, files_write, git_push, git_read, git_write, history, open_files,
+    projects, search, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -60,8 +60,8 @@ const fn waiting(
 
 /// Every method of this companion. They read, change what the supervisor knows about projects (adding, removing,
 /// classes), write files in a writable project (scope `MineProject`, through `policy::write`), or commit, roll back
-/// and undo a commit there with the companion's own git (scope `MineProject`; the server gets only reads, and
-/// `git.rollback` the document writes of `file.save`), or restore a file from its history there (scope
+/// and undo a commit there with the companion's own git, and push from there (scope `MineProject`; the server gets
+/// only reads, and `git.rollback` the document writes of `file.save`), or restore a file from its history there (scope
 /// `MineProject`, through `policy::write`, the document writes of `file.save` and `file.create`); none creates,
 /// changes or removes a trusted folder. Purging a project's history is a request to the person
 /// (`history.requestPurge`). The page may pause writing (`companion.pause`), never resume it. No method may send
@@ -338,6 +338,17 @@ pub const METHODS: &[MethodRule] = &[
         git_write::undo_commit,
     ),
     row("git.messages", Scope::AnyProject, &[], git_write::messages),
+    // Push (§6.9): the companion's own git only — the guarded one for what would go, the person's whole
+    // configuration for the push itself; the server is never asked anything.
+    row("git.outgoing", Scope::MineProject, &[], git_push::outgoing),
+    MethodRule {
+        name: "git.push",
+        scope: Scope::MineProject,
+        streams: true,
+        waits: false,
+        commands: &[],
+        handler: git_push::push,
+    },
     // Open files: the supervisor reads and writes the one file itself; the server is never asked anything.
     row(
         "page.activity",
@@ -374,7 +385,7 @@ pub const METHODS: &[MethodRule] = &[
 /// The methods that write — project files, the companion's own git, a restore from history, open files. While
 /// writing is paused (`devtab pause`, `companion.pause`) each answers `paused` after its project or open file is
 /// found and before anything else (`api::call`). Every method that sends a server write, needs a writable project
-/// (but `project.setView`, which only takes rights away) or an open file in mode `edit` is here (tested below).
+/// (but `project.setView`, which only takes rights away, and `git.outgoing`, which only reads) or an open file in mode `edit` is here (tested below).
 pub const PAUSED_WRITES: &[&str] = &[
     "file.save",
     "file.create",
@@ -384,6 +395,7 @@ pub const PAUSED_WRITES: &[&str] = &[
     "git.commit",
     "git.rollback",
     "git.undoCommit",
+    "git.push",
     "history.restore",
     "openFile.save",
     "openFile.restore",
@@ -456,6 +468,8 @@ mod tests {
         for name in [
             "git.commit",
             "git.undoCommit",
+            "git.outgoing",
+            "git.push",
             "git.messages",
             "history.file",
             "history.project",
@@ -474,7 +488,9 @@ mod tests {
     fn every_method_that_writes_stops_while_paused_and_nothing_else_does() {
         for rule in METHODS {
             let writes = rule.commands.iter().any(|c| Command::WRITES.contains(c))
-                || (rule.scope == Scope::MineProject && rule.name != "project.setView")
+                || (rule.scope == Scope::MineProject
+                    && rule.name != "project.setView"
+                    && rule.name != "git.outgoing")
                 || rule.scope == Scope::EditFile;
             assert_eq!(writes, paused_write(rule.name), "{}", rule.name);
         }
@@ -485,6 +501,7 @@ mod tests {
         for name in [
             "companion.state",
             "companion.pause",
+            "git.outgoing",
             "project.setView",
             "project.remove",
             "project.requestAdd",
@@ -494,6 +511,16 @@ mod tests {
         ] {
             assert!(!paused_write(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_push_asks_the_server_nothing_and_needs_a_writable_project() {
+        for name in ["git.outgoing", "git.push"] {
+            let r = rule(name).unwrap();
+            assert!(r.commands.is_empty(), "{name}");
+            assert_eq!(r.scope, Scope::MineProject, "{name}");
+        }
+        assert!(rule("git.push").unwrap().streams);
     }
 
     #[test]

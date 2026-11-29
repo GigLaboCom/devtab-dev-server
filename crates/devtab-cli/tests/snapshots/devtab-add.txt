@@ -9,9 +9,9 @@ Classes:
   also save,
          create and rename files — never secrets or anything under .git, a copy kept before each
          write — and
-         commit, roll back and undo a commit with your git; a commit runs the repository's hooks.
-         Later companion
-         versions add push.
+         commit, roll back and undo a commit with your git; a commit runs the repository's hooks —
+         and push
+         (the first push to each remote after `devtab push-allow`).
 An added project with --write becomes writable. A project you made read-only (`devtab read-only`)
 stays read-only inside a trusted folder until you run --write.
 

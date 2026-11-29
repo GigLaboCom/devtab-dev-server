@@ -37,6 +37,9 @@ pub struct Spec<'a> {
     pub cancel: Option<&'a AtomicBool>,
     /// Most bytes kept of stdout and of stderr each (the rest is read and dropped).
     pub keep: usize,
+    /// A session of its own, without a controlling terminal (a push: nothing may wait on `/dev/tty`), instead of
+    /// a process group only.
+    pub session: bool,
 }
 
 /// What a run gave.
@@ -93,7 +96,11 @@ pub fn run(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    sys::new_process_group(&mut command);
+    if spec.session {
+        sys::new_session(&mut command);
+    } else {
+        sys::new_process_group(&mut command);
+    }
     let started_wall = std::time::SystemTime::now();
     let started = Instant::now();
     let mut child = command.spawn()?;

@@ -51,7 +51,7 @@ fn a_method_the_companion_does_not_offer_skips_the_scenario_with_one_sentence() 
     }
     assert_eq!(
         report.scenarios[0].reason.as_deref(),
-        Some("this companion does not offer git.push yet")
+        Some("this companion does not offer git.push, git.outgoing yet")
     );
     assert_eq!(
         report.scenarios[1].reason.as_deref(),
@@ -173,7 +173,7 @@ fn the_report_is_written_as_markdown_and_json() {
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(json).unwrap()).unwrap();
     assert!(
-        md.contains("| `push-ssh` | Д10 | written ahead | skipped |"),
+        md.contains("| `push-ssh` | Д10 | automatic | skipped |"),
         "{md}"
     );
     assert!(

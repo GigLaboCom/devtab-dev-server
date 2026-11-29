@@ -2,11 +2,8 @@
   {
     "request": {
       "id": 36,
-      "method": "git.push",
+      "method": "git.amend",
       "params": {
-        "expect": {
-          "headSha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902"
-        },
         "project": "p_abcdefgh23"
       },
       "type": "call"
@@ -15,7 +12,7 @@
       "error": {
         "code": "unknown-method",
         "data": {
-          "method": "git.push"
+          "method": "git.amend"
         },
         "message": "this companion does not offer that method"
       },

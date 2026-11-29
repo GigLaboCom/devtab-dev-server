@@ -1,8 +1,8 @@
 //! The methods of this companion: each one's parameters and result. Parameters are strict — an unknown field is
 //! `invalid-params`. The methods read, change what the companion knows about a project (its class, whether it is
 //! added), write files in a writable ("mine") project through the write policy, or commit, roll back and undo a
-//! commit there with the companion's own git; and read and write the files a person opened outside the projects
-//! (`openFile.*`).
+//! commit there with the companion's own git and push the current branch from there; and read and write the files
+//! a person opened outside the projects (`openFile.*`).
 
 // The structs mirror the wire format, where flags are plain booleans.
 #![allow(clippy::struct_excessive_bools)]
@@ -971,6 +971,99 @@ pub struct UndoneCommit {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommitMessages {
     pub messages: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Push: the current branch to its upstream (§6.9)
+
+/// One commit a push would send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OutgoingCommit {
+    pub sha: String,
+    /// The abbreviated id, as git abbreviates it in this repository.
+    pub short: String,
+    /// The first line of the message.
+    pub summary: String,
+    /// The author's name.
+    pub author: String,
+    /// The author's time.
+    pub time_ms: u64,
+}
+
+/// `git.outgoing`: what a push of the current branch would send and where — read with the companion's own git,
+/// guarded (nothing a repository's configuration names runs), without touching the network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Outgoing {
+    /// The current branch.
+    pub branch: String,
+    /// HEAD (null on a branch without commits); `git.push` takes it back in `expect.headSha`.
+    pub head_sha: Option<String>,
+    /// The remote's name.
+    pub remote: String,
+    /// The host of the remote's push address (null for a local path or `file://`); never credentials.
+    pub host: Option<String>,
+    /// The branch on the remote the push updates (the upstream's, or the same name).
+    pub target: String,
+    /// The upstream as git names it (`origin/main`); null when the branch has none.
+    pub upstream: Option<String>,
+    /// The push sets the upstream (`--set-upstream`): the branch has none yet.
+    pub set_upstream: bool,
+    /// The commits that would go, newest first: `@{upstream}..HEAD`, or without an upstream (or before the first
+    /// fetch of it) `HEAD --not --remotes`; at most 100.
+    pub commits: Vec<OutgoingCommit>,
+    /// There are more than the ones listed.
+    pub more: bool,
+    /// Commits of the upstream the branch does not have, as of the person's last fetch (the companion does not
+    /// fetch); null without an upstream.
+    pub behind_at_last_fetch: Option<u32>,
+    /// The person already allowed pushes of this project to this remote's address (the companion's window or
+    /// `devtab push-allow`); when false, the first `git.push` asks in the companion's window, or — without a
+    /// window — answers `confirmation-unavailable` naming the command.
+    pub allowed: bool,
+}
+
+/// What the page showed when the person chose Push (from `git.outgoing`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PushExpect {
+    /// HEAD (`git.outgoing.headSha`).
+    pub head_sha: String,
+    /// The remote's name (`git.outgoing.remote`).
+    pub remote: String,
+    /// The current branch (`git.outgoing.branch`).
+    pub branch: String,
+}
+
+/// `git.push` parameters: only what the page saw. The remote, the branches and every flag are the companion's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PushParams {
+    pub project: ProjectId,
+    pub expect: PushExpect,
+}
+
+/// One `stream` frame of `git.push`: output of git, the `pre-push` hook and the remote, in the order it came,
+/// with credentials in addresses replaced by `***`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PushOutput {
+    pub text: String,
+}
+
+/// `git.push`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Pushed {
+    /// The commits that went (0 when the remote branch was up to date).
+    pub pushed: u32,
+    /// The remote's name.
+    pub remote: String,
+    /// The local branch.
+    pub branch: String,
+    /// The upstream was set by this push.
+    pub set_upstream: bool,
 }
 
 // ---------------------------------------------------------------------------------------------------------------

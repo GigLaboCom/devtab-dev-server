@@ -30,13 +30,13 @@
   },
   {
     "request": {
-      "id": 109,
+      "id": 115,
       "method": "companion.state",
       "params": {},
       "type": "call"
     },
     "response": {
-      "id": 109,
+      "id": 115,
       "result": {
         "companion": "0.1.0",
         "deletePolicy": "unavailable",

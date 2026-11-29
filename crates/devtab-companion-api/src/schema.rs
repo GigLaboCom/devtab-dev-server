@@ -12,10 +12,11 @@ use crate::methods::{
     EnvCaptured, FileHistory, FileParams, FilePointParams, FileRestoreParams, FileRestored,
     FileSaveParams, FileSaved, FileText, FindParams, FoundFile, GitHunks, GitIdentity, GitStatus,
     HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams, LocationSummary, NoParams,
-    OpenFileSummary, PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams,
-    ProjectStateResult, ProjectSummary, RenameParams, RequestAddParams, RequestAdded,
-    RestoreParams, Restored, RollbackParams, RolledBack, SaveParams, Saved, SearchDone, SearchFile,
-    SearchParams, TreeList, UndoParams, UndoneCommit, Written,
+    OpenFileSummary, Outgoing, PageActivityParams, PathParams, PendingOpens, PointParams,
+    ProjectParams, ProjectStateResult, ProjectSummary, PushOutput, PushParams, Pushed,
+    RenameParams, RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams,
+    RolledBack, SaveParams, Saved, SearchDone, SearchFile, SearchParams, TreeList, UndoParams,
+    UndoneCommit, Written,
 };
 use schemars::{Schema, schema_for};
 use serde_json::{Value, json};
@@ -361,6 +362,27 @@ pub const METHODS: &[MethodInfo] = &[
         stream: None,
     },
     MethodInfo {
+        name: "git.outgoing",
+        scope: Scope::MineProject,
+        summary: "What a push of the current branch would send and where: the remote, the branch on it, whether the \
+                  upstream is set, the outgoing commits (at most 100), whether the person already allowed pushes \
+                  there. Reads only; no network.",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(Outgoing),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.push",
+        scope: Scope::MineProject,
+        summary: "Pushes the current branch to its upstream (or, without one, sets it) with the person's own git and \
+                  credentials: never forced, never skipping `pre-push`, never tags. The first push of a project to a \
+                  remote's address waits for the person's permission. Streams git's output with credentials \
+                  replaced by `***`; cancellable.",
+        params: || schema_for!(PushParams),
+        result: || schema_for!(Pushed),
+        stream: Some(|| schema_for!(PushOutput)),
+    },
+    MethodInfo {
         name: "page.activity",
         scope: Scope::Companion,
         summary: "The page tells whether it is visible and when it last got the focus; `open.requested` goes to the \
@@ -453,9 +475,10 @@ pub const WRITE_METHODS: &[&str] = &[
     "file.delete",
 ];
 
-/// The methods that write with the companion's own git (and `git.rollback`, which also writes files). Every one
-/// needs a writable ("mine") project. There is no push and nothing that trusts.
-pub const GIT_WRITE_METHODS: &[&str] = &["git.commit", "git.rollback", "git.undoCommit"];
+/// The methods that write with the companion's own git (and `git.rollback`, which also writes files; `git.push`,
+/// which writes to the remote). Every one needs a writable ("mine") project. Nothing trusts.
+pub const GIT_WRITE_METHODS: &[&str] =
+    &["git.commit", "git.rollback", "git.undoCommit", "git.push"];
 
 /// The method that writes a file from its history. It needs a writable ("mine") project. Deleting the history is
 /// not a write of the page: `history.requestPurge` asks the person, who decides outside the browser.
@@ -620,6 +643,7 @@ pub fn api_markdown() -> String {
     classes_sections(&mut s);
     writes_section(&mut s);
     git_section(&mut s);
+    push_section(&mut s);
     history_section(&mut s);
     open_files_section(&mut s);
     pause_section(&mut s);
@@ -786,6 +810,58 @@ fn git_section(s: &mut String) {
     );
 }
 
+/// The section of `docs/api.md` about pushing.
+fn push_section(s: &mut String) {
+    s.push_str("## Pushing\n\n");
+    s.push_str(
+        "`git.outgoing` and `git.push` work only in a `mine` project. Pushing is the one thing that takes something off \
+         the machine — under the person's name, to the person's remote — and the only time the companion uses the \
+         network: through the person's git, when the page asks. Nothing is fetched before a push; \
+         `behindAtLastFetch` counts from the person's last fetch.\n\n\
+         **What goes**: the current branch, to its upstream (the upstream's remote and branch). A branch without an \
+         upstream is pushed to the branch of the same name and its upstream is set (`setUpstream`), on the remote \
+         `branch.<name>.pushRemote` names, else `remote.pushDefault`, else the only remote, else `origin`; when none \
+         of these chooses a remote of the repository: `push-remote-ambiguous` with the remotes' names and a command \
+         for the terminal. A detached HEAD is `push-detached`. Never `--force` in any form, never `--no-verify` (the \
+         `pre-push` hook always runs), never tags (`--no-follow-tags`), never submodules, never another branch. \
+         `git.outgoing` answers what would go — the commits of `@{upstream}..HEAD`, or without an upstream \
+         `HEAD --not --remotes` (at most 100, `more` beyond) — with the companion's guarded git, which runs nothing a \
+         repository's configuration names; it answers the same `push-detached` and `push-remote-ambiguous` as the \
+         push would.\n\n\
+         **Before the push**, `expect` (HEAD, the remote's name, the branch, as `git.outgoing` gave them) is compared \
+         with the repository: anything different is `stale-selection`. Writing is not paused (`paused`); one git \
+         operation at a time in a project and one push per project in `limits.minPushIntervalMs` \
+         (`rate-limited`).\n\n\
+         **The first push of a project to a remote** waits for the person: the companion's window shows the project, \
+         the remote's name, the host and path of its push address, the branch and the number of commits, and the page \
+         cannot answer it. The permission is remembered for the project, the remote's name and its push address \
+         after `url.<base>.insteadOf` and `pushInsteadOf` — a new address asks again — until the project is made \
+         read-only (`project.setView`, `devtab read-only`, the trusted folder that made it writable removed), \
+         removed, or `devtab push-forget` forgets it. This version has no window: the push answers \
+         `confirmation-unavailable` with `data.command` — `devtab push-allow <remote>` in the project's folder — and \
+         pushes after the person ran it. `git.outgoing.allowed` tells beforehand.\n\n\
+         **Credentials** are only the person's git's: the credential helper for `https://`, the ssh agent and \
+         `~/.ssh/config` for ssh. No question ever reaches the page: `GIT_TERMINAL_PROMPT=0`, no askpass program \
+         (`GIT_ASKPASS`, `SSH_ASKPASS` unset, `core.askPass` emptied, `SSH_ASKPASS_REQUIRE=never`), stdin empty, \
+         and git runs in a session of its own without a terminal. A push that needs an answer — a user name, a \
+         password, a key's passphrase, a host key to confirm — is `push-needs-input` with the push to run in a \
+         terminal. A window of the system (the keychain, an agent's Touch ID) may still appear: it is the system's, \
+         not the page's. The page never sees credentials: every address with a user or a password \
+         (`https://user:token@host/…`) is written `https://***@host/…` in the streamed output and in every error, \
+         and the journal holds no address at all.\n\n\
+         **The run**: the person's whole configuration (the `pre-push` hook, `core.sshCommand`, the credential \
+         helper run as in a terminal), the environment of the commit's hooks, a process group of its own, \
+         `limits.pushTimeoutMs` and `cancel` (SIGTERM to everything it started, SIGKILL five seconds later): \
+         `push-timeout`, `cancelled`. The output is streamed (`stream` frames with `text`, at most \
+         `limits.maxHookStreamBytes`). The result counts the commits that went. Errors: `push-rejected` (the remote \
+         branch has new commits: pull in a terminal), `push-remote-rejected` (a hook of the server, a protected \
+         branch, or another failure, with git's output), `push-auth-failed`, `push-needs-input`, `push-network`, \
+         `hook-failed` / `hook-tool-missing` with `hook: pre-push`. A push is never undone by the companion. The \
+         journal records the branch, the remote's name, the number of commits and the outcome — never an address \
+         or an output.\n\n",
+    );
+}
+
 /// The section of `docs/api.md` about the history: the feed, restoring, purging.
 fn history_section(s: &mut String) {
     s.push_str("## History\n\n");
@@ -949,9 +1025,8 @@ fn reference_tables(s: &mut String) {
         );
     }
     s.push_str(
-        "\nA method not in this table — including push, which a later version of the companion adds — is answered \
-         with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: \
-         `contract/companion-api-v1/methods/<method>.schema.json`.\n\n",
+        "\nA method not in this table is answered with `unknown-method`; `welcome.methods` lists the methods a \
+         companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.\n\n",
     );
     s.push_str("## Events\n\n| Event | When |\n|---|---|\n");
     for e in EVENTS {
@@ -960,7 +1035,7 @@ fn reference_tables(s: &mut String) {
     s.push_str("\n## Errors\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n");
     for c in ErrorCode::ALL {
         let since = if c.since() == "write" {
-            "later (push)"
+            "later"
         } else {
             "this version"
         };
@@ -995,8 +1070,8 @@ mod tests {
     #[test]
     fn only_the_file_git_and_history_writes_write_and_each_needs_a_writable_project() {
         // Stage 5 added the writes of files, stage 6 the git writes (commit, rollback, undo), stage 7 the restore
-        // from history, open files their own two writes; push and trust are still not methods, and purging the
-        // history is a request to the person.
+        // from history, open files their own two writes, stage 6a the push; trust is still not a method, and
+        // purging the history is a request to the person.
         for m in METHODS {
             assert_eq!(
                 m.scope == Scope::EditFile,
@@ -1041,7 +1116,7 @@ mod tests {
                 .iter()
                 .any(|w| m.name.contains(w));
             assert_eq!(writes, WRITE_METHODS.contains(&m.name), "{}", m.name);
-            let git_writes = ["commit", "rollback", "undo"]
+            let git_writes = ["commit", "rollback", "undo", "push"]
                 .iter()
                 .any(|w| m.name.to_ascii_lowercase().contains(w));
             assert_eq!(
@@ -1054,7 +1129,7 @@ mod tests {
                 assert_eq!(m.scope, Scope::MineProject, "{}", m.name);
             }
             for word in [
-                "push", "restore", "trust", "amend", "stage", "discard", "reset",
+                "restore", "trust", "amend", "stage", "discard", "reset", "force", "fetch", "pull",
             ] {
                 assert!(!m.name.contains(word), "{} looks like a write", m.name);
             }
@@ -1079,9 +1154,10 @@ mod tests {
     }
 
     #[test]
-    fn the_page_cannot_name_an_author_amend_sign_off_or_a_hooks_folder() {
-        // §4.1: what decides what runs is the supervisor's; the page sets only `runHooks` (§6.4).
-        for name in ["git.commit", "git.rollback", "git.undoCommit"] {
+    fn the_page_cannot_name_an_author_amend_sign_off_a_hooks_folder_or_where_a_push_goes() {
+        // §4.1: what decides what runs is the supervisor's; the page sets only `runHooks` (§6.4), and for a push
+        // nothing but what it saw — no address, refspec, force or tags (§6.9).
+        for name in ["git.commit", "git.rollback", "git.undoCommit", "git.push"] {
             let m = METHODS.iter().find(|m| m.name == name).unwrap();
             let params = serde_json::to_value((m.params)()).unwrap();
             let mut names = Vec::new();
@@ -1095,6 +1171,13 @@ mod tests {
                 "env",
                 "noVerify",
                 "gpg",
+                "force",
+                "url",
+                "refspec",
+                "tags",
+                "upstream",
+                "target",
+                "setUpstream",
             ] {
                 assert!(
                     !names.iter().any(|n| n.eq_ignore_ascii_case(word)),

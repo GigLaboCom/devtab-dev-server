@@ -204,3 +204,16 @@
   `companion.paused` and `companion.resumed` to every connection; `companion.state.paused` reflects the pause. The
   supervisor checks the pause for every write method in one place (`PAUSED_WRITES` in the allowlist), after the project
   or open file is found and before the parameters.
+- Push from the Projects page (§6.9). New API methods (additive, announced in `welcome.methods`): `git.outgoing`
+  (what a push of the current branch would send and where; the guarded git, no network) and `git.push` (the current
+  branch to its upstream, or to the branch of the same name with `--set-upstream`; never forced, never `--no-verify`,
+  never tags; streamed output with credentials in addresses written `***`; cancellable; `limits.pushTimeoutMs`,
+  `limits.minPushIntervalMs`). The `push-*` errors are now sent, with `data` (`push-auth-failed`, `push-needs-input`
+  and `push-network` also carry `output`; `push-remote-ambiguous` carries `command`); `hook-failed` and
+  `hook-tool-missing` also name `pre-push`. No question ever reaches the page: `GIT_TERMINAL_PROMPT=0`, no askpass, no
+  input, no terminal — a push that would ask is `push-needs-input` with the command for the terminal. Pushing is the
+  only time the companion uses the network.
+- The first push of a project to a remote's address needs the person: the companion's window (none yet) or the new
+  command `devtab push-allow [remote]` in the project's folder; `devtab push-forget [remote]` forgets it. The
+  permission names the remote and a hash of its push address after `insteadOf`/`pushInsteadOf` (a new address asks
+  again) and is forgotten when the project is made read-only, its trusted folder removed, or the project removed.

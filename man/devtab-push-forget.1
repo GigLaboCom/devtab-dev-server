@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-push-forget 1  "devtab-push-forget " 
+.SH NAME
+devtab\-push\-forget \- Forget the page\*(Aqs permissions to push the project of the current folder
+.SH SYNOPSIS
+\fBdevtab push\-forget\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIREMOTE\fR] 
+.SH DESCRIPTION
+Forgets what `devtab push\-allow` (or the companion\*(Aqs window) allowed for the project of the current folder: the permission for the remote you name, or every one. The page\*(Aqs next push to such a remote needs your permission again. Pushes already made are not touched.
+.PP
+What changes on this machine: the project\*(Aqs permissions leave config.toml.
+.PP
+To undo: `devtab push\-allow` in the project\*(Aqs folder.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIREMOTE\fR]
+The remote\*(Aqs name (default: every remote of the project)
+.SH EXTRA
+Examples:
+  Forget every permission of the project you are in:
+  $ cd ~/work/shop && devtab push\-forget
+
+  Forget only the one for origin:
+  $ cd ~/work/shop && devtab push\-forget origin
+
+Exit codes: 0 done (also when there was nothing to forget); 3 refused (not in a writable project); 4 the companion is not running.

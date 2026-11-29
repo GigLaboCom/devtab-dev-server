@@ -32,7 +32,8 @@ page can show it.
   reading never runs anything, in any project;
 - reads `.git` or follows a symlink out of the project — not even through the local history (it reads only
   `.git/HEAD`, the hooks' names and the keys of `.git/config` that name programs, to show you in a confirmation);
-- opens a network port or contacts any server;
+- opens a network port or contacts any server — except your remote, through your git, when the page pushes
+  ([Pushing](push.md));
 - writes paths or file contents into its journal.
 
 ## Where it keeps things

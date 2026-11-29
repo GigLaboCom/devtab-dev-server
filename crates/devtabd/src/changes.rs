@@ -207,6 +207,8 @@ impl Supervisor {
         let before = snapshot(&config);
         let mut next = config.clone();
         let out = f(&mut next)?;
+        // A project that is no longer writable (or no longer added) loses its permissions to push (§6.9).
+        crate::git::allow::forget_unwritable(&mut next);
         if next == *config {
             return Ok(out);
         }
