@@ -115,7 +115,9 @@ script/check                                        # what CI runs
 DEVTAB_TEST_SERVER=<openidea-server> script/check   # also the tests against the pinned server
 ```
 
-More in [docs/development.md](docs/development.md).
+More in [docs/development.md](docs/development.md). `devtab-probe` is a development tool, not part of a release: it
+talks to the companion through the relay as the extension's page does and runs scenarios of probes with a report
+([docs/probe.md](docs/probe.md)).
 
 ## Based on openidea-server
 

@@ -10,6 +10,7 @@
 | `crates/devtab-host` | the Native Messaging relay |
 | `crates/devtab-cli` | `devtab` (help texts in `src/help/`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
+| `crates/devtab-probe` | a development tool, not in a release: talks to the companion through the relay exactly as the page does, runs scenarios (built-in ones and `scenarios/*.toml`) and writes reports ([probe.md](probe.md)); `devtab-probe-fake-relay` is a stand-in relay for its own tests |
 | `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-apps`: the helper's two bundles |
 
 ### What depends on the system
@@ -126,6 +127,13 @@ new server allows in restricted mode.
   sent), its sentence when the companion cannot be started, and both bundles' `Info.plist` read with `plutil`
   (document types, rank `Alternate`; only the scheme `devtab`; `LSUIElement`). The Apple-event mode is never started
   by a test: it runs only inside a bundle, started by Launch Services.
+
+- `crates/devtab-probe/tests/isolated.rs` — the tool against a real `devtabd` in a temporary home: `hello` and
+  `call`, and with the pinned server the automatic scenarios (`state`, `refusals`, `read-write`, `commit`,
+  `history`, `open-file`, `link`, `limits`, `read-docs`): each passes but for the checks listed there as known
+  findings about the companion; the report holds no file content, no whole token, no home path.
+  `crates/devtab-probe/tests/fake.rs` — against `devtab-probe-fake-relay`: a method missing from `welcome` skips a
+  scenario, scenarios that ask run with answers from a file, the report's two files.
 
 Throwaway folders go to `.state/test-tmp/` (ignored by git) and are removed by the tests. git in the tests runs only
 in repositories made there, never with the machine's configuration, identity, hooks, helpers or keys. No test uses
