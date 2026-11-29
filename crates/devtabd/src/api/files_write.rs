@@ -701,6 +701,7 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         return Err(written_outside(call));
     }
     sup.sessions.forget(&project.id, &from.rel);
+    sup.encodings.forget_under(from.abs.as_path());
     let protected = to
         .protected
         .or(from.protected.clone())
@@ -778,6 +779,7 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         return Err(internal());
     }
     sup.sessions.forget(&project.id, &target.rel);
+    sup.encodings.forget_under(target.abs.as_path());
     let protected = target
         .protected
         .clone()

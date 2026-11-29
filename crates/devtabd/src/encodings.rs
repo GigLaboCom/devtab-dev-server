@@ -6,8 +6,9 @@
 //! next save a `conflict`. The companion remembers the encoding a file was first read in (by its path) and, when the
 //! server guesses another for a file that is still not UTF-8, has it read the file again in the remembered one
 //! (`doc_set_encoding` with `reload`, which writes nothing). A file that became UTF-8 (or UTF-16, or has a byte order
-//! mark) is taken as it is and forgotten. Kept in memory only: after a restart the first read guesses again. A file
-//! replaced at the same path by another one in another single-byte encoding keeps the first one's until then.
+//! mark) is taken as it is and forgotten, and so is a path the page renamed away or deleted. Kept in memory only: after a
+//! restart the first read guesses again. A file replaced outside the companion at the same path by another one in
+//! another single-byte encoding keeps the first one's until then.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -63,7 +64,7 @@ impl Remembered {
         }
     }
 
-    /// Forgets a file (it was renamed away or deleted).
+    /// Forgets a file (the server refused its remembered encoding).
     pub fn forget(&self, path: &str) {
         let mut inner = self
             .inner
@@ -71,6 +72,20 @@ impl Remembered {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if inner.by_path.remove(path).is_some() {
             inner.order.retain(|p| p != path);
+        }
+    }
+
+    /// Forgets a path that was renamed away or deleted, and when it was a folder, every file under it: what comes
+    /// to the same path later is another file.
+    pub fn forget_under(&self, path: &std::path::Path) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let gone = |p: &String| std::path::Path::new(p).starts_with(path);
+        if inner.by_path.keys().any(gone) {
+            inner.by_path.retain(|p, _| !gone(p));
+            inner.order.retain(|p| !gone(p));
         }
     }
 }
@@ -95,6 +110,30 @@ mod tests {
         assert_eq!(r.decide("/p/b.txt", "utf-8", true), None);
         assert!(!is_guessed("UTF-16LE", false));
         assert!(is_guessed("gbk", false));
+    }
+
+    #[test]
+    fn a_path_that_went_away_is_forgotten_with_what_was_under_it() {
+        let r = Remembered::default();
+        for p in [
+            "/p/dir/a.txt",
+            "/p/dir/sub/b.txt",
+            "/p/dir2/c.txt",
+            "/p/d.txt",
+        ] {
+            assert_eq!(r.decide(p, "windows-1252", false), None);
+        }
+        r.forget_under(std::path::Path::new("/p/dir"));
+        r.forget_under(std::path::Path::new("/p/d.txt"));
+        // Forgotten: another guess is taken as it is.
+        assert_eq!(r.decide("/p/dir/a.txt", "iso-8859-4", false), None);
+        assert_eq!(r.decide("/p/dir/sub/b.txt", "iso-8859-4", false), None);
+        assert_eq!(r.decide("/p/d.txt", "iso-8859-4", false), None);
+        // A folder whose name only starts the same way is not under it.
+        assert_eq!(
+            r.decide("/p/dir2/c.txt", "iso-8859-4", false),
+            Some("windows-1252".to_owned())
+        );
     }
 
     #[test]
