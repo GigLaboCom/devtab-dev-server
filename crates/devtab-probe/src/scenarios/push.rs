@@ -3,7 +3,8 @@
 //! credentials. Each case in a project of its own (one push per project in ten seconds): what would go, the first
 //! push without permission and after `devtab push-allow`, a commit then a push with `--set-upstream`, no upstream
 //! with several remotes, not a fast-forward, a failing `pre-push`, credentials in the output redacted, a push that
-//! wants to ask, cancel, a detached HEAD.
+//! wants to ask, cancel, a detached HEAD; `project.state` names the upstream right after the push, the home folder
+//! is `~` in the output, and an address the window would not show plainly still names `devtab push-allow`.
 
 use crate::fixture::{self, Repo};
 use crate::port::{CallOpts, Exchange};
@@ -105,9 +106,9 @@ impl Scenario for PushLocal {
             "push-local",
             None,
             Kind::Auto,
-            "push to bare repositories in the run's folder: outgoing, the first push without permission and after devtab push-allow, --set-upstream, several remotes, not a fast-forward, a failing pre-push, credentials redacted, a push that wants to ask, cancel, a detached HEAD",
+            "push to bare repositories in the run's folder: outgoing, the first push without permission and after devtab push-allow, --set-upstream (project.state names the upstream at once), several remotes, not a fast-forward, a failing pre-push, credentials redacted, the home folder as ~ in the output, an address with an invisible character (devtab push-allow, which prints it written out), a push that wants to ask, cancel, a detached HEAD",
         )
-        .methods(&["git.push", "git.outgoing", "git.commit"])
+        .methods(&["git.push", "git.outgoing", "git.commit", "project.state"])
         .needs(&["server", "git"])
         .tags(&["git", "push"])
         .changes()
@@ -118,6 +119,8 @@ impl Scenario for PushLocal {
         Self::remotes(cx)?;
         Self::rejected(cx)?;
         Self::hook_and_redaction(cx)?;
+        Self::home(cx)?;
+        Self::hidden_address(cx)?;
         Self::asks(cx)?;
         Self::cancel(cx)?;
         Ok(())
@@ -202,6 +205,12 @@ impl PushLocal {
             "the branch tracks origin now",
             upstream.trim() == "origin",
             upstream.trim(),
+        );
+        let state = cx.ok("project.state", json!({"project": p}))?;
+        cx.check(
+            "project.state names the upstream at once, nothing ahead or behind",
+            state["upstream"] == "origin/main" && state["ahead"] == 0 && state["behind"] == 0,
+            format!("{state}"),
         );
         let o = cx.ok("git.outgoing", json!({"project": p}))?;
         cx.check(
@@ -329,6 +338,98 @@ impl PushLocal {
                 "",
             );
         }
+        Ok(())
+    }
+
+    /// The home folder never reaches the page: a remote in it is streamed as `file://~/…`. Isolated runs only: the
+    /// tool makes nothing in a person's own home folder.
+    fn home(cx: &mut Cx) -> Flow<()> {
+        if !cx.target.is_isolated() {
+            return Ok(());
+        }
+        let home = cx.target.home.clone();
+        let canonical = home.canonicalize().or_fail()?;
+        // A name of the run's (the folder `cx.folder` made for it), for the bare repository in the home folder.
+        let tag = cx.folder("home")?;
+        let name = format!(
+            "{}.git",
+            tag.file_name().unwrap_or_default().to_string_lossy()
+        );
+        let out = fixture::git(&canonical, &["init", "-q", "--bare", "-b", "main", &name]);
+        if out.code != 0 {
+            return cx.fail(format!("git init --bare: {}", out.text().trim()));
+        }
+        let url = format!("file://{}", canonical.join(&name).display());
+        let (repo, p) = project(cx, "home", &url)?;
+        allow(cx, &repo)?;
+        let o = cx.ok("git.outgoing", json!({"project": p}))?;
+        let ex = push(cx, &p, &o, None)?;
+        let text = streamed(&ex);
+        cx.check("the push went", ex.result().is_some(), ex.summary());
+        cx.check(
+            "a remote in the home folder is streamed as file://~/…",
+            text.contains(&format!("file://~/{name}")),
+            text.clone(),
+        );
+        cx.check(
+            "the home folder is nowhere in the stream",
+            [&home, &canonical]
+                .iter()
+                .all(|h| !text.contains(h.to_string_lossy().as_ref())),
+            text,
+        );
+        Ok(())
+    }
+
+    /// A remote's address with a character that turns text round (U+202E), which the companion's window would not
+    /// show plainly: the page is told `devtab push-allow` (never a push to run instead), and `devtab push-allow`
+    /// prints the address with the character written out.
+    fn hidden_address(cx: &mut Cx) -> Flow<()> {
+        let dir = cx.folder("hidden")?;
+        let name = "re\u{202e}mote.git";
+        let out = fixture::git(&dir, &["init", "-q", "--bare", "-b", "main", name]);
+        if out.code != 0 {
+            return cx.fail(format!("git init --bare: {}", out.text().trim()));
+        }
+        let remote = dir.join(name);
+        let url = format!("file://{}", remote.display());
+        let (repo, p) = project(cx, "hidden", &url)?;
+        let o = cx.ok("git.outgoing", json!({"project": p}))?;
+        let ex = push(cx, &p, &o, None)?;
+        let data = ex
+            .error()
+            .and_then(|e| e.data.clone())
+            .unwrap_or(Value::Null);
+        let command = data["command"].as_str().unwrap_or_default();
+        cx.check(
+            "confirmation-unavailable names devtab push-allow, not a push",
+            ex.error_code() == Some("confirmation-unavailable")
+                && (data["reason"] == "no-window" || data["reason"] == "not-shown")
+                && command.ends_with(" && devtab push-allow origin")
+                && !command.contains("git push"),
+            format!("{data}"),
+        );
+        cx.check(
+            "nothing went before the permission",
+            ref_of(&remote, "refs/heads/main").is_none(),
+            "",
+        );
+        let undo = format!(
+            "cd {} && devtab push-forget",
+            shell_quote(&repo.root.to_string_lossy())
+        );
+        let out = cx.person(&["push-allow"], &repo.root, Some(undo))?;
+        if cx.target.is_isolated() {
+            let text = out.text();
+            cx.check(
+                "devtab push-allow prints the address with the character written out",
+                out.code == 0 && text.contains("re\\u{202e}mote.git") && !text.contains('\u{202e}'),
+                text.trim(),
+            );
+        }
+        let o = cx.ok("git.outgoing", json!({"project": p}))?;
+        let ex = push(cx, &p, &o, None)?;
+        cx.check("then the push went", ex.result().is_some(), ex.summary());
         Ok(())
     }
 
