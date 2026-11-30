@@ -233,3 +233,12 @@
   before it starts the server (the page is told `server-restarting` meanwhile); the count, kept in
   `server-failures.json` of the state folder, starts again once the server ran longer than a minute or failed more
   than ten minutes after its previous failure.
+- New: how the server runs git is a setting, `[server] git` in `config.toml`, read when `devtabd` starts (D52).
+  `devtab-git`, the default: the server runs `devtab-git`, a second name of `devtab` next to `devtabd` (a link
+  `packaging/install-dev.sh` makes), which marks every descriptor above 2 close-on-exec and execs `/usr/bin/git` —
+  a pipe or socket the companion is making at that moment no longer reaches the server's git. `direct`: the server
+  runs git itself, as before (the known limitation stays for this way only). Without `devtab-git` the server is not
+  started (`refused`, the reason in `devtab status`, the repair and the switch in `devtab doctor`). New command
+  `devtab server git [--use devtab-git|direct]` (a change takes effect after `devtab stop` and `devtab start`, and it
+  says so); `devtab status --verbose` and `devtab doctor` show the way in use. The sweep of descriptors moved into the
+  crate `devtab-fds`, shared by `devtabd` and `devtab-git`.

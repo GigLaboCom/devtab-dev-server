@@ -12,8 +12,9 @@ packaging/install-dev.sh
 ```
 
 This builds the companion and copies `devtabd` (with the server inside), `devtab-host`, `devtab` and `devtab-open`
-into `~/Library/Application Support/DevTab.Dev/bin/`, and links `~/.local/bin/devtab` to it. It registers nothing
-yet. Add `--dry-run` to see what it would do.
+into `~/Library/Application Support/DevTab.Dev/bin/`, makes `devtab-git` there a link to `devtab` (the server's git,
+[details](reads.md#the-servers-git)), and links `~/.local/bin/devtab` to it. It registers nothing yet. Add
+`--dry-run` to see what it would do.
 
 ## 2. Set up once: `devtab init`
 

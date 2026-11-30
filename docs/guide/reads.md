@@ -36,6 +36,22 @@ page can show it.
   ([Pushing](push.md));
 - writes paths or file contents into its journal.
 
+## The server's git
+
+The companion's server reads some of what the page asks with git (`/usr/bin/git`): a file's log, and the status, a
+file at a commit or the changed lines when its own reading of the repository is not enough. That git runs nothing a
+repository names. By default the server runs it through `devtab-git`, a second name of `devtab` next to `devtabd`,
+which closes every file and socket of the companion's process except the standard streams and then runs git with the
+same arguments. `devtab server git --use direct` lets the server run git itself: then a pipe or socket the companion
+is making at that very moment may reach git, because macOS keeps a new one out of other programs only a moment after
+it is made.
+
+The setting is `[server] git` in `config.toml` (`devtab-git` or `direct`). The companion reads it when it starts, so
+a change takes effect after `devtab stop` and `devtab start`; the command says so. If `devtab-git` is missing while
+the setting asks for it, the server is not started — the companion does not fall back to git without it: `devtab
+status` says why, and `devtab doctor` says how to repair it (install again) or switch. `devtab status --verbose` and
+`devtab doctor` show which way the running companion uses.
+
 ## Where it keeps things
 
 `~/Library/Application Support/DevTab.Dev/`: the projects list with their classes, the trusted folders, the

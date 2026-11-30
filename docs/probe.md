@@ -29,7 +29,8 @@ target/debug/devtab-probe shell                 # a console: "method {json}" per
   run's and a GPG home of the run's. Links are on with `outside = "confirm"`, written into the configuration as
   `devtab integrate on url --outside confirm` would leave them — registering the scheme is what an isolated run never
   does. Everything is removed afterwards (`--keep` keeps it, to read the journal). The server is inside that
-  `devtabd`.
+  `devtabd`; it runs git through `devtab-git` next to it, the link to `devtab` the install makes (the tool makes it in
+  the programs' folder when missing), or directly with `--server-git direct` (`[server] git`).
 - **`--installed`: the companion installed on this machine.** The relay and the extension are those of the
   installed host manifest (`host.toml`; `--relay`, `--origin` to choose). For the owner, on their machine or in a
   virtual machine with a clean user. The tool configures nothing: no `devtab trust`, `devtab integrate` or

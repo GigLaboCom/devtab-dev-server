@@ -9,7 +9,8 @@
 | `crates/devtab-server` | the server inside the companion: OpenIDEA's `ide-host` at the pinned commit, started by the companion's own code on a thread and a runtime of its own over an in-memory channel (`start`, `serve`); `devtab-server-stdio`, a development helper never packaged, runs the same start-up over stdio for the tests; the golden answers and the EditorConfig probe (`tests/`) |
 | `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server inside it (`src/server.rs`), its own git (`src/git/`), the environment of git and the one it was started with (`src/env/`), journal |
 | `crates/devtab-host` | the Native Messaging relay |
-| `crates/devtab-cli` | `devtab` (help texts in `src/help/`) |
+| `crates/devtab-cli` | `devtab` (help texts in `src/help/`); started by its second name `devtab-git`, the server's git (`src/server_git.rs`) |
+| `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
 | `crates/devtab-probe` | a development tool, not in a release: talks to the companion through the relay exactly as the page does, runs scenarios (built-in ones and `scenarios/*.toml`) and writes reports ([probe.md](probe.md)); `devtab-probe-fake-relay` is a stand-in relay for its own tests |
 | `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-apps`: the helper's two bundles |
@@ -23,7 +24,7 @@ sits behind one boundary, with one implementation per system:
   credentials, sandbox detection, a process's folder and terminal, the login shell, volumes and free space, reading
   without following a symlink, the system folders that never hold a project, the Trash, where the Chromium browsers
   keep their data folders and executables, starting a browser, telling the person); `macos.rs` implements it and is
-  the only place with `unsafe`. Debug builds look for browser executables only in the folders `DEVTAB_APPLICATIONS`
+  the supervisor's only module with `unsafe` (the sweep of descriptors is `crates/devtab-fds`'s, below). Debug builds look for browser executables only in the folders `DEVTAB_APPLICATIONS`
   names (separated by `:`) when it is set — the tests and development passes set it to a temporary folder, so they
   never find or start the machine's own browser. The registration of "Open With" and of links goes through
   `sys::Registrar` (Launch Services in `macos.rs`); a debug build never uses it: it registers nothing unless
@@ -41,7 +42,10 @@ sits behind one boundary, with one implementation per system:
   types and no URL types for the same reason.
 - `crates/devtab-companion-api/src/platform/` — paths and names shared by the three programs: the state folder, the
   launchd agent's folder and `launchctl`, the browsers' profile folders and their Native Messaging hosts folder.
-A new system is a new file in each of the two folders; nothing else should name a system. The server is built from
+- `crates/devtab-fds/` — the sweep of descriptors shared by the supervisor's children and `devtab-git`: `fcntl` and
+  `proc_pidinfo` on macOS (`macos.rs`). On a system that makes every descriptor close-on-exec at once (`pipe2`,
+  `accept4`, `SOCK_CLOEXEC`) it may have nothing to do; `[server] git` and `devtab-git` stay as they are.
+A new system is a new file in each of these folders; nothing else should name a system. The server is built from
 source for every system the companion is built for.
 
 Generated, never edited by hand: `docs/commands.md`, `docs/api.md`, `man/`, `completions/`,
@@ -74,8 +78,14 @@ How it runs (`crates/devtab-server`, `crates/devtabd/src/server.rs`):
   `process::exit`, `project_environment: false`; its warnings go to `logs/server.log`;
 - its environment is the process's: `devtabd` makes its own environment the server's set (`setup::ServerEnv`: the
   fixed `PATH`, `HOME`, `TMPDIR`, `LANG`, `OPENIDEA_SERVER_HOME`, `OPENIDEA_SKIP_SHELL_ENV`, `OPENIDEA_LIFECYCLE_DONE`,
-  `OPENIDEA_LOG`, and the system's own `__CF_USER_TEXT_ENCODING`) once, first thing in `main`, while it has one thread
-  (`sys::replace_environment`). What the supervisor needs of the environment it was started with — `SHELL`, `USER`,
+  `OPENIDEA_LOG`, `OPENIDEA_GIT` unless `[server] git = "direct"`, and the system's own `__CF_USER_TEXT_ENCODING`)
+  once, first thing in `main`, while it has one thread (`sys::replace_environment`). It reads `config.toml` just
+  before, for `[server] git`, and only then sets the environment;
+- its git (D52, `crates/devtabd/src/server_git.rs`): by default `OPENIDEA_GIT` names `devtab-git` next to `devtabd`,
+  a link to `devtab` (`packaging/install-dev.sh` makes it), which sweeps the descriptors and execs the first `git` on
+  the server's `PATH`; with `[server] git = "direct"` the server finds `/usr/bin/git` itself. Without `devtab-git` the
+  server is `refused`. Cargo builds no link: after `cargo build`, `ln -sfn devtab target/debug/devtab-git` (the tests
+  and `devtab-probe` make it when missing); What the supervisor needs of the environment it was started with — `SHELL`, `USER`,
   `LOGNAME`, `TMPDIR`, `SSH_AUTH_SOCK` for its own git and the login shell, the stand-ins of a debug build — it reads
   from `env::inherited`, and the programs it starts without composing their environment (a browser, the confirmer
   and the registrar of a debug build, `lsregister`) get that environment back;
@@ -141,9 +151,12 @@ With a companion release, in this order:
    about an ignored advisory that no longer matches anything.
 5. `script/golden`, review the diff of the answers and the vectors; the contract tests; and a read of what the new
    server allows in restricted mode.
-6. Where the server starts programs that the restricted mode reaches: today only git, from `ide_vcs::cli`, which
-   gets no sweep of descriptors (`docs/security.md`, the server's children). Anything new there — another program,
-   or git that runs code of a repository — is closed before the raise lands.
+6. Where the server starts programs that the restricted mode reaches: today only git, from `ide_vcs::cli`, and
+   both places take it from `detected_git()` — read that function again: `devtab-git` works only while the server
+   takes `OPENIDEA_GIT` when it names a file (a link to one included), keeps it for the whole process and runs it
+   with git's arguments, and the server's `PATH` lookup is what `devtab-git` repeats (`docs/security.md`, the
+   server's children; `crates/devtabd/tests/server_git.rs` fails when git stops going through it). Anything new
+   there — another program, or git that runs code of a repository — is closed before the raise lands.
 
 ## Tests
 
@@ -195,6 +208,11 @@ With a companion release, in this order:
 - `crates/devtabd/tests/server_in_process.rs` — the server inside the test's own process, started as `devtabd` starts
   it (no test harness): the environment made the server's while the supervisor's own reads stay, and what a program
   the server starts sees, compared with a server process.
+- `crates/devtabd/tests/server_git.rs` — the server's git in both ways of `[server] git`, each in a process of its
+  own holding a pipe without close-on-exec: through `devtab-git` git sees descriptors 0–2, directly it sees the pipe.
+  `DEVTAB_TIME_SERVER_GIT=<runs>` also times `vcs_log` and `vcs_status` both ways. A `devtabd` without `devtab-git`
+  (refused, `devtab doctor`, the switch and the restart): `crates/devtabd/tests/e2e_browser.rs`; the golden answers
+  through `devtab-git`: `crates/devtab-server/tests/golden.rs`.
 - `crates/devtab-cli/tests/help.rs` — every command and flag has help and examples; `--help` snapshots
   (`DEVTAB_UPDATE_SNAPSHOTS=1` writes them).
 - `crates/devtab-cli/tests/cli.rs` — `devtab` against a temporary `HOME`, a stand-in `launchctl` and a stand-in
@@ -234,6 +252,7 @@ runs no shell unless given one.
 
 ```sh
 cargo build
+ln -sfn devtab target/debug/devtab-git                          # the server's git, once (the install makes it)
 HOME=$PWD/.state/try/home target/debug/devtabd --foreground     # a temporary HOME
 HOME=$PWD/.state/try/home target/debug/devtab status
 ```

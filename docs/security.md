@@ -474,18 +474,34 @@ only the commands of a fixed enum. A server reporting another version, lacking a
 not used. The start-up skips what upstream's own program does for a process of its own: it reads no login shell,
 extends no `PATH`, trusts no folder named in the environment, applies no project's `devcontainer.json`, and never
 ends the process. Its environment is the process's, set once at the start of `devtabd` (before any thread) to an
-explicit set — the fixed `PATH`, `HOME`, `TMPDIR`, `LANG`, its state folder and three settings of its own — so git
-and the language servers it starts see that set and nothing of launchd's or the terminal's environment; the
-supervisor keeps its own environment apart for its own git and the programs it starts. The server has its own state
-folder and `umask 077`; the programs it starts get none of the supervisor's descriptors (everything is
-close-on-exec; the server starts them with its own code, so a pipe or socket another thread is making at that very
-moment, not yet close-on-exec on macOS, could still pass — the supervisor's own children are swept before exec).
-A known limit, accepted: in the restricted mode the server starts only git, from two places of its git reads
-(`ide_vcs::cli`), and that git runs nothing a repository names (F13), so a descriptor that slipped through ends in git
-and reaches no code of the repository — the same window any desktop editor has on macOS. Where the server starts
-programs is read again at every raise of its pinned commit (`docs/development.md`); a server that starts more, or
-runs code of the repository, closes it first (a trampoline through `OPENIDEA_GIT`, which the server reads for its
-git). Its settings file (in its own state folder) is written by the supervisor before it starts:
+explicit set — the fixed `PATH`, `HOME`, `TMPDIR`, `LANG`, its state folder, three settings of its own and, by
+default, `OPENIDEA_GIT` (below) — so git and the language servers it starts see that set and nothing of launchd's
+or the terminal's environment; the supervisor keeps its own environment apart for its own git and the programs it
+starts. The server has its own state folder and `umask 077`; the programs it starts get none of the supervisor's
+descriptors (everything is close-on-exec, and the supervisor's own children are swept before exec). The server
+starts its programs with its own code, where no sweep can be put, so a pipe or socket another thread is making at that
+very moment — not yet close-on-exec on macOS — could pass to them. In the restricted mode the server starts only git,
+from two places of its git reads (`ide_vcs::cli`), and both take the program from `OPENIDEA_GIT` when it names a
+file. So the server's git is a setting (`[server] git`, `devtab server git`, D52), read once when `devtabd` starts:
+
+- **`devtab-git`, the default.** `OPENIDEA_GIT` names `devtab-git` next to `devtabd`, the second name of `devtab` (a
+  link the install makes). Started by that name, `devtab` marks every descriptor above 2 close-on-exec — the same
+  sweep as for the supervisor's children (`crates/devtab-fds`) — and execs the git the server would have run itself
+  (the first `git` on the server's fixed `PATH`, `/usr/bin/git`), with the same arguments, environment and standard
+  streams. A descriptor that slipped into it ends there. `OPENIDEA_GIT` is the ninth variable of the server's
+  environment, so every program the server starts sees it too. When the setting asks for `devtab-git` and it is
+  missing or not executable, the server is not started (`refused`, the reason in `devtab status` and `devtab
+  doctor`), never run with git directly.
+- **`direct`.** No `OPENIDEA_GIT`: the server runs `/usr/bin/git` itself, and the window above stays — a known limit,
+  accepted for this way only: that git runs nothing a repository names (F13), so a descriptor that slipped through
+  ends in git and reaches no code of the repository — the same window any desktop editor has on macOS. `devtab
+  doctor` warns while it is chosen.
+
+Tested both ways: a pipe held without close-on-exec reaches the server's git directly and not through `devtab-git`
+(`crates/devtabd/tests/server_git.rs`), and the server's golden answers are the same byte for byte
+(`crates/devtab-server/tests/golden.rs`). Where the server starts programs is read again at every raise of its pinned
+commit (`docs/development.md`), with how it finds its git; a server that starts more, or runs code of the repository,
+closes it first. Its settings file (in its own state folder) is written by the supervisor before it starts:
 EditorConfig off.
 
 The policy does not depend on where the server runs: the page talks only to the supervisor, and what it may do is
