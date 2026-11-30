@@ -260,9 +260,20 @@ fn contract_vectors_of_every_method() {
     let weak = Arc::downgrade(&sup);
     manager.set_on_ready(Box::new(move || {
         if let Some(s) = weak.upgrade() {
-            s.open_all();
+            s.server_ready();
         }
     }));
+    // A page connected before the server is ready: told `server.restarted` when it is.
+    let (early_tx, early_out) = mpsc::sync_channel(64);
+    let early = Arc::new(Conn::new(3, early_tx, 900 * 1024));
+    handle_frame(
+        &sup,
+        &early,
+        json!({"type": "hello", "extension": "1.4.0", "api": [1]})
+            .to_string()
+            .as_bytes(),
+    );
+    let _welcome = early_out.recv().unwrap();
     manager.start();
     let deadline = Instant::now() + Duration::from_secs(60);
     while sup.server.status().state != ServerRunState::Running
@@ -271,6 +282,10 @@ fn contract_vectors_of_every_method() {
         assert!(Instant::now() < deadline, "the server did not start");
         std::thread::sleep(Duration::from_millis(100));
     }
+    let restarted: Value =
+        serde_json::from_slice(&early_out.recv_timeout(Duration::from_secs(30)).unwrap()).unwrap();
+    assert_eq!(restarted["name"], "server.restarted", "{restarted}");
+    drop(early);
     // A change on disk, so that the server's history has a point.
     std::thread::sleep(Duration::from_millis(500));
     std::fs::write(root.join("docs/readme.md"), "# Readme\n\nchanged on disk\n").unwrap();
@@ -285,6 +300,10 @@ fn contract_vectors_of_every_method() {
         next: 1,
     };
     let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    vectors
+        .entry("server.restarted".into())
+        .or_default()
+        .push(json!({"event": restarted}));
     // The relay's own first frame: the origin it checked (open files are offered only to a named extension).
     let relay =
         json!({"type": "relay", "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"});

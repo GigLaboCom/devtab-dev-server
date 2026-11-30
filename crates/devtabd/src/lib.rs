@@ -136,7 +136,7 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
     let ready_sup = Arc::downgrade(&sup);
     manager.set_on_ready(Box::new(move || {
         if let Some(sup) = ready_sup.upgrade() {
-            sup.open_all();
+            sup.server_ready();
         }
     }));
     sup.start_history_worker();

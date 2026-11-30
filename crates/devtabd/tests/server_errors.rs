@@ -4,7 +4,9 @@
 //! - a command over the limit is refused with `internal`, as before the server moved inside `devtabd`, and a server
 //!   that still answers a request for its commands goes on;
 //! - a server that answers nothing any more is a failure, reported once (`devtabd` ends there, `lib::fail`), and calls
-//!   meanwhile are refused with `server-restarting`.
+//!   meanwhile are refused with `server-restarting`;
+//! - a page connected while the server of a `devtabd` that just started is not ready yet is refused with
+//!   `server-restarting`, then told `server.restarted` once, when it is (`Supervisor::server_ready`).
 //!
 //! The limits are shortened (`ServerManager::set_limits`); `devtabd` keeps 30 and 15 seconds.
 
@@ -111,7 +113,7 @@ fn a_command_over_the_limit_is_internal_and_a_server_that_answers_nothing_fails_
     let weak = Arc::downgrade(&sup);
     manager.set_on_ready(Box::new(move || {
         if let Some(s) = weak.upgrade() {
-            s.open_all();
+            s.server_ready();
         }
     }));
     manager.start();
@@ -150,4 +152,80 @@ fn a_command_over_the_limit_is_internal_and_a_server_that_answers_nothing_fails_
     let frame = call(&sup, &conn, &out, 3);
     assert_eq!(frame["error"]["code"], "server-restarting", "{frame}");
     assert!(failed.recv_timeout(Duration::from_secs(2)).is_err(), "once");
+}
+
+#[test]
+fn a_page_connected_before_the_server_is_ready_is_told_server_restarted_once() {
+    let dir = TempDir::new("server-ready");
+    let root = common::fixture(&dir.path().join("fx"));
+    let layout = Layout::for_home(dir.path());
+    devtabd::dirs::prepare(&layout).unwrap();
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
+    let manager = ServerManager::new(
+        stand_in(Arc::new(AtomicBool::new(false))),
+        log.clone(),
+        Arc::new(|_, _| {}),
+    );
+    let mut config = Config::default();
+    config.limits.reads_per_second = 1000;
+    config.projects.push(ProjectEntry {
+        id: PROJECT.into(),
+        root,
+        class: ProjectClass::View,
+        via: Via::Terminal,
+        added_ms: 0,
+        env: devtabd::config::ProjectEnv::default(),
+    });
+    let server: Arc<dyn ServerApi> = manager.clone();
+    let sup = Supervisor::new(layout, config, server, clock, log, None);
+    let weak = Arc::downgrade(&sup);
+    manager.set_on_ready(Box::new(move || {
+        if let Some(s) = weak.upgrade() {
+            s.server_ready();
+        }
+    }));
+    // As `devtabd` after earlier failures: the server starts only when the pause ends (here: when the test says).
+    let (go, gate) = mpsc::channel::<()>();
+    manager.start_after(move || {
+        let _ = gate.recv();
+    });
+
+    let (tx, out) = mpsc::sync_channel(4096);
+    let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+    handle_frame(
+        &sup,
+        &conn,
+        json!({"type": "hello", "extension": "test", "api": [1]})
+            .to_string()
+            .as_bytes(),
+    );
+    let welcome: Value =
+        serde_json::from_slice(&out.recv_timeout(Duration::from_secs(10)).unwrap()).unwrap();
+    assert_eq!(welcome["type"], "welcome", "{welcome}");
+    let projects = json!({"type": "call", "id": 1, "method": "projects.list", "params": {}});
+    handle_frame(&sup, &conn, projects.to_string().as_bytes());
+    let frame: Value =
+        serde_json::from_slice(&out.recv_timeout(Duration::from_secs(10)).unwrap()).unwrap();
+    assert_eq!(
+        frame["type"], "result",
+        "projects.list needs no server: {frame}"
+    );
+    let frame = call(&sup, &conn, &out, 2);
+    assert_eq!(frame["error"]["code"], "server-restarting", "{frame}");
+
+    // The pause ends: the server is ready, the projects open, the page is told once.
+    go.send(()).unwrap();
+    let event: Value =
+        serde_json::from_slice(&out.recv_timeout(Duration::from_secs(30)).unwrap()).unwrap();
+    assert_eq!(
+        event,
+        json!({"type": "event", "name": "server.restarted", "project": null, "data": {}})
+    );
+    assert_eq!(sup.server.status().state, ServerRunState::Running);
+    assert_eq!(sup.project_state(PROJECT), ProjectRunState::Open);
+    assert!(
+        out.recv_timeout(Duration::from_millis(300)).is_err(),
+        "nothing else, and only once"
+    );
 }

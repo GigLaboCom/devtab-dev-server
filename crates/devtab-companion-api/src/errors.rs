@@ -107,7 +107,7 @@ error_codes! {
     ConfirmationUnavailable = "confirmation-unavailable", "{reason, command}", "classes", "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead — for the first push of a project to a remote, `devtab push-allow <remote>` in the project's folder.";
     ConfirmationBusy = "confirmation-busy", "—", "classes", "Another confirmation is already waiting.";
     RateLimited = "rate-limited", "{retryAfterMs}", "read", "Too many calls; retry after the given time.";
-    ServerRestarting = "server-restarting", "{retryAfterMs}", "read", "The server is restarting; retry after the given time.";
+    ServerRestarting = "server-restarting", "{retryAfterMs}", "read", "The server is starting (a `devtabd` that just started, or one waiting out the pause after earlier failures); retry after the given time. The page is also told `server.restarted` when it is ready.";
     UnsupportedVersion = "unsupported-version", "{supported}", "read", "No API version in common (`hello`).";
     Cancelled = "cancelled", "—", "read", "The call was cancelled by a `cancel` frame.";
     TrashUnavailable = "trash-unavailable", "—", "files", "The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`.";

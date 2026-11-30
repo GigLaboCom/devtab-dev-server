@@ -232,7 +232,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 |---|---|
 | `files.changed` | Files created, changed or removed on disk (a batch; paths relative to the root). |
 | `git.changed` | Something under .git changed: branch, index, commits. |
-| `server.restarted` | Not sent by this companion: its server runs inside `devtabd`, and when the server fails the connection ends (`not-running`); the page connects again and reads again what is shown. Kept for pages that listen for it. |
+| `server.restarted` | Sent once to every connection past `hello` at that moment (`project` null), when the server of a `devtabd` that just started becomes ready: reads answered `server-restarting` until then work now; read again what is shown. A server that fails ends `devtabd` and the connection (`not-running`); a page that connects after the server is ready gets nothing. |
 | `project.changed` | The project's class or state changed (for example, its folder went missing). |
 | `history.gap` | The companion did not watch the project for a while (stopped, also when its server failed, or project removed); it reconciled the files on its return: the history may miss versions from `from` to `to`. |
 | `projects.changed` | Sent to every connection (`project` null): a project was added or removed, a class changed, or a trusted folder changed; read `projects.list` and `locations.list` again. |
@@ -281,7 +281,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `confirmation-unavailable` | `{reason, command}` | this version | The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`). `command` is what the person can run in a terminal instead — for the first push of a project to a remote, `devtab push-allow <remote>` in the project's folder. |
 | `confirmation-busy` | `—` | this version | Another confirmation is already waiting. |
 | `rate-limited` | `{retryAfterMs}` | this version | Too many calls; retry after the given time. |
-| `server-restarting` | `{retryAfterMs}` | this version | The server is restarting; retry after the given time. |
+| `server-restarting` | `{retryAfterMs}` | this version | The server is starting (a `devtabd` that just started, or one waiting out the pause after earlier failures); retry after the given time. The page is also told `server.restarted` when it is ready. |
 | `unsupported-version` | `{supported}` | this version | No API version in common (`hello`). |
 | `cancelled` | `—` | this version | The call was cancelled by a `cancel` frame. |
 | `trash-unavailable` | `—` | this version | The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`. |

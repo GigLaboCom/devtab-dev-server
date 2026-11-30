@@ -20,9 +20,10 @@ pub struct FilesChanged {
 #[serde(deny_unknown_fields)]
 pub struct GitChanged {}
 
-/// `server.restarted`: a new server is ready; read again what is shown. No data. This companion never sends it: its
-/// server runs inside `devtabd`, and a server that fails ends `devtabd`, so the page sees its connection end
-/// (`not-running`) and connects again. Kept for pages that listen for it.
+/// `server.restarted`: a new server is ready; read again what is shown. No data. Sent once, to every page connected
+/// at that moment (`project` null), when the server inside a `devtabd` that just started becomes ready: until then
+/// that page's reads were answered `server-restarting`. A server that fails ends `devtabd` (the page sees its
+/// connection end and connects again); a page that connects after the server is ready gets nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServerRestarted {}
@@ -100,9 +101,10 @@ pub const EVENTS: &[EventInfo] = &[
     },
     EventInfo {
         name: "server.restarted",
-        summary: "Not sent by this companion: its server runs inside `devtabd`, and when the server fails the \
-                  connection ends (`not-running`); the page connects again and reads again what is shown. Kept for \
-                  pages that listen for it.",
+        summary: "Sent once to every connection past `hello` at that moment (`project` null), when the server of a \
+                  `devtabd` that just started becomes ready: reads answered `server-restarting` until then work now; \
+                  read again what is shown. A server that fails ends `devtabd` and the connection (`not-running`); a \
+                  page that connects after the server is ready gets nothing.",
         schema: || schemars::schema_for!(ServerRestarted),
     },
     EventInfo {

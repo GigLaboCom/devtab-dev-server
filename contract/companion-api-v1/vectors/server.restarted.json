@@ -1,0 +1,10 @@
+[
+  {
+    "event": {
+      "data": {},
+      "name": "server.restarted",
+      "project": null,
+      "type": "event"
+    }
+  }
+]

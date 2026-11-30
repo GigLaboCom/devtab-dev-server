@@ -658,6 +658,15 @@ impl Supervisor {
         }
     }
 
+    /// The server became ready after the companion started: every project is opened, then every page already
+    /// connected is told `server.restarted` — until now its reads were refused with `server-restarting`, and nothing
+    /// else would tell it when to read again. A page that connects later reads at once and gets nothing.
+    pub fn server_ready(&self) {
+        self.open_all();
+        self.hub
+            .broadcast("server.restarted", serde_json::json!({}));
+    }
+
     /// Reopens projects that are due (see `reopen_due`) — unless their settings layer changed what the server keeps
     /// (S8): then the reopening is skipped and the problem shown — and opens projects whose layer was refused once
     /// the person removed the keys.

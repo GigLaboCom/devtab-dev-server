@@ -546,7 +546,7 @@
           },
           {
             "const": "server-restarting",
-            "description": "The server is restarting; retry after the given time.",
+            "description": "The server is starting (a `devtabd` that just started, or one waiting out the pause after earlier failures); retry after the given time. The page is also told `server.restarted` when it is ready.",
             "type": "string"
           },
           {
