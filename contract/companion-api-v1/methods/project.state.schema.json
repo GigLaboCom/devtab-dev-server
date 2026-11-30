@@ -83,13 +83,13 @@
     "description": "`project.state`.",
     "properties": {
       "ahead": {
-        "description": "Commits on HEAD that the upstream's remote-tracking branch does not have; 0 without an upstream.",
+        "description": "Commits on HEAD that the upstream's remote-tracking branch does not have; 0 without an upstream. Counted up to\n10 000 (10 000 means that many or more) in a walk of at most 20 000 commits: when the walk ends first, as on a\nbranch far from its upstream, a count under 10 000 is at least what it says.",
         "format": "uint32",
         "minimum": 0,
         "type": "integer"
       },
       "behind": {
-        "description": "Commits on the upstream's remote-tracking branch that HEAD does not have, as of the person's last fetch (the\ncompanion never fetches); 0 without an upstream.",
+        "description": "Commits on the upstream's remote-tracking branch that HEAD does not have, as of the person's last fetch (the\ncompanion never fetches); 0 without an upstream. Counted as `ahead` is: 10 000 means that many or more, and\nwhen the walk ends first a count under it is at least what it says.",
         "format": "uint32",
         "minimum": 0,
         "type": "integer"
