@@ -87,7 +87,8 @@ pub struct ServerState {
 pub enum ServerRunState {
     Running,
     Restarting,
-    /// The server binary does not match its pin or broke an invariant; it is not run.
+    /// The server broke an invariant of the handshake (its version, its commands, a trust list that is not empty);
+    /// it is not used.
     Refused,
 }
 

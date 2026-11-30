@@ -60,7 +60,7 @@
     "data": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "`history.gap`: the companion did not watch the project from `from` to `to` (it was stopped, the server\nrestarted, or the project was removed); on its return it reconciled the files and kept copies of `paths` files\nchanged or gone meanwhile. The history may miss versions in between.",
+      "description": "`history.gap`: the companion did not watch the project from `from` to `to` (it was stopped, also when its server\nfailed, or the project was removed); on its return it reconciled the files and kept copies of `paths` files\nchanged or gone meanwhile. The history may miss versions in between.",
       "properties": {
         "from": {
           "description": "When the companion last watched the project (ms since the epoch).",
@@ -89,7 +89,7 @@
       "title": "HistoryGap",
       "type": "object"
     },
-    "summary": "The companion did not watch the project for a while (stopped, server restarted, project removed); it reconciled the files on its return: the history may miss versions from `from` to `to`."
+    "summary": "The companion did not watch the project for a while (stopped, also when its server failed, or project removed); it reconciled the files on its return: the history may miss versions from `from` to `to`."
   },
   "open.requested": {
     "data": {
@@ -224,10 +224,10 @@
     "data": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "`server.restarted`: a new server process is ready; read again what is shown. No data.",
+      "description": "`server.restarted`: a new server is ready; read again what is shown. No data. This companion never sends it: its\nserver runs inside `devtabd`, and a server that fails ends `devtabd`, so the page sees its connection end\n(`not-running`) and connects again. Kept for pages that listen for it.",
       "title": "ServerRestarted",
       "type": "object"
     },
-    "summary": "A new server process is ready (sent to every connection); read again what is shown."
+    "summary": "Not sent by this companion: its server runs inside `devtabd`, and when the server fails the connection ends (`not-running`); the page connects again and reads again what is shown. Kept for pages that listen for it."
   }
 }

@@ -893,8 +893,8 @@ fn history_section(s: &mut String) {
          arrive); `since` keeps points at or after a time; `deleted` lists every file that is gone and has a point \
          in the feed, also one whose only point has no content, whatever `since`, `cursor` and `limit` — \
          `history.file` of such a file adds its commits, from which it can be restored.\n\n\
-         **Gaps.** The companion keeps its history only while it runs. When it starts again (and when the server \
-         restarts, and when a removed project is added again), it reconciles: files changed since it last watched \
+         **Gaps.** The companion keeps its history only while it runs. When it starts again (also after its server \
+         failed) and when a removed project is added again, it reconciles: files changed since it last watched \
          get a copy `Changed while away`, files gone a point `Deleted while away`, and the stretch becomes a gap — \
          the event `history.gap {from, to, paths}` to the pages subscribed to the project, `history.file.gaps` and \
          `project.state.historyGaps`. Versions in between that were overwritten before the companion returned are \

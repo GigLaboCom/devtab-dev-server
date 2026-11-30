@@ -81,7 +81,7 @@
   copies (`\n` line ends; a copy that is not UTF-8 reads as `windows-1252`); `diff.sides {point}` too.
 - The companion's own copies, besides those before each write: a baseline of the uncommitted files when a project is
   added or made writable (`Uncommitted when added`, `Uncommitted when made writable`); after it was not running (at
-  start, after a server restart, when a removed project is added again) the files changed or gone meanwhile
+  start, also after the server failed, when a removed project is added again) the files changed or gone meanwhile
   (`Changed while away`, `Deleted while away`) and a gap (new event `history.gap {from, to, paths}`,
   `project.state.historyGaps`, `history.file.gaps`); the top-up of what the server's history leaves out (a batch of
   more than 400 paths from the 401st on, files above 2 MiB, files that are not UTF-8: `External change`). They leave
@@ -223,7 +223,9 @@
   system", and `packaging/install-dev.sh` takes no `--server`. Programs the server starts (git, language servers) see
   the same environment as before: `devtabd` makes its own environment the server's once, at start. A server that
   fails — its thread panics, its loop ends, or it stops answering — ends `devtabd` with exit code 70 and the reason in
-  the journal; launchd or the relay starts it again. `[server] binary` in `config.toml` is no longer used.
+  the journal; launchd or the relay starts it again. The page then sees its connection end (`not-running`) and
+  connects again: `server.restarted` is no longer sent (it stays in the contract), and the state `refused` now means
+  only a server that broke an invariant of the handshake. `[server] binary` in `config.toml` is no longer used.
 - New: `devtab status --verbose` names the repository and commit the server is built from; `devtab about` names them
   instead of the SHA-256 of a binary.
 - A server that fails again and again is started after a growing pause, as before it moved inside: a `devtabd`
