@@ -6,13 +6,13 @@ devtab\-status \- Show whether the companion and its server run, and how many pr
 .SH SYNOPSIS
 \fBdevtab status\fR [\fB\-\-verbose\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Prints the companion\*(Aqs version, who started it (launchd or a terminal), the state of the pinned OpenIDEA server inside it (running, restarting, refused) and its version, the number of projects and of open browser connections, whether writing is on or paused (by whom, how long ago; `devtab pause`, `devtab resume`), and any problem. With \-\-verbose, also where the server comes from: OpenIDEA\*(Aqs repository and the commit it is built from.
+Prints the companion\*(Aqs version, who started it (launchd or a terminal), the state of the pinned OpenIDEA server inside it (running, restarting, refused) and its version, the number of projects and of open browser connections, whether writing is on or paused (by whom, how long ago; `devtab pause`, `devtab resume`), and any problem. With \-\-verbose, also where the server comes from — OpenIDEA\*(Aqs repository and the commit it is built from — and how it runs git (`devtab server git`).
 .PP
 Changes nothing. For a full check use `devtab doctor`.
 .SH OPTIONS
 .TP
 \fB\-\-verbose\fR
-Also print where the server comes from: the repository and the commit of its source
+Also print where the server comes from (the repository and the commit of its source) and how it runs git
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)

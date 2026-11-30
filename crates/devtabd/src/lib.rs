@@ -30,6 +30,7 @@ pub mod peer;
 pub mod policy;
 pub mod restarts;
 pub mod server;
+pub mod server_git;
 pub mod snapshots;
 pub mod sockets;
 pub mod state;
@@ -37,9 +38,10 @@ pub mod sys;
 pub mod upstream;
 
 use crate::clock::{Clock, SystemClock};
-use crate::config::Config;
+use crate::config::{Config, ConfigError};
 use crate::journal::DebugLog;
 use crate::server::{EXIT_SERVER_FAILED, Failure, ServerApi, ServerManager};
+use crate::server_git::ServerGitStart;
 use crate::state::Supervisor;
 use devtab_companion_api::layout::Layout;
 use devtab_server_client::setup::ServerEnv;
@@ -49,35 +51,55 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 /// The environment of the server, which `devtabd` makes its own (D51): `HOME` the person's, `TMPDIR` as `devtabd` was
-/// started with it, the server's state folder.
-pub fn server_env(layout: &Layout) -> ServerEnv {
+/// started with it, the server's state folder, and `OPENIDEA_GIT` when the server runs git through `devtab-git`
+/// (`git`, D52).
+pub fn server_env(layout: &Layout, git: Option<&std::path::Path>) -> ServerEnv {
     ServerEnv {
         home: layout.home.clone(),
         tmpdir: env::inherited::var_os("TMPDIR")
             .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from),
         server_home: layout.server_home(),
+        git: git.map(std::path::Path::to_path_buf),
+    }
+}
+
+/// What `devtabd` reads before it sets the server's environment: `config.toml` (read once, here; reading starts no
+/// thread) and, from its `[server] git`, how the server runs git.
+pub struct Startup {
+    pub config: Result<Config, ConfigError>,
+    pub server_git: ServerGitStart,
+}
+
+impl Startup {
+    pub fn read(layout: &Layout) -> Self {
+        let config = Config::load(layout);
+        let way = config.as_ref().map(|c| c.server.git).unwrap_or_default();
+        let server_git = server_git::decide(way, server_git::next_to_me());
+        Self { config, server_git }
     }
 }
 
 /// Keeps the environment `devtabd` was started with (`env::inherited`) and replaces the process's own with the
-/// server's ([`server_env`]): the server inside the process reads it and passes it on to every program it starts,
-/// which so see what a separate server process saw. First thing in `main`, while the process has one thread; `false`
-/// (and nothing changed) when it has more.
-pub fn adopt_server_environment(layout: &Layout) -> bool {
+/// server's ([`server_env`], with `git` as `OPENIDEA_GIT`): the server inside the process reads it and passes it on
+/// to every program it starts, which so see what a separate server process saw. First thing in `main`, while the
+/// process has one thread; `false` (and nothing changed) when it has more.
+pub fn adopt_server_environment(layout: &Layout, git: Option<&std::path::Path>) -> bool {
     env::inherited::keep();
-    sys::replace_environment(&server_env(layout).vars())
+    sys::replace_environment(&server_env(layout, git).vars())
 }
 
 /// Runs the supervisor until `devtab stop` (or a signal) ends the process; `devtabd` ends with
-/// [`EXIT_SERVER_FAILED`] when its server fails.
-pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
+/// [`EXIT_SERVER_FAILED`] when its server fails. `startup` is what `main` read before it set the server's
+/// environment.
+pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> {
     sys::close_inherited_on_exec();
     sys::set_umask(0o077);
     dirs::prepare(layout).map_err(|e| format!("cannot prepare the state folder: {e}"))?;
     let _lock = dirs::lock(layout).map_err(|e| e.to_string())?;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), echo));
-    let (config, config_problem) = match Config::load(layout) {
+    let Startup { config, server_git } = startup;
+    let (config, config_problem) = match config {
         Ok(c) => (c, None),
         Err(e) => (Config::default(), Some(e.0)),
     };
@@ -112,6 +134,7 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
     );
     let _ = slot.set(Arc::downgrade(&sup));
     sup.set_open_helpers(peer::helpers_next_to_me());
+    sup.set_server_git(server_git.clone());
     sup.set_login_shell(env::capture::login_shell());
     if let Some(problem) = config_problem {
         log.warn("config.toml was not used; starting without projects");
@@ -140,18 +163,23 @@ pub fn run(layout: &Layout, echo: bool) -> Result<(), String> {
         }
     }));
     sup.start_history_worker();
-    let (pause_log, pause_clock) = (log.clone(), clock.clone());
-    manager.start_after(move || {
-        let failures = restarts.failures();
-        let pause = restarts.pause_ms();
-        if pause > 0 {
-            pause_log.warn(&format!(
-                "the server failed before ({failures} in a row): starting it in {pause} ms"
-            ));
-            restarts.wait();
-        }
-        started_ms.store(pause_clock.now_ms(), Ordering::SeqCst);
-    });
+    log.info(&format!("the server runs git {}", server_git.words()));
+    if let Some(problem) = server_git.problem {
+        manager.refuse(problem);
+    } else {
+        let (pause_log, pause_clock) = (log.clone(), clock.clone());
+        manager.start_after(move || {
+            let failures = restarts.failures();
+            let pause = restarts.pause_ms();
+            if pause > 0 {
+                pause_log.warn(&format!(
+                    "the server failed before ({failures} in a row): starting it in {pause} ms"
+                ));
+                restarts.wait();
+            }
+            started_ms.store(pause_clock.now_ms(), Ordering::SeqCst);
+        });
+    }
     sockets::serve(&sup, sockets);
     log.info(&format!(
         "devtabd {} listening",

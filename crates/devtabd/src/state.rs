@@ -115,6 +115,9 @@ pub struct Supervisor {
     /// The helper executables `open.sock` accepts besides the ones `devtab integrate on` placed (S2): the
     /// `devtab-open` next to this `devtabd` and the ones inside the assembled bundles there.
     open_helpers: Mutex<Vec<PathBuf>>,
+    /// How the server inside this process runs git, decided when `devtabd` started (`crate::server_git`); `None` in a
+    /// supervisor built otherwise (tests).
+    server_git: Mutex<Option<crate::server_git::ServerGitStart>>,
     /// Where the integration part looks and its registrar (scripted in tests).
     pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
 }
@@ -157,6 +160,7 @@ impl Supervisor {
             })),
             browser_memory: crate::browser::BrowserMemory::new(layout.browser()),
             open_helpers: Mutex::new(Vec::new()),
+            server_git: Mutex::new(None),
             integration_system: Mutex::new(Arc::new(crate::integration::RealIntegration {
                 home: layout.home.clone(),
             })),
@@ -206,6 +210,16 @@ impl Supervisor {
     /// Sets the helper executables `open.sock` accepts (besides the placed ones; tests: the test's own executable).
     pub fn set_open_helpers(&self, helpers: Vec<PathBuf>) {
         *lock(&self.open_helpers) = helpers;
+    }
+
+    /// Records how the server inside this process runs git (`devtabd`'s start; tests).
+    pub fn set_server_git(&self, start: crate::server_git::ServerGitStart) {
+        *lock(&self.server_git) = Some(start);
+    }
+
+    /// How the server inside this process runs git, when `devtabd` started it.
+    pub fn server_git(&self) -> Option<crate::server_git::ServerGitStart> {
+        lock(&self.server_git).clone()
     }
 
     /// Every helper executable `open.sock` accepts now.

@@ -1,0 +1,24 @@
+The companion runs the pinned OpenIDEA server inside devtabd, in its restricted mode (`devtab status
+--verbose` shows its version and commit). This command sets how that server runs git.
+
+  devtab server git   whether the server runs git through devtab-git (the default) or directly
+
+What changes on this machine: `git --use` writes `[server] git` in config.toml.
+
+To undo: `devtab server git --use devtab-git` (the default), then restart the companion.
+
+Usage: devtab server <COMMAND>
+
+Commands:
+  git   Choose whether the server runs git through devtab-git or directly
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab server git
+  $ devtab server git --use direct
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.

@@ -56,6 +56,7 @@ impl Raw {
             home: dir.join("home"),
             tmpdir: std::env::temp_dir(),
             server_home: dir.join("server-home"),
+            git: None,
         };
         let stderr = std::fs::File::create(dir.join("server.log")).unwrap();
         let mut child = child_command(binary, &env.vars(), stderr)

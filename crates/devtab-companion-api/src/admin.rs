@@ -137,6 +137,11 @@ pub enum AdminRequest {
         #[serde(default)]
         executes: Option<FileMode>,
     },
+    /// Show how the server inside `devtabd` runs git, or set it from the next start (`devtab server git`).
+    ServerGit {
+        #[serde(default)]
+        git: Option<ServerGit>,
+    },
     /// Find the browsers, their profiles holding the extension and the profile an opening would start
     /// (`devtab browser detect`). Reads only what `docs/security.md` "Starting the browser" names.
     BrowserDetect,
@@ -236,6 +241,9 @@ pub struct Status {
     /// Whether writing is paused, since when and by whom (absent: writing is on, or an older supervisor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<PausedLine>,
+    /// How the server inside this `devtabd` runs git, decided when it started (absent: an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_git: Option<ServerGit>,
 }
 
 /// Since when writing is paused, and by whom.
@@ -593,6 +601,46 @@ pub enum WhenClosed {
     Start,
     /// Only tell the person; the opening waits for the page.
     Notify,
+}
+
+/// How the server inside `devtabd` runs git (`[server] git`, `devtab server git`), read once when `devtabd` starts:
+/// the server's environment is set then, and the server keeps the git it found for the whole process.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerGit {
+    /// Through `devtab-git` next to `devtabd` (`OPENIDEA_GIT`), which marks every descriptor above 2 close-on-exec
+    /// and then runs git: nothing the companion is opening at that moment reaches git (S19). The default; without
+    /// `devtab-git` the server is not started.
+    #[default]
+    DevtabGit,
+    /// The server runs git itself: a descriptor another thread of `devtabd` is opening at that very moment may reach
+    /// git (the known limitation of S19, `docs/security.md`).
+    Direct,
+}
+
+impl ServerGit {
+    /// The value in `config.toml` and on the command line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ServerGit::DevtabGit => "devtab-git",
+            ServerGit::Direct => "direct",
+        }
+    }
+}
+
+/// `server-git`: what `config.toml` says (from the next start), what this `devtabd` does, and whether the request
+/// changed the setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerGitShown {
+    pub setting: ServerGit,
+    /// Absent when the supervisor was not started as `devtabd` (the tests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<ServerGit>,
+    /// Why this `devtabd` did not start its server (`devtab-git` asked for and missing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    pub changed: bool,
 }
 
 /// What a link to a file outside the added projects does (`[integration.url] outside`).

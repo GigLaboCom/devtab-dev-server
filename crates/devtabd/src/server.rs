@@ -230,6 +230,13 @@ impl ServerManager {
         };
     }
 
+    /// Does not start the server: it stays `refused`, with `reason` in plain words (`devtab status`, `devtab
+    /// doctor`). For what `devtabd` finds wrong before the start (`crate::server_git`).
+    pub fn refuse(&self, reason: String) {
+        self.log.warn(&format!("server refused: {reason}"));
+        self.set_status(ServerRunState::Refused, None, Some(reason));
+    }
+
     /// Starts the server on a thread of the supervisor's.
     pub fn start(self: &Arc<Self>) {
         self.start_after(|| {});

@@ -92,6 +92,8 @@ impl Companion {
     }
 
     fn devtabd(&self) -> Command {
+        // Its server runs git through `devtab-git` next to it (`[server] git`'s default).
+        common::devtab_git();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_devtabd"));
         cmd.env("HOME", &self.home)
             .env("DEVTAB_APPLICATIONS", self.dir.path().join("Applications"))

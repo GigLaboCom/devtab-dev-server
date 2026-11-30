@@ -98,7 +98,7 @@ fn main() {
     assert!(manifest_dir.is_some());
     let git_base = devtabd::env::compose::Base::from_process(&home);
 
-    assert!(devtabd::adopt_server_environment(&layout));
+    assert!(devtabd::adopt_server_environment(&layout, None));
     // The system's own variables stay as they were (`sys::SYSTEM_VARIABLES`); everything else is the server's.
     let system = |k: &str| devtabd::sys::SYSTEM_VARIABLES.contains(&k);
     for name in devtabd::sys::SYSTEM_VARIABLES {
@@ -112,7 +112,7 @@ fn main() {
     }
     let mut now: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !system(k)).collect();
     now.sort();
-    let mut want: Vec<(String, String)> = devtabd::server_env(&layout)
+    let mut want: Vec<(String, String)> = devtabd::server_env(&layout, None)
         .vars()
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v))
@@ -143,7 +143,7 @@ fn main() {
     )
     .unwrap();
     std::fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut vars = devtabd::server_env(&layout).vars();
+    let mut vars = devtabd::server_env(&layout, None).vars();
     vars.push(("OPENIDEA_GIT", git.to_string_lossy().into_owned()));
     assert!(devtabd::sys::replace_environment(&vars));
 

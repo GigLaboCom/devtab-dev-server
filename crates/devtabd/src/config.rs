@@ -1,10 +1,12 @@
 //! `config.toml` (0600): the projects with their canonical roots and classes, the ids of removed projects (a
 //! project added again gets its id back), the trusted folders, the environment captured from the login shell and
 //! what the person added to it (`devtab env path-add`, `devtab env keep`, also per project), the server binary (no
-//! longer used) and the deletion policy, the permissions to push (`[push_allowed]`), the setting of open files
-//! (`[files]`). Versioned. The open files themselves are kept apart, in `open-files.json` (`crate::open_files`).
+//! longer used) and how the server runs git (`[server] git`), the deletion policy, the permissions to push
+//! (`[push_allowed]`), the setting of open files (`[files]`). Versioned. The open files themselves are kept apart, in `open-files.json` (`crate::open_files`).
 
-use devtab_companion_api::admin::{BrowserKind, ExtensionChannel, LinkOutside, WhenClosed};
+use devtab_companion_api::admin::{
+    BrowserKind, ExtensionChannel, LinkOutside, ServerGit, WhenClosed,
+};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
 use devtab_companion_api::methods::{CreatedVia, FileMode, LocationMode, ProjectClass, Via};
@@ -188,6 +190,16 @@ pub struct ServerSection {
     /// earlier version loads; `devtabd` notes it in its debug log.
     #[serde(default)]
     pub binary: Option<PathBuf>,
+    /// How the server runs git (`devtab server git`): through `devtab-git` (the default, `ServerGit`'s own) or
+    /// `direct`. Read when `devtabd` starts, before it sets the server's environment (`crate::server_git`); a change
+    /// takes effect at the next start. Not written while it is the default.
+    #[serde(default, skip_serializing_if = "is_default_git")]
+    pub git: ServerGit,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_default_git(git: &ServerGit) -> bool {
+    *git == ServerGit::default()
 }
 
 /// A project as stored. `class` and `via` are what was granted to the project itself: `mine` with `terminal` or
@@ -657,6 +669,37 @@ mod tests {
             "version = 1\n[integration.url]\non = 1\n",
             "version = 1\n[integration.url]\nscheme = \"devtab\"\n",
             "version = 1\n[integration.url]\nmode = \"edit\"\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_server_s_git_goes_through_devtab_git_by_default_and_is_checked() {
+        assert_eq!(
+            Config::parse("version = 1\n").unwrap().server.git,
+            ServerGit::DevtabGit
+        );
+        assert!(
+            !toml::to_string_pretty(&Config::default())
+                .unwrap()
+                .contains("git")
+        );
+        let mut c = Config::default();
+        c.server.git = ServerGit::Direct;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("[server]\ngit = \"direct\""), "{text}");
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        assert_eq!(
+            Config::parse("version = 1\n[server]\ngit = \"devtab-git\"\n")
+                .unwrap()
+                .server
+                .git,
+            ServerGit::DevtabGit
+        );
+        for bad in [
+            "version = 1\n[server]\ngit = \"/usr/bin/git\"\n",
+            "version = 1\n[server]\ngit = true\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }

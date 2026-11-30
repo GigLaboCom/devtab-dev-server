@@ -57,6 +57,10 @@ struct Cli {
     /// Keep the isolated run's folder afterwards (its journal, the companion's logs)
     #[arg(long, global = true)]
     keep: bool,
+    /// How the isolated companion's server runs git (`[server] git`): through `devtab-git` (the companion's default)
+    /// or `direct`
+    #[arg(long, global = true, value_name = "WAY", value_parser = ["devtab-git", "direct"])]
+    server_git: Option<String>,
     /// More scenario files (`*.toml`) besides those that come with the tool
     #[arg(long, global = true, value_name = "DIR")]
     scenarios: Vec<PathBuf>,
@@ -169,6 +173,7 @@ fn open_target(cli: &Cli) -> Result<Target, String> {
             &IsolatedOpts {
                 base: cli.work_dir.clone().unwrap_or_else(target::default_base),
                 keep: cli.keep,
+                server_git: cli.server_git.clone(),
             },
         )?;
         if let Some(o) = &cli.origin {

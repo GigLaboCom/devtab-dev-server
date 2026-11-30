@@ -1,0 +1,45 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-server-git 1  "devtab-server-git " 
+.SH NAME
+devtab\-server\-git \- Choose whether the server runs git through devtab\-git or directly
+.SH SYNOPSIS
+\fBdevtab server git\fR [\fB\-\-use\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+The server inside the companion runs git for some of the page\*(Aqs reads: a file\*(Aqs log, and the status, a file at a commit or the changed lines when its own reading of the repository is not enough. With \-\-use devtab\-git (the default) it runs devtab\-git, a second name of devtab next to devtabd, which closes every file and socket of the companion\*(Aqs process except the standard streams and then runs git (/usr/bin/git) with the same arguments. With \-\-use direct the server runs git itself, and a pipe or socket the companion is making at that very moment may reach git: on macOS one is kept out of new programs only a moment after it is made (a known limitation, docs/security.md). Either way git runs nothing a repository names.
+.PP
+The companion reads the setting when it starts: a change takes effect after `devtab stop` and `devtab start`, and the command says so. When the setting asks for devtab\-git and it is missing, the server is not started; `devtab status` and `devtab doctor` say why and how to repair it. Without \-\-use the command prints the setting and what the running companion does.
+.PP
+What changes on this machine: `[server] git` in config.toml.
+.PP
+To undo: run it again with the other value, then restart the companion.
+.SH OPTIONS
+.TP
+\fB\-\-use\fR \fI<MODE>\fR
+How the server runs git from the companion\*(Aqs next start: through `devtab\-git` or `direct`; without it, print the setting
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+devtab\-git: Through devtab\-git, which closes every descriptor of the companion\*(Aqs process but the standard streams before git runs (the default)
+.IP \(bu 2
+direct: The server runs git itself: a descriptor the companion is opening at that very moment may reach it
+.RE
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  Let the server run git itself, from the next start:
+  $ devtab server git \-\-use direct
+  $ devtab stop && devtab start
+
+  Through devtab\-git again (the default):
+  $ devtab server git \-\-use devtab\-git
+
+  Print the setting:
+  $ devtab server git
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.

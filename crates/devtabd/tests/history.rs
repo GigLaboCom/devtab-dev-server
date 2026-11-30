@@ -56,6 +56,7 @@ impl Live {
             home: home.to_path_buf(),
             tmpdir: std::env::temp_dir(),
             server_home: layout.server_home(),
+            git: None,
         };
         let slot: Arc<OnceLock<Weak<Supervisor>>> = Arc::new(OnceLock::new());
         let events = slot.clone();

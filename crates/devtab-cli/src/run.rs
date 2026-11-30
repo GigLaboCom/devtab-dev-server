@@ -4,8 +4,8 @@ use crate::cli::{
     AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
-    JournalArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, Shell,
-    StatusArgs, TrustArgs, UntrustArgs, WhenClosedChoice,
+    JournalArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, ServerArgs,
+    ServerCommand, ServerGitMode, Shell, StatusArgs, TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -143,6 +143,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Open(a) => open(&layout, &a),
         Command::Files(a) => files(&layout, &a),
         Command::Browser(a) => browser(&layout, &a),
+        Command::Server(a) => server(&layout, &a),
         Command::Integrate(a) => integrate(&layout, &a),
         Command::ResumeRequests => resume_requests(&layout),
         Command::Pause => pause(&layout),
@@ -749,6 +750,87 @@ fn files(layout: &Layout, a: &FilesArgs) -> Done {
     Ok(())
 }
 
+fn server(layout: &Layout, a: &ServerArgs) -> Done {
+    use devtab_companion_api::admin::{ServerGit, ServerGitShown};
+    match &a.command {
+        ServerCommand::Git(g) => {
+            let git = g.way.map(|m| match m {
+                ServerGitMode::DevtabGit => ServerGit::DevtabGit,
+                ServerGitMode::Direct => ServerGit::Direct,
+            });
+            let shown: ServerGitShown = parse(admin(layout, &AdminRequest::ServerGit { git })?)?;
+            for line in server_git_lines(&shown) {
+                println!("{line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What `devtab server git` prints: the setting, what the running companion does, and when a change takes effect.
+pub fn server_git_lines(s: &devtab_companion_api::admin::ServerGitShown) -> Vec<String> {
+    use devtab_companion_api::admin::ServerGit;
+    const RESTART: &str = "restart it with `devtab stop`, then `devtab start`";
+    let how = |g: ServerGit| match g {
+        ServerGit::DevtabGit => {
+            "through devtab-git, which closes every descriptor of the companion's process but the standard streams \
+             before git runs"
+        }
+        ServerGit::Direct => {
+            "directly: a descriptor the companion is opening at that very moment may reach git (a known limitation, \
+             docs/security.md)"
+        }
+    };
+    let short = |g: ServerGit| match g {
+        ServerGit::DevtabGit => "through devtab-git",
+        ServerGit::Direct => "directly",
+    };
+    let setting = s.setting;
+    let value = setting.as_str();
+    let mut out = Vec::new();
+    if s.changed {
+        out.push(format!(
+            "From the companion's next start, the server runs git {} ([server] git = \"{value}\").",
+            how(setting)
+        ));
+        match s.running {
+            Some(r) if r == setting && s.problem.is_none() => {
+                out.push("The running companion does so already: nothing to restart.".into());
+            }
+            Some(r) => out.push(format!(
+                "The companion is running and started {}: {RESTART}.",
+                short(r)
+            )),
+            None => {}
+        }
+        let other = match setting {
+            ServerGit::DevtabGit => ServerGit::Direct,
+            ServerGit::Direct => ServerGit::DevtabGit,
+        };
+        out.push(format!(
+            "To undo: devtab server git --use {}",
+            other.as_str()
+        ));
+    } else {
+        match s.running {
+            Some(r) if r == setting => out.push(format!(
+                "The server inside the companion runs git {} ([server] git = \"{value}\").",
+                how(r)
+            )),
+            Some(r) => out.push(format!(
+                "The server inside the companion runs git {}; config.toml says \"{value}\" from its next start: \
+                 {RESTART}.",
+                short(r)
+            )),
+            None => out.push(format!("[server] git = \"{value}\" in config.toml.")),
+        }
+    }
+    if let Some(problem) = &s.problem {
+        out.push(format!("The server is not started: {problem}."));
+    }
+    out
+}
+
 fn history(layout: &Layout, a: &HistoryArgs) -> Done {
     use devtab_companion_api::admin::{HistoryPatterns, Purged};
     match &a.command {
@@ -882,6 +964,15 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
             None => {
                 println!("           built from an unknown commit (an older companion is running)");
             }
+        }
+        match s.server_git {
+            Some(devtab_companion_api::admin::ServerGit::DevtabGit) => {
+                println!("           runs git through devtab-git (`devtab server git`)");
+            }
+            Some(devtab_companion_api::admin::ServerGit::Direct) => println!(
+                "           runs git directly (`devtab server git`): a known limitation, docs/security.md"
+            ),
+            None => {}
         }
     }
     println!("projects   {}", s.projects);

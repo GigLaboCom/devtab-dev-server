@@ -41,12 +41,14 @@ fn main() -> ExitCode {
         eprintln!("devtabd: HOME is not set to an absolute path");
         return ExitCode::from(2);
     };
+    // Before the environment: `config.toml` says how the server runs git, which is part of it (D52).
+    let startup = devtabd::Startup::read(&layout);
     // Before any thread: the server inside reads this process's environment and passes it on (D51).
-    if !devtabd::adopt_server_environment(&layout) {
+    if !devtabd::adopt_server_environment(&layout, startup.server_git.openidea_git()) {
         eprintln!("devtabd: cannot set the server's environment: another thread is running");
         return ExitCode::FAILURE;
     }
-    match devtabd::run(&layout, echo) {
+    match devtabd::run(&layout, echo, startup) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("devtabd: {e}");

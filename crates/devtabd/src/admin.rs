@@ -18,7 +18,7 @@ use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    OpenFileLine, PauseShown, PausedLine, ProjectLine, Status,
+    OpenFileLine, PauseShown, PausedLine, ProjectLine, ServerGit, ServerGitShown, Status,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use serde_json::{Value, json};
@@ -248,6 +248,13 @@ pub fn handle(
             }
             ("files-policy", answer)
         }
+        AdminRequest::ServerGit { git } => {
+            let answer = server_git(sup, *git);
+            if let AdminResponse::Ok { result } = &answer {
+                note = Some((None, None, result.clone()));
+            }
+            ("server-git", answer)
+        }
         AdminRequest::BrowserDetect => ("browser-detect", ok(sup.browser_detect())),
         AdminRequest::BrowserShow => ("browser-show", ok(sup.browser_shown(false, Vec::new()))),
         AdminRequest::BrowserSet {
@@ -451,6 +458,28 @@ fn files_policy(sup: &Supervisor, executes: Option<FileMode>) -> AdminResponse {
     }
     ok(FilesPolicyShown {
         executes: mode_word(after).into(),
+        changed: after != before,
+    })
+}
+
+/// `devtab server git [--use devtab-git|direct]`: writes `[server] git`; this process keeps what it started with.
+fn server_git(sup: &Supervisor, git: Option<ServerGit>) -> AdminResponse {
+    let mut config = lock(&sup.config);
+    let before = config.server.git;
+    let after = git.unwrap_or(before);
+    if after != before {
+        let mut next = config.clone();
+        next.server.git = after;
+        if let Err(e) = next.save(&sup.layout) {
+            return error("failed", format!("config.toml cannot be written: {e}"));
+        }
+        *config = next;
+    }
+    let start = sup.server_git();
+    ok(ServerGitShown {
+        setting: after,
+        running: start.as_ref().map(|g| g.way),
+        problem: start.and_then(|g| g.problem),
         changed: after != before,
     })
 }
@@ -669,6 +698,7 @@ fn status(sup: &Supervisor) -> Status {
         browser_connections: sup.browser_slots.in_use(),
         problems,
         paused: sup.pause_state().map(paused_line),
+        server_git: sup.server_git().map(|g| g.way),
     }
 }
 
@@ -738,6 +768,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
             server.problem.unwrap_or_else(|| "refused".into()),
         )),
     }
+    server_git_checks(sup, &mut checks);
     match sup.server.trust_empty() {
         Some(true) => checks.push(check(
             "ok",
@@ -785,6 +816,55 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
     sup.browser_checks(&mut checks);
     sup.integration_checks(&mut checks);
     checks
+}
+
+/// How the server runs git (D52): through `devtab-git` (ok), directly (warn: the known limitation of S19), or not at
+/// all because `devtab-git` is missing (fail, with the way out); and a setting changed since the start.
+fn server_git_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
+    let Some(start) = sup.server_git() else {
+        return;
+    };
+    let shown = start
+        .program
+        .as_deref()
+        .map(|p| sup.display(p))
+        .unwrap_or_default();
+    checks.push(match (start.way, &start.problem) {
+        (ServerGit::DevtabGit, None) => check(
+            "ok",
+            "server git",
+            format!(
+                "through {shown}: every descriptor above 2 is closed before git runs (S19); `devtab server git` \
+                 shows the setting"
+            ),
+        ),
+        (ServerGit::DevtabGit, Some(problem)) => check(
+            "fail",
+            "server git",
+            format!("{problem} (looked for: {shown})"),
+        ),
+        (ServerGit::Direct, _) => check(
+            "warn",
+            "server git",
+            "direct ([server] git = \"direct\"): the server runs /usr/bin/git itself, and a descriptor the \
+             companion is opening at that very moment may reach it (a known limitation, docs/security.md); \
+             `devtab server git --use devtab-git` closes it from the next start",
+        ),
+    });
+    let setting = lock(&sup.config).server.git;
+    if setting != start.way {
+        checks.push(check(
+            "warn",
+            "server git setting",
+            format!(
+                "config.toml says {}, this companion started with {}: it takes effect when the companion starts \
+                 again ({})",
+                setting.as_str(),
+                start.way.as_str(),
+                crate::server_git::RESTART
+            ),
+        ));
+    }
 }
 
 /// The checks of writing files: the server's settings, deletions, the copies of files, free space.

@@ -69,6 +69,7 @@ impl Live {
             home: dir.path().to_path_buf(),
             tmpdir: std::env::temp_dir(),
             server_home: layout.server_home(),
+            git: None,
         };
         let manager = ServerManager::new(
             common::stdio_server(&binary, env, server_log),

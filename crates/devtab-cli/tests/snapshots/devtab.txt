@@ -32,7 +32,7 @@ Commands by group:
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
   Browser:          browser detect, browser set, browser show, integrate
-  Running:          start, stop, status, pause, resume, resume-requests
+  Running:          start, stop, status, pause, resume, resume-requests, server git
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
 
@@ -65,6 +65,7 @@ Commands:
                    it, show it
   integrate        How the companion meets your system: Finder's Open With, links devtab://, and
                    what happens when no DevTab.Dev page is open
+  server           The OpenIDEA server inside the companion: how it runs git
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)

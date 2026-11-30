@@ -491,9 +491,59 @@ esac
     ;;
 esac
 ;;
+(server)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+":: :_devtab__subcmd__server_commands" \
+"*::: :->server" \
+&& ret=0
+
+    case $state in
+    (server)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-server-command-$line[1]:"
+        case $line[1] in
+            (git)
+_arguments "${_arguments_options[@]}" : \
+'--use=[How the server runs git from the companion'\''s next start\: through \`devtab-git\` or \`direct\`; without it, print the setting]:MODE:((devtab-git\:"Through devtab-git, which closes every descriptor of the companion'\''s process but the standard streams before git runs (the default)"
+direct\:"The server runs git itself\: a descriptor the companion is opening at that very moment may reach it"))' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__server__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-server-help-command-$line[1]:"
+        case $line[1] in
+            (git)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+;;
 (status)
 _arguments "${_arguments_options[@]}" : \
-'--verbose[Also print where the server comes from\: the repository and the commit of its source]' \
+'--verbose[Also print where the server comes from (the repository and the commit of its source) and how it runs git]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
@@ -764,6 +814,26 @@ _arguments "${_arguments_options[@]}" : \
     ;;
 esac
 ;;
+(server)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help__subcmd__server_commands" \
+"*::: :->server" \
+&& ret=0
+
+    case $state in
+    (server)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-server-command-$line[1]:"
+        case $line[1] in
+            (git)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
 (status)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -839,6 +909,7 @@ _devtab_commands() {
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
+'server:The OpenIDEA server inside the companion\: how it runs git' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -1069,6 +1140,7 @@ _devtab__subcmd__help_commands() {
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
+'server:The OpenIDEA server inside the companion\: how it runs git' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -1295,6 +1367,18 @@ _devtab__subcmd__help__subcmd__resume-requests_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help resume-requests commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__help__subcmd__server_commands] )) ||
+_devtab__subcmd__help__subcmd__server_commands() {
+    local commands; commands=(
+'git:Choose whether the server runs git through devtab-git or directly' \
+    )
+    _describe -t commands 'devtab help server commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__server__subcmd__git_commands] )) ||
+_devtab__subcmd__help__subcmd__server__subcmd__git_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help server git commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__help__subcmd__start_commands] )) ||
 _devtab__subcmd__help__subcmd__start_commands() {
     local commands; commands=()
@@ -1489,6 +1573,37 @@ _devtab__subcmd__resume_commands() {
 _devtab__subcmd__resume-requests_commands() {
     local commands; commands=()
     _describe -t commands 'devtab resume-requests commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__server_commands] )) ||
+_devtab__subcmd__server_commands() {
+    local commands; commands=(
+'git:Choose whether the server runs git through devtab-git or directly' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab server commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__server__subcmd__git_commands] )) ||
+_devtab__subcmd__server__subcmd__git_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab server git commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__server__subcmd__help_commands] )) ||
+_devtab__subcmd__server__subcmd__help_commands() {
+    local commands; commands=(
+'git:Choose whether the server runs git through devtab-git or directly' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab server help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__server__subcmd__help__subcmd__git_commands] )) ||
+_devtab__subcmd__server__subcmd__help__subcmd__git_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab server help git commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__server__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__server__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab server help help commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__start_commands] )) ||
 _devtab__subcmd__start_commands() {

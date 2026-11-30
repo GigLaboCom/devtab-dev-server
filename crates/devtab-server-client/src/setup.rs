@@ -1,6 +1,7 @@
 //! What the server is given (D5 of the design, D51): its environment, the same set of variables whether it runs
 //! inside `devtabd` (which makes its own environment this set at start, before any thread) or as a test's helper
-//! process; and its state folder with the companion's settings. Nothing else is inherited: no
+//! process — eight variables, and a ninth, `OPENIDEA_GIT`, when the server runs git through `devtab-git` (D52); and
+//! its state folder with the companion's settings. Nothing else is inherited: no
 //! `OPENIDEA_TRUSTED_ROOT`, no login shell.
 
 use std::path::{Path, PathBuf};
@@ -52,13 +53,17 @@ pub struct ServerEnv {
     pub tmpdir: PathBuf,
     /// `OPENIDEA_SERVER_HOME`: the server's own state (history, index, an always-empty trust list).
     pub server_home: PathBuf,
+    /// `OPENIDEA_GIT`: the program the server runs as git — `devtab-git` next to `devtabd` when `[server] git` is
+    /// `devtab-git` (D52); absent, the server finds `git` on its `PATH` itself (`/usr/bin/git`). The server reads it
+    /// once (`ide_vcs::cli::detected_git`) and keeps it for the whole process; it takes it only when it names a file.
+    pub git: Option<PathBuf>,
 }
 
 impl ServerEnv {
     /// The complete environment of the server, in order: what its code reads, and what every program it starts
-    /// (git, a language server) inherits.
+    /// (git, a language server) inherits — `OPENIDEA_GIT` too, when it is set.
     pub fn vars(&self) -> Vec<(&'static str, String)> {
-        vec![
+        let mut vars = vec![
             ("PATH", SERVER_PATH.to_owned()),
             ("HOME", self.home.to_string_lossy().into_owned()),
             ("TMPDIR", self.tmpdir.to_string_lossy().into_owned()),
@@ -70,7 +75,11 @@ impl ServerEnv {
             ("OPENIDEA_SKIP_SHELL_ENV", "1".to_owned()),
             ("OPENIDEA_LIFECYCLE_DONE", "1".to_owned()),
             ("OPENIDEA_LOG", "warn".to_owned()),
-        ]
+        ];
+        if let Some(git) = &self.git {
+            vars.push(("OPENIDEA_GIT", git.to_string_lossy().into_owned()));
+        }
+        vars
     }
 }
 
@@ -100,6 +109,7 @@ mod tests {
             home: "/h".into(),
             tmpdir: "/t".into(),
             server_home: "/s".into(),
+            git: None,
         };
         let vars = env.vars();
         let names: Vec<_> = vars.iter().map(|(k, _)| *k).collect();
@@ -107,5 +117,16 @@ mod tests {
         assert!(names.contains(&"OPENIDEA_LIFECYCLE_DONE"));
         assert!(!names.iter().any(|n| n.contains("TRUSTED")));
         assert_eq!(vars[0], ("PATH", SERVER_PATH.to_owned()));
+        assert_eq!(vars.len(), 8);
+        assert!(!names.contains(&"OPENIDEA_GIT"));
+        let through = ServerEnv {
+            git: Some("/b/devtab-git".into()),
+            ..env
+        };
+        assert_eq!(
+            through.vars().last(),
+            Some(&("OPENIDEA_GIT", "/b/devtab-git".to_owned()))
+        );
+        assert_eq!(through.vars().len(), 9);
     }
 }

@@ -31,5 +31,10 @@ gix.workspace = true
 name = "server_in_process"
 harness = false
 
+# The server's git through devtab-git and directly (D52), each in a process of its own: `main` starts itself again.
+[[test]]
+name = "server_git"
+harness = false
+
 [lints]
 workspace = true

@@ -114,6 +114,8 @@ pub struct IsolatedOpts {
     pub base: PathBuf,
     /// Keep the temporary folder afterwards (to look at the journal).
     pub keep: bool,
+    /// `[server] git` of the companion (`devtab-git` or `direct`); unset, its default.
+    pub server_git: Option<String>,
 }
 
 /// How to reach the installed companion.
@@ -200,11 +202,29 @@ impl Target {
         // Links are turned on as `devtab integrate on url --outside confirm` would leave them (the companion's window
         // is the stand-in below, which cancels); registering the scheme in the system is what an isolated run must
         // never do, so the setting is written directly.
+        let server_git = opts
+            .server_git
+            .as_ref()
+            .map(|way| format!("\n[server]\ngit = \"{way}\"\n"))
+            .unwrap_or_default();
         std::fs::write(
             layout.config(),
-            "version = 1\n\n[integration.url]\non = true\noutside = \"confirm\"\n",
+            format!(
+                "version = 1\n{server_git}\n[integration.url]\non = true\noutside = \"confirm\"\n"
+            ),
         )
         .map_err(io)?;
+        // `devtab-git` next to that `devtabd`, as the install makes it (a link to `devtab`): its server's git goes
+        // through it unless `[server] git = "direct"`. Cargo builds no such link; it is made here when missing.
+        let devtab_git = bins.devtabd.with_file_name("devtab-git");
+        if std::fs::symlink_metadata(&devtab_git).is_err() {
+            match std::os::unix::fs::symlink("devtab", &devtab_git) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                    return Err(format!("cannot make {}: {e}", devtab_git.display()));
+                }
+                _ => {}
+            }
+        }
         // The companion's git reads this home's configuration only: an identity of the tool's, no signing.
         std::fs::write(
             home.join(".gitconfig"),

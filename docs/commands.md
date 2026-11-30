@@ -36,6 +36,8 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab integrate status`](#devtab-integrate-status)
   - [`devtab integrate on`](#devtab-integrate-on)
   - [`devtab integrate off`](#devtab-integrate-off)
+- [`devtab server`](#devtab-server)
+  - [`devtab server git`](#devtab-server-git)
 - [`devtab status`](#devtab-status)
 - [`devtab doctor`](#devtab-doctor)
 - [`devtab journal`](#devtab-journal)
@@ -85,7 +87,7 @@ Commands by group:
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
   Browser:          browser detect, browser set, browser show, integrate
-  Running:          start, stop, status, pause, resume, resume-requests
+  Running:          start, stop, status, pause, resume, resume-requests, server git
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
 
@@ -118,6 +120,7 @@ Commands:
                    it, show it
   integrate        How the companion meets your system: Finder's Open With, links devtab://, and
                    what happens when no DevTab.Dev page is open
+  server           The OpenIDEA server inside the companion: how it runs git
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)
@@ -1563,14 +1566,94 @@ Exit codes: 0 done (also when it was off); 1 the helper could not be removed; 4 
 running.
 ```
 
+## devtab server
+
+```text
+The companion runs the pinned OpenIDEA server inside devtabd, in its restricted mode (`devtab status
+--verbose` shows its version and commit). This command sets how that server runs git.
+
+  devtab server git   whether the server runs git through devtab-git (the default) or directly
+
+What changes on this machine: `git --use` writes `[server] git` in config.toml.
+
+To undo: `devtab server git --use devtab-git` (the default), then restart the companion.
+
+Usage: devtab server <COMMAND>
+
+Commands:
+  git   Choose whether the server runs git through devtab-git or directly
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab server git
+  $ devtab server git --use direct
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.
+```
+
+### devtab server git
+
+```text
+The server inside the companion runs git for some of the page's reads: a file's log, and the status,
+a file at a commit or the changed lines when its own reading of the repository is not enough. With
+--use devtab-git (the default) it runs devtab-git, a second name of devtab next to devtabd, which
+closes every file and socket of the companion's process except the standard streams and then runs
+git (/usr/bin/git) with the same arguments. With --use direct the server runs git itself, and a pipe
+or socket the companion is making at that very moment may reach git: on macOS one is kept out of new
+programs only a moment after it is made (a known limitation, docs/security.md). Either way git runs
+nothing a repository names.
+
+The companion reads the setting when it starts: a change takes effect after `devtab stop` and
+`devtab start`, and the command says so. When the setting asks for devtab-git and it is missing, the
+server is not started; `devtab status` and `devtab doctor` say why and how to repair it. Without
+--use the command prints the setting and what the running companion does.
+
+What changes on this machine: `[server] git` in config.toml.
+
+To undo: run it again with the other value, then restart the companion.
+
+Usage: devtab server git [OPTIONS]
+
+Options:
+      --use <MODE>
+          How the server runs git from the companion's next start: through `devtab-git` or `direct`;
+          without it, print the setting
+
+          Possible values:
+          - devtab-git: Through devtab-git, which closes every descriptor of the companion's process
+            but the standard streams before git runs (the default)
+          - direct:     The server runs git itself: a descriptor the companion is opening at that
+            very moment may reach it
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Let the server run git itself, from the next start:
+  $ devtab server git --use direct
+  $ devtab stop && devtab start
+
+  Through devtab-git again (the default):
+  $ devtab server git --use devtab-git
+
+  Print the setting:
+  $ devtab server git
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.
+```
+
 ## devtab status
 
 ```text
 Prints the companion's version, who started it (launchd or a terminal), the state of the pinned
 OpenIDEA server inside it (running, restarting, refused) and its version, the number of projects and
 of open browser connections, whether writing is on or paused (by whom, how long ago; `devtab pause`,
-`devtab resume`), and any problem. With --verbose, also where the server comes from: OpenIDEA's
-repository and the commit it is built from.
+`devtab resume`), and any problem. With --verbose, also where the server comes from — OpenIDEA's
+repository and the commit it is built from — and how it runs git (`devtab server git`).
 
 Changes nothing. For a full check use `devtab doctor`.
 
@@ -1578,7 +1661,8 @@ Usage: devtab status [OPTIONS]
 
 Options:
       --verbose
-          Also print where the server comes from: the repository and the commit of its source
+          Also print where the server comes from (the repository and the commit of its source) and
+          how it runs git
 
   -h, --help
           Print help (see a summary with '-h')

@@ -94,6 +94,24 @@ pub fn test_server() -> PathBuf {
     program
 }
 
+/// `devtab-git` next to the built `devtabd`, as the install puts it there (a link to `devtab`, D52): a `devtabd` a
+/// test starts runs its server's git through it by default (`[server] git`), and a server a test starts is given it
+/// in `OPENIDEA_GIT` to run that way. Made when missing; `devtab` must be built (`cargo test --workspace`).
+pub fn devtab_git() -> PathBuf {
+    let devtabd = Path::new(env!("CARGO_BIN_EXE_devtabd"));
+    assert!(
+        devtabd.with_file_name("devtab").is_file(),
+        "devtab is not built next to devtabd: run the workspace's tests (`cargo test --workspace`) or `cargo build -p \
+         devtab-cli` first"
+    );
+    let link = devtabd.with_file_name("devtab-git");
+    if std::fs::symlink_metadata(&link).is_err() {
+        // Relative, as packaging/install-dev.sh makes it; another test making it at the same moment is as good.
+        let _ = std::os::unix::fs::symlink("devtab", &link);
+    }
+    link
+}
+
 /// How a supervisor built inside a test starts its server: `program` (`test_server`) over its stdio, with the
 /// environment `env` and nothing else, its stderr appended to `log`; its end reported as `devtabd`'s server reports
 /// it.

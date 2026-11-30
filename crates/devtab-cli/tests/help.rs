@@ -227,6 +227,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "remove",
         "resume",
         "resume-requests",
+        "server",
         "start",
         "status",
         "stop",
@@ -253,7 +254,8 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "browser show",
             "integrate status",
             "integrate on",
-            "integrate off"
+            "integrate off",
+            "server git"
         ]
     );
 }

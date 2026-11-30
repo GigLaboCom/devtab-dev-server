@@ -131,6 +131,11 @@ impl Companion {
     }
 
     fn stop(mut self) {
+        self.halt();
+    }
+
+    /// `devtab stop`, waited for; the companion can be started again.
+    fn halt(&mut self) {
         let (code, out) = self.devtab(&["stop"], &self.home.clone());
         assert_eq!(code, 0, "{out}");
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -141,9 +146,16 @@ impl Companion {
     }
 }
 
-/// `devtabd` in `home`, with variables added to its environment.
+/// `devtabd` in `home`, with variables added to its environment; its server runs git through `devtab-git` next to
+/// it (`[server] git`'s default).
 fn spawn_devtabd(dir: &Path, home: &Path, vars: &[(&str, &str)]) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_devtabd"))
+    common::devtab_git();
+    spawn_devtabd_at(Path::new(env!("CARGO_BIN_EXE_devtabd")), dir, home, vars)
+}
+
+/// The same, started by the path `program` (a link to the built `devtabd`: it looks for `devtab-git` there).
+fn spawn_devtabd_at(program: &Path, dir: &Path, home: &Path, vars: &[(&str, &str)]) -> Child {
+    Command::new(program)
         .env("HOME", home)
         // Never the machine's browsers: an applications folder of the test's own (none in it).
         .env("DEVTAB_APPLICATIONS", dir.join("Applications"))
@@ -674,6 +686,136 @@ fn a_server_that_panics_ends_devtabd_and_the_page_is_told() {
     assert!(
         log.contains("the server failed before (4 in a row): starting it in "),
         "{log}"
+    );
+    c.stop();
+}
+
+/// D52: `[server] git = "devtab-git"` (the default) without `devtab-git` next to `devtabd`: the server is not started
+/// (`refused`, the reason in words), `devtab doctor` fails and names the repair and the switch, `devtab server git
+/// --use direct` says that it takes effect after a restart, and after one the server runs git directly; with
+/// `devtab-git` back and the setting too, through it again.
+#[test]
+fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
+    if bin("devtab-host").is_none() || bin("devtab").is_none() {
+        return;
+    }
+    let dir = TempDir::new("e2e-server-git");
+    let repo = fixture(dir.path());
+    let home = dir.path().join("home");
+    let state = home.join("Library/Application Support/DevTab.Dev");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("config.toml"), "version = 1\n").unwrap();
+    // devtabd started by a link in a folder of its own: it looks for devtab-git there, by the path it was started by.
+    let alone = dir.path().join("alone");
+    std::fs::create_dir_all(&alone).unwrap();
+    let devtabd = alone.join("devtabd");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_devtabd"), &devtabd).unwrap();
+    let daemon = spawn_devtabd_at(&devtabd, dir.path(), &home, &[]);
+    let mut c = Companion {
+        dir,
+        home,
+        repo,
+        daemon,
+    };
+    c.wait_for(
+        |s| s.contains("server     refused"),
+        Duration::from_secs(60),
+    );
+    let here = c.home.clone();
+    let (_, status) = c.devtab(&["status"], &here);
+    assert!(
+        status.contains("problem    devtab-git is missing next to devtabd")
+            && status.contains("the server is not started")
+            && status.contains("devtab server git --use direct"),
+        "{status}"
+    );
+    let (code, doctor) = c.devtab(&["doctor"], &here);
+    assert_eq!(code, 1, "{doctor}");
+    assert!(
+        doctor.contains("fail  server: devtab-git is missing next to devtabd")
+            && doctor.contains("fail  server git: devtab-git is missing next to devtabd")
+            && doctor.contains("Install the companion again")
+            && doctor.contains(
+                "`devtab server git --use direct`, then `devtab stop` and `devtab start`"
+            ),
+        "{doctor}"
+    );
+    let (code, shown) = c.devtab(&["server", "git"], &here);
+    assert_eq!(code, 0, "{shown}");
+    assert!(
+        shown.contains("runs git through devtab-git")
+            && shown.contains("The server is not started: devtab-git is missing"),
+        "{shown}"
+    );
+
+    // The switch: written, and said to wait for a restart.
+    let (code, switched) = c.devtab(&["server", "git", "--use", "direct"], &here);
+    assert_eq!(code, 0, "{switched}");
+    assert!(
+        switched.contains("From the companion's next start, the server runs git directly")
+            && switched.contains("([server] git = \"direct\")")
+            && switched.contains(
+                "The companion is running and started through devtab-git: restart it with `devtab stop`, then \
+                 `devtab start`."
+            )
+            && switched.contains("To undo: devtab server git --use devtab-git"),
+        "{switched}"
+    );
+    let config = std::fs::read_to_string(state.join("config.toml")).unwrap();
+    assert!(config.contains("[server]\ngit = \"direct\""), "{config}");
+    let (_, doctor) = c.devtab(&["doctor"], &here);
+    assert!(
+        doctor.contains(
+            "warn  server git setting: config.toml says direct, this companion started with devtab-git: it \
+             takes effect when the companion starts again (`devtab stop`, then `devtab start`)"
+        ),
+        "{doctor}"
+    );
+
+    // After a restart: the server runs, git directly.
+    c.halt();
+    c.daemon = spawn_devtabd_at(&devtabd, c.dir.path(), &c.home, &[]);
+    c.wait_for(
+        |s| s.contains("server     running"),
+        Duration::from_secs(60),
+    );
+    let (_, verbose) = c.devtab(&["status", "--verbose"], &here);
+    assert!(verbose.contains("runs git directly"), "{verbose}");
+    let (_, doctor) = c.devtab(&["doctor"], &here);
+    assert!(
+        doctor.contains("warn  server git: direct ([server] git = \"direct\")")
+            && doctor.contains("a known limitation"),
+        "{doctor}"
+    );
+
+    // devtab-git back next to it and the setting too: through it again after a restart.
+    std::os::unix::fs::symlink(bin("devtab").unwrap(), alone.join("devtab-git")).unwrap();
+    let (code, back) = c.devtab(&["server", "git", "--use", "devtab-git"], &here);
+    assert_eq!(code, 0, "{back}");
+    c.halt();
+    c.daemon = spawn_devtabd_at(&devtabd, c.dir.path(), &c.home, &[]);
+    c.wait_for(
+        |s| s.contains("server     running"),
+        Duration::from_secs(60),
+    );
+    let (_, doctor) = c.devtab(&["doctor"], &here);
+    assert!(
+        doctor.contains("ok    server git: through ")
+            && doctor.contains("every descriptor above 2 is closed before git runs"),
+        "{doctor}"
+    );
+    let (_, shown) = c.devtab(&["server", "git"], &here);
+    assert!(
+        shown.contains(
+            "The server inside the companion runs git through devtab-git, which closes every descriptor"
+        ) && !shown.contains("not started"),
+        "{shown}"
+    );
+    assert!(
+        !std::fs::read_to_string(state.join("config.toml"))
+            .unwrap()
+            .contains("git ="),
+        "the default is not written"
     );
     c.stop();
 }

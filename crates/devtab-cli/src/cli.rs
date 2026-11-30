@@ -73,6 +73,13 @@ pub enum Command {
     Browser(BrowserArgs),
     #[command(about = h::INTEGRATE_ABOUT, long_about = h::INTEGRATE_LONG, after_long_help = h::INTEGRATE_AFTER)]
     Integrate(IntegrateArgs),
+    #[command(
+        about = h::SERVER_ABOUT,
+        long_about = h::SERVER_LONG,
+        after_long_help = h::SERVER_AFTER,
+        subcommand_required = true
+    )]
+    Server(ServerArgs),
     #[command(about = h::STATUS_ABOUT, long_about = h::STATUS_LONG, after_long_help = h::STATUS_AFTER)]
     Status(StatusArgs),
     #[command(about = h::DOCTOR_ABOUT, long_about = h::DOCTOR_LONG, after_long_help = h::DOCTOR_AFTER)]
@@ -349,6 +356,35 @@ pub struct FilesPolicyArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct ServerArgs {
+    #[command(subcommand)]
+    pub command: ServerCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ServerCommand {
+    #[command(about = h::SERVER_GIT_ABOUT, long_about = h::SERVER_GIT_LONG, after_long_help = h::SERVER_GIT_AFTER)]
+    Git(ServerGitArgs),
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ServerGitMode {
+    /// Through devtab-git, which closes every descriptor of the companion's process but the standard streams before
+    /// git runs (the default)
+    DevtabGit,
+    /// The server runs git itself: a descriptor the companion is opening at that very moment may reach it
+    Direct,
+}
+
+#[derive(Debug, Args)]
+pub struct ServerGitArgs {
+    /// How the server runs git from the companion's next start: through `devtab-git` or `direct`; without it, print
+    /// the setting
+    #[arg(long = "use", value_enum, value_name = "MODE")]
+    pub way: Option<ServerGitMode>,
+}
+
+#[derive(Debug, Args)]
 pub struct BrowserArgs {
     #[command(subcommand)]
     pub command: BrowserCommand,
@@ -524,7 +560,7 @@ pub struct IntegrateOffArgs {
 
 #[derive(Debug, Args)]
 pub struct StatusArgs {
-    /// Also print where the server comes from: the repository and the commit of its source
+    /// Also print where the server comes from (the repository and the commit of its source) and how it runs git
     #[arg(long)]
     pub verbose: bool,
 }

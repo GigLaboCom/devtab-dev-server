@@ -203,6 +203,9 @@ fn contract_vectors_of_every_method() {
         home: dir.path().to_path_buf(),
         tmpdir: std::env::temp_dir(),
         server_home: layout.server_home(),
+        // As `devtabd` runs it by default: git through `devtab-git` (D52). The golden answers of the server are
+        // compared in both ways (`crates/devtab-server/tests/golden.rs`).
+        git: Some(common::devtab_git()),
     };
     let manager = ServerManager::new(
         common::stdio_server(&binary, env, server_log),

@@ -78,7 +78,23 @@ fn env_for(dir: &Path) -> ServerEnv {
         home: dir.join("home"),
         tmpdir: std::env::temp_dir(),
         server_home: dir.join("server-home"),
+        git: None,
     }
+}
+
+/// `devtab-git` as the install makes it (a link named so to the built `devtab`, next to this crate's helper), in
+/// `dir`: the server's git through it (D52).
+fn devtab_git_in(dir: &Path) -> PathBuf {
+    let devtab = server().with_file_name("devtab");
+    assert!(
+        devtab.is_file(),
+        "{} is not built: run the workspace's tests (`cargo test --workspace`) or `cargo build -p devtab-cli` first",
+        devtab.display()
+    );
+    let link = dir.join("bin/devtab-git");
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    std::os::unix::fs::symlink(devtab, &link).unwrap();
+    link
 }
 
 /// Replaces machine-specific values with placeholders.
@@ -172,18 +188,41 @@ fn result_or_error(r: Result<Value, devtab_server_client::ServerError>) -> Value
 
 #[test]
 fn golden_answers_of_the_pinned_server() {
+    golden_answers(false);
+}
+
+/// The same answers, byte for byte, when the server runs git through `devtab-git` (`[server] git`'s default, D52):
+/// what git prints reaches the server unchanged. Never writes the answers.
+#[test]
+fn golden_answers_of_the_pinned_server_with_git_through_devtab_git() {
+    if std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some() {
+        eprintln!("SKIPPED while the answers are taken again: compared after");
+        return;
+    }
+    golden_answers(true);
+}
+
+fn golden_answers(through_devtab_git: bool) {
     let binary = server();
-    let (_keep, dir, repo) = scratch("golden");
-    let update = std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some();
+    let (_keep, dir, repo) = scratch(if through_devtab_git {
+        "golden-devtab-git"
+    } else {
+        "golden"
+    });
+    let update = !through_devtab_git && std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some();
     let golden = goldens().join(Pin::pinned().version);
     if update {
         let _ = std::fs::remove_dir_all(&golden);
         std::fs::create_dir_all(&golden).unwrap();
     }
+    let mut env = env_for(&dir);
+    if through_devtab_git {
+        env.git = Some(devtab_git_in(&dir));
+    }
     let (events_tx, events_rx) = mpsc::channel::<Value>();
     let running = spawn(
         &binary,
-        &env_for(&dir),
+        &env,
         &dir.join("server.log"),
         Box::new(move |_, e| {
             let _ = events_tx.send(e);

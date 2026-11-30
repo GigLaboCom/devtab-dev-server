@@ -9,6 +9,8 @@
 #
 # Writes (all derived from $HOME):
 #   ~/Library/Application Support/DevTab.Dev/bin/{devtabd,devtab-host,devtab,devtab-open}
+#   ~/Library/Application Support/DevTab.Dev/bin/devtab-git -> devtab (the second name of devtab: the git of the
+#     server inside devtabd, `[server] git`, `devtab server git`)
 #   ~/Library/Application Support/DevTab.Dev/bin/helpers.noindex/DevTab.Dev Open.app and DevTab.Dev Link.app (the
 #     helpers of "Open With" and of links, not registered; Spotlight does not index a .noindex folder)
 #   ~/Library/Application Support/DevTab.Dev/bin/licenses/openidea-server/{LICENSE,NOTICE,THIRD_PARTY_LICENSES.md}
@@ -25,7 +27,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-build) build=0; shift ;;
     --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "install-dev: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -46,6 +48,8 @@ run chmod 700 "$state"
 for name in devtabd devtab-host devtab devtab-open; do
   run install -m 0755 "$root/target/release/$name" "$bin/$name"
 done
+# The server's git goes through devtab, started by this name (relative: it stays right if the folder moves).
+run ln -sfn devtab "$bin/devtab-git"
 run rm -rf "$bin/helpers.noindex"
 run mkdir -p "$bin/helpers.noindex"
 run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Open.app" "$bin/helpers.noindex/"
