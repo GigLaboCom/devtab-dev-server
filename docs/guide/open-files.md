@@ -56,7 +56,7 @@ Binary files and files above 5 MiB are not opened.
 
 | What `devtab open` says | `devtab files list` | When | Why |
 |---|---|---|---|
-| "read-only (a secret)" | `[read-only: secret]` | a secret's name (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …), or a file in `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`, the keychains, the browsers' data folders or the companion's own state folder — also when you open it through a symlink, or a symlink with such a name | the page may read secrets, never change them; edit them in your own editor |
+| "read-only (a secret)" | `[read-only: secret]` | a secret's name (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …, and names you added — [Secret files](secrets.md); a file open already becomes read-only when you add its name), or a file in `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`, the keychains, the browsers' data folders or the companion's own state folder — also when you open it through a symlink, or a symlink with such a name | the page may read secrets, never change them; edit them in your own editor |
 | "read-only (not on a local disk)" | `[read-only: remote]` | the file is on a volume that is not local (a network share) | the companion writes open files only on a local volume |
 | "read-only (not UTF-8 text)" | `[read-only: not-utf8]` | the file is not UTF-8 | it is shown (as `windows-1252`), never written |
 | "read-only (you cannot write it)" | `[read-only: read-only-file]` | the file has no write permission for its owner, or it belongs to someone else | the companion does not change permissions or owners |

@@ -10,8 +10,9 @@ For each project you added, read-only or writable, the page can read:
 - the file tree — files ignored by git are shown and marked; `.git` is never shown;
 - files up to 5 MiB, in their encoding (CRLF, a byte order mark and `windows-1252` are recognised); binary files
   are not shown;
-- **secret files** — `.env`, `.env.*`, keys (`*.pem`, `*.key`, `id_rsa*`, …), `.npmrc`, `.netrc`, credentials —
-  marked as secrets and shown read-only;
+- **secret files** — `.env`, `.env.*`, keys (`*.pem`, `*.key`, `id_rsa*`, …), `.npmrc`, `.netrc`, credentials,
+  and names you added; not templates such as `.env.example` — marked as secrets and shown read-only
+  ([Secret files](secrets.md));
 - quick file search and text search (ignored files are left out unless the page asks for them; ignored folders are
   never searched);
 - git status, diffs against HEAD, the index or a commit, and the hunks of a file;

@@ -23,5 +23,8 @@
     closed.
 12. [Open With and links](open-with.md) — DevTab.Dev in Finder's Open With menu and links `devtab://file/…`: what
     turning them on puts into the system and how `off` takes it back, which files are taken, what a link opens.
+13. [Secret files](secrets.md) — which files are secrets (by name only), what the page can and cannot do with one,
+    templates such as `.env.example`, adding names of your own and excepting a name (`devtab secrets`), what a change
+    does and how to undo it, secrets in other files.
 
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

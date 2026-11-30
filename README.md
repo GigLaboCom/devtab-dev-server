@@ -98,7 +98,8 @@ pushing and local history, for people: [docs/guide/writes.md](docs/guide/writes.
 [docs/guide/committing.md](docs/guide/committing.md), [docs/guide/push.md](docs/guide/push.md),
 [docs/guide/history.md](docs/guide/history.md); opening one file, the browser it starts, Open With and links:
 [docs/guide/open-files.md](docs/guide/open-files.md), [docs/guide/browser.md](docs/guide/browser.md),
-[docs/guide/open-with.md](docs/guide/open-with.md).
+[docs/guide/open-with.md](docs/guide/open-with.md); which files are secrets and how to add your own:
+[docs/guide/secrets.md](docs/guide/secrets.md).
 
 ## Install (development)
 

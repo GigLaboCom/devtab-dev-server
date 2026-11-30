@@ -242,3 +242,15 @@
   `devtab server git [--use devtab-git|direct]` (a change takes effect after `devtab stop` and `devtab start`, and it
   says so); `devtab status --verbose` and `devtab doctor` show the way in use. The sweep of descriptors moved into the
   crate `devtab-fds`, shared by `devtabd` and `devtab-git`.
+- Changed: templates are no longer secrets — `.env.example`, `.env.sample`, `.env.template`, `.env.dist` and
+  `.env.*.example` matched `.env.*`, so the page could not edit them and the companion's copies left them out; they
+  are built-in exceptions now, next to the built-in list (`crates/devtabd/src/policy/secrets.rs`).
+- New: secret names of your own. `devtab secrets list` prints the list in effect and where each pattern comes from;
+  `devtab secrets add PATTERN [--remove]` adds a name pattern (`*.vault`) to `[secrets] names` in `config.toml`,
+  `devtab secrets except PATTERN [--remove]` a name that is not a secret even where a pattern matches to
+  `[secrets] except`. The syntax and checks of the built-in list (a file name, one `*` at most, no path, no control
+  characters). Your exceptions win over every pattern, your patterns over the built-in exceptions. One effective
+  list serves every rule — the read and tree marks, the write policy, the companion's copies, the places of open
+  files, links — and a change applies at once, without a restart; exceptions apply to names only, never to the
+  secret places of open files. The page has no method for it. `devtab doctor` shows your additions and warns about
+  an exception that takes names from a built-in pattern. Guide: `docs/guide/secrets.md`.

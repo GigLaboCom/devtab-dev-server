@@ -27,7 +27,8 @@ stopped, were lost for good; only the companion's copies keep them now.
 
 - `.git` (never read), files git ignores, binary files (a NUL byte near the start), files above 5 MiB.
 - **Secrets**: `.env`, `.env.*`, keys (`*.pem`, `*.key`, `id_rsa*`, …), `.npmrc`, `.netrc`, credentials and the
-  other names the companion treats as secrets. Their content never goes into the companion's copies. (The server's
+  other names the companion treats as secrets, yours included; not templates such as `.env.example`
+  ([Secret files](secrets.md)). Their content never goes into the companion's copies. (The server's
   own history does keep them — it cannot be told otherwise; the page may read secrets, never write them.)
 - Anything that is not a regular file inside the project: a file is read without following a symlink, and only when
   every folder on its way is the folder itself.

@@ -34,8 +34,18 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
 - **Reading:** the tree (`ignored` files marked, `.git` never shown), files, search (ignored files left out by
   default), git status, diffs, hunks, git identity (name, email, whether commits are signed — nothing else from the
   git configuration), local history.
-- **Secrets** (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …) are readable and marked; nothing writes
-  them. A compromised page can read them — that is the price of showing them, accepted on purpose.
+- **Secrets** (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …; not templates such as `.env.example`)
+  are readable and marked; nothing writes them. A compromised page can read them — that is the price of showing
+  them, accepted on purpose. A secret is known by its file name only: the built-in list
+  (`crates/devtabd/src/policy/secrets.rs`, with its exceptions for templates) and the person's own patterns and
+  exceptions (`[secrets]` in `config.toml`), which only `devtab secrets` in a terminal changes — no method of the API
+  reads or changes them, so a page cannot make a secret writable. The person's exceptions win over every pattern and
+  apply to names only (the secret places of open files stay secret); `devtab doctor` warns about an exception that
+  takes names from a built-in pattern. One list serves every rule that asks — the read and tree marks, the write
+  policy, the companion's copies, the places of open files, links — read from the configuration at each use, so a
+  change applies at once (an open file becomes read-only when its name becomes a secret; one opened read-only as a
+  secret stays so until opened again). A secret inside another file is not found by name; that is the repository's
+  hooks' job (below, "Named risks").
 - **Writing files** in a writable project only: save, create, create a folder, rename (below, "Writing files").
 - **Committing** in a writable project only: commit what the page checked, roll files back, undo the last commit
   that was not pushed. A commit runs the repository's hooks, as a commit in a terminal does (below, "Committing").
@@ -106,7 +116,8 @@ rename — goes through the write policy (`crates/devtabd/src/policy/write.rs`),
    symlink between the check and the write — by a local process — is the remaining race; the check after the write
    names it.
 3. **Secrets** are never written: saving, creating, renaming to or from, deleting, a folder holding one
-   (`secret-file`).
+   (`secret-file`) — secrets by the list in effect (above, "What the page can do"), applied to the name as given and
+   to the name on disk.
 4. **New names** without control characters, not ending with a space or a dot (`invalid-path`).
 5. **Files that run code** (`policy/protected.toml`: hooks, hook managers' configuration, `package.json`,
    `pyproject.toml`, `.envrc`, tool and toolchain settings, the folder of `core.hooksPath`) are written like any file
@@ -539,8 +550,11 @@ registrations with Launch Services.
 
 - Once the person allowed pushes of a project to a remote, a compromised page can commit there (see below) and push
   without anyone at the keyboard — also a secret it read from any project, written into a file first. The person's
-  `pre-push` hook still runs; the push is journaled. The proposal to check outgoing lines for the values of secret
-  files before a push is not built (the person has not accepted it).
+  `pre-push` hook still runs; the push is journaled. Outgoing lines are not checked for the values of secret files
+  before a push (D53): knowing secrets only by their names, such a check would miss secrets kept in other files and
+  stop on templates; secrets in what is committed and pushed are the job of the repository's hooks (`pre-commit`,
+  `pre-push` with gitleaks or similar), which the companion runs as a terminal does. In a repository without such
+  hooks this risk is accepted.
 
 - A compromised extension page can read every added project, secrets included, and could carry what it read away
   by opening a web address.
