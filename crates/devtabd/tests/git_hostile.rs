@@ -47,6 +47,8 @@ fn marks_in(dir: &Path) -> Vec<String> {
 /// Makes the fixture's configuration hostile; the programs touch a file named after themselves in `marks`.
 fn hostile(dir: &Path, root: &Path, marks: &Path) {
     std::fs::create_dir_all(marks).unwrap();
+    // A commit-graph, which the count of ahead / behind reads too (HEAD, made below, is outside it).
+    git_ok(root, &["commit-graph", "write", "--reachable"]);
     let program = |name: &str| {
         let p = dir.join(format!("prog-{name}"));
         std::fs::write(

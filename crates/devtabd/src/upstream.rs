@@ -8,7 +8,9 @@
 //! no environment — `gix::open::Options::isolated`), its refs and its objects. Nothing runs: no git, no hook, no
 //! filter, no program a configuration names; a view project still runs no git of the companion's.
 //!
-//! Read on every call, never kept: a push, a fetch or `git branch --set-upstream-to` shows at the next read.
+//! Read on every call, never kept: a push, a fetch or `git branch --set-upstream-to` shows at the next read. The
+//! counts stop at [`LIMIT`] after a walk of a bounded number of commits, so a call costs about the same however far
+//! a branch is from its upstream.
 
 use std::path::Path;
 
@@ -17,9 +19,10 @@ use std::path::Path;
 pub struct Tracking {
     /// The upstream as git names it (`origin/main`); `None` without one or on a detached HEAD.
     pub upstream: Option<String>,
-    /// Commits on HEAD that the upstream's remote-tracking branch does not have.
+    /// Commits on HEAD that the upstream's remote-tracking branch does not have, at most [`LIMIT`].
     pub ahead: u32,
-    /// Commits on the upstream's remote-tracking branch (as of the person's last fetch) that HEAD does not have.
+    /// Commits on the upstream's remote-tracking branch (as of the person's last fetch) that HEAD does not have, at
+    /// most [`LIMIT`].
     pub behind: u32,
 }
 
@@ -53,7 +56,31 @@ pub fn read(root: &Path) -> Option<Tracking> {
     })
 }
 
-/// Commits in `local` not in `upstream`, and the other way round.
+/// How far `ahead` and `behind` are counted: a count stops there, and then means that many or more.
+pub const LIMIT: u32 = 10_000;
+
+/// How many commits one reading visits at most, whatever the repository holds (the contract's descriptions of
+/// `ahead` and `behind` say 20 000): a branch hundreds of thousands of commits from its upstream, or a repository made
+/// to be slow, costs this much and no more (without a bound such a branch held every `project.state` for seconds).
+const WALK: u32 = 2 * LIMIT;
+
+/// Marks on a commit of the walk: the sides it is reachable from, and whether it waits in the queue.
+const LOCAL: u8 = 1;
+const UPSTREAM: u8 = 2;
+const BOTH: u8 = LOCAL | UPSTREAM;
+const QUEUED: u8 = 4;
+
+type Graph<'repo, 'cache> = gix::revwalk::Graph<'repo, 'cache, gix::revwalk::graph::Commit<u8>>;
+/// Newest first: by generation where the repository's commit-graph has one (a commit outside it is newer than every
+/// commit in it), then by commit time.
+type Queue = std::collections::BinaryHeap<(u32, i64, gix::ObjectId)>;
+
+/// Commits in `local` not in `upstream`, and the other way round, each at most [`LIMIT`].
+///
+/// One walk from both tips at once, newest first, marking each commit with the sides it is reachable from (git's own
+/// way for `ahead-behind`); a commit is counted when it leaves the queue marked by one side only. The walk ends when
+/// no commit marked by one side only is left for a count under the limit, or after [`WALK`] commits: then a count
+/// under the limit is what was counted so far (at least that many).
 fn ahead_behind(
     repo: &gix::Repository,
     local: gix::ObjectId,
@@ -62,14 +89,94 @@ fn ahead_behind(
     if local == upstream {
         return Some((0, 0));
     }
-    let count = |tip: gix::ObjectId, hide: gix::ObjectId| -> Option<u32> {
-        let walk = repo.rev_walk([tip]).with_hidden([hide]).all().ok()?;
-        let mut n = 0u32;
-        for info in walk {
-            info.ok()?;
-            n = n.saturating_add(1);
+    let cache = repo.commit_graph_if_enabled().ok().flatten();
+    let mut graph: Graph<'_, '_> = repo.revision_graph(cache.as_ref());
+    let mut walk = Walk::default();
+    walk.mark(&mut graph, local, LOCAL)?;
+    walk.mark(&mut graph, upstream, UPSTREAM)?;
+    let mut visited = 0;
+    while walk.undecided() && visited < WALK {
+        let Some((_, _, id)) = walk.queue.pop() else {
+            break;
+        };
+        visited += 1;
+        let commit = graph.get_mut(&id)?;
+        commit.data &= !QUEUED;
+        let sides = commit.data & BOTH;
+        let parents = commit.parents.clone();
+        walk.leave(sides);
+        for parent in parents {
+            walk.mark(&mut graph, parent, sides)?;
         }
-        Some(n)
-    };
-    Some((count(local, upstream)?, count(upstream, local)?))
+    }
+    Some((walk.count[0].min(LIMIT), walk.count[1].min(LIMIT)))
+}
+
+/// The state of one walk: `count` (ahead, behind) of the commits that left the queue marked by one side only, and
+/// `only` of the queued ones marked by that side only (a count is final when none is left).
+#[derive(Default)]
+struct Walk {
+    queue: Queue,
+    count: [u32; 2],
+    only: [u32; 2],
+}
+
+/// `LOCAL` → 0, `UPSTREAM` → 1; neither or both → none.
+fn side(sides: u8) -> Option<usize> {
+    match sides {
+        LOCAL => Some(0),
+        UPSTREAM => Some(1),
+        _ => None,
+    }
+}
+
+impl Walk {
+    /// A count is under the limit and could still grow.
+    fn undecided(&self) -> bool {
+        (0..2).any(|i| self.only[i] > 0 && self.count[i] < LIMIT)
+    }
+
+    fn leave(&mut self, sides: u8) {
+        if let Some(i) = side(sides) {
+            self.only[i] -= 1;
+            self.count[i] = self.count[i].saturating_add(1);
+        }
+    }
+
+    /// Marks `id` reachable from `sides`; queues it when that is new. A commit that already left the queue (its time
+    /// out of order, or a commit-graph that lies) and turns out reachable from both is no longer counted and goes
+    /// back to the queue, so that its parents learn it; marks only grow, so the walk ends whatever the repository
+    /// holds. A commit the repository does not have (a shallow clone) is left out; one that cannot be read fails the
+    /// whole reading.
+    fn mark(&mut self, graph: &mut Graph<'_, '_>, id: gix::ObjectId, sides: u8) -> Option<()> {
+        let Self { queue, count, only } = self;
+        graph
+            .get_or_insert_full_commit(id, |commit| {
+                let old = commit.data & BOTH;
+                let new = old | sides;
+                if new == old {
+                    return;
+                }
+                if commit.data & QUEUED != 0 {
+                    if let Some(i) = side(old) {
+                        only[i] -= 1;
+                    }
+                } else {
+                    if let Some(i) = side(old) {
+                        count[i] = count[i].saturating_sub(1);
+                    }
+                    queue.push((
+                        commit.generation.unwrap_or(u32::MAX),
+                        commit.commit_time,
+                        id,
+                    ));
+                }
+                if let Some(i) = side(new) {
+                    only[i] += 1;
+                }
+                commit.data = new | QUEUED;
+            })
+            .ok()?;
+        Some(())
+    }
 }
