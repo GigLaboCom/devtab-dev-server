@@ -229,4 +229,5 @@
 - A server that fails again and again is started after a growing pause, as before it moved inside: a `devtabd`
   started within 1, 2, 4 … 60 seconds of the server's first, second, third … failure in a row waits out the rest
   before it starts the server (the page is told `server-restarting` meanwhile); the count, kept in
-  `server-failures.json` of the state folder, starts again once the server ran longer than a minute.
+  `server-failures.json` of the state folder, starts again once the server ran longer than a minute or failed more
+  than ten minutes after its previous failure.

@@ -86,7 +86,7 @@ How it runs (`crates/devtab-server`, `crates/devtabd/src/server.rs`):
   Failures in a row are counted across processes in `server-failures.json` (`crates/devtabd/src/restarts.rs`): a
   `devtabd` started within 1, 2, 4 … 60 seconds of the first, second, third … failure waits out the rest before it
   starts its server, its sockets open and the server `restarting` meanwhile; a server that ran longer than a minute
-  before it failed starts the count again.
+  before it failed, or a failure more than ten minutes after the previous one, starts the count again.
   A single command over 30 s is refused as before (`internal`). A debug build's server panics on purpose when
   `DEVTAB_TEST_PANIC_MS` is in `devtabd`'s environment (the tests of that path). To see the same in a release build,
   turn on debug assertions for `devtabd`'s own crate only (the server's crates stay as released):

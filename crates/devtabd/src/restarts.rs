@@ -3,8 +3,10 @@
 //! so go round as fast as they allow. As before the server moved inside, the pause grows: 1, 2, 4 … 60 seconds after
 //! the first, second, third … failure in a row, counted from that failure. The count is kept across processes in
 //! `server-failures.json` (the count and a time, nothing else) and starts again when the server ran longer than
-//! [`RESET_AFTER_MS`] before it failed. A `devtabd` started within the pause waits out the rest of it before it starts
-//! its server, with its sockets open: the server is `restarting` meanwhile and the page told `server-restarting`.
+//! [`RESET_AFTER_MS`] before it failed, or when it failed more than [`FORGET_AFTER_MS`] after the previous failure (a
+//! count left from last week does not make today's first failure wait a minute). A `devtabd` started within the
+//! pause waits out the rest of it before it starts its server, with its sockets open: the server is `restarting`
+//! meanwhile and the page told `server-restarting`.
 
 use crate::clock::Clock;
 use serde::{Deserialize, Serialize};
@@ -13,6 +15,9 @@ use std::sync::Arc;
 
 /// A server that ran longer than this before it failed starts the count again.
 pub const RESET_AFTER_MS: u64 = 60_000;
+
+/// A failure more than this after the previous one starts the count again: ten minutes.
+pub const FORGET_AFTER_MS: u64 = 600_000;
 
 /// The pause after the `failures`-th failure in a row (1-based): 1, 2, 4 … 60 seconds; none before the first.
 pub fn backoff_ms(failures: u32) -> u64 {
@@ -74,10 +79,13 @@ impl Restarts {
     pub fn record_failure(&self, started_ms: u64) {
         let now = self.clock.now_ms();
         let ran = now.saturating_sub(started_ms);
-        let before = if ran > RESET_AFTER_MS {
-            0
-        } else {
-            self.failures()
+        let before = match self.read() {
+            Some(last)
+                if ran <= RESET_AFTER_MS && now.saturating_sub(last.last_ms) <= FORGET_AFTER_MS =>
+            {
+                last.failures
+            }
+            _ => 0,
         };
         let record = Record {
             failures: before.saturating_add(1),
@@ -193,6 +201,40 @@ mod tests {
         r.record_failure(started);
         assert_eq!(r.failures(), 1);
         assert_eq!(r.pause_ms(), 1000);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A count left from earlier: a week later the server fails in its first second, and only the pause of a first
+    /// failure is waited.
+    #[test]
+    fn a_failure_long_after_the_previous_one_starts_the_count_again() {
+        let (r, clock, dir) = restarts("forget");
+        for _ in 0..7 {
+            let started = clock.now_ms();
+            clock.advance(1000);
+            r.record_failure(started);
+        }
+        assert_eq!(r.failures(), 7);
+        // Ten minutes after the previous failure exactly is not later: the count goes on.
+        clock.advance(FORGET_AFTER_MS - 500);
+        let started = clock.now_ms();
+        clock.advance(500);
+        r.record_failure(started);
+        assert_eq!(r.failures(), 8, "ten minutes exactly is not later");
+        // A week later, a server that ran half a second.
+        clock.advance(7 * 24 * 3_600_000);
+        let started = clock.now_ms();
+        clock.advance(500);
+        r.record_failure(started);
+        assert_eq!(r.failures(), 1);
+        assert_eq!(r.pause_ms(), 1000);
+        clock.advance(100);
+        let next = Restarts::new(r.path.clone(), clock.clone());
+        assert_eq!(
+            next.wait(),
+            900,
+            "the pause of a first failure, not a minute"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
