@@ -229,7 +229,8 @@ pub struct TreeEntry {
     /// A file that runs code or changes what git runs (hooks, tool settings, the folder of `core.hooksPath`):
     /// marked, not refused; the same rules that mark a write.
     pub protected: bool,
-    /// A secret (`.env`, keys): readable, never written from the browser.
+    /// A secret by its name (`.env`, keys; not a template such as `.env.example`; the person's own names too):
+    /// readable, never written from the browser.
     pub secret: bool,
 }
 

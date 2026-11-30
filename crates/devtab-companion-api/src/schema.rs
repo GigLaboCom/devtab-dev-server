@@ -740,8 +740,10 @@ fn writes_section(s: &mut String) {
            refused (`protected-path`, `rule: symlink`; `outside-project`); after each write the companion checks \
            again that what was written is a plain file inside the project, and answers `internal` and writes a line \
            to its journal if not;\n\
-         - secrets (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …) are never written: `secret-file`, \
-           also for creating one, renaming to or from one, and a folder holding one;\n\
+         - secrets (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …; not templates such as \
+           `.env.example`; names only, and the person may add names and exceptions from the command line, never \
+           the page) are never written: `secret-file`, also for creating one, renaming to or from one, and a folder \
+           holding one;\n\
          - new names have no control characters and do not end with a space or a dot (`invalid-path`);\n\
          - files that run code or change what git runs (hooks, hook managers' configuration, `package.json`, tool \
            settings, `.envrc`, the folder of the repository's `core.hooksPath`, …) are written like any file, and \
@@ -964,7 +966,8 @@ fn open_files_section(s: &mut String) {
          either. A binary file or one above `limits.maxTextBytes` is not opened.\n\n\
          **Mode.** `edit` (the page may write the file) or `read`, with `reason`:\n\n\
          - `secret` — a secret place, judged on the canonical path (symlinks resolved, names compared after NFC and \
-           case folding): a secret's name as in projects (`.env`, keys, `.netrc`, …), `~/.ssh`, `~/.gnupg`, `~/.aws`, \
+           case folding): a secret's name as in projects (`.env`, keys, `.netrc`, …, the person's own names too — a \
+           name the person makes a secret makes a file open already read-only), `~/.ssh`, `~/.gnupg`, `~/.aws`, \
            `~/.kube`, `~/.azure`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`, the keychains, the \
            browsers' data folders and the companion's own state folder;\n\
          - `executes` — a file that runs by itself (`executes: true`: `~/.zshrc`, `~/.bashrc`, `~/.profile`, the fish \

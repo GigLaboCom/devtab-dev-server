@@ -83,7 +83,7 @@
             "type": "boolean"
           },
           "secret": {
-            "description": "A secret (`.env`, keys): readable, never written from the browser.",
+            "description": "A secret by its name (`.env`, keys; not a template such as `.env.example`; the person's own names too):\nreadable, never written from the browser.",
             "type": "boolean"
           },
           "size": {

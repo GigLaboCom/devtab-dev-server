@@ -87,7 +87,7 @@ A project is `view` (read-only) or `mine` (writable: the page may also write fil
 
 - any segment that folds to `.git`, at any depth, is refused (`protected-path`, `rule: git-dir`) — a repository made of plain files inside the project would run its own configuration;
 - a symlink as the file written, renamed or deleted, or as a folder on the way out of the project, is refused (`protected-path`, `rule: symlink`; `outside-project`); after each write the companion checks again that what was written is a plain file inside the project, and answers `internal` and writes a line to its journal if not;
-- secrets (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …) are never written: `secret-file`, also for creating one, renaming to or from one, and a folder holding one;
+- secrets (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …; not templates such as `.env.example`; names only, and the person may add names and exceptions from the command line, never the page) are never written: `secret-file`, also for creating one, renaming to or from one, and a folder holding one;
 - new names have no control characters and do not end with a space or a dot (`invalid-path`);
 - files that run code or change what git runs (hooks, hook managers' configuration, `package.json`, tool settings, `.envrc`, the folder of the repository's `core.hooksPath`, …) are written like any file, and marked: the answer's `protected` names the rule, and the journal records the write with it. `file.read.protected` and `tree.list`'s `protected` apply the same rules before any write.
 
@@ -153,7 +153,7 @@ A person opens one file outside the added projects from their terminal: `devtab 
 
 **Mode.** `edit` (the page may write the file) or `read`, with `reason`:
 
-- `secret` — a secret place, judged on the canonical path (symlinks resolved, names compared after NFC and case folding): a secret's name as in projects (`.env`, keys, `.netrc`, …), `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`, the keychains, the browsers' data folders and the companion's own state folder;
+- `secret` — a secret place, judged on the canonical path (symlinks resolved, names compared after NFC and case folding): a secret's name as in projects (`.env`, keys, `.netrc`, …, the person's own names too — a name the person makes a secret makes a file open already read-only), `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`, the keychains, the browsers' data folders and the companion's own state folder;
 - `executes` — a file that runs by itself (`executes: true`: `~/.zshrc`, `~/.bashrc`, `~/.profile`, the fish configuration, `~/.gitconfig`, launch agents, autostart entries, systemd user units, anything inside a repository's `.git`, …) while the setting `[files] executes = "read"` holds (`devtab files policy --executes read`); with the default `edit` such a file is writable, marked, and each write has a journal line of its own and a "before" copy;
 - `remote` — not on a local volume;
 - `not-utf8` — not UTF-8 text; it reads as `windows-1252`;
