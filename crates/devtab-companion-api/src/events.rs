@@ -20,7 +20,9 @@ pub struct FilesChanged {
 #[serde(deny_unknown_fields)]
 pub struct GitChanged {}
 
-/// `server.restarted`: a new server process is ready; read again what is shown. No data.
+/// `server.restarted`: a new server is ready; read again what is shown. No data. This companion never sends it: its
+/// server runs inside `devtabd`, and a server that fails ends `devtabd`, so the page sees its connection end
+/// (`not-running`) and connects again. Kept for pages that listen for it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServerRestarted {}
@@ -44,8 +46,8 @@ pub struct ProjectChanged {
 #[serde(deny_unknown_fields)]
 pub struct ProjectsChanged {}
 
-/// `history.gap`: the companion did not watch the project from `from` to `to` (it was stopped, the server
-/// restarted, or the project was removed); on its return it reconciled the files and kept copies of `paths` files
+/// `history.gap`: the companion did not watch the project from `from` to `to` (it was stopped, also when its server
+/// failed, or the project was removed); on its return it reconciled the files and kept copies of `paths` files
 /// changed or gone meanwhile. The history may miss versions in between.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -98,7 +100,9 @@ pub const EVENTS: &[EventInfo] = &[
     },
     EventInfo {
         name: "server.restarted",
-        summary: "A new server process is ready (sent to every connection); read again what is shown.",
+        summary: "Not sent by this companion: its server runs inside `devtabd`, and when the server fails the \
+                  connection ends (`not-running`); the page connects again and reads again what is shown. Kept for \
+                  pages that listen for it.",
         schema: || schemars::schema_for!(ServerRestarted),
     },
     EventInfo {
@@ -108,8 +112,9 @@ pub const EVENTS: &[EventInfo] = &[
     },
     EventInfo {
         name: "history.gap",
-        summary: "The companion did not watch the project for a while (stopped, server restarted, project removed); \
-                  it reconciled the files on its return: the history may miss versions from `from` to `to`.",
+        summary: "The companion did not watch the project for a while (stopped, also when its server failed, or \
+                  project removed); it reconciled the files on its return: the history may miss versions from \
+                  `from` to `to`.",
         schema: || schemars::schema_for!(HistoryGap),
     },
     EventInfo {

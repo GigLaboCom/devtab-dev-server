@@ -1,0 +1,6 @@
+# The server's two git sources (OpenIDEA and its fork of `sqlx`, `Cargo.toml`) are fetched by the git program, not
+# by the git library built into Cargo: git follows the machine's own configuration (an `insteadOf` that turns
+# `https://github.com/` into SSH, its keys and credential helpers) and plain anonymous https as well, where the
+# built-in library fails on such a rewrite ("failed to authenticate when downloading repository").
+[net]
+git-fetch-with-cli = true
