@@ -198,6 +198,12 @@ pub fn project_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         repo: project.abs_root.clone(),
     })?;
     let hooks = hooks_present(&project.root);
+    // The server in its restricted mode never sees an upstream; the supervisor reads it from the repository's files.
+    let tracking = crate::upstream::read(&project.root).unwrap_or(crate::upstream::Tracking {
+        upstream: branch.upstream,
+        ahead: branch.ahead,
+        behind: branch.behind,
+    });
     let (class, via, location, location_name) =
         class_of(call, &project.id).unwrap_or((project.class, project.via, None, None));
     to_value(&ProjectStateResult {
@@ -207,9 +213,9 @@ pub fn project_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         location_name,
         detached: branch.head.is_none() && branch.head_commit.is_some(),
         branch: branch.head,
-        upstream: branch.upstream,
-        ahead: branch.ahead,
-        behind: branch.behind,
+        upstream: tracking.upstream,
+        ahead: tracking.ahead,
+        behind: tracking.behind,
         hooks,
         hooks_path: sets_hooks_path(&project.root),
         history_gaps: call

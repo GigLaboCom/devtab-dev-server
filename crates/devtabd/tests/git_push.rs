@@ -136,6 +136,9 @@ fn the_first_push_without_a_window_names_push_allow_then_goes_and_sets_the_upstr
     git_ok(&h.root, &["remote", "add", "origin", &url]);
     let head = rev(&h.root, "HEAD").unwrap();
 
+    let state = h.result("project.state", json!({"project": PROJECT}));
+    assert_eq!(state["upstream"], Value::Null, "{state}");
+
     let o = h.result("git.outgoing", json!({"project": PROJECT}));
     assert_eq!(o["branch"], "main");
     assert_eq!(o["remote"], "origin");
@@ -201,7 +204,14 @@ fn the_first_push_without_a_window_names_push_allow_then_goes_and_sets_the_upstr
         "{stream}"
     );
 
-    // Now the branch has an upstream and nothing to send.
+    // Now the branch has an upstream and nothing to send; `project.state` says so at once (the server in its
+    // restricted mode never sees an upstream: the supervisor reads it from the repository's files).
+    let state = h.result("project.state", json!({"project": PROJECT}));
+    assert_eq!(
+        (&state["upstream"], &state["ahead"], &state["behind"]),
+        (&json!("origin/main"), &json!(0), &json!(0)),
+        "{state}"
+    );
     h.clock.advance(10_000);
     let o = h.result("git.outgoing", json!({"project": PROJECT}));
     assert_eq!(o["upstream"], "origin/main");
@@ -211,6 +221,16 @@ fn the_first_push_without_a_window_names_push_allow_then_goes_and_sets_the_upstr
     let r = result(call(&h, "git.push", expect_of(&o)).0);
     assert_eq!(r["pushed"], 0);
     assert_eq!(r["setUpstream"], false);
+    // A commit after the push is ahead of the upstream.
+    std::fs::write(h.root.join("after-push.txt"), "after\n").unwrap();
+    git_ok(&h.root, &["add", "after-push.txt"]);
+    git_ok(&h.root, &["commit", "-q", "-m", "After the push"]);
+    let state = h.result("project.state", json!({"project": PROJECT}));
+    assert_eq!(
+        (&state["ahead"], &state["behind"]),
+        (&json!(1), &json!(0)),
+        "{state}"
+    );
 
     // The journal: branch, remote's name, commits, outcome; never an address or an output.
     let lines = push_lines(&h);

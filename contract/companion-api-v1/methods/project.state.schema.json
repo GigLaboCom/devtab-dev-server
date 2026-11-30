@@ -83,11 +83,13 @@
     "description": "`project.state`.",
     "properties": {
       "ahead": {
+        "description": "Commits on HEAD that the upstream's remote-tracking branch does not have; 0 without an upstream.",
         "format": "uint32",
         "minimum": 0,
         "type": "integer"
       },
       "behind": {
+        "description": "Commits on the upstream's remote-tracking branch that HEAD does not have, as of the person's last fetch (the\ncompanion never fetches); 0 without an upstream.",
         "format": "uint32",
         "minimum": 0,
         "type": "integer"
@@ -136,6 +138,7 @@
         ]
       },
       "upstream": {
+        "description": "The current branch's upstream as git names it (`origin/main`), read from the repository's own config at\nevery call (a push that set it shows at once); null without one or on a detached HEAD.",
         "type": [
           "string",
           "null"

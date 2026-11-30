@@ -188,7 +188,7 @@ With a companion release, in this order:
   address, forgotten on read-only, untrust, remove, `devtab push-forget`), the bounded list of `git.outgoing`, the
   rate, cancel, the time limit. The refusals before any git runs are the module `push` of `tests/policy.rs`.
 - `crates/devtabd/tests/git_hostile.rs` — the pinned server's reads of a view project with a hostile repository
-  configuration run nothing (F13).
+  configuration run nothing (F13), nor the supervisor's own reading of the branch's upstream (`project.state`).
 - `crates/devtabd/tests/children.rs` — a program the supervisor or the server inside it starts sees only descriptors
   0–2.
 - `crates/devtabd/tests/server_in_process.rs` — the server inside the test's own process, started as `devtabd` starts

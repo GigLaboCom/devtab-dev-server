@@ -50,7 +50,10 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   its git runs with options that turn off fsmonitor, hooks, external diff and text conversion (tested on a repository
   whose configuration names programs for each, through every allowed `vcs_*` command). A project's own settings layer
   that would change what the server keeps or how it writes keeps the project closed (below). In a read-only project
-  the companion runs no git of its own at all.
+  the companion runs no git of its own at all. The branch's upstream and how far HEAD is from it (`project.state`),
+  which the restricted server cannot see, the supervisor reads itself with gitoxide from the repository's own files —
+  its own `config` only (no included file, no global configuration, no environment), its refs and objects — and runs
+  nothing (the same test).
 
 ## Classes and confirmations
 

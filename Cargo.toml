@@ -39,6 +39,9 @@ clap_complete = "=4.6.11"
 clap_mangen = "=0.3.3"
 # Zstandard frames for the "before" copies of files (pure Rust, MIT).
 ruzstd = "=0.9.1"
+# gitoxide (MIT or Apache-2.0), at the version of the server's Cargo.lock: the supervisor reads a branch's upstream
+# with it from the repository's own files, nothing run (crates/devtabd/src/upstream.rs).
+gix = { version = "=0.89.0", default-features = false, features = ["sha1"] }
 # The OpenIDEA server (Apache-2.0), built from its source at one commit: `rev` is the pin of the server (D51), the same
 # for every crate of it; raising it is in docs/development.md. Its own dependencies take the versions of its
 # Cargo.lock at that commit, among them its fork of sqlx (a git source as well).

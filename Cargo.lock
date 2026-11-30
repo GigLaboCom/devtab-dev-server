@@ -1450,6 +1450,7 @@ dependencies = [
  "devtab-companion-api",
  "devtab-server",
  "devtab-server-client",
+ "gix",
  "libc",
  "ruzstd",
  "serde",

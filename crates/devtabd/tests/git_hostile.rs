@@ -107,6 +107,18 @@ fn hostile(dir: &Path, root: &Path, marks: &Path) {
         &["hash-object", "-t", "commit", "-w", file.to_str().unwrap()],
     );
     git_ok(root, &["update-ref", "refs/heads/main", sha.trim()]);
+    // An upstream one commit behind (the forged one), on a remote that is never reached: `project.state` reads it
+    // from the repository's files, also with this configuration.
+    git_ok(
+        root,
+        &["remote", "add", "origin", "file:///nonexistent/remote.git"],
+    );
+    git_ok(root, &["config", "branch.main.remote", "origin"]);
+    git_ok(root, &["config", "branch.main.merge", "refs/heads/main"]);
+    git_ok(
+        root,
+        &["update-ref", "refs/remotes/origin/main", parent.trim()],
+    );
 }
 
 #[test]
@@ -243,6 +255,12 @@ fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
         let ran = marks_in(&marks);
         assert!(ran.is_empty(), "{method} {params} ran {ran:?}");
     }
+    // The upstream, read by the supervisor from the files (the server in its restricted mode sees none).
+    let state = call("project.state", json!({"project": PROJECT}));
+    assert_eq!(state["result"]["upstream"], "origin/main", "{state}");
+    assert_eq!(state["result"]["ahead"], 1, "{state}");
+    assert_eq!(state["result"]["behind"], 0, "{state}");
+    assert_eq!(marks_in(&marks), Vec::<String>::new());
     // The text of a file at a commit (vcs_file_at with a commit id).
     if let Some(point) = commit_point {
         let frame = call(

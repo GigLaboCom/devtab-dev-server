@@ -165,8 +165,13 @@ pub struct ProjectStateResult {
     /// That folder's name.
     pub location_name: Option<String>,
     pub branch: Option<String>,
+    /// The current branch's upstream as git names it (`origin/main`), read from the repository's own config at
+    /// every call (a push that set it shows at once); null without one or on a detached HEAD.
     pub upstream: Option<String>,
+    /// Commits on HEAD that the upstream's remote-tracking branch does not have; 0 without an upstream.
     pub ahead: u32,
+    /// Commits on the upstream's remote-tracking branch that HEAD does not have, as of the person's last fetch (the
+    /// companion never fetches); 0 without an upstream.
     pub behind: u32,
     pub detached: bool,
     /// Hooks present in the repository's hook folder (`pre-commit`, `commit-msg`, …).
