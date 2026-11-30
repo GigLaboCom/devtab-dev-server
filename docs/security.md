@@ -471,7 +471,13 @@ and the language servers it starts see that set and nothing of launchd's or the 
 supervisor keeps its own environment apart for its own git and the programs it starts. The server has its own state
 folder and `umask 077`; the programs it starts get none of the supervisor's descriptors (everything is
 close-on-exec; the server starts them with its own code, so a pipe or socket another thread is making at that very
-moment, not yet close-on-exec on macOS, could still pass — the supervisor's own children are swept before exec). Its settings file (in its own state folder) is written by the supervisor before it starts:
+moment, not yet close-on-exec on macOS, could still pass — the supervisor's own children are swept before exec).
+A known limit, accepted: in the restricted mode the server starts only git, from two places of its git reads
+(`ide_vcs::cli`), and that git runs nothing a repository names (F13), so a descriptor that slipped through ends in git
+and reaches no code of the repository — the same window any desktop editor has on macOS. Where the server starts
+programs is read again at every raise of its pinned commit (`docs/development.md`); a server that starts more, or
+runs code of the repository, closes it first (a trampoline through `OPENIDEA_GIT`, which the server reads for its
+git). Its settings file (in its own state folder) is written by the supervisor before it starts:
 EditorConfig off.
 
 The policy does not depend on where the server runs: the page talks only to the supervisor, and what it may do is

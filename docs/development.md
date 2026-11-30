@@ -140,6 +140,9 @@ With a companion release, in this order:
    about an ignored advisory that no longer matches anything.
 5. `script/golden`, review the diff of the answers and the vectors; the contract tests; and a read of what the new
    server allows in restricted mode.
+6. Where the server starts programs that the restricted mode reaches: today only git, from `ide_vcs::cli`, which
+   gets no sweep of descriptors (`docs/security.md`, the server's children). Anything new there — another program,
+   or git that runs code of a repository — is closed before the raise lands.
 
 ## Tests
 
