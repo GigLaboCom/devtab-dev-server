@@ -13,6 +13,7 @@
 //! | `process_path`, `process_cwd`, `has_controlling_tty` | a process's executable, current folder, terminal |
 //! | `user_shell` | the person's login shell from the user database |
 //! | `new_process_group`, `new_session`, `term_group`, `kill_group`, `group_alive` | the process group of a child the supervisor starts: made at spawn (or a session of its own, without a terminal), stopped (SIGTERM, then SIGKILL), gone or not |
+//! | `pass_only_standard_descriptors` | a child the supervisor starts gets descriptors 0–2 and nothing else, whatever another thread is opening (`new_process_group` and `new_session` include it) |
 //! | `is_local_volume`, `case_sensitive`, `free_bytes` | about the volume of a path |
 //! | `open_read_nofollow` | opens a file for reading without following a symlink in its last component |
 //! | `create_new_nofollow` | creates a new file, never over an existing entry nor through a symlink |
@@ -37,10 +38,13 @@ pub use imp::{
     AuditToken, PLATFORM, PeerCred, SYSTEM_VARIABLES, browsers, case_sensitive,
     close_inherited_on_exec, create_new_nofollow, folders, free_bytes, group_alive,
     has_controlling_tty, integration, is_local_volume, kill_group, launch, new_process_group,
-    new_session, notify, open_read_nofollow, peer_cred, process_cwd, process_path,
-    recorded_notifications, replace_environment, sandbox_detection_available, sandboxed, set_umask,
-    term_group, thread_count, uid, user_shell,
+    new_session, notify, open_read_nofollow, pass_only_standard_descriptors, peer_cred,
+    process_cwd, process_path, recorded_notifications, replace_environment,
+    sandbox_detection_available, sandboxed, set_umask, term_group, thread_count, uid, user_shell,
 };
+
+#[cfg(test)]
+pub use imp::inheritable_pipe;
 
 use std::path::Path;
 use std::sync::Arc;

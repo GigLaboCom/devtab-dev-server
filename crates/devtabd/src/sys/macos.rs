@@ -17,7 +17,9 @@
 //!   one is gone;
 //! - whether a volume is local and case-sensitive, and its free space: `statfs`, `pathconf(_PC_CASE_SENSITIVE)`;
 //! - the process's file creation mask: `umask`;
-//! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`;
+//! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`; for every descriptor above 2
+//!   in a child it starts, between fork and exec (`pre_exec`), with the child's list from `proc_pidinfo`
+//!   (`PROC_PIDLISTFDS`), so that no child gets one another thread was just making (S19);
 //! - the process's environment, replaced once at start while it has one thread (`std::env::set_var` and
 //!   `remove_var`, `unsafe` since Rust 2024), the number of its threads checked first with `proc_pidinfo`
 //!   (`PROC_PIDTASKINFO`).
@@ -27,7 +29,7 @@
 //!   (`integration`).
 //!
 //! Without `unsafe`: where the Chromium browsers keep their data and executables (`browsers`), starting a browser
-//! (`launch`, a process group of its own through the standard library) and telling the person (`notify`, recorded
+//! (`launch`, a process group of its own like git's) and telling the person (`notify`, recorded
 //! only in this version).
 
 #![allow(unsafe_code)]
@@ -242,11 +244,81 @@ pub fn close_inherited_on_exec() {
     // SAFETY: `getdtablesize` cannot fail.
     let max = unsafe { libc::getdtablesize() };
     for fd in 3..max.min(65_536) {
-        // SAFETY: `fcntl` on a descriptor number that may not be open only returns an error (EBADF).
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
-            // SAFETY: as above; sets a flag on an open descriptor.
-            unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+        mark_close_on_exec(fd);
+    }
+}
+
+/// Marks one descriptor close-on-exec if it is open and not marked yet. Async-signal-safe: `fcntl` only.
+fn mark_close_on_exec(fd: c_int) {
+    // SAFETY: `fcntl` on a descriptor number that may not be open only returns an error (EBADF).
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+        // SAFETY: as above; sets a flag on an open descriptor.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+    }
+}
+
+/// Most descriptors listed at once in a child before exec; a child with more is swept by number instead.
+const LISTED_DESCRIPTORS: usize = 1024;
+
+/// Makes the child of `command` get only descriptors 0–2 (S19), however the supervisor's descriptors were made: in
+/// the child, after fork and before exec, every descriptor above 2 is marked close-on-exec, so exec closes it.
+///
+/// Close-on-exec at creation is not enough on macOS: it has no `pipe2`, `accept4` or `SOCK_CLOEXEC`, so the
+/// standard library and mio make a pipe, a socket or an accepted connection first and mark it a moment later. A
+/// child that another thread starts in that moment (the supervisor has many: browser connections, the history jobs,
+/// the server inside it) inherits the descriptor, and git passes it on to the hooks it runs. The child is one
+/// thread with a copy of the table taken at fork, so this sweep misses nothing that thread might still be making.
+/// Descriptors already close-on-exec stay so: the standard library's pipe that reports a failed exec still works.
+///
+/// The cost is a fork instead of `posix_spawn` and, in the child, one listing of its descriptors
+/// (`proc_pidinfo(PROC_PIDLISTFDS)`) and one `fcntl` for each.
+pub fn pass_only_standard_descriptors(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure runs in the child between fork and exec, where the process has one thread and only
+    // async-signal-safe calls may be made: it calls `getpid`, `proc_pidinfo` (one system call, `proc_info`, into a
+    // buffer on its own stack; no lock, no allocation), `getdtablesize` (`getrlimit`) and `fcntl`.
+    unsafe {
+        command.pre_exec(|| {
+            mark_all_above_stderr_close_on_exec();
+            Ok(())
+        });
+    }
+}
+
+/// The child's side of [`pass_only_standard_descriptors`]: the descriptors the system lists, or, when the listing
+/// fails or may be cut short, every number up to the table's size.
+fn mark_all_above_stderr_close_on_exec() {
+    let mut listed = [libc::proc_fdinfo {
+        proc_fd: 0,
+        proc_fdtype: 0,
+    }; LISTED_DESCRIPTORS];
+    let size = size_of::<libc::proc_fdinfo>();
+    // SAFETY: `getpid` cannot fail.
+    let pid = unsafe { libc::getpid() };
+    // SAFETY: `listed` is a writable array of `LISTED_DESCRIPTORS` plain structures; `proc_pidinfo` writes at most
+    // the size given and returns the number of bytes written (or 0 / -1 on failure).
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDLISTFDS,
+            0,
+            listed.as_mut_ptr().cast::<c_void>(),
+            c_int::try_from(LISTED_DESCRIPTORS * size).unwrap_or(c_int::MAX),
+        )
+    };
+    let count = usize::try_from(written).unwrap_or(0) / size;
+    if count > 0 && count < LISTED_DESCRIPTORS {
+        for info in &listed[..count] {
+            if info.proc_fd > 2 {
+                mark_close_on_exec(info.proc_fd);
+            }
+        }
+    } else {
+        // SAFETY: `getdtablesize` cannot fail.
+        let max = unsafe { libc::getdtablesize() };
+        for fd in 3..max {
+            mark_close_on_exec(fd);
         }
     }
 }
@@ -363,15 +435,18 @@ pub fn user_shell() -> Option<PathBuf> {
 }
 
 /// Starts the child of `command` in a new process group of its own (its pid is the group's id), so that the
-/// supervisor can stop it with everything it started.
+/// supervisor can stop it with everything it started; it gets only descriptors 0–2
+/// ([`pass_only_standard_descriptors`]).
 pub fn new_process_group(command: &mut std::process::Command) {
     use std::os::unix::process::CommandExt as _;
     command.process_group(0);
+    pass_only_standard_descriptors(command);
 }
 
 /// Starts the child of `command` in a new session of its own (`setsid`): its pid is the session's and the process
 /// group's id, as with [`new_process_group`], and it has no controlling terminal — nothing it starts (ssh, a
-/// credential helper) can open `/dev/tty` and wait there for an answer nobody gives.
+/// credential helper) can open `/dev/tty` and wait there for an answer nobody gives. It gets only descriptors 0–2
+/// ([`pass_only_standard_descriptors`]).
 pub fn new_session(command: &mut std::process::Command) {
     use std::os::unix::process::CommandExt as _;
     // SAFETY: the closure runs in the child between fork and exec and calls only `setsid`, which is
@@ -384,6 +459,7 @@ pub fn new_session(command: &mut std::process::Command) {
             Ok(())
         });
     }
+    pass_only_standard_descriptors(command);
 }
 
 /// Sends SIGKILL to a process group (one the supervisor started with its own group); `pgid` must be positive.
@@ -579,14 +655,14 @@ pub mod browsers {
 /// stdin, stdout or stderr and `/` as its folder; the supervisor does not wait for it (a thread reaps it). A browser
 /// already running takes the command line over and the started process exits at once.
 pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
-    use std::os::unix::process::CommandExt as _;
-    let mut child = crate::env::inherited::restore(&mut std::process::Command::new(exe))
+    let mut command = std::process::Command::new(exe);
+    new_process_group(&mut command);
+    let mut child = crate::env::inherited::restore(&mut command)
         .args(args)
         .current_dir("/")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .process_group(0)
         .spawn()?;
     let pid = child.id();
     let _ = std::thread::Builder::new()
@@ -750,14 +826,15 @@ pub mod integration {
         }
 
         fn unregister(&self, item: &Path) -> io::Result<()> {
-            let status =
-                crate::env::inherited::restore(&mut std::process::Command::new(LSREGISTER))
-                    .arg("-u")
-                    .arg(item)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()?;
+            let mut command = std::process::Command::new(LSREGISTER);
+            super::pass_only_standard_descriptors(&mut command);
+            let status = crate::env::inherited::restore(&mut command)
+                .arg("-u")
+                .arg(item)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()?;
             if status.success() {
                 Ok(())
             } else {
@@ -873,6 +950,24 @@ pub fn notify(title: &str, body: &str) -> bool {
 /// The messages [`notify`] recorded, oldest first.
 pub fn recorded_notifications() -> Vec<(String, String)> {
     NOTIFICATIONS.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+/// A pipe neither end of which is close-on-exec, as a pipe or socket another thread has just made is for a moment
+/// on macOS: what the tests of [`pass_only_standard_descriptors`] hold while they start a child.
+#[cfg(test)]
+pub fn inheritable_pipe() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
+    use std::os::fd::FromRawFd as _;
+    let mut fds: [c_int; 2] = [-1; 2];
+    // SAFETY: `fds` is two writable ints; `pipe` fills both on success.
+    let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
+    assert_eq!(rc, 0, "pipe: {}", io::Error::last_os_error());
+    // SAFETY: both are open descriptors just made, owned by nothing else.
+    unsafe {
+        (
+            std::os::fd::OwnedFd::from_raw_fd(fds[0]),
+            std::os::fd::OwnedFd::from_raw_fd(fds[1]),
+        )
+    }
 }
 
 #[cfg(test)]

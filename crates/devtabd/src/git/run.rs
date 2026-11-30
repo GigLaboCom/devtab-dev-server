@@ -2,8 +2,10 @@
 //! `/dev/null` or the bytes given, stdout and stderr read as they come (and handed to the caller for streaming),
 //! within a time limit and cancellable. Stopping is SIGTERM to the whole group — git removes its lock files when it
 //! gets it — and SIGKILL five seconds later if anything of the group is still there; the run ends only when the
-//! group is gone, so a hook that hangs leaves no process behind. Descriptors other than 0–2 are not passed on (the
-//! standard library opens its own close-on-exec; the supervisor marks inherited ones at start, S19).
+//! group is gone, so a hook that hangs leaves no process behind. Descriptors other than 0–2 are not passed on, to
+//! git nor to the hooks it runs (S19): the child marks every other descriptor close-on-exec before exec
+//! (`sys::new_process_group`, `sys::new_session`), so a pipe or socket another thread is opening at that moment,
+//! not yet close-on-exec, does not get through either.
 
 use crate::sys;
 use std::ffi::OsString;
@@ -227,4 +229,120 @@ fn spawn_reader(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    /// A shell that prints the number of each descriptor it has, one a line.
+    const LIST: &str = "for n in $(seq 0 255); do if [ -e /dev/fd/$n ]; then echo $n; fi; done";
+
+    fn listed(text: &[u8]) -> Vec<String> {
+        String::from_utf8_lossy(text)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn spec<'a>(
+        args: &[&str],
+        env: &'a [(String, String)],
+        cwd: &'a Path,
+        session: bool,
+    ) -> Spec<'a> {
+        Spec {
+            args: args.iter().map(OsString::from).collect(),
+            env,
+            cwd,
+            stdin: None,
+            limit: Duration::from_secs(60),
+            cancel: None,
+            keep: 64 * 1024,
+            session,
+        }
+    }
+
+    #[test]
+    fn a_child_and_the_hooks_its_git_runs_get_only_descriptors_0_to_2() {
+        // Held without close-on-exec for the whole test, as a pipe or socket another thread has just made is for a
+        // moment on macOS (S19).
+        let (r, w) = sys::inheritable_pipe();
+        let held = [r.as_raw_fd().to_string(), w.as_raw_fd().to_string()];
+        // A child started without the sweep gets both: what this test would see if the sweep were gone.
+        let plain = Command::new("/bin/sh")
+            .args(["-c", LIST])
+            .env_clear()
+            .output()
+            .unwrap();
+        let seen = listed(&plain.stdout);
+        assert!(held.iter().all(|fd| seen.contains(fd)), "{held:?} {seen:?}");
+
+        let env = vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())];
+        for session in [false, true] {
+            let out = run(
+                Path::new("/bin/sh"),
+                &spec(&["-c", LIST], &env, Path::new("/"), session),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(out.ok(), "{out:?}");
+            assert_eq!(listed(&out.stdout), ["0", "1", "2"], "session: {session}");
+        }
+
+        // git passes on to a hook whatever it got; the hook's own shell lists its descriptors (`exec`, so that the
+        // descriptor of the script it reads is not among them). git reads no configuration of the machine.
+        let dir = std::env::temp_dir().join(format!("devtab-run-fds-{}", std::process::id()));
+        let (hooks, repo) = (dir.join("hooks"), dir.join("repo"));
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let hook = hooks.join("pre-commit");
+        std::fs::write(&hook, format!("#!/bin/sh\nexec /bin/sh -c '{LIST}'\n")).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let git_env = vec![
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+            ("HOME".to_owned(), dir.to_string_lossy().into_owned()),
+            ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
+            ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()),
+        ];
+        let git = Path::new(sys::folders::DEFAULT_GIT);
+        let init = run(
+            git,
+            &spec(&["init", "-q"], &git_env, &repo, false),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(init.ok(), "{init:?}");
+        let hooks_path = format!("core.hooksPath={}", hooks.display());
+        let args = ["-c", hooks_path.as_str(), "hook", "run", "pre-commit"];
+        for session in [false, true] {
+            let out = run(git, &spec(&args, &git_env, &repo, session), &mut |_| {}).unwrap();
+            assert!(out.ok(), "{out:?}");
+            // `git hook run` sends a hook's stdout to its stderr.
+            assert_eq!(listed(&out.combined), ["0", "1", "2"], "session: {session}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        drop((r, w));
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_started_is_still_an_error() {
+        // The sweep leaves the standard library's own pipe, which reports a failed exec, as it was.
+        let env = vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())];
+        for session in [false, true] {
+            let err = run(
+                Path::new("/nonexistent/devtab-no-such-program"),
+                &spec(&[], &env, Path::new("/"), session),
+                &mut |_| {},
+            )
+            .unwrap_err();
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::NotFound,
+                "session: {session}"
+            );
+        }
+    }
 }

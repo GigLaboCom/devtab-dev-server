@@ -2,7 +2,9 @@
 //! another child. The supervisor marks every descriptor it inherited close-on-exec at start
 //! (`sys::close_inherited_on_exec`) and opens its own close-on-exec, so neither the programs it starts nor those the
 //! server inside it starts (git, a language server) get them; here a child started as the tests start their server
-//! processes (`stdio::child_command`).
+//! processes (`stdio::child_command`). The supervisor's own children are also swept before exec, against
+//! descriptors another thread is making at that moment (`sys::pass_only_standard_descriptors`, tested in
+//! `git::run`).
 
 #![allow(
     clippy::unwrap_used,

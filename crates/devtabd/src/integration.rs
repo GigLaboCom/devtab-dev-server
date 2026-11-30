@@ -323,8 +323,15 @@ impl Registrar for NoRegistrar {
 pub struct CommandRegistrar(pub OsString);
 
 impl CommandRegistrar {
+    fn command(&self) -> std::process::Command {
+        let mut command = std::process::Command::new(&self.0);
+        crate::sys::pass_only_standard_descriptors(&mut command);
+        crate::env::inherited::restore(&mut command);
+        command
+    }
+
     fn run(&self, what: &str, item: &Path) -> io::Result<std::process::ExitStatus> {
-        crate::env::inherited::restore(&mut std::process::Command::new(&self.0))
+        self.command()
             .arg(what)
             .arg(item)
             .stdin(std::process::Stdio::null())
@@ -366,7 +373,8 @@ impl Registrar for CommandRegistrar {
     }
 
     fn scheme_handlers(&self, scheme: &str) -> Option<Vec<String>> {
-        let out = crate::env::inherited::restore(&mut std::process::Command::new(&self.0))
+        let out = self
+            .command()
             .arg("handlers")
             .arg(scheme)
             .stdin(std::process::Stdio::null())

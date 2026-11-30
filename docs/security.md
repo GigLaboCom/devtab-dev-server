@@ -171,7 +171,9 @@ the captured `PATH`) as a program. `git.commit`, `git.rollback` and `git.undoCom
   time limit (5 minutes, `limits.commitTimeoutMs`) or on the page's `cancel`, the group gets SIGTERM, and SIGKILL
   five seconds later; the run ends only when the whole group is gone. A lock file left by the stopped commit (made
   after it started) is removed; any other lock is someone else's (`index-locked`). Children see only descriptors 0–2
-  (tested in a hook).
+  (tested in a hook): git's child marks every other descriptor close-on-exec between fork and exec, so a pipe or
+  socket another thread of the supervisor is making at that moment — macOS has no `pipe2` or `SOCK_CLOEXEC`, so
+  each is close-on-exec only a moment after it exists — is not passed on either.
 - **What the page is told** of a failure: the hook's name and the end of its output (64 KiB; streamed up to 1 MiB),
   the program it could not find, or the signing program's output. git's text about a missing identity (it carries a
   guessed `account@host` address) is never passed on; the identity is checked before any hook runs.
@@ -468,7 +470,8 @@ explicit set — the fixed `PATH`, `HOME`, `TMPDIR`, `LANG`, its state folder an
 and the language servers it starts see that set and nothing of launchd's or the terminal's environment; the
 supervisor keeps its own environment apart for its own git and the programs it starts. The server has its own state
 folder and `umask 077`; the programs it starts get none of the supervisor's descriptors (everything is
-close-on-exec). Its settings file (in its own state folder) is written by the supervisor before it starts:
+close-on-exec; the server starts them with its own code, so a pipe or socket another thread is making at that very
+moment, not yet close-on-exec on macOS, could still pass — the supervisor's own children are swept before exec). Its settings file (in its own state folder) is written by the supervisor before it starts:
 EditorConfig off.
 
 The policy does not depend on where the server runs: the page talks only to the supervisor, and what it may do is
