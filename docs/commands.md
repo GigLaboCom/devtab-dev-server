@@ -507,7 +507,10 @@ The permission is for the remote's push address as it is now, after `url.<base>.
 changes it), the next push needs your permission again. It is forgotten when the project is made
 read-only (`devtab read-only`, the page's "read-only", the trusted folder that made it writable
 removed), when it is removed, and by `devtab push-forget`. Without it, the page's first push answers
-with this command; the companion's window will ask instead in a later version.
+with this command; the companion's window will ask instead in a later version. The page also answers
+with this command when the remote's address has control, invisible or bidirectional characters,
+which a window would not show plainly: look at the address first (`git remote -v`); this command
+prints it with those characters written out (`\u{202e}`).
 
 What changes on this machine: config.toml keeps the remote's name and a hash of its push address
 (never the address, which may carry a token).

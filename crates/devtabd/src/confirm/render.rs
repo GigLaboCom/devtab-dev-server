@@ -79,16 +79,24 @@ pub fn show_path(path: &str) -> Result<String, NotShown> {
 
 /// A string from a repository, invisible characters escaped (`\u{202e}`), at most 80 characters.
 pub fn escape(text: &str) -> String {
+    let short: String = text.chars().take(80).collect();
+    let mut out = escape_all(&short);
+    if text.chars().count() > 80 {
+        out.push('…');
+    }
+    out
+}
+
+/// The whole string with control, invisible and bidirectional characters escaped (`\u{202e}`): what the terminal
+/// shows of a remote's address the window refuses to show (`devtab push-allow`).
+pub fn escape_all(text: &str) -> String {
     let mut out = String::new();
-    for c in text.chars().take(80) {
+    for c in text.chars() {
         if is_deceptive(c) {
             let _ = write!(out, "\\u{{{:04x}}}", u32::from(c));
         } else {
             out.push(c);
         }
-    }
-    if text.chars().count() > 80 {
-        out.push('…');
     }
     out
 }

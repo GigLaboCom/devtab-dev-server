@@ -848,7 +848,9 @@ fn push_section(s: &mut String) {
          read-only (`project.setView`, `devtab read-only`, the trusted folder that made it writable removed), \
          removed, or `devtab push-forget` forgets it. This version has no window: the push answers \
          `confirmation-unavailable` with `data.command` — `devtab push-allow <remote>` in the project's folder — and \
-         pushes after the person ran it. `git.outgoing.allowed` tells beforehand.\n\n\
+         pushes after the person ran it. The same command comes with `reason: not-shown` when the push address has \
+         control, invisible or bidirectional characters the window would not show plainly; `devtab push-allow` \
+         prints the address with them written out (`\\u{202e}`). `git.outgoing.allowed` tells beforehand.\n\n\
          **Credentials** are only the person's git's: the credential helper for `https://`, the ssh agent and \
          `~/.ssh/config` for ssh. No question ever reaches the page: `GIT_TERMINAL_PROMPT=0`, no askpass program \
          (`GIT_ASKPASS`, `SSH_ASKPASS` unset, `core.askPass` emptied, `SSH_ASKPASS_REQUIRE=never`), stdin empty, \

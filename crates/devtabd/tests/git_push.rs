@@ -327,6 +327,48 @@ fn the_companion_s_window_asks_once_per_address_and_a_new_address_asks_again() {
 }
 
 #[test]
+fn an_address_the_window_cannot_show_names_push_allow_which_prints_it_written_out() {
+    let h = mine("push-not-shown");
+    // A folder name with a character that turns the text round (U+202E): the window refuses to show the address.
+    let (remote, url) = bare(&h, "re\u{202e}mote.git");
+    git_ok(&h.root, &["remote", "add", "origin", &url]);
+    let confirmer = Arc::new(ScriptedConfirmer::answers([Outcome::YES]));
+    h.script(confirmer.clone());
+    let e = error(push(&h).0);
+    assert_eq!(e.code.as_str(), "confirmation-unavailable");
+    let data = e.data.as_ref().unwrap();
+    assert_eq!(data["reason"], "not-shown");
+    let command = data["command"].as_str().unwrap();
+    assert!(
+        command.starts_with("cd ") && command.ends_with(" && devtab push-allow origin"),
+        "the command allows, it does not push: {command}"
+    );
+    assert!(!command.contains("git push"), "{command}");
+    assert!(
+        e.message.contains("devtab push-allow origin") && e.message.contains("git remote -v"),
+        "{}",
+        e.message
+    );
+    assert!(confirmer.shown().is_empty(), "no window");
+    assert!(rev(&remote, "refs/heads/main").is_none(), "nothing went");
+
+    // In the terminal the address is printed with the character written out, then the page's push goes.
+    let answer = h.admin_no_tty(AdminRequest::PushAllow { remote: None }, Some(&h.root));
+    let devtab_companion_api::admin::AdminResponse::Ok { result } = answer else {
+        panic!("{answer:?}")
+    };
+    let address = result["address"].as_str().unwrap();
+    assert!(
+        address.contains("re\\u{202e}mote.git") && !address.contains('\u{202e}'),
+        "{address}"
+    );
+    h.clock.advance(10_000);
+    assert_eq!(code(&push(&h).0), "ok");
+    assert!(confirmer.shown().is_empty(), "allowed: still no window");
+    assert!(rev(&remote, "refs/heads/main").is_some());
+}
+
+#[test]
 fn permissions_are_forgotten_when_the_project_stops_being_writable_or_by_push_forget() {
     let h = mine("push-forget");
     let (_, url) = bare(&h, "remote.git");

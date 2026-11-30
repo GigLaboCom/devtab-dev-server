@@ -213,7 +213,10 @@ the captured `PATH`) as a program. `git.commit`, `git.rollback` and `git.undoCom
   journal records the branch, the remote's name, the number of commits and the outcome — never an address or an
   output.
 - **The first push of a project to a remote** waits for the person: the companion's window (none in this version:
-  `confirmation-unavailable` naming `devtab push-allow <remote>`, which the person runs in the project's folder). The
+  `confirmation-unavailable` naming `devtab push-allow <remote>`, which the person runs in the project's folder; the
+  same command when the address has control, invisible or bidirectional characters the window would not show
+  plainly, `reason: not-shown` — never a push to run instead — and `devtab push-allow` prints the address with them
+  written out). The
   permission is kept for (project id, remote's name, push addresses after `insteadOf` and `pushInsteadOf`) as a hash in
   `config.toml` — never the address — so a changed address asks again (S14). It is forgotten when the project stops
   being writable (made read-only, its trusted folder removed), is removed, or by `devtab push-forget`.

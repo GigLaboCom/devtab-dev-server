@@ -544,9 +544,11 @@ fn push_allow(
     Ok(devtab_companion_api::admin::PushAllowed {
         id: project.id.clone(),
         display_path: sup.display(&project.root),
+        // With control, invisible or bidirectional characters written out: the window refuses such an address, and
+        // the person sees here what they allowed.
         address: urls
             .iter()
-            .map(|u| crate::git::push::shown_address(u))
+            .map(|u| crate::confirm::render::escape_all(&crate::git::push::shown_address(u)))
             .collect::<Vec<_>>()
             .join(", "),
         remote,

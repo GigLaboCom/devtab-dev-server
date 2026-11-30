@@ -32,7 +32,11 @@ version has no window yet**, so the page shows a command instead:
 cd ~/work/shop && devtab push-allow origin
 ```
 
-Run it, then push again. After that the page pushes this project to this remote without asking — until:
+Run it, then push again. The page shows the same command when the remote's address has control, invisible or
+bidirectional characters, which a window would not show plainly: look at the address first (`git remote -v`); the
+command prints it with those characters written out (`\u{202e}`), so that you see what you allowed.
+
+After that the page pushes this project to this remote without asking — until:
 
 - the remote's push address changes (you change it, a file your git configuration includes changes it, or
   `url.<base>.insteadOf` / `pushInsteadOf` sends it elsewhere): a new address asks again;

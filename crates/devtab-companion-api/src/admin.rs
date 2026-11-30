@@ -301,7 +301,8 @@ pub struct PushAllowed {
     pub id: String,
     pub display_path: String,
     pub remote: String,
-    /// The push address as the permission names it, credentials replaced by `***`.
+    /// The push address as the permission names it, credentials replaced by `***` and control, invisible or
+    /// bidirectional characters written out (`\u{202e}`).
     pub address: String,
     /// False when it was already allowed.
     pub changed: bool,

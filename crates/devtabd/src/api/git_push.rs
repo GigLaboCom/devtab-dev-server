@@ -137,6 +137,21 @@ fn no_window(command: &str, remote: &str) -> ErrorBody {
     .with_data(json!({"reason": "no-window", "command": command}))
 }
 
+/// `confirmation-unavailable` for a first push whose window cannot show the remote's address plainly (control,
+/// invisible or bidirectional characters, §6.9): the same command as without a window — `devtab push-allow` in the
+/// project's folder, which prints the address with those characters written out — never a push to run instead,
+/// which would skip the person's look at the address.
+fn not_shown(why: &str, command: &str) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::ConfirmationUnavailable,
+        format!(
+            "{why}, so the companion's window cannot show it plainly; check the address in a terminal (`git remote \
+             -v`) and, if it is yours, run `{command}` there, then push again"
+        ),
+    )
+    .with_data(json!({"reason": "not-shown", "command": command}))
+}
+
 /// The person's permission for this push: remembered, or asked in the companion's window now.
 fn permission(
     call: &Call,
@@ -179,13 +194,7 @@ fn permission(
         target: t.target.clone(),
         commits,
     };
-    let prompt = push_prompt(Origin::Browser, &facts).map_err(|e| {
-        ErrorBody::new(
-            ErrorCode::ConfirmationUnavailable,
-            format!("{}; push in a terminal", e.0),
-        )
-        .with_data(json!({"reason": "not-shown", "command": push::terminal_command(&folder(call, project), t)}))
-    })?;
+    let prompt = push_prompt(Origin::Browser, &facts).map_err(|e| not_shown(e.0, &command))?;
     let request = Request {
         origin: Origin::Browser,
         asked: Asked::Push,
