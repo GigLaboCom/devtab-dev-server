@@ -79,7 +79,7 @@
     "stream": [
       {
         "data": {
-          "text": "To file://<HOME>/remote.git\n*\trefs/heads/main:refs/heads/main\t[new branch]\nbranch 'main' set up to track 'origin/main'.\nDone\n"
+          "text": "To file://~/remote.git\n*\trefs/heads/main:refs/heads/main\t[new branch]\nbranch 'main' set up to track 'origin/main'.\nDone\n"
         },
         "id": 80,
         "seq": 0,

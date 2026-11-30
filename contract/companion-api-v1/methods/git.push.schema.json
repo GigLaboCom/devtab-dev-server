@@ -94,5 +94,5 @@
     "title": "PushOutput",
     "type": "object"
   },
-  "summary": "Pushes the current branch to its upstream (or, without one, sets it) with the person's own git and credentials: never forced, never skipping `pre-push`, never tags. The first push of a project to a remote's address waits for the person's permission. Streams git's output with credentials replaced by `***`; cancellable."
+  "summary": "Pushes the current branch to its upstream (or, without one, sets it) with the person's own git and credentials: never forced, never skipping `pre-push`, never tags. The first push of a project to a remote's address waits for the person's permission. Streams git's output with credentials replaced by `***` and the home folder written `~`; cancellable."
 }

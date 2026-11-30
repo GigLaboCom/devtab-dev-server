@@ -3,7 +3,7 @@
 //! paused; the write rate; the project's single git turn; one push per `limits.minPushIntervalMs`; where the push
 //! goes (`push-detached`, `push-remote-ambiguous`) against what the page saw (`stale-selection`); the person's
 //! permission for this remote's address (the companion's window, or `confirmation-unavailable` naming
-//! `devtab push-allow`); then the person's git, its output redacted. The journal gets the branch, the remote's
+//! `devtab push-allow`); then the person's git, its output redacted (credentials, the home folder). The journal gets the branch, the remote's
 //! name, the number of commits and the outcome — never an address or an output.
 
 use super::conn::Cancel;
@@ -82,7 +82,8 @@ fn check_name(field: &str, name: &str) -> Result<(), ErrorBody> {
     Ok(())
 }
 
-/// Turns output bytes into redacted text frames, at most `limit` bytes in all.
+/// Turns output bytes into text frames for the page (credentials replaced, the home folder written `~`), at most
+/// `limit` bytes in all.
 struct Streamer<'a> {
     call: &'a Call,
     redact: redact::Stream,
@@ -303,9 +304,10 @@ pub fn push(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         ));
     }
     let limits = &sup.limits;
+    let home = redact::Home::new(&sup.layout.home);
     let mut streamer = Streamer {
         call,
-        redact: redact::Stream::default(),
+        redact: redact::Stream::new(home.clone()),
         sent: 0,
         limit: limits.max_hook_stream_bytes,
         told_cut: false,
@@ -330,6 +332,7 @@ pub fn push(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             command: push::terminal_command(&folder(call, project), &t),
             captured_ms: composed.captured_ms,
             limit: limits.max_hook_output_bytes,
+            home: &home,
         }
         .classify());
     }

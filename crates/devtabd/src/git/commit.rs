@@ -65,6 +65,8 @@ pub struct Run<'a> {
     pub output_limit: u64,
     /// When the environment was captured.
     pub captured_ms: Option<u64>,
+    /// The home folder, written `~` in an error's output.
+    pub home: &'a super::redact::Home,
 }
 
 fn internal(why: &str) -> ErrorBody {
@@ -301,6 +303,7 @@ pub fn commit(
             signing,
             captured_ms: run.captured_ms,
             limit: run.output_limit,
+            home: run.home,
         }
         .classify());
     }

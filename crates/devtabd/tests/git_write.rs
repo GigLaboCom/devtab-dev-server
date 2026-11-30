@@ -529,10 +529,19 @@ fn hooks_pass_fail_or_cannot_find_a_tool_and_nothing_is_committed_on_failure() {
     let root = h.root.clone();
     let before = head(&root);
     let index_before = std::fs::read(root.join(".git/index")).unwrap();
+    // Hooks print absolute paths (linters do); the page gets the home folder as `~`, in both its spellings.
+    let home = h.sup.layout.home.clone();
+    let spellings = [
+        home.display().to_string(),
+        home.canonicalize().unwrap().display().to_string(),
+    ];
     hook(
         &root,
         "pre-commit",
-        "echo 'secret found in src/new.txt' >&2\nexit 1",
+        &format!(
+            "echo 'secret found in {}/work/app/src/new.txt' >&2\nexit 1",
+            spellings[1]
+        ),
     );
     let e = h.error(
         "git.commit",
@@ -541,7 +550,15 @@ fn hooks_pass_fail_or_cannot_find_a_tool_and_nothing_is_committed_on_failure() {
     assert_eq!(e.code.as_str(), "hook-failed");
     let data = e.data.unwrap();
     assert_eq!(data["hook"], "pre-commit");
-    assert!(data["output"].as_str().unwrap().contains("secret found"));
+    let output = data["output"].as_str().unwrap();
+    assert!(
+        output.contains("secret found in ~/work/app/src/new.txt"),
+        "{output}"
+    );
+    assert!(
+        spellings.iter().all(|s| !output.contains(s.as_str())),
+        "{output}"
+    );
     assert_eq!(head(&root), before, "nothing committed");
     assert_eq!(
         std::fs::read(root.join(".git/index")).unwrap(),
@@ -591,7 +608,14 @@ fn hooks_pass_fail_or_cannot_find_a_tool_and_nothing_is_committed_on_failure() {
     assert_ne!(head(&root), before);
     assert_eq!(r["sha"].as_str(), head(&root).as_deref());
     // The output of the hooks was streamed (the call's stream frames).
-    hook(&root, "pre-commit", "echo 'checking with the linter'");
+    hook(
+        &root,
+        "pre-commit",
+        &format!(
+            "echo 'checking with the linter in {}/work/app'",
+            spellings[0]
+        ),
+    );
     std::fs::write(root.join("src/more.txt"), "more\n").unwrap();
     let params = commit_params(&h, "feat: more", json!([{"path": "src/more.txt"}]), true);
     h.send(json!({"type": "call", "id": 9001, "method": "git.commit", "params": params}));
@@ -609,7 +633,14 @@ fn hooks_pass_fail_or_cannot_find_a_tool_and_nothing_is_committed_on_failure() {
             _ => {}
         }
     }
-    assert!(streamed.contains("checking with the linter"), "{streamed}");
+    assert!(
+        streamed.contains("checking with the linter in ~/work/app"),
+        "{streamed}"
+    );
+    assert!(
+        spellings.iter().all(|s| !streamed.contains(s.as_str())),
+        "{streamed}"
+    );
 }
 
 #[test]

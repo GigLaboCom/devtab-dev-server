@@ -186,10 +186,11 @@ fn operation_in_progress(git_dir: &Path) -> Option<&'static str> {
     .map(|(_, op)| op)
 }
 
-/// Turns output bytes into text frames without splitting a character, at most `limit` bytes in all.
+/// Turns output bytes into text frames for the page (whole words, credentials replaced, the home folder written
+/// `~`: `git::redact`), at most `limit` bytes in all.
 struct Streamer<'a> {
     call: &'a Call,
-    pending: Vec<u8>,
+    redact: crate::git::redact::Stream,
     sent: u64,
     limit: u64,
     told_cut: bool,
@@ -197,6 +198,19 @@ struct Streamer<'a> {
 
 impl Streamer<'_> {
     fn push(&mut self, bytes: &[u8]) {
+        let text = self.redact.push(bytes);
+        self.give(text);
+    }
+
+    fn finish(&mut self) {
+        let text = self.redact.finish();
+        self.give(text);
+    }
+
+    fn give(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
         if self.sent >= self.limit {
             if !self.told_cut {
                 self.told_cut = true;
@@ -204,17 +218,8 @@ impl Streamer<'_> {
             }
             return;
         }
-        self.pending.extend_from_slice(bytes);
-        // An incomplete character at the end waits for the next piece; anything else goes out (lossily).
-        let valid = match std::str::from_utf8(&self.pending) {
-            Err(e) if e.error_len().is_none() => e.valid_up_to(),
-            _ => self.pending.len(),
-        };
-        let chunk: Vec<u8> = self.pending.drain(..valid).collect();
-        if !chunk.is_empty() {
-            self.sent += chunk.len() as u64;
-            self.send(String::from_utf8_lossy(&chunk).into_owned());
-        }
+        self.sent += text.len() as u64;
+        self.send(text);
     }
 
     fn send(&self, text: String) {
@@ -425,9 +430,10 @@ pub fn commit(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             .filter(|h| SKIPPED_BY_NO_VERIFY.contains(&h.as_str()))
             .collect()
     };
+    let home = crate::git::redact::Home::new(&sup.layout.home);
     let mut streamer = Streamer {
         call,
-        pending: Vec::new(),
+        redact: crate::git::redact::Stream::new(home.clone()),
         sent: 0,
         limit: limits.max_hook_stream_bytes,
         told_cut: false,
@@ -438,8 +444,10 @@ pub fn commit(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         cancel: Some(&call.cancel),
         output_limit: limits.max_hook_output_bytes,
         captured_ms: composed.captured_ms,
+        home: &home,
     };
     let result = crate::git::commit::commit(&git, &plan, &run, &mut |b| streamer.push(b));
+    streamer.finish();
     let detail_files = plan.whole.len() + plan.patches.len();
     let committed = match result {
         Ok(c) => c,

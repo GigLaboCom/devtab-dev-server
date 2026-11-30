@@ -377,7 +377,7 @@ pub const METHODS: &[MethodInfo] = &[
         summary: "Pushes the current branch to its upstream (or, without one, sets it) with the person's own git and \
                   credentials: never forced, never skipping `pre-push`, never tags. The first push of a project to a \
                   remote's address waits for the person's permission. Streams git's output with credentials \
-                  replaced by `***`; cancellable.",
+                  replaced by `***` and the home folder written `~`; cancellable.",
         params: || schema_for!(PushParams),
         result: || schema_for!(Pushed),
         stream: Some(|| schema_for!(PushOutput)),
@@ -638,7 +638,15 @@ pub fn api_markdown() -> String {
          resolved, names compared after Unicode NFC and case folding): a path that leads out of the project is \
          `outside-project`; any segment that folds to `.git` — `.GIT`, `.Git`, a symlink into `.git` — is \
          `protected-path` and never read or listed. History points are served only for regular files inside the \
-         project, and for files that are gone (see History).\n\n",
+         project, and for files that are gone (see History).\n\n\
+         No answer carries an absolute path or the home folder, except `displayPath`, which starts with `~/` under \
+         the home folder (an open file elsewhere, the person's own choice, is its absolute path). The output of git \
+         and of hooks — the `stream` frames of `git.commit` and `git.push`, an error's `output` — is their own text \
+         with two changes: credentials in addresses are written `***` (see Pushing), and the home folder is written \
+         `~` as `displayPath` writes it, in its canonical spelling too: `<HOME>/work/app/src/x.ts` → \
+         `~/work/app/src/x.ts`, a local remote `file://<HOME>/remotes/app.git` → `file://~/remotes/app.git`. A \
+         path outside the home folder that git or a hook names (a remote on another disk) stays as they wrote it, as \
+         `displayPath` keeps a file outside it.\n\n",
     );
     classes_sections(&mut s);
     writes_section(&mut s);
@@ -787,7 +795,8 @@ fn git_section(s: &mut String) {
          `SSH_ASKPASS_REQUIRE=never` and what git itself adds; stdin is empty; descriptors other than 0–2 are \
          closed. `runHooks: false` commits with `--no-verify`: `pre-commit` and `commit-msg` are skipped, \
          `prepare-commit-msg` and `post-commit` still run, and the journal records it. The output of git and the \
-         hooks is streamed (`stream` frames with `text`, at most `limits.maxHookStreamBytes`). A commit that runs \
+         hooks is streamed (`stream` frames with `text`, at most `limits.maxHookStreamBytes`; credentials and the \
+         home folder written as Paths says). A commit that runs \
          longer than `limits.commitTimeoutMs`, or that the page cancels, is stopped with everything it started \
          (SIGTERM, then SIGKILL after five seconds) and leaves no lock file behind: `hook-timeout`, `cancelled`. A \
          failed hook is `hook-failed`, or `hook-tool-missing` when it could not find a program; signing is \
@@ -848,7 +857,7 @@ fn push_section(s: &mut String) {
          terminal. A window of the system (the keychain, an agent's Touch ID) may still appear: it is the system's, \
          not the page's. The page never sees credentials: every address with a user or a password \
          (`https://user:token@host/…`) is written `https://***@host/…` in the streamed output and in every error, \
-         and the journal holds no address at all.\n\n\
+         the home folder `~` (see Paths), and the journal holds no address at all.\n\n\
          **The run**: the person's whole configuration (the `pre-push` hook, `core.sshCommand`, the credential \
          helper run as in a terminal), the environment of the commit's hooks, a process group of its own, \
          `limits.pushTimeoutMs` and `cancel` (SIGTERM to everything it started, SIGKILL five seconds later): \

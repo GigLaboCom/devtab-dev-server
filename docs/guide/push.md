@@ -56,7 +56,8 @@ a host key to confirm — stops with `push-needs-input` and the command to run o
 (the host key known, the password in the keychain) the page's pushes work.
 
 The page never sees credentials: an address with a user or a password (`https://user:token@host/…`) is shown as
-`https://***@host/…` in the output, in every error, and the journal holds no address at all.
+`https://***@host/…` in the output, in every error, and the journal holds no address at all. Your home folder is
+shown as `~` there: a remote in a folder of yours, `file://<HOME>/remotes/app.git`, as `file://~/remotes/app.git`.
 
 ## What runs
 

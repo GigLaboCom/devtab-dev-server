@@ -111,7 +111,7 @@
     {
       "code": "hook-failed",
       "data": "{hook, exitCode, output}",
-      "description": "A hook stopped the commit, or the `pre-push` hook stopped a push; nothing was committed or pushed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`; for a push with credentials in addresses replaced by `***`).",
+      "description": "A hook stopped the commit, or the `pre-push` hook stopped a push; nothing was committed or pushed. `hook` is the hook that most likely failed, `exitCode` git's exit code, `output` the end of the output (at most `limits.maxHookOutputBytes`), with credentials in addresses replaced by `***` and the home folder written `~`.",
       "since": "git"
     },
     {
@@ -159,7 +159,7 @@
     {
       "code": "push-remote-rejected",
       "data": "{output}",
-      "description": "The remote refused the push (a hook of the server, a protected branch), or git failed for a reason no other code names; `output` is the end of git's output with credentials in addresses replaced by `***`.",
+      "description": "The remote refused the push (a hook of the server, a protected branch), or git failed for a reason no other code names; `output` is the end of git's output with credentials in addresses replaced by `***` and the home folder written `~`.",
       "since": "push"
     },
     {

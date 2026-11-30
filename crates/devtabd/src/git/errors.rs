@@ -11,8 +11,10 @@
 //! - `cancelled` — the page cancelled.
 //!
 //! Output is cut to its last `limits.maxHookOutputBytes` bytes (the start is replaced by a marked line) and
-//! decoded lossily; it reaches the page only, never the journal.
+//! decoded lossily, credentials in addresses replaced and the home folder written `~` (`super::redact`); it reaches
+//! the page only, never the journal.
 
+use super::redact::{Home, for_page};
 use super::run::{Output, Stopped};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use serde_json::json;
@@ -43,6 +45,30 @@ pub fn output_text(out: &Output, limit: u64) -> String {
     } else {
         text
     }
+}
+
+/// git's output for the page: credentials replaced and the home folder written `~` (`super::redact`), then its
+/// last `limit` bytes (the cut marked). A run whose kept output lost its beginning drops its first word too (its
+/// first line, when the home folder's name has whitespace), which may be the end of an address or of the home folder
+/// cut in the middle.
+pub fn output_for_page(out: &Output, limit: u64, home: &Home) -> String {
+    let mut combined = String::from_utf8_lossy(&out.combined).into_owned();
+    let first_end = if home.has_whitespace() {
+        combined.find(['\n', '\r'])
+    } else {
+        combined.find(char::is_whitespace)
+    };
+    if out.combined_cut
+        && let Some(i) = first_end
+    {
+        combined.drain(..i);
+    }
+    let redacted = Output {
+        combined: for_page(&combined, home).into_bytes(),
+        combined_cut: out.combined_cut,
+        ..Output::default()
+    };
+    output_text(&redacted, limit)
 }
 
 pub fn identity_missing() -> ErrorBody {
@@ -132,6 +158,8 @@ pub struct Failure<'a> {
     /// When the environment was captured (for `hook-tool-missing`).
     pub captured_ms: Option<u64>,
     pub limit: u64,
+    /// The home folder, written `~` in the output.
+    pub home: &'a Home,
 }
 
 impl Failure<'_> {
@@ -151,7 +179,7 @@ impl Failure<'_> {
     /// The page's error.
     pub fn classify(&self) -> ErrorBody {
         let text = String::from_utf8_lossy(&self.out.combined).into_owned();
-        let output = output_text(self.out, self.limit);
+        let output = output_for_page(self.out, self.limit, self.home);
         match self.out.stopped {
             Some(Stopped::Cancelled) => return cancelled(),
             Some(Stopped::TimedOut) => {
@@ -234,6 +262,7 @@ mod tests {
             signing,
             captured_ms: Some(5),
             limit: 64,
+            home: &Home::default(),
         }
         .classify()
     }

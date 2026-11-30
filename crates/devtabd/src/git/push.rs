@@ -16,8 +16,8 @@
 //!   (`push-auth-failed`), for an unreachable remote (`push-network`); anything else is `push-remote-rejected` with
 //!   the output. Every output the page gets is redacted (`super::redact`).
 
-use super::errors::{missing_tool, output_text};
-use super::redact::redact;
+use super::errors::{missing_tool, output_for_page};
+use super::redact::{Home, redact};
 use super::run::{Output, Stopped};
 use super::{Git, GitError};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -409,23 +409,6 @@ fn names_network(lower: &str) -> bool {
     .any(|w| lower.contains(w))
 }
 
-/// git's output for the page: redacted, then its last `limit` bytes (the cut marked). A run whose kept output lost
-/// its beginning drops its first word too, which may be the end of an address cut in the middle.
-pub fn output_for_page(out: &Output, limit: u64) -> String {
-    let mut combined = String::from_utf8_lossy(&out.combined).into_owned();
-    if out.combined_cut
-        && let Some(i) = combined.find(|c: char| c.is_whitespace())
-    {
-        combined.drain(..i);
-    }
-    let redacted = Output {
-        combined: redact(&combined).into_bytes(),
-        combined_cut: out.combined_cut,
-        ..Output::default()
-    };
-    output_text(&redacted, limit)
-}
-
 /// A push that did not succeed.
 pub struct Failure<'a> {
     pub out: &'a Output,
@@ -437,6 +420,8 @@ pub struct Failure<'a> {
     /// When the environment was captured (for `hook-tool-missing`).
     pub captured_ms: Option<u64>,
     pub limit: u64,
+    /// The home folder, written `~` in the output.
+    pub home: &'a Home,
 }
 
 impl Failure<'_> {
@@ -444,7 +429,7 @@ impl Failure<'_> {
     pub fn classify(&self) -> ErrorBody {
         let raw = String::from_utf8_lossy(&self.out.combined).into_owned();
         let lower = raw.to_ascii_lowercase();
-        let output = output_for_page(self.out, self.limit);
+        let output = output_for_page(self.out, self.limit, self.home);
         let remote = &self.target.remote;
         match self.out.stopped {
             Some(Stopped::Cancelled) => {
@@ -570,6 +555,7 @@ mod tests {
             command: "cd ~/r && git push origin main".into(),
             captured_ms: None,
             limit: 64 * 1024,
+            home: &Home::default(),
         }
         .classify()
     }

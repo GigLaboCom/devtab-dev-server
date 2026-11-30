@@ -516,6 +516,63 @@ fn a_failing_pre_push_hook_stops_the_push_and_credentials_in_its_output_are_reda
 }
 
 #[test]
+fn the_home_folder_is_written_as_a_tilde_in_the_stream_and_in_an_error_s_output() {
+    let h = mine("push-home");
+    // A remote in the home folder, named by its canonical path (the temporary folder's spelling differs).
+    let home = h.sup.layout.home.clone();
+    let spellings = [
+        home.display().to_string(),
+        home.canonicalize().unwrap().display().to_string(),
+    ];
+    git_ok(&home, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+    let url = format!(
+        "file://{}",
+        home.canonicalize().unwrap().join("remote.git").display()
+    );
+    git_ok(&h.root, &["remote", "add", "origin", &url]);
+    assert_eq!(allow(&h, None), "ok");
+    // A hook that prints the project's folder and the address, as linters and hooks do.
+    hook(
+        &h.root,
+        "pre-push",
+        &format!("echo \"checked $2 from {}/work/app\"", spellings[1]),
+    );
+    let (frame, stream) = push(&h);
+    assert_eq!(code(&frame), "ok", "{stream}");
+    assert!(
+        stream.contains("checked file://~/remote.git from ~/work/app"),
+        "{stream}"
+    );
+    assert!(
+        spellings.iter().all(|s| !stream.contains(s.as_str())),
+        "{stream}"
+    );
+
+    // A remote that is not there: git's words name its path; the error's output says `~`.
+    h.clock.advance(10_000);
+    let gone = format!(
+        "file://{}",
+        home.canonicalize().unwrap().join("gone.git").display()
+    );
+    git_ok(&h.root, &["remote", "set-url", "origin", &gone]);
+    assert_eq!(allow(&h, None), "ok");
+    hook(&h.root, "pre-push", "exit 0");
+    std::fs::write(h.root.join("next.txt"), "next\n").unwrap();
+    git_ok(&h.root, &["add", "next.txt"]);
+    git_ok(&h.root, &["commit", "-q", "-m", "Next"]);
+    let (frame, stream) = push(&h);
+    let e = error(frame);
+    let output = e.data.as_ref().unwrap()["output"].as_str().unwrap();
+    assert!(
+        output.contains("~/gone.git"),
+        "{}: {output}",
+        e.code.as_str()
+    );
+    let all = format!("{} {output} {stream}", e.message);
+    assert!(spellings.iter().all(|s| !all.contains(s.as_str())), "{all}");
+}
+
+#[test]
 fn a_push_that_wants_to_ask_is_push_needs_input_and_nothing_can_ask() {
     let h = mine("push-asks");
     let seen = h.dir.path().join("seen");

@@ -208,8 +208,10 @@ the captured `PATH`) as a program. `git.commit`, `git.rollback` and `git.undoCom
   terminal. A window of the system (the keychain, an agent) may still appear.
 - **Credentials never reach the page or the journal**: every address with a user or a password in git's output is
   written `scheme://***@host/…` (also a bare `user:password@host`) before it is streamed or put in an error; the
-  stream is redacted in whole words, so an address is never cut in two. The journal records the branch, the remote's
-  name, the number of commits and the outcome — never an address or an output.
+  stream is redacted in whole words, so an address is never cut in two. The home folder is written `~` there too
+  (`file://<HOME>/r.git` → `file://~/r.git`), as in the output of a commit's hooks: no answer carries it. The
+  journal records the branch, the remote's name, the number of commits and the outcome — never an address or an
+  output.
 - **The first push of a project to a remote** waits for the person: the companion's window (none in this version:
   `confirmation-unavailable` naming `devtab push-allow <remote>`, which the person runs in the project's folder). The
   permission is kept for (project id, remote's name, push addresses after `insteadOf` and `pushInsteadOf`) as a hash in

@@ -7,7 +7,10 @@
 //!
 //! Paths in the API are relative to the project root (POSIX, `""` is the root); no message carries an absolute
 //! path or the home directory, except `displayPath`, which starts with `~/` (for an open file outside the home
-//! directory, the person's own choice, it is the file's absolute path).
+//! directory, the person's own choice, it is the file's absolute path). The output of git and of hooks (the stream
+//! of `git.commit` and `git.push`, an error's `output`) is their own text with credentials in addresses written
+//! `***` and the home directory written `~` as in `displayPath` (`file://<HOME>/r.git` → `file://~/r.git`); a path
+//! outside the home directory stays as they wrote it.
 
 #![forbid(unsafe_code)]
 
