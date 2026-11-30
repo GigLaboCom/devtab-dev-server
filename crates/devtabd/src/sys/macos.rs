@@ -17,9 +17,9 @@
 //!   one is gone;
 //! - whether a volume is local and case-sensitive, and its free space: `statfs`, `pathconf(_PC_CASE_SENSITIVE)`;
 //! - the process's file creation mask: `umask`;
-//! - close-on-exec for descriptors the process inherited: `fcntl(F_GETFD / F_SETFD)`; for every descriptor above 2
-//!   in a child it starts, between fork and exec (`pre_exec`), with the child's list from `proc_pidinfo`
-//!   (`PROC_PIDLISTFDS`), so that no child gets one another thread was just making (S19);
+//! - close-on-exec for descriptors the process inherited; for every descriptor above 2 in a child it starts, between
+//!   fork and exec (`pre_exec`), so that no child gets one another thread was just making (S19) — the `fcntl` and
+//!   `proc_pidinfo(PROC_PIDLISTFDS)` of that sweep are in the crate `devtab-fds`, shared with `devtab-git`;
 //! - the process's environment, replaced once at start while it has one thread (`std::env::set_var` and
 //!   `remove_var`, `unsafe` since Rust 2024), the number of its threads checked first with `proc_pidinfo`
 //!   (`PROC_PIDTASKINFO`).
@@ -244,22 +244,9 @@ pub fn close_inherited_on_exec() {
     // SAFETY: `getdtablesize` cannot fail.
     let max = unsafe { libc::getdtablesize() };
     for fd in 3..max.min(65_536) {
-        mark_close_on_exec(fd);
+        devtab_fds::mark_close_on_exec(fd);
     }
 }
-
-/// Marks one descriptor close-on-exec if it is open and not marked yet. Async-signal-safe: `fcntl` only.
-fn mark_close_on_exec(fd: c_int) {
-    // SAFETY: `fcntl` on a descriptor number that may not be open only returns an error (EBADF).
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
-        // SAFETY: as above; sets a flag on an open descriptor.
-        unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
-    }
-}
-
-/// Most descriptors listed at once in a child before exec; a child with more is swept by number instead.
-const LISTED_DESCRIPTORS: usize = 1024;
 
 /// Makes the child of `command` get only descriptors 0–2 (S19), however the supervisor's descriptors were made: in
 /// the child, after fork and before exec, every descriptor above 2 is marked close-on-exec, so exec closes it.
@@ -272,7 +259,8 @@ const LISTED_DESCRIPTORS: usize = 1024;
 /// Descriptors already close-on-exec stay so: the standard library's pipe that reports a failed exec still works.
 ///
 /// The cost is a fork instead of `posix_spawn` and, in the child, one listing of its descriptors
-/// (`proc_pidinfo(PROC_PIDLISTFDS)`) and one `fcntl` for each.
+/// (`proc_pidinfo(PROC_PIDLISTFDS)`) and one `fcntl` for each. The sweep itself is `devtab_fds`'s, the same one
+/// `devtab-git` makes before it execs the server's git.
 pub fn pass_only_standard_descriptors(command: &mut std::process::Command) {
     use std::os::unix::process::CommandExt as _;
     // SAFETY: the closure runs in the child between fork and exec, where the process has one thread and only
@@ -280,46 +268,9 @@ pub fn pass_only_standard_descriptors(command: &mut std::process::Command) {
     // buffer on its own stack; no lock, no allocation), `getdtablesize` (`getrlimit`) and `fcntl`.
     unsafe {
         command.pre_exec(|| {
-            mark_all_above_stderr_close_on_exec();
+            devtab_fds::mark_all_above_stderr_close_on_exec();
             Ok(())
         });
-    }
-}
-
-/// The child's side of [`pass_only_standard_descriptors`]: the descriptors the system lists, or, when the listing
-/// fails or may be cut short, every number up to the table's size.
-fn mark_all_above_stderr_close_on_exec() {
-    let mut listed = [libc::proc_fdinfo {
-        proc_fd: 0,
-        proc_fdtype: 0,
-    }; LISTED_DESCRIPTORS];
-    let size = size_of::<libc::proc_fdinfo>();
-    // SAFETY: `getpid` cannot fail.
-    let pid = unsafe { libc::getpid() };
-    // SAFETY: `listed` is a writable array of `LISTED_DESCRIPTORS` plain structures; `proc_pidinfo` writes at most
-    // the size given and returns the number of bytes written (or 0 / -1 on failure).
-    let written = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDLISTFDS,
-            0,
-            listed.as_mut_ptr().cast::<c_void>(),
-            c_int::try_from(LISTED_DESCRIPTORS * size).unwrap_or(c_int::MAX),
-        )
-    };
-    let count = usize::try_from(written).unwrap_or(0) / size;
-    if count > 0 && count < LISTED_DESCRIPTORS {
-        for info in &listed[..count] {
-            if info.proc_fd > 2 {
-                mark_close_on_exec(info.proc_fd);
-            }
-        }
-    } else {
-        // SAFETY: `getdtablesize` cannot fail.
-        let max = unsafe { libc::getdtablesize() };
-        for fd in 3..max {
-            mark_close_on_exec(fd);
-        }
     }
 }
 

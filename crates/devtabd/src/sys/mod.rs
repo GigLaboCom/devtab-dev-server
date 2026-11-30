@@ -1,7 +1,8 @@
 //! Everything the supervisor needs from the operating system, behind one boundary. The companion is built for macOS
 //! today and is meant for Linux and Windows later: the rest of the supervisor uses only the names this module
-//! exports, and each system has one implementation file — `macos.rs` now. The implementation is the only place in
-//! the companion with `unsafe` code.
+//! exports, and each system has one implementation file — `macos.rs` now. The implementation is the supervisor's only
+//! module with `unsafe` code; the sweep of descriptors it makes in a child before exec is the crate `devtab-fds`'s,
+//! which `devtab-git` (the server's git) shares.
 //!
 //! The interface:
 //!

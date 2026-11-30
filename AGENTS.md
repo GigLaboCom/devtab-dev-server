@@ -51,10 +51,11 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 - **What depends on the operating system sits behind one boundary.** System calls: `crates/devtabd/src/sys/`
   (`mod.rs` names the interface, `macos.rs` implements it; the registration of "Open With" and of links too, behind
   `sys::Registrar`); the helper's application bundles: `packaging/app/open/`, `packaging/app/link/` and `crates/devtab-open/src/cocoa.rs`; paths, the launchd agent and the browsers' host
-  manifests: `crates/devtab-companion-api/src/platform/`. Nothing outside them names a system's paths or calls. Linux and Windows come later
+  manifests: `crates/devtab-companion-api/src/platform/`; the sweep of descriptors: `crates/devtab-fds/src/`. Nothing outside them names a system's paths or calls. Linux and Windows come later
   as new implementation files (D41).
-- **`unsafe` lives in `crates/devtabd/src/sys/macos.rs` and in the helper's Cocoa module
-  `crates/devtab-open/src/cocoa.rs` only**; every other crate and module forbids it.
+- **`unsafe` lives in `crates/devtabd/src/sys/macos.rs`, in the helper's Cocoa module
+  `crates/devtab-open/src/cocoa.rs` and in the sweep of descriptors `crates/devtab-fds/src/macos.rs` only** (the
+  sweep is shared by `devtabd`'s children and `devtab-git`, so it has one place); every other crate and module forbids it.
 - **Help is part of a command.** Every command and flag has help with examples, what it changes, how to undo it;
   `docs/commands.md`, `docs/api.md`, `man/` and `completions/` are generated (`cargo run -p xtask -- gen-docs`) and
   checked by `script/check`.

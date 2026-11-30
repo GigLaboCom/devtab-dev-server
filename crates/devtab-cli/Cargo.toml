@@ -19,6 +19,7 @@ dev = []
 [dependencies]
 devtab-companion-api.workspace = true
 devtab-server-client.workspace = true
+devtab-fds.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

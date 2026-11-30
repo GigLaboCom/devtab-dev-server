@@ -3,6 +3,7 @@ members = [
   "crates/devtab-companion-api",
   "crates/devtab-server-client",
   "crates/devtab-server",
+  "crates/devtab-fds",
   "crates/devtabd",
   "crates/devtab-host",
   "crates/devtab-cli",
@@ -27,6 +28,7 @@ devtab-server-client = { path = "crates/devtab-server-client" }
 devtab-server = { path = "crates/devtab-server" }
 devtab-cli = { path = "crates/devtab-cli" }
 devtab-host = { path = "crates/devtab-host" }
+devtab-fds = { path = "crates/devtab-fds" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 schemars = "=1.2.3"
@@ -62,8 +64,8 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std
 
 [workspace.lints.rust]
 # Forbidden in every crate but devtabd, which allows it in one audited module (src/sys/macos.rs, the macOS side of
-# its system boundary), and devtab-open, which allows it in its Cocoa module (src/cocoa.rs); each other crate root
-# forbids it again.
+# its system boundary), devtab-open, which allows it in its Cocoa module (src/cocoa.rs), and devtab-fds, the sweep of
+# descriptors devtabd and devtab-git share (src/macos.rs); each other crate root forbids it again.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

@@ -1368,6 +1368,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "devtab-companion-api",
+ "devtab-fds",
  "devtab-server-client",
  "serde",
  "serde_json",
@@ -1381,6 +1382,13 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "devtab-fds"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -1448,6 +1456,7 @@ name = "devtabd"
 version = "0.1.0"
 dependencies = [
  "devtab-companion-api",
+ "devtab-fds",
  "devtab-server",
  "devtab-server-client",
  "gix",

@@ -16,6 +16,7 @@ dev = []
 devtab-companion-api.workspace = true
 devtab-server-client.workspace = true
 devtab-server.workspace = true
+devtab-fds.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

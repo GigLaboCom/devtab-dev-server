@@ -1,5 +1,6 @@
 //! `devtab`, the companion's command line: setup, projects, state and diagnosis. It talks to the supervisor over
-//! `admin.sock`; it never talks to the browser's socket or to the server.
+//! `admin.sock`; it never talks to the browser's socket or to the server. Under its second name `devtab-git` it is the
+//! server's git (`server_git`).
 
 #![forbid(unsafe_code)]
 
@@ -9,5 +10,6 @@ pub mod elevate;
 pub mod help;
 pub mod install;
 pub mod run;
+pub mod server_git;
 
 pub use cli::command;
