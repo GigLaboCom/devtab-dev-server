@@ -825,8 +825,9 @@ pub fn server_git_lines(s: &devtab_companion_api::admin::ServerGitShown) -> Vec<
             None => out.push(format!("[server] git = \"{value}\" in config.toml.")),
         }
     }
-    if let Some(problem) = &s.problem {
-        out.push(format!("The server is not started: {problem}."));
+    // After a change the restart above is the way out; the refusal's own advice would repeat it.
+    if let (Some(problem), false) = (&s.problem, s.changed) {
+        out.push(format!("Refused: {problem}."));
     }
     out
 }

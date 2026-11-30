@@ -744,7 +744,7 @@ fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
     assert_eq!(code, 0, "{shown}");
     assert!(
         shown.contains("runs git through devtab-git")
-            && shown.contains("The server is not started: devtab-git is missing"),
+            && shown.contains("Refused: devtab-git is missing next to devtabd"),
         "{shown}"
     );
 
@@ -758,7 +758,8 @@ fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
                 "The companion is running and started through devtab-git: restart it with `devtab stop`, then \
                  `devtab start`."
             )
-            && switched.contains("To undo: devtab server git --use devtab-git"),
+            && switched.contains("To undo: devtab server git --use devtab-git")
+            && !switched.contains("Refused"),
         "{switched}"
     );
     let config = std::fs::read_to_string(state.join("config.toml")).unwrap();
