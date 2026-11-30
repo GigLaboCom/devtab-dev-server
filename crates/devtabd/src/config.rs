@@ -2,7 +2,8 @@
 //! project added again gets its id back), the trusted folders, the environment captured from the login shell and
 //! what the person added to it (`devtab env path-add`, `devtab env keep`, also per project), the server binary (no
 //! longer used) and how the server runs git (`[server] git`), the deletion policy, the permissions to push
-//! (`[push_allowed]`), the setting of open files (`[files]`). Versioned. The open files themselves are kept apart, in `open-files.json` (`crate::open_files`).
+//! (`[push_allowed]`), the setting of open files (`[files]`), the person's own secret names and exceptions
+//! (`[secrets]`). Versioned. The open files themselves are kept apart, in `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::admin::{
     BrowserKind, ExtensionChannel, LinkOutside, ServerGit, WhenClosed,
@@ -54,6 +55,9 @@ pub struct Config {
     /// read-only (`read`); `devtab files policy` changes it.
     #[serde(default, skip_serializing_if = "FilesSection::is_default")]
     pub files: FilesSection,
+    /// The person's own secret names and exceptions (`devtab secrets add|except`), besides the built-in list.
+    #[serde(default, skip_serializing_if = "SecretsSection::is_default")]
+    pub secrets: SecretsSection,
     /// The browser an opening starts when no page is connected (`devtab browser set`); unset parts are found.
     #[serde(default, skip_serializing_if = "BrowserSection::is_default")]
     pub browser: BrowserSection,
@@ -180,6 +184,30 @@ pub struct FilesSection {
 impl FilesSection {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// `[secrets]`: name patterns of files that are secrets besides the built-in ones (`names`), and names that are not
+/// secrets even where a pattern matches (`except`) — the syntax of the built-in list (`policy::secrets`), as typed,
+/// compared folded. Changed only from the command line (`devtab secrets`); read at every use, so a change applies at
+/// once. Names only: the secret places of open files (`~/.ssh`, …) stay secret whatever `except` says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretsSection {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except: Vec<String>,
+}
+
+impl SecretsSection {
+    pub fn is_default(&self) -> bool {
+        self.names.is_empty() && self.except.is_empty()
+    }
+
+    /// The effective list: built-in, plus these, less the exceptions.
+    pub fn effective(&self) -> crate::policy::secrets::SecretNames {
+        crate::policy::secrets::SecretNames::new(&self.names, &self.except)
     }
 }
 
@@ -316,6 +344,7 @@ impl Default for Config {
             history_exclude: BTreeMap::new(),
             push_allowed: BTreeMap::new(),
             files: FilesSection::default(),
+            secrets: SecretsSection::default(),
             browser: BrowserSection::default(),
             integration: IntegrationSection::default(),
         }
@@ -398,6 +427,30 @@ impl Config {
                 "config.toml: [integration.open_with] types must be 1 to 200 file name extensions (md, txt) or *"
                     .into(),
             ));
+        }
+        for (key, list) in [
+            ("names", &config.secrets.names),
+            ("except", &config.secrets.except),
+        ] {
+            if list.len() > crate::policy::secrets::MAX_PATTERNS {
+                return Err(ConfigError(format!(
+                    "config.toml: [secrets] {key} has more than {} patterns",
+                    crate::policy::secrets::MAX_PATTERNS
+                )));
+            }
+            for p in list {
+                if let Err(e) = crate::policy::secrets::check_pattern(p) {
+                    return Err(ConfigError(format!(
+                        "config.toml: [secrets] {key}: {:?}: {}",
+                        p, e.0
+                    )));
+                }
+                if p.trim() != p {
+                    return Err(ConfigError(format!(
+                        "config.toml: [secrets] {key}: {p:?} has spaces around it"
+                    )));
+                }
+            }
         }
         Ok(config)
     }
@@ -700,6 +753,35 @@ mod tests {
         for bad in [
             "version = 1\n[server]\ngit = \"/usr/bin/git\"\n",
             "version = 1\n[server]\ngit = true\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_person_s_secret_names_round_trip_and_are_checked_as_the_built_in_ones() {
+        assert!(
+            !toml::to_string_pretty(&Config::default())
+                .unwrap()
+                .contains("secrets")
+        );
+        let mut c = Config::default();
+        c.secrets.names.push("*.vault".into());
+        c.secrets.except.push("public.vault".into());
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("[secrets]"), "{text}");
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        assert!(c.secrets.effective().is_secret("prod.vault"));
+        assert!(!c.secrets.effective().is_secret("public.vault"));
+        for bad in [
+            "version = 1\n[secrets]\nnames = [\"\"]\n",
+            "version = 1\n[secrets]\nnames = [\"a/b\"]\n",
+            "version = 1\n[secrets]\nexcept = [\"*.a*\"]\n",
+            "version = 1\n[secrets]\nexcept = [\"*\"]\n",
+            "version = 1\n[secrets]\nnames = [\" x \"]\n",
+            "version = 1\n[secrets]\nnames = [\"a\\u0001\"]\n",
+            "version = 1\n[secrets]\nnames = \"*.vault\"\n",
+            "version = 1\n[secrets]\nadd = [\"*.vault\"]\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }

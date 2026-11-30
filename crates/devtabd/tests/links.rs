@@ -351,6 +351,38 @@ fn a_secret_is_not_found_without_a_window_whether_or_not_it_exists() {
     );
 }
 
+/// The secret names in effect decide for links too: a pattern of the person's refuses a link as a missing file,
+/// also inside a project; a template (`.env.example`) of a project opens as that project's file.
+#[test]
+fn a_link_follows_the_secret_names_in_effect() {
+    let (h, confirmer) = harness("link-secret-names", LinkOutside::Refuse, []);
+    let page = h.page(5, Some(EXT));
+    page.focused(true, 1_000);
+    let template = h.root.join(".env.example");
+    std::fs::write(&template, "X=\n").unwrap();
+    let (target, _, _, _) = opened(&link(&h, &to(&template.canonicalize().unwrap())));
+    assert_eq!(target, "project");
+    page.open_requested();
+    let answer = h.admin_no_tty(
+        AdminRequest::SecretsAdd {
+            pattern: "*.vault".into(),
+            remove: false,
+        },
+        None,
+    );
+    assert!(matches!(answer, AdminResponse::Ok { .. }), "{answer:?}");
+    let vault = h.root.join("prod.vault");
+    std::fs::write(&vault, "TOKEN=1\n").unwrap();
+    h.clock.advance(2_000);
+    let missing = refusal(&link(&h, &to(&h.root.join("never-there.md"))));
+    h.clock.advance(2_000);
+    assert_eq!(
+        refusal(&link(&h, &to(&vault.canonicalize().unwrap()))),
+        missing
+    );
+    assert!(confirmer.shown().is_empty());
+}
+
 /// §4.2 row 3: files that run by themselves — refused (as `not-found`), also with `confirm`.
 #[test]
 fn a_file_that_runs_by_itself_is_refused() {

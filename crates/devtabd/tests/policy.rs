@@ -3694,3 +3694,384 @@ mod pause {
         assert!(!restart().writes_paused());
     }
 }
+
+/// Secret names (`policy::secrets`): templates such as `.env.example` are not secrets; the person's own patterns and
+/// exceptions (`devtab secrets`, `[secrets]` in config.toml) apply at once to every rule that asks — the read flag,
+/// the write policy, the companion's copies — and only the command line changes them; each refusal of a pattern.
+mod secret_names {
+    use super::*;
+    use common::FakeServer;
+    use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+    use devtab_server_client::Command;
+
+    const ANY_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    fn hash(h: &Harness, path: &str) -> String {
+        h.result("file.read", params(path))["hash"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn save(h: &Harness, path: &str, text: &str) -> String {
+        let base = hash(h, path);
+        h.code(
+            "file.save",
+            json!({"project": PROJECT, "path": path, "baseHash": base, "text": text}),
+        )
+    }
+
+    fn writes_sent(server: &FakeServer) -> Vec<String> {
+        server
+            .calls()
+            .into_iter()
+            .filter(|c| Command::WRITES.contains(&c.as_str()))
+            .collect()
+    }
+
+    fn flag(h: &Harness, folder: &str, name: &str) -> Value {
+        h.result("tree.list", params(folder))["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is not listed in {folder:?}"))["secret"]
+            .clone()
+    }
+
+    fn add(pattern: &str, remove: bool) -> AdminRequest {
+        AdminRequest::SecretsAdd {
+            pattern: pattern.into(),
+            remove,
+        }
+    }
+
+    fn except(pattern: &str, remove: bool) -> AdminRequest {
+        AdminRequest::SecretsExcept {
+            pattern: pattern.into(),
+            remove,
+        }
+    }
+
+    fn ok(h: &Harness, request: AdminRequest) -> Value {
+        match h.admin_no_tty(request, None) {
+            AdminResponse::Ok { result } => result,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The baseline of a project opened now copies these untracked files (when it may).
+    fn baseline_of(h: &Harness, rels: &[&str]) -> Vec<String> {
+        let status: Vec<Value> = rels
+            .iter()
+            .map(|r| json!({"path": h.root.join(r), "unstaged": "untracked"}))
+            .collect();
+        let server = h.server.clone();
+        h.server.set_answer(move |c| {
+            if matches!(c, Command::VcsStatus) {
+                return Ok(Value::Array(status.clone()));
+            }
+            if let Some(answer) = server.write_answer(c) {
+                return answer;
+            }
+            FakeServer::default_answer(c)
+        });
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        let mut paths: Vec<String> = h
+            .sup
+            .snapshots
+            .points(PROJECT)
+            .into_iter()
+            .map(|p| p.path)
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    #[test]
+    fn a_template_is_read_written_and_copied_and_env_prod_stays_a_secret() {
+        let h = Harness::mine("s-templates");
+        std::fs::write(h.root.join(".env.example"), "API_TOKEN=\n").unwrap();
+        std::fs::write(h.root.join(".env.prod"), "API_TOKEN=real\n").unwrap();
+        let copied = baseline_of(&h, &[".env.example", ".env.prod", "src/new.txt"]);
+        assert_eq!(copied, [".env.example", "src/new.txt"]);
+        assert_eq!(flag(&h, "", ".env.example"), false);
+        assert_eq!(flag(&h, "", ".env.prod"), true);
+        assert_eq!(
+            h.result("file.read", params(".env.example"))["secret"],
+            false
+        );
+        assert_eq!(h.result("file.read", params(".env.prod"))["secret"], true);
+        assert_eq!(save(&h, ".env.example", "API_TOKEN=\nDEBUG=\n"), "ok");
+        assert_eq!(
+            std::fs::read_to_string(h.root.join(".env.example")).unwrap(),
+            "API_TOKEN=\nDEBUG=\n"
+        );
+        assert_eq!(
+            h.code(
+                "file.create",
+                json!({"project": PROJECT, "path": "config/.env.sample", "text": "PORT=\n"})
+            ),
+            "ok"
+        );
+        h.server.clear();
+        for (method, p) in [
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": ".env.prod", "baseHash": hash(&h, ".env.prod"), "text": "x\n"}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": ".env.example", "to": ".env"}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": ".env.prod", "to": ".env.template"}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": ".env.example.local", "text": ""}),
+            ),
+        ] {
+            assert_eq!(h.code(method, p.clone()), "secret-file", "{method} {p}");
+        }
+        assert!(writes_sent(&h.server).is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn a_pattern_of_yours_makes_a_file_a_secret_in_every_place_at_once() {
+        let h = Harness::mine("s-yours");
+        std::fs::create_dir_all(h.root.join("cfg")).unwrap();
+        std::fs::write(h.root.join("cfg/prod.vault"), "TOKEN=1\n").unwrap();
+        assert_eq!(
+            h.result("file.read", params("cfg/prod.vault"))["secret"],
+            false
+        );
+        let shown = ok(&h, add("*.vault", false));
+        assert_eq!(shown["changed"], true);
+        assert!(
+            shown["patterns"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"pattern": "*.vault", "from": "yours"})),
+            "{shown}"
+        );
+        // Without a restart: the flags, every write, the copies.
+        assert_eq!(flag(&h, "cfg", "prod.vault"), true);
+        assert_eq!(
+            h.result("file.read", params("cfg/prod.vault"))["secret"],
+            true
+        );
+        h.server.clear();
+        for (method, p) in [
+            (
+                "file.save",
+                json!({"project": PROJECT, "path": "cfg/prod.vault", "baseHash": ANY_HASH, "text": "x\n"}),
+            ),
+            (
+                "file.create",
+                json!({"project": PROJECT, "path": "staging.VAULT", "text": ""}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "cfg/prod.vault", "to": "cfg/prod.txt"}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "src/new.txt", "to": "src/new.vault"}),
+            ),
+            (
+                "file.rename",
+                json!({"project": PROJECT, "from": "cfg", "to": "config"}),
+            ),
+        ] {
+            assert_eq!(h.code(method, p.clone()), "secret-file", "{method} {p}");
+        }
+        assert!(writes_sent(&h.server).is_empty(), "{:?}", h.server.calls());
+        assert_eq!(
+            baseline_of(&h, &["cfg/prod.vault", "src/new.txt"]),
+            ["src/new.txt"]
+        );
+        // Taken back: writable again, at once.
+        assert_eq!(ok(&h, add("*.vault", true))["changed"], true);
+        assert_eq!(
+            h.result("file.read", params("cfg/prod.vault"))["secret"],
+            false
+        );
+        assert_eq!(save(&h, "cfg/prod.vault", "TOKEN=2\n"), "ok");
+    }
+
+    #[test]
+    fn an_exception_of_yours_un_secrets_a_name_and_doctor_warns_about_a_built_in_one() {
+        let h = Harness::mine("s-except");
+        assert_eq!(ok(&h, except(".env", false))["changed"], true);
+        assert_eq!(h.result("file.read", params(".env"))["secret"], false);
+        assert_eq!(flag(&h, "", ".env"), false);
+        assert_eq!(save(&h, ".env", "API_TOKEN=changed\n"), "ok");
+        assert_eq!(
+            std::fs::read_to_string(h.root.join(".env")).unwrap(),
+            "API_TOKEN=changed\n"
+        );
+        // Other built-in names stay secrets.
+        assert_eq!(h.result("file.read", params("keys/id_rsa"))["secret"], true);
+        let checks = ok(&h, AdminRequest::Doctor);
+        let lines: Vec<(String, String)> = checks
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["name"] == "secret names")
+            .map(|c| {
+                (
+                    c["level"].as_str().unwrap().to_owned(),
+                    c["detail"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[0].0, "ok");
+        assert!(
+            lines[0]
+                .1
+                .contains("yours: no patterns, 1 exception (.env)"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[1].0, "warn");
+        assert!(
+            lines[1]
+                .1
+                .starts_with("your exception .env takes names from the built-in .env:"),
+            "{lines:?}"
+        );
+        // An exception of yours wins over a pattern of yours; one that touches no built-in name is no warning.
+        ok(&h, add("*.vault", false));
+        ok(&h, except("public.vault", false));
+        std::fs::write(h.root.join("public.vault"), "x\n").unwrap();
+        assert_eq!(
+            h.result("file.read", params("public.vault"))["secret"],
+            false
+        );
+        let warnings = ok(&h, AdminRequest::Doctor)
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["name"] == "secret names" && c["level"] == "warn")
+            .count();
+        assert_eq!(warnings, 1);
+        assert_eq!(ok(&h, except(".env", true))["changed"], true);
+        assert_eq!(
+            h.code(
+                "file.save",
+                json!({"project": PROJECT, "path": ".env", "baseHash": hash(&h, ".env"), "text": "x\n"})
+            ),
+            "secret-file"
+        );
+    }
+
+    #[test]
+    fn the_page_cannot_see_or_change_the_list() {
+        let h = Harness::mine("s-page");
+        for method in [
+            "secrets.list",
+            "secrets.add",
+            "secrets.except",
+            "secrets.set",
+            "config.set",
+            "settings.secrets",
+        ] {
+            assert_eq!(
+                h.code(method, json!({"pattern": ".env"})),
+                "unknown-method",
+                "{method}"
+            );
+        }
+        assert!(
+            devtabd::policy::allowlist::method_names()
+                .iter()
+                .all(|m| !m.to_lowercase().contains("secret")),
+            "{:?}",
+            devtabd::policy::allowlist::method_names()
+        );
+        assert!(devtabd::state::lock(&h.sup.config).secrets.is_default());
+    }
+
+    #[test]
+    fn each_bad_pattern_and_each_change_out_of_place_is_refused_and_changes_nothing() {
+        let h = Harness::mine("s-refused");
+        let code = |request| {
+            let answer = h.admin_no_tty(request, None);
+            h.admin_code(&answer)
+        };
+        ok(&h, add("*.vault", false));
+        ok(&h, except("public.vault", false));
+        let before = std::fs::read_to_string(h.sup.layout.config()).unwrap();
+        for bad in [
+            "",
+            "  ",
+            "*",
+            "..",
+            "cfg/prod.vault",
+            "cfg\\x",
+            "*.a*",
+            "a\u{1}b",
+            "a\u{202E}b",
+        ] {
+            assert_eq!(code(add(bad, false)), "invalid", "{bad:?}");
+            assert_eq!(code(except(bad, false)), "invalid", "{bad:?}");
+        }
+        assert_eq!(code(add(&"x".repeat(129), false)), "invalid");
+        // Not in the list taken from; built in; in the other list.
+        assert_eq!(code(add("*.other", true)), "not-found");
+        let message = |request| match h.admin_no_tty(request, None) {
+            AdminResponse::Error { message, .. } => message,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            message(add(".env", true)),
+            "`.env` is a built-in secret pattern and cannot be removed; `devtab secrets except .env` makes the names \
+             it matches not secret"
+        );
+        assert_eq!(
+            message(except(".env.example", true)),
+            "`.env.example` is a built-in exception and cannot be removed; `devtab secrets add .env.example` makes \
+             it a secret again"
+        );
+        assert_eq!(
+            message(add("*.other", true)),
+            "`*.other` is not one of your patterns; `devtab secrets list` shows them"
+        );
+        assert_eq!(
+            message(except("*.VAULT", false)),
+            "`*.VAULT` is one of your patterns; take it back first with `devtab secrets add --remove '*.VAULT'`"
+        );
+        assert_eq!(code(add(".env", true)), "not-found");
+        assert_eq!(code(except(".env.example", true)), "not-found");
+        assert_eq!(code(except("*.VAULT", false)), "invalid");
+        assert_eq!(code(add("PUBLIC.vault", false)), "invalid");
+        // Already there (also folded, or built in): ok, nothing written.
+        for request in [
+            add("*.VAULT", false),
+            add(".env", false),
+            except(".env.sample", false),
+        ] {
+            assert_eq!(ok(&h, request)["changed"], false);
+        }
+        assert_eq!(
+            std::fs::read_to_string(h.sup.layout.config()).unwrap(),
+            before
+        );
+        // At most 100 patterns in a list.
+        for i in 1..100 {
+            ok(&h, add(&format!("p{i}.vault"), false));
+        }
+        assert_eq!(code(add("p100.vault", false)), "invalid");
+        // The journal counts, never names a pattern.
+        let lines = h.journal();
+        assert!(
+            lines.iter().any(|l| l.contains("\"secrets-add\"")),
+            "{lines:?}"
+        );
+        assert!(lines.iter().all(|l| !l.contains("vault")), "{lines:?}");
+    }
+}

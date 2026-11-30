@@ -94,7 +94,7 @@ fn decode_point(s: &str) -> Option<(String, u64)> {
 }
 
 fn summary(call: &Call, f: &FileEntry) -> OpenFileSummary {
-    let (mode, reason) = f.effective(call.sup.executes_policy());
+    let (mode, reason) = call.sup.file_mode(f);
     OpenFileSummary {
         file: f.id.clone(),
         name: f.name(),
@@ -210,7 +210,7 @@ pub fn read(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         bom: utf8 && bytes.starts_with(b"\xEF\xBB\xBF"),
         line_ending: line_ending_of(&bytes, "utf-8"),
         large: false,
-        secret: f.secret,
+        secret: f.is_secret(&call.sup.secret_names()),
         protected: f.executes,
     })
 }
@@ -223,7 +223,7 @@ fn writable_entry(call: &Call) -> Result<FileEntry, ErrorBody> {
     let f = sup
         .open_file(&id)
         .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "no such open file"))?;
-    let (mode, reason) = f.effective(sup.executes_policy());
+    let (mode, reason) = sup.file_mode(&f);
     if mode == FileMode::Read {
         return Err(not_editable(reason));
     }
@@ -440,7 +440,7 @@ pub fn history_content(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let (_, bytes) = point_bytes(call, f, &p.point)?;
     to_value(&HistoryContent {
         text: text_of(&bytes).0,
-        secret: f.secret,
+        secret: f.is_secret(&call.sup.secret_names()),
     })
 }
 

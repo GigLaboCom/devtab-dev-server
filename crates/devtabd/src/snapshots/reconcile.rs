@@ -43,7 +43,9 @@ pub fn run(
     for rel in candidates.into_iter().take(super::MAX_AUTOMATIC_FILES) {
         match read_for_copy(&at.root, &rel, &sup.limits) {
             OnDisk::File { bytes, mtime_ms } => {
-                if mtime_ms >= seen_ms && exclude::left_out(&rel, &at.patterns).is_none() {
+                if mtime_ms >= seen_ms
+                    && exclude::left_out(&rel, &at.patterns, &at.secrets).is_none()
+                {
                     let c = copy(sup, at, &rel, &bytes, CHANGED, "reconcile", &mut last);
                     if c == super::Copied::Kept {
                         paths += 1;
@@ -56,7 +58,7 @@ pub fn run(
             OnDisk::Other => other.push(rel),
             OnDisk::Missing => {
                 let known_file = known.regular.contains_key(&rel) && !known.gone.contains(&rel);
-                if known_file && exclude::left_out(&rel, &at.patterns).is_none() {
+                if known_file && exclude::left_out(&rel, &at.patterns, &at.secrets).is_none() {
                     let recorded = sup.snapshots.record(
                         &at.id,
                         &rel,

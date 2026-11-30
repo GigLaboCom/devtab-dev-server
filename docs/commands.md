@@ -28,6 +28,10 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab files list`](#devtab-files-list)
   - [`devtab files forget`](#devtab-files-forget)
   - [`devtab files policy`](#devtab-files-policy)
+- [`devtab secrets`](#devtab-secrets)
+  - [`devtab secrets list`](#devtab-secrets-list)
+  - [`devtab secrets add`](#devtab-secrets-add)
+  - [`devtab secrets except`](#devtab-secrets-except)
 - [`devtab browser`](#devtab-browser)
   - [`devtab browser detect`](#devtab-browser-detect)
   - [`devtab browser set`](#devtab-browser-set)
@@ -86,6 +90,7 @@ Commands by group:
   Environment:      env capture, env show, env path-add, env keep
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
+  Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
   Diagnosing:       doctor (--commit), journal, about
@@ -116,6 +121,8 @@ Commands:
                    read-only
   files            The files you opened with `devtab open`: list them, forget them, choose whether
                    files that run by themselves are writable
+  secrets          Which file names are secrets: the built-in list, your own patterns, and names
+                   that are not secrets
   browser          The browser `devtab open` starts when no DevTab.Dev page is open: find it, set
                    it, show it
   integrate        How the companion meets your system: Finder's Open With, links devtab://, and
@@ -1142,6 +1149,158 @@ Examples:
   $ devtab files policy
 
 Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.
+```
+
+## devtab secrets
+
+```text
+The companion knows a secret by its file name only. A secret is shown to the page read-only and
+flagged, never written from the page (saved, created, renamed to or from, deleted, restored), left
+out of the companion's automatic copies; an open file with such a name opens read-only (reason
+secret), and a link to one is refused like a missing file. The built-in list: .env, .env.*, *.pem,
+*.key, *.p12, *.pfx, *.keystore, *.jks, id_rsa*, id_ed25519*, id_ecdsa*, .npmrc, .pypirc, .netrc,
+.git-credentials, credentials.json, *.tfvars; templates without values are not secrets:
+.env.example, .env.sample, .env.template, .env.dist, .env.*.example. Names are compared without
+case; `*` stands for any run of characters.
+
+  devtab secrets list     the list in effect, and where each pattern comes from
+  devtab secrets add      make files with a name of your own secrets (--remove takes it back)
+  devtab secrets except   make a name not a secret even where a pattern matches (--remove takes it
+  back)
+
+Which wins, from the first: your exceptions, your patterns, the built-in exceptions, the built-in
+patterns. The page can neither see nor change your lists. Exceptions apply to names only: files in
+secret places (~/.ssh, ~/.gnupg, ~/.aws, the keychains, …) stay secret. A secret written into
+another file is not found by its name: catch it with your repository's hooks (pre-commit, pre-push
+with gitleaks or similar), which a commit and a push from the page run.
+
+What changes on this machine: `add` and `except` write `[secrets]` in config.toml; the change
+applies at once.
+
+To undo: the same command with --remove.
+
+Usage: devtab secrets <COMMAND>
+
+Commands:
+  list    Print the secret names in effect, and where each pattern comes from
+  add     Make files with a name of your own secrets, or take such a pattern back
+  except  Make a name not a secret even where a pattern matches, or take such an exception back
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab secrets list
+  $ devtab secrets add '*.vault'
+  $ devtab secrets except public.vault
+  $ devtab secrets add --remove '*.vault'
+
+Exit codes: 0 done; 1 the pattern is refused or not in your list, or config.toml could not be
+written; 4 the companion is not running.
+```
+
+### devtab secrets list
+
+```text
+Prints every pattern of the list in effect — built-in, built-in exception, yours, your exception —
+and, for an exception of yours, the built-in patterns it takes names from.
+
+Changes nothing.
+
+Usage: devtab secrets list
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab secrets list
+
+Exit codes: 0 printed; 4 the companion is not running.
+```
+
+### devtab secrets add
+
+```text
+Adds a name pattern to your own secrets: a file name, or a name with one `*` for any run of
+characters, compared without case, in every folder. Refused: an empty pattern, a path (/ or \),
+control or invisible characters, more than one `*`, `*` alone, more than 128 characters, more than
+100 patterns. A pattern of yours wins over a built-in exception: `devtab secrets add .env.example`
+makes templates secrets again.
+
+From now on such files are read-only for the page, never written from it, left out of the
+companion's automatic copies (copies kept before stay until they age out or `devtab history purge`),
+open read-only when you open them (also those open now), and a link to one is refused. A built-in
+pattern cannot be removed: `devtab secrets except` makes the names it matches not secret.
+
+What changes on this machine: `[secrets] names` in config.toml.
+
+To undo: the same command with --remove.
+
+Usage: devtab secrets add [OPTIONS] <PATTERN>
+
+Arguments:
+  <PATTERN>
+          A file name, or a name pattern with one `*` for any run of characters (`*.vault`,
+          `prod-*`); compared without case, in any folder. Quote it in the shell
+
+Options:
+      --remove
+          Take the pattern away from your list instead
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Make every file ending in .vault a secret, in every project:
+  $ devtab secrets add '*.vault'
+
+  Take it back:
+  $ devtab secrets add --remove '*.vault'
+
+Exit codes: 0 done; 1 the pattern is refused, is one of your exceptions or not one of your patterns,
+or config.toml could not be written; 4 the companion is not running.
+```
+
+### devtab secrets except
+
+```text
+Adds a name pattern to your exceptions, with the same syntax and checks as `devtab secrets add`.
+Your exceptions win over every pattern, built-in or yours: the page may then write such files in a
+writable project, and the companion's automatic copies keep them. Excepting a name a built-in
+pattern covers (.env, *.key, …) takes that protection away; `devtab doctor` warns about each such
+exception. Names only: files in secret places (~/.ssh, ~/.gnupg, ~/.aws, the keychains, …) stay
+secret, and an open file that opened read-only as a secret stays so until you open it again.
+
+What changes on this machine: `[secrets] except` in config.toml.
+
+To undo: the same command with --remove.
+
+Usage: devtab secrets except [OPTIONS] <PATTERN>
+
+Arguments:
+  <PATTERN>
+          A file name, or a name pattern with one `*` for any run of characters (`*.vault`,
+          `prod-*`); compared without case, in any folder. Quote it in the shell
+
+Options:
+      --remove
+          Take the pattern away from your list instead
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  A public file that a pattern of yours would cover:
+  $ devtab secrets except public.vault
+
+  Take it back:
+  $ devtab secrets except --remove public.vault
+
+Exit codes: 0 done; 1 the pattern is refused, is one of your patterns or not one of your exceptions,
+or config.toml could not be written; 4 the companion is not running.
 ```
 
 ## devtab browser

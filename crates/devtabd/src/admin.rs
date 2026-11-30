@@ -1,7 +1,8 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
 //! push-allow, push-forget, resume-requests, pause and resume of writing, doctor (and its dry run of a project's
-//! `pre-commit` hook), journal, open files (open, list, forget, policy), the browser an opening starts (detect, set,
+//! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
+//! except), the browser an opening starts (detect, set,
 //! show), what it does without a page and the system's
 //! entries "Open With" and links (integrate: status, on, off), stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
@@ -18,7 +19,8 @@ use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    OpenFileLine, PauseShown, PausedLine, ProjectLine, ServerGit, ServerGitShown, Status,
+    OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom, SecretPattern, SecretsShown,
+    ServerGit, ServerGitShown, Status,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use serde_json::{Value, json};
@@ -248,6 +250,29 @@ pub fn handle(
             }
             ("files-policy", answer)
         }
+        AdminRequest::SecretsList => ("secrets-list", secrets(sup, None)),
+        AdminRequest::SecretsAdd { pattern, remove }
+        | AdminRequest::SecretsExcept { pattern, remove } => {
+            let except = matches!(request, AdminRequest::SecretsExcept { .. });
+            let answer = secrets(sup, Some((pattern, except, *remove)));
+            // The journal counts the lists; it never names a pattern (one may name a project or a customer).
+            let config = lock(&sup.config);
+            note = Some((
+                None,
+                None,
+                json!({"remove": remove, "changed": matches!(&answer, AdminResponse::Ok { result } if result["changed"] == true),
+                       "names": config.secrets.names.len(), "except": config.secrets.except.len()}),
+            ));
+            drop(config);
+            (
+                if except {
+                    "secrets-except"
+                } else {
+                    "secrets-add"
+                },
+                answer,
+            )
+        }
         AdminRequest::ServerGit { git } => {
             let answer = server_git(sup, *git);
             if let AdminResponse::Ok { result } = &answer {
@@ -396,7 +421,7 @@ fn mode_word(mode: FileMode) -> &'static str {
 }
 
 fn file_line(sup: &Supervisor, f: &FileEntry) -> OpenFileLine {
-    let (mode, reason) = f.effective(sup.executes_policy());
+    let (mode, reason) = sup.file_mode(f);
     OpenFileLine {
         id: f.id.clone(),
         display_path: sup.display(&f.path),
@@ -460,6 +485,137 @@ fn files_policy(sup: &Supervisor, executes: Option<FileMode>) -> AdminResponse {
         executes: mode_word(after).into(),
         changed: after != before,
     })
+}
+
+/// The effective list of secret names in the order `devtab secrets list` prints it.
+fn secrets_shown(section: &crate::config::SecretsSection, changed: bool) -> SecretsShown {
+    use crate::policy::secrets::{NOT_SECRET_NAMES, SECRET_NAMES, unsecrets};
+    let line = |pattern: &str, from: SecretFrom, unsecrets: Vec<String>| SecretPattern {
+        pattern: pattern.to_owned(),
+        from,
+        unsecrets,
+    };
+    let mut patterns: Vec<SecretPattern> = SECRET_NAMES
+        .iter()
+        .map(|p| line(p, SecretFrom::BuiltIn, Vec::new()))
+        .collect();
+    patterns.extend(
+        NOT_SECRET_NAMES
+            .iter()
+            .map(|p| line(p, SecretFrom::BuiltInException, Vec::new())),
+    );
+    patterns.extend(
+        section
+            .names
+            .iter()
+            .map(|p| line(p, SecretFrom::Yours, Vec::new())),
+    );
+    patterns.extend(section.except.iter().map(|p| {
+        let taken = unsecrets(p).into_iter().map(str::to_owned).collect();
+        line(p, SecretFrom::YourException, taken)
+    }));
+    SecretsShown { patterns, changed }
+}
+
+/// `devtab secrets list|add|except`: shows the effective list, or adds a pattern to (or with `remove` takes one from)
+/// the person's own secret names (`except` false) or exceptions (`except` true). The page has no method for it.
+fn secrets(sup: &Supervisor, change: Option<(&str, bool, bool)>) -> AdminResponse {
+    use crate::policy::fold::fold;
+    use crate::policy::secrets::{MAX_PATTERNS, NOT_SECRET_NAMES, SECRET_NAMES, check_pattern};
+    let mut config = lock(&sup.config);
+    let Some((raw, except, remove)) = change else {
+        return ok(secrets_shown(&config.secrets, false));
+    };
+    let pattern = match check_pattern(raw) {
+        Ok(p) => p,
+        Err(e) => return error("invalid", format!("`{}` is refused: {}", raw.trim(), e.0)),
+    };
+    let folded = fold(&pattern);
+    let same = |p: &String| fold(p) == folded;
+    let quoted = shell_quote(&pattern);
+    let mut next = config.clone();
+    let (list, other, built_in, this, that) = if except {
+        (
+            &mut next.secrets.except,
+            &next.secrets.names,
+            NOT_SECRET_NAMES,
+            "exceptions",
+            "patterns",
+        )
+    } else {
+        (
+            &mut next.secrets.names,
+            &next.secrets.except,
+            SECRET_NAMES,
+            "patterns",
+            "exceptions",
+        )
+    };
+    if remove {
+        if !list.iter().any(same) {
+            let why = match (built_in.contains(&folded.as_str()), except) {
+                (true, false) => format!(
+                    "`{pattern}` is a built-in secret pattern and cannot be removed; \
+                     `devtab secrets except {quoted}` makes the names it matches not secret"
+                ),
+                (true, true) => format!(
+                    "`{pattern}` is a built-in exception and cannot be removed; \
+                     `devtab secrets add {quoted}` makes it a secret again"
+                ),
+                (false, _) => format!(
+                    "`{pattern}` is not one of your {this}; `devtab secrets list` shows them"
+                ),
+            };
+            return error("not-found", why);
+        }
+        list.retain(|p| !same(p));
+    } else if !list.iter().any(same) {
+        if other.iter().any(same) {
+            let (command, flag) = if except {
+                ("add", "--remove ")
+            } else {
+                ("except", "--remove ")
+            };
+            return error(
+                "invalid",
+                format!(
+                    "`{pattern}` is one of your {that}; take it back first with `devtab secrets {command} {flag}{quoted}`"
+                ),
+            );
+        }
+        if built_in.contains(&folded.as_str()) {
+            return ok(secrets_shown(&config.secrets, false));
+        }
+        if list.len() >= MAX_PATTERNS {
+            return error(
+                "invalid",
+                format!(
+                    "you have {MAX_PATTERNS} {this} already, the most there can be; remove one first"
+                ),
+            );
+        }
+        list.push(pattern);
+    }
+    let changed = next != *config;
+    if changed {
+        if let Err(e) = next.save(&sup.layout) {
+            return error("failed", format!("config.toml cannot be written: {e}"));
+        }
+        *config = next;
+    }
+    ok(secrets_shown(&config.secrets, changed))
+}
+
+/// A pattern as the person would type it again in a shell.
+fn shell_quote(pattern: &str) -> String {
+    if pattern
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        pattern.to_owned()
+    } else {
+        format!("'{}'", pattern.replace('\'', "'\\''"))
+    }
 }
 
 /// `devtab server git [--use devtab-git|direct]`: writes `[server] git`; this process keeps what it started with.
@@ -769,6 +925,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         )),
     }
     server_git_checks(sup, &mut checks);
+    secrets_checks(sup, &mut checks);
     match sup.server.trust_empty() {
         Some(true) => checks.push(check(
             "ok",
@@ -862,6 +1019,45 @@ fn server_git_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
                 setting.as_str(),
                 start.way.as_str(),
                 crate::server_git::RESTART
+            ),
+        ));
+    }
+}
+
+/// The secret names: the built-in list and the person's additions (ok), and a warning for each exception of the
+/// person's that takes names from a built-in pattern (an exception `.env` makes `.env` writable from the page).
+fn secrets_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
+    use crate::policy::secrets::{NOT_SECRET_NAMES, SECRET_NAMES, unsecrets};
+    let section = lock(&sup.config).secrets.clone();
+    let some = |list: &[String], one: &str, many: &str| match list.len() {
+        0 => format!("no {many}"),
+        1 => format!("1 {one} ({})", list[0]),
+        n => format!("{n} {many} ({})", list.join(", ")),
+    };
+    checks.push(check(
+        "ok",
+        "secret names",
+        format!(
+            "the built-in list ({} patterns, {} exceptions for templates such as .env.example); yours: {}, {};              `devtab secrets list` shows them",
+            SECRET_NAMES.len(),
+            NOT_SECRET_NAMES.len(),
+            some(&section.names, "pattern", "patterns"),
+            some(&section.except, "exception", "exceptions"),
+        ),
+    ));
+    for e in &section.except {
+        let taken = unsecrets(e);
+        if taken.is_empty() {
+            continue;
+        }
+        checks.push(check(
+            "warn",
+            "secret names",
+            format!(
+                "your exception {e} takes names from the built-in {}: the page may write such files and the \
+                 companion's copies keep them; `devtab secrets except --remove {}` takes it back",
+                taken.join(", "),
+                shell_quote(e)
             ),
         ));
     }

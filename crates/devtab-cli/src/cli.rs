@@ -65,6 +65,13 @@ pub enum Command {
     )]
     Files(FilesArgs),
     #[command(
+        about = h::SECRETS_ABOUT,
+        long_about = h::SECRETS_LONG,
+        after_long_help = h::SECRETS_AFTER,
+        subcommand_required = true
+    )]
+    Secrets(SecretsArgs),
+    #[command(
         about = h::BROWSER_ABOUT,
         long_about = h::BROWSER_LONG,
         after_long_help = h::BROWSER_AFTER,
@@ -353,6 +360,45 @@ pub struct FilesPolicyArgs {
     /// read-only (`read`); without it, print the setting
     #[arg(long, value_enum, value_name = "MODE")]
     pub executes: Option<ExecutesMode>,
+}
+
+#[derive(Debug, Args)]
+pub struct SecretsArgs {
+    #[command(subcommand)]
+    pub command: SecretsCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SecretsCommand {
+    #[command(
+        about = h::SECRETS_LIST_ABOUT,
+        long_about = h::SECRETS_LIST_LONG,
+        after_long_help = h::SECRETS_LIST_AFTER
+    )]
+    List,
+    #[command(
+        about = h::SECRETS_ADD_ABOUT,
+        long_about = h::SECRETS_ADD_LONG,
+        after_long_help = h::SECRETS_ADD_AFTER
+    )]
+    Add(SecretsPatternArgs),
+    #[command(
+        about = h::SECRETS_EXCEPT_ABOUT,
+        long_about = h::SECRETS_EXCEPT_LONG,
+        after_long_help = h::SECRETS_EXCEPT_AFTER
+    )]
+    Except(SecretsPatternArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SecretsPatternArgs {
+    /// A file name, or a name pattern with one `*` for any run of characters (`*.vault`, `prod-*`); compared without
+    /// case, in any folder. Quote it in the shell
+    #[arg(value_name = "PATTERN")]
+    pub pattern: String,
+    /// Take the pattern away from your list instead
+    #[arg(long)]
+    pub remove: bool,
 }
 
 #[derive(Debug, Args)]

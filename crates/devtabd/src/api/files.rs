@@ -4,7 +4,6 @@
 use super::tree::IgnoredLookup;
 use super::{Call, invalid_field, params, text_hash, to_value};
 use crate::policy::paths::{self, not_found};
-use crate::policy::secrets::is_secret;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{FileText, FindParams, FoundFile, LineEnding, PathParams};
 use devtab_server_client::types::{DocumentInfo, FileMatch, Probe};
@@ -180,7 +179,9 @@ pub fn read(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .rsplit('/')
         .next()
         .unwrap_or_default();
-    let secret = is_secret(canonical_leaf) || rel.leaf().is_some_and(is_secret);
+    let secrets = call.sup.secret_names();
+    let secret =
+        secrets.is_secret(canonical_leaf) || rel.leaf().is_some_and(|l| secrets.is_secret(l));
     to_value(&FileText {
         hash: text_hash(&text.text),
         text: text.text,

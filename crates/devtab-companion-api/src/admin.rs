@@ -137,6 +137,21 @@ pub enum AdminRequest {
         #[serde(default)]
         executes: Option<FileMode>,
     },
+    /// The effective list of secret names, each pattern with where it comes from (`devtab secrets list`).
+    SecretsList,
+    /// Add a name pattern to the person's own secrets, or take one away with `remove` (`devtab secrets add`).
+    SecretsAdd {
+        pattern: String,
+        #[serde(default)]
+        remove: bool,
+    },
+    /// Add a name pattern to the person's exceptions (names that are not secrets even where a pattern matches), or
+    /// take one away with `remove` (`devtab secrets except`).
+    SecretsExcept {
+        pattern: String,
+        #[serde(default)]
+        remove: bool,
+    },
     /// Show how the server inside `devtabd` runs git, or set it from the next start (`devtab server git`).
     ServerGit {
         #[serde(default)]
@@ -601,6 +616,53 @@ pub enum WhenClosed {
     Start,
     /// Only tell the person; the opening waits for the page.
     Notify,
+}
+
+/// Where a pattern of the effective list of secret names comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SecretFrom {
+    /// The built-in list of secret names.
+    BuiltIn,
+    /// A built-in exception: a template without values (`.env.example`, …).
+    BuiltInException,
+    /// The person's own pattern (`[secrets] names`).
+    Yours,
+    /// The person's own exception (`[secrets] except`).
+    YourException,
+}
+
+impl SecretFrom {
+    /// In words, for the terminal.
+    pub fn words(self) -> &'static str {
+        match self {
+            SecretFrom::BuiltIn => "built-in",
+            SecretFrom::BuiltInException => "built-in exception",
+            SecretFrom::Yours => "yours",
+            SecretFrom::YourException => "your exception",
+        }
+    }
+}
+
+/// One pattern of the effective list of secret names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretPattern {
+    pub pattern: String,
+    pub from: SecretFrom,
+    /// For the person's exception: the built-in patterns it takes names from (`.env` for an exception `.env`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsecrets: Vec<String>,
+}
+
+/// `secrets-list`, `secrets-add`, `secrets-except`: the effective list after the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretsShown {
+    /// The built-in patterns, the built-in exceptions, the person's patterns, the person's exceptions, in this order.
+    pub patterns: Vec<SecretPattern>,
+    /// Whether the request changed `config.toml`.
+    pub changed: bool,
 }
 
 /// How the server inside `devtabd` runs git (`[server] git`, `devtab server git`), read once when `devtabd` starts:

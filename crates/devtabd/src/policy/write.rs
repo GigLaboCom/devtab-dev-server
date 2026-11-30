@@ -18,7 +18,7 @@
 
 use super::fold::is_git;
 use super::paths::{self, RelPath, has_git_segment, not_found, outside, protected_git};
-use super::secrets::{in_hooks_path, is_secret, protected_rule};
+use super::secrets::{SecretNames, in_hooks_path, protected_rule};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::limits::Limits;
 use devtab_server_client::AbsPath;
@@ -33,6 +33,8 @@ pub struct WriteRules<'a> {
     pub limits: &'a Limits,
     /// The folder `core.hooksPath` names, relative to the root, when inside the project.
     pub hooks_path: Option<String>,
+    /// The effective list of secret names (`Supervisor::secret_names`).
+    pub secrets: SecretNames,
 }
 
 /// The kind of an existing entry.
@@ -190,7 +192,9 @@ impl WriteRules<'_> {
         if is_git(&disk_leaf) {
             return Err(protected_git());
         }
-        if kind == Kind::File && (is_secret(leaf) || is_secret(&disk_leaf)) {
+        if kind == Kind::File
+            && (self.secrets.is_secret(leaf) || self.secrets.is_secret(&disk_leaf))
+        {
             return Err(secret_refused());
         }
         let rel = join(&parent_rel, &disk_leaf);
@@ -238,7 +242,7 @@ impl WriteRules<'_> {
         let abs = rest.iter().fold(base.clone(), |p, s| p.join(s));
         let rel_new = rest.iter().fold(base_rel, |p, s| join(&p, s));
         let leaf = rel.leaf().ok_or_else(not_found)?;
-        if file && is_secret(leaf) {
+        if file && self.secrets.is_secret(leaf) {
             return Err(secret_refused());
         }
         let existing = match std::fs::symlink_metadata(&abs) {
@@ -285,7 +289,7 @@ impl WriteRules<'_> {
                 if kind.is_dir() {
                     stack.push((entry.path(), child_rel));
                 } else {
-                    if is_secret(name) {
+                    if self.secrets.is_secret(name) {
                         return Err(secret_refused());
                     }
                     if scan.protected.is_none() {

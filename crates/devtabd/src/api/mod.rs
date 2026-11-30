@@ -499,7 +499,7 @@ fn file_of(
     sup.prune_open_files();
     let f = sup.open_file(fid).ok_or_else(missing)?;
     if rule.scope == Scope::EditFile {
-        let (mode, reason) = f.effective(sup.executes_policy());
+        let (mode, reason) = sup.file_mode(&f);
         if mode == devtab_companion_api::methods::FileMode::Read {
             return Err((Some(f.id), open_files::not_editable(reason)));
         }

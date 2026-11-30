@@ -444,6 +444,92 @@ fn history_from_the_command_line() {
 }
 
 #[test]
+fn secret_names_from_the_command_line() {
+    let h = Home::new("secrets");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    // A row of the list: its words, the padding aside.
+    let row = |out: &str, words: &[&str]| {
+        out.lines()
+            .any(|l| l.split_whitespace().collect::<Vec<_>>() == words)
+    };
+    let list = text(&h.devtab(&["secrets", "list"], &h.home()));
+    assert!(
+        row(&list, &[".env.*", "built-in"])
+            && row(&list, &[".env.example", "built-in", "exception"])
+            && list.contains("devtab secrets add '<pattern>'"),
+        "{list}"
+    );
+    // Add, shown as yours with the way back, written to config.toml; again changes nothing.
+    let out = h.devtab(&["secrets", "add", "*.vault"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains(
+            "Files named *.vault are secrets now. To undo: devtab secrets add --remove '*.vault'"
+        ) && row(&text(&out), &["*.vault", "yours"]),
+        "{}",
+        text(&out)
+    );
+    let config = || std::fs::read_to_string(h.state().join("config.toml")).unwrap();
+    assert!(
+        config().contains("[secrets]\nnames = [\"*.vault\"]"),
+        "{}",
+        config()
+    );
+    let again = text(&h.devtab(&["secrets", "add", "*.VAULT"], &h.home()));
+    assert!(again.contains("Nothing changed"), "{again}");
+    // An exception of a built-in name: shown with what it takes, and doctor warns.
+    let out = h.devtab(&["secrets", "except", ".env"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out)
+            .contains("your exception (takes names from the built-in .env; see `devtab doctor`)"),
+        "{}",
+        text(&out)
+    );
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(
+        doctor.contains("ok    secret names: the built-in list (17 patterns, 5 exceptions for templates such as \
+                         .env.example); yours: 1 pattern (*.vault), 1 exception (.env)")
+            && doctor.contains("warn  secret names: your exception .env takes names from the built-in .env: the page \
+                                may write such files and the companion's copies keep them; `devtab secrets except \
+                                --remove .env` takes it back"),
+        "{doctor}"
+    );
+    // Refusals: a bad pattern, one that is not yours, a built-in one, one of the other list.
+    let out = h.devtab(&["secrets", "add", "a/b"], &h.home());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("a path"), "{}", text(&out));
+    let out = h.devtab(&["secrets", "add", "--remove", ".env"], &h.home());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("built-in secret pattern and cannot be removed"),
+        "{}",
+        text(&out)
+    );
+    let out = h.devtab(&["secrets", "add", ".env"], &h.home());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("take it back first with `devtab secrets except --remove .env`"),
+        "{}",
+        text(&out)
+    );
+    // Both taken back: config.toml has no [secrets] left.
+    for args in [
+        &["secrets", "except", "--remove", ".env"][..],
+        &["secrets", "add", "--remove", "*.vault"][..],
+    ] {
+        let out = h.devtab(args, &h.home());
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    assert!(!config().contains("[secrets]"), "{}", config());
+    let journal = text(&h.devtab(&["journal"], &h.home()));
+    assert!(
+        journal.contains(r#""method":"secrets-add""#) && !journal.contains("vault"),
+        "{journal}"
+    );
+}
+
+#[test]
 fn pause_and_resume_from_the_command_line() {
     let h = Home::new("pause");
     assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());

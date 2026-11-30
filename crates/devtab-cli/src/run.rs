@@ -4,8 +4,9 @@ use crate::cli::{
     AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
-    JournalArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, ServerArgs,
-    ServerCommand, ServerGitMode, Shell, StatusArgs, TrustArgs, UntrustArgs, WhenClosedChoice,
+    JournalArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, SecretsArgs,
+    SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs, TrustArgs,
+    UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -142,6 +143,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::History(a) => history(&layout, &a),
         Command::Open(a) => open(&layout, &a),
         Command::Files(a) => files(&layout, &a),
+        Command::Secrets(a) => secrets(&layout, &a),
         Command::Browser(a) => browser(&layout, &a),
         Command::Server(a) => server(&layout, &a),
         Command::Integrate(a) => integrate(&layout, &a),
@@ -748,6 +750,137 @@ fn files(layout: &Layout, a: &FilesArgs) -> Done {
         }
     }
     Ok(())
+}
+
+fn secrets(layout: &Layout, a: &SecretsArgs) -> Done {
+    use devtab_companion_api::admin::SecretsShown;
+    let (request, change) = match &a.command {
+        SecretsCommand::List => (AdminRequest::SecretsList, None),
+        SecretsCommand::Add(p) => (
+            AdminRequest::SecretsAdd {
+                pattern: p.pattern.clone(),
+                remove: p.remove,
+            },
+            Some(("add", p)),
+        ),
+        SecretsCommand::Except(p) => (
+            AdminRequest::SecretsExcept {
+                pattern: p.pattern.clone(),
+                remove: p.remove,
+            },
+            Some(("except", p)),
+        ),
+    };
+    let shown: SecretsShown = parse(admin(layout, &request)?)?;
+    for line in secrets_lines(&shown, change.map(|(c, p)| (c, p.pattern.trim(), p.remove))) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// A pattern as it is typed again in a shell.
+fn quoted(pattern: &str) -> String {
+    if pattern
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        pattern.to_owned()
+    } else {
+        format!("'{}'", pattern.replace('\'', "'\\''"))
+    }
+}
+
+/// What `devtab secrets` prints: after a change, what it did and how to undo it; then the list in effect.
+pub fn secrets_lines(
+    s: &devtab_companion_api::admin::SecretsShown,
+    change: Option<(&str, &str, bool)>,
+) -> Vec<String> {
+    use devtab_companion_api::admin::SecretFrom;
+    let mut out = Vec::new();
+    if let Some((command, pattern, remove)) = change {
+        let q = quoted(pattern);
+        let undo = if remove {
+            format!("devtab secrets {command} {q}")
+        } else {
+            format!("devtab secrets {command} --remove {q}")
+        };
+        let what = match (command, remove) {
+            ("add", false) => format!("Files named {pattern} are secrets now."),
+            ("add", true) => format!("{pattern} is no longer one of your secret patterns."),
+            (_, false) => format!(
+                "Files named {pattern} are not secrets now, unless they are in a secret place."
+            ),
+            (_, true) => format!("{pattern} is no longer one of your exceptions."),
+        };
+        if s.changed {
+            out.push(format!("{what} To undo: {undo}"));
+        } else {
+            out.push(format!(
+                "Nothing changed: the list holds {pattern} already."
+            ));
+        }
+        out.push(String::new());
+    }
+    let width = s
+        .patterns
+        .iter()
+        .map(|p| p.pattern.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(12);
+    let row = |p: &devtab_companion_api::admin::SecretPattern| {
+        let taken = if p.unsecrets.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " (takes names from the built-in {}; see `devtab doctor`)",
+                p.unsecrets.join(", ")
+            )
+        };
+        format!(
+            "  {:<width$}  {}{taken}",
+            p.pattern,
+            p.from.words(),
+            width = width
+        )
+    };
+    out.push(
+        "Secret files, by name (compared without case; * stands for any run of characters):".into(),
+    );
+    out.extend(
+        s.patterns
+            .iter()
+            .filter(|p| matches!(p.from, SecretFrom::BuiltIn | SecretFrom::Yours))
+            .map(row),
+    );
+    out.push(
+        "Not secrets, even where a pattern above matches (yours win over every pattern):".into(),
+    );
+    out.extend(
+        s.patterns
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p.from,
+                    SecretFrom::BuiltInException | SecretFrom::YourException
+                )
+            })
+            .map(row),
+    );
+    out.push(
+        "The page reads a secret, flagged, and never writes it; the companion's copies leave it out; an open file \
+         with such a name is read-only; a link to one is refused. Files in secret places (~/.ssh, ~/.aws, …) stay \
+         secret whatever the exceptions say."
+            .into(),
+    );
+    if change.is_none() {
+        out.push(
+            "Yours: devtab secrets add '<pattern>'; not a secret: devtab secrets except '<name>'; --remove takes \
+             either back."
+                .into(),
+        );
+    }
+    out
 }
 
 fn server(layout: &Layout, a: &ServerArgs) -> Done {

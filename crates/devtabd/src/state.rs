@@ -567,6 +567,12 @@ impl Supervisor {
         self.layout.display(path)
     }
 
+    /// The effective list of secret names (built-in, plus the person's, less the exceptions), as `config.toml`
+    /// holds it now: every rule that asks whether a name is a secret asks this, so a change applies at once.
+    pub fn secret_names(&self) -> crate::policy::secrets::SecretNames {
+        lock(&self.config).secrets.effective()
+    }
+
     /// The project a call names, or `not-found` (also for a project whose folder is missing).
     pub fn project(&self, id: &str) -> Result<ProjectCtx, ErrorBody> {
         let missing = || ErrorBody::new(ErrorCode::NotFound, "no such project");

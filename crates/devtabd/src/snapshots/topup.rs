@@ -42,7 +42,7 @@ pub fn run(sup: &Supervisor, source: &CompanionSnapshots, at: &At, batch: &Batch
         match read_for_copy(&at.root, &rel, &sup.limits) {
             OnDisk::File { bytes, .. } => {
                 if server_leaves_out(index, len, &bytes)
-                    && exclude::left_out(&rel, &at.patterns).is_none()
+                    && exclude::left_out(&rel, &at.patterns, &at.secrets).is_none()
                 {
                     let last = last.get_or_insert_with(|| sup.snapshots.last_contents(&at.id));
                     counts.add(copy(sup, at, &rel, &bytes, LABEL, "top-up", last));

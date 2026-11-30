@@ -100,9 +100,11 @@ impl Supervisor {
             .map_err(|e| refused(e.code.as_str(), e.message, "flow"))?;
         let home = std::fs::canonicalize(&self.layout.home).unwrap_or(self.layout.home.clone());
         let state = std::fs::canonicalize(&self.layout.root).unwrap_or(self.layout.root.clone());
+        let secrets = self.secret_names();
         let rules = PlaceRules {
             home: &home,
             state: &state,
+            secrets: &secrets,
         };
         let given = Path::new(&link.path);
         // The path as given first, before the file system is asked anything: a secret place answers the same
@@ -304,7 +306,7 @@ impl Supervisor {
             .offer(Target::File(entry.id.clone()), line, column, ready, now)
             .map_err(|e| refused(e.code.as_str(), e.message, "flow"))?;
         let browser = (!delivered).then(|| self.start_browser_for(&token));
-        let (mode, reason) = entry.effective(self.executes_policy());
+        let (mode, reason) = self.file_mode(entry);
         let mut detail = json!({"entry": "link", "target": "file", "mode": mode_name(mode),
                                 "confirmed": confirmed, "delivered": delivered});
         if let Some(r) = reason {

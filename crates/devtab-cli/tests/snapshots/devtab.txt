@@ -31,6 +31,7 @@ Commands by group:
   Environment:      env capture, env show, env path-add, env keep
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
+  Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
   Diagnosing:       doctor (--commit), journal, about
@@ -61,6 +62,8 @@ Commands:
                    read-only
   files            The files you opened with `devtab open`: list them, forget them, choose whether
                    files that run by themselves are writable
+  secrets          Which file names are secrets: the built-in list, your own patterns, and names
+                   that are not secrets
   browser          The browser `devtab open` starts when no DevTab.Dev page is open: find it, set
                    it, show it
   integrate        How the companion meets your system: Finder's Open With, links devtab://, and

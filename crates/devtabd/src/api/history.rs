@@ -20,7 +20,6 @@ use super::conn::Cancel;
 use super::{Call, internal, invalid_field, params, to_value};
 use crate::changes::{Caller, ChangeError, Ctx};
 use crate::policy::paths::{self, RelPath, Resolved, not_found};
-use crate::policy::secrets::is_secret;
 use crate::snapshots::known::Known;
 use crate::snapshots::store;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -642,7 +641,7 @@ pub fn content(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let leaf = point.rel.rsplit('/').next().ok_or_else(internal)?;
     to_value(&HistoryContent {
         text,
-        secret: is_secret(leaf),
+        secret: call.sup.secret_names().is_secret(leaf),
     })
 }
 

@@ -395,6 +395,89 @@ fn secrets_and_symlinks_to_secrets_are_read_only() {
     assert_eq!(std::fs::read(&key).unwrap(), b"not a real key\n");
 }
 
+/// The secret names in effect decide too: a template is writable; a pattern of the person's makes a file read-only
+/// (`secret`), also one open already; an exception un-secrets a name but never a secret place.
+#[test]
+fn the_person_s_secret_names_decide_how_a_file_opens() {
+    let h = harness("open-secret-names");
+    let page = focused_page(&h);
+    let template = file(&h, "notes/.env.example", b"X=\n");
+    assert_eq!(open_and_claim(&h, &page, &template)["mode"], "edit");
+    let vault = file(&h, "notes/prod.vault", b"TOKEN=1\n");
+    let claimed = open_and_claim(&h, &page, &vault);
+    assert_eq!(claimed["mode"], "edit");
+    let id = claimed["file"].as_str().unwrap().to_owned();
+    let add = |pattern: &str, remove: bool| {
+        h.admin_no_tty(
+            AdminRequest::SecretsAdd {
+                pattern: pattern.into(),
+                remove,
+            },
+            None,
+        )
+    };
+    assert_eq!(code_of(&add("*.vault", false)), "ok");
+    // Open already: read-only from now on, flagged, and the save refused.
+    let listed = page.result("openFile.list", json!({}));
+    let entry = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["file"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (entry["mode"].clone(), entry["reason"].clone()),
+        (json!("read"), json!("secret"))
+    );
+    let text = read(&page, &id);
+    assert_eq!(text["secret"], true);
+    let error = page.error(
+        "openFile.save",
+        json!({"file": id, "baseHash": text["hash"], "text": "TOKEN=2\n"}),
+    );
+    assert_eq!(error.code.as_str(), "not-editable");
+    assert_eq!(error.data.unwrap()["reason"], "secret");
+    assert_eq!(std::fs::read(&vault).unwrap(), b"TOKEN=1\n");
+    // A new opening of another such file: read-only, reason secret.
+    let other = file(&h, "notes/staging.VAULT", b"TOKEN=3\n");
+    let opened = h.opened(&other);
+    assert_eq!(
+        (opened["mode"].clone(), opened["reason"].clone()),
+        (json!("read"), json!("secret"))
+    );
+    page.open_requested();
+    // Taken back: the open file is writable again.
+    assert_eq!(code_of(&add("*.vault", true)), "ok");
+    let text = read(&page, &id);
+    assert_eq!(text["secret"], false);
+    assert_eq!(
+        page.code(
+            "openFile.save",
+            json!({"file": id, "baseHash": text["hash"], "text": "TOKEN=2\n"})
+        ),
+        "ok"
+    );
+    // An exception: a name in a plain folder opens writable; the same name in a secret place stays read-only.
+    let answer = h.admin_no_tty(
+        AdminRequest::SecretsExcept {
+            pattern: "config".into(),
+            remove: false,
+        },
+        None,
+    );
+    assert_eq!(code_of(&answer), "ok");
+    let plain = file(&h, "notes/config", b"a\n");
+    assert_eq!(h.opened(&plain)["mode"], "edit");
+    page.open_requested();
+    let ssh = file(&h, ".ssh/config", b"Host x\n");
+    let opened = h.opened(&ssh);
+    assert_eq!(
+        (opened["mode"].clone(), opened["reason"].clone()),
+        (json!("read"), json!("secret"))
+    );
+}
+
 #[test]
 fn files_that_run_by_themselves_are_writable_with_a_mark_or_read_only_by_the_setting() {
     let h = harness("open-executes");

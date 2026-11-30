@@ -23,7 +23,7 @@ pub fn run(sup: &Supervisor, source: &CompanionSnapshots, at: &At, label: &str) 
         }
         match read_for_copy(&at.root, &rel, &sup.limits) {
             OnDisk::File { bytes, .. } => {
-                if exclude::left_out(&rel, &at.patterns).is_none() {
+                if exclude::left_out(&rel, &at.patterns, &at.secrets).is_none() {
                     counts.add(copy(sup, at, &rel, &bytes, label, "baseline", &mut last));
                 }
                 regular.push(rel);

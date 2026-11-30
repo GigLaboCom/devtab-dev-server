@@ -193,6 +193,8 @@ pub struct At {
     pub window: devtab_server_client::Window,
     /// The person's patterns of what automatic copies leave out.
     pub patterns: Vec<String>,
+    /// The effective list of secret names, as `config.toml` holds it when the work starts.
+    pub secrets: crate::policy::secrets::SecretNames,
 }
 
 impl At {
@@ -208,6 +210,7 @@ impl At {
                 .get(&entry.id)
                 .cloned()
                 .unwrap_or_default(),
+            secrets: config.secrets.effective(),
         })
     }
 }

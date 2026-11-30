@@ -5,7 +5,6 @@
 use super::{Call, internal, params, to_value};
 use crate::policy::fold::is_git;
 use crate::policy::paths::{self, link_stays_inside, not_found};
-use crate::policy::secrets::is_secret;
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::methods::{EntryKind, LinkKind, PathParams, TreeEntry, TreeList};
 use devtab_server_client::types::DirEntry;
@@ -84,7 +83,7 @@ pub fn list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             hidden: e.hidden,
             link,
             protected: rules.marked(&canonical_child).is_some(),
-            secret: kind != EntryKind::Dir && is_secret(&e.name),
+            secret: kind != EntryKind::Dir && rules.secrets.is_secret(&e.name),
             name: e.name,
         });
     }

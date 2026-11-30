@@ -9,7 +9,7 @@
 //! `/` matches folders only.
 
 use crate::policy::fold::is_git;
-use crate::policy::secrets::is_secret;
+use crate::policy::secrets::SecretNames;
 
 /// Longest pattern, in characters.
 pub const MAX_PATTERN_CHARS: usize = 256;
@@ -101,12 +101,12 @@ pub fn matches(pattern: &str, rel: &str) -> bool {
 }
 
 /// Why an automatic copy of a path is not kept, before its content is read; `None` when it may be.
-pub fn left_out(rel: &str, patterns: &[String]) -> Option<&'static str> {
+pub fn left_out(rel: &str, patterns: &[String], secrets: &SecretNames) -> Option<&'static str> {
     if rel.split('/').any(is_git) {
         return Some("git");
     }
     let leaf = rel.rsplit('/').next().unwrap_or(rel);
-    if is_secret(leaf) {
+    if secrets.is_secret(leaf) {
         return Some("secret");
     }
     if patterns.iter().any(|p| matches(p, rel)) {
@@ -143,10 +143,21 @@ mod tests {
         ] {
             assert!(check_pattern(bad).is_err(), "{bad:?}");
         }
-        assert_eq!(left_out(".env", &[]), Some("secret"));
-        assert_eq!(left_out("config/server.KEY", &[]), Some("secret"));
-        assert_eq!(left_out("sub/.git/config", &[]), Some("git"));
-        assert_eq!(left_out("notes/a.md", &["notes".into()]), Some("excluded"));
-        assert_eq!(left_out("src/app.txt", &["notes".into()]), None);
+        let built_in = SecretNames::default();
+        assert_eq!(left_out(".env", &[], &built_in), Some("secret"));
+        assert_eq!(
+            left_out("config/server.KEY", &[], &built_in),
+            Some("secret")
+        );
+        assert_eq!(left_out("config/.env.example", &[], &built_in), None);
+        assert_eq!(left_out("sub/.git/config", &[], &built_in), Some("git"));
+        assert_eq!(
+            left_out("notes/a.md", &["notes".into()], &built_in),
+            Some("excluded")
+        );
+        assert_eq!(left_out("src/app.txt", &["notes".into()], &built_in), None);
+        let yours = SecretNames::new(&["*.vault".into()], &["prod.key".into()]);
+        assert_eq!(left_out("cfg/a.vault", &[], &yours), Some("secret"));
+        assert_eq!(left_out("cfg/prod.key", &[], &yours), None);
     }
 }

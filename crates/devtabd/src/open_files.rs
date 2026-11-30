@@ -78,15 +78,28 @@ pub struct FileEntry {
 }
 
 impl FileEntry {
-    /// The mode now: what the opening gave, lowered by the setting for files that run by themselves.
-    pub fn effective(&self, executes: FileMode) -> (FileMode, Option<ReadReason>) {
+    /// The mode now: what the opening gave, lowered by a secret's name (the person may have added a pattern since
+    /// the opening) and by the setting for files that run by themselves. An exception added since does not raise a
+    /// file opened read-only: that takes a new opening.
+    pub fn effective(
+        &self,
+        executes: FileMode,
+        secrets: &crate::policy::secrets::SecretNames,
+    ) -> (FileMode, Option<ReadReason>) {
         if self.mode == FileMode::Read {
             (FileMode::Read, self.reason)
+        } else if secrets.is_secret(&self.name()) {
+            (FileMode::Read, Some(ReadReason::Secret))
         } else if self.executes && executes == FileMode::Read {
             (FileMode::Read, Some(ReadReason::Executes))
         } else {
             (FileMode::Edit, None)
         }
+    }
+
+    /// A secret place when opened, or a secret's name now.
+    pub fn is_secret(&self, secrets: &crate::policy::secrets::SecretNames) -> bool {
+        self.secret || secrets.is_secret(&self.name())
     }
 
     pub fn name(&self) -> String {
@@ -426,6 +439,12 @@ impl Supervisor {
         lock(&self.config).files.executes
     }
 
+    /// The mode of an open file now ([`FileEntry::effective`] under the settings of `config.toml`).
+    pub fn file_mode(&self, entry: &FileEntry) -> (FileMode, Option<ReadReason>) {
+        let config = lock(&self.config);
+        entry.effective(config.files.executes, &config.secrets.effective())
+    }
+
     /// An open file, after checking that it is still the one opened: one replaced, moved or become a symlink falls
     /// to read-only (`replaced`) here.
     pub fn open_file(&self, id: &str) -> Option<FileEntry> {
@@ -632,6 +651,7 @@ impl Supervisor {
             &PlaceRules {
                 home: &home,
                 state: &state,
+                secrets: &self.secret_names(),
             },
         );
         let facts = Facts {
@@ -665,7 +685,7 @@ impl Supervisor {
         let (delivered, token) =
             self.offer(Target::File(entry.id.clone()), line, column, ready, now)?;
         let browser = (!delivered).then(|| self.start_browser_for(&token));
-        let (mode, reason) = entry.effective(self.executes_policy());
+        let (mode, reason) = self.file_mode(&entry);
         let mut detail = json!({"entry": via_name(via), "target": "file", "mode": mode_name(mode),
                                 "confirmed": via_name(via), "executes": executes, "delivered": delivered});
         if let Some(r) = reason {

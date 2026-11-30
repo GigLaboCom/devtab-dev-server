@@ -10,7 +10,7 @@
 //! | any other | writable, unless not on a local volume, not UTF-8, not writable by the person, or asked read-only | read-only |
 
 use super::fold::fold;
-use super::secrets::is_secret;
+use super::secrets::SecretNames;
 use crate::sys::folders;
 use devtab_companion_api::methods::{FileMode, ReadReason};
 use std::path::{Component, Path};
@@ -40,6 +40,8 @@ pub struct PlaceRules<'a> {
     pub home: &'a Path,
     /// The companion's state folder, canonical.
     pub state: &'a Path,
+    /// The effective list of secret names (a secret's name is a secret place; its exceptions apply to names only).
+    pub secrets: &'a SecretNames,
 }
 
 fn folded(path: &Path) -> Vec<String> {
@@ -66,7 +68,7 @@ pub fn place(path: &Path, rules: &PlaceRules<'_>) -> Place {
     };
     let leaf_secret = path
         .file_name()
-        .is_some_and(|n| is_secret(&n.to_string_lossy()));
+        .is_some_and(|n| rules.secrets.is_secret(&n.to_string_lossy()));
     if leaf_secret
         || starts_with(&segments, &folded(rules.state))
         || folders::SECRET_IN_HOME
@@ -174,6 +176,7 @@ mod tests {
             &PlaceRules {
                 home: Path::new(HOME),
                 state: Path::new(STATE),
+                secrets: &SecretNames::default(),
             },
         )
     }
@@ -241,10 +244,30 @@ mod tests {
     }
 
     #[test]
-    fn a_link_to_a_secret_is_judged_by_its_target_and_by_its_name() {
+    fn the_person_s_names_add_secret_places_and_exceptions_never_open_a_secret_folder() {
+        let names = SecretNames::new(&["*.vault".into()], &["config".into(), ".env".into()]);
         let rules = PlaceRules {
             home: Path::new(HOME),
             state: Path::new(STATE),
+            secrets: &names,
+        };
+        let at = |p: &str| place(Path::new(p), &rules);
+        assert_eq!(at("/h/someone/notes/prod.VAULT"), Place::Secret);
+        assert_eq!(at("/h/someone/notes/.env"), Place::Plain);
+        assert_eq!(at("/h/someone/notes/.env.example"), Place::Plain);
+        assert_eq!(at("/h/someone/.ssh/config"), Place::Secret);
+        assert_eq!(at("/h/someone/.ssh/.env"), Place::Secret);
+        assert_eq!(at("/h/someone/.aws/config"), Place::Secret);
+        assert_eq!(at("/h/someone/notes/.env.local"), Place::Secret);
+    }
+
+    #[test]
+    fn a_link_to_a_secret_is_judged_by_its_target_and_by_its_name() {
+        let names = SecretNames::default();
+        let rules = PlaceRules {
+            home: Path::new(HOME),
+            state: Path::new(STATE),
+            secrets: &names,
         };
         assert_eq!(
             place_of(

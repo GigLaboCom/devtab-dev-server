@@ -106,6 +106,7 @@ pub fn rules<'a>(call: &'a Call, project: &'a ProjectCtx) -> WriteRules<'a> {
         root: &project.root,
         limits: &call.sup.limits,
         hooks_path: super::projects::hooks_path_in_project(&project.root),
+        secrets: call.sup.secret_names(),
     }
 }
 
