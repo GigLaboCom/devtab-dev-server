@@ -232,9 +232,13 @@ impl Page {
         }
     }
 
+    /// The next event about this page's work. `server.restarted` is skipped: the supervisor sends it to every
+    /// connected page once its in-process server is ready, which may come after the page connected.
     fn next_event(&mut self) -> (String, Value) {
         loop {
-            if let ServerFrame::Event { name, data, .. } = self.recv() {
+            if let ServerFrame::Event { name, data, .. } = self.recv()
+                && name != "server.restarted"
+            {
                 return (name, data);
             }
         }
