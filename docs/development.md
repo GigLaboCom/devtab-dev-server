@@ -62,7 +62,9 @@ of the companion and runs inside `devtabd`: one process (D51). Where it comes fr
 (`ide-host`, `ide-language`, `ide-tools`, `ide-dap`, `ide-sdk`) in the workspace's `Cargo.toml` — one commit, recorded in
 `Cargo.lock`; it brings its fork of `sqlx` as a second git source. `devtab_server_client::pin` names the same commit,
 version and protocol, and a test of `devtab-server` fails when they part. The first build fetches both repositories
-from GitHub and takes minutes; the build output takes about 10 GB.
+from GitHub and takes minutes; the build output takes about 10 GB. Cargo fetches them with the git program
+(`.cargo/config.toml`: `net.git-fetch-with-cli`), so that first build needs `git` on `PATH` and GitHub reachable the
+way that git reaches it: anonymous https, or the machine's own rewrite of `https://github.com/` to SSH with its key.
 
 How it runs (`crates/devtab-server`, `crates/devtabd/src/server.rs`):
 
