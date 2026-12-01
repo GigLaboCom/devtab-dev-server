@@ -45,6 +45,9 @@ Every command's help, as `devtab <command> --help` prints it.
 - [`devtab status`](#devtab-status)
 - [`devtab doctor`](#devtab-doctor)
 - [`devtab journal`](#devtab-journal)
+- [`devtab log`](#devtab-log)
+  - [`devtab log path`](#devtab-log-path)
+  - [`devtab log tail`](#devtab-log-tail)
 - [`devtab resume-requests`](#devtab-resume-requests)
 - [`devtab pause`](#devtab-pause)
 - [`devtab resume`](#devtab-resume)
@@ -93,7 +96,7 @@ Commands by group:
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
-  Diagnosing:       doctor (--commit), journal, about
+  Diagnosing:       doctor (--commit), journal, log path, log tail, about
   Shell:            completions
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.
@@ -131,6 +134,7 @@ Commands:
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)
+  log              Find and read the companion's debug log
   resume-requests  Accept the page's requests for confirmation again after three declines
   pause            Switch writing off everywhere: the page keeps reading, but writes nothing until
                    `devtab resume`
@@ -1904,6 +1908,92 @@ Examples:
   $ devtab journal --lines 200
 
 Exit codes: 0 printed; 4 the companion is not running.
+```
+
+## devtab log
+
+```text
+The companion's debug log says what devtabd did and what went wrong, for you and for a bug report:
+its start and stop, the server inside it, refusals and failures. It is not the action journal
+(`devtab journal`), which records what was done. The logs live in ~/Library/Application
+Support/DevTab.Dev/logs/ (0700, files 0600); each file rotates at 1 MiB, five files kept.
+
+  devtab log path   prints the folder of the logs
+  devtab log tail   prints the last lines of the debug log, and follows it with -f
+
+Changes nothing.
+
+Usage: devtab log <COMMAND>
+
+Commands:
+  path  Print the folder of the companion's logs
+  tail  Print the last lines of the companion's debug log
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log tail
+  $ devtab log tail -f
+  $ open "$(devtab log path)"
+
+Exit codes: 0 printed; 1 the log cannot be read.
+```
+
+### devtab log path
+
+```text
+Prints the folder that holds the companion's logs: devtabd.log (the supervisor), server.log (the
+OpenIDEA server inside it) and devtabd.stderr.log (what devtabd wrote to its stderr under launchd),
+each with its rotated files. The companion need not be running.
+
+Changes nothing.
+
+Usage: devtab log path
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log path
+  Open it in Finder:
+  $ open "$(devtab log path)"
+
+Exit codes: 0 printed.
+```
+
+### devtab log tail
+
+```text
+Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current
+one is shorter. With --follow it keeps printing lines as devtabd writes them, across a rotation,
+until Ctrl-C. The file is read directly: the companion need not be running.
+
+Changes nothing.
+
+Usage: devtab log tail [OPTIONS]
+
+Options:
+  -n, --lines <N>
+          How many of the last lines to print
+          
+          [default: 50]
+
+  -f, --follow
+          Keep printing new lines as they are written, until Ctrl-C
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log tail
+  $ devtab log tail --lines 200
+  $ devtab log tail -f
+
+Exit codes: 0 printed (or followed until Ctrl-C); 1 the log cannot be read.
 ```
 
 ## devtab resume-requests

@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-log-path 1  "devtab-log-path " 
+.SH NAME
+devtab\-log\-path \- Print the folder of the companion\*(Aqs logs
+.SH SYNOPSIS
+\fBdevtab log path\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints the folder that holds the companion\*(Aqs logs: devtabd.log (the supervisor), server.log (the OpenIDEA server inside it) and devtabd.stderr.log (what devtabd wrote to its stderr under launchd), each with its rotated files. The companion need not be running.
+.PP
+Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab log path
+  Open it in Finder:
+  $ open "$(devtab log path)"
+
+Exit codes: 0 printed.

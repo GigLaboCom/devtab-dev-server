@@ -4,9 +4,9 @@ use crate::cli::{
     AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
-    JournalArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, SecretsArgs,
-    SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs, TrustArgs,
-    UntrustArgs, WhenClosedChoice,
+    JournalArgs, LogArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs,
+    SecretsArgs, SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs,
+    TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -153,6 +153,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Status(a) => status(&layout, &a),
         Command::Doctor(a) => doctor(&layout, &a),
         Command::Journal(a) => journal(&layout, &a),
+        Command::Log(a) => log(&layout, &a),
         Command::InstallHost(a) => install_host(&layout, &a),
         Command::Start => start(&layout),
         Command::Stop => stop(&layout),
@@ -1209,6 +1210,7 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
             )),
         }
     }
+    out.extend(crate::log::doctor_checks(layout, verbose));
     // S18: the extension has no store id yet, so every allowed id is a development id; a released companion
     // allows only the store's.
     if !host.allowed_origins.is_empty() {
@@ -1612,6 +1614,10 @@ fn journal(layout: &Layout, a: &JournalArgs) -> Done {
         println!("{l}");
     }
     Ok(())
+}
+
+fn log(layout: &Layout, a: &LogArgs) -> Done {
+    crate::log::run(layout, &a.command).map_err(|message| fail(EXIT_FAILED, message))
 }
 
 /// `launchctl` from `PATH` (the person's own), else `/bin/launchctl`.

@@ -38,7 +38,7 @@ Commands by group:
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
-  Diagnosing:       doctor (--commit), journal, about
+  Diagnosing:       doctor (--commit), journal, log path, log tail, about
   Shell:            completions
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.";
@@ -655,6 +655,61 @@ Examples:
   $ devtab journal --lines 200
 
 Exit codes: 0 printed; 4 the companion is not running.";
+
+pub const LOG_ABOUT: &str = "Find and read the companion's debug log";
+
+pub const LOG_LONG: &str = "\
+The companion's debug log says what devtabd did and what went wrong, for you and for a bug report: its start and \
+stop, the server inside it, refusals and failures. It is not the action journal (`devtab journal`), which records \
+what was done. The logs live in ~/Library/Application Support/DevTab.Dev/logs/ (0700, files 0600); each file \
+rotates at 1 MiB, five files kept.
+
+  devtab log path   prints the folder of the logs
+  devtab log tail   prints the last lines of the debug log, and follows it with -f
+
+Changes nothing.";
+
+pub const LOG_AFTER: &str = "\
+Examples:
+  $ devtab log tail
+  $ devtab log tail -f
+  $ open \"$(devtab log path)\"
+
+Exit codes: 0 printed; 1 the log cannot be read.";
+
+pub const LOG_PATH_ABOUT: &str = "Print the folder of the companion's logs";
+
+pub const LOG_PATH_LONG: &str = "\
+Prints the folder that holds the companion's logs: devtabd.log (the supervisor), server.log (the OpenIDEA server \
+inside it) and devtabd.stderr.log (what devtabd wrote to its stderr under launchd), each with its rotated files. \
+The companion need not be running.
+
+Changes nothing.";
+
+pub const LOG_PATH_AFTER: &str = "\
+Examples:
+  $ devtab log path
+  Open it in Finder:
+  $ open \"$(devtab log path)\"
+
+Exit codes: 0 printed.";
+
+pub const LOG_TAIL_ABOUT: &str = "Print the last lines of the companion's debug log";
+
+pub const LOG_TAIL_LONG: &str = "\
+Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current one is shorter. \
+With --follow it keeps printing lines as devtabd writes them, across a rotation, until Ctrl-C. The file is read \
+directly: the companion need not be running.
+
+Changes nothing.";
+
+pub const LOG_TAIL_AFTER: &str = "\
+Examples:
+  $ devtab log tail
+  $ devtab log tail --lines 200
+  $ devtab log tail -f
+
+Exit codes: 0 printed (or followed until Ctrl-C); 1 the log cannot be read.";
 
 pub const INSTALL_HOST_ABOUT: &str =
     "Register the companion with the browsers (Native Messaging host manifests)";

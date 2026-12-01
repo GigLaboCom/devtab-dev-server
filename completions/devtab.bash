@@ -58,6 +58,9 @@ _devtab() {
             devtab,list)
                 cmd="devtab__subcmd__list"
                 ;;
+            devtab,log)
+                cmd="devtab__subcmd__log"
+                ;;
             devtab,open)
                 cmd="devtab__subcmd__open"
                 ;;
@@ -223,6 +226,9 @@ _devtab() {
             devtab__subcmd__help,list)
                 cmd="devtab__subcmd__help__subcmd__list"
                 ;;
+            devtab__subcmd__help,log)
+                cmd="devtab__subcmd__help__subcmd__log"
+                ;;
             devtab__subcmd__help,open)
                 cmd="devtab__subcmd__help__subcmd__open"
                 ;;
@@ -316,6 +322,12 @@ _devtab() {
             devtab__subcmd__help__subcmd__integrate,status)
                 cmd="devtab__subcmd__help__subcmd__integrate__subcmd__status"
                 ;;
+            devtab__subcmd__help__subcmd__log,path)
+                cmd="devtab__subcmd__help__subcmd__log__subcmd__path"
+                ;;
+            devtab__subcmd__help__subcmd__log,tail)
+                cmd="devtab__subcmd__help__subcmd__log__subcmd__tail"
+                ;;
             devtab__subcmd__help__subcmd__secrets,add)
                 cmd="devtab__subcmd__help__subcmd__secrets__subcmd__add"
                 ;;
@@ -376,6 +388,24 @@ _devtab() {
             devtab__subcmd__integrate__subcmd__help,status)
                 cmd="devtab__subcmd__integrate__subcmd__help__subcmd__status"
                 ;;
+            devtab__subcmd__log,help)
+                cmd="devtab__subcmd__log__subcmd__help"
+                ;;
+            devtab__subcmd__log,path)
+                cmd="devtab__subcmd__log__subcmd__path"
+                ;;
+            devtab__subcmd__log,tail)
+                cmd="devtab__subcmd__log__subcmd__tail"
+                ;;
+            devtab__subcmd__log__subcmd__help,help)
+                cmd="devtab__subcmd__log__subcmd__help__subcmd__help"
+                ;;
+            devtab__subcmd__log__subcmd__help,path)
+                cmd="devtab__subcmd__log__subcmd__help__subcmd__path"
+                ;;
+            devtab__subcmd__log__subcmd__help,tail)
+                cmd="devtab__subcmd__log__subcmd__help__subcmd__tail"
+                ;;
             devtab__subcmd__secrets,add)
                 cmd="devtab__subcmd__secrets__subcmd__add"
                 ;;
@@ -419,7 +449,7 @@ _devtab() {
 
     case "${cmd}" in
         devtab)
-            opts="-h -V --help --version init add read-only remove list trust untrust push-allow push-forget env history open files secrets browser integrate server status doctor journal resume-requests pause resume install-host start stop about completions help"
+            opts="-h -V --help --version init add read-only remove list trust untrust push-allow push-forget env history open files secrets browser integrate server status doctor journal log resume-requests pause resume install-host start stop about completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -927,7 +957,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help)
-            opts="init add read-only remove list trust untrust push-allow push-forget env history open files secrets browser integrate server status doctor journal resume-requests pause resume install-host start stop about completions help"
+            opts="init add read-only remove list trust untrust push-allow push-forget env history open files secrets browser integrate server status doctor journal log resume-requests pause resume install-host start stop about completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1349,6 +1379,48 @@ _devtab() {
         devtab__subcmd__help__subcmd__list)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__log)
+            opts="path tail"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__log__subcmd__path)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__log__subcmd__tail)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -1967,6 +2039,112 @@ _devtab() {
                 return 0
             fi
             case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__log)
+            opts="-h --help path tail help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__log__subcmd__help)
+            opts="path tail help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__log__subcmd__help__subcmd__help)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__log__subcmd__help__subcmd__path)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__log__subcmd__help__subcmd__tail)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__log__subcmd__path)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__log__subcmd__tail)
+            opts="-n -f -h --lines --follow --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --lines)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -n)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;

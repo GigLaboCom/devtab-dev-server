@@ -1,0 +1,18 @@
+Prints the folder that holds the companion's logs: devtabd.log (the supervisor), server.log (the
+OpenIDEA server inside it) and devtabd.stderr.log (what devtabd wrote to its stderr under launchd),
+each with its rotated files. The companion need not be running.
+
+Changes nothing.
+
+Usage: devtab log path
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log path
+  Open it in Finder:
+  $ open "$(devtab log path)"
+
+Exit codes: 0 printed.

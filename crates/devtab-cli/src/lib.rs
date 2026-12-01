@@ -9,6 +9,7 @@ pub mod doctor;
 pub mod elevate;
 pub mod help;
 pub mod install;
+pub mod log;
 pub mod run;
 pub mod server_git;
 

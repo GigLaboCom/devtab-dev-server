@@ -94,6 +94,13 @@ pub enum Command {
     #[command(about = h::JOURNAL_ABOUT, long_about = h::JOURNAL_LONG, after_long_help = h::JOURNAL_AFTER)]
     Journal(JournalArgs),
     #[command(
+        about = h::LOG_ABOUT,
+        long_about = h::LOG_LONG,
+        after_long_help = h::LOG_AFTER,
+        subcommand_required = true
+    )]
+    Log(LogArgs),
+    #[command(
         about = h::RESUME_REQUESTS_ABOUT,
         long_about = h::RESUME_REQUESTS_LONG,
         after_long_help = h::RESUME_REQUESTS_AFTER
@@ -627,6 +634,30 @@ pub struct JournalArgs {
     /// How many of the last lines to print
     #[arg(long, value_name = "N", default_value_t = 50)]
     pub lines: usize,
+}
+
+#[derive(Debug, Args)]
+pub struct LogArgs {
+    #[command(subcommand)]
+    pub command: LogCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LogCommand {
+    #[command(about = h::LOG_PATH_ABOUT, long_about = h::LOG_PATH_LONG, after_long_help = h::LOG_PATH_AFTER)]
+    Path,
+    #[command(about = h::LOG_TAIL_ABOUT, long_about = h::LOG_TAIL_LONG, after_long_help = h::LOG_TAIL_AFTER)]
+    Tail(LogTailArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct LogTailArgs {
+    /// How many of the last lines to print
+    #[arg(long, short = 'n', value_name = "N", default_value_t = 50)]
+    pub lines: usize,
+    /// Keep printing new lines as they are written, until Ctrl-C
+    #[arg(long, short = 'f')]
+    pub follow: bool,
 }
 
 #[allow(clippy::doc_markdown)]

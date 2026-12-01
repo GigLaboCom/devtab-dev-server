@@ -1,0 +1,28 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-log-tail 1  "devtab-log-tail " 
+.SH NAME
+devtab\-log\-tail \- Print the last lines of the companion\*(Aqs debug log
+.SH SYNOPSIS
+\fBdevtab log tail\fR [\fB\-n\fR|\fB\-\-lines\fR] [\fB\-f\fR|\fB\-\-follow\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current one is shorter. With \-\-follow it keeps printing lines as devtabd writes them, across a rotation, until Ctrl\-C. The file is read directly: the companion need not be running.
+.PP
+Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-n\fR, \fB\-\-lines\fR \fI<N>\fR [default: 50]
+How many of the last lines to print
+.TP
+\fB\-f\fR, \fB\-\-follow\fR
+Keep printing new lines as they are written, until Ctrl\-C
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab log tail
+  $ devtab log tail \-\-lines 200
+  $ devtab log tail \-f
+
+Exit codes: 0 printed (or followed until Ctrl\-C); 1 the log cannot be read.

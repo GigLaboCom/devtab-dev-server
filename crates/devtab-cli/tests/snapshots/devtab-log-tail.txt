@@ -1,0 +1,26 @@
+Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current
+one is shorter. With --follow it keeps printing lines as devtabd writes them, across a rotation,
+until Ctrl-C. The file is read directly: the companion need not be running.
+
+Changes nothing.
+
+Usage: devtab log tail [OPTIONS]
+
+Options:
+  -n, --lines <N>
+          How many of the last lines to print
+          
+          [default: 50]
+
+  -f, --follow
+          Keep printing new lines as they are written, until Ctrl-C
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log tail
+  $ devtab log tail --lines 200
+  $ devtab log tail -f
+
+Exit codes: 0 printed (or followed until Ctrl-C); 1 the log cannot be read.
