@@ -82,11 +82,11 @@ pub struct Record {
 /// The time now, RFC 3339 with milliseconds: `2026-12-01T18:15:27.117Z`, or with the local offset.
 pub fn now(time: Time) -> String {
     match time {
-        Time::Utc => chrono::Utc::now()
-            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        Time::Utc => jiff::Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             .to_string(),
-        Time::Local => chrono::Local::now()
-            .format("%Y-%m-%dT%H:%M:%S%.3f%:z")
+        Time::Local => jiff::Zoned::now()
+            .strftime("%Y-%m-%dT%H:%M:%S%.3f%:z")
             .to_string(),
     }
 }

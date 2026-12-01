@@ -13,7 +13,7 @@ tracing-subscriber.workspace = true
 tracing-log.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 serde_json.workspace = true
 
 [lints]

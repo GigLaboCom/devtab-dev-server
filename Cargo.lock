@@ -1406,7 +1406,7 @@ dependencies = [
 name = "devtab-log"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "jiff",
  "serde_json",
  "toml 1.2.1+spec-1.1.0",
  "toml_edit",

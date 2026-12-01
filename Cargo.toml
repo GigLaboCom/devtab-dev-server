@@ -63,7 +63,7 @@ tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "fmt"] }
 # `tracing`, the editing of logging.toml that keeps a person's comments, and the time of a record (UTC or local).
 tracing-log = "=0.2.0"
 toml_edit = "=0.25.17"
-chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
+jiff = "=0.2.38"
 # AppKit for the helper of "Open With" only (crates/devtab-open, macOS): its event loop and the yield of activation.
 objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
