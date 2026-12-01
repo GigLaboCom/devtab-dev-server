@@ -62,7 +62,14 @@ fn shown_from_file(layout: &Layout) -> LogShown {
         keep: c.keep,
         max_total: c.max_total,
         paths: c.paths.as_str().into(),
+        browser_level: if c.browser.accept {
+            c.browser.level.clone()
+        } else {
+            "off".into()
+        },
         browser_accept: c.browser.accept,
+        browser_written: 0,
+        browser_dropped: 0,
         problems,
         failed_writes: 0,
     }

@@ -22,9 +22,9 @@ use devtab_companion_api::methods::{
     Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, Created, CreatedVia,
     Deleted, DiffSides, Empty, EnvCaptured, FileHistory, FileRestored, FileSaved, FileText,
     FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject,
-    LocationMode, LocationSummary, OpenFileSummary, Outgoing, PendingOpens, ProjectClass,
-    ProjectStateResult, ProjectSummary, Pushed, RequestAdded, Restored, RolledBack, Saved,
-    SearchDone, SearchFile, ServerRunState, TreeList, UndoneCommit, Via, Written,
+    LocationMode, LocationSummary, LogWriteResult, OpenFileSummary, Outgoing, PendingOpens,
+    ProjectClass, ProjectStateResult, ProjectSummary, Pushed, RequestAdded, Restored, RolledBack,
+    Saved, SearchDone, SearchFile, ServerRunState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_server_client::setup::ServerEnv;
 use devtabd::api::conn::Conn;
@@ -145,6 +145,7 @@ fn check_type(method: &str, frame: &Value) {
         "history.restore" => serde_json::from_value::<Restored>(result).is_ok(),
         "history.requestPurge" => serde_json::from_value::<Empty>(result).is_ok(),
         "page.activity" | "openFile.forget" => serde_json::from_value::<Empty>(result).is_ok(),
+        "log.write" => serde_json::from_value::<LogWriteResult>(result).is_ok(),
         "openFile.pending" => serde_json::from_value::<PendingOpens>(result).is_ok(),
         "openFile.claim" => serde_json::from_value::<Claimed>(result).is_ok(),
         "openFile.list" => serde_json::from_value::<Vec<OpenFileSummary>>(result).is_ok(),
@@ -1005,6 +1006,60 @@ fn contract_vectors_of_every_method() {
         "openFile.forget",
         json!({"file": file}),
     );
+    // The page's diagnostics: no method until the person turns them on; then a batch written, one with a record of
+    // the wrong shape and one too long, the state's level; at a rate of one a minute, part of a batch, then none.
+    let diagnostics = |visit: &str, records: Value| json!({"visit": visit, "records": records});
+    let autosave = json!({"t": 1_796_145_327_402_u64, "level": "warn", "cat": "projects.autosave",
+        "msg": "save retried", "ctx": "page", "call": 42, "fields": {"attempt": 2, "code": "rate-limited"}});
+    record(
+        &mut vectors,
+        &mut run,
+        "log.write",
+        diagnostics("v8Kq2Lr0", json!([autosave])),
+    );
+    let mut logging = devtab_log::config::LogConfig::default();
+    logging.browser.accept = true;
+    sup.browser_log.apply(&logging, &logging.directives);
+    record(
+        &mut vectors,
+        &mut run,
+        "log.write",
+        diagnostics(
+            "v8Kq2Lr0",
+            json!([autosave, {"t": 1_796_145_327_410_u64, "level": "error", "cat": "uncaught", "ctx": "worker",
+                "msg": "unhandled rejection", "fields": {"errorName": "TypeError", "errorMessage": "Failed to fetch"}}]),
+        ),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "log.write",
+        diagnostics(
+            "v8Kq2Lr0",
+            json!([
+                {"t": 1_796_145_327_500_u64, "level": "info", "cat": "projects", "msg": "below the level", "ctx": "page"},
+                {"t": 1_796_145_327_501_u64, "level": "warn", "cat": "projects", "msg": "a connection of its own", "ctx": "page", "conn": 99},
+                {"t": 1_796_145_327_502_u64, "level": "error", "cat": "projects", "msg": "x".repeat(300), "ctx": "page"}
+            ]),
+        ),
+    );
+    record(&mut vectors, &mut run, "companion.state", json!({}));
+    logging.browser.records_per_minute = 1;
+    sup.browser_log.apply(&logging, &logging.directives);
+    record(
+        &mut vectors,
+        &mut run,
+        "log.write",
+        diagnostics("v8Kq2Lr0", json!([autosave, autosave])),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "log.write",
+        diagnostics("v8Kq2Lr0", json!([autosave])),
+    );
+    let written = std::fs::read_to_string(sup.browser_log.path()).unwrap();
+    assert_eq!(written.lines().count(), 4, "{written}");
     sup.server.stop();
 
     let dir_out = workspace().join("contract/companion-api-v1/vectors");

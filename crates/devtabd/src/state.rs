@@ -52,6 +52,9 @@ pub struct Supervisor {
     pub journal: Journal,
     /// The debug log's setting (`logging`): set by `run`; a supervisor built otherwise (tests) has none.
     pub logging: OnceLock<Arc<crate::logging::Logging>>,
+    /// The page's diagnostics (`log.write`, `logs/browser.log`): off until `logging.toml` turns them on
+    /// ([`Self::apply_logging`]; tests apply a setting to it directly).
+    pub browser_log: devtab_log::browser::Intake,
     pub reads: RateLimiter,
     /// Writes, for the whole supervisor (§4.8, S16).
     pub writes: RateLimiter,
@@ -164,6 +167,21 @@ impl Supervisor {
             integration_system: Mutex::new(Arc::new(crate::integration::RealIntegration {
                 home: layout.home.clone(),
             })),
+            browser_log: {
+                let intake = devtab_log::browser::Intake::new(
+                    &layout.logs(),
+                    crate::logging::opener(),
+                    devtab_log::redact::Home::new(&layout.home),
+                );
+                intake.set_projects(
+                    config
+                        .projects
+                        .iter()
+                        .map(|p| (p.root.to_string_lossy().into_owned(), p.id.clone()))
+                        .collect(),
+                );
+                intake
+            },
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
             writes: RateLimiter::new(limits.writes_per_second, clock.clone()),
@@ -380,14 +398,36 @@ impl Supervisor {
     }
 
     /// The methods `welcome` announces: every method of the allowlist, but `file.delete` only when there is a
-    /// Trash to delete to.
+    /// Trash to delete to, and `log.write` only while the person accepts the page's records.
     pub fn offered_methods(&self) -> Vec<String> {
         let trash =
             self.delete_policy_state() == devtab_companion_api::methods::DeletePolicyState::Trash;
         crate::policy::allowlist::method_names()
             .into_iter()
             .filter(|m| trash || m != "file.delete")
+            .filter(|m| m != crate::api::log::METHOD || self.browser_log.accepting())
             .collect()
+    }
+
+    /// Whether a method of the allowlist exists for the browser now: `log.write` only while the person accepts the
+    /// page's records (otherwise it is answered as a method this companion does not offer).
+    pub fn offers(&self, method: &str) -> bool {
+        method != crate::api::log::METHOD || self.browser_log.accepting()
+    }
+
+    /// `companion.state.log.browser`: `off`, or the most detail taken from the page.
+    pub fn browser_log_state(&self) -> devtab_companion_api::methods::BrowserLogAccepts {
+        crate::api::log::accepts(self.browser_log.level())
+    }
+
+    /// Takes the debug log's setting as it is now: its problems into `companion.state.problems`, its `[browser]`
+    /// section and directives into the intake of the page's records. Nothing without a debug log (tests).
+    pub fn apply_logging(&self) {
+        if let Some(logging) = self.logging.get() {
+            self.set_logging_problems(&logging.problems());
+            let (config, directives) = logging.setting();
+            self.browser_log.apply(&config, &directives);
+        }
     }
 
     /// Queues work of the history (a full queue drops it: the next reconciliation covers it).

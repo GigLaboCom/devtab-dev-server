@@ -135,6 +135,14 @@ impl Logging {
         true
     }
 
+    /// The setting read last and the directives in effect (`DEVTAB_LOG` or the file's).
+    pub fn setting(&self) -> (LogConfig, String) {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut ignored = Vec::new();
+        let directives = effective(&state.config, self.env.as_deref(), &mut ignored);
+        (state.config.clone(), directives)
+    }
+
     /// The problems of the last reading.
     pub fn problems(&self) -> Vec<String> {
         self.state
@@ -173,6 +181,9 @@ impl Logging {
             max_total: c.max_total,
             paths: c.paths.as_str().into(),
             browser_accept: c.browser.accept,
+            browser_level: String::new(),
+            browser_written: 0,
+            browser_dropped: 0,
             problems: state.problems.clone(),
             failed_writes: self.logger.failed(),
         }
@@ -217,8 +228,8 @@ fn install_panic_hook() {
     }));
 }
 
-/// Looks at `logging.toml` every [`POLL_EVERY`], and tells the log the projects: on a thread of its own, for the life
-/// of the supervisor.
+/// Looks at `logging.toml` every [`POLL_EVERY`], tells the logs the projects and says what of the page's records was
+/// dropped: on a thread of its own, for the life of the supervisor.
 pub fn watch(sup: &Arc<crate::state::Supervisor>, logging: Arc<Logging>) {
     let weak = Arc::downgrade(sup);
     let _ = std::thread::Builder::new()
@@ -228,10 +239,13 @@ pub fn watch(sup: &Arc<crate::state::Supervisor>, logging: Arc<Logging>) {
                 let Some(sup) = weak.upgrade() else {
                     return;
                 };
-                logging.set_projects(sup.project_roots());
+                let projects = sup.project_roots();
+                sup.browser_log.set_projects(projects.clone());
+                logging.set_projects(projects);
                 if logging.poll() {
-                    sup.set_logging_problems(&logging.problems());
+                    sup.apply_logging();
                 }
+                crate::api::log::summarize(&sup);
                 drop(sup);
                 std::thread::sleep(POLL_EVERY);
             }

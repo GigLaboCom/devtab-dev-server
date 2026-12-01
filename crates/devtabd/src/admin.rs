@@ -19,8 +19,8 @@ use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom, SecretPattern, SecretsShown,
-    ServerGit, ServerGitShown, Status,
+    LogShown, OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom, SecretPattern,
+    SecretsShown, ServerGit, ServerGitShown, Status,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use serde_json::{Value, json};
@@ -857,6 +857,7 @@ fn status(sup: &Supervisor) -> Status {
         problems,
         paused: sup.pause_state().map(paused_line),
         server_git: sup.server_git().map(|g| g.way),
+        browser_log: Some(crate::api::log::level_name(sup.browser_log.level()).into()),
     }
 }
 
@@ -897,15 +898,26 @@ fn log_shown(sup: &Supervisor, reload: bool) -> AdminResponse {
         );
     };
     if reload {
-        sup.set_logging_problems(&logging.reload());
+        logging.reload();
+        sup.apply_logging();
     } else if logging.poll() {
-        sup.set_logging_problems(&logging.problems());
+        sup.apply_logging();
     }
-    ok(logging.shown())
+    ok(browser_shown(sup, logging.shown()))
+}
+
+/// The debug log's setting with what the intake of the page's records says.
+fn browser_shown(sup: &Supervisor, mut shown: LogShown) -> LogShown {
+    let (dropped, written) = sup.browser_log.totals();
+    shown.browser_level = crate::api::log::level_name(sup.browser_log.level()).into();
+    shown.browser_written = written;
+    shown.browser_dropped = dropped.total();
+    shown
 }
 
 /// `devtab doctor`'s lines of the debug log: the levels in effect and where they come from, what overrides the file,
-/// what was wrong in it, records lost, and records from the browser (not accepted in this version).
+/// what was wrong in it, records lost, and the records from the browser: accepted or not, from which level, how many
+/// were dropped.
 fn log_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
     let Some(logging) = sup.logging.get() else {
         checks.push(check(
@@ -915,7 +927,7 @@ fn log_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
         ));
         return;
     };
-    let shown = logging.shown();
+    let shown = browser_shown(sup, logging.shown());
     checks.push(check(
         "ok",
         "log levels",
@@ -948,15 +960,36 @@ fn log_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
             ),
         ));
     }
-    checks.push(if shown.browser_accept {
-        check(
+    checks.push(match (shown.browser_accept, shown.browser_level.as_str()) {
+        (false, _) => check(
+            "ok",
+            "browser records",
+            "off (`devtab log browser on` to accept them)",
+        ),
+        (true, "off") => check(
             "warn",
             "browser records",
-            "logging.toml says [browser] accept = true, but this version accepts no records from the browser yet",
-        )
-    } else {
-        check("ok", "browser records", "off: the companion accepts none from the extension")
+            "[browser] accept = true, but every level is off ([browser] level, categories or a directive browser=off)",
+        ),
+        (true, level) => check(
+            "ok",
+            "browser records",
+            format!(
+                "on from {level}: untrusted input, written to logs/browser.log only ({} so far)",
+                shown.browser_written
+            ),
+        ),
     });
+    if shown.browser_dropped > 0 {
+        checks.push(check(
+            "warn",
+            "browser records",
+            format!(
+                "{} dropped since the start (shape, level, rate or free space; the debug log says which)",
+                shown.browser_dropped
+            ),
+        ));
+    }
 }
 
 fn doctor(sup: &Supervisor) -> Vec<Check> {

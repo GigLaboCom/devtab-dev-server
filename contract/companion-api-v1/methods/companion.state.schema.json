@@ -9,6 +9,17 @@
   },
   "result": {
     "$defs": {
+      "BrowserLogAccepts": {
+        "description": "The most detail the companion takes from the page, or `off`.",
+        "enum": [
+          "debug",
+          "info",
+          "warn",
+          "error",
+          "off"
+        ],
+        "type": "string"
+      },
       "DeletePolicyState": {
         "description": "`companion.state.deletePolicy`.",
         "oneOf": [
@@ -62,6 +73,20 @@
             "type": "string"
           }
         ]
+      },
+      "LogState": {
+        "additionalProperties": false,
+        "description": "`companion.state.log`.",
+        "properties": {
+          "browser": {
+            "$ref": "#/$defs/BrowserLogAccepts",
+            "description": "`off` while the companion takes no records from the page (`log.write` is then not in `welcome.methods`);\notherwise the most detail it takes. Only the person changes it, in a terminal (`devtab log browser on|off`)."
+          }
+        },
+        "required": [
+          "browser"
+        ],
+        "type": "object"
       },
       "OpenFilesState": {
         "additionalProperties": false,
@@ -126,6 +151,10 @@
       "env": {
         "$ref": "#/$defs/EnvState"
       },
+      "log": {
+        "$ref": "#/$defs/LogState",
+        "description": "Whether the companion takes the page's diagnostics (`log.write`), and at what level. Companions older than\n`log.write` do not send it."
+      },
       "openFiles": {
         "$ref": "#/$defs/OpenFilesState",
         "description": "The setting for open files (`openFile.*`). Companions older than open files do not send it (nor list the\n`openFile.*` methods in `welcome.methods`)."
@@ -152,7 +181,8 @@
       "paused",
       "problems",
       "deletePolicy",
-      "openFiles"
+      "openFiles",
+      "log"
     ],
     "title": "CompanionState",
     "type": "object"

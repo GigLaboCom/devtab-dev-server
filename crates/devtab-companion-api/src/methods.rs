@@ -9,6 +9,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// A project's id: `p_` and 10 base32 characters, given by the supervisor when the project is added.
 pub type ProjectId = String;
@@ -63,6 +64,18 @@ pub struct CompanionState {
     /// The setting for open files (`openFile.*`). Companions older than open files do not send it (nor list the
     /// `openFile.*` methods in `welcome.methods`).
     pub open_files: OpenFilesState,
+    /// Whether the companion takes the page's diagnostics (`log.write`), and at what level. Companions older than
+    /// `log.write` do not send it.
+    pub log: LogState,
+}
+
+/// `companion.state.log`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LogState {
+    /// `off` while the companion takes no records from the page (`log.write` is then not in `welcome.methods`);
+    /// otherwise the most detail it takes. Only the person changes it, in a terminal (`devtab log browser on|off`).
+    pub browser: BrowserLogAccepts,
 }
 
 /// `companion.state.deletePolicy`.
@@ -1288,4 +1301,113 @@ pub struct FileRestored {
 pub struct OpenFilesState {
     /// `edit`: written with a mark (the default); `read`: read-only (`devtab files policy --executes`).
     pub executes: FileMode,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The page's diagnostics (`log.write`)
+
+/// The most records in one `log.write`.
+pub const LOG_MAX_RECORDS: usize = 50;
+/// The most bytes of one `log.write`'s parameters, as JSON.
+pub const LOG_MAX_BATCH_BYTES: usize = 32 * 1024;
+/// The most characters of a record's `msg` and of a field's text; longer is cut and the record marked `cut`.
+pub const LOG_MAX_TEXT_CHARS: usize = 200;
+/// The most fields of one record.
+pub const LOG_MAX_FIELDS: usize = 12;
+
+/// `log.write` parameters: a batch of the page's records, at most 32 KiB as JSON. A record not of this shape is
+/// dropped and counted (`dropped`), the others are written; a `msg` or a field's text above 200 characters is cut
+/// and the record marked `cut`, not refused.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LogWriteParams {
+    /// Random per page load (8 to 16 characters `A–Z a–z 0–9 - _`): groups one tab's records. The page does not
+    /// keep it.
+    #[schemars(regex(pattern = r"^[A-Za-z0-9_-]{8,16}$"))]
+    pub visit: String,
+    #[schemars(length(min = 1, max = 50))]
+    pub records: Vec<BrowserLogRecord>,
+}
+
+/// One record of the page: an event, not a formatted text. The companion adds its own time, the connection (`conn`,
+/// never the page's) and `src: "browser"`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserLogRecord {
+    /// The page's time (ms since the epoch), only for information: the companion writes its own.
+    pub t: u64,
+    pub level: BrowserLogLevel,
+    /// Where it comes from: up to four dotted words (`projects.autosave`).
+    #[schemars(regex(pattern = r"^[a-z][a-z0-9_]{0,23}(\.[a-z][a-z0-9_]{0,23}){0,3}$"))]
+    pub cat: String,
+    /// A constant English sentence of the code, not a formatted text; at most 200 characters. Paths in it are written
+    /// `<path>`.
+    #[schemars(length(max = 200))]
+    pub msg: String,
+    pub ctx: BrowserLogContext,
+    /// The id of the call the record is about (the page's own, echoed in the answer).
+    #[serde(default)]
+    pub call: Option<u64>,
+    /// At most 12 fields named `^[a-z][a-zA-Z0-9]{0,31}$`; scalar values only, a text of at most 200 characters.
+    #[serde(default)]
+    #[schemars(extend("maxProperties" = 12, "propertyNames" = {"pattern": "^[a-z][a-zA-Z0-9]{0,31}$"}))]
+    pub fields: Option<BTreeMap<String, Option<BrowserLogValue>>>,
+    #[serde(default)]
+    pub fatal: Option<bool>,
+}
+
+/// A field's value: a text, a number or a flag (or null).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum BrowserLogValue {
+    Text(#[schemars(length(max = 200))] String),
+    Number(serde_json::Number),
+    Flag(bool),
+}
+
+/// A record's level.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrowserLogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// The part of the extension a record comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrowserLogContext {
+    Page,
+    Worker,
+    Popup,
+    Viewer,
+}
+
+/// The most detail the companion takes from the page, or `off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrowserLogAccepts {
+    Debug,
+    Info,
+    Warn,
+    Error,
+    Off,
+}
+
+/// `log.write`: what the companion took.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LogWriteResult {
+    /// Records written to `logs/browser.log`.
+    pub accepted: u32,
+    /// Records not written: of a wrong shape, below the level, over the companion's rate.
+    pub dropped: u32,
+    /// The most detail the companion takes from the page now; the page sends nothing below it.
+    pub level: BrowserLogAccepts,
+    /// Set when records were dropped over the rate: wait this long before the next batch.
+    pub retry_after_ms: Option<u64>,
 }

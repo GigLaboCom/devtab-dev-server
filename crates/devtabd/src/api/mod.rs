@@ -1,5 +1,6 @@
 //! The browser's API (§4): the handshake, then calls dispatched through the allowlist. Order of checks for every
-//! call: the method is in the allowlist; the supervisor-wide rate; the project exists (and its class allows the
+//! call: the method is in the allowlist and offered now (`log.write` only while the person accepts the page's
+//! records); the supervisor-wide rate; the project exists (and its class allows the
 //! method), or the open file exists (and its mode allows the method); for a write (`allowlist::PAUSED_WRITES`),
 //! writing is not paused — all before the parameters' paths are looked at and before any server command. The relay's own frame naming the extension's origin is taken only as the very
 //! first frame of a connection.
@@ -15,6 +16,7 @@ pub mod git_read;
 pub mod git_write;
 pub mod hello;
 pub mod history;
+pub mod log;
 pub mod open_files;
 pub mod projects;
 pub mod search;
@@ -167,7 +169,7 @@ impl Call {
         );
         let note =
             std::mem::take(&mut *self.journal.lock().unwrap_or_else(PoisonError::into_inner));
-        if note.skip && outcome == "ok" {
+        if (note.skip && outcome == "ok") || allowlist::unjournaled(self.rule.name) {
             return;
         }
         if let Some(file) = note
@@ -326,7 +328,7 @@ fn cancel(sup: &Arc<Supervisor>, conn: &Conn, id: u64) {
 
 fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: Value) {
     let started = sup.clock.now_ms();
-    let Some(rule) = allowlist::rule(method) else {
+    let Some(rule) = allowlist::rule(method).filter(|r| sup.offers(r.name)) else {
         send_error(
             conn,
             Some(id),
@@ -346,6 +348,9 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         return;
     };
     let finish = |project: Option<&str>, outcome: &str| {
+        if allowlist::unjournaled(rule.name) {
+            return;
+        }
         sup.journal.record(
             "browser",
             rule.name,

@@ -11,12 +11,12 @@ use crate::methods::{
     CompanionState, CreateParams, Created, DeleteParams, Deleted, DiffParams, DiffSides, Empty,
     EnvCaptured, FileHistory, FileParams, FilePointParams, FileRestoreParams, FileRestored,
     FileSaveParams, FileSaved, FileText, FindParams, FoundFile, GitHunks, GitIdentity, GitStatus,
-    HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams, LocationSummary, NoParams,
-    OpenFileSummary, Outgoing, PageActivityParams, PathParams, PendingOpens, PointParams,
-    ProjectParams, ProjectStateResult, ProjectSummary, PushOutput, PushParams, Pushed,
-    RenameParams, RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams,
-    RolledBack, SaveParams, Saved, SearchDone, SearchFile, SearchParams, TreeList, UndoParams,
-    UndoneCommit, Written,
+    HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams, LocationSummary,
+    LogWriteParams, LogWriteResult, NoParams, OpenFileSummary, Outgoing, PageActivityParams,
+    PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult, ProjectSummary,
+    PushOutput, PushParams, Pushed, RenameParams, RequestAddParams, RequestAdded, RestoreParams,
+    Restored, RollbackParams, RolledBack, SaveParams, Saved, SearchDone, SearchFile, SearchParams,
+    TreeList, UndoParams, UndoneCommit, Written,
 };
 use schemars::{Schema, schema_for};
 use serde_json::{Value, json};
@@ -90,6 +90,16 @@ pub const METHODS: &[MethodInfo] = &[
                   (the page cannot resume).",
         params: || schema_for!(NoParams),
         result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
+        name: "log.write",
+        scope: Scope::Companion,
+        summary: "The page hands records of its own log to the companion, which writes them to `logs/browser.log`, \
+                  apart from its own. Listed in `welcome.methods` only while the person turned it on \
+                  (`devtab log browser on`); otherwise `unknown-method`. Not written to the journal.",
+        params: || schema_for!(LogWriteParams),
+        result: || schema_for!(LogWriteResult),
         stream: None,
     },
     MethodInfo {
@@ -655,6 +665,7 @@ pub fn api_markdown() -> String {
     history_section(&mut s);
     open_files_section(&mut s);
     pause_section(&mut s);
+    log_section(&mut s);
     reference_tables(&mut s);
     s
 }
@@ -1022,6 +1033,41 @@ fn pause_section(s: &mut String) {
          every connection when it changes. The pause is kept across restarts of the companion. Only a person at \
          the terminal turns writing on again (`devtab resume`); the page has no method for it. The journal records \
          who paused (channel `browser` or `devtab`) and each resume, with who had paused and for how long.\n\n",
+    );
+}
+
+/// The section of `docs/api.md` about the page's diagnostics (`log.write`).
+fn log_section(s: &mut String) {
+    s.push_str("## Diagnostics from the page\n\n");
+    s.push_str(
+        "`log.write` hands records of the page's own log to the companion. It is off until the person turns it on \
+         in a terminal (`devtab log browser on`, `[browser] accept` in `logging.toml`): while it is off the method is \
+         not listed in `welcome.methods` and a call answers `unknown-method`, as for a companion without it. \
+         `companion.state.log.browser` says `off` or the level taken; the page cannot change either. A page that \
+         connected before the person turned it on sees it in `companion.state`, and in `welcome.methods` when it \
+         connects again.\n\n\
+         A batch holds 1 to 50 records and at most 32 KiB of JSON (`invalid-params` otherwise); `visit` groups one \
+         tab's records. Each record is checked on its own: one not of the schema's shape (an unknown field, a \
+         category or a field's name outside its pattern, more than 12 fields, a value that is not a text, a number, \
+         a flag or null) is dropped and counted in `dropped`, the others are written. A `msg` or a field's text \
+         above 200 characters is cut and the record marked `cut: true`; so is a record longer than the person's \
+         `[browser] max_record` once written. A record below the level in `level` is dropped: the answer always \
+         names the level in effect, so that the page sends nothing below it.\n\n\
+         The companion writes the records to `logs/browser.log` only — never to its own log or to the journal — with \
+         its own time (`ts`; the page's `t` is kept as `pageTs`), the connection's number `conn` (taken from the \
+         connection, never from the record), `src: \"browser\"` and the target `browser`; the page's fields stay \
+         inside `fields`. Values are cleaned as in the companion's own log: the home folder is written `~`, \
+         credentials in addresses and values that look like tokens `***`, fields named like secrets `***`, a path in \
+         `msg` `<path>`, a path in a field `p_<id>:<relative>` inside an added project and `<path>` elsewhere. \
+         Control, bidirectional and invisible characters cannot forge a line: they are escaped.\n\n\
+         Records are limited for the whole companion, not per connection: at most `[browser] records_per_minute` \
+         (600 by default) for all pages together. A batch that finds no room answers `rate-limited` with \
+         `data.retryAfterMs` and nothing written; one that finds room for part of it writes that part, drops the \
+         rest and says when to send again in `retryAfterMs`. Below `limits.diskFloorBytes` of free space on the \
+         volume of the companion's state nothing is written (`disk-low`). `browser.log` rotates by itself within its \
+         own budget (`[browser] max_bytes`, 8 MiB by default), inside the budget of the logs folder, and never \
+         pushes out the companion's own log. What was dropped is said once a minute in the companion's own log, \
+         not record by record.\n\n",
     );
 }
 

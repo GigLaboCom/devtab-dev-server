@@ -260,8 +260,17 @@ pub struct LogShown {
     pub max_total: u64,
     /// `projects` or `none`.
     pub paths: String,
-    /// `[browser] accept` (this version accepts nothing from the browser either way).
+    /// `[browser] accept`.
     pub browser_accept: bool,
+    /// The most detail taken from the page (`log.write`): `off`, or `debug`, `info`, `warn`, `error` — the
+    /// strictest of `[browser] level` and a directive naming `browser`.
+    #[serde(default)]
+    pub browser_level: String,
+    /// Records of the browser written, and dropped (shape, level, rate, free space), since the supervisor started.
+    #[serde(default)]
+    pub browser_written: u64,
+    #[serde(default)]
+    pub browser_dropped: u64,
     /// What was wrong in `logging.toml` or `DEVTAB_LOG`, each a sentence.
     pub problems: Vec<String>,
     /// Records that could not be written since the supervisor started.
@@ -290,6 +299,9 @@ pub struct Status {
     /// How the server inside this `devtabd` runs git, decided when it started (absent: an older supervisor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_git: Option<ServerGit>,
+    /// The most detail taken from the page's diagnostics (`log.write`), or `off` (absent: an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_log: Option<String>,
 }
 
 /// Since when writing is paused, and by whom.

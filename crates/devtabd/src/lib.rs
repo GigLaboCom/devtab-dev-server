@@ -130,9 +130,9 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     );
     let _ = slot.set(Arc::downgrade(&sup));
     if let Some(logging) = logging {
-        sup.set_logging_problems(&logging.problems());
-        logging::watch(&sup, logging.clone());
-        let _ = sup.logging.set(logging);
+        let _ = sup.logging.set(logging.clone());
+        sup.apply_logging();
+        logging::watch(&sup, logging);
     }
     sup.set_open_helpers(peer::helpers_next_to_me());
     sup.set_server_git(server_git.clone());

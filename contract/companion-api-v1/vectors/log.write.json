@@ -1,0 +1,207 @@
+[
+  {
+    "request": {
+      "id": 117,
+      "method": "log.write",
+      "params": {
+        "records": [
+          {
+            "call": 42,
+            "cat": "projects.autosave",
+            "ctx": "page",
+            "fields": {
+              "attempt": 2,
+              "code": "rate-limited"
+            },
+            "level": "warn",
+            "msg": "save retried",
+            "t": 1796145327402
+          }
+        ],
+        "visit": "v8Kq2Lr0"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "unknown-method",
+        "data": {
+          "method": "log.write"
+        },
+        "message": "this companion does not offer that method"
+      },
+      "id": 117,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 118,
+      "method": "log.write",
+      "params": {
+        "records": [
+          {
+            "call": 42,
+            "cat": "projects.autosave",
+            "ctx": "page",
+            "fields": {
+              "attempt": 2,
+              "code": "rate-limited"
+            },
+            "level": "warn",
+            "msg": "save retried",
+            "t": 1796145327402
+          },
+          {
+            "cat": "uncaught",
+            "ctx": "worker",
+            "fields": {
+              "errorMessage": "Failed to fetch",
+              "errorName": "TypeError"
+            },
+            "level": "error",
+            "msg": "unhandled rejection",
+            "t": 1796145327410
+          }
+        ],
+        "visit": "v8Kq2Lr0"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 118,
+      "result": {
+        "accepted": 2,
+        "dropped": 0,
+        "level": "warn",
+        "retryAfterMs": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 119,
+      "method": "log.write",
+      "params": {
+        "records": [
+          {
+            "cat": "projects",
+            "ctx": "page",
+            "level": "info",
+            "msg": "below the level",
+            "t": 1796145327500
+          },
+          {
+            "cat": "projects",
+            "conn": 99,
+            "ctx": "page",
+            "level": "warn",
+            "msg": "a connection of its own",
+            "t": 1796145327501
+          },
+          {
+            "cat": "projects",
+            "ctx": "page",
+            "level": "error",
+            "msg": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "t": 1796145327502
+          }
+        ],
+        "visit": "v8Kq2Lr0"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 119,
+      "result": {
+        "accepted": 1,
+        "dropped": 2,
+        "level": "warn",
+        "retryAfterMs": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 121,
+      "method": "log.write",
+      "params": {
+        "records": [
+          {
+            "call": 42,
+            "cat": "projects.autosave",
+            "ctx": "page",
+            "fields": {
+              "attempt": 2,
+              "code": "rate-limited"
+            },
+            "level": "warn",
+            "msg": "save retried",
+            "t": 1796145327402
+          },
+          {
+            "call": 42,
+            "cat": "projects.autosave",
+            "ctx": "page",
+            "fields": {
+              "attempt": 2,
+              "code": "rate-limited"
+            },
+            "level": "warn",
+            "msg": "save retried",
+            "t": 1796145327402
+          }
+        ],
+        "visit": "v8Kq2Lr0"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 121,
+      "result": {
+        "accepted": 1,
+        "dropped": 1,
+        "level": "warn",
+        "retryAfterMs": 60000
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 122,
+      "method": "log.write",
+      "params": {
+        "records": [
+          {
+            "call": 42,
+            "cat": "projects.autosave",
+            "ctx": "page",
+            "fields": {
+              "attempt": 2,
+              "code": "rate-limited"
+            },
+            "level": "warn",
+            "msg": "save retried",
+            "t": 1796145327402
+          }
+        ],
+        "visit": "v8Kq2Lr0"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "rate-limited",
+        "data": {
+          "retryAfterMs": 60000
+        },
+        "message": "too many records from the browser; retry later"
+      },
+      "id": 122,
+      "type": "error"
+    }
+  }
+]
