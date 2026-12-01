@@ -28,8 +28,6 @@ use devtab_server_client::pin::Pin;
 use devtab_server_client::rpc::Client;
 use devtab_server_client::stdio::child_command;
 use devtab_server_client::{AbsPath, Command, Window};
-use devtabd::clock::{Clock, SystemClock};
-use devtabd::journal::DebugLog;
 use devtabd::server::{ServerApi, ServerManager};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -148,11 +146,8 @@ fn main() {
     assert!(devtabd::sys::replace_environment(&vars));
 
     // Inside: the server as `devtabd` starts it.
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let log = Arc::new(DebugLog::new(&layout.logs(), clock, false));
     let manager = ServerManager::new(
         devtabd::server::in_process(layout.server_home()),
-        log,
         Arc::new(|_, _| {}),
     );
     manager.start();

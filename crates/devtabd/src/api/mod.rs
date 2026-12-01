@@ -104,11 +104,7 @@ impl Call {
     }
 
     fn server_error(&self, e: &ServerError) -> ErrorBody {
-        self.sup.log.warn(&format!(
-            "{}: server error {}",
-            self.rule.name,
-            short_error(e)
-        ));
+        tracing::warn!("{}: server error {}", self.rule.name, short_error(e));
         match e {
             ServerError::Closed => {
                 ErrorBody::new(ErrorCode::ServerRestarting, "the server is restarting")
@@ -123,11 +119,11 @@ impl Call {
         if self.rule.commands.contains(&command.name()) {
             Ok(())
         } else {
-            self.sup.log.warn(&format!(
+            tracing::warn!(
                 "{} tried {} outside its allowlist",
                 self.rule.name,
                 command.name()
-            ));
+            );
             Err(internal())
         }
     }
@@ -157,6 +153,18 @@ impl Call {
     }
 
     fn journal_line(&self, outcome: &str, ms: u64) {
+        // The debug log's line of every call, whether the journal has one: the same `conn` and `call` as the page's
+        // own records, so that `devtab log tail --conn` shows both sides.
+        tracing::debug!(
+            conn = self.conn.id,
+            call = self.id,
+            method = self.rule.name,
+            project = self.project.as_ref().map(|p| p.id.as_str()),
+            file = self.file.as_ref().map(|f| f.id.as_str()),
+            outcome,
+            ms,
+            "call finished"
+        );
         let note =
             std::mem::take(&mut *self.journal.lock().unwrap_or_else(PoisonError::into_inner));
         if note.skip && outcome == "ok" {
@@ -215,11 +223,11 @@ impl Call {
     pub fn invoke_as<T: DeserializeOwned>(&self, command: &Command) -> Result<T, ErrorBody> {
         let value = self.invoke(command)?;
         serde_json::from_value(value).map_err(|_| {
-            self.sup.log.warn(&format!(
+            tracing::warn!(
                 "{}: unexpected answer to {}",
                 self.rule.name,
                 command.name()
-            ));
+            );
             internal()
         })
     }

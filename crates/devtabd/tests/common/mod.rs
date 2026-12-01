@@ -24,7 +24,6 @@ use devtabd::api::conn::Conn;
 use devtabd::api::{Flow, handle_frame};
 use devtabd::clock::{Clock, ManualClock};
 use devtabd::config::{Config, ProjectEntry};
-use devtabd::journal::DebugLog;
 use devtabd::server::{Failure, ServerApi, ServerStatus, Starter, Transport};
 use devtabd::state::Supervisor;
 use serde_json::{Value, json};
@@ -591,8 +590,7 @@ impl Harness {
         let server = FakeServer::new();
         let clock = Arc::new(ManualClock::at(1_000_000));
         let dyn_clock: Arc<dyn Clock> = clock.clone();
-        let log = Arc::new(DebugLog::new(&layout.logs(), dyn_clock.clone(), false));
-        let sup = Supervisor::new(layout, config, server.clone(), dyn_clock, log, None);
+        let sup = Supervisor::new(layout, config, server.clone(), dyn_clock, None);
         // Never the machine's browsers: the harness's home and an applications folder of its own.
         let apps = dir.path().join("Applications");
         std::fs::create_dir_all(&apps).unwrap();

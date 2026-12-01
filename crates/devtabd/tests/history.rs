@@ -23,7 +23,6 @@ use devtabd::api::conn::Conn;
 use devtabd::api::{handle_frame, text_hash};
 use devtabd::clock::{Clock, SystemClock};
 use devtabd::config::{Config, ProjectEntry};
-use devtabd::journal::DebugLog;
 use devtabd::server::{ServerApi, ServerManager};
 use devtabd::state::Supervisor;
 use serde_json::{Value, json};
@@ -50,7 +49,6 @@ impl Live {
         let layout = Layout::for_home(home);
         devtabd::dirs::prepare(&layout).unwrap();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-        let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
         let server_log = layout.logs().join("server.log");
         let env = ServerEnv {
             home: home.to_path_buf(),
@@ -62,7 +60,6 @@ impl Live {
         let events = slot.clone();
         let manager = ServerManager::new(
             common::stdio_server(binary, env, server_log),
-            log.clone(),
             Arc::new(move |window, event| {
                 if let Some(sup) = events.get().and_then(Weak::upgrade) {
                     devtabd::api::events::on_server_event(&sup, window.as_deref(), &event);
@@ -83,7 +80,7 @@ impl Live {
             env: devtabd::config::ProjectEnv::default(),
         });
         let server: Arc<dyn ServerApi> = manager.clone();
-        let sup = Supervisor::new(layout, config, server, clock, log, None);
+        let sup = Supervisor::new(layout, config, server, clock, None);
         let _ = slot.set(Arc::downgrade(&sup));
         let weak = Arc::downgrade(&sup);
         manager.set_on_ready(Box::new(move || {

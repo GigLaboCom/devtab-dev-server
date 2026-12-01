@@ -31,7 +31,6 @@ use devtabd::api::conn::Conn;
 use devtabd::api::handle_frame;
 use devtabd::clock::{Clock, SystemClock};
 use devtabd::config::{Config, ProjectEntry};
-use devtabd::journal::DebugLog;
 use devtabd::server::{ServerApi, ServerManager};
 use devtabd::state::Supervisor;
 use serde_json::{Value, json};
@@ -197,7 +196,6 @@ fn contract_vectors_of_every_method() {
     let layout = Layout::for_home(dir.path());
     devtabd::dirs::prepare(&layout).unwrap();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
     let server_log = layout.logs().join("server.log");
     let env = ServerEnv {
         home: dir.path().to_path_buf(),
@@ -209,7 +207,6 @@ fn contract_vectors_of_every_method() {
     };
     let manager = ServerManager::new(
         common::stdio_server(&binary, env, server_log),
-        log.clone(),
         Arc::new(|_, _| {}),
     );
     let mut config = Config::default();
@@ -237,7 +234,7 @@ fn contract_vectors_of_every_method() {
     });
     let server: Arc<dyn ServerApi> = manager.clone();
     let home = layout.home.clone();
-    let sup = Supervisor::new(layout, config, server, clock, log, None);
+    let sup = Supervisor::new(layout, config, server, clock, None);
     sup.set_browser_system(Arc::new(common::NoBrowser(home)));
     // The companion's own git: away from the machine's configuration, a test identity and fixed dates (the commit
     // ids in the vectors do not change from run to run).

@@ -42,6 +42,6 @@ pub fn run(sup: &Supervisor, source: &CompanionSnapshots, at: &At, label: &str) 
         }
         k.seen_ms = Some(now);
     });
-    counts.log(sup, "baseline", &at.id);
+    counts.log("baseline", &at.id);
     counts
 }

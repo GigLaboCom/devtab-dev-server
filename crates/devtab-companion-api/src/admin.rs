@@ -203,6 +203,10 @@ pub enum AdminRequest {
     Doctor,
     /// The last `lines` lines of the action journal.
     Journal { lines: usize },
+    /// The debug log's setting in effect (`devtab log status`).
+    LogStatus,
+    /// Read `logging.toml` again and take it (`devtab log` after it wrote the file); the setting in effect.
+    LogReload,
     /// Stop the supervisor (and the server).
     Stop,
 }
@@ -235,6 +239,33 @@ pub enum AdminResponse {
 #[serde(deny_unknown_fields)]
 pub struct ConfirmAnswer {
     pub typed: String,
+}
+
+/// `log-status`, `log-reload`: the debug log's setting in effect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogShown {
+    /// The directives in effect.
+    pub directives: String,
+    /// Where they come from: `logging.toml`, `defaults` or `DEVTAB_LOG`.
+    pub source: String,
+    /// What `logging.toml` (or the defaults) says, whatever overrides it.
+    pub file_directives: String,
+    /// `json` or `text`.
+    pub format: String,
+    /// `utc` or `local`.
+    pub time: String,
+    pub rotate_at: u64,
+    pub keep: usize,
+    pub max_total: u64,
+    /// `projects` or `none`.
+    pub paths: String,
+    /// `[browser] accept` (this version accepts nothing from the browser either way).
+    pub browser_accept: bool,
+    /// What was wrong in `logging.toml` or `DEVTAB_LOG`, each a sentence.
+    pub problems: Vec<String>,
+    /// Records that could not be written since the supervisor started.
+    pub failed_writes: u64,
 }
 
 /// `status`.

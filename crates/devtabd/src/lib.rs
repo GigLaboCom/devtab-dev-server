@@ -24,6 +24,7 @@ pub mod git;
 pub mod integration;
 pub mod journal;
 pub mod links;
+pub mod logging;
 pub mod open_files;
 pub mod pause;
 pub mod peer;
@@ -39,7 +40,6 @@ pub mod upstream;
 
 use crate::clock::{Clock, SystemClock};
 use crate::config::{Config, ConfigError};
-use crate::journal::DebugLog;
 use crate::server::{EXIT_SERVER_FAILED, Failure, ServerApi, ServerManager};
 use crate::server_git::ServerGitStart;
 use crate::state::Supervisor;
@@ -96,9 +96,8 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     sys::set_umask(0o077);
     dirs::prepare(layout).map_err(|e| format!("cannot prepare the state folder: {e}"))?;
     let _lock = dirs::lock(layout).map_err(|e| e.to_string())?;
-    let stderr_log = dirs::tidy_stderr_log(&layout.stderr_log());
+    let logging = start_logging(layout, echo);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), echo));
     let Startup { config, server_git } = startup;
     let (config, config_problem) = match config {
         Ok(c) => (c, None),
@@ -106,26 +105,20 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     };
     // Before any thread starts: binding changes the working directory to run/.
     let sockets = sockets::bind(layout).map_err(|e| format!("cannot bind the sockets: {e}"))?;
-    // The server's warnings, as a server process wrote them to its stderr, rotated as the debug log is.
-    devtab_server::log_to(std::sync::Mutex::new(journal::ServerLog::new(
-        &layout.logs(),
-    )));
     let slot: Arc<OnceLock<Weak<Supervisor>>> = Arc::new(OnceLock::new());
     let events_slot = slot.clone();
     let manager = ServerManager::new(
         server::in_process(layout.server_home()),
-        log.clone(),
         Arc::new(move |window, event| {
             if let Some(sup) = events_slot.get().and_then(Weak::upgrade) {
                 api::events::on_server_event(&sup, window.as_deref(), &event);
             }
         }),
     );
-    if let Err(e) = stderr_log {
-        log.warn(&format!("devtabd.stderr.log: {}", e.kind()));
-    }
     if config.server.binary.is_some() {
-        log.warn("config.toml names [server] binary, which is no longer used: the server is inside devtabd");
+        tracing::warn!(
+            "config.toml names [server] binary, which is no longer used: the server is inside devtabd"
+        );
     }
     let server: Arc<dyn ServerApi> = manager.clone();
     let sup = Supervisor::new(
@@ -133,15 +126,19 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
         config,
         server,
         clock.clone(),
-        log.clone(),
         peer::relay_next_to_me(),
     );
     let _ = slot.set(Arc::downgrade(&sup));
+    if let Some(logging) = logging {
+        sup.set_logging_problems(&logging.problems());
+        logging::watch(&sup, logging.clone());
+        let _ = sup.logging.set(logging);
+    }
     sup.set_open_helpers(peer::helpers_next_to_me());
     sup.set_server_git(server_git.clone());
     sup.set_login_shell(env::capture::login_shell());
     if let Some(problem) = config_problem {
-        log.warn("config.toml was not used; starting without projects");
+        tracing::warn!("config.toml was not used; starting without projects");
         sup.add_problem(problem);
     }
     // The failures in a row, across processes: the pause before this process starts its server, and the record of
@@ -167,28 +164,28 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
         }
     }));
     sup.start_history_worker();
-    log.info(&format!("the server runs git {}", server_git.words()));
+    tracing::info!("the server runs git {}", server_git.words());
     if let Some(problem) = server_git.problem {
         manager.refuse(problem);
     } else {
-        let (pause_log, pause_clock) = (log.clone(), clock.clone());
+        let pause_clock = clock.clone();
         manager.start_after(move || {
             let failures = restarts.failures();
             let pause = restarts.pause_ms();
             if pause > 0 {
-                pause_log.warn(&format!(
+                tracing::warn!(
                     "the server failed before ({failures} in a row): starting it in {pause} ms"
-                ));
+                );
                 restarts.wait();
             }
             started_ms.store(pause_clock.now_ms(), Ordering::SeqCst);
         });
     }
     sockets::serve(&sup, sockets);
-    log.info(&format!(
+    tracing::info!(
         "devtabd {} listening",
         devtab_companion_api::COMPANION_VERSION
-    ));
+    );
     while !sup.stopping.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_secs(60));
         sup.maintain();
@@ -196,11 +193,28 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     Ok(())
 }
 
+/// The debug log (`logging`), before anything writes to it; and launchd's file of stderr made private and short. A
+/// subscriber that cannot be installed leaves the process without a debug log, said on stderr.
+fn start_logging(layout: &Layout, echo: bool) -> Option<Arc<logging::Logging>> {
+    let stderr_log = dirs::tidy_stderr_log(&layout.stderr_log());
+    let logging = match logging::Logging::start(layout, echo) {
+        Ok(logging) => Some(logging),
+        Err(e) => {
+            eprintln!("devtabd: no debug log: {e}");
+            None
+        }
+    };
+    if let Err(e) = stderr_log {
+        tracing::warn!("devtabd.stderr.log: {}", e.kind());
+    }
+    logging
+}
+
 /// A clean stop: the history notes when the companion stopped watching each project, the server's input closed
 /// and waited for, the sockets removed, the process ended.
 pub fn shutdown(sup: &Supervisor) -> ! {
     sup.stopping.store(true, Ordering::SeqCst);
-    sup.log.info("stopping");
+    tracing::info!("stopping");
     sup.history_watching();
     sup.server.stop();
     sockets::remove(&sup.layout);
@@ -214,10 +228,10 @@ pub fn shutdown(sup: &Supervisor) -> ! {
 /// for: it may be the thing that hangs.
 pub fn fail(sup: &Supervisor, failure: Failure) -> ! {
     sup.stopping.store(true, Ordering::SeqCst);
-    sup.log.warn(&format!(
+    tracing::warn!(
         "stopping: {}; launchd or the relay starts the companion again",
         failure.reason()
-    ));
+    );
     sup.journal
         .record("companion", "stop", None, failure.code(), 0);
     sup.history_watching();

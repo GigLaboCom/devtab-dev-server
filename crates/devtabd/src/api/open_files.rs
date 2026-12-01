@@ -290,10 +290,7 @@ fn write_over(
             Err(not_editable(Some(ReadReason::ReadOnlyFile)))
         }
         Err(NotReplaced::Io(_)) => {
-            sup.log.warn(&format!(
-                "{}: the file could not be written",
-                call.rule.name
-            ));
+            tracing::warn!("{}: the file could not be written", call.rule.name);
             Err(internal())
         }
     }
@@ -308,10 +305,7 @@ fn detail(call: &Call, f: &FileEntry, files: usize) {
 }
 
 fn store_failed(call: &Call) -> ErrorBody {
-    call.sup.log.warn(&format!(
-        "{}: the copy before the write failed",
-        call.rule.name
-    ));
+    tracing::warn!("{}: the copy before the write failed", call.rule.name);
     internal()
 }
 

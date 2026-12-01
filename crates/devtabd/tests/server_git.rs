@@ -26,8 +26,6 @@ use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::ServerRunState;
 use devtab_server_client::setup::SERVER_PATH;
 use devtab_server_client::{AbsPath, Command, Window};
-use devtabd::clock::{Clock, SystemClock};
-use devtabd::journal::DebugLog;
 use devtabd::server::{ServerApi, ServerManager};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -164,11 +162,8 @@ fn child(way: &str, dir: &Path, time: bool) {
         assert!(devtabd::sys::replace_environment(&vars));
     }
 
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let log = Arc::new(DebugLog::new(&layout.logs(), clock, false));
     let manager = ServerManager::new(
         devtabd::server::in_process(layout.server_home()),
-        log,
         Arc::new(|_, _| {}),
     );
     manager.start();

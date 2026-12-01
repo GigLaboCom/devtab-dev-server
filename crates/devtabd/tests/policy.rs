@@ -3646,18 +3646,12 @@ mod pause {
         h.sup.pause_writes(devtabd::pause::PausedBy::Browser);
         let restart = || {
             let clock: Arc<dyn Clock> = h.clock.clone();
-            let log = Arc::new(devtabd::journal::DebugLog::new(
-                &h.sup.layout.logs(),
-                clock.clone(),
-                false,
-            ));
             let config = devtabd::state::lock(&h.sup.config).clone();
             devtabd::state::Supervisor::new(
                 h.sup.layout.clone(),
                 config,
                 FakeServer::new(),
                 clock,
-                log,
                 None,
             )
         };

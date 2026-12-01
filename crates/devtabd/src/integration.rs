@@ -549,8 +549,9 @@ impl Supervisor {
         record.version = RECORD_VERSION;
         record.url_stopped = true;
         if record.save(&self.layout.integration()).is_err() {
-            self.log
-                .warn("integration.json cannot be written: links are stopped until the companion restarts");
+            tracing::warn!(
+                "integration.json cannot be written: links are stopped until the companion restarts"
+            );
         }
     }
 

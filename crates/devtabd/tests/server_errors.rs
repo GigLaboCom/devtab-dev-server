@@ -23,7 +23,6 @@ use devtabd::api::conn::Conn;
 use devtabd::api::handle_frame;
 use devtabd::clock::{Clock, SystemClock};
 use devtabd::config::{Config, ProjectEntry};
-use devtabd::journal::DebugLog;
 use devtabd::server::{Failure, OnEnd, ServerApi, ServerManager, Starter, Transport};
 use devtabd::state::Supervisor;
 use serde_json::{Value, json};
@@ -89,9 +88,8 @@ fn a_command_over_the_limit_is_internal_and_a_server_that_answers_nothing_fails_
     let layout = Layout::for_home(dir.path());
     devtabd::dirs::prepare(&layout).unwrap();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
     let dead = Arc::new(AtomicBool::new(false));
-    let manager = ServerManager::new(stand_in(dead.clone()), log.clone(), Arc::new(|_, _| {}));
+    let manager = ServerManager::new(stand_in(dead.clone()), Arc::new(|_, _| {}));
     manager.set_limits(Duration::from_millis(300), Duration::from_millis(500));
     let (failed_tx, failed) = mpsc::channel();
     let failed_tx = Mutex::new(failed_tx);
@@ -109,7 +107,7 @@ fn a_command_over_the_limit_is_internal_and_a_server_that_answers_nothing_fails_
         env: devtabd::config::ProjectEnv::default(),
     });
     let server: Arc<dyn ServerApi> = manager.clone();
-    let sup = Supervisor::new(layout, config, server, clock, log, None);
+    let sup = Supervisor::new(layout, config, server, clock, None);
     let weak = Arc::downgrade(&sup);
     manager.set_on_ready(Box::new(move || {
         if let Some(s) = weak.upgrade() {
@@ -161,10 +159,8 @@ fn a_page_connected_before_the_server_is_ready_is_told_server_restarted_once() {
     let layout = Layout::for_home(dir.path());
     devtabd::dirs::prepare(&layout).unwrap();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), false));
     let manager = ServerManager::new(
         stand_in(Arc::new(AtomicBool::new(false))),
-        log.clone(),
         Arc::new(|_, _| {}),
     );
     let mut config = Config::default();
@@ -178,7 +174,7 @@ fn a_page_connected_before_the_server_is_ready_is_told_server_restarted_once() {
         env: devtabd::config::ProjectEnv::default(),
     });
     let server: Arc<dyn ServerApi> = manager.clone();
-    let sup = Supervisor::new(layout, config, server, clock, log, None);
+    let sup = Supervisor::new(layout, config, server, clock, None);
     let weak = Arc::downgrade(&sup);
     manager.set_on_ready(Box::new(move || {
         if let Some(s) = weak.upgrade() {

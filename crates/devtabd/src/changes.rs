@@ -616,10 +616,7 @@ impl Supervisor {
             Ok(())
         })?;
         if capture_env && let Err(e) = self.capture_now(ctx) {
-            self.log.warn(&format!(
-                "capture after the window failed: {:?}",
-                e.for_terminal().0
-            ));
+            tracing::warn!("capture after the window failed: {:?}", e.for_terminal().0);
         }
         self.outcome(id, false, true)
     }
@@ -1243,9 +1240,7 @@ impl Supervisor {
             self.open_project_as(entry, None);
         }
         let (Ok(server_folders), Ok(())) = (removed, own) else {
-            self.log.warn(&format!(
-                "history purge {id}: a folder could not be removed"
-            ));
+            tracing::warn!("history purge {id}: a folder could not be removed");
             return Err(ChangeError::Failed(
                 "the history could not be removed completely; see `devtab doctor`".into(),
             ));
