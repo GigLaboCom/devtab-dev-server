@@ -22,7 +22,7 @@
 //! | `folders` | the system's folders that never hold a project or a trusted folder; the default `PATH` and git of the companion's own git; the secret places and the files that run by themselves, for open files |
 //! | [`Trash`], [`trash`] | moving a file to the person's Trash (none yet: see [`trash`]) |
 //! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers |
-//! | `launch`, `notify`, `recorded_notifications` | starting a browser; telling the person (recorded only) |
+//! | `launch`, `notify`, `take_notifications`, `recorded_notifications` | starting a browser; telling the person (on macOS through the menu bar program's bundle, which takes the messages with `menu-bar`) |
 //! | `integration`, [`Registrar`] | the system's entries ("Open With", links): the helpers' items, where `devtab integrate on` puts them, the registrar that tells the system about them and lists who else claims the companion's scheme |
 
 #[cfg(not(target_os = "macos"))]
@@ -41,7 +41,8 @@ pub use imp::{
     has_controlling_tty, integration, is_local_volume, kill_group, launch, new_process_group,
     new_session, notify, open_read_nofollow, pass_only_standard_descriptors, peer_cred,
     process_cwd, process_path, recorded_notifications, replace_environment,
-    sandbox_detection_available, sandboxed, set_umask, term_group, thread_count, uid, user_shell,
+    sandbox_detection_available, sandboxed, set_umask, take_notifications, term_group,
+    thread_count, uid, user_shell,
 };
 
 #[cfg(test)]

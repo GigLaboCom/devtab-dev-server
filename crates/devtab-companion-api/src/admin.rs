@@ -177,6 +177,10 @@ pub enum AdminRequest {
     },
     /// The `[browser]` and `[integration]` settings (`devtab browser show`).
     BrowserShow,
+    /// Open the DevTab.Dev page in the browser and profile an opening would start (`devtab browser open`, the menu
+    /// bar's "Open DevTab.Dev"): the same known executable and `--profile-directory`, the page's address without
+    /// an opening.
+    BrowserOpen,
     /// Show what an opening does when no page is connected, or set it (`devtab integrate --when-closed`).
     Integrate {
         #[serde(default)]
@@ -203,6 +207,10 @@ pub enum AdminRequest {
     Doctor,
     /// The last `lines` lines of the action journal.
     Journal { lines: usize },
+    /// What the menu bar program shows (`devtab-menubar`, which asks every few seconds; not journaled): the state
+    /// in words and counts — never a project's name or a path — and the messages for the person it is to post as
+    /// notifications, each given once ([`MenuBarState`]).
+    MenuBar,
     /// Stop the supervisor (and the server).
     Stop,
 }
@@ -259,6 +267,36 @@ pub struct Status {
     /// How the server inside this `devtabd` runs git, decided when it started (absent: an older supervisor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_git: Option<ServerGit>,
+}
+
+/// `menu-bar`: what the menu bar program shows. Counts and words only: the menu is on the screen, where a project's
+/// name or a path would show in screenshots and screen sharing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MenuBarState {
+    /// The supervisor's version.
+    pub companion: String,
+    /// `running`, `restarting` or `refused`.
+    pub server_state: String,
+    /// Pages connected now.
+    pub browser_connections: usize,
+    /// Whether writing is paused, since when and by whom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<PausedLine>,
+    /// How many problems `devtab status` lists (their text may name a project: `devtab doctor` shows it).
+    pub problems: usize,
+    /// Messages for the person since the last `menu-bar`, oldest first: on macOS a notification comes from an
+    /// application bundle, and the supervisor is a bare executable, so the menu bar program posts them.
+    #[serde(default)]
+    pub notices: Vec<Notice>,
+}
+
+/// A message for the person, to post as a system notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    pub title: String,
+    pub body: String,
 }
 
 /// Since when writing is paused, and by whom.

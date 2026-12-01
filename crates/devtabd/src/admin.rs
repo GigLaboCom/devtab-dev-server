@@ -3,8 +3,8 @@
 //! push-allow, push-forget, resume-requests, pause and resume of writing, doctor (and its dry run of a project's
 //! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
 //! except), the browser an opening starts (detect, set,
-//! show), what it does without a page and the system's
-//! entries "Open With" and links (integrate: status, on, off), stop. A raise for another folder than the caller's current one — which the system reports, not
+//! show, open the page), what it does without a page and the system's
+//! entries "Open With" and links (integrate: status, on, off), what the menu bar program shows, stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
 //! so is a purge of a project's history, unless `--yes` says the person decided. `open` needs no confirmation: the
 //! person chose the file (a sandboxed caller never reaches this socket).
@@ -19,8 +19,8 @@ use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom, SecretPattern, SecretsShown,
-    ServerGit, ServerGitShown, Status,
+    MenuBarState, Notice, OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom,
+    SecretPattern, SecretsShown, ServerGit, ServerGitShown, Status,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use serde_json::{Value, json};
@@ -282,6 +282,14 @@ pub fn handle(
         }
         AdminRequest::BrowserDetect => ("browser-detect", ok(sup.browser_detect())),
         AdminRequest::BrowserShow => ("browser-show", ok(sup.browser_shown(false, Vec::new()))),
+        AdminRequest::BrowserOpen => {
+            let answer = match sup.open_page() {
+                Ok(started) => ok(started),
+                Err(problem) => error("not-started", problem.sentence()),
+            };
+            ("browser-open", answer)
+        }
+        AdminRequest::MenuBar => ("menu-bar", ok(menu_bar(sup))),
         AdminRequest::BrowserSet {
             kind,
             path,
@@ -360,6 +368,11 @@ pub fn handle(
         AdminResponse::Confirm { .. } => "confirm".to_owned(),
     };
     let ms = sup.clock.now_ms().saturating_sub(started);
+    // The menu bar program asks every few seconds and changes nothing: not journaled (each message it takes was
+    // journaled when it was made, `browser.notify`).
+    if matches!(request, AdminRequest::MenuBar) {
+        return answer;
+    }
     match note {
         Some((Some(file), _, detail)) => {
             sup.journal
@@ -855,6 +868,22 @@ fn status(sup: &Supervisor) -> Status {
         problems,
         paused: sup.pause_state().map(paused_line),
         server_git: sup.server_git().map(|g| g.way),
+    }
+}
+
+/// `menu-bar`: the state in words and counts, and the messages for the person since the last asking (`sys::notify`).
+fn menu_bar(sup: &Supervisor) -> MenuBarState {
+    let s = status(sup);
+    MenuBarState {
+        companion: s.companion,
+        server_state: s.server_state,
+        browser_connections: s.browser_connections,
+        paused: s.paused,
+        problems: s.problems.len(),
+        notices: sys::take_notifications()
+            .into_iter()
+            .map(|(title, body)| Notice { title, body })
+            .collect(),
     }
 }
 

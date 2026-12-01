@@ -754,3 +754,85 @@ fn a_page_of_the_extension_set_takes_the_opening_before_any_start() {
     assert_eq!(open(&h, &note(&h, "b.md"))["delivered"], json!(true));
     assert!(ours.open_requested().is_some());
 }
+
+#[test]
+fn the_page_itself_opens_in_the_profile_an_opening_would_start_with_exactly_this_command_line() {
+    let h = harness("browser-page");
+    // Nothing to start yet: the sentence that fixes it, nothing started, nobody notified (the person asked).
+    let (code, message) = refused(h.admin_no_tty(AdminRequest::BrowserOpen, None));
+    assert_eq!(code, "not-started");
+    assert!(message.starts_with("No supported browser"), "{message}");
+    profile(&h, CHROME_DATA, "Default", None);
+    profile(&h, CHROME_DATA, "Profile 1", Some(true));
+    let exe = chrome(&h);
+    let answer = ok(h.admin_no_tty(AdminRequest::BrowserOpen, None));
+    assert_eq!(
+        answer,
+        json!({"outcome": "started", "attempts": 1, "browser": "chrome", "profile": "Profile 1", "message": null})
+    );
+    let launches = h.browser.launches();
+    assert_eq!(launches.len(), 1);
+    assert_eq!(launches[0].0, exe);
+    assert_eq!(
+        launches[0].1,
+        vec![
+            "--profile-directory=Profile 1".to_owned(),
+            format!("chrome-extension://{ID}/src/app/index.html"),
+        ]
+    );
+    // Started once: no opening waits, so no repeat.
+    h.clock.advance(30_000);
+    assert_eq!(h.browser.launches().len(), 1);
+    // The browser fails to start: said, not notified.
+    h.browser
+        .fail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (code, message) = refused(h.admin_no_tty(AdminRequest::BrowserOpen, None));
+    assert_eq!(code, "not-started");
+    assert!(
+        message.starts_with("Google Chrome could not be started"),
+        "{message}"
+    );
+    assert!(h.browser.notes().is_empty());
+    let journal = h.journal().join("\n");
+    assert!(
+        journal.contains("\"method\":\"browser-open\"") && journal.contains("\"why\":\"page\""),
+        "{journal}"
+    );
+    journal_is_clean(&h, &["Profile 1"]);
+}
+
+#[test]
+fn the_menu_bar_gets_counts_and_the_messages_for_the_person_once_and_is_not_journaled() {
+    let h = harness("browser-menu-bar");
+    let before = h.journal().len();
+    // The only test of this binary that touches the process's mailbox of messages.
+    let _ = devtabd::sys::take_notifications();
+    assert!(devtabd::sys::notify(
+        "DevTab.Dev",
+        "a message for the menu bar"
+    ));
+    let state = ok(h.admin_no_tty(AdminRequest::MenuBar, None));
+    assert_eq!(state["serverState"], json!("running"));
+    assert_eq!(state["browserConnections"], json!(0));
+    assert_eq!(state["problems"], json!(0));
+    assert!(state.get("paused").is_none(), "{state}");
+    assert_eq!(
+        state["notices"],
+        json!([{"title": "DevTab.Dev", "body": "a message for the menu bar"}])
+    );
+    // Each message is given once; nothing names a path or a project.
+    let again = ok(h.admin_no_tty(AdminRequest::MenuBar, None));
+    assert_eq!(again["notices"], json!([]));
+    let home = h.home().to_string_lossy().into_owned();
+    assert!(!again.to_string().contains(&home), "{again}");
+    assert!(!again.to_string().contains(common::PROJECT), "{again}");
+    // Paused: said, by whom.
+    ok(h.admin_no_tty(AdminRequest::Pause, None));
+    let paused = ok(h.admin_no_tty(AdminRequest::MenuBar, None));
+    assert_eq!(paused["paused"]["by"], json!("terminal"));
+    // Only the pause is journaled, not the menu bar's asking.
+    let journal = h.journal();
+    assert_eq!(journal.len(), before + 1, "{journal:?}");
+    assert!(!journal.join("\n").contains("menu-bar"));
+}
