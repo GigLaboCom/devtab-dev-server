@@ -2,7 +2,7 @@
 //! shown — a JSON record as one line of text, a line that is not JSON (an older companion's, a panic's) as it is,
 //! both made safe for a terminal.
 
-use crate::record::{Level, text_line, text_safe};
+use crate::record::{Level, shown_target, text_line, text_safe};
 use std::path::{Path, PathBuf};
 
 /// The most rotated files read.
@@ -55,6 +55,8 @@ pub fn last_lines(
 pub struct Line {
     pub level: Option<Level>,
     pub conn: Option<u64>,
+    /// The time a JSON record names (none for any other line).
+    pub ts: Option<String>,
     /// The line for a terminal.
     pub shown: String,
 }
@@ -69,24 +71,21 @@ pub fn line(raw: &str) -> Line {
         };
         let level = Level::parse(text("level"));
         let conn = map.get("conn").and_then(serde_json::Value::as_u64);
-        let fields: Vec<(String, String)> = map
+        let mut fields: Vec<(String, String)> = Vec::new();
+        for (k, v) in map
             .iter()
             .filter(|(k, _)| !matches!(k.as_str(), "ts" | "level" | "target" | "msg" | "pid"))
-            .map(|(k, v)| {
-                let shown = match v {
-                    serde_json::Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                };
-                (k.clone(), shown)
-            })
-            .collect();
+        {
+            shown_pairs(k, v, &mut fields);
+        }
         return Line {
             level,
             conn,
+            ts: Some(text("ts").to_owned()),
             shown: text_line(
                 text("ts"),
                 text("level"),
-                text("target"),
+                shown_target(text("target")),
                 text("msg"),
                 &fields,
             ),
@@ -96,7 +95,21 @@ pub fn line(raw: &str) -> Line {
     Line {
         level,
         conn: None,
+        ts: None,
         shown: text_safe(raw),
+    }
+}
+
+/// A value of a JSON record as `name=value` pairs: an object's values each under `name.key` (the page's `fields`).
+fn shown_pairs(name: &str, value: &serde_json::Value, out: &mut Vec<(String, String)>) {
+    match value {
+        serde_json::Value::String(s) => out.push((name.to_owned(), s.clone())),
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                shown_pairs(&format!("{name}.{k}"), v, out);
+            }
+        }
+        other => out.push((name.to_owned(), other.to_string())),
     }
 }
 

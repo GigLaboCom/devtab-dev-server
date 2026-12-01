@@ -3,6 +3,7 @@
 //! too, `ide` takes every crate of the server (`ide_host`, `ide_lsp`, …), and `devtab` would take both `devtabd` and
 //! `devtab_host`.
 
+use crate::record::Level;
 use tracing_subscriber::EnvFilter;
 
 /// The levels a directive may name.
@@ -40,6 +41,29 @@ fn parts(directives: &str) -> impl Iterator<Item = &str> {
 /// What a directive sets: its target, or `""` for the bare level.
 fn key(directive: &str) -> &str {
     directive.rsplit_once('=').map_or("", |(target, _)| target)
+}
+
+/// What a directive gives a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named {
+    Off,
+    From(Level),
+}
+
+/// The level a directive that names `target` gives it — a directive for `target` itself or for a target it starts
+/// with, the longest first, as the filter matches them; `None` when no directive names it (the bare level does not
+/// count).
+pub fn named_level(directives: &str, target: &str) -> Option<Named> {
+    let (_, level) = parts(directives)
+        .filter_map(|d| d.rsplit_once('='))
+        .filter(|(t, _)| !t.is_empty() && !t.contains('[') && target.starts_with(t))
+        .max_by_key(|(t, _)| t.len())?;
+    let level = level.to_ascii_lowercase();
+    if level == "off" {
+        Some(Named::Off)
+    } else {
+        Some(Named::From(Level::parse(&level)?))
+    }
 }
 
 /// `current` with each of `changes` put in: a directive for a target already there replaces it, a bare level
@@ -90,6 +114,25 @@ mod tests {
         assert_eq!(
             merge(base, &["ide=debug,browser=off".into()]),
             "warn,devtabd=info,ide=debug,browser=off"
+        );
+    }
+
+    #[test]
+    fn the_level_a_directive_names_for_a_target() {
+        assert_eq!(named_level("warn,devtabd=info", "browser"), None);
+        assert_eq!(
+            named_level("warn,browser=debug", "browser"),
+            Some(Named::From(Level::Debug))
+        );
+        assert_eq!(named_level("browser=off", "browser"), Some(Named::Off));
+        // The longest target that starts it wins; a longer target is another one.
+        assert_eq!(
+            named_level("b=error,browser=info,browser::x=debug", "browser"),
+            Some(Named::From(Level::Info))
+        );
+        assert_eq!(
+            named_level("brow=ERROR", "browser"),
+            Some(Named::From(Level::Error))
         );
     }
 

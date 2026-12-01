@@ -83,7 +83,17 @@ impl Cleaner {
 
     /// A message or a value, cleaned.
     pub fn clean(&self, text: &str) -> String {
-        let text = self.clean_paths(&redact(text));
+        self.clean_as(text, self.paths)
+    }
+
+    /// The same, every path written `<path>` whatever the policy (the message of a browser's record: paths only in
+    /// its fields).
+    pub fn clean_without_paths(&self, text: &str) -> String {
+        self.clean_as(text, Paths::None)
+    }
+
+    fn clean_as(&self, text: &str, paths: Paths) -> String {
+        let text = self.clean_paths(&redact(text), paths);
         self.home.shorten(&mask_tokens(&text))
     }
 
@@ -96,14 +106,14 @@ impl Cleaner {
         }
     }
 
-    fn clean_paths(&self, text: &str) -> String {
+    fn clean_paths(&self, text: &str, paths: Paths) -> String {
         let mut out = String::with_capacity(text.len());
         let mut chars = text.char_indices().peekable();
         let mut previous: Option<char> = None;
         while let Some((i, c)) = chars.next() {
             let starts = previous.is_none_or(path_may_follow);
             if starts && let Some(len) = path_at(&text[i..]) {
-                out.push_str(&self.path(&text[i..i + len]));
+                out.push_str(&self.path(&text[i..i + len], paths));
                 while chars.peek().is_some_and(|(j, _)| *j < i + len) {
                     chars.next();
                 }
@@ -116,8 +126,8 @@ impl Cleaner {
         out
     }
 
-    fn path(&self, path: &str) -> String {
-        if self.paths == Paths::Projects {
+    fn path(&self, path: &str, paths: Paths) -> String {
+        if paths == Paths::Projects {
             let expanded = match path.strip_prefix('~') {
                 Some(rest) => self.home.spellings().first().map(|h| format!("{h}{rest}")),
                 None => None,

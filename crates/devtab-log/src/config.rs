@@ -42,10 +42,12 @@ paths = "projects"       # "none": no paths at all; "projects": paths inside add
 secrets = "mask"         # values that look like tokens or keys are written *** (the only value in this version)
 
 [browser]
-# Records from the extension. This version does not accept them yet; the section only holds their place.
+# Records from the extension's pages (`log.write`): untrusted input, written to logs/browser.log only, cleaned like
+# the companion's own. `devtab log browser on|off` changes accept and level.
 accept = false           # records from the extension are written only when this is true
-level = "warn"           # the most detail accepted from the page
-# categories = "projects=info,editor=debug"     # finer levels by the page's category
+level = "warn"           # the most detail accepted from the page ("debug", "info", "warn", "error" or "off");
+                         # a directive browser=<level> in [filter] makes it stricter, never looser
+# categories = "projects=info,editor=debug"     # finer levels by the page's category (and the ones under it)
 max_record = "2 KiB"     # a longer record is cut, marked
 records_per_minute = 600 # for all pages together
 max_bytes = "8 MiB"      # browser.log with its rotated files: its own budget, inside max_total
@@ -104,7 +106,7 @@ impl Paths {
     }
 }
 
-/// The section of records from the extension: only its place in this version (nothing is accepted yet).
+/// The section of records from the extension (`log.write`, [`crate::browser`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Browser {
     pub accept: bool,
@@ -161,7 +163,7 @@ pub const MIN_ROTATE_AT: u64 = 64 * 1024;
 /// The most rotated files kept per log.
 pub const MAX_KEEP: usize = 50;
 /// The levels `[browser] level` takes.
-const BROWSER_LEVELS: [&str; 5] = ["debug", "info", "warn", "error", "off"];
+pub const BROWSER_LEVELS: [&str; 5] = ["debug", "info", "warn", "error", "off"];
 
 /// A file read: the setting and what was wrong in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,6 +382,15 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
             };
         }
     }
+    browser(&mut r, &root, &mut c);
+    Ok(Parsed {
+        config: c,
+        problems: r.problems,
+    })
+}
+
+/// The section `[browser]`.
+fn browser(r: &mut Reader, root: &toml::Table, c: &mut LogConfig) {
     let browser_keys = [
         "accept",
         "level",
@@ -388,7 +399,7 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
         "records_per_minute",
         "max_bytes",
     ];
-    if let Some(t) = r.section(&root, "browser", &browser_keys) {
+    if let Some(t) = r.section(root, "browser", &browser_keys) {
         let b = &mut c.browser;
         if let Some(v) = r.boolean(t, "browser", "accept") {
             b.accept = v;
@@ -396,7 +407,12 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
         if let Some(v) = r.choice(t, "browser", "level", &BROWSER_LEVELS) {
             b.level = v;
         }
-        b.categories = r.string(t, "browser", "categories");
+        if let Some(v) = r.string(t, "browser", "categories") {
+            match crate::browser::categories(&v) {
+                Ok(_) => b.categories = Some(v),
+                Err(why) => r.bad("[browser] categories", &why),
+            }
+        }
         if let Some(v) = r.size(t, "browser", "max_record", 256) {
             b.max_record = v;
         }
@@ -407,16 +423,45 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
             b.max_bytes = v;
         }
     }
-    Ok(Parsed {
-        config: c,
-        problems: r.problems,
-    })
+    if c.browser.max_bytes > c.max_total {
+        r.bad("[browser] max_bytes", "more than [files] max_total");
+        c.browser.max_bytes = Browser::default().max_bytes.min(c.max_total);
+    }
 }
 
 /// The text of the file with `[filter] directives` set, everything else (comments too) as it was; an empty text
 /// gets the defaults' file first.
 pub fn set_directives(text: &str, value: &str) -> Result<String, String> {
     directives::check(value)?;
+    set_values(
+        text,
+        "filter",
+        &[("directives", toml_edit::Value::from(value))],
+    )
+}
+
+/// The text of the file with `[browser] accept` set, and `[browser] level` when given; everything else as it was.
+pub fn set_browser(text: &str, accept: bool, level: Option<&str>) -> Result<String, String> {
+    let mut values = vec![("accept", toml_edit::Value::from(accept))];
+    if let Some(level) = level {
+        if !BROWSER_LEVELS.contains(&level) {
+            return Err(format!(
+                "`{level}` is not a level of the browser ({})",
+                BROWSER_LEVELS.join(", ")
+            ));
+        }
+        values.push(("level", toml_edit::Value::from(level)));
+    }
+    set_values(text, "browser", &values)
+}
+
+/// The text of the file with these keys of `[section]` set, each keeping its comment; an empty text gets the
+/// defaults' file first.
+fn set_values(
+    text: &str,
+    section: &str,
+    values: &[(&str, toml_edit::Value)],
+) -> Result<String, String> {
     let base = if text.trim().is_empty() {
         DEFAULT_FILE
     } else {
@@ -425,23 +470,24 @@ pub fn set_directives(text: &str, value: &str) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = base
         .parse()
         .map_err(|_| "logging.toml is not valid TOML: fix it or move it away first".to_owned())?;
-    if !doc.contains_key("filter") {
-        doc["filter"] = toml_edit::table();
+    if !doc.contains_key(section) {
+        doc[section] = toml_edit::table();
     }
-    let Some(filter) = doc["filter"].as_table_mut() else {
-        return Err("[filter] in logging.toml is not a section: fix it first".into());
+    let Some(table) = doc[section].as_table_mut() else {
+        return Err(format!(
+            "[{section}] in logging.toml is not a section: fix it first"
+        ));
     };
-    match filter
-        .get_mut("directives")
-        .and_then(toml_edit::Item::as_value_mut)
-    {
-        Some(existing) => {
-            let decor = existing.decor().clone();
-            *existing = toml_edit::Value::from(value);
-            *existing.decor_mut() = decor;
-        }
-        None => {
-            filter.insert("directives", toml_edit::value(value));
+    for (key, value) in values {
+        match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
+            Some(existing) => {
+                let decor = existing.decor().clone();
+                *existing = value.clone();
+                *existing.decor_mut() = decor;
+            }
+            None => {
+                table.insert(key, toml_edit::Item::Value(value.clone()));
+            }
         }
     }
     Ok(doc.to_string())
@@ -557,6 +603,43 @@ mod tests {
         std::fs::write(&path, "[output]\nformat = \"text\"\n").unwrap();
         assert!(matches!(read(&path), Read::Parsed(p) if p.config.format == Format::Text));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn setting_the_browser_keeps_the_comments() {
+        let text = set_browser(DEFAULT_FILE, true, Some("info")).unwrap();
+        assert!(text.contains("accept = true           # records"), "{text}");
+        assert!(
+            text.contains("level = \"info\"           # the most detail"),
+            "{text}"
+        );
+        let c = parse(&text).unwrap().config;
+        assert!(c.browser.accept);
+        assert_eq!(c.browser.level, "info");
+        let off = set_browser(&text, false, None).unwrap();
+        let c = parse(&off).unwrap().config;
+        assert!(!c.browser.accept);
+        assert_eq!(c.browser.level, "info");
+        let bare = set_browser("version = 1\n", true, None).unwrap();
+        assert!(parse(&bare).unwrap().config.browser.accept);
+        assert!(set_browser(DEFAULT_FILE, true, Some("loud")).is_err());
+        assert!(set_browser("browser = 1\n", true, None).is_err());
+    }
+
+    #[test]
+    fn categories_and_the_browser_budget_are_checked() {
+        let parsed = parse(
+            "[files]\nrotate_at = \"256 KiB\"\nmax_total = \"1 MiB\"\n[browser]\ncategories = \"projects=loud\"\nmax_bytes = \"2 MiB\"\n",
+        )
+        .unwrap();
+        let all = parsed.problems.join("\n");
+        assert!(all.contains("[browser] categories: "), "{all}");
+        assert!(
+            all.contains("[browser] max_bytes: more than [files] max_total"),
+            "{all}"
+        );
+        assert_eq!(parsed.config.browser.categories, None);
+        assert_eq!(parsed.config.browser.max_bytes, 1 << 20);
     }
 
     #[test]

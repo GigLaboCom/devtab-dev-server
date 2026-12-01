@@ -66,6 +66,61 @@ pub enum Value {
     U64(u64),
     F64(f64),
     Bool(bool),
+    Null,
+    /// Named values inside one attribute (the page's `fields`): an object in JSON, `name.key=value` in text.
+    Object(Vec<(String, Value)>),
+}
+
+/// `value` as JSON.
+fn json_value(out: &mut String, value: &Value) {
+    match value {
+        Value::Str(s) => json_string(out, s),
+        Value::I64(n) => {
+            let _ = write!(out, "{n}");
+        }
+        Value::U64(n) => {
+            let _ = write!(out, "{n}");
+        }
+        Value::F64(n) if n.is_finite() => {
+            let _ = write!(out, "{n}");
+        }
+        Value::F64(n) => json_string(out, &n.to_string()),
+        Value::Bool(b) => {
+            let _ = write!(out, "{b}");
+        }
+        Value::Null => out.push_str("null"),
+        Value::Object(fields) => {
+            out.push('{');
+            for (i, (name, value)) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_string(out, name);
+                out.push(':');
+                json_value(out, value);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// `value` as `name=value` pairs of a line of text: an object's values each under `name.key`.
+fn text_pairs(name: &str, value: &Value, out: &mut Vec<(String, String)>) {
+    let shown = match value {
+        Value::Str(s) => s.clone(),
+        Value::I64(n) => n.to_string(),
+        Value::U64(n) => n.to_string(),
+        Value::F64(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Null => "null".to_owned(),
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                text_pairs(&format!("{name}.{key}"), value, out);
+            }
+            return;
+        }
+    };
+    out.push((name.to_owned(), shown));
 }
 
 /// One record.
@@ -89,6 +144,18 @@ pub fn now(time: Time) -> String {
             .strftime("%Y-%m-%dT%H:%M:%S%.3f%:z")
             .to_string(),
     }
+}
+
+/// A time given in ms since the epoch, as [`now`] writes it; `None` for one out of range.
+pub fn at_ms(ms: u64, time: Time) -> Option<String> {
+    let ts = jiff::Timestamp::from_millisecond(i64::try_from(ms).ok()?).ok()?;
+    Some(match time {
+        Time::Utc => ts.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        Time::Local => ts
+            .to_zoned(jiff::tz::TimeZone::system())
+            .strftime("%Y-%m-%dT%H:%M:%S%.3f%:z")
+            .to_string(),
+    })
 }
 
 /// Bidirectional controls and invisible characters (S13): they would make a line read other than it is.
@@ -156,52 +223,40 @@ impl Record {
             out.push(',');
             json_string(&mut out, name);
             out.push(':');
-            match value {
-                Value::Str(s) => json_string(&mut out, s),
-                Value::I64(n) => {
-                    let _ = write!(out, "{n}");
-                }
-                Value::U64(n) => {
-                    let _ = write!(out, "{n}");
-                }
-                Value::F64(n) if n.is_finite() => {
-                    let _ = write!(out, "{n}");
-                }
-                Value::F64(n) => json_string(&mut out, &n.to_string()),
-                Value::Bool(b) => {
-                    let _ = write!(out, "{b}");
-                }
-            }
+            json_value(&mut out, value);
         }
         out.push('}');
         out
     }
 
-    /// One line of text: `ts LEVEL target msg name=value …`.
+    /// One line of text: `ts LEVEL target msg name=value …` (a record of the browser: `… browser: msg …`, so that
+    /// it cannot be taken for the companion's own).
     pub fn text(&self) -> String {
-        let fields: Vec<(String, String)> = self
-            .fields
-            .iter()
-            .map(|(name, value)| {
-                let shown = match value {
-                    Value::Str(s) => s.clone(),
-                    Value::I64(n) => n.to_string(),
-                    Value::U64(n) => n.to_string(),
-                    Value::F64(n) => n.to_string(),
-                    Value::Bool(b) => b.to_string(),
-                };
-                (name.clone(), shown)
-            })
-            .collect();
+        let mut fields = Vec::new();
+        for (name, value) in &self.fields {
+            text_pairs(name, value, &mut fields);
+        }
         text_line(
             &self.ts,
             self.level.as_str(),
-            &self.target,
+            shown_target(&self.target),
             &self.msg,
             &fields,
         )
     }
 }
+
+/// The target as a line of text shows it: the browser's records as `browser:`.
+pub fn shown_target(target: &str) -> &str {
+    if target == BROWSER_TARGET {
+        "browser:"
+    } else {
+        target
+    }
+}
+
+/// The target of the records of the browser (`logs/browser.log`).
+pub const BROWSER_TARGET: &str = "browser";
 
 /// A line of text from a record's parts (also how `devtab log tail` shows a JSON record).
 pub fn text_line(

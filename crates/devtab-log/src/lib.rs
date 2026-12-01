@@ -11,13 +11,16 @@
 //! - [`writer`]: a file that rotates at a size, keeps N files, and a budget for the whole folder;
 //! - [`layer`]: the one `tracing` subscriber of a process, its filter reloadable, its settings changeable while it
 //!   runs;
-//! - [`read`]: the files for `devtab log tail`, the records shown to a person.
+//! - [`read`]: the files for `devtab log tail`, the records shown to a person;
+//! - [`browser`]: the records of the extension's pages (`log.write`) — checked against the level and the rate of
+//!   the whole process, cleaned, cut, written to `browser.log` with its own budget.
 //!
 //! What depends on the system stays out: the caller opens files (0600 on unix: [`writer::Opener`]) and says where the
 //! folder is.
 
 #![forbid(unsafe_code)]
 
+pub mod browser;
 pub mod clean;
 pub mod config;
 pub mod directives;
