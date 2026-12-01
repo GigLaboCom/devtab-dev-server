@@ -105,10 +105,10 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     };
     // Before any thread starts: binding changes the working directory to run/.
     let sockets = sockets::bind(layout).map_err(|e| format!("cannot bind the sockets: {e}"))?;
-    // The server's warnings, as a server process wrote them to its stderr.
-    if let Ok(file) = dirs::open_private_append(&layout.logs().join("server.log")) {
-        devtab_server::log_to(std::sync::Mutex::new(file));
-    }
+    // The server's warnings, as a server process wrote them to its stderr, rotated as the debug log is.
+    devtab_server::log_to(std::sync::Mutex::new(journal::ServerLog::new(
+        &layout.logs(),
+    )));
     let slot: Arc<OnceLock<Weak<Supervisor>>> = Arc::new(OnceLock::new());
     let events_slot = slot.clone();
     let manager = ServerManager::new(

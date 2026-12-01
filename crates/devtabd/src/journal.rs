@@ -1,6 +1,7 @@
 //! Two logs without contents (§2.7, §5.7): the action journal (`journal/actions.jsonl`: time, channel, method,
 //! project id, outcome code, duration) and the debug log (`logs/devtabd.log`). Never: paths, URLs, file
-//! contents, git output or identities, environment values. Each file rotates at 1 MiB, five files kept.
+//! contents, git output or identities, environment values. Each file rotates at 1 MiB, five files kept; so does the
+//! server's log (`logs/server.log`, [`ServerLog`]), which may hold paths (§2.7).
 
 use crate::clock::Clock;
 use crate::dirs::open_private_append;
@@ -42,6 +43,14 @@ struct RotatingFile {
 
 impl RotatingFile {
     fn append(&self, line: &str) {
+        let mut bytes = Vec::with_capacity(line.len() + 1);
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+        self.append_bytes(&bytes);
+    }
+
+    /// Appends `bytes` as they are (whole lines), rotating first when the file has reached its size.
+    fn append_bytes(&self, bytes: &[u8]) {
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         if std::fs::metadata(&self.path).is_ok_and(|m| m.len() >= ROTATE_AT) {
             for i in (1..KEEP).rev() {
@@ -50,8 +59,36 @@ impl RotatingFile {
             }
         }
         if let Ok(mut f) = open_private_append(&self.path) {
-            let _ = writeln!(f, "{line}");
+            let _ = f.write_all(bytes);
         }
+    }
+}
+
+/// The server's log (`logs/server.log`): what the server inside writes through `tracing`, rotated as the debug log
+/// is. Each event comes as one write of whole lines.
+pub struct ServerLog {
+    file: RotatingFile,
+}
+
+impl ServerLog {
+    pub fn new(dir: &Path) -> Self {
+        Self {
+            file: RotatingFile {
+                path: dir.join("server.log"),
+                lock: Mutex::new(()),
+            },
+        }
+    }
+}
+
+impl std::io::Write for ServerLog {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.file.append_bytes(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -214,6 +251,25 @@ mod tests {
             j.file.append(&big);
         }
         assert!(dir.join("actions.jsonl.1").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_server_log_rotates_and_keeps_five_files() {
+        use std::io::Write as _;
+        let dir = std::env::temp_dir().join(format!("devtabd-server-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut log = ServerLog::new(&dir);
+        let line = format!("{}\n", "w".repeat(1023));
+        for _ in 0..(6 * 1024 + 10) {
+            log.write_all(line.as_bytes()).unwrap();
+        }
+        for i in 1..KEEP {
+            assert!(dir.join(format!("server.log.{i}")).exists(), "{i}");
+        }
+        assert!(!dir.join(format!("server.log.{KEEP}")).exists());
+        let size = std::fs::metadata(dir.join("server.log")).unwrap().len();
+        assert!(size <= ROTATE_AT + 1024, "{size}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
