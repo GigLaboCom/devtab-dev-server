@@ -1,6 +1,9 @@
 Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current
-one is shorter. With --follow it keeps printing lines as devtabd writes them, across a rotation,
-until Ctrl-C. The file is read directly: the companion need not be running.
+one is shorter. Each JSON record is printed as one line of text (time, level, target, message,
+fields); --json prints the lines as they are. --level keeps a level and above, --conn the records of
+one connection of the page (the page's calls of one tab). With --follow it keeps printing lines as
+devtabd writes them, across a rotation, until Ctrl-C. The file is read directly: the companion need
+not be running. Characters that could hide or forge text on a terminal are printed as \u{…}.
 
 Changes nothing.
 
@@ -15,12 +18,24 @@ Options:
   -f, --follow
           Keep printing new lines as they are written, until Ctrl-C
 
+      --level <LEVEL>
+          Only records at this level or above (lines without a level are kept)
+          
+          [possible values: trace, debug, info, warn, error]
+
+      --conn <N>
+          Only the records of one connection of the page (the number in conn=)
+
+      --json
+          Print the lines as they are in the file (JSON Lines), not as text
+
   -h, --help
           Print help (see a summary with '-h')
 
 Examples:
   $ devtab log tail
-  $ devtab log tail --lines 200
-  $ devtab log tail -f
+  $ devtab log tail --lines 200 --level warn
+  $ devtab log tail -f --conn 7
+  $ devtab log tail --json | jq .msg
 
 Exit codes: 0 printed (or followed until Ctrl-C); 1 the log cannot be read.

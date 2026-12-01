@@ -1,0 +1,18 @@
+Prints the levels in effect and where they come from (logging.toml, the defaults, or DEVTAB_LOG in
+the environment of a devtabd started in a terminal), the format, how the files rotate, each file of
+the logs folder with its size, whether records from the browser are accepted (not in this version),
+and what is wrong in logging.toml. When the companion is not running, it prints what logging.toml
+says, which the companion takes when it starts.
+
+Changes nothing.
+
+Usage: devtab log status
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log status
+
+Exit codes: 0 printed; 1 logging.toml or the logs folder cannot be read.

@@ -4,9 +4,9 @@
 .SH NAME
 devtab\-log\-tail \- Print the last lines of the companion\*(Aqs debug log
 .SH SYNOPSIS
-\fBdevtab log tail\fR [\fB\-n\fR|\fB\-\-lines\fR] [\fB\-f\fR|\fB\-\-follow\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBdevtab log tail\fR [\fB\-n\fR|\fB\-\-lines\fR] [\fB\-f\fR|\fB\-\-follow\fR] [\fB\-\-level\fR] [\fB\-\-conn\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current one is shorter. With \-\-follow it keeps printing lines as devtabd writes them, across a rotation, until Ctrl\-C. The file is read directly: the companion need not be running.
+Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current one is shorter. Each JSON record is printed as one line of text (time, level, target, message, fields); \-\-json prints the lines as they are. \-\-level keeps a level and above, \-\-conn the records of one connection of the page (the page\*(Aqs calls of one tab). With \-\-follow it keeps printing lines as devtabd writes them, across a rotation, until Ctrl\-C. The file is read directly: the companion need not be running. Characters that could hide or forge text on a terminal are printed as \\u{…}.
 .PP
 Changes nothing.
 .SH OPTIONS
@@ -17,12 +17,38 @@ How many of the last lines to print
 \fB\-f\fR, \fB\-\-follow\fR
 Keep printing new lines as they are written, until Ctrl\-C
 .TP
+\fB\-\-level\fR \fI<LEVEL>\fR
+Only records at this level or above (lines without a level are kept)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+trace
+.IP \(bu 2
+debug
+.IP \(bu 2
+info
+.IP \(bu 2
+warn
+.IP \(bu 2
+error
+.RE
+.TP
+\fB\-\-conn\fR \fI<N>\fR
+Only the records of one connection of the page (the number in conn=)
+.TP
+\fB\-\-json\fR
+Print the lines as they are in the file (JSON Lines), not as text
+.TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .SH EXTRA
 Examples:
   $ devtab log tail
-  $ devtab log tail \-\-lines 200
-  $ devtab log tail \-f
+  $ devtab log tail \-\-lines 200 \-\-level warn
+  $ devtab log tail \-f \-\-conn 7
+  $ devtab log tail \-\-json | jq .msg
 
 Exit codes: 0 printed (or followed until Ctrl\-C); 1 the log cannot be read.

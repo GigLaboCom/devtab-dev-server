@@ -649,18 +649,49 @@ _arguments "${_arguments_options[@]}" : \
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:devtab-log-command-$line[1]:"
         case $line[1] in
-            (path)
+            (status)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(level)
+_arguments "${_arguments_options[@]}" : \
+'()--reset[Put back the default levels (warn,devtabd=info)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'*::directives -- A level for everything else (trace, debug, info, warn, error, off) or target=level, such as devtabd\:\:git=debug or ide=info; several at once, or comma-separated:_default' \
 && ret=0
 ;;
 (tail)
 _arguments "${_arguments_options[@]}" : \
 '-n+[How many of the last lines to print]:N:_default' \
 '--lines=[How many of the last lines to print]:N:_default' \
+'--level=[Only records at this level or above (lines without a level are kept)]:LEVEL:(trace debug info warn error)' \
+'--conn=[Only the records of one connection of the page (the number in conn=)]:N:_default' \
 '-f[Keep printing new lines as they are written, until Ctrl-C]' \
 '--follow[Keep printing new lines as they are written, until Ctrl-C]' \
+'--json[Print the lines as they are in the file (JSON Lines), not as text]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(path)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(init)
+_arguments "${_arguments_options[@]}" : \
+'--force[Replace an existing logging.toml (your changes and comments in it are lost)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(clear)
+_arguments "${_arguments_options[@]}" : \
+'--yes[Do not ask\: delete the logs at once (for scripts and sessions without a terminal)]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
@@ -677,11 +708,27 @@ _arguments "${_arguments_options[@]}" : \
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:devtab-log-help-command-$line[1]:"
         case $line[1] in
-            (path)
+            (status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(level)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (tail)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(path)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(init)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(clear)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1020,11 +1067,27 @@ _arguments "${_arguments_options[@]}" : \
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:devtab-help-log-command-$line[1]:"
         case $line[1] in
-            (path)
+            (status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(level)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (tail)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(path)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(init)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(clear)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1100,7 +1163,7 @@ _devtab_commands() {
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
-'log:Find and read the companion'\''s debug log' \
+'log:The companion'\''s debug log\: its levels, its lines, its files' \
 'resume-requests:Accept the page'\''s requests for confirmation again after three declines' \
 'pause:Switch writing off everywhere\: the page keeps reading, but writes nothing until \`devtab resume\`' \
 'resume:Switch writing on again after \`devtab pause\` or the page paused it' \
@@ -1333,7 +1396,7 @@ _devtab__subcmd__help_commands() {
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
-'log:Find and read the companion'\''s debug log' \
+'log:The companion'\''s debug log\: its levels, its lines, its files' \
 'resume-requests:Accept the page'\''s requests for confirmation again after three declines' \
 'pause:Switch writing off everywhere\: the page keeps reading, but writes nothing until \`devtab resume\`' \
 'resume:Switch writing on again after \`devtab pause\` or the page paused it' \
@@ -1520,15 +1583,39 @@ _devtab__subcmd__help__subcmd__list_commands() {
 (( $+functions[_devtab__subcmd__help__subcmd__log_commands] )) ||
 _devtab__subcmd__help__subcmd__log_commands() {
     local commands; commands=(
-'path:Print the folder of the companion'\''s logs' \
+'status:Print the debug log'\''s levels, its files and their sizes' \
+'level:Change the debug log'\''s levels' \
 'tail:Print the last lines of the companion'\''s debug log' \
+'path:Print the folder of the companion'\''s logs' \
+'init:Write logging.toml with the defaults, each setting explained' \
+'clear:Delete the companion'\''s logs (not the journal)' \
     )
     _describe -t commands 'devtab help log commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__log__subcmd__clear_commands] )) ||
+_devtab__subcmd__help__subcmd__log__subcmd__clear_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help log clear commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__log__subcmd__init_commands] )) ||
+_devtab__subcmd__help__subcmd__log__subcmd__init_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help log init commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__log__subcmd__level_commands] )) ||
+_devtab__subcmd__help__subcmd__log__subcmd__level_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help log level commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__log__subcmd__path_commands] )) ||
 _devtab__subcmd__help__subcmd__log__subcmd__path_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help log path commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__log__subcmd__status_commands] )) ||
+_devtab__subcmd__help__subcmd__log__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help log status commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__log__subcmd__tail_commands] )) ||
 _devtab__subcmd__help__subcmd__log__subcmd__tail_commands() {
@@ -1769,40 +1856,88 @@ _devtab__subcmd__list_commands() {
 (( $+functions[_devtab__subcmd__log_commands] )) ||
 _devtab__subcmd__log_commands() {
     local commands; commands=(
-'path:Print the folder of the companion'\''s logs' \
+'status:Print the debug log'\''s levels, its files and their sizes' \
+'level:Change the debug log'\''s levels' \
 'tail:Print the last lines of the companion'\''s debug log' \
+'path:Print the folder of the companion'\''s logs' \
+'init:Write logging.toml with the defaults, each setting explained' \
+'clear:Delete the companion'\''s logs (not the journal)' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab log commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__log__subcmd__clear_commands] )) ||
+_devtab__subcmd__log__subcmd__clear_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab log clear commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__log__subcmd__help_commands] )) ||
 _devtab__subcmd__log__subcmd__help_commands() {
     local commands; commands=(
-'path:Print the folder of the companion'\''s logs' \
+'status:Print the debug log'\''s levels, its files and their sizes' \
+'level:Change the debug log'\''s levels' \
 'tail:Print the last lines of the companion'\''s debug log' \
+'path:Print the folder of the companion'\''s logs' \
+'init:Write logging.toml with the defaults, each setting explained' \
+'clear:Delete the companion'\''s logs (not the journal)' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab log help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__log__subcmd__help__subcmd__clear_commands] )) ||
+_devtab__subcmd__log__subcmd__help__subcmd__clear_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab log help clear commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__log__subcmd__help__subcmd__help_commands] )) ||
 _devtab__subcmd__log__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'devtab log help help commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__log__subcmd__help__subcmd__init_commands] )) ||
+_devtab__subcmd__log__subcmd__help__subcmd__init_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab log help init commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__log__subcmd__help__subcmd__level_commands] )) ||
+_devtab__subcmd__log__subcmd__help__subcmd__level_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab log help level commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__log__subcmd__help__subcmd__path_commands] )) ||
 _devtab__subcmd__log__subcmd__help__subcmd__path_commands() {
     local commands; commands=()
     _describe -t commands 'devtab log help path commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__log__subcmd__help__subcmd__status_commands] )) ||
+_devtab__subcmd__log__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab log help status commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__log__subcmd__help__subcmd__tail_commands] )) ||
 _devtab__subcmd__log__subcmd__help__subcmd__tail_commands() {
     local commands; commands=()
     _describe -t commands 'devtab log help tail commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__log__subcmd__init_commands] )) ||
+_devtab__subcmd__log__subcmd__init_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab log init commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__log__subcmd__level_commands] )) ||
+_devtab__subcmd__log__subcmd__level_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab log level commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__log__subcmd__path_commands] )) ||
 _devtab__subcmd__log__subcmd__path_commands() {
     local commands; commands=()
     _describe -t commands 'devtab log path commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__log__subcmd__status_commands] )) ||
+_devtab__subcmd__log__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab log status commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__log__subcmd__tail_commands] )) ||
 _devtab__subcmd__log__subcmd__tail_commands() {

@@ -1369,6 +1369,7 @@ dependencies = [
  "clap_complete",
  "devtab-companion-api",
  "devtab-fds",
+ "devtab-log",
  "devtab-server-client",
  "serde",
  "serde_json",

@@ -629,3 +629,116 @@ fn about_and_completions() {
     let zsh = h.devtab(&["completions", "zsh"], &h.home());
     assert!(text(&zsh).contains("#compdef devtab"));
 }
+
+/// The debug log end to end: a real devtabd writes JSON Lines; `devtab log level` writes logging.toml with its
+/// comments kept and the running companion takes it at once; a broken file keeps the setting before it and is named
+/// by `status` and `doctor`; `tail` shows records as text; `clear` deletes the logs, not the journal.
+#[test]
+fn the_debug_log_is_set_by_logging_toml_while_the_companion_runs() {
+    let h = Home::new("log");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let logs = h.state().join("logs");
+    let path = text(&h.devtab(&["log", "path"], &h.home()));
+    assert_eq!(path.trim(), logs.display().to_string());
+    let status = text(&h.devtab(&["log", "status"], &h.home()));
+    assert!(
+        status.contains("levels     warn,devtabd=info (defaults)"),
+        "{status}"
+    );
+    assert!(status.contains("browser    off"), "{status}");
+    let log = std::fs::read_to_string(logs.join("devtabd.log")).unwrap();
+    let first: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+    assert_eq!(first["level"], "info", "{log}");
+    assert!(
+        first["target"].as_str().unwrap().starts_with("devtabd"),
+        "{log}"
+    );
+    assert!(log.contains(r#""msg":"devtabd "#), "{log}");
+
+    let out = h.devtab(&["log", "init"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("the companion took it: levels warn,devtabd=info (logging.toml)"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(h.devtab(&["log", "init"], &h.home()).status.code(), Some(1));
+    let out = h.devtab(&["log", "level", "devtabd=debug", "ide=info"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out)
+            .contains("the companion took it: levels warn,devtabd=debug,ide=info (logging.toml)"),
+        "{}",
+        text(&out)
+    );
+    let file = std::fs::read_to_string(h.state().join("logging.toml")).unwrap();
+    assert!(
+        file.contains("directives = \"warn,devtabd=debug,ide=info\""),
+        "{file}"
+    );
+    assert!(
+        file.contains("# Careful: \"devtab\" takes both devtabd and devtab_host."),
+        "{file}"
+    );
+    assert_eq!(
+        std::fs::metadata(h.state().join("logging.toml"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let out = h.devtab(&["log", "level", "devtabd=loud"], &h.home());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+
+    // A file that is not TOML: the setting before it stays, status and doctor name it.
+    std::fs::write(h.state().join("logging.toml"), "[filter\n").unwrap();
+    let out = h.devtab(&["log", "level", "info"], &h.home());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    std::fs::write(
+        h.state().join("logging.toml"),
+        "[filter]\ndirectives = \"warn,devtabd=debug\"\n[files]\nkeep = 0\n",
+    )
+    .unwrap();
+    let status = text(&h.devtab(&["log", "status"], &h.home()));
+    assert!(
+        status.contains("problem    logging.toml: [files] keep:"),
+        "{status}"
+    );
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(
+        doctor.contains("ok    log levels: warn,devtabd=debug (logging.toml), json"),
+        "{doctor}"
+    );
+    assert!(
+        doctor.contains("warn  logging.toml: [files] keep:"),
+        "{doctor}"
+    );
+    assert!(doctor.contains("ok    browser records: off"), "{doctor}");
+    assert!(doctor.contains("ok    logs: logs/ ("), "{doctor}");
+
+    let tail = text(&h.devtab(&["log", "tail", "--lines", "200"], &h.home()));
+    assert!(
+        tail.contains(" INFO  devtabd::logging logging.toml read again"),
+        "{tail}"
+    );
+    assert!(!tail.contains("{\""), "{tail}");
+    let json = text(&h.devtab(&["log", "tail", "--json", "--level", "warn"], &h.home()));
+    assert!(json.lines().all(|l| l.starts_with("{\"ts\":")), "{json}");
+    assert!(!json.contains("\"level\":\"info\""), "{json}");
+
+    let out = h.devtab(&["log", "clear", "--yes"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        !logs.join("devtabd.log").exists()
+            || std::fs::metadata(logs.join("devtabd.log")).unwrap().len() < 4096
+    );
+    assert!(h.state().join("journal/actions.jsonl").exists());
+    let out = h.devtab(&["log", "level", "--reset"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("levels in logging.toml: warn,devtabd=info"),
+        "{}",
+        text(&out)
+    );
+}

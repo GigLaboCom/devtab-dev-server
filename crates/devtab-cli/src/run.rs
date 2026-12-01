@@ -1617,7 +1617,7 @@ fn journal(layout: &Layout, a: &JournalArgs) -> Done {
 }
 
 fn log(layout: &Layout, a: &LogArgs) -> Done {
-    crate::log::run(layout, &a.command).map_err(|message| fail(EXIT_FAILED, message))
+    crate::log::run(layout, &a.command)
 }
 
 /// `launchctl` from `PATH` (the person's own), else `/bin/launchctl`.

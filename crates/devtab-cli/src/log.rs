@@ -1,78 +1,327 @@
-//! `devtab log`: where the companion's logs are and what the debug log says. The files are read directly, so this
-//! works while the companion is stopped; nothing is sent to it.
+//! `devtab log`: the debug log's setting (`logging.toml`, written here with its comments kept, then the running
+//! companion told to read it again) and its files (read directly, so that `tail`, `path` and `status` work while the
+//! companion is stopped).
 
-use crate::cli::{LogCommand, LogTailArgs};
-use devtab_companion_api::admin::Check;
+use crate::cli::{LevelChoice, LogClearArgs, LogCommand, LogInitArgs, LogLevelArgs, LogTailArgs};
+use crate::run::{EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, Fail, admin};
+use devtab_companion_api::admin::{AdminRequest, Check, LogShown};
 use devtab_companion_api::layout::Layout;
+use devtab_log::config::{self, LogConfig, Read};
+use devtab_log::read::{Filter, last_lines, line};
+use devtab_log::record::Level;
+use devtab_log::size::human;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The supervisor's debug log inside `logs/`.
-pub const DEBUG_LOG: &str = "devtabd.log";
-/// The most rotated files read for a tail (`devtabd.log.1` … `.N`).
-const MAX_ROTATED: usize = 64;
 /// How often `--follow` looks at the file.
 const FOLLOW_EVERY: Duration = Duration::from_millis(500);
 
-pub fn run(layout: &Layout, command: &LogCommand) -> Result<(), String> {
+fn fail(code: u8, message: impl Into<String>) -> Fail {
+    Fail(code, message.into())
+}
+
+fn config_path(layout: &Layout) -> PathBuf {
+    layout.root.join(devtab_log::CONFIG_FILE)
+}
+
+pub fn run(layout: &Layout, command: &LogCommand) -> Result<(), Fail> {
     match command {
+        LogCommand::Status => status(layout),
+        LogCommand::Level(a) => level(layout, a),
+        LogCommand::Tail(a) => tail(&layout.logs().join(devtab_log::DEVTABD_LOG), a),
         LogCommand::Path => {
             println!("{}", layout.logs().display());
             Ok(())
         }
-        LogCommand::Tail(a) => tail(&layout.logs().join(DEBUG_LOG), a),
+        LogCommand::Init(a) => init(layout, a),
+        LogCommand::Clear(a) => clear(layout, a),
     }
 }
 
-/// `path`, then `path.1`, `path.2`, … that exist: newest first.
-pub fn chain(path: &Path) -> Vec<PathBuf> {
-    let mut out = vec![path.to_path_buf()];
-    for i in 1..=MAX_ROTATED {
-        let p = PathBuf::from(format!("{}.{i}", path.display()));
-        if !p.is_file() {
-            break;
+/// The setting `logging.toml` gives (the defaults without it), and its problems.
+fn from_file(layout: &Layout) -> (LogConfig, &'static str, Vec<String>) {
+    match config::read(&config_path(layout)) {
+        Read::Missing => (LogConfig::default(), "defaults", Vec::new()),
+        Read::Parsed(p) => (p.config, devtab_log::CONFIG_FILE, p.problems),
+        Read::Broken(problem) => (LogConfig::default(), "defaults", vec![problem]),
+    }
+}
+
+/// What a stopped companion would take: the file's setting, shown as the running one shows its own.
+fn shown_from_file(layout: &Layout) -> LogShown {
+    let (c, source, problems) = from_file(layout);
+    LogShown {
+        directives: c.directives.clone(),
+        source: source.into(),
+        file_directives: c.directives,
+        format: c.format.as_str().into(),
+        time: c.time.as_str().into(),
+        rotate_at: c.rotate_at,
+        keep: c.keep,
+        max_total: c.max_total,
+        paths: c.paths.as_str().into(),
+        browser_accept: c.browser.accept,
+        problems,
+        failed_writes: 0,
+    }
+}
+
+fn status(layout: &Layout) -> Result<(), Fail> {
+    let (shown, running) = match admin(layout, &AdminRequest::LogStatus) {
+        Ok(v) => (
+            serde_json::from_value::<LogShown>(v)
+                .map_err(|_| fail(EXIT_FAILED, "the companion's answer was not understood"))?,
+            true,
+        ),
+        Err(Fail(code, _)) if code == crate::run::EXIT_NOT_RUNNING => {
+            (shown_from_file(layout), false)
         }
-        out.push(p);
+        Err(f) => return Err(f),
+    };
+    for l in status_lines(layout, &shown, running) {
+        println!("{l}");
+    }
+    Ok(())
+}
+
+fn status_lines(layout: &Layout, s: &LogShown, running: bool) -> Vec<String> {
+    let mut out = vec![format!("levels     {} ({})", s.directives, s.source)];
+    if s.source == devtab_log::ENV_VAR {
+        out.push(format!(
+            "           logging.toml says {}",
+            s.file_directives
+        ));
+    }
+    out.push(format!("format     {}, time {}", s.format, s.time));
+    let dir = layout.logs();
+    let files = files(&dir);
+    let total: u64 = files.iter().map(|(_, len, _)| len).sum();
+    out.push(format!(
+        "files      {}: {} of {}; each log rotates at {}, {} kept",
+        layout.display(&dir),
+        human(total),
+        human(s.max_total),
+        human(s.rotate_at),
+        s.keep
+    ));
+    for (name, len, _) in &files {
+        out.push(format!("           {name:<24} {}", human(*len)));
+    }
+    out.push(format!(
+        "paths      {}",
+        if s.paths == "none" {
+            "none: every path is written <path>"
+        } else {
+            "inside added projects, as p_<id>:<relative>; any other <path>"
+        }
+    ));
+    out.push(if s.browser_accept {
+        "browser    [browser] accept = true, but this version accepts no records from the browser yet".into()
+    } else {
+        "browser    off: records from the extension are not accepted".into()
+    });
+    for p in &s.problems {
+        out.push(format!("problem    {p}"));
+    }
+    if s.failed_writes > 0 {
+        out.push(format!(
+            "problem    {} record(s) could not be written",
+            s.failed_writes
+        ));
+    }
+    if !running {
+        out.push(
+            "(the companion is not running: this is what logging.toml says, taken when it starts)"
+                .into(),
+        );
     }
     out
 }
 
-/// The last `n` lines of a log and its rotated files, oldest first.
-pub fn last_lines(path: &Path, n: usize) -> Result<Vec<String>, String> {
-    let mut lines: Vec<String> = Vec::new();
-    for file in chain(path) {
-        if lines.len() >= n {
-            break;
-        }
-        let text = match std::fs::read(&file) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
-        };
-        let mut older: Vec<String> = text.lines().map(str::to_owned).collect();
-        let keep = n - lines.len();
-        older.drain(..older.len().saturating_sub(keep));
-        older.append(&mut lines);
-        lines = older;
+/// Writes `text` as `logging.toml` (0600), then has the running companion read it.
+fn write_and_reload(layout: &Layout, text: &str) -> Result<Option<LogShown>, Fail> {
+    crate::install::write_file(&config_path(layout), text, 0o600)
+        .map_err(|e| fail(EXIT_FAILED, format!("logging.toml cannot be written: {e}")))?;
+    match admin(layout, &AdminRequest::LogReload) {
+        Ok(v) => Ok(serde_json::from_value(v).ok()),
+        Err(Fail(code, _)) if code == crate::run::EXIT_NOT_RUNNING => Ok(None),
+        Err(f) => Err(f),
     }
-    Ok(lines)
 }
 
-fn tail(path: &Path, a: &LogTailArgs) -> Result<(), String> {
-    for line in last_lines(path, a.lines)? {
-        println!("{line}");
+fn report_reload(shown: Option<&LogShown>) {
+    match shown {
+        Some(s) => {
+            println!(
+                "the companion took it: levels {} ({})",
+                s.directives, s.source
+            );
+            for p in &s.problems {
+                println!("problem: {p}");
+            }
+        }
+        None => println!("the companion is not running: it takes the setting when it starts"),
+    }
+}
+
+fn level(layout: &Layout, a: &LogLevelArgs) -> Result<(), Fail> {
+    let path = config_path(layout);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(fail(
+                EXIT_FAILED,
+                format!("logging.toml cannot be read: {e}"),
+            ));
+        }
+    };
+    let directives = if a.reset {
+        config::DEFAULT_DIRECTIVES.to_owned()
+    } else {
+        for d in &a.directives {
+            devtab_log::directives::check(d).map_err(|e| fail(EXIT_USAGE, e))?;
+        }
+        let current = if text.trim().is_empty() {
+            config::DEFAULT_DIRECTIVES.to_owned()
+        } else {
+            config::parse(&text)
+                .map_err(|e| fail(EXIT_FAILED, e))?
+                .config
+                .directives
+        };
+        devtab_log::directives::merge(&current, &a.directives)
+    };
+    let new = config::set_directives(&text, &directives).map_err(|e| fail(EXIT_FAILED, e))?;
+    let shown = write_and_reload(layout, &new)?;
+    println!("levels in logging.toml: {directives}");
+    if let Some(s) = &shown
+        && s.source == devtab_log::ENV_VAR
+    {
+        println!(
+            "DEVTAB_LOG overrides them while this companion runs ({})",
+            s.directives
+        );
+    }
+    report_reload(shown.as_ref());
+    Ok(())
+}
+
+fn init(layout: &Layout, a: &LogInitArgs) -> Result<(), Fail> {
+    let path = config_path(layout);
+    if path.exists() && !a.force {
+        return Err(fail(
+            EXIT_FAILED,
+            format!(
+                "{} exists; `devtab log init --force` replaces it",
+                layout.display(&path)
+            ),
+        ));
+    }
+    let shown = write_and_reload(layout, config::DEFAULT_FILE)?;
+    println!(
+        "wrote {} (the defaults, each explained)",
+        layout.display(&path)
+    );
+    report_reload(shown.as_ref());
+    Ok(())
+}
+
+fn clear(layout: &Layout, a: &LogClearArgs) -> Result<(), Fail> {
+    let dir = layout.logs();
+    let files = files(&dir);
+    if files.is_empty() {
+        println!("no logs to delete");
+        return Ok(());
+    }
+    let total: u64 = files.iter().map(|(_, len, _)| len).sum();
+    if !a.yes {
+        if !crate::elevate::has_terminal() {
+            return Err(fail(
+                EXIT_REFUSED,
+                "no terminal to ask on: run it in your terminal, or add --yes",
+            ));
+        }
+        let typed = crate::elevate::read_line(&format!(
+            "Delete {} log file(s), {}, in {}? Type yes: ",
+            files.len(),
+            human(total),
+            layout.display(&dir)
+        ));
+        if typed.as_deref().map(str::trim) != Some("yes") {
+            return Err(fail(EXIT_REFUSED, "not confirmed; nothing was deleted"));
+        }
+    }
+    let mut failed = Vec::new();
+    for (name, _, _) in &files {
+        let path = dir.join(name);
+        let done = if name == devtab_companion_api::layout::STDERR_LOG {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .and_then(|f| f.set_len(0))
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if done.is_err() {
+            failed.push(name.clone());
+        }
+    }
+    if failed.is_empty() {
+        println!("deleted {} log file(s), {}", files.len(), human(total));
+        Ok(())
+    } else {
+        Err(fail(
+            EXIT_FAILED,
+            format!("could not delete: {}", failed.join(", ")),
+        ))
+    }
+}
+
+fn level_of(choice: LevelChoice) -> Level {
+    match choice {
+        LevelChoice::Trace => Level::Trace,
+        LevelChoice::Debug => Level::Debug,
+        LevelChoice::Info => Level::Info,
+        LevelChoice::Warn => Level::Warn,
+        LevelChoice::Error => Level::Error,
+    }
+}
+
+/// A line of the log as `tail` prints it, or `None` when the filter drops it.
+fn shown(raw: &str, filter: &Filter, json: bool) -> Option<String> {
+    let l = line(raw);
+    filter.keeps(&l).then(|| {
+        if json {
+            devtab_log::record::text_safe(raw)
+        } else {
+            l.shown
+        }
+    })
+}
+
+fn tail(path: &Path, a: &LogTailArgs) -> Result<(), Fail> {
+    let filter = Filter {
+        level: a.level.map(level_of),
+        conn: a.conn,
+    };
+    let keep = |raw: &str| filter.keeps(&line(raw));
+    for raw in last_lines(path, a.lines, &keep).map_err(|e| fail(EXIT_FAILED, e))? {
+        if let Some(s) = shown(&raw, &filter, a.json) {
+            println!("{s}");
+        }
     }
     if a.follow {
-        follow(path);
+        follow(path, &filter, a.json);
     }
     Ok(())
 }
 
 /// Prints what is appended to `path`, from its current end; a file that became shorter (rotated, cleared) is read
 /// again from its start.
-fn follow(path: &Path) -> ! {
+fn follow(path: &Path, filter: &Filter, json: bool) -> ! {
     let mut at = std::fs::metadata(path).map_or(0, |m| m.len());
     let mut partial = String::new();
     loop {
@@ -97,26 +346,12 @@ fn follow(path: &Path) -> ! {
         at += bytes.len() as u64;
         partial.push_str(&String::from_utf8_lossy(&bytes));
         while let Some(end) = partial.find('\n') {
-            let line: String = partial.drain(..=end).collect();
-            println!("{}", line.trim_end_matches(['\n', '\r']));
+            let raw: String = partial.drain(..=end).collect();
+            if let Some(s) = shown(raw.trim_end_matches(['\n', '\r']), filter, json) {
+                println!("{s}");
+            }
         }
     }
-}
-
-/// A size as people read it: `512 B`, `3.1 KiB`, `64.0 MiB`.
-#[allow(clippy::cast_precision_loss)] // shown with one decimal
-pub fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1024.0;
-    let mut unit = 0;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
 }
 
 /// Each regular file in the logs folder, with its size and permission bits, by name.
@@ -140,7 +375,8 @@ pub fn files(dir: &Path) -> Vec<(String, u64, u32)> {
     out
 }
 
-/// What `devtab doctor` says of the logs: where they are and how much they hold, and every file that is not 0600.
+/// What `devtab doctor` says of the logs: where they are and how much they hold against their budget, and every file
+/// that is not 0600.
 pub fn doctor_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
     let dir = layout.logs();
     let check = |level: &str, detail: String| Check {
@@ -159,13 +395,15 @@ pub fn doctor_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
     } else {
         "logs/".to_owned()
     };
+    let (config, _, _) = from_file(layout);
     let files = files(&dir);
     let total: u64 = files.iter().map(|(_, len, _)| len).sum();
     let mut out = vec![check(
         "ok",
         format!(
-            "{shown} ({}, {} files); `devtab log tail` prints the debug log",
-            human_size(total),
+            "{shown} ({} of {}, {} files); `devtab log tail` prints the debug log",
+            human(total),
+            human(config.max_total),
             files.len()
         ),
     )];
@@ -186,50 +424,29 @@ pub fn doctor_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_last_lines_come_from_the_rotated_files_too_oldest_first() {
-        let dir = std::env::temp_dir().join(format!("devtab-log-tail-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let log = dir.join(DEBUG_LOG);
-        std::fs::write(dir.join("devtabd.log.2"), "a\nb\n").unwrap();
-        std::fs::write(dir.join("devtabd.log.1"), "c\nd\n").unwrap();
-        std::fs::write(&log, "e\n").unwrap();
-        assert_eq!(last_lines(&log, 2).unwrap(), ["d", "e"]);
-        assert_eq!(last_lines(&log, 4).unwrap(), ["b", "c", "d", "e"]);
-        assert_eq!(last_lines(&log, 99).unwrap(), ["a", "b", "c", "d", "e"]);
-        std::fs::remove_file(&log).unwrap();
-        assert_eq!(last_lines(&log, 1).unwrap(), ["d"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(last_lines(&log, 5).unwrap().is_empty());
-    }
-
-    #[test]
-    fn sizes_read_as_people_read_them() {
-        assert_eq!(human_size(0), "0 B");
-        assert_eq!(human_size(1023), "1023 B");
-        assert_eq!(human_size(1536), "1.5 KiB");
-        assert_eq!(human_size(64 * 1024 * 1024), "64.0 MiB");
+    fn temp_layout(name: &str) -> Layout {
+        let home = std::env::temp_dir().join(format!("devtab-log-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        Layout::for_home(&home)
     }
 
     #[test]
     fn doctor_names_a_log_that_is_not_private() {
-        let home = std::env::temp_dir().join(format!("devtab-log-doctor-{}", std::process::id()));
-        let layout = Layout::for_home(&home);
+        let layout = temp_layout("doctor");
         assert_eq!(doctor_checks(&layout, false)[0].level, "warn");
         std::fs::create_dir_all(layout.logs()).unwrap();
-        std::fs::write(layout.logs().join(DEBUG_LOG), "x\n").unwrap();
+        let log = layout.logs().join(devtab_log::DEVTABD_LOG);
+        std::fs::write(&log, "x\n").unwrap();
         std::fs::write(layout.stderr_log(), "").unwrap();
-        std::fs::set_permissions(
-            layout.logs().join(DEBUG_LOG),
-            std::fs::Permissions::from_mode(0o600),
-        )
-        .unwrap();
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::set_permissions(layout.stderr_log(), std::fs::Permissions::from_mode(0o644))
             .unwrap();
         let checks = doctor_checks(&layout, false);
         assert_eq!(checks[0].level, "ok");
         assert!(
-            checks[0].detail.starts_with("logs/ (2 B, 2 files)"),
+            checks[0]
+                .detail
+                .starts_with("logs/ (2 B of 64.0 MiB, 2 files)"),
             "{}",
             checks[0].detail
         );
@@ -239,6 +456,60 @@ mod tests {
             "{}",
             checks[1].detail
         );
-        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::remove_dir_all(&layout.home).unwrap();
+    }
+
+    #[test]
+    fn the_status_of_a_stopped_companion_is_the_file_and_its_problems() {
+        let layout = temp_layout("status");
+        std::fs::create_dir_all(&layout.root).unwrap();
+        let s = shown_from_file(&layout);
+        assert_eq!(
+            (s.directives.as_str(), s.source.as_str()),
+            (config::DEFAULT_DIRECTIVES, "defaults")
+        );
+        std::fs::write(
+            config_path(&layout),
+            "[filter]\ndirectives = \"debug\"\n[files]\nkeep = 0\n",
+        )
+        .unwrap();
+        let s = shown_from_file(&layout);
+        assert_eq!(
+            (s.directives.as_str(), s.source.as_str()),
+            ("debug", "logging.toml")
+        );
+        let lines = status_lines(&layout, &s, false).join("\n");
+        assert!(lines.contains("levels     debug (logging.toml)"), "{lines}");
+        assert!(
+            lines.contains("problem    logging.toml: [files] keep:"),
+            "{lines}"
+        );
+        assert!(lines.contains("browser    off"), "{lines}");
+        assert!(lines.ends_with("taken when it starts)"), "{lines}");
+        std::fs::remove_dir_all(&layout.home).unwrap();
+    }
+
+    #[test]
+    fn tail_prints_records_as_text_and_filters_them() {
+        let warn = r#"{"ts":"t","level":"warn","target":"devtabd","msg":"a","pid":1}"#;
+        let debug = r#"{"ts":"t","level":"debug","target":"devtabd::api","msg":"call finished","pid":1,"conn":7}"#;
+        let all = Filter::default();
+        assert_eq!(shown(warn, &all, false).unwrap(), "t WARN  devtabd a");
+        assert_eq!(shown(warn, &all, true).unwrap(), warn);
+        let at_warn = Filter {
+            level: Some(Level::Warn),
+            conn: None,
+        };
+        assert!(shown(debug, &at_warn, false).is_none());
+        let conn = Filter {
+            level: None,
+            conn: Some(7),
+        };
+        assert!(
+            shown(debug, &conn, false)
+                .unwrap()
+                .ends_with("call finished conn=7")
+        );
+        assert!(shown(warn, &conn, false).is_none());
     }
 }

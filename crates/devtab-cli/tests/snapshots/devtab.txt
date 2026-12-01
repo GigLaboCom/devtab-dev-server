@@ -34,7 +34,8 @@ Commands by group:
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
-  Diagnosing:       doctor (--commit), journal, log path, log tail, about
+  Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
+                    log clear, about
   Shell:            completions
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.
@@ -72,7 +73,7 @@ Commands:
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)
-  log              Find and read the companion's debug log
+  log              The companion's debug log: its levels, its lines, its files
   resume-requests  Accept the page's requests for confirmation again after three declines
   pause            Switch writing off everywhere: the page keeps reading, but writes nothing until
                    `devtab resume`

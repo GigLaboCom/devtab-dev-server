@@ -38,7 +38,8 @@ Commands by group:
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
-  Diagnosing:       doctor (--commit), journal, log path, log tail, about
+  Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
+                    log clear, about
   Shell:            completions
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.";
@@ -656,33 +657,120 @@ Examples:
 
 Exit codes: 0 printed; 4 the companion is not running.";
 
-pub const LOG_ABOUT: &str = "Find and read the companion's debug log";
+pub const LOG_ABOUT: &str = "The companion's debug log: its levels, its lines, its files";
 
 pub const LOG_LONG: &str = "\
 The companion's debug log says what devtabd did and what went wrong, for you and for a bug report: its start and \
-stop, the server inside it, refusals and failures. It is not the action journal (`devtab journal`), which records \
-what was done. The logs live in ~/Library/Application Support/DevTab.Dev/logs/ (0700, files 0600); each file \
-rotates at 1 MiB, five files kept.
+stop, the OpenIDEA server inside it, refusals, failures, and at the level debug every call of the page. It is not \
+the action journal (`devtab journal`), which records what was done.
 
-  devtab log path   prints the folder of the logs
-  devtab log tail   prints the last lines of the debug log, and follows it with -f
+The log is logs/devtabd.log in ~/Library/Application Support/DevTab.Dev/ (folder 0700, files 0600): JSON Lines by \
+default, one record per line (time, level, target, message, fields such as conn and call), or text. It never holds \
+the contents of files, tokens or values of fields named like secrets; a path is written relative to its project \
+(p_<id>:src/a.rs), any other path as <path>, the home folder as ~. It rotates at 4 MiB, five files kept, and the \
+whole folder keeps to 64 MiB.
 
-Changes nothing.";
+What it writes is set in ~/Library/Application Support/DevTab.Dev/logging.toml (`devtab log init` writes one with \
+every setting explained); without it the defaults hold. The companion picks up a change within a few seconds, at once \
+when `devtab log` made it. A mistake in the file never stops the companion: `devtab doctor` names it.
+
+  devtab log status   the levels in effect, where they come from, the files and their sizes
+  devtab log level    change the levels (writes [filter] directives in logging.toml)
+  devtab log tail     the last lines of the log, as text; -f follows it
+  devtab log path     the folder of the logs
+  devtab log init     write logging.toml with the defaults
+  devtab log clear    delete the logs (not the journal)
+
+What changes on this machine: `level` and `init` write logging.toml; `clear` deletes the logs. The other commands \
+change nothing.
+
+To undo: `devtab log level --reset`, or delete logging.toml.";
 
 pub const LOG_AFTER: &str = "\
 Examples:
-  $ devtab log tail
+  $ devtab log status
+  $ devtab log level devtabd::git=debug
   $ devtab log tail -f
   $ open \"$(devtab log path)\"
 
-Exit codes: 0 printed; 1 the log cannot be read.";
+Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage (a bad directive).";
+
+pub const LOG_STATUS_ABOUT: &str = "Print the debug log's levels, its files and their sizes";
+
+pub const LOG_STATUS_LONG: &str = "\
+Prints the levels in effect and where they come from (logging.toml, the defaults, or DEVTAB_LOG in the environment \
+of a devtabd started in a terminal), the format, how the files rotate, each file of the logs folder with its size, \
+whether records from the browser are accepted (not in this version), and what is wrong in logging.toml. When the \
+companion is not running, it prints what logging.toml says, which the companion takes when it starts.
+
+Changes nothing.";
+
+pub const LOG_STATUS_AFTER: &str = "\
+Examples:
+  $ devtab log status
+
+Exit codes: 0 printed; 1 logging.toml or the logs folder cannot be read.";
+
+pub const LOG_LEVEL_ABOUT: &str = "Change the debug log's levels";
+
+pub const LOG_LEVEL_LONG: &str = "\
+Sets the levels of the debug log: [filter] directives in logging.toml, written with the rest of the file and its \
+comments kept (the file is created with the defaults first when there is none). The running companion takes them \
+at once.
+
+Each directive is a level for everything else, or target=level; a directive for a target already there replaces it. \
+Levels: trace, debug, info, warn, error, off. A target takes every target it starts: devtabd is the supervisor \
+(devtabd::api its calls, devtabd::git its git, devtabd::snapshots its history), ide is the OpenIDEA server inside it \
+(ide_host, ide_lsp, …). Careful: devtab would take devtabd and devtab_host both. The default is warn,devtabd=info.
+
+At debug the log has a line for every call of the page (method, project id, outcome, duration) and the server's \
+details, which may be many; the companion keeps the folder to its budget (64 MiB by default).
+
+What changes on this machine: [filter] directives in ~/Library/Application Support/DevTab.Dev/logging.toml (0600).
+
+To undo: `devtab log level --reset`.";
+
+pub const LOG_LEVEL_AFTER: &str = "\
+Examples:
+  Every call of the page, and the companion's git in detail:
+  $ devtab log level devtabd=debug devtabd::git=debug
+
+  The server's informational lines too:
+  $ devtab log level ide=info
+
+  Back to the defaults:
+  $ devtab log level --reset
+
+Exit codes: 0 done (the companion took it, or takes it when it starts); 1 logging.toml cannot be read or written; \
+2 wrong usage (a bad directive).";
+
+pub const LOG_TAIL_ABOUT: &str = "Print the last lines of the companion's debug log";
+
+pub const LOG_TAIL_LONG: &str = "\
+Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current one is shorter. \
+Each JSON record is printed as one line of text (time, level, target, message, fields); --json prints the lines as \
+they are. --level keeps a level and above, --conn the records of one connection of the page (the page's calls of \
+one tab). With --follow it keeps printing lines as devtabd writes them, across a rotation, until Ctrl-C. The file \
+is read directly: the companion need not be running. Characters that could hide or forge text on a terminal are \
+printed as \\u{…}.
+
+Changes nothing.";
+
+pub const LOG_TAIL_AFTER: &str = "\
+Examples:
+  $ devtab log tail
+  $ devtab log tail --lines 200 --level warn
+  $ devtab log tail -f --conn 7
+  $ devtab log tail --json | jq .msg
+
+Exit codes: 0 printed (or followed until Ctrl-C); 1 the log cannot be read.";
 
 pub const LOG_PATH_ABOUT: &str = "Print the folder of the companion's logs";
 
 pub const LOG_PATH_LONG: &str = "\
-Prints the folder that holds the companion's logs: devtabd.log (the supervisor), server.log (the OpenIDEA server \
-inside it) and devtabd.stderr.log (what devtabd wrote to its stderr under launchd), each with its rotated files. \
-The companion need not be running.
+Prints the folder that holds the companion's logs: devtabd.log (the supervisor and the OpenIDEA server inside it) \
+and devtabd.stderr.log (what devtabd wrote to its stderr under launchd: a panic before its log started), each with \
+its rotated files. The companion need not be running.
 
 Changes nothing.";
 
@@ -694,22 +782,44 @@ Examples:
 
 Exit codes: 0 printed.";
 
-pub const LOG_TAIL_ABOUT: &str = "Print the last lines of the companion's debug log";
+pub const LOG_INIT_ABOUT: &str = "Write logging.toml with the defaults, each setting explained";
 
-pub const LOG_TAIL_LONG: &str = "\
-Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current one is shorter. \
-With --follow it keeps printing lines as devtabd writes them, across a rotation, until Ctrl-C. The file is read \
-directly: the companion need not be running.
+pub const LOG_INIT_LONG: &str = "\
+Writes ~/Library/Application Support/DevTab.Dev/logging.toml with the default setting and a comment on every key: \
+the levels ([filter]), the format and the time ([output]), the sizes ([files]), what records may hold ([privacy]), \
+and records from the browser ([browser], only a place in this version). The defaults are what the companion uses \
+without the file, so writing it changes nothing in the log until you edit it. An existing file is left as it is \
+unless --force. The running companion reads it at once.
 
-Changes nothing.";
+What changes on this machine: ~/Library/Application Support/DevTab.Dev/logging.toml (0600).
 
-pub const LOG_TAIL_AFTER: &str = "\
+To undo: delete logging.toml (the defaults hold again).";
+
+pub const LOG_INIT_AFTER: &str = "\
 Examples:
-  $ devtab log tail
-  $ devtab log tail --lines 200
-  $ devtab log tail -f
+  $ devtab log init
+  $ devtab log init --force
 
-Exit codes: 0 printed (or followed until Ctrl-C); 1 the log cannot be read.";
+Exit codes: 0 written; 1 it exists (without --force) or cannot be written.";
+
+pub const LOG_CLEAR_ABOUT: &str = "Delete the companion's logs (not the journal)";
+
+pub const LOG_CLEAR_LONG: &str = "\
+Deletes every file of the logs folder: devtabd.log and its rotated files, and the files of earlier versions \
+(server.log); devtabd.stderr.log is emptied, as launchd keeps it open. The action journal (`devtab journal`) is not \
+touched. The running companion starts a new devtabd.log with its next record. On a terminal it asks first; without \
+one, or with --yes, it does not ask (without a terminal it needs --yes).
+
+What changes on this machine: the files in ~/Library/Application Support/DevTab.Dev/logs/ are deleted.
+
+To undo: nothing brings them back (Time Machine may have a copy).";
+
+pub const LOG_CLEAR_AFTER: &str = "\
+Examples:
+  $ devtab log clear
+  $ devtab log clear --yes
+
+Exit codes: 0 deleted; 1 a file could not be deleted; 3 not confirmed (or no terminal and no --yes).";
 
 pub const INSTALL_HOST_ABOUT: &str =
     "Register the companion with the browsers (Native Messaging host manifests)";

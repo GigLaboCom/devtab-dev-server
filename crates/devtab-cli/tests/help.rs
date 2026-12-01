@@ -261,8 +261,12 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "integrate on",
             "integrate off",
             "server git",
+            "log status",
+            "log level",
+            "log tail",
             "log path",
-            "log tail"
+            "log init",
+            "log clear"
         ]
     );
 }
