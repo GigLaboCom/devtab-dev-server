@@ -9,7 +9,9 @@ Usage: devtabd [--foreground]
 
 Runs in the foreground until `devtab stop`. launchd starts it as the agent dev.devtab.companion; you can also run
 it in a terminal to watch it (`--foreground` only says so; it is the default). It reads and writes only its state
-folder, ~/Library/Application Support/DevTab.Dev/, and runs the pinned OpenIDEA server inside itself.
+folder, ~/Library/Application Support/DevTab.Dev/, and runs the pinned OpenIDEA server inside itself. Its debug log
+is logs/devtabd.log there, set by logging.toml (`devtab log`); DEVTAB_LOG in the environment overrides its levels,
+as directives like RUST_LOG (DEVTAB_LOG=debug devtabd --foreground).
 
 Options:
   --foreground   Run in the foreground and also print the debug log to stderr
