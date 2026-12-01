@@ -9,9 +9,11 @@
 //! types; the contract's `vectors/` come from `script/golden`). With `--check`, fails when a committed file
 //! differs.
 //!
-//! `assemble-apps` (also still answering to its first name, `assemble-open-app`) builds the helper's two application
-//! bundles into `target/<profile>/helpers.noindex/`: `DevTab.Dev Open.app` from `packaging/app/open/` and
-//! `DevTab.Dev Link.app` from `packaging/app/link/`, each with a built `devtab-open`. Each gets `Contents/Resources/AppIcon.icns`, drawn from the product's mark in `packaging/icons/` (`app_icon`) and
+//! `assemble-apps` (also still answering to its first name, `assemble-open-app`) builds the companion's three
+//! application bundles into `target/<profile>/helpers.noindex/`: the helper's `DevTab.Dev Open.app` from
+//! `packaging/app/open/` and `DevTab.Dev Link.app` from `packaging/app/link/`, each with a built `devtab-open`, and
+//! the menu bar program's `DevTab.Dev Companion.app` from `packaging/app/menubar/` with a built `devtab-menubar`.
+//! Each gets `Contents/Resources/AppIcon.icns`, drawn from the product's mark in `packaging/icons/` (`app_icon`) and
 //! packed by the system's `iconutil`; nothing rendered is kept in the repository.
 //!
 //! `seed-lock` is a step of raising the server's pinned commit (`docs/development.md`): it adds to the workspace's
@@ -260,24 +262,26 @@ fn write_icns(out: &Path) -> Result<(), String> {
     std::fs::remove_dir_all(&set).map_err(|e| format!("{}: {e}", set.display()))
 }
 
-/// The helper's bundles, each from its files in `packaging/app/<name>/`, a built executable and the application
-/// icon: `target/<profile>/helpers.noindex/DevTab.Dev Open.app` and `…/DevTab.Dev Link.app` (next to `devtabd`,
-/// where `devtab integrate on` looks for them;
+/// The companion's bundles, each from its files in `packaging/app/<name>/`, a built executable and the application
+/// icon: `target/<profile>/helpers.noindex/DevTab.Dev Open.app`, `…/DevTab.Dev Link.app` and
+/// `…/DevTab.Dev Companion.app` (next to `devtabd`, where `devtab integrate on` and `devtab menubar on` look for them;
 /// Spotlight does not index a `.noindex` folder, so the system does not find them there by itself — neither the
 /// document types of the one nor the URL scheme of the other). Assembles only; nothing is registered with the system
-/// or copied anywhere else.
+/// or copied anywhere else. The menu bar program's bundle is then signed for this machine alone (`codesign --sign
+/// -`, no identity): it seals `Info.plist` and the icon to the executable, which the system's notifications go by.
 fn assemble_apps(release: bool) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     let profile = root()
         .join("target")
         .join(if release { "release" } else { "debug" });
-    let exe = "devtab-open";
-    if !profile.join(exe).is_file() {
-        return Err(format!(
-            "{} is not built: cargo build -p {exe}{}",
-            profile.join(exe).display(),
-            if release { " --release" } else { "" }
-        ));
+    for exe in ["devtab-open", "devtab-menubar"] {
+        if !profile.join(exe).is_file() {
+            return Err(format!(
+                "{} is not built: cargo build -p {exe}{}",
+                profile.join(exe).display(),
+                if release { " --release" } else { "" }
+            ));
+        }
     }
     let icon = profile.join("helpers.noindex").join("AppIcon.icns");
     std::fs::create_dir_all(profile.join("helpers.noindex"))
@@ -286,6 +290,7 @@ fn assemble_apps(release: bool) -> Result<(), String> {
     for (name, files, exe) in [
         ("DevTab.Dev Open.app", "open", "devtab-open"),
         ("DevTab.Dev Link.app", "link", "devtab-open"),
+        ("DevTab.Dev Companion.app", "menubar", "devtab-menubar"),
     ] {
         let app = profile.join("helpers.noindex").join(name);
         if std::fs::symlink_metadata(&app).is_ok() {
@@ -312,6 +317,16 @@ fn assemble_apps(release: bool) -> Result<(), String> {
             .map_err(|e| format!("{}: {e}", inside.display()))?;
         std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("{}: {e}", inside.display()))?;
+        if exe == "devtab-menubar" {
+            let signed = std::process::Command::new("/usr/bin/codesign")
+                .args(["--force", "--sign", "-"])
+                .arg(&app)
+                .status()
+                .map_err(|e| format!("codesign cannot be run (it is part of macOS): {e}"))?;
+            if !signed.success() {
+                return Err(format!("codesign failed on {}", app.display()));
+            }
+        }
         println!("assembled {}", app.display());
     }
     std::fs::remove_file(&icon).map_err(|e| format!("{}: {e}", icon.display()))

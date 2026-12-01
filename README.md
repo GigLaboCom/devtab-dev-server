@@ -15,7 +15,7 @@ each remote only after you allowed it (`devtab push-allow`); that is the only ti
 
 ## What it is
 
-Four programs, all installed for one user:
+Five programs, all installed for one user:
 
 - **`devtabd`, the supervisor.** The only process that decides what is allowed. It keeps the list of projects you
   added with their classes, the folders you trust and the environment captured from your login shell, runs the
@@ -31,13 +31,20 @@ Four programs, all installed for one user:
   the environment for git hooks (`devtab env capture|show|path-add|keep`), local history
   (`devtab history purge|exclude|include`), opening one file outside the projects on the page (`devtab open`,
   `devtab files list|forget|policy`), the browser it starts when no page is open (`devtab browser
-  detect|set|show`, `devtab integrate --when-closed`), Finder's Open With and links `devtab://` (`devtab integrate
+  detect|set|show|open`, `devtab integrate --when-closed`), the menu bar's icon (`devtab menubar on|off|status`), Finder's Open With and links `devtab://` (`devtab integrate
   on|off|status open-with|url`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's hooks).
 - **`devtab-open`, the helper of "Open With" and of links.** A small application without a window or a Dock icon, in
   two bundles: `DevTab.Dev Open.app`, in Finder's Open With menu for text and source files only after
   `devtab integrate on open-with` — never the default application; and `DevTab.Dev Link.app`, which takes links
   `devtab://file/<path>[?line=N[&column=M]]` only after `devtab integrate on url`. It hands the file or the link to
   the supervisor and lets the browser come forward; it reads nothing itself.
+- **`devtab-menubar`, the menu bar program.** `DevTab.Dev Companion.app`, without a window or a Dock icon, started at
+  login by its launchd agent (`devtab init`, `devtab menubar on|off|status`): the companion's icon in the menu bar —
+  lit while the companion answers, dimmed when not — and its menu: the state in counts (never a project's name or a
+  path), Open DevTab.Dev (`devtab browser open`), Pause or Resume Writing, Open Logs Folder, About, Quit. It posts the
+  companion's notifications, which on macOS only an application may. It talks to the supervisor through
+  `admin.sock` with the requests `devtab` sends, so it can do nothing `devtab` cannot
+  ([docs/guide/menu-bar.md](docs/guide/menu-bar.md)).
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
 state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in

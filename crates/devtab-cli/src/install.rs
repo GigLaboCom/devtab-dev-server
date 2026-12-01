@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 /// The agent with autostart on.
 pub const PLIST_TEMPLATE: &str =
     include_str!("../../../packaging/launchd/dev.devtab.companion.plist.in");
+/// The menu bar program's agent.
+pub const MENU_BAR_PLIST_TEMPLATE: &str =
+    include_str!("../../../packaging/launchd/dev.devtab.menubar.plist.in");
 /// The Native Messaging host manifest.
 pub const MANIFEST_TEMPLATE: &str = include_str!("../../../packaging/nm-host.json.in");
 
@@ -26,6 +29,26 @@ pub fn plist(layout: &Layout, devtabd: &Path) -> String {
     PLIST_TEMPLATE
         .replace("@DEVTABD@", &xml_escape(&devtabd.to_string_lossy()))
         .replace("@LOGS@", &xml_escape(&layout.logs().to_string_lossy()))
+}
+
+/// The menu bar program's agent's property list for the program at `program` (inside its bundle).
+pub fn menu_bar_plist(layout: &Layout, program: &Path) -> String {
+    MENU_BAR_PLIST_TEMPLATE
+        .replace("@MENUBAR@", &xml_escape(&program.to_string_lossy()))
+        .replace("@LOGS@", &xml_escape(&layout.logs().to_string_lossy()))
+}
+
+/// The menu bar program inside `DevTab.Dev Companion.app`: in the state folder's `bin/` (a development install),
+/// else next to `devtab` (a build's `target/<profile>/`, after `cargo run -p xtask -- assemble-apps`).
+pub fn menu_bar_program(layout: &Layout) -> Option<PathBuf> {
+    let rel = devtab_companion_api::platform::MENU_BAR_IN_BIN;
+    let installed = layout.bin().join(rel);
+    if installed.is_file() {
+        return Some(installed);
+    }
+    let me = std::env::current_exe().ok()?;
+    let sibling = std::fs::canonicalize(me.parent()?).ok()?.join(rel);
+    sibling.is_file().then_some(sibling)
 }
 
 /// The host manifest for the relay at `relay`, allowing `origins`.
@@ -128,6 +151,24 @@ mod tests {
         let p = plist(&layout, Path::new("/h/a&b/devtabd"));
         assert!(p.contains("<string>/h/a&amp;b/devtabd</string>"));
         assert!(p.contains("<key>RunAtLoad</key>"));
+        assert!(!p.contains('@'));
+    }
+
+    #[test]
+    fn the_menu_bar_plist_names_the_program_in_its_bundle_runs_in_the_graphical_session_and_escapes_it()
+     {
+        let layout = Layout::for_home(Path::new("/h/a&b"));
+        let program = layout
+            .bin()
+            .join(devtab_companion_api::platform::MENU_BAR_IN_BIN);
+        let p = menu_bar_plist(&layout, &program);
+        assert!(p.contains(
+            "<string>/h/a&amp;b/Library/Application Support/DevTab.Dev/bin/helpers.noindex/DevTab.Dev \
+             Companion.app/Contents/MacOS/devtab-menubar</string>"
+        ));
+        assert!(p.contains("<string>dev.devtab.menubar</string>"));
+        assert!(p.contains("<string>Aqua</string>"));
+        assert!(p.contains("<key>SuccessfulExit</key>"));
         assert!(!p.contains('@'));
     }
 }

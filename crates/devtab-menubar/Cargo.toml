@@ -1,0 +1,59 @@
+[package]
+name = "devtab-menubar"
+description = "The companion's menu bar program: the state, Open DevTab.Dev, pause and resume, the logs folder, about, quit, and the supervisor's notifications, through the command-line socket"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "devtab-menubar"
+path = "src/main.rs"
+
+[dependencies]
+devtab-companion-api.workspace = true
+serde_json.workspace = true
+
+# Only the macOS side: the status item and its menu, the application's event loop, the system's notifications.
+[target.'cfg(target_os = "macos")'.dependencies]
+tray-icon.workspace = true
+muda.workspace = true
+block2.workspace = true
+# `exception`: the notification centre raises an Objective-C exception when the system does not know the bundle.
+objc2 = { workspace = true, features = ["exception"] }
+objc2-foundation = { workspace = true, features = [
+  "NSBundle",
+  "NSDate",
+  "NSError",
+  "NSNotification",
+  "NSObject",
+  "NSRunLoop",
+  "NSString",
+  "NSURL",
+] }
+objc2-app-kit = { workspace = true, features = [
+  "NSApplication",
+  "NSButton",
+  "NSControl",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSStatusBarButton",
+  "NSStatusItem",
+  "NSView",
+  "NSWorkspace",
+] }
+objc2-user-notifications = { workspace = true, features = [
+  "block2",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }
+
+# The menu bar's template image, drawn from packaging/icons/companion-macos-template.svg at build time.
+[build-dependencies]
+resvg.workspace = true
+
+[lints]
+workspace = true

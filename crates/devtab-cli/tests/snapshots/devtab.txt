@@ -20,8 +20,10 @@ version).
 
 It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside
 itself, in its restricted mode, and decides what the browser may do; `devtab-host`, the relay Chrome
-starts for the extension; and `devtab`, this command line. Everything they keep is in
-~/Library/Application Support/DevTab.Dev/.
+starts for the extension; and `devtab`, this command line. Two helpers sit beside them:
+`devtab-open` for Finder's Open With and links devtab:// (`devtab integrate`), and the menu bar
+program `devtab-menubar` (`devtab menubar`). Everything they keep is in ~/Library/Application
+Support/DevTab.Dev/.
 
 Commands by group:
   Setting up:       init, install-host
@@ -32,8 +34,9 @@ Commands by group:
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
   Secrets:          secrets list, secrets add, secrets except
-  Browser:          browser detect, browser set, browser show, integrate
+  Browser:          browser detect, browser set, browser show, browser open, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
+  Menu bar:         menubar on, menubar off, menubar status
   Diagnosing:       doctor (--commit), journal, about
   Shell:            completions
 
@@ -68,6 +71,8 @@ Commands:
                    it, show it
   integrate        How the companion meets your system: Finder's Open With, links devtab://, and
                    what happens when no DevTab.Dev page is open
+  menubar          The companion's icon in the menu bar: its state, Open DevTab.Dev, pause, the
+                   logs, notifications
   server           The OpenIDEA server inside the companion: how it runs git
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix

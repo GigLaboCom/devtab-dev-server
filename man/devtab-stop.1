@@ -6,7 +6,7 @@ devtab\-stop \- Stop the companion and its server
 .SH SYNOPSIS
 \fBdevtab stop\fR [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Stops devtabd: it closes the server\*(Aqs input (the server\*(Aqs normal stop), waits for it, removes its sockets and exits. launchd does not restart it after a clean stop; it starts again at the next login, by `devtab start`, or when the extension connects.
+Stops devtabd: it closes the server\*(Aqs input (the server\*(Aqs normal stop), waits for it, removes its sockets and exits. launchd does not restart it after a clean stop; it starts again at the next login, by `devtab start`, or when the extension connects. The menu bar\*(Aqs icon stays, dimmed (its Quit stops both).
 .PP
 Changes nothing on disk except the removed sockets.
 .PP

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  DevTab.Dev Companion.app: the companion's menu bar program (crates/devtab-menubar). LSUIElement keeps it out of the
+  Dock and the application switcher: all it shows is its icon in the menu bar and that icon's menu, and the system
+  notifications it posts for the supervisor under this bundle's name and icon. It talks to devtabd only through its
+  command-line socket, with no more rights than `devtab`. The xtask assemble-apps fills in the version, draws
+  AppIcon.icns (packaging/icons/) and builds the bundle; `devtab menubar on` (a step of `devtab init`) starts it at
+  login through the launchd agent dev.devtab.menubar.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>DevTab.Dev</string>
+	<key>CFBundleExecutable</key>
+	<string>devtab-menubar</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.devtab.menubar</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>DevTab.Dev Companion</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Fair Core License, Version 1.0, ALv2 Future License (FCL-1.0-ALv2). The OpenIDEA server inside devtabd: Apache License 2.0. `devtab about --licence` prints both.</string>
+</dict>
+</plist>

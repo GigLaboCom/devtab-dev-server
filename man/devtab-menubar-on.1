@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-menubar-on 1  "devtab-menubar-on " 
+.SH NAME
+devtab\-menubar\-on \- Put the companion\*(Aqs icon in the menu bar, now and at every login
+.SH SYNOPSIS
+\fBdevtab menubar on\fR [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Writes the launchd agent dev.devtab.menubar for DevTab.Dev Companion.app (in the state folder\*(Aqs bin/helpers.noindex/, where the install put it) and loads it: launchd starts the menu bar program now, at every login, and again if it fails — not after its own Quit. When it is loaded already, it is started again, so that a newly installed one takes over. `devtab init` does this as its second step.
+.PP
+What changes on this machine:
+  ~/Library/LaunchAgents/dev.devtab.menubar.plist   the agent (loaded into launchd with `launchctl bootstrap`)
+.PP
+To undo: `devtab menubar off`.
+.SH OPTIONS
+.TP
+\fB\-\-dry\-run\fR
+Print what would be written and run, and change nothing
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab menubar on
+
+  See what would be written, without writing anything:
+  $ devtab menubar on \-\-dry\-run
+
+Exit codes: 0 on; 1 the program is not installed, or launchd did not load it (a session without a desktop).

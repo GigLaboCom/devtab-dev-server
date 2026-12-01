@@ -1,0 +1,29 @@
+Writes the launchd agent dev.devtab.menubar for DevTab.Dev Companion.app (in the state folder's
+bin/helpers.noindex/, where the install put it) and loads it: launchd starts the menu bar program
+now, at every login, and again if it fails — not after its own Quit. When it is loaded already, it
+is started again, so that a newly installed one takes over. `devtab init` does this as its second
+step.
+
+What changes on this machine:
+  ~/Library/LaunchAgents/dev.devtab.menubar.plist   the agent (loaded into launchd with `launchctl
+  bootstrap`)
+
+To undo: `devtab menubar off`.
+
+Usage: devtab menubar on [OPTIONS]
+
+Options:
+      --dry-run
+          Print what would be written and run, and change nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab menubar on
+
+  See what would be written, without writing anything:
+  $ devtab menubar on --dry-run
+
+Exit codes: 0 on; 1 the program is not installed, or launchd did not load it (a session without a
+desktop).

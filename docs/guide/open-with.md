@@ -183,9 +183,9 @@ already open stay open.
 
 ## When nothing seems to happen
 
-Open With and links have no terminal to print into, and this version cannot show a notification yet (that needs the
-companion's own application). When a file is refused — a type you did not allow, links turned off, a link to a file
-outside the projects — or the browser could not be started, nothing appears on the screen. Then:
+Open With and links have no terminal to print into. When the browser could not be started, or no page took the file,
+the menu bar program shows a notification ([the menu bar](menu-bar.md)). When a file is refused — a type you did not
+allow, links turned off, a link to a file outside the projects — nothing appears on the screen. Then:
 
 - `devtab journal` has a line for each opening and each refusal, with its reason (channel `open-with` or `link`; never
   a path or a name);

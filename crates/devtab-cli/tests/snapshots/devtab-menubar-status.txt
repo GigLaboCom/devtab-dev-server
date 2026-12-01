@@ -1,0 +1,13 @@
+Prints whether the agent file is there, whether launchd has it loaded, and where the menu bar
+program is. Changes nothing.
+
+Usage: devtab menubar status
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab menubar status
+
+Exit codes: 0 done.

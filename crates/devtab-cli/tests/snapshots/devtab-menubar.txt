@@ -1,0 +1,51 @@
+The menu bar program (DevTab.Dev Companion.app, `devtab-menubar`) puts the companion's icon in the
+menu bar. The icon is lit while the companion answers and dimmed when it does not. Its menu:
+
+  the state            whether the companion and its server run, how many pages are connected,
+  whether
+                       writing is paused, whether `devtab doctor` has problems to show — counts
+                       only,
+                       never a project's name or a path (screenshots, screen sharing)
+  Open DevTab.Dev      the extension's page in your browser (`devtab browser open`)
+  Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
+  Open Logs Folder     the companion's logs folder in Finder
+  About                versions and licences
+  Quit                 stops the companion (`devtab stop`) and the menu bar program until the next
+  login
+                       or `devtab start`
+
+It also shows the companion's notifications ("No DevTab.Dev page is open…"): on macOS a notification
+comes from an application, and the companion itself is not one. macOS asks once whether DevTab.Dev
+may send them.
+
+It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same
+requests, and answers no confirmation.
+
+  devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does
+  it)
+  devtab menubar off      take it away
+  devtab menubar status   whether it is on
+
+What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist (`on` writes it, `off`
+removes it).
+
+To undo: `devtab menubar off`.
+
+Usage: devtab menubar <COMMAND>
+
+Commands:
+  on      Put the companion's icon in the menu bar, now and at every login
+  off     Take the companion's icon out of the menu bar
+  status  Print whether the companion's icon is in the menu bar
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab menubar status
+  $ devtab menubar off
+  $ devtab menubar on
+
+Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage.

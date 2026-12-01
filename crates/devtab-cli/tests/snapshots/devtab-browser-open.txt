@@ -1,0 +1,21 @@
+Starts the browser and profile `devtab browser detect` names — the same executable and the same
+--profile-directory=<the profile folder> as `devtab open` — on the extension's page itself,
+chrome-extension://<id>/src/app/index.html, with no file to show. A browser already running opens it
+in a new tab. The menu bar's "Open DevTab.Dev" does exactly this.
+
+Changes nothing on disk; it starts the browser (a line `browser.start` in the journal, without paths
+or profiles).
+
+To undo: close the tab.
+
+Usage: devtab browser open
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab browser open
+
+Exit codes: 0 the browser was started; 1 it was not (the message says why and what fixes it, as
+`devtab browser detect` would); 4 the companion is not running.

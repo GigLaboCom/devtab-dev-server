@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The menu bar program's launchd agent (`devtab menubar on`, a step of `devtab init`): it starts at login in the
+  graphical session and again if it fails, not after its own Quit (a successful exit). Interactive: it answers clicks.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.devtab.menubar</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@MENUBAR@</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>StandardErrorPath</key>
+	<string>@LOGS@/devtab-menubar.stderr.log</string>
+</dict>
+</plist>

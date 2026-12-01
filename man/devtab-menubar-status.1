@@ -1,0 +1,18 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-menubar-status 1  "devtab-menubar-status " 
+.SH NAME
+devtab\-menubar\-status \- Print whether the companion\*(Aqs icon is in the menu bar
+.SH SYNOPSIS
+\fBdevtab menubar status\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints whether the agent file is there, whether launchd has it loaded, and where the menu bar program is. Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab menubar status
+
+Exit codes: 0 done.

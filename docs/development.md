@@ -12,8 +12,9 @@
 | `crates/devtab-cli` | `devtab` (help texts in `src/help/`); started by its second name `devtab-git`, the server's git (`src/server_git.rs`) |
 | `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
+| `crates/devtab-menubar` | the menu bar program: the menu's words from the state (`src/model.rs`), the requests on `admin.sock` (`src/client.rs`), the thread that asks and acts (`src/worker.rs`), and on macOS the status item, the event loop and the notifications (`src/cocoa.rs`, `tray-icon` and `muda`, AppKit and UserNotifications through `objc2`, the program's one module with `unsafe`); its template image is drawn at build time (`build.rs`) |
 | `crates/devtab-probe` | a development tool, not in a release: talks to the companion through the relay exactly as the page does, runs scenarios (built-in ones and `scenarios/*.toml`) and writes reports ([probe.md](probe.md)); `devtab-probe-fake-relay` is a stand-in relay for its own tests |
-| `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-apps`: the helper's two bundles with their icon |
+| `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-apps`: the three application bundles with their icon |
 
 ### What depends on the system
 
@@ -34,17 +35,25 @@ sits behind one boundary, with one implementation per system:
   implementation yet; a debug build takes a stand-in program from `DEVTAB_CONFIRMER` (`<program> <title>`, the lines
   on its standard input; exit 0 "Open", 1 "Cancel", 2 "not answered"), the tests a scripted confirmer.
 - `packaging/app/open/` and `packaging/app/link/` — the helper's two application bundles (`Info.plist.in`: document
-  types; the URL scheme `devtab`); `cargo run -p xtask -- assemble-apps [--release]` builds
-  `target/<profile>/helpers.noindex/DevTab.Dev Open.app` and `DevTab.Dev Link.app` from a built `devtab-open`, next
-  to `devtabd`, where `devtab integrate on open-with|url` looks for them. Each gets `Contents/Resources/AppIcon.icns`,
-  drawn from the product's mark in `packaging/icons/` (resvg) and packed by the system's `iconutil`; nothing rendered
-  is kept in git: the sources are the SVGs, `script/check` renders every picture in a test (on any system) and only
-  the packing needs macOS. Assembling registers nothing; the folder's
+  types; the URL scheme `devtab`), and `packaging/app/menubar/` — the menu bar program's (`LSUIElement`);
+  `cargo run -p xtask -- assemble-apps [--release]` builds `target/<profile>/helpers.noindex/DevTab.Dev Open.app`
+  and `DevTab.Dev Link.app` from a built `devtab-open` and `DevTab.Dev Companion.app` from a built `devtab-menubar`,
+  next to `devtabd`, where `devtab integrate on open-with|url` and `devtab menubar on` look for them. Each gets
+  `Contents/Resources/AppIcon.icns`, drawn from the product's mark in `packaging/icons/` (resvg) and packed by the
+  system's `iconutil`; the menu bar's bundle is then signed for this machine (`codesign --sign -`), which seals its
+  `Info.plist` and icon for the system's notifications. Nothing rendered is kept in git: the sources are the SVGs,
+  `script/check` renders every picture in a test (on any system) and only the packing needs macOS. Assembling registers nothing; the folder's
   `.noindex` keeps Spotlight from finding the bundles there and the system from listing them in Open With or sending
   them links by itself; delete assembled bundles you no longer need. The tests' stand-in bundles declare no document
   types and no URL types for the same reason.
-- `crates/devtab-companion-api/src/platform/` — paths and names shared by the three programs: the state folder, the
-  launchd agent's folder and `launchctl`, the browsers' profile folders and their Native Messaging hosts folder.
+- `crates/devtab-companion-api/src/platform/` — paths and names shared by the programs: the state folder, the
+  launchd agents' folder and `launchctl`, the browsers' profile folders and their Native Messaging hosts folder, where
+  the menu bar program sits in its bundle.
+- `crates/devtab-menubar/src/cocoa.rs` — the menu bar program's macOS side: the status item (`tray-icon`, `muda`),
+  the event loop, the notifications (`UNUserNotificationCenter`). Its words and requests are shared; Linux
+  (StatusNotifierItem) and Windows (the notification area) get the same crates of the tray and a file of their own.
+  The supervisor's `sys::notify` hands its messages to it on macOS (`menu-bar`), where only an application bundle may
+  notify.
 - `crates/devtab-fds/` — the sweep of descriptors shared by the supervisor's children and `devtab-git`: `fcntl` and
   `proc_pidinfo` on macOS (`macos.rs`). On a system that makes every descriptor close-on-exec at once (`pipe2`,
   `accept4`, `SOCK_CLOEXEC`) it may have nothing to do; `[server] git` and `devtab-git` stay as they are.

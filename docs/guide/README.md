@@ -27,4 +27,7 @@
     templates such as `.env.example`, adding names of your own and excepting a name (`devtab secrets`), what a change
     does and how to undo it, secrets in other files.
 
+14. [The menu bar](menu-bar.md) — the companion's icon, what its menu shows and does, the notifications, turning it
+    on and off (`devtab menubar`), what it can never do.
+
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

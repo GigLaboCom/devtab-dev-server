@@ -1,0 +1,277 @@
+//! What the menu shows, from what the supervisor answered: the lines of state (never a project's name or a path),
+//! whether the icon is lit, which of "Pause Writing" and "Resume Writing" is offered. Words only, no system calls,
+//! so that it is tested on its own.
+
+use devtab_companion_api::admin::MenuBarState;
+
+/// What the last asking found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    /// Not asked yet.
+    Starting,
+    /// The supervisor answered.
+    Connected(MenuBarState),
+    /// Nothing listens on its socket.
+    NotRunning,
+    /// It answered, but not with the state: its sentence.
+    Failed(String),
+}
+
+/// A choice of the menu. The ones the supervisor does are sent to it as `devtab` would; the logs folder and the
+/// about panel are the program's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    OpenPage,
+    Pause,
+    Resume,
+    OpenLogs,
+    About,
+    Quit,
+}
+
+impl Action {
+    /// The menu item's id.
+    pub fn id(self) -> &'static str {
+        match self {
+            Action::OpenPage => "open-page",
+            Action::Pause => "pause",
+            Action::Resume => "resume",
+            Action::OpenLogs => "open-logs",
+            Action::About => "about",
+            Action::Quit => "quit",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        [
+            Action::OpenPage,
+            Action::Pause,
+            Action::Resume,
+            Action::OpenLogs,
+            Action::About,
+            Action::Quit,
+        ]
+        .into_iter()
+        .find(|a| a.id() == id)
+    }
+
+    /// The menu item's words.
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::OpenPage => "Open DevTab.Dev",
+            Action::Pause => "Pause Writing",
+            Action::Resume => "Resume Writing",
+            Action::OpenLogs => "Open Logs Folder",
+            Action::About => "About DevTab.Dev Companion",
+            Action::Quit => "Quit DevTab.Dev Companion",
+        }
+    }
+}
+
+/// The menu as it should look now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// The lines of state at the top, shown greyed (they are not choices).
+    pub lines: Vec<String>,
+    /// The icon is lit: the supervisor answers. Otherwise it is dimmed.
+    pub connected: bool,
+    /// The choices, in order, each with whether it can be chosen now; `None` is a separator.
+    pub items: Vec<Option<(Action, bool)>>,
+    /// The icon's tooltip.
+    pub tooltip: String,
+}
+
+fn pages(n: usize) -> String {
+    match n {
+        0 => "No page connected".into(),
+        1 => "1 page connected".into(),
+        n => format!("{n} pages connected"),
+    }
+}
+
+/// How long ago, in words: "just now", "for 5 min", "for 2 h".
+fn ago(since_ms: u64, now_ms: u64) -> String {
+    let minutes = now_ms.saturating_sub(since_ms) / 60_000;
+    match minutes {
+        0 => "just now".into(),
+        m if m < 120 => format!("for {m} min"),
+        m => format!("for {} h", m / 60),
+    }
+}
+
+/// The menu for what the last asking found, at `now_ms` (milliseconds since the epoch).
+pub fn shown(link: &Link, now_ms: u64) -> Shown {
+    let mut lines = Vec::new();
+    let mut paused = false;
+    let connected = matches!(link, Link::Connected(_));
+    match link {
+        Link::Starting => lines.push("DevTab.Dev companion: looking…".to_owned()),
+        Link::Connected(s) => {
+            lines.push(format!("DevTab.Dev companion {} is running", s.companion));
+            lines.push(match s.server_state.as_str() {
+                "running" => "Server running".to_owned(),
+                "restarting" => "Server restarting".to_owned(),
+                other => format!("Server {other}: run `devtab doctor`"),
+            });
+            lines.push(pages(s.browser_connections));
+            if let Some(p) = &s.paused {
+                paused = true;
+                let by = if p.by == "browser" {
+                    "by the page"
+                } else {
+                    "by you"
+                };
+                lines.push(format!("Writing paused {by}, {}", ago(p.since_ms, now_ms)));
+            }
+            match s.problems {
+                0 => {}
+                1 => lines.push("1 problem: run `devtab doctor`".to_owned()),
+                n => lines.push(format!("{n} problems: run `devtab doctor`")),
+            }
+        }
+        Link::NotRunning => {
+            lines.push("DevTab.Dev companion is not running".to_owned());
+            lines.push("Start it with `devtab start`".to_owned());
+        }
+        Link::Failed(message) => {
+            lines.push("DevTab.Dev companion does not answer the menu bar".to_owned());
+            lines.push(message.clone());
+        }
+    }
+    let pause = if paused {
+        Action::Resume
+    } else {
+        Action::Pause
+    };
+    let tooltip = match link {
+        Link::Connected(_) if paused => "DevTab.Dev: writing paused".to_owned(),
+        Link::Connected(_) => "DevTab.Dev".to_owned(),
+        _ => "DevTab.Dev: the companion is not running".to_owned(),
+    };
+    Shown {
+        lines,
+        connected,
+        items: vec![
+            None,
+            Some((Action::OpenPage, connected)),
+            Some((pause, connected)),
+            Some((Action::OpenLogs, true)),
+            None,
+            Some((Action::About, true)),
+            Some((Action::Quit, true)),
+        ],
+        tooltip,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use devtab_companion_api::admin::PausedLine;
+
+    fn state() -> MenuBarState {
+        MenuBarState {
+            companion: "0.1.0".into(),
+            server_state: "running".into(),
+            browser_connections: 1,
+            paused: None,
+            problems: 0,
+            notices: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn running_the_lines_say_the_state_in_counts_and_every_choice_is_offered() {
+        let s = shown(&Link::Connected(state()), 0);
+        assert_eq!(
+            s.lines,
+            [
+                "DevTab.Dev companion 0.1.0 is running",
+                "Server running",
+                "1 page connected"
+            ]
+        );
+        assert!(s.connected);
+        let offered: Vec<_> = s
+            .items
+            .iter()
+            .flatten()
+            .filter(|i| i.1)
+            .map(|i| i.0)
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                Action::OpenPage,
+                Action::Pause,
+                Action::OpenLogs,
+                Action::About,
+                Action::Quit
+            ]
+        );
+    }
+
+    #[test]
+    fn paused_offers_resume_and_says_by_whom_and_for_how_long() {
+        let mut st = state();
+        st.paused = Some(PausedLine {
+            since_ms: 1_000,
+            by: "browser".into(),
+        });
+        st.problems = 2;
+        st.browser_connections = 0;
+        st.server_state = "refused".into();
+        let s = shown(&Link::Connected(st), 1_000 + 5 * 60_000);
+        assert!(
+            s.lines
+                .contains(&"Writing paused by the page, for 5 min".to_owned())
+        );
+        assert!(
+            s.lines
+                .contains(&"2 problems: run `devtab doctor`".to_owned())
+        );
+        assert!(s.lines.contains(&"No page connected".to_owned()));
+        assert!(
+            s.lines
+                .contains(&"Server refused: run `devtab doctor`".to_owned())
+        );
+        assert!(s.items.contains(&Some((Action::Resume, true))));
+        assert!(!s.items.iter().flatten().any(|i| i.0 == Action::Pause));
+        assert_eq!(s.tooltip, "DevTab.Dev: writing paused");
+    }
+
+    #[test]
+    fn not_running_dims_the_icon_and_offers_only_what_needs_no_supervisor() {
+        let s = shown(&Link::NotRunning, 0);
+        assert!(!s.connected);
+        assert_eq!(s.lines[1], "Start it with `devtab start`");
+        for (action, enabled) in s.items.iter().flatten() {
+            let local = matches!(action, Action::OpenLogs | Action::About | Action::Quit);
+            assert_eq!(*enabled, local, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn every_action_has_an_id_it_is_found_by() {
+        for a in [
+            Action::OpenPage,
+            Action::Pause,
+            Action::Resume,
+            Action::OpenLogs,
+            Action::About,
+            Action::Quit,
+        ] {
+            assert_eq!(Action::from_id(a.id()), Some(a));
+            assert!(!a.label().is_empty());
+        }
+        assert_eq!(Action::from_id("stop"), None);
+    }
+
+    #[test]
+    fn minutes_and_hours() {
+        assert_eq!(ago(0, 59_000), "just now");
+        assert_eq!(ago(0, 119 * 60_000), "for 119 min");
+        assert_eq!(ago(0, 180 * 60_000), "for 3 h");
+        assert_eq!(ago(10, 0), "just now");
+    }
+}

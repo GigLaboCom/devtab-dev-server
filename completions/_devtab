@@ -33,6 +33,7 @@ _arguments "${_arguments_options[@]}" : \
 '--extension-id=[Also register the browser host for this development extension id (32 letters a–p, from chrome\://extensions)]:ID:_default' \
 '--yes[Ask nothing\: set up the agent, the browser host and the environment, and print the state (for scripts and sessions without a terminal)]' \
 '--dry-run[Print what would be written and run, and change nothing]' \
+'--no-menubar[Do not put the companion'\''s icon in the menu bar (\`devtab menubar on\` does it later)]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
@@ -446,6 +447,12 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(open)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_devtab__subcmd__browser__subcmd__help_commands" \
@@ -467,6 +474,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (show)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(open)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -548,6 +559,76 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (off)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+;;
+(menubar)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+":: :_devtab__subcmd__menubar_commands" \
+"*::: :->menubar" \
+&& ret=0
+
+    case $state in
+    (menubar)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-menubar-command-$line[1]:"
+        case $line[1] in
+            (on)
+_arguments "${_arguments_options[@]}" : \
+'--dry-run[Print what would be written and run, and change nothing]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(off)
+_arguments "${_arguments_options[@]}" : \
+'--dry-run[Print what would be written and run, and change nothing]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__menubar__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-menubar-help-command-$line[1]:"
+        case $line[1] in
+            (on)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(off)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -882,6 +963,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(open)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
         esac
     ;;
 esac
@@ -907,6 +992,34 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (off)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+(menubar)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help__subcmd__menubar_commands" \
+"*::: :->menubar" \
+&& ret=0
+
+    case $state in
+    (menubar)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-menubar-command-$line[1]:"
+        case $line[1] in
+            (on)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(off)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1010,6 +1123,7 @@ _devtab_commands() {
 'secrets:Which file names are secrets\: the built-in list, your own patterns, and names that are not secrets' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
+'menubar:The companion'\''s icon in the menu bar\: its state, Open DevTab.Dev, pause, the logs, notifications' \
 'server:The OpenIDEA server inside the companion\: how it runs git' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
@@ -1042,6 +1156,7 @@ _devtab__subcmd__browser_commands() {
 'detect:Find the browsers and their profiles that hold the extension, and which one \`devtab open\` would start' \
 'set:Choose the browser, its executable, the profile and the extension \`devtab open\` starts' \
 'show:Print the browser settings and what happens when no page is open' \
+'open:Open the DevTab.Dev page in the browser and profile \`devtab open\` would start' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab browser commands' commands "$@"
@@ -1057,6 +1172,7 @@ _devtab__subcmd__browser__subcmd__help_commands() {
 'detect:Find the browsers and their profiles that hold the extension, and which one \`devtab open\` would start' \
 'set:Choose the browser, its executable, the profile and the extension \`devtab open\` starts' \
 'show:Print the browser settings and what happens when no page is open' \
+'open:Open the DevTab.Dev page in the browser and profile \`devtab open\` would start' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab browser help commands' commands "$@"
@@ -1071,6 +1187,11 @@ _devtab__subcmd__browser__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'devtab browser help help commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__browser__subcmd__help__subcmd__open_commands] )) ||
+_devtab__subcmd__browser__subcmd__help__subcmd__open_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab browser help open commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__browser__subcmd__help__subcmd__set_commands] )) ||
 _devtab__subcmd__browser__subcmd__help__subcmd__set_commands() {
     local commands; commands=()
@@ -1080,6 +1201,11 @@ _devtab__subcmd__browser__subcmd__help__subcmd__set_commands() {
 _devtab__subcmd__browser__subcmd__help__subcmd__show_commands() {
     local commands; commands=()
     _describe -t commands 'devtab browser help show commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__browser__subcmd__open_commands] )) ||
+_devtab__subcmd__browser__subcmd__open_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab browser open commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__browser__subcmd__set_commands] )) ||
 _devtab__subcmd__browser__subcmd__set_commands() {
@@ -1242,6 +1368,7 @@ _devtab__subcmd__help_commands() {
 'secrets:Which file names are secrets\: the built-in list, your own patterns, and names that are not secrets' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
+'menubar:The companion'\''s icon in the menu bar\: its state, Open DevTab.Dev, pause, the logs, notifications' \
 'server:The OpenIDEA server inside the companion\: how it runs git' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
@@ -1274,6 +1401,7 @@ _devtab__subcmd__help__subcmd__browser_commands() {
 'detect:Find the browsers and their profiles that hold the extension, and which one \`devtab open\` would start' \
 'set:Choose the browser, its executable, the profile and the extension \`devtab open\` starts' \
 'show:Print the browser settings and what happens when no page is open' \
+'open:Open the DevTab.Dev page in the browser and profile \`devtab open\` would start' \
     )
     _describe -t commands 'devtab help browser commands' commands "$@"
 }
@@ -1281,6 +1409,11 @@ _devtab__subcmd__help__subcmd__browser_commands() {
 _devtab__subcmd__help__subcmd__browser__subcmd__detect_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help browser detect commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__browser__subcmd__open_commands] )) ||
+_devtab__subcmd__help__subcmd__browser__subcmd__open_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help browser open commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__browser__subcmd__set_commands] )) ||
 _devtab__subcmd__help__subcmd__browser__subcmd__set_commands() {
@@ -1428,6 +1561,30 @@ _devtab__subcmd__help__subcmd__journal_commands() {
 _devtab__subcmd__help__subcmd__list_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help list commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__menubar_commands] )) ||
+_devtab__subcmd__help__subcmd__menubar_commands() {
+    local commands; commands=(
+'on:Put the companion'\''s icon in the menu bar, now and at every login' \
+'off:Take the companion'\''s icon out of the menu bar' \
+'status:Print whether the companion'\''s icon is in the menu bar' \
+    )
+    _describe -t commands 'devtab help menubar commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__menubar__subcmd__off_commands] )) ||
+_devtab__subcmd__help__subcmd__menubar__subcmd__off_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help menubar off commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__menubar__subcmd__on_commands] )) ||
+_devtab__subcmd__help__subcmd__menubar__subcmd__on_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help menubar on commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__menubar__subcmd__status_commands] )) ||
+_devtab__subcmd__help__subcmd__menubar__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help menubar status commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__open_commands] )) ||
 _devtab__subcmd__help__subcmd__open_commands() {
@@ -1659,6 +1816,61 @@ _devtab__subcmd__journal_commands() {
 _devtab__subcmd__list_commands() {
     local commands; commands=()
     _describe -t commands 'devtab list commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__menubar_commands] )) ||
+_devtab__subcmd__menubar_commands() {
+    local commands; commands=(
+'on:Put the companion'\''s icon in the menu bar, now and at every login' \
+'off:Take the companion'\''s icon out of the menu bar' \
+'status:Print whether the companion'\''s icon is in the menu bar' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab menubar commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__menubar__subcmd__help_commands] )) ||
+_devtab__subcmd__menubar__subcmd__help_commands() {
+    local commands; commands=(
+'on:Put the companion'\''s icon in the menu bar, now and at every login' \
+'off:Take the companion'\''s icon out of the menu bar' \
+'status:Print whether the companion'\''s icon is in the menu bar' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab menubar help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__menubar__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__menubar__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab menubar help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__menubar__subcmd__help__subcmd__off_commands] )) ||
+_devtab__subcmd__menubar__subcmd__help__subcmd__off_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab menubar help off commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__menubar__subcmd__help__subcmd__on_commands] )) ||
+_devtab__subcmd__menubar__subcmd__help__subcmd__on_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab menubar help on commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__menubar__subcmd__help__subcmd__status_commands] )) ||
+_devtab__subcmd__menubar__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab menubar help status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__menubar__subcmd__off_commands] )) ||
+_devtab__subcmd__menubar__subcmd__off_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab menubar off commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__menubar__subcmd__on_commands] )) ||
+_devtab__subcmd__menubar__subcmd__on_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab menubar on commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__menubar__subcmd__status_commands] )) ||
+_devtab__subcmd__menubar__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab menubar status commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__open_commands] )) ||
 _devtab__subcmd__open_commands() {

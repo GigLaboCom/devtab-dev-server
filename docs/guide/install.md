@@ -29,17 +29,19 @@ devtab init --extension-id <id>
 
 1. writes `~/Library/LaunchAgents/dev.devtab.companion.plist` and loads it with
    `launchctl bootstrap gui/<your uid>`: the companion starts now and at every login;
-2. writes the Native Messaging host manifest `dev.devtab.companion.json` into each browser it finds (Chrome, Chrome
+2. puts the companion's icon in the menu bar: `~/Library/LaunchAgents/dev.devtab.menubar.plist`, loaded the same
+   way (`devtab menubar on`; `--no-menubar` skips it; [the menu bar](menu-bar.md));
+3. writes the Native Messaging host manifest `dev.devtab.companion.json` into each browser it finds (Chrome, Chrome
    Beta and Canary, Chromium, Brave, Edge), allowing that extension id;
-3. captures the environment for git hooks from your login shell and prints the `PATH` folders it took and the `git`
+4. captures the environment for git hooks from your login shell and prints the `PATH` folders it took and the `git`
    it found ([details](environment.md));
-4. asks whether to trust a folder of projects, such as `~/work`, and its name (Enter skips;
+5. asks whether to trust a folder of projects, such as `~/work`, and its name (Enter skips;
    [trusted folders](trusted-folders.md)) — for a folder other than the one you are in, you then type its name to
    confirm;
-5. when run inside a git repository, offers to add it read-only;
-6. prints the companion's state.
+6. when run inside a git repository, offers to add it read-only;
+7. prints the companion's state.
 
-`devtab init --yes` asks nothing: steps 1–3 and 6 (for scripts; without a terminal init does the same).
+`devtab init --yes` asks nothing: steps 1–4 and 7 (for scripts; without a terminal init does the same).
 `devtab init --dry-run` prints what it would do without writing or running anything. Every step can be run again:
 running `init` again loads nothing twice and breaks nothing. Without `--extension-id` it skips the browser;
 `devtab install-host --dev --extension-id <id>` does that part later.
@@ -56,7 +58,8 @@ trusts nothing, and each project; every line that is not `ok` says what to do.
 
 ## Stop and start
 
-`devtab stop` stops the companion until the next login, `devtab start` starts it again. When the extension
+`devtab stop` stops the companion until the next login, `devtab start` starts it again. The menu bar's Quit does the
+same and takes its icon away until then; `devtab start` brings both back. When the extension
 connects and the companion is not running, the relay asks launchd to start it.
 
 ## Remove
@@ -66,6 +69,6 @@ packaging/uninstall-dev.sh            # keeps your projects list and local histo
 packaging/uninstall-dev.sh --purge    # removes the state folder too
 ```
 
-By hand: `devtab install-host --remove`, `launchctl bootout gui/$(id -u)/dev.devtab.companion`, delete
-`~/Library/LaunchAgents/dev.devtab.companion.plist`, `~/.local/bin/devtab` and
+By hand: `devtab menubar off`, `devtab install-host --remove`, `launchctl bootout gui/$(id -u)/dev.devtab.companion`,
+delete `~/Library/LaunchAgents/dev.devtab.companion.plist`, `~/.local/bin/devtab` and
 `~/Library/Application Support/DevTab.Dev/`.

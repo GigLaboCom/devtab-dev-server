@@ -1,0 +1,25 @@
+Unloads the launchd agent dev.devtab.menubar (the menu bar program ends) and removes its file, so
+that it does not start at the next login. The companion itself keeps running; its notifications then
+wait unshown (`devtab journal` lists them as browser.notify). Running `devtab init` again turns the
+icon back on unless you pass --no-menubar.
+
+What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist is removed.
+
+To undo: `devtab menubar on`.
+
+Usage: devtab menubar off [OPTIONS]
+
+Options:
+      --dry-run
+          Print what would be written and run, and change nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab menubar off
+
+  See what would be removed, without removing anything:
+  $ devtab menubar off --dry-run
+
+Exit codes: 0 off; 1 launchd did not unload it, or the file could not be removed.

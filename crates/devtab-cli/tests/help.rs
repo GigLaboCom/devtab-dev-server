@@ -219,6 +219,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "integrate",
         "journal",
         "list",
+        "menubar",
         "open",
         "pause",
         "push-allow",
@@ -256,9 +257,13 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "browser detect",
             "browser set",
             "browser show",
+            "browser open",
             "integrate status",
             "integrate on",
             "integrate off",
+            "menubar on",
+            "menubar off",
+            "menubar status",
             "server git"
         ]
     );
