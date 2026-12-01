@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <defs>
+    <linearGradient id="trayBg" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#18202B" />
+      <stop offset="100%" stop-color="#0B0F15" />
+    </linearGradient>
+    <linearGradient id="trayBorder" x1="1.5" y1="12" x2="22.5" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00E5FF" />
+      <stop offset="52%" stop-color="#2AF598" />
+      <stop offset="100%" stop-color="#B4FF39" />
+    </linearGradient>
+    <linearGradient id="trayArrow" x1="4.8" y1="12.5" x2="10.4" y2="12.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00D4FF" />
+      <stop offset="100%" stop-color="#26F2C4" />
+    </linearGradient>
+    <linearGradient id="traySlash" x1="10.5" y1="17.9" x2="15.5" y2="7.1" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1EF0CE" />
+      <stop offset="100%" stop-color="#A8FF38" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="1.5" y="1.5" width="21" height="21" rx="5.2" fill="url(#trayBg)" stroke="url(#trayBorder)" stroke-width="1.4" />
+
+  
+  <path d="M4.8 11.6 H6.9 L5.8 10.5 L7.1 9.2 L10.4 12.5 L7.1 15.8 L5.8 14.5 L6.9 13.4 H4.8 Z" fill="url(#trayArrow)" />
+  <polygon points="13.7,7.1 15.5,7.1 12.3,17.9 10.5,17.9" fill="url(#traySlash)" />
+  <rect x="17.1" y="7.1" width="1.9" height="10.8" rx="0.5" fill="#A8FF38" />
+
+  
+  <g id="status-dot">
+    <circle cx="5.9" cy="5.9" r="2.3" fill="#A8FF38" fill-opacity="0.22" />
+    <circle cx="5.9" cy="5.9" r="1.45" fill="#A8FF38" />
+  </g>
+</svg>
