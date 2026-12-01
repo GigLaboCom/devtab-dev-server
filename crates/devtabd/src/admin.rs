@@ -887,7 +887,8 @@ fn check(level: &str, name: &str, detail: impl Into<String>) -> Check {
     }
 }
 
-/// The debug log's setting in effect, after reading `logging.toml` again when `reload`.
+/// The debug log's setting in effect, after reading `logging.toml` again when `reload` (else only when it changed
+/// since it was read, as the watch would within seconds).
 fn log_shown(sup: &Supervisor, reload: bool) -> AdminResponse {
     let Some(logging) = sup.logging.get() else {
         return error(
@@ -897,6 +898,8 @@ fn log_shown(sup: &Supervisor, reload: bool) -> AdminResponse {
     };
     if reload {
         sup.set_logging_problems(&logging.reload());
+    } else if logging.poll() {
+        sup.set_logging_problems(&logging.problems());
     }
     ok(logging.shown())
 }
