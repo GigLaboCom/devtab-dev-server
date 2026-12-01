@@ -1,6 +1,7 @@
 # The debug log
 
-The companion keeps two records of what it does, for two different readers:
+The companion keeps two records of what it does, for two different readers (and, when you turn it on, a third
+file with what the extension's pages logged — see [Records from the extension](#records-from-the-extension)):
 
 - **the action journal** (`devtab journal`, `journal/actions.jsonl`) — what was done, by whom and with what outcome:
   one line per action, never a path or a content. It is not configurable;
@@ -25,7 +26,7 @@ tab can be found together (`devtab log tail --conn 7`).
 
 Targets: `devtabd` and its parts (`devtabd::api` the page's calls, `devtabd::git` the companion's git,
 `devtabd::snapshots` its history, `devtabd::server` the server's start and stop, …), and the server's crates (`ide_host`,
-`ide_lsp`, …). A record from the extension (`browser`) is not accepted in this version.
+`ide_lsp`, …). Records from the extension (target `browser`) never go here: they have a file of their own.
 
 What a record never holds, whatever the level: the contents of files, values that look like tokens or keys (`***`),
 the value of a field named like a secret (`token`, `password`, `authorization`, `cookie`, … → `***`), credentials in
@@ -46,7 +47,9 @@ devtab log path                        # the folder; open it in Finder: open "$(
 devtab log status                      # the levels in effect, the files and their sizes
 ```
 
-These read the files directly: they work while the companion is stopped.
+`tail` prints the companion's log and the extension's records together, in the order of their time
+(`--source companion` or `--source browser` prints one). These read the files directly: they work while the
+companion is stopped.
 
 ## Setting it: `logging.toml`
 
@@ -73,8 +76,12 @@ home = "tilde"
 paths = "projects"                 # or "none"
 secrets = "mask"
 
-[browser]                          # records from the extension: only a place in this version
+[browser]                          # records from the extension, below
 accept = false
+level = "warn"
+max_record = "2 KiB"
+records_per_minute = 600
+max_bytes = "8 MiB"
 ```
 
 **Levels** are directives as in `RUST_LOG`: `trace`, `debug`, `info`, `warn`, `error`, `off`, for everything or
@@ -99,7 +106,7 @@ and the log itself say what is wrong:
 ```
 ok    log levels: warn,devtabd=debug (logging.toml), json
 warn  logging.toml: [files] keep: expected a whole number from 1 to 50; the default is used
-ok    browser records: off: the companion accepts none from the extension
+ok    browser records: off (`devtab log browser on` to accept them)
 ok    logs: logs/ (3.1 MiB of 64.0 MiB, 4 files); `devtab log tail` prints the debug log
 ```
 
@@ -112,9 +119,51 @@ DEVTAB_LOG=debug devtabd --foreground        # every record also printed on the 
 
 `devtab doctor` says when the variable overrides the file.
 
+## Records from the extension
+
+The extension's Projects page can hand its own log to the companion (`log.write`): a save retried, a call that
+failed, an error nobody caught — next to the companion's lines of the same connection, so that one bug report has
+both sides. It is **off** until you turn it on, and the page cannot turn it on:
+
+```sh
+devtab log browser on                 # from warn (the default)
+devtab log browser on --level debug   # everything the page sends
+devtab log tail --conn 7              # the page's calls and what that page logged, by time
+devtab log browser off                # every page stops at once
+```
+
+The page sends only while the companion accepts its records and its own setting allows it (Settings → Projects &
+Companion). A page connected before you turned it on sees it in its state and sends once it connects again.
+
+A record of the page is untrusted input — a page with a bug, or with someone else's script in it, writes what it
+wants — so it is kept apart and bounded:
+
+- it goes to `logs/browser.log` only — never to `devtabd.log`, never to the journal — with the target `browser`,
+  `src: "browser"`, the companion's own time (the page's is kept as `pageTs`), and the number of the connection it
+  came on (`conn`; a record cannot name one). Its own fields stay inside `fields`; as text the line reads
+  `… WARN  browser: save retried … fields.attempt=2`;
+
+  ```json
+  {"ts":"2026-12-01T18:15:27.410Z","level":"warn","target":"browser","msg":"save retried","pid":50367,"src":"browser","cat":"projects.autosave","conn":7,"call":42,"visit":"v8Kq2Lr0","ctx":"page","pageTs":"2026-12-01T18:15:27.402Z","fields":{"attempt":2,"code":"rate-limited"}}
+  ```
+
+- it is cleaned as the companion's own records are; a path in its message is always `<path>`, a path in a field
+  follows `paths`. A message or a field above 200 characters is cut, and a record above `max_record` loses fields
+  until it fits; both are marked `cut: true`. A record not of the method's shape is dropped;
+- `level` is the most detail taken; a directive `browser=<level>` in `[filter]` makes it stricter, never looser (the
+  bare level of the directives is the companion's). `categories = "projects=info,editor=off"` sets finer levels by the
+  page's category and the ones under it. The page is told the level in every answer and sends nothing below it;
+- at most `records_per_minute` for all pages together — more tabs buy nothing; a batch over it is refused or cut, and
+  the page waits as told;
+- nothing is written while the volume has less than 2 GiB free (`diskFloorBytes`);
+- `browser.log` rotates by itself — a quarter of `max_bytes` per file, three rotated files kept — and never deletes
+  another log's files, so the page cannot push the companion's own log out;
+- what is dropped (shape, level, rate, free space) is said in `devtabd.log` once a minute, not record by record;
+  `devtab log status` and `devtab doctor` count what was written and dropped since the companion started.
+
 ## Space
 
-Each log rotates at `rotate_at` and keeps `keep` rotated files; after a rotation, while the folder holds more than
+Each log rotates at `rotate_at` and keeps `keep` rotated files (`browser.log` by its own budget, above); after a rotation, while the folder holds more than
 `max_total`, the oldest rotated file of any log there is deleted. `devtabd.stderr.log` holds what `devtabd` wrote to
 its stderr under launchd before its log started (a panic at start): it is emptied when `devtabd` starts once it
 holds more than 1 MiB. At `debug`, the server may write a lot: the budget keeps the folder bounded either way.
@@ -127,7 +176,8 @@ devtab log clear           # deletes the logs (asks first; --yes for scripts); t
 
 - `devtab log level --reset` puts back the default levels;
 - deleting `logging.toml` puts back every default;
-- `devtab log clear` deletes the logs; nothing brings them back.
+- `devtab log browser off` stops the extension's records;
+- `devtab log clear` deletes the logs, `browser.log` too; nothing brings them back.
 
 Earlier versions wrote the server's warnings to `logs/server.log`; that file is no longer written, and `devtab log
 clear` deletes it.

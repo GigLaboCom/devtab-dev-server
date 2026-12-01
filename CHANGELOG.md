@@ -264,12 +264,29 @@
   longer written. Every record is cleaned: no tokens, no values of fields named like secrets, no credentials in
   addresses, paths only inside added projects (`p_<id>:<relative>`), the home folder `~`.
 - New: `logging.toml` next to `config.toml` sets the debug log — levels as `RUST_LOG` directives, the format, the
-  time, the sizes, which paths a record may hold, and a place for records from the extension (not accepted in this
-  version). Read again within seconds of an edit, at once after a `devtab log` command; a mistake in it never stops
-  the companion and is named by `devtab doctor`. `DEVTAB_LOG` overrides its directives for a `devtabd` run in a
-  terminal.
+  time, the sizes, which paths a record may hold, and the records from the extension (`[browser]`, off; see
+  `log.write` below). Read again within seconds of an edit, at once after a `devtab log` command; a mistake in it
+  never stops the companion and is named by `devtab doctor`. `DEVTAB_LOG` overrides its directives for a `devtabd`
+  run in a terminal.
 - New commands: `devtab log status`, `devtab log level <directive>… | --reset`, `devtab log tail [-f] [--lines N]
   [--level L] [--conn N] [--json]`, `devtab log path`, `devtab log init [--force]`, `devtab log clear [--yes]`.
   `devtab doctor` says where the logs are, their size against the budget, every log file that is not 0600, the
-  levels in effect and what overrides them, the problems of `logging.toml`, and that records from the browser are
-  not accepted.
+  levels in effect and what overrides them, the problems of `logging.toml`, and whether records from the browser
+  are accepted.
+- New: the extension's diagnostics. API (additive): `log.write` — a batch of the page's records (1 to 50, at most
+  32 KiB), written to `logs/browser.log` only, never to `devtabd.log` or the journal; listed in `welcome.methods`
+  only while the person accepts them (`[browser] accept`, off by default), otherwise `unknown-method`;
+  `companion.state.log.browser` (`off` or the level taken). Each record is checked on its own (one of the wrong shape
+  is dropped and counted), cleaned like the companion's own (a path in the message is always `<path>`), cut above 200
+  characters or `[browser] max_record` (`cut: true`), written with the companion's time, the connection's `conn`
+  (never the page's) and `src: "browser"`. The answer names the level in effect (the strictest of `[browser] level`,
+  `[browser] categories` and a directive `browser=…`). One rate for all pages together (`[browser]
+  records_per_minute`, 600): a batch without room answers `rate-limited`, one with room for part of it is cut and
+  says `retryAfterMs`; nothing is written below `limits.diskFloorBytes` free (`disk-low`); `browser.log` rotates
+  within its own budget (`[browser] max_bytes`, 8 MiB) and never removes another log's files; what was dropped is said
+  in `devtabd.log` once a minute.
+- New command: `devtab log browser on|off [--level L]`. `devtab log tail --source companion|browser|all` (all by
+  default: both logs by time, so `--conn` shows the page's calls and its own records together); a record of the
+  browser reads `browser: …` as text, its fields `fields.<name>`. `devtab log status`, `devtab doctor` and `devtab
+  status` say whether the extension's records are accepted, from which level, and how many were written and
+  dropped.

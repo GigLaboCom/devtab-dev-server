@@ -544,8 +544,11 @@ how many commits — no paths, no addresses, no names, no contents), `logging.to
 companion), `logs/` (the debug log of `devtabd` and the server inside it, files 0600, rotated, the folder within a
 budget, 64 MiB by default: never contents; every value cleaned when written — tokens and values of fields named like
 secrets `***`, credentials in addresses `***`, a path inside an added project relative to it, any other path
-`<path>`, the home folder `~`, characters that could forge a line or hide text escaped; the page cannot write
-to it in this version), `messages/` (the last 20 commit messages of each project, for the
+`<path>`, the home folder `~`, characters that could forge a line or hide text escaped; the page never writes to
+it; `browser.log` beside it holds the extension's own records only while the person turned them on with `devtab log
+browser on` — cleaned the same way, a path in a message always `<path>`, with the companion's time and connection
+number, at most 600 records a minute for all pages together, nothing below the disk floor, within its own budget of
+8 MiB that never removes the companion's files; never in the journal), `messages/` (the last 20 commit messages of each project, for the
 page), `run/` (sockets, lock, `git/` with the temporary index of a commit in progress). Outside it, only when Open
 With or links are on: `~/Applications/DevTab.Dev/DevTab.Dev Open.app` and `DevTab.Dev Link.app` and their
 registrations with Launch Services.
