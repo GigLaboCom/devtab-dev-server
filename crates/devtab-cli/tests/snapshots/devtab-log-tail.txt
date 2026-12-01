@@ -1,9 +1,12 @@
-Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current
-one is shorter. Each JSON record is printed as one line of text (time, level, target, message,
-fields); --json prints the lines as they are. --level keeps a level and above, --conn the records of
-one connection of the page (the page's calls of one tab). With --follow it keeps printing lines as
-devtabd writes them, across a rotation, until Ctrl-C. The file is read directly: the companion need
-not be running. Characters that could hide or forge text on a terminal are printed as \u{…}.
+Prints the last lines of the logs, oldest first, reading the rotated files too when the current one
+is shorter: devtabd.log and the extension's records in browser.log (`devtab log browser on`), in the
+order of their time; --source companion or --source browser prints one of them. Each JSON record is
+printed as one line of text (time, level, target, message, fields; a record of the extension as
+"browser: …", its own fields as fields.<name>); --json prints the lines as they are. --level keeps a
+level and above, --conn the records of one connection of the page — the page's calls of one tab and
+what that page itself logged. With --follow it keeps printing lines as they are written, across a
+rotation, until Ctrl-C. The files are read directly: the companion need not be running. Characters
+that could hide or forge text on a terminal are printed as \u{…}.
 
 Changes nothing.
 
@@ -29,6 +32,13 @@ Options:
       --json
           Print the lines as they are in the file (JSON Lines), not as text
 
+      --source <LOG>
+          Which log: the companion's own (devtabd.log), the extension's records (browser.log), or
+          both by time
+          
+          [default: all]
+          [possible values: companion, browser, all]
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -36,6 +46,7 @@ Examples:
   $ devtab log tail
   $ devtab log tail --lines 200 --level warn
   $ devtab log tail -f --conn 7
+  $ devtab log tail --source browser --level warn
   $ devtab log tail --json | jq .msg
 
 Exit codes: 0 printed (or followed until Ctrl-C); 1 the log cannot be read.

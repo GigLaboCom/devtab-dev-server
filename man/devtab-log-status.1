@@ -6,7 +6,7 @@ devtab\-log\-status \- Print the debug log\*(Aqs levels, its files and their siz
 .SH SYNOPSIS
 \fBdevtab log status\fR [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Prints the levels in effect and where they come from (logging.toml, the defaults, or DEVTAB_LOG in the environment of a devtabd started in a terminal), the format, how the files rotate, each file of the logs folder with its size, whether records from the browser are accepted (not in this version), and what is wrong in logging.toml. When the companion is not running, it prints what logging.toml says, which the companion takes when it starts.
+Prints the levels in effect and where they come from (logging.toml, the defaults, or DEVTAB_LOG in the environment of a devtabd started in a terminal), the format, how the files rotate, each file of the logs folder with its size, whether records from the extension are accepted and from which level (with how many were written and dropped), and what is wrong in logging.toml. When the companion is not running, it prints what logging.toml says, which the companion takes when it starts.
 .PP
 Changes nothing.
 .SH OPTIONS

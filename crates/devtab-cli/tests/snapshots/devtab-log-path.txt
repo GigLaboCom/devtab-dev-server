@@ -1,6 +1,7 @@
 Prints the folder that holds the companion's logs: devtabd.log (the supervisor and the OpenIDEA
-server inside it) and devtabd.stderr.log (what devtabd wrote to its stderr under launchd: a panic
-before its log started), each with its rotated files. The companion need not be running.
+server inside it), browser.log (the extension's records, once `devtab log browser on`) and
+devtabd.stderr.log (what devtabd wrote to its stderr under launchd: a panic before its log started),
+each with its rotated files. The companion need not be running.
 
 Changes nothing.
 

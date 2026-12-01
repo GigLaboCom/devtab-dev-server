@@ -1119,6 +1119,15 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
         ),
         None => println!("writing    on"),
     }
+    match s.browser_log.as_deref() {
+        Some("off") => {
+            println!(
+                "page logs  off (`devtab log browser on` accepts the extension's diagnostics)"
+            );
+        }
+        Some(level) => println!("page logs  accepted from {level}, to logs/browser.log"),
+        None => {}
+    }
     for p in s.problems {
         println!("problem    {p}");
     }

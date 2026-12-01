@@ -650,6 +650,8 @@ pub enum LogCommand {
     Level(LogLevelArgs),
     #[command(about = h::LOG_TAIL_ABOUT, long_about = h::LOG_TAIL_LONG, after_long_help = h::LOG_TAIL_AFTER)]
     Tail(LogTailArgs),
+    #[command(about = h::LOG_BROWSER_ABOUT, long_about = h::LOG_BROWSER_LONG, after_long_help = h::LOG_BROWSER_AFTER)]
+    Browser(LogBrowserArgs),
     #[command(about = h::LOG_PATH_ABOUT, long_about = h::LOG_PATH_LONG, after_long_help = h::LOG_PATH_AFTER)]
     Path,
     #[command(about = h::LOG_INIT_ABOUT, long_about = h::LOG_INIT_LONG, after_long_help = h::LOG_INIT_AFTER)]
@@ -697,6 +699,51 @@ pub struct LogTailArgs {
     /// Print the lines as they are in the file (JSON Lines), not as text
     #[arg(long)]
     pub json: bool,
+    /// Which log: the companion's own (devtabd.log), the extension's records (browser.log), or both by time
+    #[arg(long, value_enum, value_name = "LOG", default_value = "all")]
+    pub source: LogSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LogSource {
+    Companion,
+    Browser,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum BrowserLevelChoice {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+impl BrowserLevelChoice {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct LogBrowserArgs {
+    /// on: write the extension's records to logs/browser.log; off: take none
+    #[arg(value_enum, value_name = "on|off")]
+    pub state: OnOff,
+    /// The most detail taken from the page: debug, info, warn (the default) or error
+    #[arg(long, value_enum, value_name = "LEVEL")]
+    pub level: Option<BrowserLevelChoice>,
 }
 
 #[derive(Debug, Args)]

@@ -741,4 +741,56 @@ fn the_debug_log_is_set_by_logging_toml_while_the_companion_runs() {
         "{}",
         text(&out)
     );
+
+    // The extension's records: on from a level, then a directive makes it stricter, then off; status, doctor and
+    // `devtab status` say so.
+    let out = h.devtab(&["log", "browser", "on", "--level", "info"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("records from the extension: on, from info; untrusted input"),
+        "{}",
+        text(&out)
+    );
+    let file = std::fs::read_to_string(h.state().join("logging.toml")).unwrap();
+    assert!(
+        file.contains("[browser]\naccept = true\nlevel = \"info\"\n"),
+        "{file}"
+    );
+    let status = text(&h.devtab(&["log", "status"], &h.home()));
+    assert!(
+        status.contains("browser    on from info: untrusted input, written to browser.log only"),
+        "{status}"
+    );
+    assert!(
+        status.contains("           0 written, 0 dropped since the companion started"),
+        "{status}"
+    );
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(
+        doctor.contains("ok    browser records: on from info: untrusted input"),
+        "{doctor}"
+    );
+    let companion = text(&h.devtab(&["status"], &h.home()));
+    assert!(
+        companion.contains("page logs  accepted from info, to logs/browser.log"),
+        "{companion}"
+    );
+    let out = h.devtab(&["log", "level", "browser=error"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    let status = text(&h.devtab(&["log", "status"], &h.home()));
+    assert!(status.contains("browser    on from error:"), "{status}");
+    let out = h.devtab(&["log", "browser", "off"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("records from the extension: off"),
+        "{}",
+        text(&out)
+    );
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(
+        doctor.contains("ok    browser records: off (`devtab log browser on` to accept them)"),
+        "{doctor}"
+    );
+    let companion = text(&h.devtab(&["status"], &h.home()));
+    assert!(companion.contains("page logs  off"), "{companion}");
 }

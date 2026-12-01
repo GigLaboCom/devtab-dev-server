@@ -6,7 +6,7 @@ devtab\-log\-init \- Write logging.toml with the defaults, each setting explaine
 .SH SYNOPSIS
 \fBdevtab log init\fR [\fB\-\-force\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Writes ~/Library/Application Support/DevTab.Dev/logging.toml with the default setting and a comment on every key: the levels ([filter]), the format and the time ([output]), the sizes ([files]), what records may hold ([privacy]), and records from the browser ([browser], only a place in this version). The defaults are what the companion uses without the file, so writing it changes nothing in the log until you edit it. An existing file is left as it is unless \-\-force. The running companion reads it at once.
+Writes ~/Library/Application Support/DevTab.Dev/logging.toml with the default setting and a comment on every key: the levels ([filter]), the format and the time ([output]), the sizes ([files]), what records may hold ([privacy]), and records from the extension ([browser], off). The defaults are what the companion uses without the file, so writing it changes nothing in the log until you edit it. An existing file is left as it is unless \-\-force. The running companion reads it at once.
 .PP
 What changes on this machine: ~/Library/Application Support/DevTab.Dev/logging.toml (0600).
 .PP

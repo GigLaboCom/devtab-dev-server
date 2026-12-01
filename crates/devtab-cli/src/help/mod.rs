@@ -677,12 +677,13 @@ when `devtab log` made it. A mistake in the file never stops the companion: `dev
   devtab log status   the levels in effect, where they come from, the files and their sizes
   devtab log level    change the levels (writes [filter] directives in logging.toml)
   devtab log tail     the last lines of the log, as text; -f follows it
+  devtab log browser  accept the extension's diagnostics (logs/browser.log), or stop
   devtab log path     the folder of the logs
   devtab log init     write logging.toml with the defaults
   devtab log clear    delete the logs (not the journal)
 
-What changes on this machine: `level` and `init` write logging.toml; `clear` deletes the logs. The other commands \
-change nothing.
+What changes on this machine: `level`, `browser` and `init` write logging.toml; `clear` deletes the logs. The other \
+commands change nothing.
 
 To undo: `devtab log level --reset`, or delete logging.toml.";
 
@@ -700,7 +701,8 @@ pub const LOG_STATUS_ABOUT: &str = "Print the debug log's levels, its files and 
 pub const LOG_STATUS_LONG: &str = "\
 Prints the levels in effect and where they come from (logging.toml, the defaults, or DEVTAB_LOG in the environment \
 of a devtabd started in a terminal), the format, how the files rotate, each file of the logs folder with its size, \
-whether records from the browser are accepted (not in this version), and what is wrong in logging.toml. When the \
+whether records from the extension are accepted and from which level (with how many were written and dropped), \
+and what is wrong in logging.toml. When the \
 companion is not running, it prints what logging.toml says, which the companion takes when it starts.
 
 Changes nothing.";
@@ -747,12 +749,14 @@ Exit codes: 0 done (the companion took it, or takes it when it starts); 1 loggin
 pub const LOG_TAIL_ABOUT: &str = "Print the last lines of the companion's debug log";
 
 pub const LOG_TAIL_LONG: &str = "\
-Prints the last lines of devtabd.log, oldest first, reading the rotated files too when the current one is shorter. \
-Each JSON record is printed as one line of text (time, level, target, message, fields); --json prints the lines as \
-they are. --level keeps a level and above, --conn the records of one connection of the page (the page's calls of \
-one tab). With --follow it keeps printing lines as devtabd writes them, across a rotation, until Ctrl-C. The file \
-is read directly: the companion need not be running. Characters that could hide or forge text on a terminal are \
-printed as \\u{…}.
+Prints the last lines of the logs, oldest first, reading the rotated files too when the current one is shorter: \
+devtabd.log and the extension's records in browser.log (`devtab log browser on`), in the order of their time; \
+--source companion or --source browser prints one of them. Each JSON record is printed as one line of text (time, \
+level, target, message, fields; a record of the extension as \"browser: …\", its own fields as fields.<name>); \
+--json prints the lines as they are. --level keeps a level and above, --conn the records of one connection of the \
+page — the page's calls of one tab and what that page itself logged. With --follow it keeps printing lines as they \
+are written, across a rotation, until Ctrl-C. The files are read directly: the companion need not be running. \
+Characters that could hide or forge text on a terminal are printed as \\u{…}.
 
 Changes nothing.";
 
@@ -761,16 +765,50 @@ Examples:
   $ devtab log tail
   $ devtab log tail --lines 200 --level warn
   $ devtab log tail -f --conn 7
+  $ devtab log tail --source browser --level warn
   $ devtab log tail --json | jq .msg
 
 Exit codes: 0 printed (or followed until Ctrl-C); 1 the log cannot be read.";
 
+pub const LOG_BROWSER_ABOUT: &str = "Accept the extension's diagnostics, or stop accepting them";
+
+pub const LOG_BROWSER_LONG: &str = "\
+Turns on or off the records the extension's pages send to the companion (`log.write`): what the page logged — a \
+save retried, a call that failed — next to the companion's own lines of the same connection. Off by default; the \
+page cannot turn it on, and sends nothing until you do (and its own setting, Settings > Projects & Companion, allows \
+it).
+
+The page's records are untrusted input. They go to logs/browser.log only — never to devtabd.log or the journal — with \
+the target browser and src \"browser\", the companion's time and the connection's number (never the page's own); \
+as text they read \"browser: …\". They are cleaned like the companion's own (the home folder as ~, tokens and \
+fields named like secrets as ***, a path in the message as <path>), cut when long, limited to 600 records a minute \
+for all pages together, not written below 2 GiB of free space, and browser.log keeps to its own 8 MiB with its \
+rotated files. What is dropped is said once a minute in devtabd.log. --level sets the most detail taken (warn by \
+default); a directive browser=<level> in [filter] can make it stricter, never looser.
+
+A page connected before you turn it on sees it in its state and sends once it connects again; turning it off stops \
+every page at once.
+
+What changes on this machine: [browser] accept (and level, with --level) in \
+~/Library/Application Support/DevTab.Dev/logging.toml (0600); the running companion takes it at once.
+
+To undo: `devtab log browser off`; `devtab log clear` deletes what was written.";
+
+pub const LOG_BROWSER_AFTER: &str = "\
+Examples:
+  $ devtab log browser on
+  $ devtab log browser on --level debug
+  $ devtab log tail --source browser
+  $ devtab log browser off
+
+Exit codes: 0 done (the companion took it, or takes it when it starts); 1 logging.toml cannot be read or written.";
+
 pub const LOG_PATH_ABOUT: &str = "Print the folder of the companion's logs";
 
 pub const LOG_PATH_LONG: &str = "\
-Prints the folder that holds the companion's logs: devtabd.log (the supervisor and the OpenIDEA server inside it) \
-and devtabd.stderr.log (what devtabd wrote to its stderr under launchd: a panic before its log started), each with \
-its rotated files. The companion need not be running.
+Prints the folder that holds the companion's logs: devtabd.log (the supervisor and the OpenIDEA server inside it), \
+browser.log (the extension's records, once `devtab log browser on`) and devtabd.stderr.log (what devtabd wrote to its \
+stderr under launchd: a panic before its log started), each with its rotated files. The companion need not be running.
 
 Changes nothing.";
 
@@ -787,7 +825,7 @@ pub const LOG_INIT_ABOUT: &str = "Write logging.toml with the defaults, each set
 pub const LOG_INIT_LONG: &str = "\
 Writes ~/Library/Application Support/DevTab.Dev/logging.toml with the default setting and a comment on every key: \
 the levels ([filter]), the format and the time ([output]), the sizes ([files]), what records may hold ([privacy]), \
-and records from the browser ([browser], only a place in this version). The defaults are what the companion uses \
+and records from the extension ([browser], off). The defaults are what the companion uses \
 without the file, so writing it changes nothing in the log until you edit it. An existing file is left as it is \
 unless --force. The running companion reads it at once.
 
@@ -805,8 +843,8 @@ Exit codes: 0 written; 1 it exists (without --force) or cannot be written.";
 pub const LOG_CLEAR_ABOUT: &str = "Delete the companion's logs (not the journal)";
 
 pub const LOG_CLEAR_LONG: &str = "\
-Deletes every file of the logs folder: devtabd.log and its rotated files, and the files of earlier versions \
-(server.log); devtabd.stderr.log is emptied, as launchd keeps it open. The action journal (`devtab journal`) is not \
+Deletes every file of the logs folder: devtabd.log, browser.log and their rotated files, and the files of earlier \
+versions (server.log); devtabd.stderr.log is emptied, as launchd keeps it open. The action journal (`devtab journal`) is not \
 touched. The running companion starts a new devtabd.log with its next record. On a terminal it asks first; without \
 one, or with --yes, it does not ask (without a terminal it needs --yes).
 

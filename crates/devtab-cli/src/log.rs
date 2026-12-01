@@ -2,7 +2,10 @@
 //! companion told to read it again) and its files (read directly, so that `tail`, `path` and `status` work while the
 //! companion is stopped).
 
-use crate::cli::{LevelChoice, LogClearArgs, LogCommand, LogInitArgs, LogLevelArgs, LogTailArgs};
+use crate::cli::{
+    LevelChoice, LogBrowserArgs, LogClearArgs, LogCommand, LogInitArgs, LogLevelArgs, LogSource,
+    LogTailArgs, OnOff,
+};
 use crate::run::{EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, Fail, admin};
 use devtab_companion_api::admin::{AdminRequest, Check, LogShown};
 use devtab_companion_api::layout::Layout;
@@ -30,7 +33,8 @@ pub fn run(layout: &Layout, command: &LogCommand) -> Result<(), Fail> {
     match command {
         LogCommand::Status => status(layout),
         LogCommand::Level(a) => level(layout, a),
-        LogCommand::Tail(a) => tail(&layout.logs().join(devtab_log::DEVTABD_LOG), a),
+        LogCommand::Tail(a) => tail(&layout.logs(), a),
+        LogCommand::Browser(a) => browser(layout, a),
         LogCommand::Path => {
             println!("{}", layout.logs().display());
             Ok(())
@@ -124,11 +128,7 @@ fn status_lines(layout: &Layout, s: &LogShown, running: bool) -> Vec<String> {
             "inside added projects, as p_<id>:<relative>; any other <path>"
         }
     ));
-    out.push(if s.browser_accept {
-        "browser    [browser] accept = true, but this version accepts no records from the browser yet".into()
-    } else {
-        "browser    off: records from the extension are not accepted".into()
-    });
+    out.extend(browser_lines(s, running));
     for p in &s.problems {
         out.push(format!("problem    {p}"));
     }
@@ -145,6 +145,79 @@ fn status_lines(layout: &Layout, s: &LogShown, running: bool) -> Vec<String> {
         );
     }
     out
+}
+
+/// The lines of `status` about the extension's records.
+fn browser_lines(s: &LogShown, running: bool) -> Vec<String> {
+    if !s.browser_accept {
+        return vec![
+            "browser    off: records from the extension are not accepted (`devtab log browser on`)"
+                .into(),
+        ];
+    }
+    if s.browser_level == "off" {
+        return vec![
+            "browser    accepted, but every level is off ([browser] level, categories or browser=off)".into(),
+        ];
+    }
+    let mut out = vec![format!(
+        "browser    on from {}: untrusted input, written to browser.log only",
+        s.browser_level
+    )];
+    if running {
+        out.push(format!(
+            "           {} written, {} dropped since the companion started",
+            s.browser_written, s.browser_dropped
+        ));
+    }
+    out
+}
+
+/// Reads `logging.toml` (empty when there is none).
+fn read_config(layout: &Layout) -> Result<String, Fail> {
+    match std::fs::read_to_string(config_path(layout)) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(fail(
+            EXIT_FAILED,
+            format!("logging.toml cannot be read: {e}"),
+        )),
+    }
+}
+
+/// `devtab log browser on|off [--level L]`: `[browser] accept` (and `level`), then the running companion told.
+fn browser(layout: &Layout, a: &LogBrowserArgs) -> Result<(), Fail> {
+    let text = read_config(layout)?;
+    let on = a.state == OnOff::On;
+    let new = config::set_browser(
+        &text,
+        on,
+        a.level.map(crate::cli::BrowserLevelChoice::as_str),
+    )
+    .map_err(|e| fail(EXIT_FAILED, e))?;
+    let shown = write_and_reload(layout, &new)?;
+    let level = config::parse(&new)
+        .map(|p| p.config.browser.level)
+        .unwrap_or_default();
+    if on {
+        println!(
+            "records from the extension: on, from {level}; untrusted input, written to {} only",
+            layout.display(&layout.logs().join(devtab_log::browser::BROWSER_LOG))
+        );
+    } else {
+        println!("records from the extension: off; every page stops sending at once");
+    }
+    if let Some(s) = &shown
+        && on
+        && s.browser_level != level
+    {
+        println!(
+            "the companion takes them from {} (a directive browser=… in [filter] is stricter)",
+            s.browser_level
+        );
+    }
+    report_reload(shown.as_ref());
+    Ok(())
 }
 
 /// Writes `text` as `logging.toml` (0600), then has the running companion read it.
@@ -174,17 +247,7 @@ fn report_reload(shown: Option<&LogShown>) {
 }
 
 fn level(layout: &Layout, a: &LogLevelArgs) -> Result<(), Fail> {
-    let path = config_path(layout);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            return Err(fail(
-                EXIT_FAILED,
-                format!("logging.toml cannot be read: {e}"),
-            ));
-        }
-    };
+    let text = read_config(layout)?;
     let directives = if a.reset {
         config::DEFAULT_DIRECTIVES.to_owned()
     } else {
@@ -309,53 +372,113 @@ fn shown(raw: &str, filter: &Filter, json: bool) -> Option<String> {
     })
 }
 
-fn tail(path: &Path, a: &LogTailArgs) -> Result<(), Fail> {
+/// The logs `--source` names, in the logs folder.
+fn sources(dir: &Path, source: LogSource) -> Vec<PathBuf> {
+    let companion = dir.join(devtab_log::DEVTABD_LOG);
+    let browser = dir.join(devtab_log::browser::BROWSER_LOG);
+    match source {
+        LogSource::Companion => vec![companion],
+        LogSource::Browser => vec![browser],
+        LogSource::All => vec![companion, browser],
+    }
+}
+
+/// The last `n` lines of several logs, in the order of their records' time (a line without one keeps its place
+/// after the line before it in its own log).
+fn merged(paths: &[PathBuf], n: usize, keep: &dyn Fn(&str) -> bool) -> Result<Vec<String>, String> {
+    let mut all: Vec<(String, usize, usize, String)> = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        let mut previous = String::new();
+        for (j, raw) in last_lines(path, n, keep)?.into_iter().enumerate() {
+            if let Some(ts) = line(&raw).ts {
+                previous = ts;
+            }
+            all.push((previous.clone(), i, j, raw));
+        }
+    }
+    all.sort();
+    let skip = all.len().saturating_sub(n);
+    Ok(all
+        .into_iter()
+        .skip(skip)
+        .map(|(_, _, _, raw)| raw)
+        .collect())
+}
+
+fn tail(dir: &Path, a: &LogTailArgs) -> Result<(), Fail> {
     let filter = Filter {
         level: a.level.map(level_of),
         conn: a.conn,
     };
+    let paths = sources(dir, a.source);
     let keep = |raw: &str| filter.keeps(&line(raw));
-    for raw in last_lines(path, a.lines, &keep).map_err(|e| fail(EXIT_FAILED, e))? {
+    for raw in merged(&paths, a.lines, &keep).map_err(|e| fail(EXIT_FAILED, e))? {
         if let Some(s) = shown(&raw, &filter, a.json) {
             println!("{s}");
         }
     }
     if a.follow {
-        follow(path, &filter, a.json);
+        follow(&paths, &filter, a.json);
     }
     Ok(())
 }
 
-/// Prints what is appended to `path`, from its current end; a file that became shorter (rotated, cleared) is read
-/// again from its start.
-fn follow(path: &Path, filter: &Filter, json: bool) -> ! {
-    let mut at = std::fs::metadata(path).map_or(0, |m| m.len());
-    let mut partial = String::new();
-    loop {
-        std::thread::sleep(FOLLOW_EVERY);
-        let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
-            continue;
+/// A file followed: where it was read to, and a line not ended yet.
+struct Followed {
+    path: PathBuf,
+    at: u64,
+    partial: String,
+}
+
+impl Followed {
+    /// The lines appended since the last look; a file that became shorter (rotated, cleared) is read again from its
+    /// start.
+    fn new_lines(&mut self) -> Vec<String> {
+        let Ok(len) = std::fs::metadata(&self.path).map(|m| m.len()) else {
+            return Vec::new();
         };
-        if len < at {
-            at = 0;
-            partial.clear();
+        if len < self.at {
+            self.at = 0;
+            self.partial.clear();
         }
-        if len == at {
-            continue;
+        if len == self.at {
+            return Vec::new();
         }
-        let Ok(mut f) = std::fs::File::open(path) else {
-            continue;
+        let Ok(mut f) = std::fs::File::open(&self.path) else {
+            return Vec::new();
         };
         let mut bytes = Vec::new();
-        if f.seek(SeekFrom::Start(at)).is_err() || f.read_to_end(&mut bytes).is_err() {
-            continue;
+        if f.seek(SeekFrom::Start(self.at)).is_err() || f.read_to_end(&mut bytes).is_err() {
+            return Vec::new();
         }
-        at += bytes.len() as u64;
-        partial.push_str(&String::from_utf8_lossy(&bytes));
-        while let Some(end) = partial.find('\n') {
-            let raw: String = partial.drain(..=end).collect();
-            if let Some(s) = shown(raw.trim_end_matches(['\n', '\r']), filter, json) {
-                println!("{s}");
+        self.at += bytes.len() as u64;
+        self.partial.push_str(&String::from_utf8_lossy(&bytes));
+        let mut out = Vec::new();
+        while let Some(end) = self.partial.find('\n') {
+            let raw: String = self.partial.drain(..=end).collect();
+            out.push(raw.trim_end_matches(['\n', '\r']).to_owned());
+        }
+        out
+    }
+}
+
+/// Prints what is appended to each of `paths`, from their current ends.
+fn follow(paths: &[PathBuf], filter: &Filter, json: bool) -> ! {
+    let mut files: Vec<Followed> = paths
+        .iter()
+        .map(|p| Followed {
+            path: p.clone(),
+            at: std::fs::metadata(p).map_or(0, |m| m.len()),
+            partial: String::new(),
+        })
+        .collect();
+    loop {
+        std::thread::sleep(FOLLOW_EVERY);
+        for f in &mut files {
+            for raw in f.new_lines() {
+                if let Some(s) = shown(&raw, filter, json) {
+                    println!("{s}");
+                }
             }
         }
     }
@@ -493,6 +616,58 @@ mod tests {
         );
         assert!(lines.contains("browser    off"), "{lines}");
         assert!(lines.ends_with("taken when it starts)"), "{lines}");
+        std::fs::remove_dir_all(&layout.home).unwrap();
+    }
+
+    #[test]
+    fn tail_merges_the_companion_and_the_browser_by_time() {
+        let layout = temp_layout("merge");
+        let dir = layout.logs();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(devtab_log::DEVTABD_LOG),
+            concat!(
+                r#"{"ts":"2026-12-01T10:00:01.000Z","level":"debug","target":"devtabd::api","msg":"call finished","pid":1,"conn":7,"call":42}"#,
+                "\n",
+                "a panic line without a time\n",
+                r#"{"ts":"2026-12-01T10:00:03.000Z","level":"info","target":"devtabd","msg":"later","pid":1}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(devtab_log::browser::BROWSER_LOG),
+            concat!(
+                r#"{"ts":"2026-12-01T10:00:02.000Z","level":"warn","target":"browser","msg":"save retried","pid":1,"src":"browser","conn":7,"call":42,"fields":{"attempt":2}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let all = |source| {
+            merged(&sources(&dir, source), 50, &|_: &str| true)
+                .unwrap()
+                .iter()
+                .map(|raw| line(raw).shown)
+                .collect::<Vec<_>>()
+        };
+        let both = all(LogSource::All);
+        assert_eq!(both.len(), 4, "{both:?}");
+        assert!(
+            both[0].ends_with("call finished call=42 conn=7"),
+            "{both:?}"
+        );
+        assert_eq!(both[1], "a panic line without a time");
+        assert!(
+            both[2].ends_with(
+                " WARN  browser: save retried call=42 conn=7 fields.attempt=2 src=browser"
+            ),
+            "{both:?}"
+        );
+        assert!(both[3].ends_with("later"), "{both:?}");
+        assert_eq!(all(LogSource::Browser).len(), 1);
+        assert_eq!(all(LogSource::Companion).len(), 3);
+        let last_two = merged(&sources(&dir, LogSource::All), 2, &|_: &str| true).unwrap();
+        assert!(last_two[0].contains("save retried"), "{last_two:?}");
         std::fs::remove_dir_all(&layout.home).unwrap();
     }
 

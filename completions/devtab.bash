@@ -322,6 +322,9 @@ _devtab() {
             devtab__subcmd__help__subcmd__integrate,status)
                 cmd="devtab__subcmd__help__subcmd__integrate__subcmd__status"
                 ;;
+            devtab__subcmd__help__subcmd__log,browser)
+                cmd="devtab__subcmd__help__subcmd__log__subcmd__browser"
+                ;;
             devtab__subcmd__help__subcmd__log,clear)
                 cmd="devtab__subcmd__help__subcmd__log__subcmd__clear"
                 ;;
@@ -400,6 +403,9 @@ _devtab() {
             devtab__subcmd__integrate__subcmd__help,status)
                 cmd="devtab__subcmd__integrate__subcmd__help__subcmd__status"
                 ;;
+            devtab__subcmd__log,browser)
+                cmd="devtab__subcmd__log__subcmd__browser"
+                ;;
             devtab__subcmd__log,clear)
                 cmd="devtab__subcmd__log__subcmd__clear"
                 ;;
@@ -420,6 +426,9 @@ _devtab() {
                 ;;
             devtab__subcmd__log,tail)
                 cmd="devtab__subcmd__log__subcmd__tail"
+                ;;
+            devtab__subcmd__log__subcmd__help,browser)
+                cmd="devtab__subcmd__log__subcmd__help__subcmd__browser"
                 ;;
             devtab__subcmd__log__subcmd__help,clear)
                 cmd="devtab__subcmd__log__subcmd__help__subcmd__clear"
@@ -1427,8 +1436,22 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__log)
-            opts="status level tail path init clear"
+            opts="status level tail browser path init clear"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__log__subcmd__browser)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -2139,12 +2162,30 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__log)
-            opts="-h --help status level tail path init clear help"
+            opts="-h --help status level tail browser path init clear help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
             case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__log__subcmd__browser)
+            opts="-h --level --help on off"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --level)
+                    COMPREPLY=($(compgen -W "debug info warn error" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -2167,8 +2208,22 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__log__subcmd__help)
-            opts="status level tail path init clear help"
+            opts="status level tail browser path init clear help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__log__subcmd__help__subcmd__browser)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -2335,7 +2390,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__log__subcmd__tail)
-            opts="-n -f -h --lines --follow --level --conn --json --help"
+            opts="-n -f -h --lines --follow --level --conn --json --source --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2355,6 +2410,10 @@ _devtab() {
                     ;;
                 --conn)
                     COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --source)
+                    COMPREPLY=($(compgen -W "companion browser all" -- "${cur}"))
                     return 0
                     ;;
                 *)

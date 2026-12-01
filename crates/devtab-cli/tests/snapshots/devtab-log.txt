@@ -16,25 +16,27 @@ the companion: `devtab doctor` names it.
   devtab log status   the levels in effect, where they come from, the files and their sizes
   devtab log level    change the levels (writes [filter] directives in logging.toml)
   devtab log tail     the last lines of the log, as text; -f follows it
+  devtab log browser  accept the extension's diagnostics (logs/browser.log), or stop
   devtab log path     the folder of the logs
   devtab log init     write logging.toml with the defaults
   devtab log clear    delete the logs (not the journal)
 
-What changes on this machine: `level` and `init` write logging.toml; `clear` deletes the logs. The
-other commands change nothing.
+What changes on this machine: `level`, `browser` and `init` write logging.toml; `clear` deletes the
+logs. The other commands change nothing.
 
 To undo: `devtab log level --reset`, or delete logging.toml.
 
 Usage: devtab log <COMMAND>
 
 Commands:
-  status  Print the debug log's levels, its files and their sizes
-  level   Change the debug log's levels
-  tail    Print the last lines of the companion's debug log
-  path    Print the folder of the companion's logs
-  init    Write logging.toml with the defaults, each setting explained
-  clear   Delete the companion's logs (not the journal)
-  help    Print this message or the help of the given subcommand(s)
+  status   Print the debug log's levels, its files and their sizes
+  level    Change the debug log's levels
+  tail     Print the last lines of the companion's debug log
+  browser  Accept the extension's diagnostics, or stop accepting them
+  path     Print the folder of the companion's logs
+  init     Write logging.toml with the defaults, each setting explained
+  clear    Delete the companion's logs (not the journal)
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help

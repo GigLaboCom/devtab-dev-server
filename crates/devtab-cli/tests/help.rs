@@ -264,6 +264,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "log status",
             "log level",
             "log tail",
+            "log browser",
             "log path",
             "log init",
             "log clear"
