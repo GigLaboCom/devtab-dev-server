@@ -96,6 +96,7 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     sys::set_umask(0o077);
     dirs::prepare(layout).map_err(|e| format!("cannot prepare the state folder: {e}"))?;
     let _lock = dirs::lock(layout).map_err(|e| e.to_string())?;
+    let stderr_log = dirs::tidy_stderr_log(&layout.stderr_log());
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let log = Arc::new(DebugLog::new(&layout.logs(), clock.clone(), echo));
     let Startup { config, server_git } = startup;
@@ -120,6 +121,9 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
             }
         }),
     );
+    if let Err(e) = stderr_log {
+        log.warn(&format!("devtabd.stderr.log: {}", e.kind()));
+    }
     if config.server.binary.is_some() {
         log.warn("config.toml names [server] binary, which is no longer used: the server is inside devtabd");
     }

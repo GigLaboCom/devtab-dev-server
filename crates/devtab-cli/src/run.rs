@@ -11,8 +11,8 @@ use crate::cli::{
 use crate::doctor;
 use crate::elevate;
 use crate::install::{
-    companion_binary, found_browsers, manifest, manifest_path, origin_for, plist, read_host_config,
-    write_file,
+    companion_binary, found_browsers, manifest, manifest_path, origin_for, plist,
+    prepare_stderr_log, read_host_config, write_file,
 };
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, PauseShown, PausedLine,
@@ -1688,6 +1688,8 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         write_file(&plist_path, &plist_text, 0o644)
             .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
         println!("   wrote {}", layout.display(&plist_path));
+        // launchd would create the file of the supervisor's stderr world-readable.
+        let _ = prepare_stderr_log(layout);
         if launchctl_status(layout) == Some(true) {
             println!("   already loaded in launchd");
         } else if run_launchctl(&[

@@ -86,6 +86,22 @@ pub fn read_host_config(layout: &Layout) -> HostConfig {
 }
 
 /// Writes a file 0600 (creating its folder), replacing it atomically.
+/// Creates the file of the supervisor's stderr (0600, in `logs/` 0700) before launchd loads the agent, which would
+/// create it 0644; an existing file is left as it is (`devtabd` makes it 0600 when it starts).
+pub fn prepare_stderr_log(layout: &Layout) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(layout.logs())?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(layout.stderr_log())
+        .map(drop)
+}
+
 pub fn write_file(path: &Path, contents: &str, mode: u32) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt;
