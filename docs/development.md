@@ -13,7 +13,7 @@
 | `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
 | `crates/devtab-probe` | a development tool, not in a release: talks to the companion through the relay exactly as the page does, runs scenarios (built-in ones and `scenarios/*.toml`) and writes reports ([probe.md](probe.md)); `devtab-probe-fake-relay` is a stand-in relay for its own tests |
-| `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-apps`: the helper's two bundles |
+| `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-apps`: the helper's two bundles with their icon |
 
 ### What depends on the system
 
@@ -36,7 +36,10 @@ sits behind one boundary, with one implementation per system:
 - `packaging/app/open/` and `packaging/app/link/` — the helper's two application bundles (`Info.plist.in`: document
   types; the URL scheme `devtab`); `cargo run -p xtask -- assemble-apps [--release]` builds
   `target/<profile>/helpers.noindex/DevTab.Dev Open.app` and `DevTab.Dev Link.app` from a built `devtab-open`, next
-  to `devtabd`, where `devtab integrate on open-with|url` looks for them. Assembling registers nothing; the folder's
+  to `devtabd`, where `devtab integrate on open-with|url` looks for them. Each gets `Contents/Resources/AppIcon.icns`,
+  drawn from the product's mark in `packaging/icons/` (resvg) and packed by the system's `iconutil`; nothing rendered
+  is kept in git: the sources are the SVGs, `script/check` renders every picture in a test (on any system) and only
+  the packing needs macOS. Assembling registers nothing; the folder's
   `.noindex` keeps Spotlight from finding the bundles there and the system from listing them in Open With or sending
   them links by itself; delete assembled bundles you no longer need. The tests' stand-in bundles declare no document
   types and no URL types for the same reason.

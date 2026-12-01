@@ -10,8 +10,9 @@
 //! differs.
 //!
 //! `assemble-apps` (also still answering to its first name, `assemble-open-app`) builds the helper's two application
-//! bundles — `DevTab.Dev Open.app` from `packaging/app/open/` and `DevTab.Dev Link.app` from `packaging/app/link/`,
-//! each with a built `devtab-open` — into `target/<profile>/helpers.noindex/`.
+//! bundles into `target/<profile>/helpers.noindex/`: `DevTab.Dev Open.app` from `packaging/app/open/` and
+//! `DevTab.Dev Link.app` from `packaging/app/link/`, each with a built `devtab-open`. Each gets `Contents/Resources/AppIcon.icns`, drawn from the product's mark in `packaging/icons/` (`app_icon`) and
+//! packed by the system's `iconutil`; nothing rendered is kept in the repository.
 //!
 //! `seed-lock` is a step of raising the server's pinned commit (`docs/development.md`): it adds to the workspace's
 //! `Cargo.lock` the packages of the server's own `Cargo.lock` at that commit, so that the next resolution takes the
@@ -183,34 +184,118 @@ fn gen_docs(check: bool) -> Result<(), String> {
     }
 }
 
-/// The helper's two bundles, each from its files in `packaging/app/<name>/` and a built `devtab-open`:
-/// `target/<profile>/helpers.noindex/DevTab.Dev Open.app` and `…/DevTab.Dev Link.app` (next to `devtabd`, where
-/// `devtab integrate on` looks for them; Spotlight does not index a `.noindex` folder, so the system does not find
-/// them there by itself — neither the document types of the one nor the URL scheme of the other). Assembles only;
-/// nothing is registered with the system or copied anywhere else.
+/// One picture of the application icon: its file name in the `.iconset` folder `iconutil` packs, its side in
+/// pixels, the drawing of the mark it comes from (in `packaging/icons/`) and the side the drawing takes inside it,
+/// centred (the rest is transparent). From 128 pixels up the mark keeps Apple's grid for macOS icons: the plate (120
+/// of the drawing's 128 units, its border included) is 824 of 1024 pixels, so the drawing is 879 of 1024. Below, the
+/// drawings made for small sizes are used whole, as the extension does: the toolbar mark at 16 and 32 pixels, its
+/// edges on the 16-pixel grid, and the master without its accents and glow at 64.
+pub const APP_ICON: &[(&str, u32, &str, u32)] = &[
+    ("icon_16x16.png", 16, "mark-16.svg", 16),
+    ("icon_16x16@2x.png", 32, "mark-16.svg", 32),
+    ("icon_32x32.png", 32, "mark-16.svg", 32),
+    ("icon_32x32@2x.png", 64, "mark-48.svg", 56),
+    ("icon_128x128.png", 128, "mark-128.svg", 110),
+    ("icon_128x128@2x.png", 256, "mark-128.svg", 220),
+    ("icon_256x256.png", 256, "mark-128.svg", 220),
+    ("icon_256x256@2x.png", 512, "mark-128.svg", 440),
+    ("icon_512x512.png", 512, "mark-128.svg", 440),
+    ("icon_512x512@2x.png", 1024, "mark-128.svg", 879),
+];
+
+/// Draws an SVG into a transparent square of `size` pixels, the drawing scaled to `inner` and centred.
+fn render_svg(svg: &str, size: u32, inner: u32) -> Result<resvg::tiny_skia::Pixmap, String> {
+    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default())
+        .map_err(|e| format!("the SVG cannot be read: {e}"))?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size).ok_or("an empty picture")?;
+    #[allow(clippy::cast_precision_loss)] // sizes up to 1024
+    let (outer, inner) = (size as f32, inner as f32);
+    let scale = inner / tree.size().width().max(tree.size().height());
+    let offset = (outer - inner) / 2.0;
+    let transform =
+        resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(offset, offset);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Ok(pixmap)
+}
+
+/// Every picture of the application icon as PNG, by its file name in the `.iconset` folder.
+fn app_icon() -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    APP_ICON
+        .iter()
+        .map(|&(name, size, source, side)| {
+            let rel = format!("packaging/icons/{source}");
+            let svg =
+                std::fs::read_to_string(root().join(&rel)).map_err(|e| format!("{rel}: {e}"))?;
+            let png = render_svg(&svg, size, side)
+                .map_err(|e| format!("{rel}: {e}"))?
+                .encode_png()
+                .map_err(|e| format!("{name}: {e}"))?;
+            Ok((name, png))
+        })
+        .collect()
+}
+
+/// `AppIcon.icns` at `out`: the pictures of [`app_icon`] in a `.iconset` folder next to it, packed by `iconutil`
+/// (part of macOS).
+fn write_icns(out: &Path) -> Result<(), String> {
+    let set = out.with_extension("iconset");
+    if std::fs::symlink_metadata(&set).is_ok() {
+        std::fs::remove_dir_all(&set).map_err(|e| format!("{}: {e}", set.display()))?;
+    }
+    std::fs::create_dir_all(&set).map_err(|e| format!("{}: {e}", set.display()))?;
+    for (name, png) in app_icon()? {
+        std::fs::write(set.join(name), png).map_err(|e| format!("{name}: {e}"))?;
+    }
+    let status = std::process::Command::new("/usr/bin/iconutil")
+        .arg("--convert")
+        .arg("icns")
+        .arg("--output")
+        .arg(out)
+        .arg(&set)
+        .status()
+        .map_err(|e| format!("iconutil cannot be run (it is part of macOS): {e}"))?;
+    if !status.success() {
+        return Err(format!("iconutil failed on {}", set.display()));
+    }
+    std::fs::remove_dir_all(&set).map_err(|e| format!("{}: {e}", set.display()))
+}
+
+/// The helper's bundles, each from its files in `packaging/app/<name>/`, a built executable and the application
+/// icon: `target/<profile>/helpers.noindex/DevTab.Dev Open.app` and `…/DevTab.Dev Link.app` (next to `devtabd`,
+/// where `devtab integrate on` looks for them;
+/// Spotlight does not index a `.noindex` folder, so the system does not find them there by itself — neither the
+/// document types of the one nor the URL scheme of the other). Assembles only; nothing is registered with the system
+/// or copied anywhere else.
 fn assemble_apps(release: bool) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     let profile = root()
         .join("target")
         .join(if release { "release" } else { "debug" });
-    let exe = profile.join("devtab-open");
-    if !exe.is_file() {
+    let exe = "devtab-open";
+    if !profile.join(exe).is_file() {
         return Err(format!(
-            "{} is not built: cargo build -p devtab-open{}",
-            exe.display(),
+            "{} is not built: cargo build -p {exe}{}",
+            profile.join(exe).display(),
             if release { " --release" } else { "" }
         ));
     }
-    for (name, files) in [
-        ("DevTab.Dev Open.app", "open"),
-        ("DevTab.Dev Link.app", "link"),
+    let icon = profile.join("helpers.noindex").join("AppIcon.icns");
+    std::fs::create_dir_all(profile.join("helpers.noindex"))
+        .map_err(|e| format!("{}: {e}", profile.display()))?;
+    write_icns(&icon)?;
+    for (name, files, exe) in [
+        ("DevTab.Dev Open.app", "open", "devtab-open"),
+        ("DevTab.Dev Link.app", "link", "devtab-open"),
     ] {
         let app = profile.join("helpers.noindex").join(name);
         if std::fs::symlink_metadata(&app).is_ok() {
             std::fs::remove_dir_all(&app).map_err(|e| format!("{}: {e}", app.display()))?;
         }
         let macos = app.join("Contents/MacOS");
-        std::fs::create_dir_all(&macos).map_err(|e| format!("{}: {e}", macos.display()))?;
+        let resources = app.join("Contents/Resources");
+        for dir in [&macos, &resources] {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
         let rel = format!("packaging/app/{files}/Info.plist.in");
         let template =
             std::fs::read_to_string(root().join(&rel)).map_err(|e| format!("{rel}: {e}"))?;
@@ -220,13 +305,16 @@ fn assemble_apps(release: bool) -> Result<(), String> {
         };
         write("Contents/Info.plist", plist.as_bytes())?;
         write("Contents/PkgInfo", b"APPL????")?;
-        let helper = macos.join("devtab-open");
-        std::fs::copy(&exe, &helper).map_err(|e| format!("{}: {e}", helper.display()))?;
-        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("{}: {e}", helper.display()))?;
+        std::fs::copy(&icon, resources.join("AppIcon.icns"))
+            .map_err(|e| format!("{}: {e}", resources.display()))?;
+        let inside = macos.join(exe);
+        std::fs::copy(profile.join(exe), &inside)
+            .map_err(|e| format!("{}: {e}", inside.display()))?;
+        std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("{}: {e}", inside.display()))?;
         println!("assembled {}", app.display());
     }
-    Ok(())
+    std::fs::remove_file(&icon).map_err(|e| format!("{}: {e}", icon.display()))
 }
 
 /// A package's name, source and the part of its version Cargo keeps only one of in a tree (`1.2.3`: `1`; `0.2.3`:
@@ -315,6 +403,48 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("xtask: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The alpha of the pixel at (`x`, `y`).
+    fn alpha(p: &resvg::tiny_skia::Pixmap, x: u32, y: u32) -> u8 {
+        p.pixel(x, y)
+            .map_or(0, resvg::tiny_skia::PremultipliedColorU8::alpha)
+    }
+
+    // Runs on every system: only `iconutil`, at assembly, is macOS's.
+    #[test]
+    fn every_picture_of_the_application_icon_is_drawn_at_its_size_inside_its_margin() {
+        let icons = app_icon().unwrap();
+        assert_eq!(icons.len(), APP_ICON.len());
+        for &(name, size, source, side) in APP_ICON {
+            let svg = std::fs::read_to_string(root().join("packaging/icons").join(source)).unwrap();
+            let p = render_svg(&svg, size, side).unwrap();
+            assert_eq!((p.width(), p.height()), (size, size), "{name}");
+            // The plate is drawn in the middle; a corner is transparent (the plate's corners are round).
+            assert_eq!(alpha(&p, size / 2, size / 2), 255, "{name}");
+            assert_eq!(alpha(&p, 0, 0), 0, "{name}");
+            if side < size {
+                // On Apple's grid nothing reaches the margin.
+                let margin = (size - side) / 2;
+                for i in 0..size {
+                    for (x, y) in [(i, 0), (0, i), (i, size - 1), (size - 1, i)] {
+                        assert_eq!(alpha(&p, x, y), 0, "{name} at {x},{y}");
+                    }
+                }
+                assert!(margin > 0, "{name}");
+            }
+        }
+        // The names iconutil wants: every size at 1x and 2x.
+        let names: Vec<&str> = APP_ICON.iter().map(|i| i.0).collect();
+        for base in [16, 32, 128, 256, 512] {
+            assert!(names.contains(&format!("icon_{base}x{base}.png").as_str()));
+            assert!(names.contains(&format!("icon_{base}x{base}@2x.png").as_str()));
         }
     }
 }

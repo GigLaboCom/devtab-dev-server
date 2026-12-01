@@ -254,3 +254,7 @@
   files, links — and a change applies at once, without a restart; exceptions apply to names only, never to the
   secret places of open files. The page has no method for it. `devtab doctor` shows your additions and warns about
   an exception that takes names from a built-in pattern. Guide: `docs/guide/secrets.md`.
+- New: the application icon. `DevTab.Dev Open.app` and `DevTab.Dev Link.app` carry `AppIcon.icns`
+  (`CFBundleIconFile`), drawn from the product's mark — copies of its SVGs in `packaging/icons/` (`mark-128.svg`,
+  `mark-48.svg`, `mark-16.svg`) — by `xtask assemble-apps` with resvg, at 16 to 1024 pixels on Apple's grid for macOS
+  icons, and packed by `iconutil`. Nothing rendered is kept in the repository.
