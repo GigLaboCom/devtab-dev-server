@@ -305,7 +305,9 @@
   `admin.sock` with requests `devtab` has, and answers no confirmation. New commands `devtab menubar on|off|status`
   (`--dry-run` for `on` and `off`); `devtab init` turns it on as its second step (`--no-menubar` skips it; the later
   steps are renumbered 3–7); `devtab start` also starts it again after its Quit. `packaging/install-dev.sh` builds and
-  installs the bundle, `packaging/uninstall-dev.sh` takes the agent away. Guide: `docs/guide/menu-bar.md`.
+  installs the bundle, `packaging/uninstall-dev.sh` takes the agent away. Guide: `docs/guide/menu-bar.md`. Its stderr,
+  `logs/devtab-menubar.stderr.log`, is created 0600 by `devtab menubar on` (so `devtab doctor` does not name it) and
+  emptied, not deleted, by `devtab log clear`; Open Logs Folder opens the folder `devtab log path` prints.
 - New: notifications. `sys::notify` no longer only records: on macOS the supervisor keeps each message (two minutes
   at most, the last 20) for the menu bar program, which takes them with the new request `menu-bar` every three
   seconds and posts them with `UNUserNotificationCenter` as "DevTab.Dev" (macOS asks once whether it may). Without

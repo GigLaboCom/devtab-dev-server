@@ -1,8 +1,8 @@
 Deletes every file of the logs folder: devtabd.log, browser.log and their rotated files, and the
-files of earlier versions (server.log); devtabd.stderr.log is emptied, as launchd keeps it open. The
-action journal (`devtab journal`) is not touched. The running companion starts a new devtabd.log
-with its next record. On a terminal it asks first; without one, or with --yes, it does not ask
-(without a terminal it needs --yes).
+files of earlier versions (server.log); devtabd.stderr.log and devtab-menubar.stderr.log are
+emptied, as launchd keeps them open. The action journal (`devtab journal`) is not touched. The
+running companion starts a new devtabd.log with its next record. On a terminal it asks first;
+without one, or with --yes, it does not ask (without a terminal it needs --yes).
 
 What changes on this machine: the files in ~/Library/Application Support/DevTab.Dev/logs/ are
 deleted.

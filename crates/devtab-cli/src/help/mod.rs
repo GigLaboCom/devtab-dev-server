@@ -815,7 +815,9 @@ pub const LOG_PATH_ABOUT: &str = "Print the folder of the companion's logs";
 pub const LOG_PATH_LONG: &str = "\
 Prints the folder that holds the companion's logs: devtabd.log (the supervisor and the OpenIDEA server inside it), \
 browser.log (the extension's records, once `devtab log browser on`) and devtabd.stderr.log (what devtabd wrote to its \
-stderr under launchd: a panic before its log started), each with its rotated files. The companion need not be running.
+stderr under launchd: a panic before its log started), each with its rotated files, and devtab-menubar.stderr.log \
+(what the menu bar program wrote to its stderr). The menu bar's Open Logs Folder opens the same folder. The \
+companion need not be running.
 
 Changes nothing.";
 
@@ -851,7 +853,7 @@ pub const LOG_CLEAR_ABOUT: &str = "Delete the companion's logs (not the journal)
 
 pub const LOG_CLEAR_LONG: &str = "\
 Deletes every file of the logs folder: devtabd.log, browser.log and their rotated files, and the files of earlier \
-versions (server.log); devtabd.stderr.log is emptied, as launchd keeps it open. The action journal (`devtab journal`) is not \
+versions (server.log); devtabd.stderr.log and devtab-menubar.stderr.log are emptied, as launchd keeps them open. The action journal (`devtab journal`) is not \
 touched. The running companion starts a new devtabd.log with its next record. On a terminal it asks first; without \
 one, or with --yes, it does not ask (without a terminal it needs --yes).
 
@@ -1462,7 +1464,7 @@ is lit while the companion answers and dimmed when it does not. Its menu:
                        never a project's name or a path (screenshots, screen sharing)
   Open DevTab.Dev      the extension's page in your browser (`devtab browser open`)
   Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
-  Open Logs Folder     the companion's logs folder in Finder
+  Open Logs Folder     the companion's logs folder in Finder (`devtab log path`)
   About                versions and licences
   Quit                 stops the companion (`devtab stop`) and the menu bar program until the next login
                        or `devtab start`
@@ -1500,6 +1502,7 @@ newly installed one takes over. `devtab init` does this as its second step.
 
 What changes on this machine:
   ~/Library/LaunchAgents/dev.devtab.menubar.plist   the agent (loaded into launchd with `launchctl bootstrap`)
+  ~/Library/Application Support/DevTab.Dev/logs/devtab-menubar.stderr.log   the program's stderr (0600)
 
 To undo: `devtab menubar off`.";
 

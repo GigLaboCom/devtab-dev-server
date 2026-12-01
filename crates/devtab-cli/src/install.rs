@@ -108,10 +108,21 @@ pub fn read_host_config(layout: &Layout) -> HostConfig {
         .unwrap_or_default()
 }
 
-/// Writes a file 0600 (creating its folder), replacing it atomically.
 /// Creates the file of the supervisor's stderr (0600, in `logs/` 0700) before launchd loads the agent, which would
 /// create it 0644; an existing file is left as it is (`devtabd` makes it 0600 when it starts).
 pub fn prepare_stderr_log(layout: &Layout) -> std::io::Result<()> {
+    prepare_private_log(layout, &layout.stderr_log())
+}
+
+/// The same for the menu bar program's stderr (`devtab menubar on`); an existing file is made 0600.
+pub fn prepare_menu_bar_stderr_log(layout: &Layout) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = layout.menu_bar_stderr_log();
+    prepare_private_log(layout, &path)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+}
+
+fn prepare_private_log(layout: &Layout, path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -121,10 +132,11 @@ pub fn prepare_stderr_log(layout: &Layout) -> std::io::Result<()> {
         .create(true)
         .append(true)
         .mode(0o600)
-        .open(layout.stderr_log())
+        .open(path)
         .map(drop)
 }
 
+/// Writes a file 0600 (creating its folder), replacing it atomically.
 pub fn write_file(path: &Path, contents: &str, mode: u32) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt;

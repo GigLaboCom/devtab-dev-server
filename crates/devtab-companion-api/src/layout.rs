@@ -9,6 +9,8 @@ pub const BROWSER_SOCKET: &str = "browser.sock";
 pub const ADMIN_SOCKET: &str = "admin.sock";
 /// The file of the supervisor's stderr inside `logs/`, named in the launchd agent (`packaging/launchd/`).
 pub const STDERR_LOG: &str = "devtabd.stderr.log";
+/// The file of the menu bar program's stderr inside `logs/`, named in its launchd agent (`packaging/launchd/`).
+pub const MENU_BAR_STDERR_LOG: &str = "devtab-menubar.stderr.log";
 
 /// The state directory and what is in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +114,10 @@ impl Layout {
     /// `logs/devtabd.stderr.log`: what the supervisor wrote to its stderr under launchd (`StandardErrorPath`).
     pub fn stderr_log(&self) -> PathBuf {
         self.logs().join(STDERR_LOG)
+    }
+    /// `logs/devtab-menubar.stderr.log`: what the menu bar program wrote to its stderr under launchd.
+    pub fn menu_bar_stderr_log(&self) -> PathBuf {
+        self.logs().join(MENU_BAR_STDERR_LOG)
     }
     /// `bin/`: the installed binaries (development install).
     pub fn bin(&self) -> PathBuf {

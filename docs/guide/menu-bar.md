@@ -13,7 +13,7 @@ companion itself (`devtabd`) draws nothing.
 | Open DevTab.Dev | opens the extension's page in your browser: the browser and profile `devtab open` would start, the same command line, the page itself (`devtab browser open`) |
 | Pause Writing | the same as `devtab pause`: the page keeps reading but writes nothing |
 | Resume Writing | shown instead while writing is paused: the same as `devtab resume` |
-| Open Logs Folder | the companion's logs folder in Finder |
+| Open Logs Folder | the companion's logs folder in Finder, the one `devtab log path` prints ([logs.md](logs.md)) |
 | About DevTab.Dev Companion | the version and the licences |
 | Quit DevTab.Dev Companion | stops the companion (`devtab stop`) and the menu bar program, until the next login or `devtab start` |
 

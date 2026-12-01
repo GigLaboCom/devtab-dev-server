@@ -6,7 +6,7 @@ devtab\-log\-path \- Print the folder of the companion\*(Aqs logs
 .SH SYNOPSIS
 \fBdevtab log path\fR [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Prints the folder that holds the companion\*(Aqs logs: devtabd.log (the supervisor and the OpenIDEA server inside it), browser.log (the extension\*(Aqs records, once `devtab log browser on`) and devtabd.stderr.log (what devtabd wrote to its stderr under launchd: a panic before its log started), each with its rotated files. The companion need not be running.
+Prints the folder that holds the companion\*(Aqs logs: devtabd.log (the supervisor and the OpenIDEA server inside it), browser.log (the extension\*(Aqs records, once `devtab log browser on`) and devtabd.stderr.log (what devtabd wrote to its stderr under launchd: a panic before its log started), each with its rotated files, and devtab\-menubar.stderr.log (what the menu bar program wrote to its stderr). The menu bar\*(Aqs Open Logs Folder opens the same folder. The companion need not be running.
 .PP
 Changes nothing.
 .SH OPTIONS

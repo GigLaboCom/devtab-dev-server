@@ -6,7 +6,7 @@ devtab\-log\-clear \- Delete the companion\*(Aqs logs (not the journal)
 .SH SYNOPSIS
 \fBdevtab log clear\fR [\fB\-\-yes\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Deletes every file of the logs folder: devtabd.log, browser.log and their rotated files, and the files of earlier versions (server.log); devtabd.stderr.log is emptied, as launchd keeps it open. The action journal (`devtab journal`) is not touched. The running companion starts a new devtabd.log with its next record. On a terminal it asks first; without one, or with \-\-yes, it does not ask (without a terminal it needs \-\-yes).
+Deletes every file of the logs folder: devtabd.log, browser.log and their rotated files, and the files of earlier versions (server.log); devtabd.stderr.log and devtab\-menubar.stderr.log are emptied, as launchd keeps them open. The action journal (`devtab journal`) is not touched. The running companion starts a new devtabd.log with its next record. On a terminal it asks first; without one, or with \-\-yes, it does not ask (without a terminal it needs \-\-yes).
 .PP
 What changes on this machine: the files in ~/Library/Application Support/DevTab.Dev/logs/ are deleted.
 .PP

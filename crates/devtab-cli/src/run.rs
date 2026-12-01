@@ -12,7 +12,8 @@ use crate::doctor;
 use crate::elevate;
 use crate::install::{
     companion_binary, found_browsers, manifest, manifest_path, menu_bar_plist, menu_bar_program,
-    origin_for, plist, prepare_stderr_log, read_host_config, write_file,
+    origin_for, plist, prepare_menu_bar_stderr_log, prepare_stderr_log, read_host_config,
+    write_file,
 };
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, PauseShown, PausedLine,
@@ -2088,6 +2089,8 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     write_file(&path, &text, 0o644)
         .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
     println!("   wrote {}", layout.display(&path));
+    // launchd would create the file of the program's stderr world-readable; `devtab doctor` names such a log.
+    let _ = prepare_menu_bar_stderr_log(layout);
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
         run_launchctl(&[
             "kickstart".into(),

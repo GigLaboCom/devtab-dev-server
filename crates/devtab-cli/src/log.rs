@@ -327,7 +327,10 @@ fn clear(layout: &Layout, a: &LogClearArgs) -> Result<(), Fail> {
     let mut failed = Vec::new();
     for (name, _, _) in &files {
         let path = dir.join(name);
-        let done = if name == devtab_companion_api::layout::STDERR_LOG {
+        // launchd keeps the files of stderr open: emptied, not deleted.
+        let done = if name == devtab_companion_api::layout::STDERR_LOG
+            || name == devtab_companion_api::layout::MENU_BAR_STDERR_LOG
+        {
             std::fs::OpenOptions::new()
                 .write(true)
                 .open(&path)

@@ -7,6 +7,8 @@ step.
 What changes on this machine:
   ~/Library/LaunchAgents/dev.devtab.menubar.plist   the agent (loaded into launchd with `launchctl
   bootstrap`)
+  ~/Library/Application Support/DevTab.Dev/logs/devtab-menubar.stderr.log   the program's stderr
+  (0600)
 
 To undo: `devtab menubar off`.
 

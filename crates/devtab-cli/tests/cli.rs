@@ -836,6 +836,13 @@ fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bund
             && agent.contains("<string>dev.devtab.menubar</string>"),
         "{agent}"
     );
+    // Its stderr is a log like the others: made 0600 before launchd would create it 0644, so `doctor` is quiet.
+    let stderr = h.state().join("logs/devtab-menubar.stderr.log");
+    assert!(agent.contains(&stderr.display().to_string()), "{agent}");
+    assert_eq!(
+        std::fs::metadata(&stderr).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     assert!(
         h.launchctl_calls()
             .contains(&format!("bootstrap gui/{uid} {}", plist.display())),
