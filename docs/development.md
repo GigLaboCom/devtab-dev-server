@@ -7,10 +7,11 @@
 | `crates/devtab-companion-api` | the browser API's types, framing, chunking, the contract and `docs/api.md` generator (`--bin schema`) |
 | `crates/devtab-server-client` | the client of `openidea-server`: JSON-RPC over a channel, the command enum, handshake, pin (version, protocol, commit), what the server is given (`setup`: its environment, its settings), a server process for the tests (`stdio`) |
 | `crates/devtab-server` | the server inside the companion: OpenIDEA's `ide-host` at the pinned commit, started by the companion's own code on a thread and a runtime of its own over an in-memory channel (`start`, `serve`); `devtab-server-stdio`, a development helper never packaged, runs the same start-up over stdio for the tests; the golden answers and the EditorConfig probe (`tests/`) |
-| `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server inside it (`src/server.rs`), its own git (`src/git/`), the environment of git and the one it was started with (`src/env/`), journal |
+| `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server inside it (`src/server.rs`), its own git (`src/git/`), the environment of git and the one it was started with (`src/env/`), journal, its debug log (`src/logging.rs`) |
 | `crates/devtab-host` | the Native Messaging relay |
 | `crates/devtab-cli` | `devtab` (help texts in `src/help/`); started by its second name `devtab-git`, the server's git (`src/server_git.rs`) |
 | `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
+| `crates/devtab-log` | the logs, the same on every system: `logging.toml` (read leniently, written with its comments kept), filter directives, the record (JSON Lines or text), the cleaning of values, the rotating files with a budget, the one `tracing` subscriber of `devtabd` (reloadable), reading the logs for `devtab log`; the caller opens the files (0600 through `devtabd`'s `dirs`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
 | `crates/devtab-probe` | a development tool, not in a release: talks to the companion through the relay exactly as the page does, runs scenarios (built-in ones and `scenarios/*.toml`) and writes reports ([probe.md](probe.md)); `devtab-probe-fake-relay` is a stand-in relay for its own tests |
 | `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-apps`: the helper's two bundles |
@@ -75,7 +76,10 @@ How it runs (`crates/devtab-server`, `crates/devtabd/src/server.rs`):
 - the companion's own start-up instead of upstream's program: the same loop (`Host::new`, `Dispatcher::standard`,
   `rpc::serve`) on a thread `openidea-server` with a runtime of its own, over an in-memory channel the client speaks
   as it spoke to a process's stdio; no login shell, no change of `PATH`, no `OPENIDEA_TRUSTED_ROOT`, no
-  `process::exit`, `project_environment: false`; its warnings go to `logs/server.log`;
+  `process::exit`, `project_environment: false`; its records go to the supervisor's own debug log,
+  `logs/devtabd.log` (one `tracing` subscriber for the whole process, `crates/devtabd/src/logging.rs` and
+  `crates/devtab-log`; targets `ide_*`, from `warn` by default); `OPENIDEA_LOG` in its environment is read only by
+  the test helper `devtab-server-stdio`;
 - its environment is the process's: `devtabd` makes its own environment the server's set (`setup::ServerEnv`: the
   fixed `PATH`, `HOME`, `TMPDIR`, `LANG`, `OPENIDEA_SERVER_HOME`, `OPENIDEA_SKIP_SHELL_ENV`, `OPENIDEA_LIFECYCLE_DONE`,
   `OPENIDEA_LOG`, `OPENIDEA_GIT` unless `[server] git = "direct"`, and the system's own `__CF_USER_TEXT_ENCODING`)

@@ -254,3 +254,22 @@
   files, links — and a change applies at once, without a restart; exceptions apply to names only, never to the
   secret places of open files. The page has no method for it. `devtab doctor` shows your additions and warns about
   an exception that takes names from a built-in pattern. Guide: `docs/guide/secrets.md`.
+- The debug log. `logs/server.log` and `logs/devtabd.stderr.log` no longer grow without a limit: the debug log
+  rotates and its folder keeps to a budget, and `devtabd.stderr.log` is created 0600 by `devtab init`, made 0600 when
+  `devtabd` starts and emptied then once it holds more than 1 MiB.
+- Changed: one debug log for `devtabd` and the server inside it, `logs/devtabd.log`, through one `tracing` subscriber
+  (the new crate `devtab-log`): JSON Lines by default (`ts`, `level`, `target`, `msg`, `pid`, then fields such as
+  `conn` and `call`, named as in the OpenTelemetry log model), or text. The companion's own records from `info`,
+  everything else from `warn`; at `debug`, a line `call finished` for every call of the page. `logs/server.log` is no
+  longer written. Every record is cleaned: no tokens, no values of fields named like secrets, no credentials in
+  addresses, paths only inside added projects (`p_<id>:<relative>`), the home folder `~`.
+- New: `logging.toml` next to `config.toml` sets the debug log — levels as `RUST_LOG` directives, the format, the
+  time, the sizes, which paths a record may hold, and a place for records from the extension (not accepted in this
+  version). Read again within seconds of an edit, at once after a `devtab log` command; a mistake in it never stops
+  the companion and is named by `devtab doctor`. `DEVTAB_LOG` overrides its directives for a `devtabd` run in a
+  terminal.
+- New commands: `devtab log status`, `devtab log level <directive>… | --reset`, `devtab log tail [-f] [--lines N]
+  [--level L] [--conn N] [--json]`, `devtab log path`, `devtab log init [--force]`, `devtab log clear [--yes]`.
+  `devtab doctor` says where the logs are, their size against the budget, every log file that is not 0600, the
+  levels in effect and what overrides them, the problems of `logging.toml`, and that records from the browser are
+  not accepted.
