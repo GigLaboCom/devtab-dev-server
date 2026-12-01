@@ -76,6 +76,24 @@ pub fn page_address(id: &str, token: &str) -> Option<String> {
         .then(|| format!("chrome-extension://{id}/{EXTENSION_PAGE}{OPEN_ROUTE}{token}"))
 }
 
+/// The page's own address, without an opening: `chrome-extension://<id>/src/app/index.html` (`devtab browser open`,
+/// the menu bar's "Open DevTab.Dev").
+pub fn home_address(id: &str) -> Option<String> {
+    valid_extension_id(id).then(|| format!("chrome-extension://{id}/{EXTENSION_PAGE}"))
+}
+
+/// The command line that opens the page itself: `--profile-directory=<folder>` and [`home_address`], each one
+/// argument; `None` when a part has not its shape.
+pub fn home_command_line(folder: &str, id: &str) -> Option<Vec<String>> {
+    if !valid_profile_folder(folder) {
+        return None;
+    }
+    Some(vec![
+        format!("--profile-directory={folder}"),
+        home_address(id)?,
+    ])
+}
+
 /// The arguments of the browser's command line: `--profile-directory=<folder>` and the page's address, each one
 /// argument; `None` when a part has not its shape.
 pub fn command_line(folder: &str, id: &str, token: &str) -> Option<Vec<String>> {
@@ -836,8 +854,8 @@ impl Supervisor {
         );
         if !self.browser_system().notify("DevTab.Dev", message) {
             tracing::info!(
-                "a message for the person was recorded, not shown: a system notification needs the companion's \
-                 application bundle"
+                "a message for the person waits, not shown yet: the menu bar program, which posts notifications, \
+                 is not running (`devtab menubar status`)"
             );
         }
     }
@@ -955,6 +973,36 @@ impl Supervisor {
         );
         self.tell(&message, "not-claimed");
         started("not-claimed", attempts, Some(message))
+    }
+
+    /// `devtab browser open` and the menu bar's "Open DevTab.Dev": the page itself in the browser and profile an
+    /// opening would start, by the same command line but for the address (no opening, no token, no claim to wait
+    /// for). Started once; what went wrong is answered, not notified — the person who asked sees the answer.
+    pub fn open_page(&self) -> Result<BrowserStart, Problem> {
+        let choice = self.choose_browser().and_then(|r| r.choice)?;
+        choice.check()?;
+        let args = home_command_line(&choice.folder, &choice.id)
+            .ok_or_else(|| Problem::ExtensionNotInProfile(choice.kind, choice.folder.clone()))?;
+        let launched = self.browser_system().launch(&choice.exe, &args);
+        self.journal.record_detail(
+            "companion",
+            "browser.start",
+            None,
+            if launched.is_ok() { "ok" } else { "failed" },
+            0,
+            Some(
+                json!({"browser": choice.kind.as_str(), "attempt": 1, "how": choice.how.as_str(),
+                        "extension": choice.holding.as_str(), "why": "page"}),
+            ),
+        );
+        launched.map_err(|_| Problem::NotStarted(choice.kind))?;
+        Ok(BrowserStart {
+            outcome: "started".into(),
+            attempts: 1,
+            browser: Some(choice.kind),
+            profile: Some(choice.folder),
+            message: None,
+        })
     }
 
     /// `devtab browser detect`.

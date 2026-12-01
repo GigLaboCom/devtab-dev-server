@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <!-- DevTab.Dev at 48 px (chrome://extensions): the master (icon-128.svg) without its small accents and without the glow, which at this size blur the sign more than they light it. -->
+  <defs>
+    <linearGradient id="bgGrad" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#18202B" />
+      <stop offset="100%" stop-color="#0B0F15" />
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="6" y1="64" x2="122" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00E5FF" />
+      <stop offset="52%" stop-color="#2AF598" />
+      <stop offset="100%" stop-color="#B4FF39" />
+    </linearGradient>
+    <linearGradient id="arrowGrad" x1="24" y1="64" x2="54" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00D4FF" />
+      <stop offset="100%" stop-color="#26F2C4" />
+    </linearGradient>
+    <linearGradient id="codeGrad" x1="52" y1="93" x2="100" y2="35" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1EF0CE" />
+      <stop offset="55%" stop-color="#7CFF5B" />
+      <stop offset="100%" stop-color="#B8FF33" />
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bgGrad)" stroke="url(#borderGrad)" stroke-width="4" />
+  <rect x="10.5" y="10.5" width="107" height="107" rx="23.5" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1" />
+  <g>
+    <path d="M24 59 H34 L27 52 L34 45 L53 64 L34 83 L27 76 L34 69 H24 Z" fill="url(#arrowGrad)" />
+    <polygon points="71,35 81.5,35 62.5,93 52,93" fill="url(#codeGrad)" />
+    <rect x="90" y="35" width="10" height="58" rx="2" fill="#A8FF38" />
+  </g>
+</svg>

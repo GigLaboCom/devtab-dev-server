@@ -20,3 +20,7 @@ pub const BROWSERS: &[(&str, &str)] = &[
 ];
 /// The folder inside a browser's profile folder that holds host manifests.
 pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
+/// The menu bar program inside its application bundle, relative to the folder of the companion's binaries (the
+/// state folder's `bin/`, or the build's `target/<profile>/`): the bundle gives its notifications a name and an icon.
+pub const MENU_BAR_IN_BIN: &str =
+    "helpers.noindex/DevTab.Dev Companion.app/Contents/MacOS/devtab-menubar";

@@ -4,15 +4,15 @@ use crate::cli::{
     AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
-    JournalArgs, LogArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs,
-    SecretsArgs, SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs,
-    TrustArgs, UntrustArgs, WhenClosedChoice,
+    JournalArgs, LogArgs, MenubarArgs, MenubarCommand, OpenArgs, PushAllowArgs, PushForgetArgs,
+    ReadOnlyArgs, RemoveArgs, SecretsArgs, SecretsCommand, ServerArgs, ServerCommand,
+    ServerGitMode, Shell, StatusArgs, TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
 use crate::install::{
-    companion_binary, found_browsers, manifest, manifest_path, origin_for, plist,
-    prepare_stderr_log, read_host_config, write_file,
+    companion_binary, found_browsers, manifest, manifest_path, menu_bar_plist, menu_bar_program,
+    origin_for, plist, prepare_stderr_log, read_host_config, write_file,
 };
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, PauseShown, PausedLine,
@@ -21,7 +21,7 @@ use devtab_companion_api::admin::{
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
 use devtab_companion_api::methods::{CreatedVia, LocationMode};
-use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL};
+use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL, MENU_BAR_LAUNCHD_LABEL};
 use devtab_server_client::pin::{SERVER_VERSION, UPSTREAM_COMMIT, UPSTREAM_REPOSITORY};
 use serde_json::Value;
 use std::os::unix::fs::MetadataExt;
@@ -147,6 +147,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Browser(a) => browser(&layout, &a),
         Command::Server(a) => server(&layout, &a),
         Command::Integrate(a) => integrate(&layout, &a),
+        Command::Menubar(a) => menubar(&layout, &a),
         Command::ResumeRequests => resume_requests(&layout),
         Command::Pause => pause(&layout),
         Command::Resume => resume(&layout),
@@ -1387,6 +1388,18 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
             print_browser_settings(&shown);
             Ok(())
         }
+        BrowserCommand::Open => {
+            use devtab_companion_api::admin::BrowserStart;
+            let started: BrowserStart = parse(admin(layout, &AdminRequest::BrowserOpen)?)?;
+            match (started.browser, started.profile) {
+                (Some(kind), Some(profile)) => println!(
+                    "Opened the DevTab.Dev page in {}, profile \"{profile}\".",
+                    kind.display_name()
+                ),
+                _ => println!("Opened the DevTab.Dev page."),
+            }
+            Ok(())
+        }
     }
 }
 
@@ -1656,8 +1669,13 @@ fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
 }
 
 fn launchctl_status(layout: &Layout) -> Option<bool> {
+    launchctl_loaded(layout, LAUNCHD_LABEL)
+}
+
+/// Whether launchd has the agent `label` loaded in this user's graphical session; `None` when it cannot be asked.
+fn launchctl_loaded(layout: &Layout, label: &str) -> Option<bool> {
     let uid = uid(layout)?;
-    run_launchctl(&["print".into(), format!("gui/{uid}/{LAUNCHD_LABEL}")]).ok()
+    run_launchctl(&["print".into(), format!("gui/{uid}/{label}")]).ok()
 }
 
 fn wait_for_companion(layout: &Layout, limit: Duration) -> bool {
@@ -1722,7 +1740,13 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
             println!("   the companion does not answer yet; check with `devtab doctor`");
         }
     }
-    println!("2. Browser host");
+    println!("2. Menu bar");
+    if a.no_menubar {
+        println!("   skipped (--no-menubar); later: devtab menubar on");
+    } else if let Err(Fail(_, m)) = menubar_on(layout, a.dry_run) {
+        println!("   not on: {m}");
+    }
+    println!("3. Browser host");
     match origin {
         Some(origin) => register_host(layout, &[origin], &[], a.dry_run, false)?,
         None => println!(
@@ -1730,7 +1754,7 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         ),
     }
     init_environment_and_questions(layout, a);
-    println!("6. State");
+    println!("7. State");
     if a.dry_run {
         println!("   (dry run: nothing was written or started)");
     } else {
@@ -1751,9 +1775,9 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
     Ok(())
 }
 
-/// Steps 3–5 of `init`: the environment, then — only with a terminal and without `--yes` — the questions.
+/// Steps 4–6 of `init`: the environment, then — only with a terminal and without `--yes` — the questions.
 fn init_environment_and_questions(layout: &Layout, a: &InitArgs) {
-    println!("3. Environment for git hooks");
+    println!("4. Environment for git hooks");
     if a.dry_run {
         println!(
             "   would run your login shell once, in your home folder, and keep PATH, LANG, LC_CTYPE and GNUPGHOME"
@@ -1776,7 +1800,7 @@ fn init_environment_and_questions(layout: &Layout, a: &InitArgs) {
         }
     }
     let ask = !a.yes && !a.dry_run && elevate::has_terminal();
-    println!("4. Trusted folder");
+    println!("5. Trusted folder");
     if ask {
         init_trust(layout);
     } else {
@@ -1784,7 +1808,7 @@ fn init_environment_and_questions(layout: &Layout, a: &InitArgs) {
             "   skipped (nothing is asked with --yes, --dry-run or without a terminal); later: devtab trust <folder>"
         );
     }
-    println!("5. This folder");
+    println!("6. This folder");
     let here = std::env::current_dir().ok();
     match here.filter(|h| h.join(".git").exists()) {
         Some(here) if ask => {
@@ -1812,7 +1836,7 @@ fn init_environment_and_questions(layout: &Layout, a: &InitArgs) {
     }
 }
 
-/// Step 4 of `init`: the question about a trusted folder; the answer goes through `devtab trust`'s rules.
+/// Step 5 of `init`: the question about a trusted folder; the answer goes through `devtab trust`'s rules.
 fn init_trust(layout: &Layout) {
     let Some(answer) = elevate::read_line(
         "   Trust all projects in a folder? (for example ~/work; Enter to skip): ",
@@ -1971,9 +1995,23 @@ fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
     register_host(layout, &origins, &a.browser_dir, a.dry_run, true)
 }
 
+/// Starts the menu bar program too when its agent is loaded and it is not running (after its Quit); nothing when it
+/// is off.
+fn start_menu_bar(layout: &Layout, uid: u32) {
+    if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
+        let _ = run_launchctl(&[
+            "kickstart".into(),
+            format!("gui/{uid}/{MENU_BAR_LAUNCHD_LABEL}"),
+        ]);
+    }
+}
+
 fn start(layout: &Layout) -> Done {
     if admin(layout, &AdminRequest::Status).is_ok() {
         println!("The companion is already running.");
+        if let Some(uid) = uid(layout) {
+            start_menu_bar(layout, uid);
+        }
         return Ok(());
     }
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
@@ -1985,6 +2023,7 @@ fn start(layout: &Layout) -> Done {
     }
     if wait_for_companion(layout, Duration::from_secs(10)) {
         println!("The companion is running.");
+        start_menu_bar(layout, uid);
         Ok(())
     } else {
         Err(fail(
@@ -2006,6 +2045,139 @@ fn stop(layout: &Layout) -> Done {
     } else {
         Err(fail(EXIT_FAILED, "the companion is still answering"))
     }
+}
+
+fn menubar(layout: &Layout, a: &MenubarArgs) -> Done {
+    match &a.command {
+        MenubarCommand::On(s) => menubar_on(layout, s.dry_run),
+        MenubarCommand::Off(s) => menubar_off(layout, s.dry_run),
+        MenubarCommand::Status => {
+            menubar_status(layout);
+            Ok(())
+        }
+    }
+}
+
+/// `devtab menubar on`, also step 2 of `init`: writes the agent dev.devtab.menubar for the program inside
+/// `DevTab.Dev Companion.app` and loads it, which starts the program now and at every login; loaded already, it is
+/// started again (a new build takes over).
+fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
+    let program = menu_bar_program(layout).ok_or_else(|| {
+        fail(
+            EXIT_FAILED,
+            "DevTab.Dev Companion.app is neither in the state folder's bin/helpers.noindex/ nor next to devtab: \
+             install the companion again (packaging/install-dev.sh)",
+        )
+    })?;
+    let path = layout.menu_bar_agent_plist();
+    let text = menu_bar_plist(layout, &program);
+    let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
+    let domain = format!("gui/{uid}");
+    if dry_run {
+        println!(
+            "   would write {}:\n{}",
+            layout.display(&path),
+            indent(&text)
+        );
+        println!(
+            "   would run: launchctl bootstrap {domain} {}",
+            layout.display(&path)
+        );
+        return Ok(());
+    }
+    write_file(&path, &text, 0o644)
+        .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
+    println!("   wrote {}", layout.display(&path));
+    if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
+        run_launchctl(&[
+            "kickstart".into(),
+            "-k".into(),
+            format!("{domain}/{MENU_BAR_LAUNCHD_LABEL}"),
+        ])?;
+        println!("   already loaded in launchd: started again");
+    } else if run_launchctl(&[
+        "bootstrap".into(),
+        domain.clone(),
+        path.to_string_lossy().into_owned(),
+    ])? {
+        println!("   loaded: launchctl bootstrap {domain}; the icon is in the menu bar");
+    } else {
+        return Err(fail(
+            EXIT_FAILED,
+            "launchctl bootstrap failed; is this a graphical session? (`devtab menubar status`)",
+        ));
+    }
+    println!("   To undo: devtab menubar off");
+    Ok(())
+}
+
+/// `devtab menubar off`: unloads the agent (the program ends) and removes its file.
+fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
+    let path = layout.menu_bar_agent_plist();
+    let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
+    let target = format!("gui/{uid}/{MENU_BAR_LAUNCHD_LABEL}");
+    let loaded = launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true);
+    let there = path.is_file();
+    if !loaded && !there {
+        println!("The menu bar program is off already.");
+        return Ok(());
+    }
+    if dry_run {
+        if loaded {
+            println!("would run: launchctl bootout {target}");
+        }
+        if there {
+            println!("would remove {}", layout.display(&path));
+        }
+        return Ok(());
+    }
+    if loaded && !run_launchctl(&["bootout".into(), target.clone()])? {
+        return Err(fail(
+            EXIT_FAILED,
+            format!("launchctl bootout {target} failed"),
+        ));
+    }
+    if there {
+        std::fs::remove_file(&path).map_err(|e| {
+            fail(
+                EXIT_FAILED,
+                format!("cannot remove {}: {e}", layout.display(&path)),
+            )
+        })?;
+    }
+    println!(
+        "The menu bar program is off: the icon is gone, and it does not start at login. To undo: devtab menubar on"
+    );
+    Ok(())
+}
+
+/// `devtab menubar status`.
+fn menubar_status(layout: &Layout) {
+    let path = layout.menu_bar_agent_plist();
+    let there = path.is_file();
+    println!(
+        "agent file   {}",
+        if there {
+            layout.display(&path)
+        } else {
+            "not there (off: `devtab menubar on`)".to_owned()
+        }
+    );
+    println!(
+        "launchd      {}",
+        match launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) {
+            Some(true) => format!("{MENU_BAR_LAUNCHD_LABEL} is loaded"),
+            Some(false) => format!("{MENU_BAR_LAUNCHD_LABEL} is not loaded"),
+            None => "launchctl cannot be run".to_owned(),
+        }
+    );
+    println!(
+        "program      {}",
+        menu_bar_program(layout).map_or_else(
+            || "DevTab.Dev Companion.app not found: install the companion again".to_owned(),
+            |p| layout.display(&p)
+        )
+    );
 }
 
 #[allow(clippy::unnecessary_wraps)] // every command returns `Done`

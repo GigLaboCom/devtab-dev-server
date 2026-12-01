@@ -29,8 +29,8 @@
 //!   (`integration`).
 //!
 //! Without `unsafe`: where the Chromium browsers keep their data and executables (`browsers`), starting a browser
-//! (`launch`, a process group of its own like git's) and telling the person (`notify`, recorded
-//! only in this version).
+//! (`launch`, a process group of its own like git's) and telling the person (`notify`: through the companion's menu
+//! bar program, whose application bundle posts the notification).
 
 #![allow(unsafe_code)]
 
@@ -883,24 +883,66 @@ pub mod integration {
     }
 }
 
-static NOTIFICATIONS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-
-/// Tells the person something outside the terminal. In this version the message is only recorded (the last 20,
-/// see [`recorded_notifications`]): a system notification needs the companion's application bundle, a later step.
-/// Returns whether it was shown.
-pub fn notify(title: &str, body: &str) -> bool {
-    let mut list = NOTIFICATIONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    list.push((title.to_owned(), body.to_owned()));
-    let over = list.len().saturating_sub(20);
-    list.drain(..over);
-    false
+/// The messages for the person the menu bar program has not taken yet, and when it last asked.
+struct Mailbox {
+    waiting: Vec<(std::time::Instant, String, String)>,
+    asked: Option<std::time::Instant>,
 }
 
-/// The messages [`notify`] recorded, oldest first.
+static MAILBOX: std::sync::Mutex<Mailbox> = std::sync::Mutex::new(Mailbox {
+    waiting: Vec::new(),
+    asked: None,
+});
+
+/// The menu bar program counts as there when it asked this recently (it asks every three seconds).
+const LISTENING: std::time::Duration = std::time::Duration::from_secs(10);
+/// A message not taken in this long is dropped: told late, it would be about something long over.
+const KEPT: std::time::Duration = std::time::Duration::from_secs(120);
+/// At most this many messages wait.
+const MAX_WAITING: usize = 20;
+
+fn mailbox() -> std::sync::MutexGuard<'static, Mailbox> {
+    MAILBOX
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Tells the person something outside the terminal. On macOS a notification comes from an application bundle, and
+/// the supervisor is a bare executable: the message waits here for the companion's menu bar program
+/// (`DevTab.Dev Companion.app`), which takes it with the request `menu-bar` every few seconds and posts it with
+/// `UNUserNotificationCenter` under the bundle's name and icon. Returns whether it will be shown: the menu bar
+/// program asked within the last ten seconds. Otherwise the message still waits two minutes (the last 20), for a
+/// menu bar program that starts meanwhile.
+pub fn notify(title: &str, body: &str) -> bool {
+    let now = std::time::Instant::now();
+    let mut m = mailbox();
+    m.waiting.push((now, title.to_owned(), body.to_owned()));
+    let over = m.waiting.len().saturating_sub(MAX_WAITING);
+    m.waiting.drain(..over);
+    m.asked
+        .is_some_and(|asked| now.saturating_duration_since(asked) <= LISTENING)
+}
+
+/// The messages waiting for the menu bar program, oldest first, taken: each is given once. Notes that the menu bar
+/// program asked.
+pub fn take_notifications() -> Vec<(String, String)> {
+    let now = std::time::Instant::now();
+    let mut m = mailbox();
+    m.asked = Some(now);
+    std::mem::take(&mut m.waiting)
+        .into_iter()
+        .filter(|(at, _, _)| now.saturating_duration_since(*at) <= KEPT)
+        .map(|(_, title, body)| (title, body))
+        .collect()
+}
+
+/// The messages waiting for the menu bar program, oldest first, left in place.
 pub fn recorded_notifications() -> Vec<(String, String)> {
-    NOTIFICATIONS.lock().map(|l| l.clone()).unwrap_or_default()
+    mailbox()
+        .waiting
+        .iter()
+        .map(|(_, title, body)| (title.clone(), body.clone()))
+        .collect()
 }
 
 /// A pipe neither end of which is close-on-exec, as a pipe or socket another thread has just made is for a moment
@@ -969,14 +1011,38 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    // One test for the whole mailbox: it belongs to the process, and tests run on threads of one process.
     #[test]
-    fn notify_only_records() {
+    fn notify_waits_for_the_menu_bar_program_which_takes_each_message_once() {
+        let _ = take_notifications();
+        mailbox().asked = None;
+        // Nobody asked yet: kept, not shown.
         assert!(!notify("DevTab.Dev", "a test message"));
         assert!(
             recorded_notifications()
                 .iter()
                 .any(|(_, b)| b == "a test message")
         );
+        let taken = take_notifications();
+        assert!(
+            taken
+                .iter()
+                .any(|(t, b)| t == "DevTab.Dev" && b == "a test message")
+        );
+        assert!(take_notifications().is_empty());
+        // The menu bar program asked just now: shown.
+        assert!(notify("DevTab.Dev", "a second message"));
+        // Too old to tell, or too many: dropped.
+        mailbox().waiting[0].0 = std::time::Instant::now()
+            .checked_sub(KEPT + std::time::Duration::from_secs(1))
+            .unwrap();
+        assert!(take_notifications().is_empty());
+        for n in 0..MAX_WAITING + 5 {
+            notify("DevTab.Dev", &format!("message {n}"));
+        }
+        let kept = take_notifications();
+        assert_eq!(kept.len(), MAX_WAITING);
+        assert_eq!(kept[0].1, "message 5");
     }
 
     #[test]

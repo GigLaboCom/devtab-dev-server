@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
+  <!-- DevTab.Dev, the toolbar mark (16 and 32 px): no glow, no small accents, a larger sign, every horizontal edge on the 16 px grid. -->
+  <defs>
+    <linearGradient id="b16" x1="0" y1="8" x2="16" y2="8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00E5FF" />
+      <stop offset="100%" stop-color="#B4FF39" />
+    </linearGradient>
+    <linearGradient id="g16" x1="7.5" y1="12" x2="11.1" y2="4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1EF0CE" />
+      <stop offset="100%" stop-color="#A8FF38" />
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="15" height="15" rx="3.5" fill="#11161D" stroke="url(#b16)" stroke-width="1" />
+  <path d="M2 7 H4 L3 6 L4 5 L7 8 L4 11 L3 10 L4 9 H2 Z" fill="#00E5FF" />
+  <polygon points="9.5,4 11.1,4 9.1,12 7.5,12" fill="url(#g16)" />
+  <rect x="12" y="4" width="2" height="8" rx="0.4" fill="#A8FF38" />
+</svg>

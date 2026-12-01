@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Repository tasks: generated documentation (docs/commands.md, docs/api.md, man pages, completions), the helper's application bundle, the lock file's seed when the server's commit is raised"
+description = "Repository tasks: generated documentation (docs/commands.md, docs/api.md, man pages, completions), the application bundles of the helper and the menu bar program with their icon, the lock file's seed when the server's commit is raised"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,7 @@ clap.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true
 toml.workspace = true
+resvg.workspace = true
 
 [lints]
 workspace = true

@@ -13,6 +13,7 @@ person's own git (below, "Committing"); and pushes the current branch with the p
 |---|---|---|
 | The extension's page | Chrome starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | Chrome allows only the extension ids in the host manifest; the relay checks the origin again; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
 | `devtab` in a terminal | `run/admin.sock` | same user; not sandboxed |
+| The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`) and answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
 | Finder's Open With | the helper `devtab-open` connects to `run/open.sock` | one request, "open this file"; only the helper (its executable's path in development builds); same user; not sandboxed (below, "Finder's Open With") |
 | A link `devtab://file/…` (any web page, message or program) | the system starts the helper in `DevTab.Dev Link.app`, which connects to `run/open.sock` | one request, "open this link"; the same checks of the helper; the link is only a request (below, "Links") |
 | Anything else | — | there is no TCP port; the sockets are 0600 in a 0700 folder |
@@ -419,8 +420,11 @@ companion's settings (`devtab browser set`) or what it finds itself.
   useless after the claim or two minutes.
 - **One repeat.** Not claimed within five seconds, a page of that extension that connected meanwhile is told, else the
   same command line runs once more; not claimed five seconds later, the person is told (what `devtab open` prints, a
-  journal line, and a notification — recorded only in this version: a system notification needs the companion's
-  application bundle).
+  journal line, and a notification, which the menu bar program posts: on macOS only an application bundle may, so the
+  supervisor keeps the message until the menu bar program takes it with `menu-bar`, two minutes at most).
+- **"Open DevTab.Dev"** (`devtab browser open`, the menu bar) starts the same browser and profile with the same two
+  arguments, the second the page's own address without an opening (`chrome-extension://<id>/src/app/index.html`);
+  nothing of a request reaches the command line, and a failure is answered, not notified.
 
 **What the companion reads of the browsers' data folders** (secret places for open files; read here only for this):
 the listing of a browser's data folder and `lstat` of each profile's `Preferences`, `Extensions/<id>` and

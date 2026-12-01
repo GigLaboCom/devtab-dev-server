@@ -81,6 +81,13 @@ pub enum Command {
     #[command(about = h::INTEGRATE_ABOUT, long_about = h::INTEGRATE_LONG, after_long_help = h::INTEGRATE_AFTER)]
     Integrate(IntegrateArgs),
     #[command(
+        about = h::MENUBAR_ABOUT,
+        long_about = h::MENUBAR_LONG,
+        after_long_help = h::MENUBAR_AFTER,
+        subcommand_required = true
+    )]
+    Menubar(MenubarArgs),
+    #[command(
         about = h::SERVER_ABOUT,
         long_about = h::SERVER_LONG,
         after_long_help = h::SERVER_AFTER,
@@ -137,6 +144,9 @@ pub struct InitArgs {
     /// Print what would be written and run, and change nothing
     #[arg(long)]
     pub dry_run: bool,
+    /// Do not put the companion's icon in the menu bar (`devtab menubar on` does it later)
+    #[arg(long)]
+    pub no_menubar: bool,
 }
 
 #[derive(Debug, Args)]
@@ -463,6 +473,47 @@ pub enum BrowserCommand {
         after_long_help = h::BROWSER_SHOW_AFTER
     )]
     Show,
+    #[command(
+        about = h::BROWSER_OPEN_ABOUT,
+        long_about = h::BROWSER_OPEN_LONG,
+        after_long_help = h::BROWSER_OPEN_AFTER
+    )]
+    Open,
+}
+
+#[derive(Debug, Args)]
+pub struct MenubarArgs {
+    #[command(subcommand)]
+    pub command: MenubarCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MenubarCommand {
+    #[command(
+        about = h::MENUBAR_ON_ABOUT,
+        long_about = h::MENUBAR_ON_LONG,
+        after_long_help = h::MENUBAR_ON_AFTER
+    )]
+    On(MenubarSwitchArgs),
+    #[command(
+        about = h::MENUBAR_OFF_ABOUT,
+        long_about = h::MENUBAR_OFF_LONG,
+        after_long_help = h::MENUBAR_OFF_AFTER
+    )]
+    Off(MenubarSwitchArgs),
+    #[command(
+        about = h::MENUBAR_STATUS_ABOUT,
+        long_about = h::MENUBAR_STATUS_LONG,
+        after_long_help = h::MENUBAR_STATUS_AFTER
+    )]
+    Status,
+}
+
+#[derive(Debug, Args)]
+pub struct MenubarSwitchArgs {
+    /// Print what would be written and run, and change nothing
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

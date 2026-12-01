@@ -2,8 +2,8 @@
 #
 # Development install of the companion for the current user: builds the release binaries (the server is inside
 # devtabd, built from its pinned source) and copies them into the companion's state folder. It does not register
-# anything with launchd, the browsers or Finder — `devtab init` and `devtab integrate on open-with|url` do that, when
-# you run them.
+# anything with launchd, the browsers or Finder — `devtab init` (with the menu bar program: `devtab menubar on`) and
+# `devtab integrate on open-with|url` do that, when you run them.
 #
 #   packaging/install-dev.sh [--no-build] [--dry-run]
 #
@@ -12,7 +12,8 @@
 #   ~/Library/Application Support/DevTab.Dev/bin/devtab-git -> devtab (the second name of devtab: the git of the
 #     server inside devtabd, `[server] git`, `devtab server git`)
 #   ~/Library/Application Support/DevTab.Dev/bin/helpers.noindex/DevTab.Dev Open.app and DevTab.Dev Link.app (the
-#     helpers of "Open With" and of links, not registered; Spotlight does not index a .noindex folder)
+#     helpers of "Open With" and of links, not registered; Spotlight does not index a .noindex folder) and
+#     DevTab.Dev Companion.app (the menu bar program, started by its launchd agent after `devtab menubar on`)
 #   ~/Library/Application Support/DevTab.Dev/bin/licenses/openidea-server/{LICENSE,NOTICE,THIRD_PARTY_LICENSES.md}
 #     (the licence and notices of the server inside devtabd)
 #   ~/.local/bin/devtab -> the devtab above
@@ -27,7 +28,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-build) build=0; shift ;;
     --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "install-dev: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -40,7 +41,7 @@ run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
 
 if [[ $build -eq 1 ]]; then
   run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtabd -p devtab-host -p devtab-cli \
-    -p devtab-open
+    -p devtab-open -p devtab-menubar
   run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release
 fi
 run mkdir -p "$bin" "$(dirname "$link")"
@@ -54,6 +55,7 @@ run rm -rf "$bin/helpers.noindex"
 run mkdir -p "$bin/helpers.noindex"
 run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Open.app" "$bin/helpers.noindex/"
 run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Link.app" "$bin/helpers.noindex/"
+run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Companion.app" "$bin/helpers.noindex/"
 run mkdir -p "$bin/licenses/openidea-server"
 for name in LICENSE NOTICE THIRD_PARTY_LICENSES.md; do
   run install -m 0644 "$root/licenses/openidea-server/$name" "$bin/licenses/openidea-server/$name"
@@ -68,3 +70,4 @@ echo "Next, once: devtab init --extension-id <id of the development extension, f
 echo "(If ~/.local/bin is not on your PATH, run $link instead of devtab.)"
 echo "Finder's Open With, when you want it: devtab integrate on open-with"
 echo "Links devtab://file/…, when you want them: devtab integrate on url"
+echo "The menu bar's icon is a step of devtab init; after an update, devtab menubar on starts the new one."

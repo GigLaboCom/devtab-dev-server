@@ -1,0 +1,28 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-menubar-off 1  "devtab-menubar-off " 
+.SH NAME
+devtab\-menubar\-off \- Take the companion\*(Aqs icon out of the menu bar
+.SH SYNOPSIS
+\fBdevtab menubar off\fR [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Unloads the launchd agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it does not start at the next login. The companion itself keeps running; its notifications then wait unshown (`devtab journal` lists them as browser.notify). Running `devtab init` again turns the icon back on unless you pass \-\-no\-menubar.
+.PP
+What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist is removed.
+.PP
+To undo: `devtab menubar on`.
+.SH OPTIONS
+.TP
+\fB\-\-dry\-run\fR
+Print what would be written and run, and change nothing
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab menubar off
+
+  See what would be removed, without removing anything:
+  $ devtab menubar off \-\-dry\-run
+
+Exit codes: 0 off; 1 launchd did not unload it, or the file could not be removed.

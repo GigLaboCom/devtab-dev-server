@@ -290,3 +290,26 @@
   browser reads `browser: …` as text, its fields `fields.<name>`. `devtab log status`, `devtab doctor` and `devtab
   status` say whether the extension's records are accepted, from which level, and how many were written and
   dropped.
+- New: the application icon. `DevTab.Dev Open.app`, `DevTab.Dev Link.app` and `DevTab.Dev Companion.app` carry
+  `AppIcon.icns`
+  (`CFBundleIconFile`), drawn from the product's mark — copies of its SVGs in `packaging/icons/` (`mark-128.svg`,
+  `mark-48.svg`, `mark-16.svg`) — by `xtask assemble-apps` with resvg, at 16 to 1024 pixels on Apple's grid for macOS
+  icons, and packed by `iconutil`. Nothing rendered is kept in the repository.
+- New: the companion's icon in the menu bar (D56). `devtab-menubar`, the menu bar program, in its own bundle
+  `DevTab.Dev Companion.app` (`LSUIElement`: no window, no Dock icon), started at login by the launchd agent
+  `dev.devtab.menubar`. The icon is the template image of `packaging/icons/companion-macos-template.svg`, lit while the
+  companion answers and dimmed when not; its menu shows the state in counts (the companion and its version, the
+  server, pages connected, writing paused, problems — never a project's name or a path) and offers Open DevTab.Dev,
+  Pause Writing or Resume Writing, Open Logs Folder, About DevTab.Dev Companion and Quit DevTab.Dev Companion (stops
+  the companion and the menu bar until the next login or `devtab start`). It talks to the supervisor only through
+  `admin.sock` with requests `devtab` has, and answers no confirmation. New commands `devtab menubar on|off|status`
+  (`--dry-run` for `on` and `off`); `devtab init` turns it on as its second step (`--no-menubar` skips it; the later
+  steps are renumbered 3–7); `devtab start` also starts it again after its Quit. `packaging/install-dev.sh` builds and
+  installs the bundle, `packaging/uninstall-dev.sh` takes the agent away. Guide: `docs/guide/menu-bar.md`.
+- New: notifications. `sys::notify` no longer only records: on macOS the supervisor keeps each message (two minutes
+  at most, the last 20) for the menu bar program, which takes them with the new request `menu-bar` every three
+  seconds and posts them with `UNUserNotificationCenter` as "DevTab.Dev" (macOS asks once whether it may). Without
+  the menu bar program they stay unshown, as before, and the journal's `browser.notify` lines keep them.
+- New: `devtab browser open` (request `browser-open`): the DevTab.Dev page itself in the browser and profile an opening
+  would start, by the same command line with the page's own address; the menu bar's "Open DevTab.Dev". New admin
+  request `menu-bar` (read-only, not journaled): the state for the menu bar and the messages to post.

@@ -1,0 +1,55 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-menubar 1  "devtab-menubar " 
+.SH NAME
+devtab\-menubar \- The companion\*(Aqs icon in the menu bar: its state, Open DevTab.Dev, pause, the logs, notifications
+.SH SYNOPSIS
+\fBdevtab menubar\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+The menu bar program (DevTab.Dev Companion.app, `devtab\-menubar`) puts the companion\*(Aqs icon in the menu bar. The icon is lit while the companion answers and dimmed when it does not. Its menu:
+.PP
+  the state            whether the companion and its server run, how many pages are connected, whether
+                       writing is paused, whether `devtab doctor` has problems to show — counts only,
+                       never a project\*(Aqs name or a path (screenshots, screen sharing)
+  Open DevTab.Dev      the extension\*(Aqs page in your browser (`devtab browser open`)
+  Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
+  Open Logs Folder     the companion\*(Aqs logs folder in Finder
+  About                versions and licences
+  Quit                 stops the companion (`devtab stop`) and the menu bar program until the next login
+                       or `devtab start`
+.PP
+It also shows the companion\*(Aqs notifications ("No DevTab.Dev page is open…"): on macOS a notification comes from an application, and the companion itself is not one. macOS asks once whether DevTab.Dev may send them.
+.PP
+It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same requests, and answers no confirmation.
+.PP
+  devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does it)
+  devtab menubar off      take it away
+  devtab menubar status   whether it is on
+.PP
+What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist (`on` writes it, `off` removes it).
+.PP
+To undo: `devtab menubar off`.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH SUBCOMMANDS
+.TP
+devtab\-menubar\-on(1)
+Put the companion\*(Aqs icon in the menu bar, now and at every login
+.TP
+devtab\-menubar\-off(1)
+Take the companion\*(Aqs icon out of the menu bar
+.TP
+devtab\-menubar\-status(1)
+Print whether the companion\*(Aqs icon is in the menu bar
+.TP
+devtab\-menubar\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH EXTRA
+Examples:
+  $ devtab menubar status
+  $ devtab menubar off
+  $ devtab menubar on
+
+Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage.

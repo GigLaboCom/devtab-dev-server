@@ -12,7 +12,7 @@ Each project you add is read\-only ("view") or writable ("mine"). In a writable 
 .PP
 Pushing from the page sends the current branch to its remote with your git and your credentials, and is the only time the companion uses the network. The first push of a project to a remote needs your permission: `devtab push\-allow` in the project\*(Aqs folder (the companion\*(Aqs window, in a later version).
 .PP
-It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside itself, in its restricted mode, and decides what the browser may do; `devtab\-host`, the relay Chrome starts for the extension; and `devtab`, this command line. Everything they keep is in ~/Library/Application Support/DevTab.Dev/.
+It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside itself, in its restricted mode, and decides what the browser may do; `devtab\-host`, the relay Chrome starts for the extension; and `devtab`, this command line. Two helpers sit beside them: `devtab\-open` for Finder\*(Aqs Open With and links devtab:// (`devtab integrate`), and the menu bar program `devtab\-menubar` (`devtab menubar`). Everything they keep is in ~/Library/Application Support/DevTab.Dev/.
 .PP
 Commands by group:
   Setting up:       init, install\-host
@@ -23,8 +23,9 @@ Commands by group:
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
   Secrets:          secrets list, secrets add, secrets except
-  Browser:          browser detect, browser set, browser show, integrate
+  Browser:          browser detect, browser set, browser show, browser open, integrate
   Running:          start, stop, status, pause, resume, resume\-requests, server git
+  Menu bar:         menubar on, menubar off, menubar status
   Diagnosing:       doctor (\-\-commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
   Shell:            completions
@@ -86,6 +87,9 @@ The browser `devtab open` starts when no DevTab.Dev page is open: find it, set i
 .TP
 devtab\-integrate(1)
 How the companion meets your system: Finder\*(Aqs Open With, links devtab://, and what happens when no DevTab.Dev page is open
+.TP
+devtab\-menubar(1)
+The companion\*(Aqs icon in the menu bar: its state, Open DevTab.Dev, pause, the logs, notifications
 .TP
 devtab\-server(1)
 The OpenIDEA server inside the companion: how it runs git

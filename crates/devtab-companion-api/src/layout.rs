@@ -123,6 +123,12 @@ impl Layout {
             .join(crate::platform::AGENT_DIR_IN_HOME)
             .join(format!("{}.plist", crate::LAUNCHD_LABEL))
     }
+    /// The menu bar program's launchd agent's property list (`devtab menubar on`).
+    pub fn menu_bar_agent_plist(&self) -> PathBuf {
+        self.home
+            .join(crate::platform::AGENT_DIR_IN_HOME)
+            .join(format!("{}.plist", crate::MENU_BAR_LAUNCHD_LABEL))
+    }
 
     /// `path` with `~/` for the home directory (paths outside it unchanged).
     pub fn display(&self, path: &Path) -> String {

@@ -83,7 +83,8 @@ To undo: devtab browser set --reset
 
 What you set is `[browser]` in `~/Library/Application Support/DevTab.Dev/config.toml`; what you leave out the
 companion finds by itself. `devtab browser show` prints the same lines without changing anything ("found by the
-companion" where nothing is set).
+companion" where nothing is set). `devtab browser open` — the menu bar's "Open DevTab.Dev" — starts that browser and
+profile on the extension's page itself, with no file to show ([the menu bar](menu-bar.md)).
 
 ## The extension in two profiles
 
@@ -132,8 +133,8 @@ and links. The setting is `[integration] when_closed` in `config.toml`; `devtab 
 `devtab browser show` print it.
 
 Where you are told: `devtab open` prints the sentence in your terminal. After Open With or a link there is no
-terminal, and this version cannot show a notification yet (that needs the companion's own application); the journal
-(`devtab journal`) has a line, and `devtab doctor` says what is wrong with the browser, the profile or the extension.
+terminal: the menu bar program shows it as a notification ([the menu bar](menu-bar.md); without it, nothing is
+shown); the journal (`devtab journal`) has a line, and `devtab doctor` says what is wrong with the browser, the profile or the extension.
 
 ## Messages, and what to do
 

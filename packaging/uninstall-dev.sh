@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Removes a development install: takes DevTab.Dev out of Finder's Open With and stops links devtab://
-# (`devtab integrate off all`), stops the companion, removes the browser host manifests, unloads and removes the
-# launchd agent, the binaries and the devtab link. The state — projects, the server's local history, the journal
+# (`devtab integrate off all`), takes the icon out of the menu bar (`devtab menubar off`), stops the companion,
+# removes the browser host manifests, unloads and removes the launchd agents, the binaries and the devtab link. The state — projects, the server's local history, the journal
 # and logs — stays unless --purge.
 #
 #   packaging/uninstall-dev.sh [--purge] [--dry-run]
@@ -24,15 +24,23 @@ done
 state="$HOME/Library/Application Support/DevTab.Dev"
 bin="$state/bin"
 plist="$HOME/Library/LaunchAgents/dev.devtab.companion.plist"
+menubar_plist="$HOME/Library/LaunchAgents/dev.devtab.menubar.plist"
 link="$HOME/.local/bin/devtab"
 label="gui/$(id -u)/dev.devtab.companion"
+menubar_label="gui/$(id -u)/dev.devtab.menubar"
 run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
 
 if [[ -x "$bin/devtab" ]]; then
   run "$bin/devtab" integrate off all || true
+  run "$bin/devtab" menubar off || true
   run "$bin/devtab" stop || true
   run "$bin/devtab" install-host --remove || true
 fi
+# Also without devtab (an older install, a half-removed one): the menu bar's agent, then the companion's.
+if launchctl print "$menubar_label" >/dev/null 2>&1; then
+  run launchctl bootout "$menubar_label" || true
+fi
+[[ -f "$menubar_plist" ]] && run rm -f "$menubar_plist"
 if launchctl print "$label" >/dev/null 2>&1; then
   run launchctl bootout "$label" || true
 fi

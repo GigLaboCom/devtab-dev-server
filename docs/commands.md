@@ -36,10 +36,15 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab browser detect`](#devtab-browser-detect)
   - [`devtab browser set`](#devtab-browser-set)
   - [`devtab browser show`](#devtab-browser-show)
+  - [`devtab browser open`](#devtab-browser-open)
 - [`devtab integrate`](#devtab-integrate)
   - [`devtab integrate status`](#devtab-integrate-status)
   - [`devtab integrate on`](#devtab-integrate-on)
   - [`devtab integrate off`](#devtab-integrate-off)
+- [`devtab menubar`](#devtab-menubar)
+  - [`devtab menubar on`](#devtab-menubar-on)
+  - [`devtab menubar off`](#devtab-menubar-off)
+  - [`devtab menubar status`](#devtab-menubar-status)
 - [`devtab server`](#devtab-server)
   - [`devtab server git`](#devtab-server-git)
 - [`devtab status`](#devtab-status)
@@ -87,8 +92,10 @@ version).
 
 It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside
 itself, in its restricted mode, and decides what the browser may do; `devtab-host`, the relay Chrome
-starts for the extension; and `devtab`, this command line. Everything they keep is in
-~/Library/Application Support/DevTab.Dev/.
+starts for the extension; and `devtab`, this command line. Two helpers sit beside them:
+`devtab-open` for Finder's Open With and links devtab:// (`devtab integrate`), and the menu bar
+program `devtab-menubar` (`devtab menubar`). Everything they keep is in ~/Library/Application
+Support/DevTab.Dev/.
 
 Commands by group:
   Setting up:       init, install-host
@@ -99,8 +106,9 @@ Commands by group:
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
   Secrets:          secrets list, secrets add, secrets except
-  Browser:          browser detect, browser set, browser show, integrate
+  Browser:          browser detect, browser set, browser show, browser open, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
+  Menu bar:         menubar on, menubar off, menubar status
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
   Shell:            completions
@@ -136,6 +144,8 @@ Commands:
                    it, show it
   integrate        How the companion meets your system: Finder's Open With, links devtab://, and
                    what happens when no DevTab.Dev page is open
+  menubar          The companion's icon in the menu bar: its state, Open DevTab.Dev, pause, the
+                   logs, notifications
   server           The OpenIDEA server inside the companion: how it runs git
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
@@ -180,24 +190,28 @@ One-time setup after installing; every step can be run again, and running init a
 Steps:
   1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and
   waits for it.
-  2. With --extension-id: registers the Native Messaging host for the extension in every browser
+  2. Puts the companion's icon in the menu bar (the same as `devtab menubar on`); --no-menubar skips
+  it.
+  3. With --extension-id: registers the Native Messaging host for the extension in every browser
   found
      (the same as `devtab install-host --dev --extension-id <id>`).
-  3. Captures the environment for git hooks from your login shell (the same as `devtab env capture`)
+  4. Captures the environment for git hooks from your login shell (the same as `devtab env capture`)
   and prints
      the PATH folders it took and the git it found.
-  4. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The
+  5. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The
   answer goes
      through the same rules as `devtab trust`, and for a folder other than the current one you type
      its name to
      confirm.
-  5. When run inside a git repository, offers to add it read-only (`devtab add`).
-  6. Prints the companion's state and what to do in the browser.
-With --yes, or without a terminal, steps 4 and 5 are skipped: nothing is asked.
+  6. When run inside a git repository, offers to add it read-only (`devtab add`).
+  7. Prints the companion's state and what to do in the browser.
+With --yes, or without a terminal, steps 5 and 6 are skipped: nothing is asked.
 
 What changes on this machine:
   ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl
   bootstrap`)
+  ~/Library/LaunchAgents/dev.devtab.menubar.plist     the menu bar program's agent, unless
+  --no-menubar
   <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with --extension-id, one per
   browser
   ~/Library/Application Support/DevTab.Dev/           the companion's state (created by devtabd);
@@ -210,8 +224,8 @@ LC_CTYPE and GNUPGHOME are kept.
 
 No window asks you anything: the command itself is your consent.
 
-To undo: `devtab untrust <folder>` and `devtab remove` for what step 4 and 5 added; `devtab
-install-host --remove`, then
+To undo: `devtab untrust <folder>` and `devtab remove` for what step 5 and 6 added; `devtab menubar
+off`; `devtab install-host --remove`, then
   launchctl bootout gui/$(id -u)/dev.devtab.companion
   rm ~/Library/LaunchAgents/dev.devtab.companion.plist
 (packaging/uninstall-dev.sh does all of it for a development install).
@@ -230,6 +244,9 @@ Options:
       --dry-run
           Print what would be written and run, and change nothing
 
+      --no-menubar
+          Do not put the companion's icon in the menu bar (`devtab menubar on` does it later)
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -245,6 +262,9 @@ Examples:
 
   Set up the agent only; register the browser later:
   $ devtab init
+
+  Without the icon in the menu bar:
+  $ devtab init --no-menubar --extension-id abcdefghijklmnopabcdefghijklmnop
 
 Exit codes: 0 set up; 1 a step failed (the others are reported); 2 wrong usage.
 ```
@@ -1324,6 +1344,7 @@ These commands show what it would start and let you choose.
   start
   devtab browser set      choose the browser, its executable, the profile, the extension
   devtab browser show     print what you set
+  devtab browser open     open the DevTab.Dev page itself there (the menu bar's "Open DevTab.Dev")
 
 Supported: Google Chrome, Microsoft Edge, Brave, Vivaldi, Chromium (not Arc). The companion starts
 only the browser's own executable — the one in /Applications or ~/Applications, or the one you set —
@@ -1343,6 +1364,7 @@ Commands:
           would start
   set     Choose the browser, its executable, the profile and the extension `devtab open` starts
   show    Print the browser settings and what happens when no page is open
+  open    Open the DevTab.Dev page in the browser and profile `devtab open` would start
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1353,6 +1375,7 @@ Examples:
   $ devtab browser detect
   $ devtab browser set --browser chrome --profile "Profile 1"
   $ devtab browser show
+  $ devtab browser open
 
 Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage; 3 refused; 4 the companion is
 not running.
@@ -1482,6 +1505,32 @@ Examples:
   $ devtab browser show
 
 Exit codes: 0 done; 4 the companion is not running.
+```
+
+### devtab browser open
+
+```text
+Starts the browser and profile `devtab browser detect` names — the same executable and the same
+--profile-directory=<the profile folder> as `devtab open` — on the extension's page itself,
+chrome-extension://<id>/src/app/index.html, with no file to show. A browser already running opens it
+in a new tab. The menu bar's "Open DevTab.Dev" does exactly this.
+
+Changes nothing on disk; it starts the browser (a line `browser.start` in the journal, without paths
+or profiles).
+
+To undo: close the tab.
+
+Usage: devtab browser open
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab browser open
+
+Exit codes: 0 the browser was started; 1 it was not (the message says why and what fixes it, as
+`devtab browser detect` would); 4 the companion is not running.
 ```
 
 ## devtab integrate
@@ -1733,6 +1782,144 @@ Examples:
 
 Exit codes: 0 done (also when it was off); 1 the helper could not be removed; 4 the companion is not
 running.
+```
+
+## devtab menubar
+
+```text
+The menu bar program (DevTab.Dev Companion.app, `devtab-menubar`) puts the companion's icon in the
+menu bar. The icon is lit while the companion answers and dimmed when it does not. Its menu:
+
+  the state            whether the companion and its server run, how many pages are connected,
+  whether
+                       writing is paused, whether `devtab doctor` has problems to show — counts
+                       only,
+                       never a project's name or a path (screenshots, screen sharing)
+  Open DevTab.Dev      the extension's page in your browser (`devtab browser open`)
+  Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
+  Open Logs Folder     the companion's logs folder in Finder
+  About                versions and licences
+  Quit                 stops the companion (`devtab stop`) and the menu bar program until the next
+  login
+                       or `devtab start`
+
+It also shows the companion's notifications ("No DevTab.Dev page is open…"): on macOS a notification
+comes from an application, and the companion itself is not one. macOS asks once whether DevTab.Dev
+may send them.
+
+It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same
+requests, and answers no confirmation.
+
+  devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does
+  it)
+  devtab menubar off      take it away
+  devtab menubar status   whether it is on
+
+What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist (`on` writes it, `off`
+removes it).
+
+To undo: `devtab menubar off`.
+
+Usage: devtab menubar <COMMAND>
+
+Commands:
+  on      Put the companion's icon in the menu bar, now and at every login
+  off     Take the companion's icon out of the menu bar
+  status  Print whether the companion's icon is in the menu bar
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab menubar status
+  $ devtab menubar off
+  $ devtab menubar on
+
+Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage.
+```
+
+### devtab menubar on
+
+```text
+Writes the launchd agent dev.devtab.menubar for DevTab.Dev Companion.app (in the state folder's
+bin/helpers.noindex/, where the install put it) and loads it: launchd starts the menu bar program
+now, at every login, and again if it fails — not after its own Quit. When it is loaded already, it
+is started again, so that a newly installed one takes over. `devtab init` does this as its second
+step.
+
+What changes on this machine:
+  ~/Library/LaunchAgents/dev.devtab.menubar.plist   the agent (loaded into launchd with `launchctl
+  bootstrap`)
+
+To undo: `devtab menubar off`.
+
+Usage: devtab menubar on [OPTIONS]
+
+Options:
+      --dry-run
+          Print what would be written and run, and change nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab menubar on
+
+  See what would be written, without writing anything:
+  $ devtab menubar on --dry-run
+
+Exit codes: 0 on; 1 the program is not installed, or launchd did not load it (a session without a
+desktop).
+```
+
+### devtab menubar off
+
+```text
+Unloads the launchd agent dev.devtab.menubar (the menu bar program ends) and removes its file, so
+that it does not start at the next login. The companion itself keeps running; its notifications then
+wait unshown (`devtab journal` lists them as browser.notify). Running `devtab init` again turns the
+icon back on unless you pass --no-menubar.
+
+What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist is removed.
+
+To undo: `devtab menubar on`.
+
+Usage: devtab menubar off [OPTIONS]
+
+Options:
+      --dry-run
+          Print what would be written and run, and change nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab menubar off
+
+  See what would be removed, without removing anything:
+  $ devtab menubar off --dry-run
+
+Exit codes: 0 off; 1 launchd did not unload it, or the file could not be removed.
+```
+
+### devtab menubar status
+
+```text
+Prints whether the agent file is there, whether launchd has it loaded, and where the menu bar
+program is. Changes nothing.
+
+Usage: devtab menubar status
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab menubar status
+
+Exit codes: 0 done.
 ```
 
 ## devtab server
@@ -2387,7 +2574,8 @@ Exit codes: 0 done; 1 nothing could be written; 2 wrong usage (a bad id).
 ```text
 Asks launchd to start the agent dev.devtab.companion (`launchctl kickstart`) and waits until it
 answers. The agent must be registered first (`devtab init`). The extension starts the companion the
-same way when it is not running.
+same way when it is not running. When the menu bar's icon is on (`devtab menubar on`) but gone after
+its Quit, it is started too.
 
 Changes nothing on disk.
 
@@ -2410,7 +2598,8 @@ Exit codes: 0 running; 1 it did not start (see `devtab doctor`).
 ```text
 Stops devtabd: it closes the server's input (the server's normal stop), waits for it, removes its
 sockets and exits. launchd does not restart it after a clean stop; it starts again at the next
-login, by `devtab start`, or when the extension connects.
+login, by `devtab start`, or when the extension connects. The menu bar's icon stays, dimmed (its
+Quit stops both).
 
 Changes nothing on disk except the removed sockets.
 

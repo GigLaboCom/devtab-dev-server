@@ -9,6 +9,7 @@ members = [
   "crates/devtab-host",
   "crates/devtab-cli",
   "crates/devtab-open",
+  "crates/devtab-menubar",
   "crates/devtab-probe",
   "xtask",
 ]
@@ -68,11 +69,22 @@ jiff = "=0.2.38"
 objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std"] }
+# The menu bar program only (crates/devtab-menubar, macOS): the status item and its menu (tray-icon and muda, MIT or
+# Apache-2.0, the tray of Tauri; the same crates do Linux's StatusNotifierItem and Windows' notification area later),
+# the system's notifications (UserNotifications) and the blocks their answers come in.
+tray-icon = { version = "=0.26.1", default-features = false }
+muda = { version = "=0.21.2", default-features = false }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std"] }
+block2 = { version = "=0.6.2", default-features = false, features = ["std"] }
+# SVG to pixels (Apache-2.0 or MIT), without text, fonts or raster images: the application icon of the bundles
+# (xtask assemble-apps) and the menu bar's template image (crates/devtab-menubar/build.rs), from packaging/icons/.
+resvg = { version = "=0.50.0", default-features = false }
 
 [workspace.lints.rust]
 # Forbidden in every crate but devtabd, which allows it in one audited module (src/sys/macos.rs, the macOS side of
-# its system boundary), devtab-open, which allows it in its Cocoa module (src/cocoa.rs), and devtab-fds, the sweep of
-# descriptors devtabd and devtab-git share (src/macos.rs); each other crate root forbids it again.
+# its system boundary), devtab-open and devtab-menubar, which allow it in their Cocoa modules (src/cocoa.rs), and
+# devtab-fds, the sweep of descriptors devtabd and devtab-git share (src/macos.rs); each other crate root forbids it
+# again.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

@@ -1,6 +1,7 @@
 Stops devtabd: it closes the server's input (the server's normal stop), waits for it, removes its
 sockets and exits. launchd does not restart it after a clean stop; it starts again at the next
-login, by `devtab start`, or when the extension connects.
+login, by `devtab start`, or when the extension connects. The menu bar's icon stays, dimmed (its
+Quit stops both).
 
 Changes nothing on disk except the removed sockets.
 

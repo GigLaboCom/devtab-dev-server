@@ -1,6 +1,7 @@
 //! `devtab` against a temporary `HOME` and stand-ins: a `launchctl` on `PATH` that records its arguments (and, for
-//! `bootstrap`, starts `devtabd` the way launchd would), browser profile folders under the temporary home. Nothing
-//! here touches the real launchd, browsers or `~/Library`.
+//! `bootstrap` of the companion's agent, starts `devtabd` the way launchd would; the menu bar's agent is only noted
+//! as loaded), browser profile folders under the temporary home, a stand-in menu bar program in the state folder's
+//! `bin/`. Nothing here touches the real launchd, browsers or `~/Library`.
 
 #![allow(
     clippy::unwrap_used,
@@ -49,12 +50,12 @@ impl Home {
         )
         .unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // The stand-in launchctl: records every call; like launchd, `bootstrap` loads the agent once (and starts
-        // devtabd, which never looks at the machine's browsers: an applications folder of its own), and `print`
-        // answers whether it is loaded.
+        // The stand-in launchctl: records every call; like launchd, `bootstrap` loads an agent once (the companion's
+        // starts devtabd, which never looks at the machine's browsers: an applications folder of its own; the menu
+        // bar's starts nothing), `bootout` unloads the menu bar's, and `print` answers whether one is loaded.
         let devtabd = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd");
         let stand_in = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  print) [ -e '{loaded}' ] ;;\n  *) exit 0 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  print) case \"$2\" in *menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
             log = dir.join("launchctl.log").display(),
             loaded = dir.join("loaded").display(),
             home = dir.join("home").display(),
@@ -68,6 +69,13 @@ impl Home {
             std::fs::Permissions::from_mode(0o755),
         )
         .unwrap();
+        // The menu bar program, where an install puts it (never run: the menu bar's agent starts nothing here).
+        let program = dir
+            .join("home/Library/Application Support/DevTab.Dev/bin")
+            .join(devtab_companion_api::platform::MENU_BAR_IN_BIN);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         Self { dir }
     }
 
@@ -224,7 +232,8 @@ fn init_registers_the_agent_through_launchctl_and_the_companion_answers() {
         "{plist}"
     );
     let calls = h.launchctl_calls();
-    assert_eq!(calls.matches("bootstrap").count(), 1, "{calls}");
+    // The companion's agent, and the menu bar's.
+    assert_eq!(calls.matches("bootstrap").count(), 2, "{calls}");
     let uid = std::fs::metadata(h.home())
         .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
         .unwrap();
@@ -248,7 +257,7 @@ fn init_registers_the_agent_through_launchctl_and_the_companion_answers() {
     assert!(again.status.success(), "{}", text(&again));
     assert_eq!(
         h.launchctl_calls().matches("bootstrap").count(),
-        1,
+        2,
         "a loaded agent is not loaded again"
     );
     let status = h.devtab(&["status"], &h.home());
@@ -266,10 +275,11 @@ fn init_yes_without_a_terminal_sets_up_captures_asks_nothing_and_is_idempotent()
     assert!(first.status.success(), "{t}");
     for step in [
         "1. Background agent",
-        "3. Environment for git hooks",
-        "4. Trusted folder",
-        "5. This folder",
-        "6. State",
+        "2. Menu bar",
+        "4. Environment for git hooks",
+        "5. Trusted folder",
+        "6. This folder",
+        "7. State",
     ] {
         assert!(t.contains(step), "{step}: {t}");
     }
@@ -293,14 +303,14 @@ fn init_yes_without_a_terminal_sets_up_captures_asks_nothing_and_is_idempotent()
     // Again: the agent is not loaded twice, nothing breaks, the same environment.
     let second = h.devtab(&["init", "--yes"], &project);
     assert!(second.status.success(), "{}", text(&second));
-    assert_eq!(h.launchctl_calls().matches("bootstrap").count(), 1);
+    assert_eq!(h.launchctl_calls().matches("bootstrap").count(), 2);
     let again = std::fs::read_to_string(h.state().join("config.toml")).unwrap();
     let path_lines = |c: &str| c.lines().filter(|l| l.contains("/opt/fake/bin")).count();
     assert_eq!(path_lines(&config), path_lines(&again));
     // Without --yes and without a terminal: the same, nothing asked.
     let third = h.devtab(&["init"], &project);
     assert!(
-        text(&third).contains("4. Trusted folder\n   skipped"),
+        text(&third).contains("5. Trusted folder\n   skipped"),
         "{}",
         text(&third)
     );
@@ -793,4 +803,78 @@ fn the_debug_log_is_set_by_logging_toml_while_the_companion_runs() {
     );
     let companion = text(&h.devtab(&["status"], &h.home()));
     assert!(companion.contains("page logs  off"), "{companion}");
+}
+
+#[test]
+fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bundle() {
+    let h = Home::new("menubar");
+    let plist = h
+        .home()
+        .join("Library/LaunchAgents/dev.devtab.menubar.plist");
+    let uid = std::fs::metadata(h.home())
+        .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+        .unwrap();
+    // A dry run writes and loads nothing.
+    let dry = h.devtab(&["menubar", "on", "--dry-run"], &h.home());
+    assert!(dry.status.success(), "{}", text(&dry));
+    assert!(
+        text(&dry).contains("would run: launchctl bootstrap"),
+        "{}",
+        text(&dry)
+    );
+    assert!(!plist.exists());
+    assert!(!h.launchctl_calls().contains("bootstrap"));
+    let off = h.devtab(&["menubar", "status"], &h.home());
+    assert!(text(&off).contains("not there"), "{}", text(&off));
+    // On: the agent names the program inside its bundle, in the graphical session; loaded once.
+    let on = h.devtab(&["menubar", "on"], &h.home());
+    assert!(on.status.success(), "{}", text(&on));
+    let agent = std::fs::read_to_string(&plist).unwrap();
+    assert!(
+        agent.contains("helpers.noindex/DevTab.Dev Companion.app/Contents/MacOS/devtab-menubar")
+            && agent.contains("<string>Aqua</string>")
+            && agent.contains("<string>dev.devtab.menubar</string>"),
+        "{agent}"
+    );
+    assert!(
+        h.launchctl_calls()
+            .contains(&format!("bootstrap gui/{uid} {}", plist.display())),
+        "{}",
+        h.launchctl_calls()
+    );
+    let status = h.devtab(&["menubar", "status"], &h.home());
+    assert!(
+        text(&status).contains("dev.devtab.menubar is loaded"),
+        "{}",
+        text(&status)
+    );
+    // On again: started again (a new build takes over), not loaded twice.
+    assert!(h.devtab(&["menubar", "on"], &h.home()).status.success());
+    let calls = h.launchctl_calls();
+    assert_eq!(calls.matches("bootstrap").count(), 1, "{calls}");
+    assert!(
+        calls.contains(&format!("kickstart -k gui/{uid}/dev.devtab.menubar")),
+        "{calls}"
+    );
+    // Off: unloaded and removed; off again says so.
+    let off = h.devtab(&["menubar", "off"], &h.home());
+    assert!(off.status.success(), "{}", text(&off));
+    assert!(!plist.exists());
+    assert!(
+        h.launchctl_calls()
+            .contains(&format!("bootout gui/{uid}/dev.devtab.menubar")),
+        "{}",
+        h.launchctl_calls()
+    );
+    let again = h.devtab(&["menubar", "off"], &h.home());
+    assert!(text(&again).contains("off already"), "{}", text(&again));
+    // `init --no-menubar` leaves it off.
+    let init = h.devtab(&["init", "--yes", "--no-menubar"], &h.home());
+    assert!(init.status.success(), "{}", text(&init));
+    assert!(
+        text(&init).contains("skipped (--no-menubar)"),
+        "{}",
+        text(&init)
+    );
+    assert!(!plist.exists());
 }

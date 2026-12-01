@@ -4,8 +4,8 @@
   DevTab.Dev Link.app: the helper of links (crates/devtab-open, the same executable as DevTab.Dev Open.app). It
   declares the URL scheme devtab and no document types, so it is never in Finder's Open With; LSUIElement keeps it out
   of the Dock and shows no window. A link is only a request: the companion decides what it opens. The xtask
-  assemble-apps fills in the version and builds the bundle; `devtab integrate on url` copies it into place and
-  registers it.
+  assemble-apps fills in the version, draws AppIcon.icns (the product's mark, packaging/icons/) and builds the
+  bundle; `devtab integrate on url` copies it into place and registers it.
 -->
 <plist version="1.0">
 <dict>
@@ -15,6 +15,8 @@
 	<string>DevTab.Dev</string>
 	<key>CFBundleExecutable</key>
 	<string>devtab-open</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.devtab.link</string>
 	<key>CFBundleInfoDictionaryVersion</key>
