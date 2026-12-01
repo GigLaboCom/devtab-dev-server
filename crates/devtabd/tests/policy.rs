@@ -3646,18 +3646,12 @@ mod pause {
         h.sup.pause_writes(devtabd::pause::PausedBy::Browser);
         let restart = || {
             let clock: Arc<dyn Clock> = h.clock.clone();
-            let log = Arc::new(devtabd::journal::DebugLog::new(
-                &h.sup.layout.logs(),
-                clock.clone(),
-                false,
-            ));
             let config = devtabd::state::lock(&h.sup.config).clone();
             devtabd::state::Supervisor::new(
                 h.sup.layout.clone(),
                 config,
                 FakeServer::new(),
                 clock,
-                log,
                 None,
             )
         };
@@ -4073,5 +4067,387 @@ mod secret_names {
             "{lines:?}"
         );
         assert!(lines.iter().all(|l| !l.contains("vault")), "{lines:?}");
+    }
+}
+
+/// The page's diagnostics (`log.write`, gate of the logs): only while the person accepts them; one rate for the whole
+/// companion however many connections (S16); nothing below the disk floor; nothing a record holds forges a line or
+/// names another connection (S13, S17); never the journal.
+mod browser_log {
+    use super::*;
+    use common::Page;
+    use devtab_log::config::{Format, LogConfig};
+
+    const VISIT: &str = "v8Kq2Lr0";
+
+    fn on(h: &Harness, change: impl FnOnce(&mut LogConfig)) {
+        let mut c = LogConfig::default();
+        c.browser.accept = true;
+        change(&mut c);
+        h.sup.browser_log.apply(&c, &c.directives);
+    }
+
+    fn off(h: &Harness) {
+        let c = LogConfig::default();
+        h.sup.browser_log.apply(&c, &c.directives);
+    }
+
+    fn record(level: &str, msg: &str) -> Value {
+        json!({"t": 1_796_145_327_402_u64, "level": level, "cat": "projects.autosave", "msg": msg, "ctx": "page"})
+    }
+
+    fn batch(records: Vec<Value>) -> Value {
+        json!({"visit": VISIT, "records": records})
+    }
+
+    fn text(h: &Harness) -> String {
+        std::fs::read_to_string(h.sup.browser_log.path()).unwrap_or_default()
+    }
+
+    fn lines(h: &Harness) -> Vec<Value> {
+        text(h)
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn state(h: &Harness) -> Value {
+        h.result("companion.state", json!({}))["log"].clone()
+    }
+
+    fn offered(h: &Harness) -> bool {
+        h.sup.offered_methods().contains(&"log.write".to_owned())
+    }
+
+    #[test]
+    fn while_off_the_method_is_absent_and_refused() {
+        let h = Harness::new("log-off");
+        assert!(!offered(&h));
+        assert_eq!(state(&h), json!({"browser": "off"}));
+        let e = h.error("log.write", batch(vec![record("error", "a")]));
+        assert_eq!(e.code, ErrorCode::UnknownMethod);
+        assert_eq!(e.data.unwrap()["method"], "log.write");
+        assert!(!h.sup.browser_log.path().exists());
+        // Turned on by the person: listed, taken, and the state names the level.
+        on(&h, |_| {});
+        assert!(offered(&h));
+        assert_eq!(state(&h), json!({"browser": "warn"}));
+        let r = h.result("log.write", batch(vec![record("error", "a")]));
+        assert_eq!(
+            r,
+            json!({"accepted": 1, "dropped": 0, "level": "warn", "retryAfterMs": null})
+        );
+        // Off again: refused at once on the open connection, nothing more written.
+        off(&h);
+        assert_eq!(
+            h.code("log.write", batch(vec![record("error", "b")])),
+            "unknown-method"
+        );
+        assert!(!offered(&h));
+        assert_eq!(lines(&h).len(), 1);
+        assert!(h.server.calls().is_empty());
+    }
+
+    #[test]
+    fn ten_connections_get_no_more_than_the_rate_of_the_whole_companion() {
+        let h = Harness::new("log-rate");
+        on(&h, |c| c.browser.records_per_minute = 60);
+        let pages: Vec<Page> = (2..12).map(|id| h.page(id, None)).collect();
+        let mut accepted = 0;
+        let mut refused = 0;
+        for page in &pages {
+            let records = (0..10).map(|i| record("warn", &format!("m{i}"))).collect();
+            match page.call("log.write", batch(records)) {
+                ServerFrame::Result { result, .. } => {
+                    accepted += result["accepted"].as_u64().unwrap();
+                    if result["dropped"].as_u64().unwrap() > 0 {
+                        assert!(result["retryAfterMs"].as_u64().unwrap() >= 1000, "{result}");
+                    }
+                }
+                ServerFrame::Error { error, .. } => {
+                    assert_eq!(error.code, ErrorCode::RateLimited);
+                    assert!(error.data.unwrap()["retryAfterMs"].as_u64().unwrap() >= 1000);
+                    refused += 1;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(accepted, 60);
+        assert_eq!(refused, 4);
+        assert_eq!(lines(&h).len(), 60);
+        // Each record names the connection it came on.
+        let conns: std::collections::BTreeSet<u64> = lines(&h)
+            .iter()
+            .map(|r| r["conn"].as_u64().unwrap())
+            .collect();
+        assert_eq!(conns, (2..8).collect());
+        // Time refills it for everyone together: a second later, one record.
+        h.clock.advance(1000);
+        let r = pages[9].result(
+            "log.write",
+            batch(vec![record("warn", "a"), record("warn", "b")]),
+        );
+        assert_eq!(
+            (r["accepted"].as_u64(), r["dropped"].as_u64()),
+            (Some(1), Some(1))
+        );
+    }
+
+    #[test]
+    fn below_the_disk_floor_nothing_is_written() {
+        let h = Harness::with_config("log-disk", |c| c.limits.disk_floor_bytes = u64::MAX);
+        on(&h, |_| {});
+        let e = h.error(
+            "log.write",
+            batch(vec![record("error", "a"), record("error", "b")]),
+        );
+        assert_eq!(e.code, ErrorCode::DiskLow);
+        assert!(!h.sup.browser_log.path().exists());
+        assert_eq!(h.sup.browser_log.totals().0.disk, 2);
+    }
+
+    #[test]
+    fn long_texts_and_control_characters_cannot_forge_a_line() {
+        let h = Harness::new("log-forge");
+        on(&h, |_| {});
+        let forged = "saved\n{\"ts\":\"x\",\"level\":\"error\",\"target\":\"devtabd::api\",\"msg\":\"forged\"}\r\u{1b}[31m\u{202E}gpj.exe\u{200B}\u{2066}";
+        let mut long = record("error", &"é".repeat(300));
+        long["fields"] = json!({"note": format!("a\tb\r\nc{}", "x".repeat(300)), "ok": true, "n": -1.5, "none": null});
+        let r = h.result("log.write", batch(vec![record("warn", forged), long]));
+        assert_eq!(
+            (r["accepted"].as_u64(), r["dropped"].as_u64()),
+            (Some(2), Some(0))
+        );
+        let written = text(&h);
+        assert_eq!(written.lines().count(), 2, "{written}");
+        for bad in ['\r', '\u{1b}', '\u{202E}', '\u{200B}', '\u{2066}'] {
+            assert!(!written.contains(bad), "{bad:?} in {written}");
+        }
+        let records = lines(&h);
+        assert_eq!(records[0]["target"], "browser");
+        assert_eq!(records[0]["level"], "warn");
+        assert_eq!(records[0]["msg"], forged);
+        assert!(records[0].get("cut").is_none());
+        assert_eq!(records[1]["cut"], true);
+        assert_eq!(records[1]["msg"].as_str().unwrap().chars().count(), 200);
+        let note = records[1]["fields"]["note"].as_str().unwrap();
+        assert_eq!(note.chars().count(), 200);
+        assert!(note.starts_with("a\tb\r\nc"));
+        assert_eq!(records[1]["fields"]["ok"], true);
+        assert_eq!(records[1]["fields"]["n"], -1.5);
+        assert!(records[1]["fields"]["none"].is_null());
+        // As text: one line each, marked as the browser's, the characters written \u{…}.
+        on(&h, |c| c.format = Format::Text);
+        h.result("log.write", batch(vec![record("warn", forged)]));
+        let last = text(&h).lines().last().unwrap().to_owned();
+        assert!(
+            last.contains(" WARN  browser: saved\\u{a}{\"ts\""),
+            "{last}"
+        );
+        assert!(
+            last.contains("\\u{d}\\u{1b}[31m\\u{202e}gpj.exe\\u{200b}\\u{2066}"),
+            "{last}"
+        );
+        assert!(!last.contains(" devtabd::api "), "{last}");
+    }
+
+    #[test]
+    fn a_record_cannot_name_its_connection_or_its_source() {
+        let h = Harness::new("log-conn");
+        on(&h, |_| {});
+        let page = h.page(5, None);
+        let mut conn = record("warn", "conn");
+        conn["conn"] = json!(99);
+        let mut src = record("warn", "src");
+        src["src"] = json!("companion");
+        let mut target = record("warn", "target");
+        target["target"] = json!("devtabd::api");
+        let mut in_fields = record("warn", "in fields");
+        in_fields["fields"] = json!({"conn": 99, "src": "companion"});
+        let r = page.result("log.write", batch(vec![conn, src, target, in_fields]));
+        assert_eq!(
+            (r["accepted"].as_u64(), r["dropped"].as_u64()),
+            (Some(1), Some(3))
+        );
+        let records = lines(&h);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["conn"], 5);
+        assert_eq!(records[0]["src"], "browser");
+        assert_eq!(records[0]["fields"]["conn"], 99);
+        // `devtab log tail --conn 99` does not show it; `--conn 5` does.
+        let raw = text(&h);
+        let raw = raw.lines().next().unwrap();
+        let shown = devtab_log::read::line(raw);
+        assert_eq!(shown.conn, Some(5));
+        assert!(
+            shown.shown.contains(" browser: in fields "),
+            "{}",
+            shown.shown
+        );
+        assert!(shown.shown.contains(" fields.conn=99"), "{}", shown.shown);
+        for (conn, kept) in [(99, false), (5, true)] {
+            let filter = devtab_log::read::Filter {
+                level: None,
+                conn: Some(conn),
+            };
+            assert_eq!(filter.keeps(&shown), kept, "{conn}");
+        }
+    }
+
+    #[test]
+    fn a_misshapen_record_is_dropped_and_a_misshapen_batch_refused() {
+        let h = Harness::new("log-shape");
+        on(&h, |_| {});
+        let with = |key: &str, value: Value| {
+            let mut r = record("warn", key);
+            r[key] = value;
+            r
+        };
+        let many: serde_json::Map<String, Value> =
+            (0..13).map(|i| (format!("f{i}"), json!(i))).collect();
+        let mut no_ctx = record("warn", "no ctx");
+        no_ctx.as_object_mut().unwrap().remove("ctx");
+        let bad = vec![
+            with("cat", json!("Projects")),
+            with("cat", json!("a.b.c.d.e")),
+            with("level", json!("fatal")),
+            with("ctx", json!("devtools")),
+            with("fields", json!({"Bad": 1})),
+            with("fields", json!({"nested": {"a": 1}})),
+            with("fields", json!({"list": [1]})),
+            with("fields", Value::Object(many)),
+            with("t", json!(-1)),
+            no_ctx,
+            json!("not a record"),
+        ];
+        let count = bad.len() as u64;
+        let mut all = bad;
+        all.push(record("warn", "good"));
+        let r = h.result("log.write", batch(all));
+        assert_eq!(
+            (r["accepted"].as_u64(), r["dropped"].as_u64()),
+            (Some(1), Some(count))
+        );
+        assert_eq!(lines(&h).len(), 1);
+        assert_eq!(h.sup.browser_log.totals().0.shape, count);
+        // The batch itself: refused whole, nothing written.
+        let fifty_one = (0..51).map(|_| record("warn", "x")).collect::<Vec<_>>();
+        let big = (0..50)
+            .map(|_| {
+                let mut r = record("warn", &"x".repeat(200));
+                r["fields"] = json!({"a": "y".repeat(200), "b": "z".repeat(200)});
+                r
+            })
+            .collect::<Vec<_>>();
+        for (params, field) in [
+            (batch(vec![]), "records"),
+            (batch(fifty_one), "records"),
+            (batch(big), "records"),
+            (
+                json!({"visit": "short", "records": [record("warn", "x")]}),
+                "visit",
+            ),
+            (
+                json!({"visit": "v8Kq2/Lr0", "records": [record("warn", "x")]}),
+                "visit",
+            ),
+            (
+                json!({"visit": VISIT, "records": [record("warn", "x")], "conn": 1}),
+                "conn",
+            ),
+            (json!({"records": [record("warn", "x")]}), "visit"),
+        ] {
+            let e = h.error("log.write", params.clone());
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{params}");
+            assert_eq!(e.data.unwrap()["field"], field, "{params}");
+        }
+        assert_eq!(lines(&h).len(), 1);
+    }
+
+    #[test]
+    fn the_answer_names_the_level_and_nothing_below_it_is_written() {
+        let h = Harness::new("log-level");
+        on(&h, |_| {});
+        let r = h.result(
+            "log.write",
+            batch(vec![
+                record("debug", "d"),
+                record("info", "i"),
+                record("warn", "w"),
+            ]),
+        );
+        assert_eq!(r["level"], "warn");
+        assert_eq!(
+            (r["accepted"].as_u64(), r["dropped"].as_u64()),
+            (Some(1), Some(2))
+        );
+        // A directive naming the browser makes it stricter; the bare level does not count.
+        let mut c = LogConfig::default();
+        c.browser.accept = true;
+        c.browser.level = "debug".into();
+        h.sup.browser_log.apply(&c, "error,browser=error");
+        assert_eq!(state(&h), json!({"browser": "error"}));
+        let r = h.result(
+            "log.write",
+            batch(vec![record("warn", "w"), record("error", "e")]),
+        );
+        assert_eq!(r["level"], "error");
+        assert_eq!(r["accepted"], 1);
+        h.sup.browser_log.apply(&c, "error");
+        assert_eq!(state(&h), json!({"browser": "debug"}));
+        let msgs: Vec<Value> = lines(&h).iter().map(|r| r["msg"].clone()).collect();
+        assert_eq!(msgs, [json!("w"), json!("e")]);
+    }
+
+    #[test]
+    fn paths_and_secrets_are_cleaned_and_a_path_in_the_message_is_hidden() {
+        let h = Harness::new("log-clean");
+        on(&h, |_| {});
+        let inside = h.root.join("src/app.txt");
+        let mut r = record(
+            "warn",
+            &format!(
+                "save of {} failed with ghp_abcdefghijklmnopqrstuvwxyz0123",
+                inside.display()
+            ),
+        );
+        r["fields"] = json!({
+            "file": inside.display().to_string(),
+            "home": h.home().join("notes/x.md").display().to_string(),
+            "url": "https://user:hunter2@example.invalid/x",
+            "authToken": "abc",
+            "password": 5,
+        });
+        h.result("log.write", batch(vec![r]));
+        let rec = &lines(&h)[0];
+        assert_eq!(rec["msg"], "save of <path> failed with ***");
+        let f = &rec["fields"];
+        assert_eq!(f["file"], format!("{PROJECT}:src/app.txt"));
+        assert_eq!(f["home"], "<path>");
+        assert_eq!(f["url"], "https://***@example.invalid/x");
+        assert_eq!(f["authToken"], "***");
+        assert_eq!(f["password"], "***");
+        assert!(!text(&h).contains(h.home().to_str().unwrap()));
+    }
+
+    #[test]
+    fn the_journal_never_records_the_page_diagnostics() {
+        let h = Harness::new("log-journal");
+        on(&h, |c| c.browser.records_per_minute = 1);
+        h.result(
+            "log.write",
+            batch(vec![record("warn", "a"), record("warn", "b")]),
+        );
+        assert_eq!(
+            h.code("log.write", batch(vec![record("warn", "c")])),
+            "rate-limited"
+        );
+        assert_eq!(h.code("log.write", batch(vec![])), "invalid-params");
+        let journal = h.journal().join("\n");
+        assert!(!journal.contains("log.write"), "{journal}");
+        // What was dropped is counted for the summary of the debug log, not written record by record.
+        let (dropped, written) = h.sup.browser_log.totals();
+        assert_eq!((dropped.rate, written), (1, 1));
+        assert_eq!(lines(&h).len(), 1);
     }
 }

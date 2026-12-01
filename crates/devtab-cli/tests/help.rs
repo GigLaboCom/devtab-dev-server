@@ -219,6 +219,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "integrate",
         "journal",
         "list",
+        "log",
         "open",
         "pause",
         "push-allow",
@@ -259,7 +260,14 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "integrate status",
             "integrate on",
             "integrate off",
-            "server git"
+            "server git",
+            "log status",
+            "log level",
+            "log tail",
+            "log browser",
+            "log path",
+            "log init",
+            "log clear"
         ]
     );
 }

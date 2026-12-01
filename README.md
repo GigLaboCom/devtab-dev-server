@@ -42,7 +42,8 @@ Four programs, all installed for one user:
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
 state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in
 all, never secrets), the last commit
-messages of each project (`messages/`), its journal and logs,
+messages of each project (`messages/`), its journal and its debug log (`logs/`, set in `logging.toml`:
+[docs/guide/logs.md](docs/guide/logs.md)),
 and the three sockets (`run/browser.sock`, `run/admin.sock`, `run/open.sock`, mode 0600 in
 a 0700 folder). It opens no network port, and makes no network request of its own: the only traffic is your git's,
 when the page pushes ([docs/guide/push.md](docs/guide/push.md)).

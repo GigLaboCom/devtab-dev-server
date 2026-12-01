@@ -49,6 +49,30 @@ pub fn open_private_append(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// The most `logs/devtabd.stderr.log` keeps across a start: launchd appends to it and never rotates it.
+pub const STDERR_LOG_LIMIT: u64 = 1024 * 1024;
+
+/// launchd's file of the supervisor's stderr (`StandardErrorPath`): created by launchd with its own mode (0644), so
+/// made 0600 here, and emptied at start once it holds more than [`STDERR_LOG_LIMIT`] (launchd keeps its descriptor,
+/// opened to append, so the next line lands at the new end).
+pub fn tidy_stderr_log(path: &Path) -> io::Result<()> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !meta.is_file() {
+        return Ok(());
+    }
+    if meta.permissions().mode() & 0o777 != 0o600 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    if meta.len() > STDERR_LOG_LIMIT {
+        OpenOptions::new().write(true).open(path)?.set_len(0)?;
+    }
+    Ok(())
+}
+
 /// Writes a file atomically (temporary file, then rename), 0600.
 pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
@@ -110,6 +134,25 @@ mod tests {
         let f = dir.join("a.toml");
         write_private(&f, b"x").unwrap();
         assert_eq!(mode(&f), Some(0o600));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_stderr_log_is_made_private_and_emptied_when_long() {
+        let dir = std::env::temp_dir().join(format!("devtabd-stderr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("devtabd.stderr.log");
+        tidy_stderr_log(&f).unwrap();
+        assert!(!f.exists());
+        std::fs::write(&f, b"a panic\n").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        tidy_stderr_log(&f).unwrap();
+        assert_eq!(mode(&f), Some(0o600));
+        assert_eq!(std::fs::read(&f).unwrap(), b"a panic\n");
+        let len = usize::try_from(STDERR_LOG_LIMIT).unwrap() + 1;
+        std::fs::write(&f, vec![b'x'; len]).unwrap();
+        tidy_stderr_log(&f).unwrap();
+        assert_eq!(std::fs::metadata(&f).unwrap().len(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

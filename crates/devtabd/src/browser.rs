@@ -835,9 +835,9 @@ impl Supervisor {
             Some(json!({ "why": why })),
         );
         if !self.browser_system().notify("DevTab.Dev", message) {
-            self.log.info(
+            tracing::info!(
                 "a message for the person was recorded, not shown: a system notification needs the companion's \
-                 application bundle",
+                 application bundle"
             );
         }
     }

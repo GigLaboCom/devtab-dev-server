@@ -3,8 +3,8 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, events, files, files_write, git_push, git_read, git_write, history, open_files,
-    projects, search, tree,
+    Call, classes, events, files, files_write, git_push, git_read, git_write, history, log,
+    open_files, projects, search, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -80,6 +80,9 @@ pub const METHODS: &[MethodRule] = &[
         &[],
         projects::companion_pause,
     ),
+    // The page's diagnostics: only while the person accepts them (`Supervisor::offers`), to `logs/browser.log` only;
+    // the server is never asked anything.
+    row(log::METHOD, Scope::Companion, &[], log::write),
     row(
         "projects.list",
         Scope::Companion,
@@ -401,6 +404,15 @@ pub const PAUSED_WRITES: &[&str] = &[
     "openFile.restore",
 ];
 
+/// The methods the journal of actions never records, whatever the outcome: the page's diagnostics, which would
+/// otherwise let a page fill the audit with its own lines.
+pub const UNJOURNALED: &[&str] = &["log.write"];
+
+/// Whether a call of this method leaves no line in the journal.
+pub fn unjournaled(name: &str) -> bool {
+    UNJOURNALED.contains(&name)
+}
+
 /// Whether a method is refused while writing is paused.
 pub fn paused_write(name: &str) -> bool {
     PAUSED_WRITES.contains(&name)
@@ -533,6 +545,19 @@ mod tests {
         assert_eq!(open.len(), 10);
         for rule in open {
             assert!(rule.commands.is_empty(), "{}", rule.name);
+        }
+    }
+
+    #[test]
+    fn the_page_diagnostics_ask_the_server_nothing_and_leave_the_journal_alone() {
+        let r = rule("log.write").unwrap();
+        assert!(r.commands.is_empty());
+        assert_eq!(r.scope, Scope::Companion);
+        assert!(!r.streams && !r.waits);
+        assert!(!paused_write("log.write"));
+        assert_eq!(UNJOURNALED, ["log.write"]);
+        for name in UNJOURNALED {
+            assert!(rule(name).is_some(), "{name} is not a method");
         }
     }
 

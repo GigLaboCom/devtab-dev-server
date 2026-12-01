@@ -94,6 +94,13 @@ pub enum Command {
     #[command(about = h::JOURNAL_ABOUT, long_about = h::JOURNAL_LONG, after_long_help = h::JOURNAL_AFTER)]
     Journal(JournalArgs),
     #[command(
+        about = h::LOG_ABOUT,
+        long_about = h::LOG_LONG,
+        after_long_help = h::LOG_AFTER,
+        subcommand_required = true
+    )]
+    Log(LogArgs),
+    #[command(
         about = h::RESUME_REQUESTS_ABOUT,
         long_about = h::RESUME_REQUESTS_LONG,
         after_long_help = h::RESUME_REQUESTS_AFTER
@@ -627,6 +634,130 @@ pub struct JournalArgs {
     /// How many of the last lines to print
     #[arg(long, value_name = "N", default_value_t = 50)]
     pub lines: usize,
+}
+
+#[derive(Debug, Args)]
+pub struct LogArgs {
+    #[command(subcommand)]
+    pub command: LogCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LogCommand {
+    #[command(about = h::LOG_STATUS_ABOUT, long_about = h::LOG_STATUS_LONG, after_long_help = h::LOG_STATUS_AFTER)]
+    Status,
+    #[command(about = h::LOG_LEVEL_ABOUT, long_about = h::LOG_LEVEL_LONG, after_long_help = h::LOG_LEVEL_AFTER)]
+    Level(LogLevelArgs),
+    #[command(about = h::LOG_TAIL_ABOUT, long_about = h::LOG_TAIL_LONG, after_long_help = h::LOG_TAIL_AFTER)]
+    Tail(LogTailArgs),
+    #[command(about = h::LOG_BROWSER_ABOUT, long_about = h::LOG_BROWSER_LONG, after_long_help = h::LOG_BROWSER_AFTER)]
+    Browser(LogBrowserArgs),
+    #[command(about = h::LOG_PATH_ABOUT, long_about = h::LOG_PATH_LONG, after_long_help = h::LOG_PATH_AFTER)]
+    Path,
+    #[command(about = h::LOG_INIT_ABOUT, long_about = h::LOG_INIT_LONG, after_long_help = h::LOG_INIT_AFTER)]
+    Init(LogInitArgs),
+    #[command(about = h::LOG_CLEAR_ABOUT, long_about = h::LOG_CLEAR_LONG, after_long_help = h::LOG_CLEAR_AFTER)]
+    Clear(LogClearArgs),
+}
+
+// Help texts name targets as people type them.
+#[allow(clippy::doc_markdown)]
+#[derive(Debug, Args)]
+pub struct LogLevelArgs {
+    /// A level for everything else (trace, debug, info, warn, error, off) or target=level, such as devtabd::git=debug
+    /// or ide=info; several at once, or comma-separated
+    #[arg(value_name = "DIRECTIVE", required_unless_present = "reset")]
+    pub directives: Vec<String>,
+    /// Put back the default levels (warn,devtabd=info)
+    #[arg(long, conflicts_with = "directives")]
+    pub reset: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum LevelChoice {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Args)]
+pub struct LogTailArgs {
+    /// How many of the last lines to print
+    #[arg(long, short = 'n', value_name = "N", default_value_t = 50)]
+    pub lines: usize,
+    /// Keep printing new lines as they are written, until Ctrl-C
+    #[arg(long, short = 'f')]
+    pub follow: bool,
+    /// Only records at this level or above (lines without a level are kept)
+    #[arg(long, value_enum, value_name = "LEVEL")]
+    pub level: Option<LevelChoice>,
+    /// Only the records of one connection of the page (the number in conn=)
+    #[arg(long, value_name = "N")]
+    pub conn: Option<u64>,
+    /// Print the lines as they are in the file (JSON Lines), not as text
+    #[arg(long)]
+    pub json: bool,
+    /// Which log: the companion's own (devtabd.log), the extension's records (browser.log), or both by time
+    #[arg(long, value_enum, value_name = "LOG", default_value = "all")]
+    pub source: LogSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LogSource {
+    Companion,
+    Browser,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum BrowserLevelChoice {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+impl BrowserLevelChoice {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct LogBrowserArgs {
+    /// on: write the extension's records to logs/browser.log; off: take none
+    #[arg(value_enum, value_name = "on|off")]
+    pub state: OnOff,
+    /// The most detail taken from the page: debug, info, warn (the default) or error
+    #[arg(long, value_enum, value_name = "LEVEL")]
+    pub level: Option<BrowserLevelChoice>,
+}
+
+#[derive(Debug, Args)]
+pub struct LogInitArgs {
+    /// Replace an existing logging.toml (your changes and comments in it are lost)
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct LogClearArgs {
+    /// Do not ask: delete the logs at once (for scripts and sessions without a terminal)
+    #[arg(long)]
+    pub yes: bool,
 }
 
 #[allow(clippy::doc_markdown)]

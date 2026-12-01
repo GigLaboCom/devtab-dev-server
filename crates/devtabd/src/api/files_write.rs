@@ -48,19 +48,16 @@ fn not_a_file() -> ErrorBody {
 }
 
 pub fn store_failed(call: &Call) -> ErrorBody {
-    call.sup.log.warn(&format!(
-        "{}: the copy before the write failed",
-        call.rule.name
-    ));
+    tracing::warn!("{}: the copy before the write failed", call.rule.name);
     internal()
 }
 
 /// The check after a write failed (S20): the journal says so (without the path), the page gets `internal`.
 pub fn written_outside(call: &Call) -> ErrorBody {
-    call.sup.log.warn(&format!(
+    tracing::warn!(
         "{}: after the write, the path no longer resolves inside the project",
         call.rule.name
-    ));
+    );
     call.journal_detail(json!({"check": "after-write"}));
     internal()
 }
@@ -775,8 +772,7 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     }
     policy.delete(Some(trash.as_ref()), target.abs.as_path())?;
     if std::fs::symlink_metadata(target.abs.as_path()).is_ok() {
-        sup.log
-            .warn("file.delete: the Trash answered, but the path is still there");
+        tracing::warn!("file.delete: the Trash answered, but the path is still there");
         return Err(internal());
     }
     sup.sessions.forget(&project.id, &target.rel);

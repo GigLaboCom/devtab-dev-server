@@ -1,0 +1,62 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-log 1  "devtab-log " 
+.SH NAME
+devtab\-log \- The companion\*(Aqs debug log: its levels, its lines, its files
+.SH SYNOPSIS
+\fBdevtab log\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+The companion\*(Aqs debug log says what devtabd did and what went wrong, for you and for a bug report: its start and stop, the OpenIDEA server inside it, refusals, failures, and at the level debug every call of the page. It is not the action journal (`devtab journal`), which records what was done.
+.PP
+The log is logs/devtabd.log in ~/Library/Application Support/DevTab.Dev/ (folder 0700, files 0600): JSON Lines by default, one record per line (time, level, target, message, fields such as conn and call), or text. It never holds the contents of files, tokens or values of fields named like secrets; a path is written relative to its project (p_<id>:src/a.rs), any other path as <path>, the home folder as ~. It rotates at 4 MiB, five files kept, and the whole folder keeps to 64 MiB.
+.PP
+What it writes is set in ~/Library/Application Support/DevTab.Dev/logging.toml (`devtab log init` writes one with every setting explained); without it the defaults hold. The companion picks up a change within a few seconds, at once when `devtab log` made it. A mistake in the file never stops the companion: `devtab doctor` names it.
+.PP
+  devtab log status   the levels in effect, where they come from, the files and their sizes
+  devtab log level    change the levels (writes [filter] directives in logging.toml)
+  devtab log tail     the last lines of the log, as text; \-f follows it
+  devtab log browser  accept the extension\*(Aqs diagnostics (logs/browser.log), or stop
+  devtab log path     the folder of the logs
+  devtab log init     write logging.toml with the defaults
+  devtab log clear    delete the logs (not the journal)
+.PP
+What changes on this machine: `level`, `browser` and `init` write logging.toml; `clear` deletes the logs. The other commands change nothing.
+.PP
+To undo: `devtab log level \-\-reset`, or delete logging.toml.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH SUBCOMMANDS
+.TP
+devtab\-log\-status(1)
+Print the debug log\*(Aqs levels, its files and their sizes
+.TP
+devtab\-log\-level(1)
+Change the debug log\*(Aqs levels
+.TP
+devtab\-log\-tail(1)
+Print the last lines of the companion\*(Aqs debug log
+.TP
+devtab\-log\-browser(1)
+Accept the extension\*(Aqs diagnostics, or stop accepting them
+.TP
+devtab\-log\-path(1)
+Print the folder of the companion\*(Aqs logs
+.TP
+devtab\-log\-init(1)
+Write logging.toml with the defaults, each setting explained
+.TP
+devtab\-log\-clear(1)
+Delete the companion\*(Aqs logs (not the journal)
+.TP
+devtab\-log\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH EXTRA
+Examples:
+  $ devtab log status
+  $ devtab log level devtabd::git=debug
+  $ devtab log tail \-f
+  $ open "$(devtab log path)"
+
+Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage (a bad directive).

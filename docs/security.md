@@ -540,8 +540,15 @@ and `known.json`: when the companion last watched a project, the gaps, the paths
 symlinks), `journal/` (actions: time, method,
 project id, outcome; for a change of class: before, after, how it was confirmed; for a trusted folder: its id; for a
 write: how many files and the rule that marks a file as running code; for a push: the branch, the remote's name and
-how many commits — no paths, no addresses, no names, no contents), `logs/` (debug log without paths or
-contents; the server's own log may hold paths), `messages/` (the last 20 commit messages of each project, for the
+how many commits — no paths, no addresses, no names, no contents), `logging.toml` (the debug log's setting, edited by the person; a mistake in it is named and never stops the
+companion), `logs/` (the debug log of `devtabd` and the server inside it, files 0600, rotated, the folder within a
+budget, 64 MiB by default: never contents; every value cleaned when written — tokens and values of fields named like
+secrets `***`, credentials in addresses `***`, a path inside an added project relative to it, any other path
+`<path>`, the home folder `~`, characters that could forge a line or hide text escaped; the page never writes to
+it; `browser.log` beside it holds the extension's own records only while the person turned them on with `devtab log
+browser on` — cleaned the same way, a path in a message always `<path>`, with the companion's time and connection
+number, at most 600 records a minute for all pages together, nothing below the disk floor, within its own budget of
+8 MiB that never removes the companion's files; never in the journal), `messages/` (the last 20 commit messages of each project, for the
 page), `run/` (sockets, lock, `git/` with the temporary index of a commit in progress). Outside it, only when Open
 With or links are on: `~/Applications/DevTab.Dev/DevTab.Dev Open.app` and `DevTab.Dev Link.app` and their
 registrations with Launch Services.

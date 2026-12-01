@@ -19,8 +19,8 @@ use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom, SecretPattern, SecretsShown,
-    ServerGit, ServerGitShown, Status,
+    LogShown, OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom, SecretPattern,
+    SecretsShown, ServerGit, ServerGitShown, Status,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use serde_json::{Value, json};
@@ -225,6 +225,8 @@ pub fn handle(
         },
         AdminRequest::Doctor => ("doctor", ok(doctor(sup))),
         AdminRequest::Journal { lines } => ("journal", ok(sup.journal.tail((*lines).min(10_000)))),
+        AdminRequest::LogStatus => ("log-status", log_shown(sup, false)),
+        AdminRequest::LogReload => ("log-reload", log_shown(sup, true)),
         AdminRequest::Open {
             path,
             line,
@@ -855,6 +857,7 @@ fn status(sup: &Supervisor) -> Status {
         problems,
         paused: sup.pause_state().map(paused_line),
         server_git: sup.server_git().map(|g| g.way),
+        browser_log: Some(crate::api::log::level_name(sup.browser_log.level()).into()),
     }
 }
 
@@ -882,6 +885,110 @@ fn check(level: &str, name: &str, detail: impl Into<String>) -> Check {
         level: level.into(),
         name: name.into(),
         detail: detail.into(),
+    }
+}
+
+/// The debug log's setting in effect, after reading `logging.toml` again when `reload` (else only when it changed
+/// since it was read, as the watch would within seconds).
+fn log_shown(sup: &Supervisor, reload: bool) -> AdminResponse {
+    let Some(logging) = sup.logging.get() else {
+        return error(
+            "failed",
+            "the companion has no debug log: it could not start one (devtabd.stderr.log says why)",
+        );
+    };
+    if reload {
+        logging.reload();
+        sup.apply_logging();
+    } else if logging.poll() {
+        sup.apply_logging();
+    }
+    ok(browser_shown(sup, logging.shown()))
+}
+
+/// The debug log's setting with what the intake of the page's records says.
+fn browser_shown(sup: &Supervisor, mut shown: LogShown) -> LogShown {
+    let (dropped, written) = sup.browser_log.totals();
+    shown.browser_level = crate::api::log::level_name(sup.browser_log.level()).into();
+    shown.browser_written = written;
+    shown.browser_dropped = dropped.total();
+    shown
+}
+
+/// `devtab doctor`'s lines of the debug log: the levels in effect and where they come from, what overrides the file,
+/// what was wrong in it, records lost, and the records from the browser: accepted or not, from which level, how many
+/// were dropped.
+fn log_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
+    let Some(logging) = sup.logging.get() else {
+        checks.push(check(
+            "warn",
+            "logs",
+            "no debug log: it could not be started",
+        ));
+        return;
+    };
+    let shown = browser_shown(sup, logging.shown());
+    checks.push(check(
+        "ok",
+        "log levels",
+        format!("{} ({}), {}", shown.directives, shown.source, shown.format),
+    ));
+    if shown.source == devtab_log::ENV_VAR {
+        checks.push(check(
+            "warn",
+            "log levels",
+            format!(
+                "DEVTAB_LOG overrides logging.toml ({}); logging.toml says {}",
+                shown.directives, shown.file_directives
+            ),
+        ));
+    }
+    for p in &shown.problems {
+        checks.push(check(
+            "warn",
+            "logging.toml",
+            p.trim_start_matches("logging.toml: "),
+        ));
+    }
+    if shown.failed_writes > 0 {
+        checks.push(check(
+            "warn",
+            "logs",
+            format!(
+                "{} record(s) could not be written since the start",
+                shown.failed_writes
+            ),
+        ));
+    }
+    checks.push(match (shown.browser_accept, shown.browser_level.as_str()) {
+        (false, _) => check(
+            "ok",
+            "browser records",
+            "off (`devtab log browser on` to accept them)",
+        ),
+        (true, "off") => check(
+            "warn",
+            "browser records",
+            "[browser] accept = true, but every level is off ([browser] level, categories or a directive browser=off)",
+        ),
+        (true, level) => check(
+            "ok",
+            "browser records",
+            format!(
+                "on from {level}: untrusted input, written to logs/browser.log only ({} so far)",
+                shown.browser_written
+            ),
+        ),
+    });
+    if shown.browser_dropped > 0 {
+        checks.push(check(
+            "warn",
+            "browser records",
+            format!(
+                "{} dropped since the start (shape, level, rate or free space; the debug log says which)",
+                shown.browser_dropped
+            ),
+        ));
     }
 }
 
@@ -970,6 +1077,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         ),
     ));
     projects_and_folders(sup, &mut checks);
+    log_checks(sup, &mut checks);
     sup.browser_checks(&mut checks);
     sup.integration_checks(&mut checks);
     checks

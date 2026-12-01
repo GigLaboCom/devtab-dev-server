@@ -1,0 +1,70 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-log-tail 1  "devtab-log-tail " 
+.SH NAME
+devtab\-log\-tail \- Print the last lines of the companion\*(Aqs debug log
+.SH SYNOPSIS
+\fBdevtab log tail\fR [\fB\-n\fR|\fB\-\-lines\fR] [\fB\-f\fR|\fB\-\-follow\fR] [\fB\-\-level\fR] [\fB\-\-conn\fR] [\fB\-\-json\fR] [\fB\-\-source\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints the last lines of the logs, oldest first, reading the rotated files too when the current one is shorter: devtabd.log and the extension\*(Aqs records in browser.log (`devtab log browser on`), in the order of their time; \-\-source companion or \-\-source browser prints one of them. Each JSON record is printed as one line of text (time, level, target, message, fields; a record of the extension as "browser: …", its own fields as fields.<name>); \-\-json prints the lines as they are. \-\-level keeps a level and above, \-\-conn the records of one connection of the page — the page\*(Aqs calls of one tab and what that page itself logged. With \-\-follow it keeps printing lines as they are written, across a rotation, until Ctrl\-C. The files are read directly: the companion need not be running. Characters that could hide or forge text on a terminal are printed as \\u{…}.
+.PP
+Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-n\fR, \fB\-\-lines\fR \fI<N>\fR [default: 50]
+How many of the last lines to print
+.TP
+\fB\-f\fR, \fB\-\-follow\fR
+Keep printing new lines as they are written, until Ctrl\-C
+.TP
+\fB\-\-level\fR \fI<LEVEL>\fR
+Only records at this level or above (lines without a level are kept)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+trace
+.IP \(bu 2
+debug
+.IP \(bu 2
+info
+.IP \(bu 2
+warn
+.IP \(bu 2
+error
+.RE
+.TP
+\fB\-\-conn\fR \fI<N>\fR
+Only the records of one connection of the page (the number in conn=)
+.TP
+\fB\-\-json\fR
+Print the lines as they are in the file (JSON Lines), not as text
+.TP
+\fB\-\-source\fR \fI<LOG>\fR [default: all]
+Which log: the companion\*(Aqs own (devtabd.log), the extension\*(Aqs records (browser.log), or both by time
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+companion
+.IP \(bu 2
+browser
+.IP \(bu 2
+all
+.RE
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab log tail
+  $ devtab log tail \-\-lines 200 \-\-level warn
+  $ devtab log tail \-f \-\-conn 7
+  $ devtab log tail \-\-source browser \-\-level warn
+  $ devtab log tail \-\-json | jq .msg
+
+Exit codes: 0 printed (or followed until Ctrl\-C); 1 the log cannot be read.

@@ -1,0 +1,25 @@
+Deletes every file of the logs folder: devtabd.log, browser.log and their rotated files, and the
+files of earlier versions (server.log); devtabd.stderr.log is emptied, as launchd keeps it open. The
+action journal (`devtab journal`) is not touched. The running companion starts a new devtabd.log
+with its next record. On a terminal it asks first; without one, or with --yes, it does not ask
+(without a terminal it needs --yes).
+
+What changes on this machine: the files in ~/Library/Application Support/DevTab.Dev/logs/ are
+deleted.
+
+To undo: nothing brings them back (Time Machine may have a copy).
+
+Usage: devtab log clear [OPTIONS]
+
+Options:
+      --yes
+          Do not ask: delete the logs at once (for scripts and sessions without a terminal)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log clear
+  $ devtab log clear --yes
+
+Exit codes: 0 deleted; 1 a file could not be deleted; 3 not confirmed (or no terminal and no --yes).

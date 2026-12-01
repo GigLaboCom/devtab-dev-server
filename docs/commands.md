@@ -45,6 +45,14 @@ Every command's help, as `devtab <command> --help` prints it.
 - [`devtab status`](#devtab-status)
 - [`devtab doctor`](#devtab-doctor)
 - [`devtab journal`](#devtab-journal)
+- [`devtab log`](#devtab-log)
+  - [`devtab log status`](#devtab-log-status)
+  - [`devtab log level`](#devtab-log-level)
+  - [`devtab log tail`](#devtab-log-tail)
+  - [`devtab log browser`](#devtab-log-browser)
+  - [`devtab log path`](#devtab-log-path)
+  - [`devtab log init`](#devtab-log-init)
+  - [`devtab log clear`](#devtab-log-clear)
 - [`devtab resume-requests`](#devtab-resume-requests)
 - [`devtab pause`](#devtab-pause)
 - [`devtab resume`](#devtab-resume)
@@ -93,7 +101,8 @@ Commands by group:
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
-  Diagnosing:       doctor (--commit), journal, about
+  Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
+                    log clear, about
   Shell:            completions
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.
@@ -131,6 +140,7 @@ Commands:
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)
+  log              The companion's debug log: its levels, its lines, its files
   resume-requests  Accept the page's requests for confirmation again after three declines
   pause            Switch writing off everywhere: the page keeps reading, but writes nothing until
                    `devtab resume`
@@ -1904,6 +1914,327 @@ Examples:
   $ devtab journal --lines 200
 
 Exit codes: 0 printed; 4 the companion is not running.
+```
+
+## devtab log
+
+```text
+The companion's debug log says what devtabd did and what went wrong, for you and for a bug report:
+its start and stop, the OpenIDEA server inside it, refusals, failures, and at the level debug every
+call of the page. It is not the action journal (`devtab journal`), which records what was done.
+
+The log is logs/devtabd.log in ~/Library/Application Support/DevTab.Dev/ (folder 0700, files 0600):
+JSON Lines by default, one record per line (time, level, target, message, fields such as conn and
+call), or text. It never holds the contents of files, tokens or values of fields named like secrets;
+a path is written relative to its project (p_<id>:src/a.rs), any other path as <path>, the home
+folder as ~. It rotates at 4 MiB, five files kept, and the whole folder keeps to 64 MiB.
+
+What it writes is set in ~/Library/Application Support/DevTab.Dev/logging.toml (`devtab log init`
+writes one with every setting explained); without it the defaults hold. The companion picks up a
+change within a few seconds, at once when `devtab log` made it. A mistake in the file never stops
+the companion: `devtab doctor` names it.
+
+  devtab log status   the levels in effect, where they come from, the files and their sizes
+  devtab log level    change the levels (writes [filter] directives in logging.toml)
+  devtab log tail     the last lines of the log, as text; -f follows it
+  devtab log browser  accept the extension's diagnostics (logs/browser.log), or stop
+  devtab log path     the folder of the logs
+  devtab log init     write logging.toml with the defaults
+  devtab log clear    delete the logs (not the journal)
+
+What changes on this machine: `level`, `browser` and `init` write logging.toml; `clear` deletes the
+logs. The other commands change nothing.
+
+To undo: `devtab log level --reset`, or delete logging.toml.
+
+Usage: devtab log <COMMAND>
+
+Commands:
+  status   Print the debug log's levels, its files and their sizes
+  level    Change the debug log's levels
+  tail     Print the last lines of the companion's debug log
+  browser  Accept the extension's diagnostics, or stop accepting them
+  path     Print the folder of the companion's logs
+  init     Write logging.toml with the defaults, each setting explained
+  clear    Delete the companion's logs (not the journal)
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log status
+  $ devtab log level devtabd::git=debug
+  $ devtab log tail -f
+  $ open "$(devtab log path)"
+
+Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage (a bad directive).
+```
+
+### devtab log status
+
+```text
+Prints the levels in effect and where they come from (logging.toml, the defaults, or DEVTAB_LOG in
+the environment of a devtabd started in a terminal), the format, how the files rotate, each file of
+the logs folder with its size, whether records from the extension are accepted and from which level
+(with how many were written and dropped), and what is wrong in logging.toml. When the companion is
+not running, it prints what logging.toml says, which the companion takes when it starts.
+
+Changes nothing.
+
+Usage: devtab log status
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log status
+
+Exit codes: 0 printed; 1 logging.toml or the logs folder cannot be read.
+```
+
+### devtab log level
+
+```text
+Sets the levels of the debug log: [filter] directives in logging.toml, written with the rest of the
+file and its comments kept (the file is created with the defaults first when there is none). The
+running companion takes them at once.
+
+Each directive is a level for everything else, or target=level; a directive for a target already
+there replaces it. Levels: trace, debug, info, warn, error, off. A target takes every target it
+starts: devtabd is the supervisor (devtabd::api its calls, devtabd::git its git, devtabd::snapshots
+its history), ide is the OpenIDEA server inside it (ide_host, ide_lsp, …). Careful: devtab would
+take devtabd and devtab_host both. The default is warn,devtabd=info.
+
+At debug the log has a line for every call of the page (method, project id, outcome, duration) and
+the server's details, which may be many; the companion keeps the folder to its budget (64 MiB by
+default).
+
+What changes on this machine: [filter] directives in ~/Library/Application
+Support/DevTab.Dev/logging.toml (0600).
+
+To undo: `devtab log level --reset`.
+
+Usage: devtab log level [OPTIONS] [DIRECTIVE]...
+
+Arguments:
+  [DIRECTIVE]...
+          A level for everything else (trace, debug, info, warn, error, off) or target=level, such
+          as devtabd::git=debug or ide=info; several at once, or comma-separated
+
+Options:
+      --reset
+          Put back the default levels (warn,devtabd=info)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Every call of the page, and the companion's git in detail:
+  $ devtab log level devtabd=debug devtabd::git=debug
+
+  The server's informational lines too:
+  $ devtab log level ide=info
+
+  Back to the defaults:
+  $ devtab log level --reset
+
+Exit codes: 0 done (the companion took it, or takes it when it starts); 1 logging.toml cannot be
+read or written; 2 wrong usage (a bad directive).
+```
+
+### devtab log tail
+
+```text
+Prints the last lines of the logs, oldest first, reading the rotated files too when the current one
+is shorter: devtabd.log and the extension's records in browser.log (`devtab log browser on`), in the
+order of their time; --source companion or --source browser prints one of them. Each JSON record is
+printed as one line of text (time, level, target, message, fields; a record of the extension as
+"browser: …", its own fields as fields.<name>); --json prints the lines as they are. --level keeps a
+level and above, --conn the records of one connection of the page — the page's calls of one tab and
+what that page itself logged. With --follow it keeps printing lines as they are written, across a
+rotation, until Ctrl-C. The files are read directly: the companion need not be running. Characters
+that could hide or forge text on a terminal are printed as \u{…}.
+
+Changes nothing.
+
+Usage: devtab log tail [OPTIONS]
+
+Options:
+  -n, --lines <N>
+          How many of the last lines to print
+          
+          [default: 50]
+
+  -f, --follow
+          Keep printing new lines as they are written, until Ctrl-C
+
+      --level <LEVEL>
+          Only records at this level or above (lines without a level are kept)
+          
+          [possible values: trace, debug, info, warn, error]
+
+      --conn <N>
+          Only the records of one connection of the page (the number in conn=)
+
+      --json
+          Print the lines as they are in the file (JSON Lines), not as text
+
+      --source <LOG>
+          Which log: the companion's own (devtabd.log), the extension's records (browser.log), or
+          both by time
+          
+          [default: all]
+          [possible values: companion, browser, all]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log tail
+  $ devtab log tail --lines 200 --level warn
+  $ devtab log tail -f --conn 7
+  $ devtab log tail --source browser --level warn
+  $ devtab log tail --json | jq .msg
+
+Exit codes: 0 printed (or followed until Ctrl-C); 1 the log cannot be read.
+```
+
+### devtab log browser
+
+```text
+Turns on or off the records the extension's pages send to the companion (`log.write`): what the page
+logged — a save retried, a call that failed — next to the companion's own lines of the same
+connection. Off by default; the page cannot turn it on, and sends nothing until you do (and its own
+setting, Settings > Projects & Companion, allows it).
+
+The page's records are untrusted input. They go to logs/browser.log only — never to devtabd.log or
+the journal — with the target browser and src "browser", the companion's time and the connection's
+number (never the page's own); as text they read "browser: …". They are cleaned like the companion's
+own (the home folder as ~, tokens and fields named like secrets as ***, a path in the message as
+<path>), cut when long, limited to 600 records a minute for all pages together, not written below 2
+GiB of free space, and browser.log keeps to its own 8 MiB with its rotated files. What is dropped is
+said once a minute in devtabd.log. --level sets the most detail taken (warn by default); a directive
+browser=<level> in [filter] can make it stricter, never looser.
+
+A page connected before you turn it on sees it in its state and sends once it connects again;
+turning it off stops every page at once.
+
+What changes on this machine: [browser] accept (and level, with --level) in ~/Library/Application
+Support/DevTab.Dev/logging.toml (0600); the running companion takes it at once.
+
+To undo: `devtab log browser off`; `devtab log clear` deletes what was written.
+
+Usage: devtab log browser [OPTIONS] <on|off>
+
+Arguments:
+  <on|off>
+          on: write the extension's records to logs/browser.log; off: take none
+          
+          [possible values: on, off]
+
+Options:
+      --level <LEVEL>
+          The most detail taken from the page: debug, info, warn (the default) or error
+          
+          [possible values: debug, info, warn, error]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log browser on
+  $ devtab log browser on --level debug
+  $ devtab log tail --source browser
+  $ devtab log browser off
+
+Exit codes: 0 done (the companion took it, or takes it when it starts); 1 logging.toml cannot be
+read or written.
+```
+
+### devtab log path
+
+```text
+Prints the folder that holds the companion's logs: devtabd.log (the supervisor and the OpenIDEA
+server inside it), browser.log (the extension's records, once `devtab log browser on`) and
+devtabd.stderr.log (what devtabd wrote to its stderr under launchd: a panic before its log started),
+each with its rotated files. The companion need not be running.
+
+Changes nothing.
+
+Usage: devtab log path
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log path
+  Open it in Finder:
+  $ open "$(devtab log path)"
+
+Exit codes: 0 printed.
+```
+
+### devtab log init
+
+```text
+Writes ~/Library/Application Support/DevTab.Dev/logging.toml with the default setting and a comment
+on every key: the levels ([filter]), the format and the time ([output]), the sizes ([files]), what
+records may hold ([privacy]), and records from the extension ([browser], off). The defaults are what
+the companion uses without the file, so writing it changes nothing in the log until you edit it. An
+existing file is left as it is unless --force. The running companion reads it at once.
+
+What changes on this machine: ~/Library/Application Support/DevTab.Dev/logging.toml (0600).
+
+To undo: delete logging.toml (the defaults hold again).
+
+Usage: devtab log init [OPTIONS]
+
+Options:
+      --force
+          Replace an existing logging.toml (your changes and comments in it are lost)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log init
+  $ devtab log init --force
+
+Exit codes: 0 written; 1 it exists (without --force) or cannot be written.
+```
+
+### devtab log clear
+
+```text
+Deletes every file of the logs folder: devtabd.log, browser.log and their rotated files, and the
+files of earlier versions (server.log); devtabd.stderr.log is emptied, as launchd keeps it open. The
+action journal (`devtab journal`) is not touched. The running companion starts a new devtabd.log
+with its next record. On a terminal it asks first; without one, or with --yes, it does not ask
+(without a terminal it needs --yes).
+
+What changes on this machine: the files in ~/Library/Application Support/DevTab.Dev/logs/ are
+deleted.
+
+To undo: nothing brings them back (Time Machine may have a copy).
+
+Usage: devtab log clear [OPTIONS]
+
+Options:
+      --yes
+          Do not ask: delete the logs at once (for scripts and sessions without a terminal)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log clear
+  $ devtab log clear --yes
+
+Exit codes: 0 deleted; 1 a file could not be deleted; 3 not confirmed (or no terminal and no --yes).
 ```
 
 ## devtab resume-requests

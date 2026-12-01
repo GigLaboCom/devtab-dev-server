@@ -1,0 +1,24 @@
+Writes ~/Library/Application Support/DevTab.Dev/logging.toml with the default setting and a comment
+on every key: the levels ([filter]), the format and the time ([output]), the sizes ([files]), what
+records may hold ([privacy]), and records from the extension ([browser], off). The defaults are what
+the companion uses without the file, so writing it changes nothing in the log until you edit it. An
+existing file is left as it is unless --force. The running companion reads it at once.
+
+What changes on this machine: ~/Library/Application Support/DevTab.Dev/logging.toml (0600).
+
+To undo: delete logging.toml (the defaults hold again).
+
+Usage: devtab log init [OPTIONS]
+
+Options:
+      --force
+          Replace an existing logging.toml (your changes and comments in it are lost)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log init
+  $ devtab log init --force
+
+Exit codes: 0 written; 1 it exists (without --force) or cannot be written.

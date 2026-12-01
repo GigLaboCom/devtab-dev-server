@@ -61,12 +61,8 @@ pub fn run(sup: &Supervisor, project: &str) {
         .retain(project, &|points| keep(points, now, &size_of))
     {
         Ok(0) => {}
-        Ok(n) => sup
-            .log
-            .info(&format!("retention {project}: {n} old point(s) removed")),
-        Err(_) => sup.log.warn(&format!(
-            "retention {project}: the copies could not be pruned"
-        )),
+        Ok(n) => tracing::info!("retention {project}: {n} old point(s) removed"),
+        Err(_) => tracing::warn!("retention {project}: the copies could not be pruned"),
     }
 }
 

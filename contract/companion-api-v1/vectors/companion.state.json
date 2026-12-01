@@ -15,6 +15,9 @@
           "capturedAt": null,
           "path": []
         },
+        "log": {
+          "browser": "off"
+        },
         "openFiles": {
           "executes": "edit"
         },
@@ -44,10 +47,45 @@
           "capturedAt": null,
           "path": []
         },
+        "log": {
+          "browser": "off"
+        },
         "openFiles": {
           "executes": "edit"
         },
         "paused": true,
+        "problems": [],
+        "server": {
+          "state": "running",
+          "version": "0.1.44"
+        }
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 120,
+      "method": "companion.state",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 120,
+      "result": {
+        "companion": "0.1.0",
+        "deletePolicy": "unavailable",
+        "env": {
+          "capturedAt": null,
+          "path": []
+        },
+        "log": {
+          "browser": "warn"
+        },
+        "openFiles": {
+          "executes": "edit"
+        },
+        "paused": false,
         "problems": [],
         "server": {
           "state": "running",

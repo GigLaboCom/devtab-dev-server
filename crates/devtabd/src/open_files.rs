@@ -457,8 +457,7 @@ impl Supervisor {
 
     /// Lowers an open file to read-only because the file at its path is no longer the one opened.
     pub fn demote_replaced(&self, entry: &FileEntry) -> Option<FileEntry> {
-        self.log
-            .info("an open file was replaced, moved or became a symlink: it is read-only now");
+        tracing::info!("an open file was replaced, moved or became a symlink: it is read-only now");
         self.journal.record_file(
             "companion",
             "openFile.demote",
@@ -494,8 +493,7 @@ impl Supervisor {
         for f in &gone {
             self.sessions.forget(&f.id, "");
             if self.snapshots.remove_project(&f.id).is_err() {
-                self.log
-                    .warn("the copies of a forgotten open file could not be removed");
+                tracing::warn!("the copies of a forgotten open file could not be removed");
             }
             self.journal.record_file(
                 channel,

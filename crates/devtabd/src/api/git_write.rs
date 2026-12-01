@@ -51,14 +51,14 @@ fn hunks_unsupported(reason: &str, path: &str) -> ErrorBody {
 }
 
 fn git_error(call: &Call, e: &GitError) -> ErrorBody {
-    call.sup.log.warn(&format!(
+    tracing::warn!(
         "{}: git failed ({})",
         call.rule.name,
         match e {
             GitError::Start => "not started".to_owned(),
             GitError::Failed(o) => format!("exit {:?}", o.code),
         }
-    ));
+    );
     ErrorBody::new(
         ErrorCode::Internal,
         "git could not do this in the project; nothing was changed. Try it in a terminal",
@@ -461,8 +461,7 @@ pub fn commit(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .remember(&project.id, p.message.trim())
         .is_err()
     {
-        sup.log
-            .warn("git.commit: the message history could not be written");
+        tracing::warn!("git.commit: the message history could not be written");
     }
     call.journal_detail(json!({
         "files": committed.paths.len(),

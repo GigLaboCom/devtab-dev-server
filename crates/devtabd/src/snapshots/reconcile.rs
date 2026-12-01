@@ -99,14 +99,15 @@ pub fn run(
         }
         k.seen_ms = Some(now);
     });
-    counts.log(sup, "reconcile", &at.id);
+    counts.log("reconcile", &at.id);
     if gap.to <= gap.from {
         return None;
     }
-    sup.log.info(&format!(
+    tracing::info!(
         "{}: {} file(s) changed or gone while the companion did not watch",
-        at.id, gap.paths
-    ));
+        at.id,
+        gap.paths
+    );
     if let Ok(data) = serde_json::to_value(HistoryGap {
         from: gap.from,
         to: gap.to,

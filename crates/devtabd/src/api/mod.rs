@@ -1,5 +1,6 @@
 //! The browser's API (§4): the handshake, then calls dispatched through the allowlist. Order of checks for every
-//! call: the method is in the allowlist; the supervisor-wide rate; the project exists (and its class allows the
+//! call: the method is in the allowlist and offered now (`log.write` only while the person accepts the page's
+//! records); the supervisor-wide rate; the project exists (and its class allows the
 //! method), or the open file exists (and its mode allows the method); for a write (`allowlist::PAUSED_WRITES`),
 //! writing is not paused — all before the parameters' paths are looked at and before any server command. The relay's own frame naming the extension's origin is taken only as the very
 //! first frame of a connection.
@@ -15,6 +16,7 @@ pub mod git_read;
 pub mod git_write;
 pub mod hello;
 pub mod history;
+pub mod log;
 pub mod open_files;
 pub mod projects;
 pub mod search;
@@ -104,11 +106,7 @@ impl Call {
     }
 
     fn server_error(&self, e: &ServerError) -> ErrorBody {
-        self.sup.log.warn(&format!(
-            "{}: server error {}",
-            self.rule.name,
-            short_error(e)
-        ));
+        tracing::warn!("{}: server error {}", self.rule.name, short_error(e));
         match e {
             ServerError::Closed => {
                 ErrorBody::new(ErrorCode::ServerRestarting, "the server is restarting")
@@ -123,11 +121,11 @@ impl Call {
         if self.rule.commands.contains(&command.name()) {
             Ok(())
         } else {
-            self.sup.log.warn(&format!(
+            tracing::warn!(
                 "{} tried {} outside its allowlist",
                 self.rule.name,
                 command.name()
-            ));
+            );
             Err(internal())
         }
     }
@@ -157,9 +155,21 @@ impl Call {
     }
 
     fn journal_line(&self, outcome: &str, ms: u64) {
+        // The debug log's line of every call, whether the journal has one: the same `conn` and `call` as the page's
+        // own records, so that `devtab log tail --conn` shows both sides.
+        tracing::debug!(
+            conn = self.conn.id,
+            call = self.id,
+            method = self.rule.name,
+            project = self.project.as_ref().map(|p| p.id.as_str()),
+            file = self.file.as_ref().map(|f| f.id.as_str()),
+            outcome,
+            ms,
+            "call finished"
+        );
         let note =
             std::mem::take(&mut *self.journal.lock().unwrap_or_else(PoisonError::into_inner));
-        if note.skip && outcome == "ok" {
+        if (note.skip && outcome == "ok") || allowlist::unjournaled(self.rule.name) {
             return;
         }
         if let Some(file) = note
@@ -215,11 +225,11 @@ impl Call {
     pub fn invoke_as<T: DeserializeOwned>(&self, command: &Command) -> Result<T, ErrorBody> {
         let value = self.invoke(command)?;
         serde_json::from_value(value).map_err(|_| {
-            self.sup.log.warn(&format!(
+            tracing::warn!(
                 "{}: unexpected answer to {}",
                 self.rule.name,
                 command.name()
-            ));
+            );
             internal()
         })
     }
@@ -318,7 +328,7 @@ fn cancel(sup: &Arc<Supervisor>, conn: &Conn, id: u64) {
 
 fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: Value) {
     let started = sup.clock.now_ms();
-    let Some(rule) = allowlist::rule(method) else {
+    let Some(rule) = allowlist::rule(method).filter(|r| sup.offers(r.name)) else {
         send_error(
             conn,
             Some(id),
@@ -338,6 +348,9 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         return;
     };
     let finish = |project: Option<&str>, outcome: &str| {
+        if allowlist::unjournaled(rule.name) {
+            return;
+        }
         sup.journal.record(
             "browser",
             rule.name,

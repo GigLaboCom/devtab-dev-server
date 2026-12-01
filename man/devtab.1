@@ -25,7 +25,8 @@ Commands by group:
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, integrate
   Running:          start, stop, status, pause, resume, resume\-requests, server git
-  Diagnosing:       doctor (\-\-commit), journal, about
+  Diagnosing:       doctor (\-\-commit), journal, log status, log level, log tail, log path, log init,
+                    log clear, about
   Shell:            completions
 .PP
 Documentation: docs/guide/ in the companion\*(Aqs repository; `devtab help <command>` for each command.
@@ -97,6 +98,9 @@ Check the installation and the running companion, and say what to fix
 .TP
 devtab\-journal(1)
 Print the companion\*(Aqs action journal (no paths, no contents)
+.TP
+devtab\-log(1)
+The companion\*(Aqs debug log: its levels, its lines, its files
 .TP
 devtab\-resume\-requests(1)
 Accept the page\*(Aqs requests for confirmation again after three declines

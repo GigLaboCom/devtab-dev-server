@@ -1,0 +1,195 @@
+{
+  "method": "log.write",
+  "params": {
+    "$defs": {
+      "BrowserLogContext": {
+        "description": "The part of the extension a record comes from.",
+        "enum": [
+          "page",
+          "worker",
+          "popup",
+          "viewer"
+        ],
+        "type": "string"
+      },
+      "BrowserLogLevel": {
+        "description": "A record's level.",
+        "enum": [
+          "debug",
+          "info",
+          "warn",
+          "error"
+        ],
+        "type": "string"
+      },
+      "BrowserLogRecord": {
+        "additionalProperties": false,
+        "description": "One record of the page: an event, not a formatted text. The companion adds its own time, the connection (`conn`,\nnever the page's) and `src: \"browser\"`.",
+        "properties": {
+          "call": {
+            "default": null,
+            "description": "The id of the call the record is about (the page's own, echoed in the answer).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cat": {
+            "description": "Where it comes from: up to four dotted words (`projects.autosave`).",
+            "pattern": "^[a-z][a-z0-9_]{0,23}(\\.[a-z][a-z0-9_]{0,23}){0,3}$",
+            "type": "string"
+          },
+          "ctx": {
+            "$ref": "#/$defs/BrowserLogContext"
+          },
+          "fatal": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "fields": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BrowserLogValue"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "default": null,
+            "description": "At most 12 fields named `^[a-z][a-zA-Z0-9]{0,31}$`; scalar values only, a text of at most 200 characters.",
+            "maxProperties": 12,
+            "propertyNames": {
+              "pattern": "^[a-z][a-zA-Z0-9]{0,31}$"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "level": {
+            "$ref": "#/$defs/BrowserLogLevel"
+          },
+          "msg": {
+            "description": "A constant English sentence of the code, not a formatted text; at most 200 characters. Paths in it are written\n`<path>`.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "t": {
+            "description": "The page's time (ms since the epoch), only for information: the companion writes its own.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "t",
+          "level",
+          "cat",
+          "msg",
+          "ctx"
+        ],
+        "type": "object"
+      },
+      "BrowserLogValue": {
+        "anyOf": [
+          {
+            "maxLength": 200,
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          }
+        ],
+        "description": "A field's value: a text, a number or a flag (or null)."
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`log.write` parameters: a batch of the page's records, at most 32 KiB as JSON. A record not of this shape is\ndropped and counted (`dropped`), the others are written; a `msg` or a field's text above 200 characters is cut\nand the record marked `cut`, not refused.",
+    "properties": {
+      "records": {
+        "items": {
+          "$ref": "#/$defs/BrowserLogRecord"
+        },
+        "maxItems": 50,
+        "minItems": 1,
+        "type": "array"
+      },
+      "visit": {
+        "description": "Random per page load (8 to 16 characters `A–Z a–z 0–9 - _`): groups one tab's records. The page does not\nkeep it.",
+        "pattern": "^[A-Za-z0-9_-]{8,16}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "visit",
+      "records"
+    ],
+    "title": "LogWriteParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "BrowserLogAccepts": {
+        "description": "The most detail the companion takes from the page, or `off`.",
+        "enum": [
+          "debug",
+          "info",
+          "warn",
+          "error",
+          "off"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`log.write`: what the companion took.",
+    "properties": {
+      "accepted": {
+        "description": "Records written to `logs/browser.log`.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "dropped": {
+        "description": "Records not written: of a wrong shape, below the level, over the companion's rate.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "level": {
+        "$ref": "#/$defs/BrowserLogAccepts",
+        "description": "The most detail the companion takes from the page now; the page sends nothing below it."
+      },
+      "retryAfterMs": {
+        "description": "Set when records were dropped over the rate: wait this long before the next batch.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "accepted",
+      "dropped",
+      "level"
+    ],
+    "title": "LogWriteResult",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "The page hands records of its own log to the companion, which writes them to `logs/browser.log`, apart from its own. Listed in `welcome.methods` only while the person turned it on (`devtab log browser on`); otherwise `unknown-method`. Not written to the journal."
+}

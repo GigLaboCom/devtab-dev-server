@@ -26,5 +26,7 @@
 13. [Secret files](secrets.md) — which files are secrets (by name only), what the page can and cannot do with one,
     templates such as `.env.example`, adding names of your own and excepting a name (`devtab secrets`), what a change
     does and how to undo it, secrets in other files.
+14. [The debug log](logs.md) — what it holds and never holds, reading it (`devtab log tail`), its levels and
+    `logging.toml`, `DEVTAB_LOG`, its space, undoing.
 
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

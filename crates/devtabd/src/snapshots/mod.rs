@@ -361,15 +361,16 @@ impl Counts {
         }
     }
 
-    pub fn log(&self, sup: &Supervisor, what: &str, project: &str) {
+    pub fn log(&self, what: &str, project: &str) {
         if self.no_room > 0 || self.failed > 0 {
-            sup.log.warn(&format!(
+            tracing::warn!(
                 "{what} {project}: {} kept, {} skipped (no room), {} failed",
-                self.kept, self.no_room, self.failed
-            ));
+                self.kept,
+                self.no_room,
+                self.failed
+            );
         } else if self.kept > 0 {
-            sup.log
-                .info(&format!("{what} {project}: {} kept", self.kept));
+            tracing::info!("{what} {project}: {} kept", self.kept);
         }
     }
 }

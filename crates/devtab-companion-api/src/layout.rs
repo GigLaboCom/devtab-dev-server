@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub const BROWSER_SOCKET: &str = "browser.sock";
 /// The command line's socket file name inside `run/`.
 pub const ADMIN_SOCKET: &str = "admin.sock";
+/// The file of the supervisor's stderr inside `logs/`, named in the launchd agent (`packaging/launchd/`).
+pub const STDERR_LOG: &str = "devtabd.stderr.log";
 
 /// The state directory and what is in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +108,10 @@ impl Layout {
     /// `logs/`: the debug log and the server's stderr.
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
+    }
+    /// `logs/devtabd.stderr.log`: what the supervisor wrote to its stderr under launchd (`StandardErrorPath`).
+    pub fn stderr_log(&self) -> PathBuf {
+        self.logs().join(STDERR_LOG)
     }
     /// `bin/`: the installed binaries (development install).
     pub fn bin(&self) -> PathBuf {

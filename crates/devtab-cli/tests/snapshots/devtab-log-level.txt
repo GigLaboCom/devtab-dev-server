@@ -1,0 +1,45 @@
+Sets the levels of the debug log: [filter] directives in logging.toml, written with the rest of the
+file and its comments kept (the file is created with the defaults first when there is none). The
+running companion takes them at once.
+
+Each directive is a level for everything else, or target=level; a directive for a target already
+there replaces it. Levels: trace, debug, info, warn, error, off. A target takes every target it
+starts: devtabd is the supervisor (devtabd::api its calls, devtabd::git its git, devtabd::snapshots
+its history), ide is the OpenIDEA server inside it (ide_host, ide_lsp, …). Careful: devtab would
+take devtabd and devtab_host both. The default is warn,devtabd=info.
+
+At debug the log has a line for every call of the page (method, project id, outcome, duration) and
+the server's details, which may be many; the companion keeps the folder to its budget (64 MiB by
+default).
+
+What changes on this machine: [filter] directives in ~/Library/Application
+Support/DevTab.Dev/logging.toml (0600).
+
+To undo: `devtab log level --reset`.
+
+Usage: devtab log level [OPTIONS] [DIRECTIVE]...
+
+Arguments:
+  [DIRECTIVE]...
+          A level for everything else (trace, debug, info, warn, error, off) or target=level, such
+          as devtabd::git=debug or ide=info; several at once, or comma-separated
+
+Options:
+      --reset
+          Put back the default levels (warn,devtabd=info)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Every call of the page, and the companion's git in detail:
+  $ devtab log level devtabd=debug devtabd::git=debug
+
+  The server's informational lines too:
+  $ devtab log level ide=info
+
+  Back to the defaults:
+  $ devtab log level --reset
+
+Exit codes: 0 done (the companion took it, or takes it when it starts); 1 logging.toml cannot be
+read or written; 2 wrong usage (a bad directive).

@@ -1,0 +1,51 @@
+The companion's debug log says what devtabd did and what went wrong, for you and for a bug report:
+its start and stop, the OpenIDEA server inside it, refusals, failures, and at the level debug every
+call of the page. It is not the action journal (`devtab journal`), which records what was done.
+
+The log is logs/devtabd.log in ~/Library/Application Support/DevTab.Dev/ (folder 0700, files 0600):
+JSON Lines by default, one record per line (time, level, target, message, fields such as conn and
+call), or text. It never holds the contents of files, tokens or values of fields named like secrets;
+a path is written relative to its project (p_<id>:src/a.rs), any other path as <path>, the home
+folder as ~. It rotates at 4 MiB, five files kept, and the whole folder keeps to 64 MiB.
+
+What it writes is set in ~/Library/Application Support/DevTab.Dev/logging.toml (`devtab log init`
+writes one with every setting explained); without it the defaults hold. The companion picks up a
+change within a few seconds, at once when `devtab log` made it. A mistake in the file never stops
+the companion: `devtab doctor` names it.
+
+  devtab log status   the levels in effect, where they come from, the files and their sizes
+  devtab log level    change the levels (writes [filter] directives in logging.toml)
+  devtab log tail     the last lines of the log, as text; -f follows it
+  devtab log browser  accept the extension's diagnostics (logs/browser.log), or stop
+  devtab log path     the folder of the logs
+  devtab log init     write logging.toml with the defaults
+  devtab log clear    delete the logs (not the journal)
+
+What changes on this machine: `level`, `browser` and `init` write logging.toml; `clear` deletes the
+logs. The other commands change nothing.
+
+To undo: `devtab log level --reset`, or delete logging.toml.
+
+Usage: devtab log <COMMAND>
+
+Commands:
+  status   Print the debug log's levels, its files and their sizes
+  level    Change the debug log's levels
+  tail     Print the last lines of the companion's debug log
+  browser  Accept the extension's diagnostics, or stop accepting them
+  path     Print the folder of the companion's logs
+  init     Write logging.toml with the defaults, each setting explained
+  clear    Delete the companion's logs (not the journal)
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log status
+  $ devtab log level devtabd::git=debug
+  $ devtab log tail -f
+  $ open "$(devtab log path)"
+
+Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage (a bad directive).

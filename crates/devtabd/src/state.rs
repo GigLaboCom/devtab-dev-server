@@ -4,7 +4,7 @@ use crate::api::conn::EventHub;
 use crate::clock::Clock;
 use crate::config::{Config, ProjectEntry};
 use crate::confirm::{self, Confirmer, limits::RequestLimits};
-use crate::journal::{DebugLog, Journal};
+use crate::journal::Journal;
 use crate::policy::classes;
 use crate::policy::limits::{RateLimiter, Slots};
 use crate::server::{ServerApi, reopen_due};
@@ -16,7 +16,7 @@ use devtab_server_client::{AbsPath, Command, Window};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 pub use crate::policy::classes::{class_name, via_name};
@@ -50,7 +50,11 @@ pub struct Supervisor {
     pub server: Arc<dyn ServerApi>,
     pub hub: EventHub,
     pub journal: Journal,
-    pub log: Arc<DebugLog>,
+    /// The debug log's setting (`logging`): set by `run`; a supervisor built otherwise (tests) has none.
+    pub logging: OnceLock<Arc<crate::logging::Logging>>,
+    /// The page's diagnostics (`log.write`, `logs/browser.log`): off until `logging.toml` turns them on
+    /// ([`Self::apply_logging`]; tests apply a setting to it directly).
+    pub browser_log: devtab_log::browser::Intake,
     pub reads: RateLimiter,
     /// Writes, for the whole supervisor (§4.8, S16).
     pub writes: RateLimiter,
@@ -144,7 +148,6 @@ impl Supervisor {
         config: Config,
         server: Arc<dyn ServerApi>,
         clock: Arc<dyn Clock>,
-        log: Arc<DebugLog>,
         relay_path: Option<PathBuf>,
     ) -> Arc<Self> {
         let limits = config.limits.clone();
@@ -164,6 +167,21 @@ impl Supervisor {
             integration_system: Mutex::new(Arc::new(crate::integration::RealIntegration {
                 home: layout.home.clone(),
             })),
+            browser_log: {
+                let intake = devtab_log::browser::Intake::new(
+                    &layout.logs(),
+                    crate::logging::opener(),
+                    devtab_log::redact::Home::new(&layout.home),
+                );
+                intake.set_projects(
+                    config
+                        .projects
+                        .iter()
+                        .map(|p| (p.root.to_string_lossy().into_owned(), p.id.clone()))
+                        .collect(),
+                );
+                intake
+            },
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
             writes: RateLimiter::new(limits.writes_per_second, clock.clone()),
@@ -187,7 +205,7 @@ impl Supervisor {
             config: Mutex::new(config),
             server,
             hub: EventHub::default(),
-            log,
+            logging: OnceLock::new(),
             problems: Mutex::new(pause_problem.into_iter().collect()),
             project_problems: Mutex::new(BTreeMap::new()),
             runtime: Mutex::new(HashMap::new()),
@@ -274,7 +292,7 @@ impl Supervisor {
             composed.vars.clone(),
         )
         .map_err(|_| {
-            self.log.warn("git could not be started or could not read the repository");
+            tracing::warn!("git could not be started or could not read the repository");
             ErrorBody::new(
                 ErrorCode::Internal,
                 "the companion could not run git for this project; see `devtab env show` and `devtab doctor`",
@@ -326,13 +344,12 @@ impl Supervisor {
     pub fn pause_writes(&self, by: crate::pause::PausedBy) -> crate::pause::Switched {
         let switched = self.pause.pause(by, self.clock.now_ms());
         if switched.changed {
-            self.log
-                .info(&format!("writing paused by the {}", by.as_str()));
+            tracing::info!("writing paused by the {}", by.as_str());
             self.hub
                 .broadcast("companion.paused", serde_json::json!({}));
         }
         if let Some(w) = &switched.warning {
-            self.log.warn(w);
+            tracing::warn!("{w}");
         }
         switched
     }
@@ -342,7 +359,7 @@ impl Supervisor {
     pub fn resume_writes(&self) -> Result<crate::pause::Switched, String> {
         let switched = self.pause.resume()?;
         if switched.changed {
-            self.log.info("writing resumed");
+            tracing::info!("writing resumed");
             lock(&self.problems).retain(|p| !p.starts_with("pause.json"));
             self.hub
                 .broadcast("companion.resumed", serde_json::json!({}));
@@ -381,21 +398,42 @@ impl Supervisor {
     }
 
     /// The methods `welcome` announces: every method of the allowlist, but `file.delete` only when there is a
-    /// Trash to delete to.
+    /// Trash to delete to, and `log.write` only while the person accepts the page's records.
     pub fn offered_methods(&self) -> Vec<String> {
         let trash =
             self.delete_policy_state() == devtab_companion_api::methods::DeletePolicyState::Trash;
         crate::policy::allowlist::method_names()
             .into_iter()
             .filter(|m| trash || m != "file.delete")
+            .filter(|m| m != crate::api::log::METHOD || self.browser_log.accepting())
             .collect()
+    }
+
+    /// Whether a method of the allowlist exists for the browser now: `log.write` only while the person accepts the
+    /// page's records (otherwise it is answered as a method this companion does not offer).
+    pub fn offers(&self, method: &str) -> bool {
+        method != crate::api::log::METHOD || self.browser_log.accepting()
+    }
+
+    /// `companion.state.log.browser`: `off`, or the most detail taken from the page.
+    pub fn browser_log_state(&self) -> devtab_companion_api::methods::BrowserLogAccepts {
+        crate::api::log::accepts(self.browser_log.level())
+    }
+
+    /// Takes the debug log's setting as it is now: its problems into `companion.state.problems`, its `[browser]`
+    /// section and directives into the intake of the page's records. Nothing without a debug log (tests).
+    pub fn apply_logging(&self) {
+        if let Some(logging) = self.logging.get() {
+            self.set_logging_problems(&logging.problems());
+            let (config, directives) = logging.setting();
+            self.browser_log.apply(&config, &directives);
+        }
     }
 
     /// Queues work of the history (a full queue drops it: the next reconciliation covers it).
     pub fn queue_history(&self, job: crate::snapshots::worker::Job) {
         if !self.history_jobs.push(job) {
-            self.log
-                .warn("the history's queue is full: a batch of file events was not looked at");
+            tracing::warn!("the history's queue is full: a batch of file events was not looked at");
         }
     }
 
@@ -514,6 +552,24 @@ impl Supervisor {
         *lock(&self.login_shell) = shell;
     }
 
+    /// The projects' roots and ids, for the paths of the debug log.
+    pub fn project_roots(&self) -> Vec<(String, String)> {
+        lock(&self.config)
+            .projects
+            .iter()
+            .map(|p| (p.root.to_string_lossy().into_owned(), p.id.clone()))
+            .collect()
+    }
+
+    /// Replaces the problems of `logging.toml` (and of `DEVTAB_LOG`) with these.
+    pub fn set_logging_problems(&self, problems: &[String]) {
+        lock(&self.problems)
+            .retain(|p| !p.starts_with("logging.toml") && !p.starts_with("DEVTAB_LOG"));
+        for p in problems {
+            self.add_problem(p.clone());
+        }
+    }
+
     pub fn add_problem(&self, problem: impl Into<String>) {
         let problem = problem.into();
         let mut problems = lock(&self.problems);
@@ -553,10 +609,10 @@ impl Supervisor {
                 true
             }
             Err(crate::policy::project_settings::LayerRefused(why)) => {
-                self.log.warn(&format!(
+                tracing::warn!(
                     "{} not opened: its settings layer changes what the server keeps",
                     entry.id
-                ));
+                );
                 lock(&self.project_problems).insert(entry.id.clone(), why);
                 false
             }
@@ -639,8 +695,7 @@ impl Supervisor {
                 {
                     Ok(_) => ProjectRunState::Open,
                     Err(e) => {
-                        self.log
-                            .warn(&format!("open {} failed: {}", entry.id, short_error(&e)));
+                        tracing::warn!("open {} failed: {}", entry.id, short_error(&e));
                         ProjectRunState::Error
                     }
                 }
@@ -715,7 +770,7 @@ impl Supervisor {
             if due && let Some(window) = Window::for_project(&entry.id) {
                 let _ = self.server.invoke(&window, &Command::CloseProject);
                 self.open_project_as(&entry, Some(crate::snapshots::Opened::Reopened));
-                self.log.info(&format!("reopened {}", entry.id));
+                tracing::info!("reopened {}", entry.id);
             }
         }
     }

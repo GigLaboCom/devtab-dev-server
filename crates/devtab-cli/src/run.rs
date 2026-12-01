@@ -4,15 +4,15 @@ use crate::cli::{
     AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
-    JournalArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, SecretsArgs,
-    SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs, TrustArgs,
-    UntrustArgs, WhenClosedChoice,
+    JournalArgs, LogArgs, OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs,
+    SecretsArgs, SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs,
+    TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
 use crate::install::{
-    companion_binary, found_browsers, manifest, manifest_path, origin_for, plist, read_host_config,
-    write_file,
+    companion_binary, found_browsers, manifest, manifest_path, origin_for, plist,
+    prepare_stderr_log, read_host_config, write_file,
 };
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, PauseShown, PausedLine,
@@ -153,6 +153,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Status(a) => status(&layout, &a),
         Command::Doctor(a) => doctor(&layout, &a),
         Command::Journal(a) => journal(&layout, &a),
+        Command::Log(a) => log(&layout, &a),
         Command::InstallHost(a) => install_host(&layout, &a),
         Command::Start => start(&layout),
         Command::Stop => stop(&layout),
@@ -1118,6 +1119,15 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
         ),
         None => println!("writing    on"),
     }
+    match s.browser_log.as_deref() {
+        Some("off") => {
+            println!(
+                "page logs  off (`devtab log browser on` accepts the extension's diagnostics)"
+            );
+        }
+        Some(level) => println!("page logs  accepted from {level}, to logs/browser.log"),
+        None => {}
+    }
     for p in s.problems {
         println!("problem    {p}");
     }
@@ -1209,6 +1219,7 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
             )),
         }
     }
+    out.extend(crate::log::doctor_checks(layout, verbose));
     // S18: the extension has no store id yet, so every allowed id is a development id; a released companion
     // allows only the store's.
     if !host.allowed_origins.is_empty() {
@@ -1614,6 +1625,10 @@ fn journal(layout: &Layout, a: &JournalArgs) -> Done {
     Ok(())
 }
 
+fn log(layout: &Layout, a: &LogArgs) -> Done {
+    crate::log::run(layout, &a.command)
+}
+
 /// `launchctl` from `PATH` (the person's own), else `/bin/launchctl`.
 fn launchctl() -> PathBuf {
     std::env::var_os("PATH")
@@ -1688,6 +1703,8 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         write_file(&plist_path, &plist_text, 0o644)
             .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
         println!("   wrote {}", layout.display(&plist_path));
+        // launchd would create the file of the supervisor's stderr world-readable.
+        let _ = prepare_stderr_log(layout);
         if launchctl_status(layout) == Some(true) {
             println!("   already loaded in launchd");
         } else if run_launchctl(&[

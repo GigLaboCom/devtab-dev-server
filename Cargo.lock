@@ -1369,6 +1369,7 @@ dependencies = [
  "clap_complete",
  "devtab-companion-api",
  "devtab-fds",
+ "devtab-log",
  "devtab-server-client",
  "serde",
  "serde_json",
@@ -1399,6 +1400,19 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "devtab-log"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "toml 1.2.1+spec-1.1.0",
+ "toml_edit",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1457,6 +1471,7 @@ version = "0.1.0"
 dependencies = [
  "devtab-companion-api",
  "devtab-fds",
+ "devtab-log",
  "devtab-server",
  "devtab-server-client",
  "gix",
@@ -1466,6 +1481,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "toml 1.2.1+spec-1.1.0",
+ "tracing",
  "unicode-normalization",
 ]
 

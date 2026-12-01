@@ -1,0 +1,59 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-log-browser 1  "devtab-log-browser " 
+.SH NAME
+devtab\-log\-browser \- Accept the extension\*(Aqs diagnostics, or stop accepting them
+.SH SYNOPSIS
+\fBdevtab log browser\fR [\fB\-\-level\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIon|off\fR> 
+.SH DESCRIPTION
+Turns on or off the records the extension\*(Aqs pages send to the companion (`log.write`): what the page logged — a save retried, a call that failed — next to the companion\*(Aqs own lines of the same connection. Off by default; the page cannot turn it on, and sends nothing until you do (and its own setting, Settings > Projects & Companion, allows it).
+.PP
+The page\*(Aqs records are untrusted input. They go to logs/browser.log only — never to devtabd.log or the journal — with the target browser and src "browser", the companion\*(Aqs time and the connection\*(Aqs number (never the page\*(Aqs own); as text they read "browser: …". They are cleaned like the companion\*(Aqs own (the home folder as ~, tokens and fields named like secrets as ***, a path in the message as <path>), cut when long, limited to 600 records a minute for all pages together, not written below 2 GiB of free space, and browser.log keeps to its own 8 MiB with its rotated files. What is dropped is said once a minute in devtabd.log. \-\-level sets the most detail taken (warn by default); a directive browser=<level> in [filter] can make it stricter, never looser.
+.PP
+A page connected before you turn it on sees it in its state and sends once it connects again; turning it off stops every page at once.
+.PP
+What changes on this machine: [browser] accept (and level, with \-\-level) in ~/Library/Application Support/DevTab.Dev/logging.toml (0600); the running companion takes it at once.
+.PP
+To undo: `devtab log browser off`; `devtab log clear` deletes what was written.
+.SH OPTIONS
+.TP
+\fB\-\-level\fR \fI<LEVEL>\fR
+The most detail taken from the page: debug, info, warn (the default) or error
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+debug
+.IP \(bu 2
+info
+.IP \(bu 2
+warn
+.IP \(bu 2
+error
+.RE
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIon|off\fR>
+on: write the extension\*(Aqs records to logs/browser.log; off: take none
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+on
+.IP \(bu 2
+off
+.RE
+.SH EXTRA
+Examples:
+  $ devtab log browser on
+  $ devtab log browser on \-\-level debug
+  $ devtab log tail \-\-source browser
+  $ devtab log browser off
+
+Exit codes: 0 done (the companion took it, or takes it when it starts); 1 logging.toml cannot be read or written.

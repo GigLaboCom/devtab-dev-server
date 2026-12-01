@@ -1,0 +1,20 @@
+[package]
+name = "devtab-log"
+description = "The companion's logs, the same on every system: logging.toml, filter directives, the record (JSON Lines or text), the cleaning of values, the rotating files with a budget"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-log.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -45,6 +45,9 @@ pub fn companion_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         open_files: devtab_companion_api::methods::OpenFilesState {
             executes: call.sup.executes_policy(),
         },
+        log: devtab_companion_api::methods::LogState {
+            browser: call.sup.browser_log_state(),
+        },
     })
 }
 

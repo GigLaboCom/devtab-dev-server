@@ -6,7 +6,6 @@
 //! ([`ServerManager::set_on_failure`]) and `devtabd` ends with [`EXIT_SERVER_FAILED`], to be started again by
 //! launchd or the relay. Projects are reopened once a day when idle; the server is stopped by closing its input.
 
-use crate::journal::DebugLog;
 use devtab_companion_api::methods::ServerRunState;
 use devtab_server_client::handshake::{HandshakeError, handshake};
 use devtab_server_client::pin::Pin;
@@ -170,7 +169,6 @@ type KillFn = Box<dyn Fn() + Send + Sync>;
 pub struct ServerManager {
     me: Weak<Self>,
     starter: Starter,
-    log: Arc<DebugLog>,
     on_event: EventFn,
     /// Called once the server answered its handshake.
     on_ready: OnceLock<ReadyFn>,
@@ -187,11 +185,10 @@ pub struct ServerManager {
 }
 
 impl ServerManager {
-    pub fn new(starter: Starter, log: Arc<DebugLog>, on_event: EventFn) -> Arc<Self> {
+    pub fn new(starter: Starter, on_event: EventFn) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             starter,
-            log,
             on_event,
             on_ready: OnceLock::new(),
             on_failure: OnceLock::new(),
@@ -233,7 +230,7 @@ impl ServerManager {
     /// Does not start the server: it stays `refused`, with `reason` in plain words (`devtab status`, `devtab
     /// doctor`). For what `devtabd` finds wrong before the start (`crate::server_git`).
     pub fn refuse(&self, reason: String) {
-        self.log.warn(&format!("server refused: {reason}"));
+        tracing::warn!("server refused: {reason}");
         self.set_status(ServerRunState::Refused, None, Some(reason));
     }
 
@@ -257,15 +254,14 @@ impl ServerManager {
     fn start_now(self: &Arc<Self>) {
         match self.start_once() {
             Ok(version) => {
-                self.log
-                    .info(&format!("server {version} ready inside devtabd"));
+                tracing::info!("server {version} ready inside devtabd");
                 self.set_status(ServerRunState::Running, Some(version), None);
                 if let Some(ready) = self.on_ready.get() {
                     ready();
                 }
             }
             Err(Start::Refused(reason)) => {
-                self.log.warn(&format!("server refused: {reason}"));
+                tracing::warn!("server refused: {reason}");
                 self.set_status(ServerRunState::Refused, None, Some(reason));
             }
             Err(Start::Failed) => self.fail(Failure::Start),
@@ -284,8 +280,7 @@ impl ServerManager {
             }
         }))
         .map_err(|e| {
-            self.log
-                .warn(&format!("the server could not be started: {e}"));
+            tracing::warn!("the server could not be started: {e}");
             Start::Failed
         })?;
         let on_event = self.on_event.clone();
@@ -320,7 +315,7 @@ impl ServerManager {
         if self.failed.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.log.warn(&failure.reason());
+        tracing::warn!("{}", failure.reason());
         self.set_status(
             ServerRunState::Restarting,
             None,
@@ -410,8 +405,7 @@ impl ServerApi for ServerManager {
             .unwrap_or_else(PoisonError::into_inner);
         drop(guard);
         if waited.timed_out() {
-            self.log
-                .warn("the server did not end in time after its input closed");
+            tracing::warn!("the server did not end in time after its input closed");
             kill();
         }
     }
@@ -503,21 +497,8 @@ mod tests {
         Arc<Mutex<Option<OnEnd>>>,
         Receiver<Failure>,
     ) {
-        let dir = std::env::temp_dir().join(format!(
-            "devtabd-server-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let log = Arc::new(DebugLog::new(
-            &dir,
-            Arc::new(crate::clock::SystemClock),
-            false,
-        ));
         let ended = Arc::new(Mutex::new(None));
-        let manager = ServerManager::new(stand_in(then, ended.clone()), log, Arc::new(|_, _| {}));
+        let manager = ServerManager::new(stand_in(then, ended.clone()), Arc::new(|_, _| {}));
         manager.set_limits(Duration::from_millis(200), Duration::from_millis(500));
         let (tx, failures) = mpsc::channel();
         let tx = Mutex::new(tx);
@@ -539,18 +520,9 @@ mod tests {
 
     #[test]
     fn a_server_started_after_a_pause_is_restarting_until_the_pause_ends() {
-        let dir = std::env::temp_dir().join(format!("devtabd-server-pause-{}", std::process::id()));
-        let log = Arc::new(DebugLog::new(
-            &dir,
-            Arc::new(crate::clock::SystemClock),
-            false,
-        ));
         let ended = Arc::new(Mutex::new(None));
-        let manager = ServerManager::new(
-            stand_in(Then::HangOnCommands, ended),
-            log,
-            Arc::new(|_, _| {}),
-        );
+        let manager =
+            ServerManager::new(stand_in(Then::HangOnCommands, ended), Arc::new(|_, _| {}));
         let (release, pause) = mpsc::channel::<()>();
         manager.start_after(move || {
             let _ = pause.recv();

@@ -23,14 +23,14 @@ use std::sync::PoisonError;
 use std::time::Duration;
 
 fn git_error(call: &Call, e: &GitError) -> ErrorBody {
-    call.sup.log.warn(&format!(
+    tracing::warn!(
         "{}: git failed ({})",
         call.rule.name,
         match e {
             GitError::Start => "not started".to_owned(),
             GitError::Failed(o) => format!("exit {:?}", o.code),
         }
-    ));
+    );
     ErrorBody::new(
         ErrorCode::Internal,
         "git could not read where this branch would be pushed; nothing was pushed. Try it in a terminal",
@@ -204,7 +204,7 @@ fn permission(
         Outcome::Yes { .. } => {
             sup.allow_push(&project.id, &t.remote, &t.urls, "window")
                 .map_err(|_| {
-                    sup.log.warn("git.push: config.toml could not be written");
+                    tracing::warn!("git.push: config.toml could not be written");
                     ErrorBody::new(
                         ErrorCode::Internal,
                         "the permission could not be kept; nothing was pushed",

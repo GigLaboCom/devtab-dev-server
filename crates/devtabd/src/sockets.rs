@@ -132,8 +132,7 @@ fn refuse_frame(
 pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
     let out_max = usize::try_from(sup.limits.relay_max_out_bytes).unwrap_or(1 << 20);
     if let Err(refusal) = peer::check(&stream, Role::Browser, sup.relay_path.as_slice()) {
-        sup.log
-            .warn(&format!("browser.sock refused {}", refusal.as_str()));
+        tracing::warn!("browser.sock refused {}", refusal.as_str());
         sup.journal.record(
             "browser",
             "connect",
@@ -234,8 +233,7 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
     let peer = match peer::check(&stream, Role::Admin, &[]) {
         Ok(peer) => peer,
         Err(refusal) => {
-            sup.log
-                .warn(&format!("admin.sock refused {}", refusal.as_str()));
+            tracing::warn!("admin.sock refused {}", refusal.as_str());
             sup.journal.record(
                 "devtab",
                 "connect",
@@ -353,8 +351,7 @@ pub fn open_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
         );
     };
     if let Err(refusal) = peer::check(&stream, Role::Open, &sup.open_helpers()) {
-        sup.log
-            .warn(&format!("open.sock refused {}", refusal.as_str()));
+        tracing::warn!("open.sock refused {}", refusal.as_str());
         refuse(
             &mut stream,
             ErrorCode::PeerNotAllowed.as_str(),

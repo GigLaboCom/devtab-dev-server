@@ -203,6 +203,10 @@ pub enum AdminRequest {
     Doctor,
     /// The last `lines` lines of the action journal.
     Journal { lines: usize },
+    /// The debug log's setting in effect (`devtab log status`).
+    LogStatus,
+    /// Read `logging.toml` again and take it (`devtab log` after it wrote the file); the setting in effect.
+    LogReload,
     /// Stop the supervisor (and the server).
     Stop,
 }
@@ -237,6 +241,42 @@ pub struct ConfirmAnswer {
     pub typed: String,
 }
 
+/// `log-status`, `log-reload`: the debug log's setting in effect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogShown {
+    /// The directives in effect.
+    pub directives: String,
+    /// Where they come from: `logging.toml`, `defaults` or `DEVTAB_LOG`.
+    pub source: String,
+    /// What `logging.toml` (or the defaults) says, whatever overrides it.
+    pub file_directives: String,
+    /// `json` or `text`.
+    pub format: String,
+    /// `utc` or `local`.
+    pub time: String,
+    pub rotate_at: u64,
+    pub keep: usize,
+    pub max_total: u64,
+    /// `projects` or `none`.
+    pub paths: String,
+    /// `[browser] accept`.
+    pub browser_accept: bool,
+    /// The most detail taken from the page (`log.write`): `off`, or `debug`, `info`, `warn`, `error` — the
+    /// strictest of `[browser] level` and a directive naming `browser`.
+    #[serde(default)]
+    pub browser_level: String,
+    /// Records of the browser written, and dropped (shape, level, rate, free space), since the supervisor started.
+    #[serde(default)]
+    pub browser_written: u64,
+    #[serde(default)]
+    pub browser_dropped: u64,
+    /// What was wrong in `logging.toml` or `DEVTAB_LOG`, each a sentence.
+    pub problems: Vec<String>,
+    /// Records that could not be written since the supervisor started.
+    pub failed_writes: u64,
+}
+
 /// `status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -259,6 +299,9 @@ pub struct Status {
     /// How the server inside this `devtabd` runs git, decided when it started (absent: an older supervisor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_git: Option<ServerGit>,
+    /// The most detail taken from the page's diagnostics (`log.write`), or `off` (absent: an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_log: Option<String>,
 }
 
 /// Since when writing is paused, and by whom.

@@ -64,7 +64,7 @@ pub fn run(sup: &Supervisor, source: &CompanionSnapshots, at: &At, batch: &Batch
             }
         });
     }
-    counts.log(sup, "top-up", &at.id);
+    counts.log("top-up", &at.id);
     counts
 }
 

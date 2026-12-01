@@ -119,7 +119,8 @@ where
 }
 
 /// Sends the server's warnings to `log` (`OPENIDEA_LOG` chooses the level, as for upstream's program). For the whole
-/// process; a second call changes nothing.
+/// process; a second call changes nothing. The helper of the tests (`devtab-server-stdio`) uses it; `devtabd` does
+/// not: its own subscriber (`devtabd::logging`) takes the server's records with its own.
 pub fn log_to(log: impl for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static) {
     let _ = tracing_subscriber::fmt()
         .with_writer(log)

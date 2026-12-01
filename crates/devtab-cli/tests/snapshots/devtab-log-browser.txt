@@ -1,0 +1,47 @@
+Turns on or off the records the extension's pages send to the companion (`log.write`): what the page
+logged — a save retried, a call that failed — next to the companion's own lines of the same
+connection. Off by default; the page cannot turn it on, and sends nothing until you do (and its own
+setting, Settings > Projects & Companion, allows it).
+
+The page's records are untrusted input. They go to logs/browser.log only — never to devtabd.log or
+the journal — with the target browser and src "browser", the companion's time and the connection's
+number (never the page's own); as text they read "browser: …". They are cleaned like the companion's
+own (the home folder as ~, tokens and fields named like secrets as ***, a path in the message as
+<path>), cut when long, limited to 600 records a minute for all pages together, not written below 2
+GiB of free space, and browser.log keeps to its own 8 MiB with its rotated files. What is dropped is
+said once a minute in devtabd.log. --level sets the most detail taken (warn by default); a directive
+browser=<level> in [filter] can make it stricter, never looser.
+
+A page connected before you turn it on sees it in its state and sends once it connects again;
+turning it off stops every page at once.
+
+What changes on this machine: [browser] accept (and level, with --level) in ~/Library/Application
+Support/DevTab.Dev/logging.toml (0600); the running companion takes it at once.
+
+To undo: `devtab log browser off`; `devtab log clear` deletes what was written.
+
+Usage: devtab log browser [OPTIONS] <on|off>
+
+Arguments:
+  <on|off>
+          on: write the extension's records to logs/browser.log; off: take none
+          
+          [possible values: on, off]
+
+Options:
+      --level <LEVEL>
+          The most detail taken from the page: debug, info, warn (the default) or error
+          
+          [possible values: debug, info, warn, error]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab log browser on
+  $ devtab log browser on --level debug
+  $ devtab log tail --source browser
+  $ devtab log browser off
+
+Exit codes: 0 done (the companion took it, or takes it when it starts); 1 logging.toml cannot be
+read or written.
