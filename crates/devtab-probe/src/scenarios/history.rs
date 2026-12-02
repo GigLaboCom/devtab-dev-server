@@ -1,6 +1,7 @@
 //! `history`: the history of a project and of a file — the companion's copies, the server's, commits — their
 //! content, restoring and undoing a restore, a file that is gone, and a gap while the project was removed.
 
+use crate::port::PATIENCE;
 use crate::scenario::{Cx, Flow, Kind, Meta, OrFail, Scenario};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -21,7 +22,7 @@ fn labels(v: &Value) -> String {
 
 /// Polls `history.file` until a point labelled `label` shows (the server sees changes on disk a moment later).
 fn wait_for_point(cx: &mut Cx, project: &str, path: &str, label: &str) -> Flow<Option<Value>> {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let opts = crate::port::CallOpts::default();
         let ex = cx.exchange(
@@ -43,7 +44,7 @@ fn wait_for_point(cx: &mut Cx, project: &str, path: &str, label: &str) -> Flow<O
             cx.record_exchange(
                 &ex,
                 crate::scenario::StepStatus::Info,
-                Some(format!("no “{label}” within 15 s")),
+                Some(format!("no “{label}” within {} s", PATIENCE.as_secs())),
             );
             return Ok(None);
         }
@@ -166,7 +167,7 @@ impl Scenario for History {
         )?;
         repo.remove("gone.txt").or_fail()?;
         repo.remove("untouched.txt").or_fail()?;
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + PATIENCE;
         let listed = loop {
             let ex = cx.exchange(
                 "history.project",

@@ -3,6 +3,7 @@
 //! path rules refuse. Each must be refused (`invalid-params`, `invalid-path`), never answered with `internal` and
 //! never carried out. Only the calls that do not hold are recorded; the summary counts them all.
 
+use crate::port::PATIENCE;
 use crate::scenario::{Cx, Expect, Flow, Kind, Meta, OrFail, Scenario};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -167,7 +168,7 @@ impl Scenario for ContractParams {
         let mut methods: Vec<String> = cx.welcome()?.methods.clone();
         methods.sort_by_key(|m| LAST.contains(&m.as_str()));
         let opts = crate::port::CallOpts {
-            timeout: Duration::from_secs(15),
+            timeout: PATIENCE,
             cancel_after: None,
         };
         let (mut calls, mut refused) = (0, 0);

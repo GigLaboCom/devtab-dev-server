@@ -266,7 +266,7 @@ impl Agent {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("cannot start ssh-agent: {e}"))?;
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + crate::port::PATIENCE;
         while !socket.exists() {
             if Instant::now() > deadline {
                 return Err("ssh-agent did not listen".to_owned());

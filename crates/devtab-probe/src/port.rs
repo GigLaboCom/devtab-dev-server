@@ -21,6 +21,10 @@ pub const MAX_FROM_HOST: usize = 1 << 20;
 /// What the relay accepts from the page in one frame (`limits.relayMaxInBytes`).
 pub const MAX_TO_HOST: usize = 64 << 20;
 
+/// How long the tool waits for what must come — an answer, an event, a port's end, a program's: only a guard
+/// against a hang, never a measure of the companion's speed (a check is about what came, not how fast).
+pub const PATIENCE: Duration = Duration::from_secs(120);
+
 /// How to start the relay: what Chrome would run.
 #[derive(Debug, Clone)]
 pub struct Launch {
@@ -155,7 +159,7 @@ pub struct CallOpts {
 impl Default for CallOpts {
     fn default() -> Self {
         Self {
-            timeout: Duration::from_secs(30),
+            timeout: PATIENCE,
             cancel_after: None,
         }
     }
@@ -483,13 +487,21 @@ impl Port {
         ex
     }
 
+    /// After a frame could not be sent: the relay is ending, and what it said last is still before its end. Reads up
+    /// to that end (not for a while): the first error, else the last connection-level one.
     fn drain_closing_error(&mut self) -> Option<ErrorBody> {
-        while let Next::Frame(r) = self.next(Duration::from_millis(500)) {
-            if let ServerFrame::Error { error, .. } = r.frame {
-                return Some(error);
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            match self.next(deadline.saturating_duration_since(Instant::now())) {
+                Next::Frame(r) => {
+                    if let ServerFrame::Error { error, .. } = r.frame {
+                        return Some(error);
+                    }
+                }
+                Next::Bad(_) => {}
+                Next::Timeout | Next::Closed => return self.last_error.clone(),
             }
         }
-        self.last_error.clone()
     }
 
     /// The next event named `name` (one kept from earlier first), waiting at most `timeout`.
@@ -541,7 +553,7 @@ impl Port {
     /// Closes the port as Chrome does (its end of the pipe) and waits for the relay; its exit code.
     pub fn close(mut self) -> Option<i32> {
         drop(self.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + PATIENCE;
         loop {
             match self.child.try_wait() {
                 Ok(Some(status)) => return status.code(),

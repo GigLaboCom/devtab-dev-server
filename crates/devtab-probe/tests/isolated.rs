@@ -35,8 +35,11 @@ fn work(label: &str) -> PathBuf {
 
 fn probe(args: &[&str], work: &Path) -> (i32, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_devtab-probe"));
+    // Waiting for an answer is only a guard against a hang: as long as the tool's own waits.
     cmd.arg("--work-dir")
         .arg(work)
+        .arg("--timeout")
+        .arg(devtab_probe::port::PATIENCE.as_secs().to_string())
         .args(args)
         .stdin(Stdio::null());
     let out = cmd.output().unwrap();

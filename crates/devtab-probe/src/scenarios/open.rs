@@ -2,6 +2,7 @@
 //! restore, forget; a token claimed twice; a secret, a file that runs by itself, not UTF-8, binary; a project's file.
 //! `link` (O5): `devtab-open --url -- devtab://file/…` to a project's file and outside the projects; three cancels.
 
+use crate::port::PATIENCE;
 use crate::scenario::{Cx, Expect, Flow, Kind, Meta, OrFail, Pacer, Scenario};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -24,9 +25,7 @@ pub(crate) fn focus(cx: &mut Cx) -> Flow<()> {
 
 /// The token of the next `open.requested` on the scenario's port.
 pub(crate) fn next_token(cx: &mut Cx) -> Flow<Option<String>> {
-    let event = cx
-        .port()?
-        .wait_event("open.requested", Duration::from_secs(10));
+    let event = cx.port()?.wait_event("open.requested", PATIENCE);
     let token = event.and_then(|r| match r.frame {
         devtab_companion_api::envelope::ServerFrame::Event { data, .. } => {
             data["token"].as_str().map(str::to_owned)
