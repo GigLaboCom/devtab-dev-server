@@ -16,6 +16,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::Harness;
 use devtab_companion_api::admin::{
@@ -112,7 +114,7 @@ fn note(h: &Harness, rel: &str, text: &str) -> PathBuf {
     let path = h.home().join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, text).unwrap();
-    path.canonicalize().unwrap()
+    path.canonical().unwrap()
 }
 
 fn refusal(answers: &[OpenAnswer]) -> (String, String) {

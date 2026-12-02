@@ -14,13 +14,17 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::Harness;
 #[cfg(unix)]
 use common::fake_shell;
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+#[cfg(unix)]
 use serde_json::{Value, json};
 
+#[cfg(unix)]
 fn every_file(dir: &std::path::Path, out: &mut String) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let p = e.path();
@@ -62,10 +66,7 @@ fn only_the_named_variables_are_kept_and_the_shell_runs_at_home() {
     assert_eq!(result["git"], "/usr/bin/git");
     assert_eq!(result["shell"], shell.to_string_lossy().as_ref());
     let pwd = std::fs::read_to_string(shell_dir.join("pwd")).unwrap();
-    assert_eq!(
-        pwd.trim(),
-        h.home().canonicalize().unwrap().to_str().unwrap()
-    );
+    assert_eq!(pwd.trim(), h.home().canonical().unwrap().to_str().unwrap());
     let mut everything = String::new();
     every_file(&h.sup.layout.root, &mut everything);
     for leaked in [

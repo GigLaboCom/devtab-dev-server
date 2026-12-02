@@ -21,7 +21,9 @@ use devtab_companion_api::admin::AdminRequest;
 use devtab_companion_api::envelope::ServerFrame;
 use devtabd::confirm::scripted::Step;
 use devtabd::confirm::{Outcome, ScriptedConfirmer};
-use serde_json::{Value, json};
+#[cfg(unix)]
+use serde_json::Value;
+use serde_json::json;
 use std::sync::Arc;
 
 fn frame_for(h: &Harness, id: u64) -> ServerFrame {

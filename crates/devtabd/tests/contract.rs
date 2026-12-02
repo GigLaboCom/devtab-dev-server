@@ -15,6 +15,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{TempDir, workspace};
 use devtab_companion_api::layout::Layout;
@@ -263,7 +265,7 @@ fn contract_vectors_of_every_method() {
     // The fixture lies in a trusted folder (`~/fx`): the project is writable through it.
     config.locations.push(devtabd::config::LocationEntry {
         id: "l_abcdefgh23".into(),
-        path: dir.path().join("fx").canonicalize().unwrap(),
+        path: dir.path().join("fx").canonical().unwrap(),
         name: "fx".into(),
         mode: LocationMode::Write,
         created_ms: 0,
@@ -749,7 +751,7 @@ fn contract_vectors_of_every_method() {
         dir.path(),
         &["init", "-q", "--bare", "-b", "main", "remote.git"],
     );
-    let remote = remote.canonicalize().unwrap();
+    let remote = remote.canonical().unwrap();
     plain(
         &root,
         &[
@@ -759,7 +761,7 @@ fn contract_vectors_of_every_method() {
             &format!("file://{}", remote.display()),
         ],
     );
-    let homes: Vec<String> = [dir.path().to_path_buf(), dir.path().canonicalize().unwrap()]
+    let homes: Vec<String> = [dir.path().to_path_buf(), dir.path().canonical().unwrap()]
         .iter()
         .map(|p| p.display().to_string())
         .collect();

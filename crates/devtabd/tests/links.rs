@@ -16,6 +16,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{Harness, PROJECT};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse, LinkOutside};
@@ -84,7 +86,7 @@ fn note(h: &Harness, rel: &str, text: &str) -> PathBuf {
     let path = h.home().join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, text).unwrap();
-    path.canonicalize().unwrap()
+    path.canonical().unwrap()
 }
 
 fn refusal(answers: &[OpenAnswer]) -> (String, String) {
@@ -138,7 +140,7 @@ fn links_are_off_by_default() {
         .set_open_helpers(vec![std::env::current_exe().unwrap()]);
     let file = h.root.join("README.md");
     std::fs::write(&file, "x\n").unwrap();
-    let (code, message) = refusal(&link(&h, &to(&file.canonicalize().unwrap())));
+    let (code, message) = refusal(&link(&h, &to(&file.canonical().unwrap())));
     assert_eq!(code, "off");
     assert_eq!(
         message,
@@ -156,7 +158,7 @@ fn a_file_of_an_added_project_opens_as_that_project_s_file_without_a_window() {
     let file = h.root.join("src-link.rs");
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let raw = link_of(
-        file.canonicalize().unwrap().to_str().unwrap(),
+        file.canonical().unwrap().to_str().unwrap(),
         Some(1),
         Some(4),
     );
@@ -328,7 +330,7 @@ fn a_secret_is_not_found_without_a_window_whether_or_not_it_exists() {
     ];
     let in_project = h.root.join(".env");
     std::fs::write(&in_project, "SECRET=1\n").unwrap();
-    targets.push(in_project.canonicalize().unwrap());
+    targets.push(in_project.canonical().unwrap());
     targets.push(h.home().join(".ssh/never-there"));
     let missing = h.home().join("notes/never-there.md");
     let answer_for_missing = refusal(&link(&h, &to(&missing)));
@@ -365,7 +367,7 @@ fn a_link_follows_the_secret_names_in_effect() {
     page.focused(true, 1_000);
     let template = h.root.join(".env.example");
     std::fs::write(&template, "X=\n").unwrap();
-    let (target, _, _, _) = opened(&link(&h, &to(&template.canonicalize().unwrap())));
+    let (target, _, _, _) = opened(&link(&h, &to(&template.canonical().unwrap())));
     assert_eq!(target, "project");
     page.open_requested();
     let answer = h.admin_no_tty(
@@ -382,7 +384,7 @@ fn a_link_follows_the_secret_names_in_effect() {
     let missing = refusal(&link(&h, &to(&h.root.join("never-there.md"))));
     h.clock.advance(2_000);
     assert_eq!(
-        refusal(&link(&h, &to(&vault.canonicalize().unwrap()))),
+        refusal(&link(&h, &to(&vault.canonical().unwrap()))),
         missing
     );
     assert!(confirmer.shown().is_empty());
@@ -403,7 +405,7 @@ fn a_file_that_runs_by_itself_is_refused() {
         note(&h, ".config/fish/config.fish", "set -x A 1\n"),
         note(&h, common::AGENT_FILE, "<plist/>"),
         note(&h, "elsewhere/repo/.git/hooks/pre-commit", "#!/bin/sh\n"),
-        in_repo.canonicalize().unwrap(),
+        in_repo.canonical().unwrap(),
     ] {
         h.clock.advance(2_000); // within the flow limit of links
         let (code, _) = refusal(&link(&h, &to(&target)));
@@ -491,13 +493,13 @@ fn a_big_or_binary_file_is_not_opened() {
     std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
     std::fs::write(&binary, b"a\0b").unwrap();
     assert_eq!(
-        refusal(&link(&h, &to(&binary.canonicalize().unwrap()))).0,
+        refusal(&link(&h, &to(&binary.canonical().unwrap()))).0,
         "binary"
     );
     let big = h.home().join("notes/big.txt");
     std::fs::write(&big, vec![b'a'; 5 * 1024 * 1024 + 1]).unwrap();
     assert_eq!(
-        refusal(&link(&h, &to(&big.canonicalize().unwrap()))).0,
+        refusal(&link(&h, &to(&big.canonical().unwrap()))).0,
         "too-large"
     );
     assert!(confirmer.shown().is_empty());
@@ -510,7 +512,7 @@ fn a_flood_of_links_is_limited_and_does_not_hold_up_a_person_s_openings() {
     let (h, confirmer) = harness("link-flood", LinkOutside::Confirm, [Step::Wait]);
     let file = h.root.join("flood.md");
     std::fs::write(&file, "x\n").unwrap();
-    let raw = to(&file.canonicalize().unwrap());
+    let raw = to(&file.canonical().unwrap());
     for _ in 0..5 {
         opened(&link(&h, &raw));
     }
@@ -546,7 +548,7 @@ fn at_most_eight_openings_wait_for_a_page() {
     let (h, _) = harness("link-pending", LinkOutside::Refuse, []);
     let file = h.root.join("pending.md");
     std::fs::write(&file, "x\n").unwrap();
-    let raw = to(&file.canonicalize().unwrap());
+    let raw = to(&file.canonical().unwrap());
     for n in 0..8 {
         if n == 5 {
             h.clock.advance(10_000);
@@ -633,7 +635,7 @@ fn hostile_links_are_refused_and_run_nothing() {
     );
     let file = h.root.join("hostile.md");
     std::fs::write(&file, "x\n").unwrap();
-    let path = file.canonicalize().unwrap();
+    let path = file.canonical().unwrap();
     let p = path.to_str().unwrap().trim_start_matches('/');
     let marker = h.home().join("pwned");
     for bad in [
@@ -682,7 +684,7 @@ fn a_peer_that_is_not_the_helper_is_refused_for_links_too() {
         .set_open_helpers(vec![PathBuf::from("/nonexistent/devtab-open")]);
     let file = h.root.join("peer.md");
     std::fs::write(&file, "x\n").unwrap();
-    let (code, _) = refusal(&link(&h, &to(&file.canonicalize().unwrap())));
+    let (code, _) = refusal(&link(&h, &to(&file.canonical().unwrap())));
     assert_eq!(code, "peer-not-allowed");
     // Both placed helpers are among the accepted ones.
     let accepted = h.sup.open_helpers();
@@ -709,7 +711,7 @@ fn the_journal_says_what_decided_without_paths() {
     );
     let in_project = h.root.join("journal.md");
     std::fs::write(&in_project, "x\n").unwrap();
-    opened(&link(&h, &to(&in_project.canonicalize().unwrap())));
+    opened(&link(&h, &to(&in_project.canonical().unwrap())));
     let outside = note(&h, "notes/journal-outside.md", "x\n");
     opened(&link(&h, &to(&outside)));
     let secret = note(&h, ".ssh/config", "Host x\n");

@@ -230,6 +230,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)] // a unix PATH (`:` between folders)
     fn only_the_named_variables_are_kept_and_path_is_cleaned() {
         let pairs: Vec<(String, String)> = [
             ("PATH", "/opt/x/bin::relative/bin:/usr/bin:.:/opt/x/bin"),

@@ -15,6 +15,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{TempDir, fixture};
 use devtab_companion_api::envelope::ServerFrame;
@@ -422,7 +424,7 @@ fn classes_and_trusted_folders_end_to_end() {
             .output()
             .unwrap();
         assert!(out.status.success());
-        dir.canonicalize().unwrap()
+        dir.canonical().unwrap()
     };
     let shop = git_init(&work.join("shop"));
     let deep = git_init(&work.join("client/a/site"));

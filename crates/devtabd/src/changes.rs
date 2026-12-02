@@ -1495,6 +1495,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // unix paths; Windows has its own test below
     fn the_page_s_paths_follow_the_text_rules() {
         assert_eq!(absolute_text("/w/app/").unwrap(), PathBuf::from("/w/app"));
         for bad in [
@@ -1505,6 +1506,36 @@ mod tests {
             "/w//a",
             "/w/a\u{202E}b",
             "/w/\n",
+        ] {
+            assert!(absolute_text(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_page_s_paths_follow_the_text_rules_of_windows() {
+        assert_eq!(
+            absolute_text(r"C:\w\app\").unwrap(),
+            PathBuf::from(r"C:\w\app")
+        );
+        assert_eq!(
+            absolute_text("C:/w/app").unwrap(),
+            PathBuf::from(r"C:\w\app")
+        );
+        assert_eq!(absolute_text(r"C:\").unwrap(), PathBuf::from(r"C:\"));
+        for bad in [
+            r"w\app",
+            "/w/app",
+            r"\\?\C:\w",
+            r"\\server\share\w",
+            r"C:w",
+            r"C:\w\..\etc",
+            r"C:\w\.\a",
+            r"C:\w\\a",
+            r"C:\w\NUL",
+            r"C:\w\a:b",
+            "C:\\w\\a\u{202E}b",
+            "C:\\w\\\n",
         ] {
             assert!(absolute_text(bad).is_err(), "{bad:?}");
         }

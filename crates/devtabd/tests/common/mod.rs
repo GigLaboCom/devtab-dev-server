@@ -49,7 +49,7 @@ pub fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
 pub fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .canonicalize()
+        .canonical()
         .unwrap()
 }
 
@@ -65,7 +65,7 @@ impl TempDir {
             .join(format!("{label}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Self(dir.canonicalize().unwrap())
+        Self(dir.canonical().unwrap())
     }
 
     pub fn path(&self) -> &Path {
@@ -82,8 +82,8 @@ impl Drop for TempDir {
 /// Builds the fixture repository (`tests/fixtures/make-repo.sh`) in `dir`; returns its canonical root.
 pub fn fixture(dir: &Path) -> PathBuf {
     let out = std::process::Command::new("bash")
-        .arg(workspace().join("tests/fixtures/make-repo.sh"))
-        .arg(dir)
+        .arg(bash_arg(&workspace().join("tests/fixtures/make-repo.sh")))
+        .arg(bash_arg(dir))
         .output()
         .unwrap();
     assert!(
@@ -91,7 +91,7 @@ pub fn fixture(dir: &Path) -> PathBuf {
         "make-repo.sh: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    dir.join("repo").canonicalize().unwrap()
+    dir.join("repo").canonical().unwrap()
 }
 
 /// The companion's start-up of the server as a program of its own (`devtab-server-stdio` of `devtab-server`, built
@@ -767,7 +767,7 @@ impl Harness {
     /// The id of the project at `root`, if added.
     pub fn id_of(&self, root: &Path) -> Option<String> {
         devtabd::state::lock(&self.sup.config)
-            .project_by_root(&root.canonicalize().ok()?)
+            .project_by_root(&root.canonical().ok()?)
             .map(|p| p.id.clone())
     }
 
@@ -817,7 +817,7 @@ pub fn tty(
 pub fn repo(dir: &Path, rel: &str) -> PathBuf {
     let root = dir.join(rel);
     std::fs::create_dir_all(root.join(".git")).unwrap();
-    root.canonicalize().unwrap()
+    root.canonical().unwrap()
 }
 
 /// A stand-in login shell: exports what `rc` holds (a secret among them), records its working folder in
@@ -1117,4 +1117,25 @@ pub fn set_mode(path: impl AsRef<Path>, mode: u32) {
 #[allow(dead_code)]
 pub fn mode_bits(path: impl AsRef<Path>) -> u32 {
     devtabd::sys::mode_of(&std::fs::metadata(path).unwrap()) & 0o777
+}
+
+/// The canonical form of a path as the companion makes it (`platform::canonicalize`: on Windows without the
+/// `\\?\` prefix the standard library gives).
+pub trait Canonical {
+    fn canonical(&self) -> std::io::Result<PathBuf>;
+}
+
+impl Canonical for Path {
+    fn canonical(&self) -> std::io::Result<PathBuf> {
+        devtab_companion_api::platform::canonicalize(self)
+    }
+}
+
+/// A path as an argument of Git for Windows's `bash` (which reads `\` as an escape): with `/` on Windows.
+#[allow(dead_code)]
+pub fn bash_arg(path: &Path) -> std::ffi::OsString {
+    #[cfg(windows)]
+    return path.to_string_lossy().replace('\\', "/").into();
+    #[cfg(not(windows))]
+    path.as_os_str().to_owned()
 }

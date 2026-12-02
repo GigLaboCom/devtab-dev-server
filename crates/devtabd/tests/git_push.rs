@@ -19,6 +19,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{Harness, PROJECT, git_ok, plain_git};
 use devtab_companion_api::admin::AdminRequest;
@@ -43,7 +45,7 @@ fn mine(label: &str) -> Harness {
 fn bare(h: &Harness, name: &str) -> (PathBuf, String) {
     let path = h.dir.path().join(name);
     git_ok(h.dir.path(), &["init", "-q", "--bare", "-b", "main", name]);
-    let path = path.canonicalize().unwrap();
+    let path = path.canonical().unwrap();
     let url = format!("file://{}", path.display());
     (path, url)
 }
@@ -292,7 +294,7 @@ fn the_companion_s_window_asks_once_per_address_and_a_new_address_asks_again() {
     assert_eq!(confirmer.shown().len(), 2);
     assert!(rev(&other, "refs/heads/main").is_none());
     // `url.<base>.insteadOf` counts: a name that resolves to the allowed address needs no window …
-    let base = h.dir.path().canonicalize().unwrap();
+    let base = h.dir.path().canonical().unwrap();
     git_ok(
         &h.root,
         &["remote", "set-url", "origin", "mirror:remote.git"],
@@ -562,12 +564,12 @@ fn the_home_folder_is_written_as_a_tilde_in_the_stream_and_in_an_error_s_output(
     let home = h.sup.layout.home.clone();
     let spellings = [
         home.display().to_string(),
-        home.canonicalize().unwrap().display().to_string(),
+        home.canonical().unwrap().display().to_string(),
     ];
     git_ok(&home, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
     let url = format!(
         "file://{}",
-        home.canonicalize().unwrap().join("remote.git").display()
+        home.canonical().unwrap().join("remote.git").display()
     );
     git_ok(&h.root, &["remote", "add", "origin", &url]);
     assert_eq!(allow(&h, None), "ok");
@@ -592,7 +594,7 @@ fn the_home_folder_is_written_as_a_tilde_in_the_stream_and_in_an_error_s_output(
     h.clock.advance(10_000);
     let gone = format!(
         "file://{}",
-        home.canonicalize().unwrap().join("gone.git").display()
+        home.canonical().unwrap().join("gone.git").display()
     );
     git_ok(&h.root, &["remote", "set-url", "origin", &gone]);
     assert_eq!(allow(&h, None), "ok");

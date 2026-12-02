@@ -21,8 +21,10 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleC
 /// Handle numbers tried at most: 4 × 2^20, far above what a process of the companion holds.
 const LAST_HANDLE: usize = 4 << 20;
 
-/// Clears the inherit flag of one handle if it is open and has it.
-pub fn mark_not_inherited(handle: HANDLE) {
+/// Clears the inherit flag of one open handle if it has it.
+pub fn mark_not_inherited(handle: std::os::windows::io::BorrowedHandle<'_>) {
+    use std::os::windows::io::AsRawHandle as _;
+    let handle: HANDLE = handle.as_raw_handle();
     let mut flags = 0u32;
     // SAFETY: `GetHandleInformation` on a value that is not an open handle only returns FALSE.
     if unsafe { GetHandleInformation(handle, &raw mut flags) } != 0

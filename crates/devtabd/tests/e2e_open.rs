@@ -20,6 +20,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::TempDir;
 use devtab_companion_api::envelope::ServerFrame;
@@ -564,7 +566,7 @@ fn a_link_handed_over_by_the_helper_opens_a_project_s_file_and_the_rest_is_refus
     let project = c.dir.path().join("shop");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("main.rs"), "fn main() {}\n").unwrap();
-    let project = project.canonicalize().unwrap();
+    let project = project.canonical().unwrap();
     let config = c
         .home
         .join(devtab_companion_api::platform::STATE_IN_HOME)
@@ -608,14 +610,14 @@ fn a_link_handed_over_by_the_helper_opens_a_project_s_file_and_the_rest_is_refus
         (&json!("project"), &json!("main.rs"), &json!(1))
     );
     // Outside the projects: refused (no window in this version); a secret: no such file.
-    let outside = c.note("notes/todo.md", "- one\n").canonicalize().unwrap();
+    let outside = c.note("notes/todo.md", "- one\n").canonical().unwrap();
     let (code, out) = run(&["--url", "--", &url(&outside, None)]);
     assert_eq!(code, 3, "{out}");
     assert!(
         out.contains("links open only files of the added projects"),
         "{out}"
     );
-    let key = c.note(".ssh/id_rsa", "KEY\n").canonicalize().unwrap();
+    let key = c.note(".ssh/id_rsa", "KEY\n").canonical().unwrap();
     let (code, out) = run(&["--url", "--", &url(&key, None)]);
     assert_eq!((code, out.trim_end()), (3, "devtab-open: no such file"));
     // A link that asks for anything else is refused by the helper before anything is sent.

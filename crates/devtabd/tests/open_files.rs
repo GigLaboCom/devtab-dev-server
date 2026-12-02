@@ -17,6 +17,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{Harness, PROJECT, Page};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
@@ -1040,5 +1042,5 @@ fn the_open_file_list_survives_a_restart_of_the_supervisor() {
         0o600
     );
     let again = devtabd::open_files::OpenFiles::new(h.sup.layout.open_files());
-    assert_eq!(again.get(&id).unwrap().path, note.canonicalize().unwrap());
+    assert_eq!(again.get(&id).unwrap().path, note.canonical().unwrap());
 }

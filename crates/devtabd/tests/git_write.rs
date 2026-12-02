@@ -21,6 +21,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{Harness, PROJECT, git_ok, plain_git};
 use devtab_companion_api::envelope::ServerFrame;
@@ -532,7 +534,7 @@ fn hooks_pass_fail_or_cannot_find_a_tool_and_nothing_is_committed_on_failure() {
     let home = h.sup.layout.home.clone();
     let spellings = [
         home.display().to_string(),
-        home.canonicalize().unwrap().display().to_string(),
+        home.canonical().unwrap().display().to_string(),
     ];
     hook(
         &root,
@@ -1191,7 +1193,7 @@ fn undo_takes_back_the_last_commit_unless_it_was_pushed_or_is_a_merge_or_the_fir
     git_ok(&fresh, &["init", "-q", "-b", "main"]);
     git_ok(&fresh, &["commit", "-q", "--allow-empty", "-m", "first"]);
     let mut ctx = h.sup.project(PROJECT).unwrap();
-    ctx.root = fresh.canonicalize().unwrap();
+    ctx.root = fresh.canonical().unwrap();
     let (git, _) = h.sup.git_for(&ctx).unwrap();
     let first = head(&fresh).unwrap();
     let e = devtabd::git::undo::undo(&git, &first).unwrap_err();

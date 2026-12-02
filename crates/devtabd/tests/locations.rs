@@ -14,6 +14,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{Harness, repo};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
@@ -87,7 +89,7 @@ fn folders_too_broad_are_refused_one_rule_at_a_time() {
     ] {
         std::fs::create_dir_all(home.join(sub)).unwrap();
     }
-    let rules_home = home.canonicalize().unwrap();
+    let rules_home = home.canonical().unwrap();
     let state = h.sup.layout.root.clone();
     let rules = FolderRules {
         home: &rules_home,

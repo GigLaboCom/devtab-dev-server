@@ -15,6 +15,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{FakeServer, Harness, PROJECT, TempDir, fixture};
 use devtab_companion_api::envelope::ServerFrame;
@@ -725,7 +727,7 @@ fn project_roots_follow_the_rules() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let real = real.canonicalize().unwrap();
+    let real = real.canonical().unwrap();
     assert_eq!(roots::check(&real, &rules).unwrap(), real);
     let none_added: Vec<std::path::PathBuf> = Vec::new();
     let strict = RootRules {
@@ -1335,8 +1337,8 @@ mod classes {
         git(&["init", "-q", "-b", "main"], &main);
         git(&["commit", "-q", "--allow-empty", "-m", "x"], &main);
         git(&["worktree", "add", "-q", "../wt"], &main);
-        let main = main.canonicalize().unwrap();
-        let wt = dir.join("wt").canonicalize().unwrap();
+        let main = devtab_companion_api::platform::canonicalize(&main).unwrap();
+        let wt = devtab_companion_api::platform::canonicalize(dir.join("wt")).unwrap();
         let add = |root: &Path, write| {
             h.admin_no_tty(
                 AdminRequest::Add {
@@ -1856,7 +1858,7 @@ mod writes {
             assert!(!listed["hooks"], "{label}");
             let hooks = if absolute {
                 h.root
-                    .canonicalize()
+                    .canonical()
                     .unwrap()
                     .join("tools/hooks")
                     .display()

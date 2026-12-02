@@ -324,6 +324,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // unix folders
     fn only_the_listed_variables_and_the_supervisor_s_own_win() {
         let captured = CapturedEnv {
             captured_ms: 7,
@@ -453,6 +454,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // unix folders
     fn path_add_takes_absolute_folders_and_inside_a_project_only_when_told() {
         let roots = [PathBuf::from("/r/proj")];
         for bad in ["", "bin", "./bin", "/a/../b", "/a/./b", "/a:b", "/a\n"] {

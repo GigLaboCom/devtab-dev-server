@@ -29,10 +29,35 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// The canonical form of a path, as the companion makes it: on Windows without the `\\?\` prefix.
+trait Canonical {
+    fn canonical(&self) -> std::io::Result<PathBuf>;
+}
+
+impl Canonical for Path {
+    fn canonical(&self) -> std::io::Result<PathBuf> {
+        let c = self.canonicalize()?;
+        #[cfg(windows)]
+        if let Some(s) = c.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+            return Ok(PathBuf::from(s));
+        }
+        Ok(c)
+    }
+}
+
+/// A path as an argument of Git for Windows's `bash` (which reads `\` as an escape): with `/` on Windows.
+#[allow(dead_code)]
+fn bash_arg(path: &Path) -> std::ffi::OsString {
+    #[cfg(windows)]
+    return path.to_string_lossy().replace('\\', "/").into();
+    #[cfg(not(windows))]
+    path.as_os_str().to_owned()
+}
+
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .canonicalize()
+        .canonical()
         .unwrap()
 }
 
@@ -60,10 +85,10 @@ fn scratch(label: &str) -> (Scratch, PathBuf, PathBuf) {
         .join(format!("{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = dir.canonical().unwrap();
     let out = std::process::Command::new("bash")
-        .arg(workspace().join("tests/fixtures/make-repo.sh"))
-        .arg(&dir)
+        .arg(bash_arg(&workspace().join("tests/fixtures/make-repo.sh")))
+        .arg(bash_arg(&dir))
         .output()
         .unwrap();
     assert!(out.status.success());
