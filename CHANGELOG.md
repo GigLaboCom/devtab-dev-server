@@ -378,3 +378,6 @@
 - Server commands: `doc_set_line_ending`, the line ends a save of a new or empty document writes.
 - Changed: the workspace declares `rust-version` 1.100, the toolchain `rust-toolchain.toml` pins (D61; it was 1.96):
   the companion is a program and declares what it is built with.
+- Fixed: `packaging/install-dev.sh`, `script/check` and `script/golden` no longer stop at "cargo: command not found" in
+  a shell without rustup's folder on `PATH` (one started without the profile): they take cargo from `PATH`, else from
+  `$CARGO_HOME/bin`, else from `~/.cargo/bin` (`script/lib.sh`), and without cargo say how to get it.

@@ -7,6 +7,8 @@
 #
 #   packaging/install-dev.sh [--no-build] [--dry-run]
 #
+# cargo is taken from PATH, else from $CARGO_HOME/bin, else from ~/.cargo/bin.
+#
 # Writes (all derived from $HOME):
 #   ~/Library/Application Support/DevTab.Dev/bin/{devtabd,devtab-host,devtab,devtab-open}
 #   ~/Library/Application Support/DevTab.Dev/bin/devtab-git -> devtab (the second name of devtab: the git of the
@@ -33,7 +35,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-build) build=0; shift ;;
     --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "install-dev: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -49,6 +51,11 @@ link="$HOME/.local/bin/devtab"
 run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
 
 if [[ $build -eq 1 ]]; then
+  # cargo from PATH, $CARGO_HOME/bin or ~/.cargo/bin: a shell without the profile has no rustup folder on PATH.
+  # shellcheck source=../script/lib.sh
+  source "$root/script/lib.sh"
+  find_cargo install-dev || exit 2
+  [[ $dry -eq 1 ]] && echo "would use cargo: $cargo"
   run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtabd -p devtab-host -p devtab-cli \
     -p devtab-open
   if [[ $system == macos ]]; then
