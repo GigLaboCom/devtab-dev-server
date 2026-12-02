@@ -14,5 +14,11 @@ schemars.workspace = true
 # The menu bar program's settings file (src/menubar.rs), read by `devtab menubar status` too.
 toml.workspace = true
 
+# The unix sockets of Windows (10 1803 and later), which the standard library does not wrap; canonical paths
+# without the `\\?\` prefix.
+[target.'cfg(windows)'.dependencies]
+uds_windows.workspace = true
+dunce.workspace = true
+
 [lints]
 workspace = true

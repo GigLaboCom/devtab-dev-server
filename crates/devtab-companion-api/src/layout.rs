@@ -28,9 +28,13 @@ impl Layout {
         }
     }
 
-    /// From `$HOME`; `None` when it is unset, empty or relative.
+    /// From `$HOME` (on Windows, `HOME` when set, else `USERPROFILE`: `platform::HOME_VARIABLES`); `None` when it
+    /// is unset, empty or relative.
     pub fn from_env() -> Option<Self> {
-        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let home = crate::platform::HOME_VARIABLES
+            .iter()
+            .find_map(|name| std::env::var_os(name).filter(|v| !v.is_empty()))
+            .map(PathBuf::from)?;
         home.is_absolute().then(|| Self::for_home(&home))
     }
 
@@ -157,12 +161,12 @@ impl Layout {
     }
 }
 
-/// Connects to a socket in `dir` by its file name: `sun_path` holds only 104 bytes, and a state directory under a
-/// long home path is longer. The process's working directory is changed to `dir`: call this only from a
-/// single-threaded process (the relay, the command line) or before other threads start.
-pub fn connect_in(dir: &Path, name: &str) -> std::io::Result<std::os::unix::net::UnixStream> {
+/// Connects to a socket in `dir` by its file name: `sun_path` holds only 104 bytes (108 on Windows), and a state
+/// directory under a long home path is longer. The process's working directory is changed to `dir`: call this only
+/// from a single-threaded process (the relay, the command line) or before other threads start.
+pub fn connect_in(dir: &Path, name: &str) -> std::io::Result<crate::platform::net::UnixStream> {
     std::env::set_current_dir(dir)?;
-    std::os::unix::net::UnixStream::connect(name)
+    crate::platform::net::UnixStream::connect(name)
 }
 
 /// `host.toml`, written by `devtab install-host`: the origins the relay accepts and the manifests written.
@@ -215,5 +219,25 @@ mod tests {
         assert_eq!(l.display(Path::new("/h/someone/work/app")), "~/work/app");
         assert_eq!(l.display(Path::new("/opt/x")), "/opt/x");
         assert_eq!(l.display(Path::new("/h/someone")), "~");
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn everything_lives_under_the_home_in_its_local_application_data() {
+        let l = Layout::for_home(Path::new(r"C:\Users\someone"));
+        assert_eq!(
+            l.browser_socket(),
+            Path::new(r"C:\Users\someone\AppData\Local\DevTab.Dev\run\browser.sock")
+        );
+        assert_eq!(
+            l.launch_agent_plist(),
+            Path::new(r"C:\Users\someone\AppData\Local\DevTab.Dev\agent\dev.devtab.companion.xml")
+        );
+        assert_eq!(
+            l.display(Path::new(r"C:\Users\someone\work\app")),
+            r"~/work\app"
+        );
+        assert_eq!(l.display(Path::new(r"D:\x")), r"D:\x");
+        assert_eq!(l.display(Path::new(r"C:\Users\someone")), "~");
     }
 }
