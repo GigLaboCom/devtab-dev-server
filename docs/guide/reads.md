@@ -26,7 +26,8 @@ page can show it.
 ## Never
 
 - writes to a read-only project, or writes a secret, anything under `.git`, or through a symlink in any project;
-- deletes a file other than through the Trash (and this version has no Trash, so it deletes nothing);
+- deletes a file other than through the Trash (and on macOS and Linux this version has no Trash, so it deletes
+  nothing);
 - runs anything from a read-only project: no hooks, no language servers, no build tools, no project settings, no git
   of its own (besides the server it runs only your login shell, when you capture the environment — in your home
   folder). In a writable project, a commit runs the repository's hooks, as your terminal would ([Committing](committing.md));

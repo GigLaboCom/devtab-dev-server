@@ -101,10 +101,13 @@ the page's problems list say which keys. Remove them and the project opens again
 
 Deleting from the page is a setting with one value: `delete = "trash"` in `config.toml`. It cannot be changed in this
 version — another value stops the companion at start with "only trash is supported". The companion moves exactly the
-named file or folder to your Trash, or refuses and deletes nothing. This version has no Trash yet (whether the
-companion, as a background agent, may use the Trash is still to be tried), so every deletion from the page is
-refused with `trash-unavailable`, and the page does not offer it: `file.delete` is not in the list of methods the
-companion announces. `devtab doctor` shows the setting.
+named file or folder to your Trash, or refuses and deletes nothing. On Windows that is the Recycle Bin, as when
+you delete in Explorer; what the Recycle Bin cannot take — an item on a network share or a removable drive, one
+larger than the bin, anything on a drive whose bin is turned off — is refused with `trash-unavailable`, because
+Windows would delete it for good. On macOS and Linux this version has no Trash yet (whether the companion, as a
+background agent, may use the Trash is still to be tried), so every deletion from the page is refused with
+`trash-unavailable`, and the page does not offer it: `file.delete` is not in the list of methods the companion
+announces. `devtab doctor` shows the setting.
 
 ## Copies before each write
 
