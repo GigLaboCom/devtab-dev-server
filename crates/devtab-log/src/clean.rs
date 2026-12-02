@@ -74,7 +74,7 @@ impl Cleaner {
     pub fn set_projects(&mut self, projects: Vec<(String, String)>) {
         let mut projects: Vec<(String, String)> = projects
             .into_iter()
-            .map(|(root, id)| (root.trim_end_matches('/').to_owned(), id))
+            .map(|(root, id)| (separated(&root).trim_end_matches('/').to_owned(), id))
             .filter(|(root, _)| !root.is_empty())
             .collect();
         projects.sort_by_key(|(root, _)| std::cmp::Reverse(root.len()));
@@ -132,7 +132,8 @@ impl Cleaner {
                 Some(rest) => self.home.spellings().first().map(|h| format!("{h}{rest}")),
                 None => None,
             };
-            let full = expanded.as_deref().unwrap_or(path);
+            let full = separated(expanded.as_deref().unwrap_or(path));
+            let full = full.as_str();
             for (root, id) in &self.projects {
                 if full == root {
                     return format!("{id}:");
@@ -164,10 +165,45 @@ fn ends_path(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\'' | '"' | ')' | ']' | '>' | ',' | ';' | '`')
 }
 
-/// The length of the path `text` starts with: `/x…` or `~/…` (not `//`, which is an address's), up to whitespace or
-/// a quote; a full stop or a colon at its very end is the sentence's.
+/// A path with `/` between its parts. On Windows `\` is a separator too, and a drive letter is written in capitals
+/// (`c:\a\b` and `C:/a/b` are one path); elsewhere the path as it is.
+fn separated(path: &str) -> String {
+    if cfg!(windows) {
+        let mut s = path.replace('\\', "/");
+        if s.as_bytes().get(1) == Some(&b':') {
+            s[..1].make_ascii_uppercase();
+        }
+        s
+    } else {
+        path.to_owned()
+    }
+}
+
+/// Windows: the rest of `text` after the root of a path of Windows — a drive's (`C:\`, `C:/`), the home folder's
+/// `~\`, or the start of a network path (`\\server\`). Elsewhere none: there `C:\` is not a path.
+fn windows_root(text: &str) -> Option<&str> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let b = text.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/') {
+        return Some(&text[3..]);
+    }
+    if let Some(rest) = text.strip_prefix("~\\") {
+        return Some(rest);
+    }
+    let rest = text.strip_prefix("\\\\")?;
+    let next = rest.chars().next()?;
+    (next != '\\' && !ends_path(next)).then_some(rest)
+}
+
+/// The length of the path `text` starts with: `/x…` or `~/…` (not `//`, which is an address's), on Windows also
+/// `C:\…`, `C:/…`, `~\…` and `\\server\…`, up to whitespace or a quote; a full stop or a colon at its very end is
+/// the sentence's.
 fn path_at(text: &str) -> Option<usize> {
     let body = if let Some(rest) = text.strip_prefix("~/") {
+        rest
+    } else if let Some(rest) = windows_root(text) {
         rest
     } else {
         let rest = text.strip_prefix('/')?;
@@ -287,6 +323,28 @@ mod tests {
                 "fetched https://example.invalid/a/b",
             ),
             ("1/2 done, a / b, read/write", "1/2 done, a / b, read/write"),
+        ] {
+            assert_eq!(c.clean(text), want, "{text}");
+        }
+    }
+
+    /// Windows: paths of Windows, with either separator and a drive letter in either case, are paths too.
+    #[test]
+    #[cfg(windows)]
+    fn paths_of_windows_inside_projects_are_relative_and_others_hidden() {
+        let mut c = Cleaner::new(Home::from_spellings(&[r"C:\Users\anna"]), Paths::Projects);
+        c.set_projects(vec![(r"D:\work\app".into(), "p_abcdefgh23".into())]);
+        for (text, want) in [
+            (
+                r"save of D:\work\app\src/x.rs failed",
+                "save of p_abcdefgh23:src/x.rs failed",
+            ),
+            (r"read d:/work/app/a.rs", "read p_abcdefgh23:a.rs"),
+            (r"opened 'D:\work\app'", "opened 'p_abcdefgh23:'"),
+            (r"ledger at C:\Users\anna\x.json", "ledger at <path>"),
+            (r"share \\server\s\a.txt gone", "share <path> gone"),
+            (r"D:\work\application\a.rs", "<path>"),
+            ("ratio 3:2, C: drive", "ratio 3:2, C: drive"),
         ] {
             assert_eq!(c.clean(text), want, "{text}");
         }
