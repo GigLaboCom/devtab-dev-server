@@ -1,0 +1,52 @@
+Without arguments, prints the scratches' folder in effect and where it comes from. With a folder,
+the companion keeps the page's scratches there from now on and moves the ones it has, deleted ones
+too, one file at a time (a rename on the same disk; to another disk, a copy flushed and renamed into
+place before the original goes). A scratch that cannot move (one with the same id already there, a
+file that cannot be read) stays where it was, and the message names it and that folder. --default
+goes back to the default folder, ~/Library/Application Support/DevTab.Dev/scratches/, the same way.
+Only you change it, here or in the menu bar's settings window: the page never chooses or sees the
+folder.
+
+The folder: an absolute path (a relative one is taken from the current folder); its parent must
+exist (only the last folder is made, 0700); not a symlink, a file or another user's folder; not the
+root, your home folder or a folder holding it; not inside the companion's own folder or an added
+project (scratches are files of no project). An existing folder keeps its mode: the scratches in it
+are 0600 all the same.
+
+macOS guards Desktop, Documents, Downloads, iCloud Drive, cloud storage folders and other volumes
+from programs in the background: the companion runs as a launchd agent, so the system may ask you
+about it, or refuse until you allow it in System Settings, Privacy & Security, Files and Folders.
+Choosing such a folder works, with a warning; until it is allowed, the page keeps its scratches in
+the browser and `devtab doctor` says why.
+
+What changes on this machine: config.toml ([scratches] dir), the new folder (made if needed), the
+scratches' files moved there.
+
+To undo: `devtab scratch dir --default` (or the folder before), which moves them back.
+
+Usage: devtab scratch dir [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]
+          The folder to keep the scratches in (made 0700 if it is not there; its parent must be);
+          without it and without --default, print the folder in effect
+
+Options:
+      --default
+          Go back to the default folder, in the companion's state folder
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Keep the scratches in ~/scratches:
+  $ devtab scratch dir ~/scratches
+
+  Back to the default folder:
+  $ devtab scratch dir --default
+
+  Print the folder in effect:
+  $ devtab scratch dir
+
+Exit codes: 0 done; 1 the folder could not be made, or config.toml could not be written; 3 a folder
+the rules refuse; 4 the companion is not running.

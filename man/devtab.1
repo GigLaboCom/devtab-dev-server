@@ -22,6 +22,7 @@ Commands by group:
   Environment:      env capture, env show, env path\-add, env keep
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
+  Scratches:        scratch new, scratch list, scratch open, scratch path, scratch dir
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, browser open, integrate
   Running:          start, stop, status, pause, resume, resume\-requests, server git
@@ -78,6 +79,9 @@ Open one file on the extension\*(Aqs Projects page, writable unless a rule makes
 .TP
 devtab\-files(1)
 The files you opened with `devtab open`: list them, forget them, choose whether files that run by themselves are writable
+.TP
+devtab\-scratch(1)
+The scratches the page keeps on disk: make one and open the page on it, list them, find or change their folder
 .TP
 devtab\-secrets(1)
 Which file names are secrets: the built\-in list, your own patterns, and names that are not secrets

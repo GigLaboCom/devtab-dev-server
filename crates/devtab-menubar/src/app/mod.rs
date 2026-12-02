@@ -1,6 +1,6 @@
 //! The menu bar program as a GPUI application (feature `gpui`, the default; D57): no Dock icon (`LSUIElement` in the
 //! bundle; GPUI's headless windowing, which is the `Accessory` policy, when run bare), the status item and its menu
-//! inside GPUI's loop, a settings window, and the system-wide shortcut "open a file".
+//! inside GPUI's loop, a settings window, and the system-wide shortcuts "open a file" and "new scratch".
 //!
 //! The menu, its words and its requests are the ones the alternative implementation has (`model`, `worker`,
 //! `client`): every half second the main thread looks at what the worker found ([`Shared`]), redraws the menu when
@@ -16,6 +16,10 @@
 //! the same rules of open files and does the same when no page is open (tells the page, or starts the browser, or
 //! notifies). Which window, profile and tab the page opens in is the supervisor's and the extension's, as for
 //! `devtab open`. A second press while the window is open brings it in front.
+//!
+//! "New Scratch" — from the menu or its shortcut — brings the program forward too (so that it may hand its
+//! activation on), and the worker yields the activation to the browser the page is expected in, then sends the
+//! request `devtab scratch new` sends: the supervisor makes an empty scratch on disk and starts the page on it.
 
 pub mod hotkey;
 pub mod keys;
@@ -28,7 +32,7 @@ use crate::worker::{self, Job, Shared};
 use crate::{TEMPLATE, TEMPLATE_SIDE};
 use devtab_companion_api::admin::Notice;
 use devtab_companion_api::layout::Layout;
-use devtab_companion_api::menubar::{DEFAULT_OPEN_FILE, Hotkey, MenuBarSettings, Shortcut};
+use devtab_companion_api::menubar::{Hotkey, MenuBarSettings, Shortcut, ShortcutAction};
 use gpui::{App, AppContext as _, Entity, Global, QuitMode, WindowingRequest};
 use hotkey::{Registrar, Registration};
 use muda::accelerator::Accelerator;
@@ -43,27 +47,42 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 /// How often the main thread looks at what the worker found.
 const LOOK: Duration = Duration::from_millis(500);
 
-/// The shortcuts' setting, what the system said about it, and where it is kept: one entity the menu and the
+/// The shortcuts' settings, what the system said about each, and where they are kept: one entity the menu and the
 /// settings window both read.
 pub struct Shortcuts {
     file: PathBuf,
     pub settings: MenuBarSettings,
-    pub registration: Registration,
+    /// What the system said, per action (in the order of `ShortcutAction::ALL`).
+    registrations: Vec<(ShortcutAction, Registration)>,
     /// The file could not be read (the defaults are used) or written: its sentence.
     pub file_problem: Option<String>,
-    /// The settings window is recording: the registration is released meanwhile.
+    /// The settings window is recording: the registrations are released meanwhile.
     recording: bool,
 }
 
 impl Shortcuts {
-    /// The shortcut "open a file" in effect.
-    pub fn open_file(&self) -> Option<Hotkey> {
-        self.settings.open_file.effective(DEFAULT_OPEN_FILE)
+    /// The shortcut of `action` in effect (none when an action before it has the same chord).
+    pub fn chord(&self, action: ShortcutAction) -> Option<Hotkey> {
+        self.settings.effective(action)
     }
 
-    /// Keeps a new setting: written to the file, then registered (unless the window is still recording).
-    pub fn set_open_file(&mut self, shortcut: Shortcut, cx: &mut gpui::Context<Self>) {
-        self.settings.open_file = shortcut;
+    /// What the system said about `action`'s shortcut.
+    pub fn registration(&self, action: ShortcutAction) -> Registration {
+        self.registrations
+            .iter()
+            .find(|(a, _)| *a == action)
+            .map_or(Registration::Unset, |(_, r)| r.clone())
+    }
+
+    /// Keeps a new setting of `action`: written to the file, then registered (unless the window is still
+    /// recording).
+    pub fn set(
+        &mut self,
+        action: ShortcutAction,
+        shortcut: Shortcut,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        *self.settings.shortcut_mut(action) = shortcut;
         self.file_problem = self
             .settings
             .write(&self.file)
@@ -75,15 +94,18 @@ impl Shortcuts {
         cx.notify();
     }
 
-    /// The settings window started (`true`) or stopped recording: the shortcut is released meanwhile, so its keys
-    /// reach the window, and asked for again after.
+    /// The settings window started (`true`) or stopped recording: the shortcuts are released meanwhile, so their
+    /// keys reach the window, and asked for again after.
     pub fn recording(&mut self, recording: bool, cx: &mut gpui::Context<Self>) {
         self.recording = recording;
         if recording {
             if let Some(registrar) = registrar(cx) {
-                registrar.assign(None);
+                registrar.assign(&[]);
             }
-            self.registration = Registration::Paused;
+            self.registrations = ShortcutAction::ALL
+                .iter()
+                .map(|a| (*a, Registration::Paused))
+                .collect();
         } else {
             self.register(cx);
         }
@@ -91,14 +113,33 @@ impl Shortcuts {
     }
 
     fn register(&mut self, cx: &mut gpui::Context<Self>) {
-        let chord = self.open_file();
-        self.registration = match registrar(cx) {
-            Some(registrar) => registrar.assign(chord),
-            None if chord.is_none() => Registration::Unset,
-            None => Registration::Unavailable,
+        let wanted: Vec<(ShortcutAction, Option<Hotkey>)> = ShortcutAction::ALL
+            .iter()
+            .map(|a| (*a, self.chord(*a)))
+            .collect();
+        self.registrations = match registrar(cx) {
+            Some(registrar) => registrar.assign(&wanted),
+            None => wanted
+                .iter()
+                .map(|(a, chord)| {
+                    (
+                        *a,
+                        if chord.is_none() {
+                            Registration::Unset
+                        } else {
+                            Registration::Unavailable
+                        },
+                    )
+                })
+                .collect(),
         };
-        if let Registration::Refused(why) = &self.registration {
-            eprintln!("devtab-menubar: the shortcut was not registered: {why}");
+        for (action, registration) in &self.registrations {
+            if let Registration::Refused(why) = registration {
+                eprintln!(
+                    "devtab-menubar: the shortcut of {} was not registered: {why}",
+                    action.label()
+                );
+            }
         }
     }
 }
@@ -119,7 +160,7 @@ fn registrar(cx: &mut App) -> Option<&mut Registrar> {
 /// What the main thread keeps between looks.
 struct Bar {
     tray: Option<TrayIcon>,
-    drawn: Option<(Shown, Option<String>)>,
+    drawn: Option<(Shown, Vec<(Action, String)>)>,
     notifier: Option<Notifier>,
 }
 
@@ -170,14 +211,14 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
                     )),
                 ),
             };
-            let (presses_tx, presses) = async_channel::unbounded::<()>();
+            let (presses_tx, presses) = async_channel::unbounded::<ShortcutAction>();
             cx.set_global(Hotkeys(Registrar::install(presses_tx)));
             cx.set_global(Choosing::default());
             let shortcuts = cx.new(|cx| {
                 let mut s = Shortcuts {
                     file: settings_file,
                     settings,
-                    registration: Registration::Unset,
+                    registrations: Vec::new(),
                     file_problem,
                     recording: false,
                 };
@@ -239,19 +280,27 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
             })
             .detach();
 
-            // The shortcut's presses.
+            let companion = settings::Companion {
+                shared: shared.clone(),
+                jobs: jobs.clone(),
+            };
+
+            // The shortcuts' presses.
             {
                 let shared = shared.clone();
                 cx.spawn(async move |cx| {
-                    while presses.recv().await.is_ok() {
-                        cx.update(|cx| open_file(&jobs, &shared, cx));
+                    while let Ok(action) = presses.recv().await {
+                        cx.update(|cx| match action {
+                            ShortcutAction::OpenFile => open_file(&jobs, &shared, cx),
+                            ShortcutAction::NewScratch => new_scratch(&jobs, &shared, cx),
+                        });
                     }
                 })
                 .detach();
             }
 
             if open_settings {
-                settings::open(shortcuts, cx);
+                settings::open(shortcuts, companion, cx);
             }
         });
     ExitCode::SUCCESS
@@ -280,24 +329,29 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
         }
     }
     let shown = model::shown(&link, cocoa::now_ms(), true);
-    // The shortcut beside "Open File…", while the system delivers it.
-    let hint = {
+    // The shortcuts beside "Open File…" and "New Scratch", while the system delivers them.
+    let hints: Vec<(Action, String)> = {
         let s = shortcuts.read(cx);
-        (s.registration == Registration::Registered)
-            .then(|| s.open_file().map(|c| c.to_string()))
-            .flatten()
+        [
+            (Action::OpenFile, ShortcutAction::OpenFile),
+            (Action::NewScratch, ShortcutAction::NewScratch),
+        ]
+        .into_iter()
+        .filter(|(_, a)| s.registration(*a) == Registration::Registered)
+        .filter_map(|(item, a)| s.chord(a).map(|c| (item, c.to_string())))
+        .collect()
     };
-    let drawn = (shown, hint);
+    let drawn = (shown, hints);
     if bar.drawn.as_ref() != Some(&drawn) {
-        draw(bar, &drawn.0, drawn.1.as_deref());
+        draw(bar, &drawn.0, &drawn.1);
         bar.drawn = Some(drawn);
     }
     false
 }
 
 /// Puts the menu, the tooltip and the icon's look in the menu bar (the status item is made the first time).
-fn draw(bar: &mut Bar, shown: &Shown, hint: Option<&str>) {
-    let menu = menu(shown, hint);
+fn draw(bar: &mut Bar, shown: &Shown, hints: &[(Action, String)]) {
+    let menu = menu(shown, hints);
     if let Some(tray) = bar.tray.as_ref() {
         tray.set_menu(Some(Box::new(menu)));
         let _ = tray.set_tooltip(Some(&shown.tooltip));
@@ -329,8 +383,8 @@ fn draw(bar: &mut Bar, shown: &Shown, hint: Option<&str>) {
     }
 }
 
-/// The menu: the lines of state greyed, then the choices; the shortcut shown beside "Open File…".
-fn menu(shown: &Shown, hint: Option<&str>) -> Menu {
+/// The menu: the lines of state greyed, then the choices; the shortcuts shown beside "Open File…" and "New Scratch".
+fn menu(shown: &Shown, hints: &[(Action, String)]) -> Menu {
     let menu = Menu::new();
     for line in &shown.lines {
         let _ = menu.append(&MenuItem::new(line, false, None));
@@ -339,10 +393,10 @@ fn menu(shown: &Shown, hint: Option<&str>) -> Menu {
         let _ = match item {
             None => menu.append(&PredefinedMenuItem::separator()),
             Some((action, enabled)) => {
-                let accelerator = (*action == Action::OpenFile)
-                    .then_some(hint)
-                    .flatten()
-                    .and_then(|h| h.parse::<Accelerator>().ok());
+                let accelerator = hints
+                    .iter()
+                    .find(|(a, _)| a == action)
+                    .and_then(|(_, h)| h.parse::<Accelerator>().ok());
                 menu.append(&MenuItem::with_id(
                     action.id(),
                     action.label(),
@@ -360,7 +414,7 @@ fn chosen(
     action: Action,
     logs: &std::path::Path,
     jobs: &Sender<Job>,
-    shared: &Mutex<Shared>,
+    shared: &Arc<Mutex<Shared>>,
     shortcuts: &Entity<Shortcuts>,
     cx: &mut App,
 ) {
@@ -376,7 +430,15 @@ fn chosen(
             }
         }
         Action::OpenFile => open_file(jobs, shared, cx),
-        Action::Settings => settings::open(shortcuts.clone(), cx),
+        Action::NewScratch => new_scratch(jobs, shared, cx),
+        Action::Settings => settings::open(
+            shortcuts.clone(),
+            settings::Companion {
+                shared: shared.clone(),
+                jobs: jobs.clone(),
+            },
+            cx,
+        ),
         Action::OpenPage | Action::Pause | Action::Resume | Action::Quit => {
             let _ = jobs.send(Job::Act(action));
         }
@@ -388,6 +450,21 @@ fn tell(shared: &Mutex<Shared>, body: &str) {
         title: "DevTab.Dev".into(),
         body: body.into(),
     });
+}
+
+/// "New Scratch": the program forward (a program without a Dock icon is never active by itself, and only the active
+/// application may hand its activation on), then the worker: it yields the activation to the browser and sends the
+/// request `devtab scratch new` sends. Without the companion running there is nothing to make it: said at once.
+fn new_scratch(jobs: &Sender<Job>, shared: &Mutex<Shared>, cx: &App) {
+    if !matches!(worker::lock(shared).link, model::Link::Connected(_)) {
+        tell(
+            shared,
+            "The DevTab.Dev companion is not running: start it with `devtab start`, then make the scratch again.",
+        );
+        return;
+    }
+    cx.activate(true);
+    let _ = jobs.send(Job::NewScratch);
 }
 
 /// "Open File in DevTab.Dev…": the application in front remembered, the program forward, the system's window to

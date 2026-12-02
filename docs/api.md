@@ -47,6 +47,9 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxPathBytes` | 4096 |
 | `maxPendingOpens` | 8 |
 | `maxRequestBytes` | 8388608 |
+| `maxScratchBytes` | 1048576 |
+| `maxScratchNameChars` | 100 |
+| `maxScratches` | 200 |
 | `maxSearchBytes` | 20971520 |
 | `maxSearchMatches` | 5000 |
 | `maxSegmentBytes` | 255 |
@@ -169,9 +172,23 @@ Opening the same file again from the terminal gives it the mode the rules give i
 
 `openFile.read` answers as `file.read` does: `secret` for a secret place, `protected` for a file that runs by itself, `encoding` `utf-8` or `windows-1252`. `displayPath` starts with `~/` under the home folder and is the canonical absolute path elsewhere. `companion.state.openFiles.executes` is the setting. The journal records each opening (how it came, the mode, what confirmed it), each write (without path or content) and each forgetting.
 
+## Scratches
+
+A scratch is a file of no project that the page makes, edits and deletes; the companion keeps it on disk in its own folder (`scratches/` in its state folder, 0700, each file 0600, never executable). The page names a scratch only by the id the companion gave it (`s_` and 10 base32 characters), never by a path, and no answer carries a path. A scratch is a `name` (without its extension, as the page shows it), a `language` of the page's editor (a lowercase word, `[a-z][a-z0-9_-]{0,31}`; one the companion does not know is kept, its file written with `.txt`) and a UTF-8 `text`. A name is 1 to `limits.maxScratchNameChars` characters, holds no control, invisible or bidirectional character and none of `/ \ : * ? " < > |`, and starts and ends with neither a space nor a dot; anything else is `invalid-params` with `field: name`. Names may repeat.
+
+**Versions.** `version` is an opaque string, compared only for equality. Every change of the text gives a new one — a write from the page, or an edit of the file outside the page (the person's own editor): `scratch.write` with `id` needs the `baseVersion` it started from and answers `conflict` with `data.currentVersion` when the text changed since; nothing is written then. A rename keeps the version.
+
+**Limits.** At most `limits.maxScratches` scratches (`too-many-scratches` for one more) of at most `limits.maxScratchBytes` bytes of UTF-8 each (`too-large`); a write needs `limits.diskFloorBytes` free on the volume of the companion's state (`disk-low`, with `usedBytes` the scratches' bytes and `budgetBytes` their most) and counts against `limits.writesPerSecond`. A write goes to a temporary file in the same folder, then is renamed over the scratch: a scratch is either its old text or its new one.
+
+**Deleting.** `scratch.delete` takes the scratch out of the list at once and moves its file and record to `scratches/.deleted/`, where the person can take it back by hand; the companion empties that folder of what was deleted more than 30 days ago, and keeps at most 200 deleted scratches. It never deletes a scratch for good at the page's request.
+
+**Pause and journal.** The three writes (`scratch.write`, `scratch.rename`, `scratch.delete`) answer `paused` while writing is paused. The journal records making, renaming and deleting a scratch, by its id — never its name or text; a write of a scratch's text alone leaves no line.
+
+**From the person.** `devtab scratch new` (and the menu bar's "New Scratch") makes an empty scratch in plain text, named as the page names a new one (`scratch`, `scratch_1`, …), and starts the page on it: the browser and profile an opening would start, at `#/projects/scratches/<id>`. `devtab scratch list` shows the scratches with their files.
+
 ## Pausing writes
 
-One switch turns writing off everywhere: `devtab pause` in a terminal, or `companion.pause` from the page. While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, `history.restore`, `openFile.save`, `openFile.restore` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads work as before; so do the requests to the person, making a project read-only and removing one, which only take rights away or ask. A write that had already started when the pause came finishes. `companion.state.paused` says whether writing is paused; `companion.paused` and `companion.resumed` tell every connection when it changes. The pause is kept across restarts of the companion. Only a person at the terminal turns writing on again (`devtab resume`); the page has no method for it. The journal records who paused (channel `browser` or `devtab`) and each resume, with who had paused and for how long.
+One switch turns writing off everywhere: `devtab pause` in a terminal, or `companion.pause` from the page. While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, `scratch.delete` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads work as before; so do the requests to the person, making a project read-only and removing one, which only take rights away or ask. A write that had already started when the pause came finishes. `companion.state.paused` says whether writing is paused; `companion.paused` and `companion.resumed` tell every connection when it changes. The pause is kept across restarts of the companion. Only a person at the terminal turns writing on again (`devtab resume`); the page has no method for it. The journal records who paused (channel `browser` or `devtab`) and each resume, with who had paused and for how long.
 
 ## Diagnostics from the page
 
@@ -234,6 +251,11 @@ Records are limited for the whole companion, not per connection: at most `[brows
 | `openFile.historyContent` | open file | The text of one copy of an open file. |
 | `openFile.restore` | open file, edit | Writes a copy's version over an open file, after a copy "Before restore" of what is there. |
 | `openFile.forget` | open file | Forgets an open file at once: the page loses its right to it and the companion's copies of it go. |
+| `scratch.list` | companion | The scratches the companion keeps on disk, by name; each with its id and the version of its text. |
+| `scratch.read` | companion | One scratch and its text, by the id the companion gave it. |
+| `scratch.write` | companion | Without `id`, makes a scratch (`name`, `language`, `text`); with `id`, writes its new text if it is still the version `baseVersion` names (else `conflict`), and a `name` or `language` given. Atomic; the answer is the scratch as `scratch.list` gives it. |
+| `scratch.rename` | companion | Gives a scratch a new name, and a new language when one is given; its text and version stay. |
+| `scratch.delete` | companion | Deletes a scratch: it leaves the list at once, and its file is kept in the companion's folder of deleted scratches for a while (see Scratches). |
 
 A method not in this table is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
 
@@ -265,9 +287,9 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `not-mine` | `—` | this version | A method that needs a writable ("mine") project, called in a view project. |
 | `paused` | `—` | this version | A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again. |
 | `binary` | `{size}` | this version | The file is binary: not read, not edited. |
-| `too-large` | `{size, limit}` | this version | The text is above `limits.maxTextBytes`. |
+| `too-large` | `{size, limit}` | this version | The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`). |
 | `too-many-files` | `{size, limit}` | this version | A folder with too many files for the operation (`limits.maxFolderFiles`). |
-| `conflict` | `{currentHash}` | this version | The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. |
+| `conflict` | `{currentHash} or {currentVersion}` | this version | The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. For a scratch (`scratch.write`): its text changed since `baseVersion`, and `currentVersion` is its version now. |
 | `exists` | `—` | this version | Create or rename over an existing file or folder. |
 | `stale-selection` | `{paths}` | this version | HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`), or HEAD, the branch or the remote a push would go to changed since `git.outgoing` (`git.push`); nothing was done. `paths` names the files that changed (empty when HEAD moved, and for a push): read the status again. |
 | `hunks-unsupported` | `{reason, path}` | this version | Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, `new-file` included, or `does-not-apply`); nothing was committed. |
@@ -303,4 +325,5 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `not-running` | `—` | this version | The relay could not reach the supervisor; sent by the relay just before it exits. |
 | `peer-not-allowed` | `—` | this version | The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes. |
 | `too-many-connections` | `{limit}` | this version | The supervisor already has as many browser connections as it allows. |
+| `too-many-scratches` | `{limit}` | this version | A new scratch while the companion keeps `limits.maxScratches` already; nothing was made. |
 | `internal` | `—` | this version | Anything else; details go to the supervisor's debug log only. |

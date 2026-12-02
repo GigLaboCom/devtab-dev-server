@@ -88,6 +88,12 @@ pub struct Limits {
     pub max_pending_opens: u64,
     /// Most openings in any ten seconds, for the whole companion (`devtab open` is refused above it).
     pub opens_per_ten_seconds: u64,
+    /// Most scratches the companion keeps on disk (`too-many-scratches` for one more).
+    pub max_scratches: u64,
+    /// Largest text of a scratch, in bytes of UTF-8 (`too-large` above it).
+    pub max_scratch_bytes: u64,
+    /// Longest name of a scratch, without its extension, in characters (`invalid-params` above it).
+    pub max_scratch_name_chars: u64,
 }
 
 impl Default for Limits {
@@ -127,6 +133,9 @@ impl Default for Limits {
             open_token_ms: 2 * 60 * 1000,
             max_pending_opens: 8,
             opens_per_ten_seconds: 5,
+            max_scratches: 200,
+            max_scratch_bytes: MIB,
+            max_scratch_name_chars: 100,
         }
     }
 }

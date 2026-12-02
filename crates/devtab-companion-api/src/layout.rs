@@ -72,6 +72,11 @@ impl Layout {
     pub fn snapshots(&self) -> PathBuf {
         self.root.join("snapshots")
     }
+    /// `scratches/`: the scratches the page keeps on disk (`scratch.*`), `<id>.<extension>` each, their names and
+    /// languages in `.meta/`, deleted ones in `.deleted/` for a while (0700, files 0600; `crate::scratch`).
+    pub fn scratches(&self) -> PathBuf {
+        self.root.join("scratches")
+    }
     /// `open-files.json`: the files a person opened outside the added projects (`devtab open`), 0600.
     pub fn open_files(&self) -> PathBuf {
         self.root.join("open-files.json")

@@ -5,8 +5,9 @@ use crate::cli::{
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
     JournalArgs, LogArgs, MenubarArgs, MenubarCommand, OpenArgs, PushAllowArgs, PushForgetArgs,
-    ReadOnlyArgs, RemoveArgs, SecretsArgs, SecretsCommand, ServerArgs, ServerCommand,
-    ServerGitMode, Shell, StatusArgs, TrustArgs, UntrustArgs, WhenClosedChoice,
+    ReadOnlyArgs, RemoveArgs, ScratchArgs, ScratchCommand, ScratchDirArgs, SecretsArgs,
+    SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs, TrustArgs,
+    UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -96,6 +97,7 @@ pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
                         | "confirmation-busy"
                         | "rate-limited"
                         | "protected-path"
+                        | "invalid-folder"
                 ) {
                     EXIT_REFUSED
                 } else {
@@ -144,6 +146,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::History(a) => history(&layout, &a),
         Command::Open(a) => open(&layout, &a),
         Command::Files(a) => files(&layout, &a),
+        Command::Scratch(a) => scratch(&layout, &a),
         Command::Secrets(a) => secrets(&layout, &a),
         Command::Browser(a) => browser(&layout, &a),
         Command::Server(a) => server(&layout, &a),
@@ -672,6 +675,145 @@ fn ago(ms: u64) -> String {
         3600..86_400 => format!("{} h ago", s / 3600),
         _ => format!("{} d ago", s / 86_400),
     }
+}
+
+/// What `devtab scratch new` and `devtab scratch open` print: the scratch, then whether the page was started.
+fn scratch_opened(o: &devtab_companion_api::scratch::ScratchOpened, made: bool) -> Done {
+    let s = &o.scratch.scratch;
+    if made {
+        println!(
+            "Made the scratch {} ({}): {}",
+            s.id, s.name, o.scratch.display_path
+        );
+    }
+    match (&o.problem, o.opened) {
+        (_, true) => {
+            println!("The DevTab.Dev page is opening on it.");
+            Ok(())
+        }
+        (Some(problem), false) => Err(fail(
+            EXIT_FAILED,
+            format!("the page was not opened: {problem}"),
+        )),
+        (None, false) => Ok(()),
+    }
+}
+
+fn scratch(layout: &Layout, a: &ScratchArgs) -> Done {
+    use devtab_companion_api::scratch::{ScratchListed, ScratchOpened};
+    match &a.command {
+        ScratchCommand::Path => {
+            // What config.toml names: the companion takes the same at its start and writes it at each change.
+            let (dir, source) = devtab_companion_api::scratch::configured_dir(layout);
+            println!("{}", dir.display());
+            eprintln!("({}; `devtab scratch dir` changes it)", source.words());
+            Ok(())
+        }
+        ScratchCommand::Dir(d) => scratch_dir(layout, d),
+        ScratchCommand::List => {
+            let list: Vec<ScratchListed> = parse(admin(layout, &AdminRequest::ScratchList)?)?;
+            if list.is_empty() {
+                println!("No scratches on disk. Make one: devtab scratch new");
+            }
+            for l in list {
+                let s = &l.scratch;
+                println!(
+                    "{}  {:<10}  {:>8} B  {:<10}  {}  {}",
+                    s.id,
+                    s.language,
+                    s.size,
+                    ago(s.modified),
+                    s.name,
+                    l.display_path
+                );
+            }
+            Ok(())
+        }
+        ScratchCommand::New(n) => {
+            let o: ScratchOpened = parse(admin(
+                layout,
+                &AdminRequest::ScratchNew { open: !n.no_open },
+            )?)?;
+            scratch_opened(&o, true)
+        }
+        ScratchCommand::Open(o) => {
+            let opened: ScratchOpened = parse(admin(
+                layout,
+                &AdminRequest::ScratchOpen {
+                    scratch: o.id.clone(),
+                },
+            )?)?;
+            scratch_opened(&opened, false)
+        }
+    }
+}
+
+/// `path` absolute from the current folder, with `.` and `..` taken out by the names alone (no symlink is followed
+/// here: the companion checks what it gets).
+fn plain_absolute(path: &Path) -> Result<PathBuf, Fail> {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in absolute(path)?.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
+/// `devtab scratch dir [<folder> | --default]`.
+fn scratch_dir(layout: &Layout, a: &ScratchDirArgs) -> Done {
+    use devtab_companion_api::scratch::ScratchDirShown;
+    let dir = match &a.folder {
+        Some(folder) => Some(plain_absolute(folder)?.to_string_lossy().into_owned()),
+        None => None,
+    };
+    let shown: ScratchDirShown = parse(admin(
+        layout,
+        &AdminRequest::ScratchDir {
+            dir,
+            reset: a.default,
+        },
+    )?)?;
+    println!(
+        "Scratches folder: {} ({}).",
+        shown.display_path,
+        shown.source.words()
+    );
+    if shown.changed {
+        let deleted = match shown.moved_deleted {
+            0 => String::new(),
+            1 => " and 1 deleted one".into(),
+            n => format!(" and {n} deleted ones"),
+        };
+        let what = if shown.moved == 1 {
+            "scratch"
+        } else {
+            "scratches"
+        };
+        println!("Moved {} {what}{deleted} there.", shown.moved);
+    } else if a.folder.is_some() || a.default {
+        println!("Unchanged: it already was.");
+    }
+    if let Some(left_in) = &shown.left_in {
+        println!("Left in {left_in}, as they were:");
+        for l in &shown.left {
+            let kind = if l.deleted { " (deleted)" } else { "" };
+            println!("  {}{kind}: {}", l.id, l.reason);
+        }
+        println!("Move them by hand, or set the folder back: their files are untouched.");
+    }
+    for w in &shown.warnings {
+        eprintln!("warning: {w}");
+    }
+    if shown.source == devtab_companion_api::scratch::ScratchDirSource::Setting && !a.default {
+        println!("Back to the default: devtab scratch dir --default");
+    }
+    Ok(())
 }
 
 fn files(layout: &Layout, a: &FilesArgs) -> Done {
@@ -2181,33 +2323,51 @@ fn menubar_status(layout: &Layout) {
             |p| layout.display(&p)
         )
     );
-    println!("shortcut     {}", menu_bar_shortcut(layout));
+    for line in menu_bar_shortcuts(layout) {
+        println!("shortcut     {line}");
+    }
 }
 
-/// The menu bar program's shortcut of Open File as its settings file sets it, in words.
-fn menu_bar_shortcut(layout: &Layout) -> String {
-    use devtab_companion_api::menubar::{DEFAULT_OPEN_FILE, MenuBarSettings, Shortcut};
-    match MenuBarSettings::read(&layout.menu_bar_settings()) {
-        Ok(settings) => match settings.open_file {
-            Shortcut::Default => format!(
-                "{} ({DEFAULT_OPEN_FILE}), the default: Open File in DevTab.Dev…",
-                DEFAULT_OPEN_FILE.symbols()
-            ),
-            Shortcut::Set(chord) => {
-                format!("{} ({chord}): Open File in DevTab.Dev…", chord.symbols())
+/// The menu bar program's shortcuts (Open File, New Scratch) as its settings file sets them, in words, one line each.
+fn menu_bar_shortcuts(layout: &Layout) -> Vec<String> {
+    use devtab_companion_api::menubar::{MenuBarSettings, Shortcut, ShortcutAction};
+    let file = layout.display(&layout.menu_bar_settings());
+    let settings = match MenuBarSettings::read(&layout.menu_bar_settings()) {
+        Ok(settings) => settings,
+        Err(e) => {
+            return vec![format!(
+                "the defaults, because {file} cannot be read: {}",
+                e.0
+            )];
+        }
+    };
+    ShortcutAction::ALL
+        .iter()
+        .map(|&action| {
+            let label = action.label();
+            let line = match settings.shortcut(action) {
+                Shortcut::Default => {
+                    let chord = action.default_chord();
+                    format!("{} ({chord}), the default: {label}", chord.symbols())
+                }
+                Shortcut::Set(chord) => format!("{} ({chord}): {label}", chord.symbols()),
+                Shortcut::Off => format!("none (cleared in Settings): {label}"),
+                Shortcut::Unreadable(raw) => format!(
+                    "none: {raw:?} in {file} is not a shortcut (Settings records one): {label}"
+                ),
+            };
+            let shadowed = settings
+                .shortcut(action)
+                .effective(action.default_chord())
+                .is_some()
+                && settings.effective(action).is_none();
+            if shadowed {
+                format!("{line} — not active: an action above has the same shortcut")
+            } else {
+                line
             }
-            Shortcut::Off => "none (cleared in Settings)".to_owned(),
-            Shortcut::Unreadable(raw) => format!(
-                "none: {raw:?} in {} is not a shortcut (Settings records one)",
-                layout.display(&layout.menu_bar_settings())
-            ),
-        },
-        Err(e) => format!(
-            "the default, because {} cannot be read: {}",
-            layout.display(&layout.menu_bar_settings()),
-            e.0
-        ),
-    }
+        })
+        .collect()
 }
 
 #[allow(clippy::unnecessary_wraps)] // every command returns `Done`

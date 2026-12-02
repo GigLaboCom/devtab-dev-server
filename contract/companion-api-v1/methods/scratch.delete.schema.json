@@ -1,0 +1,28 @@
+{
+  "method": "scratch.delete",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Parameters naming a scratch.",
+    "properties": {
+      "id": {
+        "pattern": "^s_[a-z2-7]{10}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "title": "ScratchParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "An empty result.",
+    "title": "Empty",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "Deletes a scratch: it leaves the list at once, and its file is kept in the companion's folder of deleted scratches for a while (see Scratches)."
+}

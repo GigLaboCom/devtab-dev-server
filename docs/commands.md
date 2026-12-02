@@ -28,6 +28,12 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab files list`](#devtab-files-list)
   - [`devtab files forget`](#devtab-files-forget)
   - [`devtab files policy`](#devtab-files-policy)
+- [`devtab scratch`](#devtab-scratch)
+  - [`devtab scratch new`](#devtab-scratch-new)
+  - [`devtab scratch list`](#devtab-scratch-list)
+  - [`devtab scratch open`](#devtab-scratch-open)
+  - [`devtab scratch path`](#devtab-scratch-path)
+  - [`devtab scratch dir`](#devtab-scratch-dir)
 - [`devtab secrets`](#devtab-secrets)
   - [`devtab secrets list`](#devtab-secrets-list)
   - [`devtab secrets add`](#devtab-secrets-add)
@@ -105,6 +111,7 @@ Commands by group:
   Environment:      env capture, env show, env path-add, env keep
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
+  Scratches:        scratch new, scratch list, scratch open, scratch path, scratch dir
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, browser open, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
@@ -138,6 +145,8 @@ Commands:
                    read-only
   files            The files you opened with `devtab open`: list them, forget them, choose whether
                    files that run by themselves are writable
+  scratch          The scratches the page keeps on disk: make one and open the page on it, list
+                   them, find or change their folder
   secrets          Which file names are secrets: the built-in list, your own patterns, and names
                    that are not secrets
   browser          The browser `devtab open` starts when no DevTab.Dev page is open: find it, set
@@ -1181,6 +1190,209 @@ Examples:
 Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.
 ```
 
+## devtab scratch
+
+```text
+A scratch is a file of no project that the Projects page makes, edits and downloads. The companion
+keeps the page's scratches on disk, by default in its own folder (~/Library/Application
+Support/DevTab.Dev/scratches/; another one with `devtab scratch dir`): one file each, named by its
+id and its language's extension, private to you (0600 in a folder 0700). The page names a scratch
+only by that id, never by a path, and can reach nothing outside the folder; it never chooses or sees
+the folder.
+
+  devtab scratch new     make an empty scratch in plain text and open the page on it (the menu bar's
+  New Scratch)
+  devtab scratch list    the scratches with their names, languages, sizes and files
+  devtab scratch open    open the page on a scratch
+  devtab scratch path    print the folder, to open it in your own editor or Finder
+  devtab scratch dir     keep them in another folder, or back in the default one
+
+What changes on this machine: `new` writes a file in the scratches' folder and starts the browser on
+the page; `open` starts the browser; `dir` with a folder writes config.toml and moves the scratches;
+`list` and `path` change nothing.
+
+To undo: delete the scratch on the page (it is kept in the folder's .deleted/ for 30 days); `devtab
+scratch dir --default` brings the folder back.
+
+Usage: devtab scratch <COMMAND>
+
+Commands:
+  new   Make an empty scratch in plain text and open the page on it
+  list  List the scratches on disk with their files
+  open  Open the page on a scratch, by its id
+  path  Print the scratches' folder
+  dir   Keep the scratches in another folder, or back in the default one
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch new
+  $ devtab scratch list
+  $ devtab scratch open s_abcdefgh23
+  $ open "$(devtab scratch path)"
+  $ devtab scratch dir ~/scratches
+
+Exit codes: 0 done; 1 no such scratch, or too many scratches; 3 a folder the rules refuse; 4 the
+companion is not running.
+```
+
+### devtab scratch new
+
+```text
+Makes an empty scratch in plain text, named as the page names a new one (scratch, scratch_1, …), and
+starts the page on it: the browser and profile an opening would start (`devtab browser detect`), at
+the scratch's address. The menu bar's New Scratch and its shortcut do the same. Writing paused
+(`devtab pause`) does not stop it: you asked. When the browser cannot be started, the scratch is
+made all the same and the message says why.
+
+What changes on this machine: a file in the scratches' folder; the browser is started (a new tab of
+the page).
+
+To undo: delete the scratch on the page.
+
+Usage: devtab scratch new [OPTIONS]
+
+Options:
+      --no-open
+          Make the scratch only: do not start the page on it
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch new
+  $ devtab scratch new --no-open
+
+Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches; 4 the
+companion is not running.
+```
+
+### devtab scratch list
+
+```text
+Prints each scratch the page keeps on disk: its id, its language, its size, when its text last
+changed, its name and its file. Changes nothing.
+
+Usage: devtab scratch list
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch list
+
+Exit codes: 0 done; 4 the companion is not running.
+```
+
+### devtab scratch open
+
+```text
+Starts the page on a scratch (its id from `devtab scratch list`), in the browser and profile an
+opening would start.
+
+What changes on this machine: the browser is started (a new tab of the page); no file changes.
+
+To undo: close the tab.
+
+Usage: devtab scratch open <ID>
+
+Arguments:
+  <ID>
+          The scratch's id, from `devtab scratch list`
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch open s_abcdefgh23
+
+Exit codes: 0 opened; 1 no such scratch, or the browser could not be started; 4 the companion is not
+running.
+```
+
+### devtab scratch path
+
+```text
+Prints the folder the companion keeps the page's scratches in, without asking the companion: the one
+config.toml names ([scratches] dir, set by `devtab scratch dir`), else the default. Where it comes
+from goes to stderr, so the folder alone is what a script reads. A scratch edited there in another
+editor gets a new version: the page sees the change and does not write over it. Changes nothing.
+
+Usage: devtab scratch path
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch path
+  $ open "$(devtab scratch path)"
+
+Exit codes: 0 done.
+```
+
+### devtab scratch dir
+
+```text
+Without arguments, prints the scratches' folder in effect and where it comes from. With a folder,
+the companion keeps the page's scratches there from now on and moves the ones it has, deleted ones
+too, one file at a time (a rename on the same disk; to another disk, a copy flushed and renamed into
+place before the original goes). A scratch that cannot move (one with the same id already there, a
+file that cannot be read) stays where it was, and the message names it and that folder. --default
+goes back to the default folder, ~/Library/Application Support/DevTab.Dev/scratches/, the same way.
+Only you change it, here or in the menu bar's settings window: the page never chooses or sees the
+folder.
+
+The folder: an absolute path (a relative one is taken from the current folder); its parent must
+exist (only the last folder is made, 0700); not a symlink, a file or another user's folder; not the
+root, your home folder or a folder holding it; not inside the companion's own folder or an added
+project (scratches are files of no project). An existing folder keeps its mode: the scratches in it
+are 0600 all the same.
+
+macOS guards Desktop, Documents, Downloads, iCloud Drive, cloud storage folders and other volumes
+from programs in the background: the companion runs as a launchd agent, so the system may ask you
+about it, or refuse until you allow it in System Settings, Privacy & Security, Files and Folders.
+Choosing such a folder works, with a warning; until it is allowed, the page keeps its scratches in
+the browser and `devtab doctor` says why.
+
+What changes on this machine: config.toml ([scratches] dir), the new folder (made if needed), the
+scratches' files moved there.
+
+To undo: `devtab scratch dir --default` (or the folder before), which moves them back.
+
+Usage: devtab scratch dir [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]
+          The folder to keep the scratches in (made 0700 if it is not there; its parent must be);
+          without it and without --default, print the folder in effect
+
+Options:
+      --default
+          Go back to the default folder, in the companion's state folder
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Keep the scratches in ~/scratches:
+  $ devtab scratch dir ~/scratches
+
+  Back to the default folder:
+  $ devtab scratch dir --default
+
+  Print the folder in effect:
+  $ devtab scratch dir
+
+Exit codes: 0 done; 1 the folder could not be made, or config.toml could not be written; 3 a folder
+the rules refuse; 4 the companion is not running.
+```
+
 ## devtab secrets
 
 ```text
@@ -1800,10 +2012,12 @@ menu bar. The icon is lit while the companion answers and dimmed when it does no
                        the system's window to choose a file, then the file in the page's
                        editor, as `devtab open <file>` opens it; also the system-wide
                        shortcut, ⌃⌥⌘O unless you choose another in Settings
+  New Scratch          an empty scratch on disk and the page on it, as `devtab scratch new`;
+                       also the system-wide shortcut, ⌃⌥⌘N unless you choose another
   Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
   Open Logs Folder     the companion's logs folder in Finder (`devtab log path`)
-  Settings…            the shortcut of Open File, recorded by pressing it (with ⌘ or ⌃);
-                       one that Chrome, macOS or the page uses is named
+  Settings…            the shortcuts of Open File and New Scratch, recorded by pressing them
+                       (with ⌘ or ⌃); one that Chrome, macOS or the page uses is named
   About                versions and licences
   Quit                 stops the companion (`devtab stop`) and the menu bar program until the next
   login
@@ -1814,7 +2028,7 @@ comes from an application, and the companion itself is not one. macOS asks once 
 may send them.
 
 It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same
-requests, and answers no confirmation. Its own settings (the shortcut) are in ~/Library/Application
+requests, and answers no confirmation. Its own settings (the shortcuts) are in ~/Library/Application
 Support/DevTab.Dev/menubar.toml, which its Settings window writes; the companion does not read it.
 
   devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does
@@ -1917,9 +2131,9 @@ Exit codes: 0 off; 1 launchd did not unload it, or the file could not be removed
 
 ```text
 Prints whether the agent file is there, whether launchd has it loaded, where the menu bar program
-is, and its shortcut of Open File as menubar.toml sets it (the default, none, or the keys). Whether
-the system registered the shortcut only the program knows: its Settings window says. Changes
-nothing.
+is, and its shortcuts of Open File and New Scratch as menubar.toml sets them (the default, none, or
+the keys). Whether the system registered a shortcut only the program knows: its Settings window
+says. Changes nothing.
 
 Usage: devtab menubar status
 

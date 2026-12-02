@@ -20,7 +20,7 @@ use devtab_companion_api::admin::{
     DetectedBrowser, DetectedProfile, ExtensionChannel, IntegrateShown, WhenClosed,
 };
 use devtab_companion_api::layout::{HostConfig, extension_origin, valid_extension_id};
-use devtab_companion_api::{EXTENSION_PAGE, OPEN_ROUTE, STORE_EXTENSION_IDS};
+use devtab_companion_api::{EXTENSION_PAGE, OPEN_ROUTE, SCRATCH_ROUTE, STORE_EXTENSION_IDS};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -82,16 +82,24 @@ pub fn home_address(id: &str) -> Option<String> {
     valid_extension_id(id).then(|| format!("chrome-extension://{id}/{EXTENSION_PAGE}"))
 }
 
-/// The command line that opens the page itself: `--profile-directory=<folder>` and [`home_address`], each one
-/// argument; `None` when a part has not its shape.
-pub fn home_command_line(folder: &str, id: &str) -> Option<Vec<String>> {
+/// The page's address on a scratch: `chrome-extension://<id>/src/app/index.html#/projects/scratches/<scratch>`
+/// (`devtab scratch new`, the menu bar's "New Scratch").
+pub fn scratch_address(id: &str, scratch: &str) -> Option<String> {
+    (valid_extension_id(id) && devtab_companion_api::scratch::valid_id(scratch))
+        .then(|| format!("chrome-extension://{id}/{EXTENSION_PAGE}{SCRATCH_ROUTE}{scratch}"))
+}
+
+/// The command line that opens the page itself (`scratch`: on that scratch): `--profile-directory=<folder>` and
+/// [`home_address`] (or [`scratch_address`]), each one argument; `None` when a part has not its shape.
+pub fn home_command_line(folder: &str, id: &str, scratch: Option<&str>) -> Option<Vec<String>> {
     if !valid_profile_folder(folder) {
         return None;
     }
-    Some(vec![
-        format!("--profile-directory={folder}"),
-        home_address(id)?,
-    ])
+    let address = match scratch {
+        Some(scratch) => scratch_address(id, scratch)?,
+        None => home_address(id)?,
+    };
+    Some(vec![format!("--profile-directory={folder}"), address])
 }
 
 /// The arguments of the browser's command line: `--profile-directory=<folder>` and the page's address, each one
@@ -978,10 +986,13 @@ impl Supervisor {
     /// `devtab browser open` and the menu bar's "Open DevTab.Dev": the page itself in the browser and profile an
     /// opening would start, by the same command line but for the address (no opening, no token, no claim to wait
     /// for). Started once; what went wrong is answered, not notified — the person who asked sees the answer.
-    pub fn open_page(&self) -> Result<BrowserStart, Problem> {
+    ///
+    /// With `scratch`, the page at that scratch (`devtab scratch new`, `devtab scratch open`, the menu bar's "New
+    /// Scratch"), the same way.
+    pub fn open_page(&self, scratch: Option<&str>) -> Result<BrowserStart, Problem> {
         let choice = self.choose_browser().and_then(|r| r.choice)?;
         choice.check()?;
-        let args = home_command_line(&choice.folder, &choice.id)
+        let args = home_command_line(&choice.folder, &choice.id, scratch)
             .ok_or_else(|| Problem::ExtensionNotInProfile(choice.kind, choice.folder.clone()))?;
         let launched = self.browser_system().launch(&choice.exe, &args);
         self.journal.record_detail(
@@ -992,7 +1003,8 @@ impl Supervisor {
             0,
             Some(
                 json!({"browser": choice.kind.as_str(), "attempt": 1, "how": choice.how.as_str(),
-                        "extension": choice.holding.as_str(), "why": "page"}),
+                        "extension": choice.holding.as_str(),
+                        "why": if scratch.is_some() { "scratch" } else { "page" }}),
             ),
         );
         launched.map_err(|_| Problem::NotStarted(choice.kind))?;

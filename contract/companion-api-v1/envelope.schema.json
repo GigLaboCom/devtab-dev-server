@@ -197,6 +197,24 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxScratchBytes": {
+            "description": "Largest text of a scratch, in bytes of UTF-8 (`too-large` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxScratchNameChars": {
+            "description": "Longest name of a scratch, without its extension, in characters (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxScratches": {
+            "description": "Most scratches the companion keeps on disk (`too-many-scratches` for one more).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxSearchBytes": {
             "description": "Most bytes streamed by one `search.start` (`truncated` above it).",
             "format": "uint64",
@@ -318,6 +336,9 @@
           "maxPathBytes",
           "maxPendingOpens",
           "maxRequestBytes",
+          "maxScratchBytes",
+          "maxScratchNameChars",
+          "maxScratches",
           "maxSearchBytes",
           "maxSearchMatches",
           "maxSegmentBytes",
@@ -411,7 +432,7 @@
           },
           {
             "const": "too-large",
-            "description": "The text is above `limits.maxTextBytes`.",
+            "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`).",
             "type": "string"
           },
           {
@@ -421,7 +442,7 @@
           },
           {
             "const": "conflict",
-            "description": "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now.",
+            "description": "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. For a scratch (`scratch.write`): its text changed since `baseVersion`, and `currentVersion` is its version now.",
             "type": "string"
           },
           {
@@ -597,6 +618,11 @@
           {
             "const": "too-many-connections",
             "description": "The supervisor already has as many browser connections as it allows.",
+            "type": "string"
+          },
+          {
+            "const": "too-many-scratches",
+            "description": "A new scratch while the companion keeps `limits.maxScratches` already; nothing was made.",
             "type": "string"
           },
           {

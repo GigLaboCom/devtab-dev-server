@@ -1,0 +1,18 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-scratch-list 1  "devtab-scratch-list " 
+.SH NAME
+devtab\-scratch\-list \- List the scratches on disk with their files
+.SH SYNOPSIS
+\fBdevtab scratch list\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints each scratch the page keeps on disk: its id, its language, its size, when its text last changed, its name and its file. Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab scratch list
+
+Exit codes: 0 done; 4 the companion is not running.

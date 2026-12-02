@@ -1,5 +1,5 @@
-//! The system-wide shortcut: what a keystroke means while the settings window records one, and the registration
-//! with the system.
+//! The system-wide shortcuts (Open File, New Scratch): what a keystroke means while the settings window records one,
+//! and the registration with the system.
 //!
 //! The shortcut itself — its file spelling (`CmdOrCtrl+Ctrl+Alt+O`), its keys, the rule that it needs a modifier
 //! other than Shift — is `devtab_companion_api::menubar`, which `devtab menubar status` reads too. Here is what needs
@@ -13,7 +13,7 @@
 //! Origin: adapted from the shortcut module of an earlier GPUI menu bar application by the same author (FSL-1.1-ALv2), carried
 //! here under this repository's licence.
 
-use devtab_companion_api::menubar::{Hotkey, Key, Named};
+use devtab_companion_api::menubar::{Hotkey, Key, Named, ShortcutAction};
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{Keystroke, Modifiers};
@@ -137,17 +137,19 @@ impl Registration {
     }
 }
 
-/// The registration of the one shortcut, on the main thread: Carbon answers at once, and `global-hotkey`'s manager
-/// is not `Send`. A press comes back on the channel [`Registrar::install`] gave.
+/// The registration of the shortcuts, on the main thread: Carbon answers at once, and `global-hotkey`'s manager is
+/// not `Send`. A press comes back on the channel [`Registrar::install`] gave, as the action whose shortcut it was.
 pub struct Registrar {
     manager: GlobalHotKeyManager,
-    live: Option<HotKey>,
+    live: Vec<(ShortcutAction, HotKey)>,
+    /// The action of each registered shortcut's id, read by the system's event handler.
+    actions: std::sync::Arc<std::sync::Mutex<Vec<(u32, ShortcutAction)>>>,
 }
 
 impl Registrar {
     /// Connects to the system's shortcuts; `None` when it refuses (said in the window, never a failed start). Call
     /// once, on the main thread, inside GPUI's run: `global-hotkey` keeps one event handler for the process.
-    pub fn install(presses: async_channel::Sender<()>) -> Option<Self> {
+    pub fn install(presses: async_channel::Sender<ShortcutAction>) -> Option<Self> {
         let manager = match GlobalHotKeyManager::new() {
             Ok(manager) => manager,
             Err(e) => {
@@ -155,41 +157,66 @@ impl Registrar {
                 return None;
             }
         };
+        let actions =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::<(u32, ShortcutAction)>::new()));
+        let known = actions.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-            // A press and a release are two events; the shortcut is the press. One shortcut, so any id is it.
-            if event.state() == HotKeyState::Pressed {
-                let _ = presses.try_send(());
+            // A press and a release are two events; the shortcut is the press.
+            if event.state() != HotKeyState::Pressed {
+                return;
+            }
+            let action = known
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .find(|(id, _)| *id == event.id())
+                .map(|(_, action)| *action);
+            if let Some(action) = action {
+                let _ = presses.try_send(action);
             }
         }));
         Some(Self {
             manager,
-            live: None,
+            live: Vec::new(),
+            actions,
         })
     }
 
-    /// Asks the system for `chord`, releasing the one held before (first, whatever the new one turns out to be: a
-    /// released field must not leave the old keys working).
-    pub fn assign(&mut self, chord: Option<Hotkey>) -> Registration {
-        if let Some(previous) = self.live.take()
-            && let Err(e) = self.manager.unregister(previous)
-        {
-            eprintln!("devtab-menubar: the previous shortcut was not released: {e}");
-        }
-        let Some(chord) = chord else {
-            return Registration::Unset;
-        };
-        let hotkey: HotKey = match chord.to_string().parse() {
-            Ok(hotkey) => hotkey,
-            // Unreachable while `every_key_is_one_the_registrar_parses` passes; said rather than panicked on.
-            Err(e) => return Registration::Refused(e.to_string()),
-        };
-        match self.manager.register(hotkey) {
-            Ok(()) => {
-                self.live = Some(hotkey);
-                Registration::Registered
+    /// Asks the system for each action's chord, releasing every one held before (first, whatever the new ones turn
+    /// out to be: a released field must not leave the old keys working). `None` releases that action's.
+    pub fn assign(
+        &mut self,
+        wanted: &[(ShortcutAction, Option<Hotkey>)],
+    ) -> Vec<(ShortcutAction, Registration)> {
+        for (_, previous) in self.live.drain(..) {
+            if let Err(e) = self.manager.unregister(previous) {
+                eprintln!("devtab-menubar: a previous shortcut was not released: {e}");
             }
-            Err(e) => Registration::Refused(e.to_string()),
         }
+        let mut answers = Vec::new();
+        for &(action, chord) in wanted {
+            let registration = match chord {
+                None => Registration::Unset,
+                Some(chord) => match chord.to_string().parse::<HotKey>() {
+                    // Unreachable while `every_key_is_one_the_registrar_parses` passes; said rather than panicked on.
+                    Err(e) => Registration::Refused(e.to_string()),
+                    Ok(hotkey) => match self.manager.register(hotkey) {
+                        Ok(()) => {
+                            self.live.push((action, hotkey));
+                            Registration::Registered
+                        }
+                        Err(e) => Registration::Refused(e.to_string()),
+                    },
+                },
+            };
+            answers.push((action, registration));
+        }
+        *self
+            .actions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            self.live.iter().map(|(a, h)| (h.id(), *a)).collect();
+        answers
     }
 }
 

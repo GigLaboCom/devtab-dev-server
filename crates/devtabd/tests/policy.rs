@@ -3447,6 +3447,18 @@ mod pause {
             assert_eq!(page.code(method, p), "paused", "{method}");
             tried.insert(method);
         }
+        // Scratches on disk: the page's own, stopped as well.
+        for (method, p) in [
+            (
+                "scratch.write",
+                json!({"name": "a", "language": "text", "text": "x"}),
+            ),
+            ("scratch.rename", json!({"id": "s_aaaaaaaaaa", "name": "b"})),
+            ("scratch.delete", json!({"id": "s_aaaaaaaaaa"})),
+        ] {
+            assert_eq!(page.code(method, p), "paused", "{method}");
+            tried.insert(method);
+        }
         assert_eq!(
             tried,
             PAUSED_WRITES.iter().copied().collect::<BTreeSet<_>>(),
@@ -3462,6 +3474,7 @@ mod pause {
         assert!(!h.root.join("n.txt").exists() && !h.root.join("n").exists());
         assert_eq!(std::fs::read(&note).unwrap(), b"a\n");
         assert!(h.sup.snapshots.points(PROJECT).is_empty());
+        assert_eq!(page.result("scratch.list", json!({})), json!([]));
         // Each refusal has its line, without a path.
         let refused: Vec<String> = h
             .journal()
@@ -4449,5 +4462,339 @@ mod browser_log {
         let (dropped, written) = h.sup.browser_log.totals();
         assert_eq!((dropped.rate, written), (1, 1));
         assert_eq!(lines(&h).len(), 1);
+    }
+}
+
+/// Scratches on disk (`scratch.*`): the page names a scratch only by the id the companion gave, never reaches outside
+/// the companion's folder of scratches; every refusal of the rules of ids, names, languages, versions, sizes, counts,
+/// the pause and the disk; files 0600 in a folder 0700; the server is never asked; the journal names no scratch's
+/// name or text.
+mod scratches {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn make(h: &Harness, name: &str, text: &str) -> Value {
+        h.result(
+            "scratch.write",
+            json!({"name": name, "language": "python", "text": text}),
+        )
+    }
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    #[test]
+    fn made_read_written_renamed_and_deleted_by_id_on_disk_privately() {
+        let h = Harness::new("scratch-life");
+        assert_eq!(h.result("scratch.list", json!({})), json!([]));
+        let made = make(&h, "notes", "print(1)\n");
+        let id = made["id"].as_str().unwrap().to_owned();
+        assert!(devtab_companion_api::scratch::valid_id(&id), "{made}");
+        assert_eq!(made["name"], "notes");
+        assert_eq!(made["language"], "python");
+        assert_eq!(made["size"], 9);
+        let dir = h.sup.layout.scratches();
+        let file = dir.join(format!("{id}.py"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "print(1)\n");
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&file), 0o600);
+        let read = h.result("scratch.read", json!({"id": id}));
+        assert_eq!(read["text"], "print(1)\n");
+        assert_eq!(read["version"], made["version"]);
+        // A write needs the version it started from; a stale one is a conflict with the version now.
+        let written = h.result(
+            "scratch.write",
+            json!({"id": id, "baseVersion": made["version"], "text": "print(2)\n"}),
+        );
+        assert_ne!(written["version"], made["version"]);
+        let e = h.error(
+            "scratch.write",
+            json!({"id": id, "baseVersion": made["version"], "text": "lost\n"}),
+        );
+        assert_eq!(e.code, ErrorCode::Conflict);
+        assert_eq!(e.data.unwrap()["currentVersion"], written["version"]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "print(2)\n");
+        // Renamed with a new language: its extension follows, its version stays.
+        let renamed = h.result(
+            "scratch.rename",
+            json!({"id": id, "name": "plan", "language": "markdown"}),
+        );
+        assert_eq!(renamed["version"], written["version"]);
+        assert!(dir.join(format!("{id}.md")).is_file());
+        assert!(!file.exists());
+        // Deleted: gone from the list, its file kept in `.deleted/`.
+        assert_eq!(h.result("scratch.delete", json!({"id": id})), json!({}));
+        assert_eq!(h.result("scratch.list", json!({})), json!([]));
+        assert!(dir.join(".deleted").join(format!("{id}.md")).is_file());
+        assert_eq!(h.code("scratch.read", json!({"id": id})), "not-found");
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+        // The journal names the scratch by its id: never its name or its text.
+        let journal = h.journal().join("\n");
+        for word in ["notes", "plan", "print("] {
+            assert!(!journal.contains(word), "{word} in {journal}");
+        }
+        assert!(journal.contains(&id));
+    }
+
+    #[test]
+    fn an_id_the_companion_did_not_give_or_a_path_is_no_scratch() {
+        let h = Harness::new("scratch-ids");
+        let dir = h.sup.layout.scratches();
+        let outside = h.dir.path().join("secret.txt");
+        std::fs::write(&outside, "secret").unwrap();
+        // A symlink of a scratch's shape planted in the folder: not a scratch, never followed.
+        std::os::unix::fs::symlink(&outside, dir.join("s_aaaaaaaaaa.txt")).unwrap();
+        for id in [
+            "s_aaaaaaaaaa",
+            "s_bbbbbbbbbb",
+            "../secret",
+            "s_aaaaaaaaaa.txt",
+            "/etc/passwd",
+            "S_AAAAAAAAAA",
+            "",
+        ] {
+            assert_eq!(
+                h.code("scratch.read", json!({"id": id})),
+                "not-found",
+                "{id}"
+            );
+            assert_eq!(
+                h.code("scratch.delete", json!({"id": id})),
+                "not-found",
+                "{id}"
+            );
+            assert_eq!(
+                h.code("scratch.rename", json!({"id": id, "name": "x"})),
+                "not-found",
+                "{id}"
+            );
+            assert_eq!(
+                h.code(
+                    "scratch.write",
+                    json!({"id": id, "baseVersion": "0", "text": "x"})
+                ),
+                "not-found",
+                "{id}"
+            );
+        }
+        assert_eq!(h.result("scratch.list", json!({})), json!([]));
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
+        assert!(
+            std::fs::symlink_metadata(dir.join("s_aaaaaaaaaa.txt"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        // A path is not a parameter.
+        for params in [
+            json!({"id": "s_aaaaaaaaaa", "path": "/etc/passwd"}),
+            json!({"name": "a", "language": "text", "text": "", "path": "../x"}),
+            json!({"name": "a", "language": "text", "text": "", "file": "x"}),
+        ] {
+            let method = if params.get("text").is_some() {
+                "scratch.write"
+            } else {
+                "scratch.read"
+            };
+            let e = h.error(method, params);
+            assert_eq!(e.code, ErrorCode::InvalidParams);
+        }
+        assert!(h.server.calls().is_empty());
+    }
+
+    #[test]
+    fn names_and_languages_against_the_rules_are_refused_and_nothing_is_made() {
+        let h = Harness::new("scratch-names");
+        for name in [
+            "",
+            " lead",
+            "trail ",
+            ".hidden",
+            "dot.",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "a*b",
+            "a?b",
+            "a\"b",
+            "a<b",
+            "a>b",
+            "a|b",
+            "line\nbreak",
+            "tab\there",
+            "evil\u{202E}txt.exe",
+            "zero\u{200B}width",
+            "sep\u{2028}line",
+            &"x".repeat(101),
+        ] {
+            let e = h.error(
+                "scratch.write",
+                json!({"name": name, "language": "text", "text": ""}),
+            );
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{name:?}");
+            assert_eq!(e.data.unwrap()["field"], "name", "{name:?}");
+        }
+        for language in ["", "Python", "c++", "a b", "../x", &"x".repeat(33)] {
+            let e = h.error(
+                "scratch.write",
+                json!({"name": "a", "language": language, "text": ""}),
+            );
+            assert_eq!(e.data.unwrap()["field"], "language", "{language:?}");
+        }
+        // A new scratch needs a name and a language, and has no version yet; a write of one needs its version.
+        for (params, field) in [
+            (json!({"language": "text", "text": ""}), "name"),
+            (json!({"name": "a", "text": ""}), "language"),
+            (
+                json!({"name": "a", "language": "text", "text": "", "baseVersion": "x"}),
+                "baseVersion",
+            ),
+            (json!({"id": "s_aaaaaaaaaa", "text": ""}), "baseVersion"),
+        ] {
+            let e = h.error("scratch.write", params.clone());
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{params}");
+            assert_eq!(e.data.unwrap()["field"], field, "{params}");
+        }
+        assert_eq!(h.result("scratch.list", json!({})), json!([]));
+        // A name of 100 characters, a language the companion does not know: kept, the file `.txt`.
+        let long = "й".repeat(100);
+        let made = h.result(
+            "scratch.write",
+            json!({"name": long, "language": "zig", "text": "const x = 1;"}),
+        );
+        assert_eq!(made["language"], "zig");
+        let id = made["id"].as_str().unwrap();
+        assert!(h.sup.layout.scratches().join(format!("{id}.txt")).is_file());
+        let e = h.error("scratch.rename", json!({"id": id, "name": "a/b"}));
+        assert_eq!(e.data.unwrap()["field"], "name");
+    }
+
+    #[test]
+    fn too_large_too_many_and_too_fast_are_refused_and_nothing_is_kept() {
+        let h = Harness::with_config("scratch-limits", |c| {
+            c.limits.max_scratches = 2;
+            c.limits.max_scratch_bytes = 16;
+        });
+        let e = h.error(
+            "scratch.write",
+            json!({"name": "a", "language": "text", "text": "x".repeat(17)}),
+        );
+        assert_eq!(e.code, ErrorCode::TooLarge);
+        assert_eq!(e.data.unwrap(), json!({"size": 17, "limit": 16}));
+        let a = make(&h, "a", "x");
+        make(&h, "b", "x");
+        let e = h.error(
+            "scratch.write",
+            json!({"name": "c", "language": "text", "text": ""}),
+        );
+        assert_eq!(e.code, ErrorCode::TooManyScratches);
+        assert_eq!(e.data.unwrap(), json!({"limit": 2}));
+        let e = h.error(
+            "scratch.write",
+            json!({"id": a["id"], "baseVersion": a["version"], "text": "y".repeat(17)}),
+        );
+        assert_eq!(e.code, ErrorCode::TooLarge);
+        assert_eq!(
+            h.result("scratch.read", json!({"id": a["id"]}))["text"],
+            "x"
+        );
+        // A file grown outside the page beyond the limit is not read.
+        let file = h
+            .sup
+            .layout
+            .scratches()
+            .join(format!("{}.py", a["id"].as_str().unwrap()));
+        std::fs::write(&file, "z".repeat(40)).unwrap();
+        assert_eq!(h.code("scratch.read", json!({"id": a["id"]})), "too-large");
+        // One write rate for the whole supervisor.
+        let slow = Harness::with_config("scratch-rate", |c| c.limits.writes_per_second = 1);
+        make(&slow, "a", "");
+        let e = slow.error(
+            "scratch.write",
+            json!({"name": "b", "language": "text", "text": ""}),
+        );
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert_eq!(
+            slow.result("scratch.list", json!({}))
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn writes_stop_while_paused_and_below_the_disk_floor_and_reads_go_on() {
+        let h = Harness::new("scratch-pause");
+        let a = make(&h, "a", "x");
+        let id = a["id"].clone();
+        h.sup.set_paused(true);
+        for (method, params) in [
+            (
+                "scratch.write",
+                json!({"name": "b", "language": "text", "text": ""}),
+            ),
+            (
+                "scratch.write",
+                json!({"id": id, "baseVersion": a["version"], "text": "y"}),
+            ),
+            ("scratch.rename", json!({"id": id, "name": "c"})),
+            ("scratch.delete", json!({"id": id})),
+        ] {
+            assert_eq!(h.code(method, params), "paused", "{method}");
+        }
+        assert_eq!(h.result("scratch.read", json!({"id": id}))["text"], "x");
+        assert_eq!(
+            h.result("scratch.list", json!({}))
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        h.sup.set_paused(false);
+        let low = Harness::with_config("scratch-disk", |c| c.limits.disk_floor_bytes = u64::MAX);
+        let e = low.error(
+            "scratch.write",
+            json!({"name": "b", "language": "text", "text": ""}),
+        );
+        assert_eq!(e.code, ErrorCode::DiskLow);
+        let data = e.data.unwrap();
+        assert_eq!(data["usedBytes"], 0);
+        assert_eq!(low.result("scratch.list", json!({})), json!([]));
+    }
+
+    #[test]
+    fn a_file_edited_outside_the_page_has_a_new_version_and_one_not_utf8_is_read_as_windows_1252() {
+        let h = Harness::new("scratch-outside");
+        let a = make(&h, "a", "x");
+        let file = h
+            .sup
+            .layout
+            .scratches()
+            .join(format!("{}.py", a["id"].as_str().unwrap()));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::fs::write(&file, b"caf\xe9\n").unwrap();
+        let read = h.result("scratch.read", json!({"id": a["id"]}));
+        assert_ne!(read["version"], a["version"]);
+        assert_eq!(read["text"], "café\n");
+        let e = h.error(
+            "scratch.write",
+            json!({"id": a["id"], "baseVersion": a["version"], "text": "mine"}),
+        );
+        assert_eq!(e.code, ErrorCode::Conflict);
+        // With the version read, the write goes through, as UTF-8, and leaves no executable bit.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let read = h.result("scratch.read", json!({"id": a["id"]}));
+        h.result(
+            "scratch.write",
+            json!({"id": a["id"], "baseVersion": read["version"], "text": "café\n"}),
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), "café\n".as_bytes());
+        assert_eq!(mode(&file), 0o600);
     }
 }

@@ -1,0 +1,27 @@
+[
+  {
+    "request": {
+      "id": 130,
+      "method": "scratch.rename",
+      "params": {
+        "id": "s_<ID>",
+        "language": "markdown",
+        "name": "notes"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 130,
+      "result": {
+        "created": 0,
+        "id": "s_<ID>",
+        "language": "markdown",
+        "modified": 0,
+        "name": "notes",
+        "size": 15,
+        "version": "<VERSION>"
+      },
+      "type": "result"
+    }
+  }
+]

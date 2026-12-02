@@ -1,0 +1,101 @@
+{
+  "method": "scratch.write",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`scratch.write` parameters. Without `id`: a new scratch (`name` and `language` needed, no `baseVersion`). With\n`id`: that scratch's new text, written only if its text is still the version `baseVersion` names (else\n`conflict`); a `name` or `language` given changes it too.",
+    "properties": {
+      "baseVersion": {
+        "description": "`version` of the text the edit started from; needed with `id`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "id": {
+        "pattern": "^s_[a-z2-7]{10}$",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "language": {
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "description": "The name without its extension (see `limits.maxScratchNameChars` and the rules of names).",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "text": {
+        "description": "The whole text, kept byte for byte as UTF-8 (at most `limits.maxScratchBytes`).",
+        "type": "string"
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "title": "ScratchWriteParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "One scratch, as `scratch.list` gives it (by name, as a tree of files sorts).",
+    "properties": {
+      "created": {
+        "description": "When it was made (ms since the epoch).",
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "id": {
+        "description": "The companion's id: `s_` and 10 base32 characters.",
+        "type": "string"
+      },
+      "language": {
+        "description": "The language of the page's editor.",
+        "type": "string"
+      },
+      "modified": {
+        "description": "When its text last changed, from the page or outside it (ms since the epoch).",
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "name": {
+        "description": "The name, without its extension.",
+        "type": "string"
+      },
+      "size": {
+        "description": "The text's size in bytes (UTF-8).",
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "version": {
+        "description": "The version of its text: an opaque string, compared only for equality; the next write's `baseVersion`. A\nrename keeps it; a change of the text, from the page or outside it, gives a new one.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "language",
+      "size",
+      "created",
+      "modified",
+      "version"
+    ],
+    "title": "ScratchSummary",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "Without `id`, makes a scratch (`name`, `language`, `text`); with `id`, writes its new text if it is still the version `baseVersion` names (else `conflict`), and a `name` or `language` given. Atomic; the answer is the scratch as `scratch.list` gives it."
+}

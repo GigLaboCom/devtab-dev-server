@@ -1,0 +1,44 @@
+[
+  {
+    "request": {
+      "id": 126,
+      "method": "scratch.read",
+      "params": {
+        "id": "s_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 126,
+      "result": {
+        "created": 0,
+        "id": "s_<ID>",
+        "language": "python",
+        "modified": 0,
+        "name": "scratch",
+        "size": 12,
+        "text": "print(\"hi\")\n",
+        "version": "<VERSION>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 132,
+      "method": "scratch.read",
+      "params": {
+        "id": "s_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-found",
+        "message": "no such scratch"
+      },
+      "id": 132,
+      "type": "error"
+    }
+  }
+]

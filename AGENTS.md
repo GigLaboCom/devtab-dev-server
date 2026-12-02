@@ -60,11 +60,20 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   sweep is shared by `devtabd`'s children and `devtab-git`, so it has one place); every other crate and module forbids it.
 - **The menu bar program is no more than `devtab`.** It reaches the supervisor only through `admin.sock`, with
   requests `devtab` has too (`menu-bar` is read-only and not journaled), answers no confirmation, and shows no
-  project's name and no path. A new item of its menu is a command of `devtab` first (Open File is `devtab open`). Its
-  own settings (the shortcut) are its file `menubar.toml`, which the supervisor never reads. It has two
+  project's name and no path but the scratches' folder in its settings window (`scratch-dir`, as `devtab scratch
+  dir`). A new item of its menu is a command of `devtab` first (Open File is `devtab open`, New Scratch is
+  `devtab scratch new`). Its
+  own settings (the shortcuts) are its file `menubar.toml`, which the supervisor never reads. It has two
   implementations behind a Cargo feature: `gpui` (the default, `src/app/`) and `appkit`, the first one, kept as the
   alternative (`cocoa::run`); a change to the shared menu or requests keeps both building
   (`cargo clippy -p devtab-menubar --no-default-features --features appkit --all-targets`).
+- **Scratches are the companion's own folder** (`crates/devtabd/src/scratches.rs`, `scratches/` in the state
+  folder, or the folder the person chose, `[scratches] dir`): the page names a scratch only by the id the companion
+  gave (`s_` and 10 base32 characters); every path is built from that id and the extension table of
+  `devtab_companion_api::scratch`; nothing there follows a symlink, a write is a new temporary file renamed over the
+  scratch, a delete moves it to `.deleted/`. No server command. Only the person changes the folder (`devtab scratch
+  dir`, the menu bar's settings window), never the page; a chosen folder passes `scratches::check_dir`, whose every
+  refusal has a test.
 - **Help is part of a command.** Every command and flag has help with examples, what it changes, how to undo it;
   `docs/commands.md`, `docs/api.md`, `man/` and `completions/` are generated (`cargo run -p xtask -- gen-docs`) and
   checked by `script/check`.

@@ -25,6 +25,24 @@ pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 pub const MENU_BAR_IN_BIN: &str =
     "helpers.noindex/DevTab.Dev Companion.app/Contents/MacOS/devtab-menubar";
 
+/// Folders the system guards from a program in the background (macOS's privacy controls, TCC): the first use of a
+/// file inside them by the supervisor, a launchd agent, asks the person to allow it, or is refused until allowed in
+/// System Settings, Privacy & Security, Files and Folders. Relative to the home folder, with how to name each.
+/// `devtab scratch dir` warns when the scratches' folder is inside one.
+pub const SYSTEM_GUARDED_IN_HOME: &[(&str, &str)] = &[
+    ("Desktop", "the Desktop folder"),
+    ("Documents", "the Documents folder"),
+    ("Downloads", "the Downloads folder"),
+    ("Library/Mobile Documents", "iCloud Drive"),
+    (
+        "Library/CloudStorage",
+        "a cloud storage folder (File Provider)",
+    ),
+];
+/// Absolute folders the system guards the same way: other volumes (removable and network ones).
+pub const SYSTEM_GUARDED: &[(&str, &str)] =
+    &[("/Volumes", "another volume (removable or network)")];
+
 /// The bundle identifier of a browser's application: what a helper the person just started (the "Open With"
 /// helper, the menu bar program after its window to choose a file) yields its activation to, so that the browser
 /// can come in front.

@@ -1,0 +1,22 @@
+Starts the page on a scratch (its id from `devtab scratch list`), in the browser and profile an
+opening would start.
+
+What changes on this machine: the browser is started (a new tab of the page); no file changes.
+
+To undo: close the tab.
+
+Usage: devtab scratch open <ID>
+
+Arguments:
+  <ID>
+          The scratch's id, from `devtab scratch list`
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch open s_abcdefgh23
+
+Exit codes: 0 opened; 1 no such scratch, or the browser could not be started; 4 the companion is not
+running.

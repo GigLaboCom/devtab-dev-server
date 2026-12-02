@@ -4,7 +4,7 @@
 
 use crate::api::{
     Call, classes, events, files, files_write, git_push, git_read, git_write, history, log,
-    open_files, projects, search, tree,
+    open_files, projects, scratch, search, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -383,12 +383,19 @@ pub const METHODS: &[MethodRule] = &[
         open_files::restore,
     ),
     row("openFile.forget", Scope::File, &[], open_files::forget),
+    // Scratches on disk: the supervisor reads and writes only its own folder of scratches, by the ids it gave; the
+    // server is never asked anything.
+    row("scratch.list", Scope::Companion, &[], scratch::list),
+    row("scratch.read", Scope::Companion, &[], scratch::read),
+    row("scratch.write", Scope::Companion, &[], scratch::write),
+    row("scratch.rename", Scope::Companion, &[], scratch::rename),
+    row("scratch.delete", Scope::Companion, &[], scratch::delete),
 ];
 
-/// The methods that write — project files, the companion's own git, a restore from history, open files. While
+/// The methods that write — project files, the companion's own git, a restore from history, open files, scratches. While
 /// writing is paused (`devtab pause`, `companion.pause`) each answers `paused` after its project or open file is
 /// found and before anything else (`api::call`). Every method that sends a server write, needs a writable project
-/// (but `project.setView`, which only takes rights away, and `git.outgoing`, which only reads) or an open file in mode `edit` is here (tested below).
+/// (but `project.setView`, which only takes rights away, and `git.outgoing`, which only reads), an open file in mode `edit`, or writes a scratch is here (tested below).
 pub const PAUSED_WRITES: &[&str] = &[
     "file.save",
     "file.create",
@@ -402,6 +409,9 @@ pub const PAUSED_WRITES: &[&str] = &[
     "history.restore",
     "openFile.save",
     "openFile.restore",
+    "scratch.write",
+    "scratch.rename",
+    "scratch.delete",
 ];
 
 /// The methods the journal of actions never records, whatever the outcome: the page's diagnostics, which would
@@ -503,7 +513,8 @@ mod tests {
                 || (rule.scope == Scope::MineProject
                     && rule.name != "project.setView"
                     && rule.name != "git.outgoing")
-                || rule.scope == Scope::EditFile;
+                || rule.scope == Scope::EditFile
+                || devtab_companion_api::schema::SCRATCH_WRITE_METHODS.contains(&rule.name);
             assert_eq!(writes, paused_write(rule.name), "{}", rule.name);
         }
         for name in PAUSED_WRITES {
@@ -545,6 +556,23 @@ mod tests {
         assert_eq!(open.len(), 10);
         for rule in open {
             assert!(rule.commands.is_empty(), "{}", rule.name);
+        }
+    }
+
+    #[test]
+    fn the_methods_of_scratches_send_no_server_command_and_need_no_project() {
+        let scratch: Vec<&MethodRule> = METHODS
+            .iter()
+            .filter(|r| r.name.starts_with("scratch."))
+            .collect();
+        assert_eq!(scratch.len(), 5);
+        for rule in scratch {
+            assert!(rule.commands.is_empty(), "{}", rule.name);
+            assert_eq!(rule.scope, Scope::Companion, "{}", rule.name);
+            assert!(!rule.streams && !rule.waits, "{}", rule.name);
+        }
+        for name in ["scratch.list", "scratch.read"] {
+            assert!(!paused_write(name), "{name}");
         }
     }
 

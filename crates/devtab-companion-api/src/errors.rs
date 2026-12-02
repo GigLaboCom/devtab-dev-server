@@ -55,7 +55,7 @@ macro_rules! error_codes {
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
             /// trusted folders and confirmations), `"files"` (writing files), `"git"` (commit, rollback, undo),
-            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), all sent by this companion;
+            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), `"scratch"` (scratches on disk), all sent by this companion;
             /// `"write"` for the part of the API not sent yet.
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
@@ -80,9 +80,9 @@ error_codes! {
     NotMine = "not-mine", "—", "classes", "A method that needs a writable (\"mine\") project, called in a view project.";
     Paused = "paused", "—", "pause", "A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again.";
     Binary = "binary", "{size}", "read", "The file is binary: not read, not edited.";
-    TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes`.";
+    TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`).";
     TooManyFiles = "too-many-files", "{size, limit}", "files", "A folder with too many files for the operation (`limits.maxFolderFiles`).";
-    Conflict = "conflict", "{currentHash}", "files", "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now.";
+    Conflict = "conflict", "{currentHash} or {currentVersion}", "files", "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. For a scratch (`scratch.write`): its text changed since `baseVersion`, and `currentVersion` is its version now.";
     Exists = "exists", "—", "files", "Create or rename over an existing file or folder.";
     StaleSelection = "stale-selection", "{paths}", "git", "HEAD or files on disk changed since the page showed them (`git.commit`, `git.rollback`), or HEAD, the branch or the remote a push would go to changed since `git.outgoing` (`git.push`); nothing was done. `paths` names the files that changed (empty when HEAD moved, and for a push): read the status again.";
     HunksUnsupported = "hunks-unsupported", "{reason, path}", "git", "Hunks were chosen of a file that can only be committed whole (`reason` as `git.hunks.reason`, `new-file` included, or `does-not-apply`); nothing was committed.";
@@ -118,6 +118,7 @@ error_codes! {
     NotRunning = "not-running", "—", "read", "The relay could not reach the supervisor; sent by the relay just before it exits.";
     PeerNotAllowed = "peer-not-allowed", "—", "read", "The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes.";
     TooManyConnections = "too-many-connections", "{limit}", "read", "The supervisor already has as many browser connections as it allows.";
+    TooManyScratches = "too-many-scratches", "{limit}", "scratch", "A new scratch while the companion keeps `limits.maxScratches` already; nothing was made.";
     Internal = "internal", "—", "read", "Anything else; details go to the supervisor's debug log only.";
 }
 

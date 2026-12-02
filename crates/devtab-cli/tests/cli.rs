@@ -588,6 +588,183 @@ fn pause_and_resume_from_the_command_line() {
 }
 
 #[test]
+fn scratches_from_the_command_line() {
+    let h = Home::new("scratch");
+    // The folder is known without the companion; the rest needs it.
+    let path = h.devtab(&["scratch", "path"], &h.home());
+    assert!(path.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&path.stdout).trim(),
+        h.state().join("scratches").to_str().unwrap()
+    );
+    assert_eq!(
+        h.devtab(&["scratch", "list"], &h.home()).status.code(),
+        Some(4)
+    );
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let empty = text(&h.devtab(&["scratch", "list"], &h.home()));
+    assert!(empty.contains("No scratches on disk"), "{empty}");
+    let made = h.devtab(&["scratch", "new", "--no-open"], &h.home());
+    assert!(made.status.success(), "{}", text(&made));
+    let made = text(&made);
+    assert!(
+        made.contains("Made the scratch s_")
+            && made.contains("(scratch): ~/Library/Application Support/DevTab.Dev/scratches/s_"),
+        "{made}"
+    );
+    let list = text(&h.devtab(&["scratch", "list"], &h.home()));
+    assert!(
+        list.contains("text") && list.contains("  scratch  ~/"),
+        "{list}"
+    );
+    // No browser in this home: the scratch is made, the page not opened, and the message says why.
+    let opened = h.devtab(&["scratch", "new"], &h.home());
+    assert_eq!(opened.status.code(), Some(1), "{}", text(&opened));
+    assert!(
+        text(&opened).contains("the page was not opened"),
+        "{}",
+        text(&opened)
+    );
+    let missing = h.devtab(&["scratch", "open", "s_aaaaaaaaaa"], &h.home());
+    assert_eq!(missing.status.code(), Some(1), "{}", text(&missing));
+    assert!(
+        text(&missing).contains("no such scratch"),
+        "{}",
+        text(&missing)
+    );
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(doctor.contains("ok    scratches folder: 700"), "{doctor}");
+    assert!(
+        doctor.contains("ok    scratches folder: 700, the default: ~/Library/Application Support/DevTab.Dev/scratches"),
+        "{doctor}"
+    );
+    assert!(
+        doctor.contains("ok    scratches: 2 of at most 200 on disk"),
+        "{doctor}"
+    );
+}
+
+#[test]
+fn the_scratches_folder_is_changed_only_by_the_person_and_the_scratches_move_with_it() {
+    let h = Home::new("scratch-dir");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    for _ in 0..2 {
+        assert!(
+            h.devtab(&["scratch", "new", "--no-open"], &h.home())
+                .status
+                .success()
+        );
+    }
+    let shown = text(&h.devtab(&["scratch", "dir"], &h.home()));
+    assert!(
+        shown.contains(
+            "Scratches folder: ~/Library/Application Support/DevTab.Dev/scratches (the default)."
+        ),
+        "{shown}"
+    );
+    // Refused: a symlink, inside an added project, another user's folder, the home folder; nothing changes.
+    let project = h.home().join("code/p");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    assert!(
+        h.devtab(&["add", project.to_str().unwrap()], &h.home())
+            .status
+            .success()
+    );
+    let real = h.home().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, h.home().join("link")).unwrap();
+    for (folder, says) in [
+        ("link", "is a symlink"),
+        ("code/p/scratches", "inside the added project ~/code/p"),
+        (".", "not the root, your home folder"),
+        ("missing/scratches", "is not there: make it first"),
+    ] {
+        let refused = h.devtab(&["scratch", "dir", folder], &h.home());
+        assert_eq!(
+            refused.status.code(),
+            Some(3),
+            "{folder}: {}",
+            text(&refused)
+        );
+        assert!(
+            text(&refused).contains(says),
+            "{folder}: {}",
+            text(&refused)
+        );
+    }
+    let theirs = h.devtab(&["scratch", "dir", "/usr/share"], &h.home());
+    assert_eq!(theirs.status.code(), Some(3), "{}", text(&theirs));
+    assert!(text(&theirs).contains("another user"), "{}", text(&theirs));
+    assert!(!h.home().join("missing").exists());
+    // A folder of its own, relative to the current folder: made 0700, the scratches moved there.
+    let changed = h.devtab(&["scratch", "dir", "scratches"], &h.home());
+    assert!(changed.status.success(), "{}", text(&changed));
+    let changed = text(&changed);
+    assert!(
+        changed.contains("Scratches folder: ~/scratches (set in config.toml, [scratches] dir).")
+            && changed.contains("Moved 2 scratches there."),
+        "{changed}"
+    );
+    let chosen = h.home().join("scratches");
+    assert_eq!(
+        std::fs::symlink_metadata(&chosen)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    let path = h.devtab(&["scratch", "path"], &h.home());
+    assert_eq!(
+        String::from_utf8_lossy(&path.stdout).trim(),
+        chosen.to_str().unwrap()
+    );
+    assert!(
+        String::from_utf8_lossy(&path.stderr).contains("set in config.toml, [scratches] dir"),
+        "{}",
+        text(&path)
+    );
+    let list = text(&h.devtab(&["scratch", "list"], &h.home()));
+    assert_eq!(list.matches("~/scratches/s_").count(), 2, "{list}");
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(
+        doctor.contains(
+            "ok    scratches folder: 700, set in config.toml, [scratches] dir: ~/scratches"
+        ) && doctor.contains("ok    scratches: 2 of at most 200 on disk"),
+        "{doctor}"
+    );
+    // Documents: accepted, with the system's guard said.
+    std::fs::create_dir_all(h.home().join("Documents")).unwrap();
+    let guarded = h.devtab(&["scratch", "dir", "Documents/scratches"], &h.home());
+    assert!(guarded.status.success(), "{}", text(&guarded));
+    assert!(
+        String::from_utf8_lossy(&guarded.stderr)
+            .contains("warning: the folder is in the Documents folder"),
+        "{}",
+        text(&guarded)
+    );
+    // Back to the default: they move back, the setting goes.
+    let back = text(&h.devtab(&["scratch", "dir", "--default"], &h.home()));
+    assert!(
+        back.contains("(the default).") && back.contains("Moved 2 scratches there."),
+        "{back}"
+    );
+    let path = h.devtab(&["scratch", "path"], &h.home());
+    assert_eq!(
+        String::from_utf8_lossy(&path.stdout).trim(),
+        h.state().join("scratches").to_str().unwrap()
+    );
+    let config = std::fs::read_to_string(h.state().join("config.toml")).unwrap();
+    assert!(!config.contains("[scratches]"), "{config}");
+    // The journal says what changed, never the folder.
+    let journal = text(&h.devtab(&["journal"], &h.home()));
+    assert!(
+        journal.contains("scratch-dir") && !journal.contains("Documents"),
+        "{journal}"
+    );
+}
+
+#[test]
 fn add_needs_the_companion() {
     let h = Home::new("add");
     let project = h.dir.join("p");
@@ -844,11 +1021,27 @@ fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bund
         set.contains("shortcut     ⇧⌘E (CmdOrCtrl+Shift+E)"),
         "{set}"
     );
+    // New Scratch: its own line, ⌃⌥⌘N by default.
+    assert!(
+        set.contains("shortcut     ⌃⌥⌘N (CmdOrCtrl+Ctrl+Alt+N), the default: New Scratch"),
+        "{set}"
+    );
     std::fs::write(&settings, "[shortcuts]\nopen-file = \"\"\n").unwrap();
     let cleared = text(&h.devtab(&["menubar", "status"], &h.home()));
     assert!(
         cleared.contains("shortcut     none (cleared in Settings)"),
         "{cleared}"
+    );
+    // The same chord twice: the first action has it, the second says so.
+    std::fs::write(
+        &settings,
+        "[shortcuts]\nnew-scratch = \"CmdOrCtrl+Ctrl+Alt+O\"\n",
+    )
+    .unwrap();
+    let twice = text(&h.devtab(&["menubar", "status"], &h.home()));
+    assert!(
+        twice.contains("New Scratch — not active: an action above has the same shortcut"),
+        "{twice}"
     );
     std::fs::remove_file(&settings).unwrap();
     // On: the agent names the program inside its bundle, in the graphical session; loaded once.

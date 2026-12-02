@@ -109,6 +109,8 @@ pub struct Supervisor {
     pub messages: crate::git::messages::Messages,
     /// The files a person opened outside the projects, and the openings waiting for a page.
     pub open_files: crate::open_files::OpenFiles,
+    /// The page's scratches on disk (`scratch.*`, `devtab scratch`).
+    pub scratches: crate::scratches::Scratches,
     /// The pause of writing (`devtab pause`, `companion.pause`; `crate::pause`): the one switch every write looks
     /// at — the dispatcher for the methods of `PAUSED_WRITES`, any other write path through `writes_paused`.
     pause: crate::pause::Pause,
@@ -157,6 +159,11 @@ impl Supervisor {
         let (pause, pause_problem) = crate::pause::Pause::load(layout.pause());
         Arc::new(Self {
             open_files,
+            scratches: crate::scratches::Scratches::at(
+                layout.scratches(),
+                // Only an absolute folder: a hand-edited relative one is not taken (the default is used).
+                config.scratches.dir.clone().filter(|d| d.is_absolute()),
+            ),
             pause,
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),

@@ -1,0 +1,25 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-scratch-open 1  "devtab-scratch-open " 
+.SH NAME
+devtab\-scratch\-open \- Open the page on a scratch, by its id
+.SH SYNOPSIS
+\fBdevtab scratch open\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIID\fR> 
+.SH DESCRIPTION
+Starts the page on a scratch (its id from `devtab scratch list`), in the browser and profile an opening would start.
+.PP
+What changes on this machine: the browser is started (a new tab of the page); no file changes.
+.PP
+To undo: close the tab.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIID\fR>
+The scratch\*(Aqs id, from `devtab scratch list`
+.SH EXTRA
+Examples:
+  $ devtab scratch open s_abcdefgh23
+
+Exit codes: 0 opened; 1 no such scratch, or the browser could not be started; 4 the companion is not running.

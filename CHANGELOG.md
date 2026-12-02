@@ -323,3 +323,29 @@
   named; whether the system registered it is said). The setting is the program's own
   `~/Library/Application Support/DevTab.Dev/menubar.toml`; `devtab menubar status` shows it. The first implementation
   stays as an alternative chosen when building (`--no-default-features --features appkit`).
+- New: scratches on disk (D58). The page may keep its scratches — files of no project — in the companion's own folder
+  `scratches/` (0700, one file 0600 per scratch, `<id>.<extension>`, name and language in `.meta/`), by ids the
+  companion gives (`s_` and 10 base32 characters), never by a path. New API methods (additive, announced in
+  `welcome.methods`): `scratch.list`, `scratch.read`, `scratch.write` (without `id` makes a scratch; with `id` needs
+  `baseVersion`, else `conflict` with `data.currentVersion`), `scratch.rename`, `scratch.delete` (to
+  `scratches/.deleted/` for 30 days, at most 200). The three writes stop while writing is paused. New limits
+  `maxScratches` (200), `maxScratchBytes` (1 MiB), `maxScratchNameChars` (100); new error `too-many-scratches`;
+  `conflict.data` may carry `currentVersion`, `too-large` also `limits.maxScratchBytes`.
+- New: `devtab scratch new [--no-open]|list|open <id>|path` (admin requests `scratch-new`, `scratch-list`,
+  `scratch-open`): an empty scratch in plain text and the page started on it at `#/projects/scratches/<id>`, by the
+  command line of `devtab browser open`. `devtab doctor` checks the folder (0700) and counts the scratches. Guide:
+  `docs/guide/scratches.md`.
+- New: the menu bar's **New Scratch** (GPUI implementation), from the menu and a second system-wide shortcut,
+  ⌃⌥⌘N by default (`new-scratch` in `menubar.toml`), recorded in the Settings window like Open File's; the same
+  chord for both works for Open File only, and the window and `devtab menubar status` say so.
+- New: the scratches' folder can be changed (`[scratches] dir` in `config.toml`; the default stays `scratches/` in
+  the state folder): `devtab scratch dir <folder>` and `devtab scratch dir --default` (admin request `scratch-dir`),
+  and **Scratches folder** in the menu bar's Settings window (Choose…, Use the default). Only the person changes it;
+  the page never chooses or sees it. Refused (exit code 3, error `invalid-folder`): a relative path or one with `..`,
+  a missing parent, a symlink, a file, another user's folder, the root, the home folder or a folder holding it, a
+  folder inside the state folder or an added project. Made 0700 when missing; an existing folder keeps its mode. The
+  scratches, their records and the deleted ones move one file at a time (a rename, or across volumes a flushed copy
+  renamed into place before the original goes); what cannot move stays and is named. A folder macOS guards from a
+  program in the background (Desktop, Documents, Downloads, iCloud Drive, cloud storage, `/Volumes`) is accepted with
+  a warning. `devtab scratch path` reads the setting (where it comes from on stderr); `devtab doctor` shows the folder,
+  where it comes from and its warnings.
