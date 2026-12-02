@@ -838,10 +838,13 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
         answer["scratch"]["displayPath"]
             .as_str()
             .unwrap()
-            .starts_with("~/Library/Application Support/DevTab.Dev/scratches/s_"),
+            .starts_with(&format!(
+                "~/{}/scratches/s_",
+                devtab_companion_api::platform::STATE_IN_HOME
+            )),
         "{answer}"
     );
-    profile(&h, CHROME_DATA, "Profile 1", Some(true));
+    profile(&h, chrome_data(), "Profile 1", Some(true));
     let exe = chrome(&h);
     let answer = ok(h.admin_no_tty(AdminRequest::ScratchNew { open: true }, None));
     assert_eq!(answer["opened"], json!(true), "{answer}");
