@@ -2488,7 +2488,7 @@ fn menubar_status(layout: &Layout) {
     }
 }
 
-/// What the desktop lets the menu bar program do on Linux: whether a StatusNotifierItem host is on the session's
+/// What the desktop lets the menu bar program do on Linux: whether a `StatusNotifierItem` host is on the session's
 /// D-Bus (asked with `busctl --user`, systemd's own client: without a host — plain GNOME — the icon cannot show), and
 /// whether the session is Wayland, where a program gets no system-wide shortcut.
 #[cfg(target_os = "linux")]

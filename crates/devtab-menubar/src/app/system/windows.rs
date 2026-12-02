@@ -14,7 +14,7 @@ pub const MACHINE: &str = "computer";
 /// Why there are no system-wide shortcuts when the system gave the program no registrar.
 pub const NO_REGISTRAR: &str = "Windows gave the program no system-wide shortcuts";
 
-/// The program's AppUserModelID: the name Windows shows its notifications under ("DevTab.Dev"). GPUI writes it the
+/// The program's `AppUserModelID`: the name Windows shows its notifications under ("DevTab.Dev"). GPUI writes it the
 /// first time it posts one, as Windows wants for a program without a Start menu shortcut:
 /// `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar` (`DisplayName`); `devtab menubar off` removes it.
 pub const APP_ID: &str = devtab_companion_api::MENU_BAR_LAUNCHD_LABEL;

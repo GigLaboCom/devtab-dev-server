@@ -140,7 +140,7 @@ pub fn remove_registry_keys(host: &HostConfig, dry_run: bool) {
 
 /// The key under which Windows knows the name of the menu bar program's notifications ("DevTab.Dev"): GPUI writes it
 /// the first time the program posts one, as Windows wants for a program without a Start menu shortcut (an
-/// AppUserModelID, the label of its task).
+/// `AppUserModelID`, the label of its task).
 pub fn app_user_model_id_key() -> String {
     format!(
         r"HKCU\Software\Classes\AppUserModelId\{}",

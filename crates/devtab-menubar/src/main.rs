@@ -33,7 +33,10 @@ fn main() -> ExitCode {
     // Windows: the terminal's console when started from one, else stderr into the program's log.
     #[cfg(windows)]
     devtab_menubar::win32::stderr_to_console_or(
-        layout.as_ref().map(|l| l.menu_bar_stderr_log()).as_deref(),
+        layout
+            .as_ref()
+            .map(devtab_companion_api::layout::Layout::menu_bar_stderr_log)
+            .as_deref(),
     );
     let mut settings = false;
     // Older systems pass a process serial number (`-psn_…`) to a program Launch Services starts.
