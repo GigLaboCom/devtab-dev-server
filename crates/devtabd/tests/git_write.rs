@@ -84,6 +84,20 @@ fn app_hunks(h: &Harness) {
     );
 }
 
+/// A path as a hook's shell writes it: as it is; on Windows as Git for Windows's shell does (`/d/a/b` for `D:\a\b`).
+fn shell_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    if cfg!(windows) && text.as_bytes().get(1) == Some(&b':') {
+        format!(
+            "/{}{}",
+            text[..1].to_ascii_lowercase(),
+            text[2..].replace('\\', "/")
+        )
+    } else {
+        text
+    }
+}
+
 fn hook(root: &Path, name: &str, body: &str) {
     let path = root.join(".git/hooks").join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -191,10 +205,26 @@ wc -c < /dev/stdin | tr -d ' ' > '{o}/stdin-bytes'",
         "LIBRARY_PATH",
         "CPATH",
     ];
+    // Windows: Git for Windows's shell adds its own and the system's two it always passes on, and writes each
+    // drive's current folder as `!D:`.
+    let by_the_shell_of_windows = [
+        "MSYSTEM",
+        "TERM",
+        "COLORTERM",
+        "PLINK_PROTOCOL",
+        "SYSTEMROOT",
+        "WINDIR",
+    ];
+    let of_windows = |name: &str| {
+        cfg!(windows) && (by_the_shell_of_windows.contains(&name) || name.starts_with('!'))
+    };
     let test_only = ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"];
     for name in &names {
         assert!(
-            listed.contains(name) || by_git_and_shell.contains(name) || test_only.contains(name),
+            listed.contains(name)
+                || by_git_and_shell.contains(name)
+                || test_only.contains(name)
+                || of_windows(name),
             "a hook saw {name}, which §6.3 does not list:\n{env}"
         );
     }
@@ -216,13 +246,21 @@ wc -c < /dev/stdin | tr -d ' ' > '{o}/stdin-bytes'",
         "a hook's own git keeps its pathspecs"
     );
     assert!(env.contains("GIT_TERMINAL_PROMPT=0\n") && env.contains("GIT_EDITOR=:\n"));
-    assert!(env.contains(&format!("HOME={}\n", h.home().display())));
-    let fds = std::fs::read_to_string(out.join("fds")).unwrap();
-    assert_eq!(
-        fds.split_whitespace().collect::<Vec<_>>(),
-        ["0", "1", "2"],
-        "S19: {fds}"
+    assert!(
+        env.contains(&format!("HOME={}\n", shell_path(&h.home()))),
+        "{env}"
     );
+    // S19. Windows: the shell's `/dev/fd` lists its own descriptors, not handles; there a handle reaches a hook
+    // only if git inherited it, and git inherits none but its standard three (`children`).
+    #[cfg(unix)]
+    {
+        let fds = std::fs::read_to_string(out.join("fds")).unwrap();
+        assert_eq!(
+            fds.split_whitespace().collect::<Vec<_>>(),
+            ["0", "1", "2"],
+            "S19: {fds}"
+        );
+    }
     assert_eq!(
         std::fs::read_to_string(out.join("stdin")).unwrap().trim(),
         "none"
@@ -240,6 +278,8 @@ wc -c < /dev/stdin | tr -d ' ' > '{o}/stdin-bytes'",
         "the temporary index lives in the supervisor's folder: {index}"
     );
     assert!(!index.contains("/.git/"));
+    // Windows has no permission bits: the index takes the access list of its folder, private as asserted below.
+    #[cfg(unix)]
     assert_eq!(
         std::fs::read_to_string(out.join("mode")).unwrap().trim(),
         "600"

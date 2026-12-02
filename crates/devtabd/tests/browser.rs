@@ -631,7 +631,12 @@ fn the_executable_set_is_the_one_started() {
         "Default",
         Some(true),
     );
-    let exe = h.dir.path().join("elsewhere/Brave Browser");
+    // A program file of this system (`Brave Browser.exe` on Windows), never run: the launcher is scripted.
+    let exe = h
+        .dir
+        .path()
+        .join("elsewhere")
+        .join(devtabd::sys::executable_name("Brave Browser").as_ref());
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, "#!/bin/sh\n").unwrap();
     common::set_mode(&exe, 0o755);
@@ -839,7 +844,8 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
             .unwrap()
             .starts_with(&format!(
                 "~/{}/scratches/s_",
-                devtab_companion_api::platform::STATE_IN_HOME
+                // `displayPath` is written with `/` on every system.
+                devtab_companion_api::platform::STATE_IN_HOME.replace('\\', "/")
             )),
         "{answer}"
     );
