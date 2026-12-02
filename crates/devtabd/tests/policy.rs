@@ -696,7 +696,7 @@ fn project_roots_follow_the_rules() {
     );
     assert!(refused(&home.join(".ssh/r")).contains(".ssh"));
     assert!(refused(&plain).contains("not a git repository"));
-    assert!(refused(Path::new("/usr")).contains("system"));
+    assert!(refused(common::system_folder()).contains("system"));
     assert!(refused(&dir.path().join("missing")).contains("no such folder"));
     // A `.git` file must be a worktree of an added repository, with the link back (S5).
     let wt = dir.path().join("wt");
@@ -1227,7 +1227,9 @@ mod classes {
             elsewhere.join("plain").to_string_lossy().into_owned(),
             elsewhere.join("missing").to_string_lossy().into_owned(),
             home_lib.join("x").to_string_lossy().into_owned(),
-            "/".to_owned(),
+            common::file_system_root(h.dir.path())
+                .to_string_lossy()
+                .into_owned(),
         ] {
             let e = h.error("project.requestAdd", json!({"path": path}));
             outside.push((e.code, e.message, e.data.map(|d| d["reason"].clone())));
@@ -1271,7 +1273,10 @@ mod classes {
         assert_eq!(shown.len(), 1, "the nested root went through the window");
         let lines = shown[0].prompt.lines.join("\n");
         assert!(
-            lines.contains("Inside the project ~/") || lines.contains("Inside the project /"),
+            lines.contains(&format!(
+                "Inside the project {}",
+                devtabd::confirm::render::show_path(&h.sup.layout.display(&mono)).unwrap()
+            )),
             "{lines}"
         );
         // The same from the terminal: no window (`cd sub && devtab add --write`).
@@ -1866,6 +1871,9 @@ mod writes {
             } else {
                 "tools/hooks".to_owned()
             };
+            // git's configuration reads `\` as an escape: a path of Windows is written there with `/`.
+            #[cfg(windows)]
+            let hooks = hooks.replace('\\', "/");
             let mut config = std::fs::read_to_string(h.root.join(".git/config")).unwrap();
             config.push_str("[core]\n\thooksPath = ");
             config.push_str(&hooks);

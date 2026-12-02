@@ -238,11 +238,9 @@ fn inside_means_the_canonical_root_inside_the_canonical_folder() {
     let alias = h.dir.path().join("alias");
     common::symlink(&work, &alias).unwrap();
     let t = ok(&h, &trust(&h, &alias, Some("Work"), None));
-    assert!(
-        t["location"]["displayPath"]
-            .as_str()
-            .unwrap()
-            .ends_with("/work"),
+    assert_eq!(
+        t["location"]["displayPath"],
+        h.sup.layout.display(&work.canonical().unwrap()),
         "{t}"
     );
     // Depth 1 and 3: writable at once.
@@ -523,7 +521,10 @@ fn locations_list_is_what_the_page_sees() {
     assert_eq!(l["mode"], "read-only");
     assert_eq!(l["projects"], 1);
     assert_eq!(l["createdVia"], "terminal");
-    assert!(l["displayPath"].as_str().unwrap().ends_with("/work"));
+    assert_eq!(
+        l["displayPath"],
+        h.sup.layout.display(&work.canonical().unwrap())
+    );
     assert!(l.get("id").is_none() && l.get("path").is_none(), "{l}");
     let state = h.result("project.state", json!({"project": h.id_of(&a).unwrap()}));
     assert_eq!(state["locationName"], "Work");

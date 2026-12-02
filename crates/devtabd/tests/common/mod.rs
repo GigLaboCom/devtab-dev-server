@@ -81,11 +81,16 @@ impl Drop for TempDir {
 
 /// Builds the fixture repository (`tests/fixtures/make-repo.sh`) in `dir`; returns its canonical root.
 pub fn fixture(dir: &Path) -> PathBuf {
-    let out = std::process::Command::new("bash")
+    let mut command = std::process::Command::new("bash");
+    command
         .arg(bash_arg(&workspace().join("tests/fixtures/make-repo.sh")))
-        .arg(bash_arg(dir))
-        .output()
-        .unwrap();
+        .arg(bash_arg(dir));
+    // Git for Windows's `ln -s` copies the target unless told to make a symlink of Windows; `nativestrict` fails
+    // rather than copy, so that the fixture's links are links (making one needs developer mode or an
+    // administrator, as `symlink` does).
+    #[cfg(windows)]
+    command.env("MSYS", "winsymlinks:nativestrict");
+    let out = command.output().unwrap();
     assert!(
         out.status.success(),
         "make-repo.sh: {}",
@@ -1068,6 +1073,23 @@ pub fn private_folder() -> &'static str {
     devtabd::sys::folders::PRIVATE_IN_HOME[0]
 }
 
+/// A system folder of this machine that never holds a project: the first of `sys::folders::SYSTEM_WITHOUT_PROJECTS`
+/// that exists (`/usr` on Linux, `/System` on macOS, `C:\Windows` on Windows).
+#[allow(dead_code)]
+pub fn system_folder() -> &'static Path {
+    devtabd::sys::folders::SYSTEM_WITHOUT_PROJECTS
+        .iter()
+        .map(Path::new)
+        .find(|p| p.is_dir())
+        .expect("a system folder of this machine")
+}
+
+/// The root of the file system `path` is on: `/` on macOS and Linux, its drive's root (`D:\`) on Windows.
+#[allow(dead_code)]
+pub fn file_system_root(path: &Path) -> PathBuf {
+    path.ancestors().last().unwrap_or(path).to_path_buf()
+}
+
 /// A file under the home folder that runs by itself, inside a folder of such files, on this system.
 #[allow(dead_code)]
 #[cfg(target_os = "macos")]
@@ -1111,6 +1133,9 @@ pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Res
     return std::os::unix::fs::symlink(target, link);
     #[cfg(windows)]
     {
+        // A relative target is kept as written in the link: Windows follows it only with its own separator.
+        let target = PathBuf::from(target.to_string_lossy().replace('/', "\\"));
+        let target = target.as_path();
         let resolved = link
             .parent()
             .map_or_else(|| target.to_path_buf(), |p| p.join(target));

@@ -60,7 +60,10 @@ fn without_a_window_the_page_gets_the_command_to_run_instead() {
         command.starts_with("cd ") && command.ends_with(" && devtab add --write"),
         "{command}"
     );
-    assert!(command.contains("/repo"), "{command}");
+    assert!(
+        command.contains(&h.sup.layout.display(&h.root)),
+        "{command}"
+    );
     let e = h.error("env.requestCapture", json!({}));
     assert_eq!(e.code.as_str(), "confirmation-unavailable");
     assert_eq!(e.data.unwrap()["command"], "devtab env capture");
@@ -68,7 +71,10 @@ fn without_a_window_the_page_gets_the_command_to_run_instead() {
     let e = h.error("project.requestAdd", json!({"path": elsewhere}));
     assert_eq!(
         e.data.unwrap()["command"].as_str().unwrap(),
-        format!("cd {} && devtab add", elsewhere.display())
+        format!(
+            "cd {} && devtab add",
+            devtabd::changes::shell_word(&h.sup.layout.display(&elsewhere))
+        )
     );
     assert_eq!(h.class_of(PROJECT), ("view".into(), "terminal".into()));
 }
