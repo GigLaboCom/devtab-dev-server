@@ -315,3 +315,12 @@
 - New: `devtab browser open` (request `browser-open`): the DevTab.Dev page itself in the browser and profile an opening
   would start, by the same command line with the page's own address; the menu bar's "Open DevTab.Dev". New admin
   request `menu-bar` (read-only, not journaled): the state for the menu bar and the messages to post.
+- Fixed: the relay no longer ends before the supervisor's last frame reached the page when the supervisor closes the
+  connection while the relay still writes to it (a request above `maxRequestBytes`): the page gets `invalid-params`,
+  then the port closes.
+- Changed: open files keep the order of their openings: of files opened in the same millisecond, the earlier one is
+  forgotten first when the list is full, and listed after the later one.
+- Tests: none depends on the machine's speed any more. The time limits of git, hooks and the login shell are on the
+  supervisor's clock; a debug build takes a test clock from a file (`DEVTAB_TEST_CLOCK`), which the probe's isolated
+  companion and the end-to-end tests move instead of waiting; `devtab-probe`'s `limits` meets the rates at one
+  instant of that clock.

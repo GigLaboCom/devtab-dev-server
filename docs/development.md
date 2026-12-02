@@ -115,7 +115,8 @@ How it runs (`crates/devtab-server`, `crates/devtabd/src/server.rs`):
   `server.restarted` once it is ready, `Supervisor::server_ready`); a server that ran longer than a minute
   before it failed, or a failure more than ten minutes after the previous one, starts the count again.
   A single command over 30 s is refused as before (`internal`). A debug build's server panics on purpose when
-  `DEVTAB_TEST_PANIC_MS` is in `devtabd`'s environment (the tests of that path). To see the same in a release build,
+  `DEVTAB_TEST_PANIC_MS` is in `devtabd`'s environment (the tests of that path), that many milliseconds of its clock
+  after the start (with `DEVTAB_TEST_CLOCK`, when the test moves the time). To see the same in a release build,
   turn on debug assertions for `devtabd`'s own crate only (the server's crates stay as released):
   `cargo build --release --config 'profile.release.package.devtabd.debug-assertions=true' -p devtabd -p devtab-host
   -p devtab-cli -p devtab-open`, then start that `devtabd` in a temporary `HOME` with `DEVTAB_TEST_PANIC_MS=4000`: it
@@ -175,6 +176,21 @@ With a companion release, in this order:
    there — another program, or git that runs code of a repository — is closed before the raise lands.
 
 ## Tests
+
+No test depends on the machine's speed. A test checks what happened — the result, the count, the order — never that
+it happened within some time, and it moves a clock instead of waiting for time to pass:
+
+- time in `devtabd` goes through its clock (`crates/devtabd/src/clock.rs`): rate limits, back-off, the waits for a
+  claim, the time limits of git, hooks and the login shell. A supervisor built in a test runs on a `ManualClock`
+  that moves only when the test says;
+- the tests that run the real programs (the probe's isolated companion, `crates/devtabd/tests/e2e_*.rs`, the relay's
+  tests) give a debug build a clock in a file, `DEVTAB_TEST_CLOCK` (`devtab_companion_api::test_clock`: a still time,
+  or the system clock ahead by some milliseconds); a release build never reads it. The server's panic on purpose
+  (`DEVTAB_TEST_PANIC_MS`) is timed on that clock;
+- a wait for something that must come polls for it with a guard only against a hang, `PATIENCE` (120 s: the
+  tests' `common` modules, the probe's `port::PATIENCE`), never a shorter one;
+- a pause that keeps to one of the companion's rates (the probe's pacing between saves and openings) stays: a slower
+  machine only waits longer.
 
 - `crates/devtabd/tests/policy.rs` — one test per refusal, on a fake server that records every command it gets
   (a refused request must not reach it).
