@@ -2,8 +2,9 @@
 #
 # Removes a development install: takes DevTab.Dev out of Finder's Open With and stops links devtab://
 # (`devtab integrate off all`), takes the icon out of the menu bar (`devtab menubar off`), stops the companion,
-# removes the browser host manifests, unloads and removes the launchd agents, the binaries and the devtab link. The state — projects, the server's local history, the journal
-# and logs — stays unless --purge.
+# removes the browser host manifests, unloads and removes the launchd agents (Linux: the systemd user unit), the
+# binaries and the devtab link. The state — projects, the server's local history, the journal and logs — stays unless
+# --purge.
 #
 #   packaging/uninstall-dev.sh [--purge] [--dry-run]
 
@@ -21,7 +22,10 @@ for arg in "$@"; do
 done
 [[ -n "${HOME:-}" && "$HOME" == /* ]] || { echo "uninstall-dev: HOME must be an absolute path" >&2; exit 2; }
 
-state="$HOME/Library/Application Support/DevTab.Dev"
+case "$(uname -s)" in
+  Linux) system=linux; state="$HOME/.local/share/devtab"; unit="$HOME/.config/systemd/user/dev.devtab.companion.service" ;;
+  *) system=macos; state="$HOME/Library/Application Support/DevTab.Dev" ;;
+esac
 bin="$state/bin"
 plist="$HOME/Library/LaunchAgents/dev.devtab.companion.plist"
 menubar_plist="$HOME/Library/LaunchAgents/dev.devtab.menubar.plist"
@@ -36,15 +40,26 @@ if [[ -x "$bin/devtab" ]]; then
   run "$bin/devtab" stop || true
   run "$bin/devtab" install-host --remove || true
 fi
-# Also without devtab (an older install, a half-removed one): the menu bar's agent, then the companion's.
-if launchctl print "$menubar_label" >/dev/null 2>&1; then
+# Also without devtab (an older install, a half-removed one): on Linux the companion's unit.
+if [[ $system == linux ]]; then
+  if systemctl --user is-enabled --quiet dev.devtab.companion.service 2>/dev/null; then
+    run systemctl --user disable --now dev.devtab.companion.service || true
+  fi
+  if [[ -f "$unit" ]]; then
+    run rm -f "$unit"
+    run systemctl --user daemon-reload || true
+  fi
+# On macOS the menu bar's agent, then the companion's.
+elif launchctl print "$menubar_label" >/dev/null 2>&1; then
   run launchctl bootout "$menubar_label" || true
 fi
-[[ -f "$menubar_plist" ]] && run rm -f "$menubar_plist"
-if launchctl print "$label" >/dev/null 2>&1; then
-  run launchctl bootout "$label" || true
+if [[ $system == macos ]]; then
+  [[ -f "$menubar_plist" ]] && run rm -f "$menubar_plist"
+  if launchctl print "$label" >/dev/null 2>&1; then
+    run launchctl bootout "$label" || true
+  fi
+  [[ -f "$plist" ]] && run rm -f "$plist"
 fi
-[[ -f "$plist" ]] && run rm -f "$plist"
 if [[ -L "$link" && "$(readlink "$link")" == "$bin/devtab" ]]; then
   run rm -f "$link"
 fi
