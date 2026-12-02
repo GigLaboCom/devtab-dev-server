@@ -636,7 +636,7 @@
             "type": "array"
           },
           "platform": {
-            "description": "Always `macos`.",
+            "description": "The system the companion runs on: `macos` or `linux`.",
             "type": "string"
           },
           "server": {

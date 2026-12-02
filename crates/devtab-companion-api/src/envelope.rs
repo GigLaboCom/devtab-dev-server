@@ -81,7 +81,7 @@ pub struct Welcome {
     pub api: u32,
     /// The version of the pinned server the companion runs.
     pub server: String,
-    /// Always `macos`.
+    /// The system the companion runs on: `macos` or `linux`.
     pub platform: String,
     /// The methods this companion offers; the extension hides what is missing.
     pub methods: Vec<String>,

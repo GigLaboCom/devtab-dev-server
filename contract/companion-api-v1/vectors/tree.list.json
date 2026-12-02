@@ -155,7 +155,7 @@
             "path": "link-git",
             "protected": false,
             "secret": false,
-            "size": 137
+            "size": 0
           },
           {
             "hidden": false,
