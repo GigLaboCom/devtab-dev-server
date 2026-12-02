@@ -19,6 +19,7 @@ use crate::open_files::{
 use crate::snapshots::check_room;
 use crate::snapshots::store::{Before, Point};
 use crate::state::lock;
+use crate::sys::MetadataExt as _;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{
     ClaimParams, Claimed, ClaimedFile, ClaimedProjectFile, Empty, FileHistory, FileMode,
@@ -27,7 +28,6 @@ use devtab_companion_api::methods::{
     PendingOpens, PointSource, ReadReason,
 };
 use serde_json::{Value, json};
-use std::os::unix::fs::MetadataExt;
 
 /// `not-editable` with the reason the file is read-only.
 pub fn not_editable(reason: Option<ReadReason>) -> ErrorBody {
@@ -163,7 +163,8 @@ pub fn claim(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                     crate::policy::classes::effective(entry, &config.locations).class,
                 )
             };
-            let abs = root.join(&rel);
+            // Joined part by part: `rel` is written with `/`, the path with the system's separator.
+            let abs = rel.split('/').fold(root, |p, s| p.join(s));
             call.journal_detail(json!({"target": "project", "project": id}));
             Claimed::Project(ClaimedProjectFile {
                 project: id,
@@ -230,7 +231,7 @@ fn writable_entry(call: &Call) -> Result<FileEntry, ErrorBody> {
         return Err(not_editable(Some(ReadReason::Remote)));
     }
     let meta = std::fs::symlink_metadata(&f.path).map_err(|_| internal())?;
-    if !writable(&meta) {
+    if !writable(&f.path, &meta) {
         return Err(not_editable(Some(ReadReason::ReadOnlyFile)));
     }
     Ok(f)

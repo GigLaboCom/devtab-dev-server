@@ -80,16 +80,12 @@ pub fn login_shell() -> Option<PathBuf> {
 }
 
 fn usable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    p.is_absolute()
-        && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    p.is_absolute() && std::fs::metadata(p).is_ok_and(|m| sys::is_executable(p, &m))
 }
 
 fn marker() -> String {
     let mut bytes = [0u8; 8];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut bytes);
-    }
+    let _ = sys::random_bytes(&mut bytes);
     let hex = bytes.iter().fold(String::new(), |mut out, b| {
         let _ = write!(out, "{b:02x}");
         out
@@ -123,16 +119,15 @@ pub fn capture(
     }
     let mut command = Command::new(shell);
     sys::new_process_group(&mut command);
-    let mut child = command
+    command
         .args(["-ilc", &script])
         .env_clear()
         .envs(vars)
         .current_dir(home)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| CaptureError::Start)?;
+        .stderr(Stdio::null());
+    let mut child = sys::spawn(&mut command).map_err(|_| CaptureError::Start)?;
     let group = i32::try_from(child.id()).unwrap_or(0);
     let Some(mut stdout) = child.stdout.take() else {
         sys::kill_group(group);
@@ -211,8 +206,11 @@ pub fn keep(pairs: &[(String, String)], extra: &[String]) -> Captured {
 /// among its files).
 pub fn clean_path(raw: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for entry in raw.split(':') {
-        if entry.starts_with('/') && !out.iter().any(|e| e == entry) {
+    for entry in std::env::split_paths(raw) {
+        let Some(entry) = entry.to_str() else {
+            continue;
+        };
+        if std::path::Path::new(entry).is_absolute() && !out.iter().any(|e| e == entry) {
             out.push(entry.to_owned());
         }
     }
@@ -221,10 +219,10 @@ pub fn clean_path(raw: &str) -> Vec<String> {
 
 /// The first executable `git` on a `PATH`.
 pub fn find_git(path: &[String]) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    path.iter().map(|d| Path::new(d).join("git")).find(|p| {
-        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    })
+    let git = sys::executable_name("git");
+    path.iter()
+        .map(|d| Path::new(d).join(&*git))
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| sys::is_executable(p, &m)))
 }
 
 #[cfg(test)]
@@ -232,6 +230,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)] // a unix PATH (`:` between folders)
     fn only_the_named_variables_are_kept_and_path_is_cleaned() {
         let pairs: Vec<(String, String)> = [
             ("PATH", "/opt/x/bin::relative/bin:/usr/bin:.:/opt/x/bin"),
@@ -252,6 +251,8 @@ mod tests {
             ["LANG", "LC_CTYPE"],
             "only the named variables"
         );
+        // Windows looks for `git.exe` and finds none in these folders.
+        #[cfg(unix)]
         assert_eq!(c.git.as_deref(), Some(Path::new("/usr/bin/git")));
     }
 

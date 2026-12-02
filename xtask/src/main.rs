@@ -206,6 +206,7 @@ pub const APP_ICON: &[(&str, u32, &str, u32)] = &[
 ];
 
 /// Draws an SVG into a transparent square of `size` pixels, the drawing scaled to `inner` and centred.
+#[cfg_attr(windows, allow(dead_code))]
 fn render_svg(svg: &str, size: u32, inner: u32) -> Result<resvg::tiny_skia::Pixmap, String> {
     let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default())
         .map_err(|e| format!("the SVG cannot be read: {e}"))?;
@@ -221,6 +222,7 @@ fn render_svg(svg: &str, size: u32, inner: u32) -> Result<resvg::tiny_skia::Pixm
 }
 
 /// Every picture of the application icon as PNG, by its file name in the `.iconset` folder.
+#[cfg_attr(windows, allow(dead_code))]
 fn app_icon() -> Result<Vec<(&'static str, Vec<u8>)>, String> {
     APP_ICON
         .iter()
@@ -239,7 +241,7 @@ fn app_icon() -> Result<Vec<(&'static str, Vec<u8>)>, String> {
 
 /// `AppIcon.icns` at `out`: the pictures of [`app_icon`] in a `.iconset` folder next to it, packed by `iconutil`
 /// (part of macOS).
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn write_icns(out: &Path) -> Result<(), String> {
     let set = out.with_extension("iconset");
     if std::fs::symlink_metadata(&set).is_ok() {
@@ -270,7 +272,7 @@ fn write_icns(out: &Path) -> Result<(), String> {
 /// document types of the one nor the URL scheme of the other). Assembles only; nothing is registered with the system
 /// or copied anywhere else. The menu bar program's bundle is then signed for this machine alone (`codesign --sign
 /// -`, no identity): it seals `Info.plist` and the icon to the executable, which the system's notifications go by.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn assemble_apps(release: bool) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     let profile = root()
@@ -375,6 +377,41 @@ fn assemble_apps(release: bool) -> Result<(), String> {
         std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("{}: {e}", inside.display()))?;
         std::fs::write(item.join("icon.png"), &icon)
+            .map_err(|e| format!("{}: {e}", item.display()))?;
+        println!("assembled {}", item.display());
+    }
+    Ok(())
+}
+
+/// Windows: the helper's two items, each a folder holding `devtab-open.exe` and its description (from
+/// `packaging/app/<name>/devtab-item.txt.in`): `target/<profile>/helpers.noindex/DevTab.Dev Open` and `…/DevTab.Dev
+/// Link`, next to `devtabd`, where `devtab integrate on` looks for them. Assembles only; nothing is written to the
+/// registry. Windows has no menu bar program yet.
+#[cfg(windows)]
+fn assemble_apps(release: bool) -> Result<(), String> {
+    let profile = root()
+        .join("target")
+        .join(if release { "release" } else { "debug" });
+    let exe = profile.join("devtab-open.exe");
+    if !exe.is_file() {
+        return Err(format!(
+            "{} is not built: cargo build -p devtab-open{}",
+            exe.display(),
+            if release { " --release" } else { "" }
+        ));
+    }
+    for (name, files) in [("DevTab.Dev Open", "open"), ("DevTab.Dev Link", "link")] {
+        let item = profile.join("helpers.noindex").join(name);
+        if std::fs::symlink_metadata(&item).is_ok() {
+            std::fs::remove_dir_all(&item).map_err(|e| format!("{}: {e}", item.display()))?;
+        }
+        std::fs::create_dir_all(&item).map_err(|e| format!("{}: {e}", item.display()))?;
+        let rel = format!("packaging/app/{files}/devtab-item.txt.in");
+        let description =
+            std::fs::read_to_string(root().join(&rel)).map_err(|e| format!("{rel}: {e}"))?;
+        std::fs::write(item.join("devtab-item.txt"), description)
+            .map_err(|e| format!("{}: {e}", item.display()))?;
+        std::fs::copy(&exe, item.join("devtab-open.exe"))
             .map_err(|e| format!("{}: {e}", item.display()))?;
         println!("assembled {}", item.display());
     }

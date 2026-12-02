@@ -1,10 +1,10 @@
 //! The state directory (§2.5): created 0700 (and tightened to 0700 if it exists looser), files 0600, the whole
 //! process under `umask 077`, one supervisor per user through a lock.
 
+use crate::sys;
 use devtab_companion_api::layout::Layout;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 /// Creates `dir` and its parents as needed and makes `dir` 0700.
@@ -17,10 +17,7 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
             "not a directory",
         ));
     }
-    if meta.permissions().mode() & 0o777 != 0o700 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
+    sys::make_private_dir(dir, &meta)
 }
 
 /// Every directory of the state, 0700. The default scratches' folder too, also when the person chose another: a
@@ -44,11 +41,7 @@ pub fn prepare(layout: &Layout) -> io::Result<()> {
 
 /// Opens a file for appending, created 0600.
 pub fn open_private_append(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)
+    sys::open_private(OpenOptions::new().create(true).append(true), path)
 }
 
 /// The most `logs/devtabd.stderr.log` keeps across a start: launchd appends to it and never rotates it.
@@ -66,9 +59,7 @@ pub fn tidy_stderr_log(path: &Path) -> io::Result<()> {
     if !meta.is_file() {
         return Ok(());
     }
-    if meta.permissions().mode() & 0o777 != 0o600 {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    }
+    sys::make_private_file(path, &meta)?;
     if meta.len() > STDERR_LOG_LIMIT {
         OpenOptions::new().write(true).open(path)?.set_len(0)?;
     }
@@ -80,12 +71,10 @@ pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
     {
-        let mut f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut f = sys::open_private(
+            OpenOptions::new().create(true).write(true).truncate(true),
+            &tmp,
+        )?;
         f.write_all(contents)?;
         f.sync_all()?;
     }
@@ -99,12 +88,10 @@ pub struct Lock {
 
 /// Takes the lock, or fails when another supervisor holds it.
 pub fn lock(layout: &Layout) -> io::Result<Lock> {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(layout.lock())?;
+    let file = sys::open_private(
+        OpenOptions::new().create(true).truncate(false).write(true),
+        &layout.lock(),
+    )?;
     match file.try_lock() {
         Ok(()) => Ok(Lock { _file: file }),
         Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::new(
@@ -119,7 +106,7 @@ pub fn lock(layout: &Layout) -> io::Result<Lock> {
 pub fn mode(path: &Path) -> Option<u32> {
     std::fs::symlink_metadata(path)
         .ok()
-        .map(|m| m.permissions().mode() & 0o777)
+        .map(|m| sys::privacy_mode(path, &m))
 }
 
 #[cfg(test)]
@@ -128,8 +115,11 @@ mod tests {
 
     #[test]
     fn private_dirs_are_tightened_to_0700() {
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("devtabd-dirs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         ensure_private_dir(&dir).unwrap();
         assert_eq!(mode(&dir), Some(0o700));
@@ -141,12 +131,15 @@ mod tests {
 
     #[test]
     fn the_stderr_log_is_made_private_and_emptied_when_long() {
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("devtabd-stderr-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("devtabd.stderr.log");
         tidy_stderr_log(&f).unwrap();
         assert!(!f.exists());
         std::fs::write(&f, b"a panic\n").unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
         tidy_stderr_log(&f).unwrap();
         assert_eq!(mode(&f), Some(0o600));

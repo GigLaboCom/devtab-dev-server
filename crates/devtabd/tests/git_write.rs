@@ -21,12 +21,13 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{Harness, PROJECT, git_ok, plain_git};
 use devtab_companion_api::envelope::ServerFrame;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 fn hex(bytes: &[u8]) -> String {
@@ -83,10 +84,24 @@ fn app_hunks(h: &Harness) {
     );
 }
 
+/// A path as a hook's shell writes it: as it is; on Windows as Git for Windows's shell does (`/d/a/b` for `D:\a\b`).
+fn shell_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    if cfg!(windows) && text.as_bytes().get(1) == Some(&b':') {
+        format!(
+            "/{}{}",
+            text[..1].to_ascii_lowercase(),
+            text[2..].replace('\\', "/")
+        )
+    } else {
+        text
+    }
+}
+
 fn hook(root: &Path, name: &str, body: &str) {
     let path = root.join(".git/hooks").join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&path, 0o755);
 }
 
 fn no_hooks(root: &Path) {
@@ -188,10 +203,26 @@ wc -c < /dev/stdin | tr -d ' ' > '{o}/stdin-bytes'",
         "LIBRARY_PATH",
         "CPATH",
     ];
+    // Windows: Git for Windows's shell adds its own and the system's two it always passes on, and writes each
+    // drive's current folder as `!D:`.
+    let by_the_shell_of_windows = [
+        "MSYSTEM",
+        "TERM",
+        "COLORTERM",
+        "PLINK_PROTOCOL",
+        "SYSTEMROOT",
+        "WINDIR",
+    ];
+    let of_windows = |name: &str| {
+        cfg!(windows) && (by_the_shell_of_windows.contains(&name) || name.starts_with('!'))
+    };
     let test_only = ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"];
     for name in &names {
         assert!(
-            listed.contains(name) || by_git_and_shell.contains(name) || test_only.contains(name),
+            listed.contains(name)
+                || by_git_and_shell.contains(name)
+                || test_only.contains(name)
+                || of_windows(name),
             "a hook saw {name}, which §6.3 does not list:\n{env}"
         );
     }
@@ -213,13 +244,21 @@ wc -c < /dev/stdin | tr -d ' ' > '{o}/stdin-bytes'",
         "a hook's own git keeps its pathspecs"
     );
     assert!(env.contains("GIT_TERMINAL_PROMPT=0\n") && env.contains("GIT_EDITOR=:\n"));
-    assert!(env.contains(&format!("HOME={}\n", h.home().display())));
-    let fds = std::fs::read_to_string(out.join("fds")).unwrap();
-    assert_eq!(
-        fds.split_whitespace().collect::<Vec<_>>(),
-        ["0", "1", "2"],
-        "S19: {fds}"
+    assert!(
+        env.contains(&format!("HOME={}\n", shell_path(&h.home()))),
+        "{env}"
     );
+    // S19. Windows: the shell's `/dev/fd` lists its own descriptors, not handles; there a handle reaches a hook
+    // only if git inherited it, and git inherits none but its standard three (`children`).
+    #[cfg(unix)]
+    {
+        let fds = std::fs::read_to_string(out.join("fds")).unwrap();
+        assert_eq!(
+            fds.split_whitespace().collect::<Vec<_>>(),
+            ["0", "1", "2"],
+            "S19: {fds}"
+        );
+    }
     assert_eq!(
         std::fs::read_to_string(out.join("stdin")).unwrap().trim(),
         "none"
@@ -237,6 +276,8 @@ wc -c < /dev/stdin | tr -d ' ' > '{o}/stdin-bytes'",
         "the temporary index lives in the supervisor's folder: {index}"
     );
     assert!(!index.contains("/.git/"));
+    // Windows has no permission bits: the index takes the access list of its folder, private as asserted below.
+    #[cfg(unix)]
     assert_eq!(
         std::fs::read_to_string(out.join("mode")).unwrap().trim(),
         "600"
@@ -531,7 +572,7 @@ fn hooks_pass_fail_or_cannot_find_a_tool_and_nothing_is_committed_on_failure() {
     let home = h.sup.layout.home.clone();
     let spellings = [
         home.display().to_string(),
-        home.canonicalize().unwrap().display().to_string(),
+        home.canonical().unwrap().display().to_string(),
     ];
     hook(
         &root,
@@ -672,7 +713,7 @@ fn a_hook_finds_a_tool_on_the_captured_path_and_the_doctor_says_what_is_missing(
     // A captured PATH with the tool on it.
     let tool = tools.join("faketool");
     std::fs::write(&tool, "#!/bin/sh\necho faketool ran\n").unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&tool, 0o755);
     devtabd::state::lock(&h.sup.config).env = Some(devtabd::config::CapturedEnv {
         captured_ms: 1_700_000_000_000,
         path: vec![
@@ -917,7 +958,7 @@ fn signing_that_fails_is_signing_failed_and_commits_nothing() {
         "#!/bin/sh\necho 'fake gpg: no secret key' >&2\nexit 2\n",
     )
     .unwrap();
-    std::fs::set_permissions(&gpg, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&gpg, 0o755);
     git_ok(&root, &["config", "commit.gpgSign", "true"]);
     git_ok(&root, &["config", "gpg.program", gpg.to_str().unwrap()]);
     git_ok(&root, &["config", "user.signingKey", "TESTKEY"]);
@@ -958,7 +999,7 @@ fn ssh_signing_that_fails_is_signing_failed_and_commits_nothing() {
         "#!/bin/sh\ncat > /dev/null\necho \"Couldn't find key in agent?\" >&2\nexit 255\n",
     )
     .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&program, 0o755);
     git_ok(&root, &["config", "gpg.format", "ssh"]);
     git_ok(&root, &["config", "commit.gpgSign", "true"]);
     git_ok(
@@ -1190,7 +1231,7 @@ fn undo_takes_back_the_last_commit_unless_it_was_pushed_or_is_a_merge_or_the_fir
     git_ok(&fresh, &["init", "-q", "-b", "main"]);
     git_ok(&fresh, &["commit", "-q", "--allow-empty", "-m", "first"]);
     let mut ctx = h.sup.project(PROJECT).unwrap();
-    ctx.root = fresh.canonicalize().unwrap();
+    ctx.root = fresh.canonical().unwrap();
     let (git, _) = h.sup.git_for(&ctx).unwrap();
     let first = head(&fresh).unwrap();
     let e = devtabd::git::undo::undo(&git, &first).unwrap_err();
@@ -1523,8 +1564,9 @@ fn a_hostile_repository_configuration_runs_nothing_outside_add_and_the_commit() 
             format!("#!/bin/sh\ntouch '{}/{name}'\ncat\n", marks.display()),
         )
         .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p.to_string_lossy().into_owned()
+        common::set_mode(&p, 0o755);
+        // git runs these through its shell, which reads `\` as an escape: `/` on Windows.
+        common::slashed(&p)
     };
     for (key, name) in [
         ("core.fsmonitor", "fsmonitor"),

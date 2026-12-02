@@ -5,9 +5,9 @@
 //! terminal gets through — the remaining risk the specification names, the same as for any terminal.
 
 use super::{ANSWER_WITHIN_MS, Confirmer, Outcome, Request};
+use crate::sys::UnixStream;
 use devtab_companion_api::admin::{AdminResponse, ConfirmAnswer};
 use devtab_companion_api::frames::{read_frame, write_frame};
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;

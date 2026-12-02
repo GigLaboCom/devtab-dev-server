@@ -6,6 +6,10 @@ use devtab_companion_api::NATIVE_HOST_NAME;
 use devtab_companion_api::layout::{HostConfig, Layout, extension_origin, valid_extension_id};
 use std::path::{Path, PathBuf};
 
+/// The Task Scheduler's task with autostart on (Windows).
+#[cfg(target_os = "windows")]
+pub const TASK_TEMPLATE: &str =
+    include_str!("../../../packaging/taskscheduler/dev.devtab.companion.xml.in");
 /// The `systemd --user` unit with autostart on (Linux).
 #[cfg(target_os = "linux")]
 pub const UNIT_TEMPLATE: &str =
@@ -29,8 +33,29 @@ fn xml_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// The agent's file for `devtabd` at `devtabd`: on Windows the Task Scheduler's definition of the task, which runs
+/// it when this person signs in (`USERDOMAIN\\USERNAME`), in the state folder.
+#[cfg(target_os = "windows")]
+pub fn plist(layout: &Layout, devtabd: &Path) -> String {
+    // A local account's domain is the computer's name; some sessions (OpenSSH's) report `WORKGROUP` instead, which
+    // the Task Scheduler cannot map to an account.
+    let domain = std::env::var("USERDOMAIN")
+        .ok()
+        .filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case("WORKGROUP"))
+        .or_else(|| std::env::var("COMPUTERNAME").ok());
+    let user = match (domain, std::env::var("USERNAME")) {
+        (Some(domain), Ok(name)) => format!("{domain}\\{name}"),
+        (None, Ok(name)) => name,
+        _ => String::new(),
+    };
+    TASK_TEMPLATE
+        .replace("@DEVTABD@", &xml_escape(&devtabd.to_string_lossy()))
+        .replace("@STATE@", &xml_escape(&layout.root.to_string_lossy()))
+        .replace("@USER@", &xml_escape(&user))
+}
+
 /// The agent's property list for `devtabd` at `devtabd`.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub fn plist(layout: &Layout, devtabd: &Path) -> String {
     PLIST_TEMPLATE
         .replace("@DEVTABD@", &xml_escape(&devtabd.to_string_lossy()))
@@ -75,7 +100,9 @@ pub fn menu_bar_program(layout: &Layout) -> Option<PathBuf> {
         return Some(installed);
     }
     let me = std::env::current_exe().ok()?;
-    let sibling = std::fs::canonicalize(me.parent()?).ok()?.join(rel);
+    let sibling = devtab_companion_api::platform::canonicalize(me.parent()?)
+        .ok()?
+        .join(rel);
     sibling.is_file().then_some(sibling)
 }
 
@@ -109,13 +136,16 @@ pub fn manifest_path(profile: &Path) -> PathBuf {
 
 /// A binary of the companion: in the state folder's `bin/` (a development install), else next to `devtab`.
 pub fn companion_binary(layout: &Layout, name: &str) -> Option<PathBuf> {
+    let name = &devtab_companion_api::platform::exe_name(name);
     let installed = layout.bin().join(name);
     if installed.is_file() {
         return Some(installed);
     }
     let me = std::env::current_exe().ok()?;
     let sibling = me.parent()?.join(name);
-    std::fs::canonicalize(sibling).ok().filter(|p| p.is_file())
+    devtab_companion_api::platform::canonicalize(sibling)
+        .ok()
+        .filter(|p| p.is_file())
 }
 
 /// Checks an extension id and gives its origin.
@@ -144,41 +174,37 @@ pub fn prepare_stderr_log(layout: &Layout) -> std::io::Result<()> {
 
 /// The same for the menu bar program's stderr (`devtab menubar on`); an existing file is made 0600.
 pub fn prepare_menu_bar_stderr_log(layout: &Layout) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let path = layout.menu_bar_stderr_log();
     prepare_private_log(layout, &path)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+    devtab_companion_api::platform::set_mode(&path, 0o600)
 }
 
 fn prepare_private_log(layout: &Layout, path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(layout.logs())?;
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)
-        .map(drop)
+    devtab_companion_api::platform::create_dirs_with_mode(&layout.logs(), 0o700)?;
+    devtab_companion_api::platform::with_mode(
+        std::fs::OpenOptions::new().create(true).append(true),
+        0o600,
+    )
+    .open(path)
+    .map(drop)
 }
 
 /// Writes a file 0600 (creating its folder), replacing it atomically.
 pub fn write_file(path: &Path, contents: &str, mode: u32) -> std::io::Result<()> {
     use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension("devtab-tmp");
     {
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(mode)
-            .open(&tmp)?;
+        let mut f = devtab_companion_api::platform::with_mode(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true),
+            mode,
+        )
+        .open(&tmp)?;
         f.write_all(contents.as_bytes())?;
     }
     std::fs::rename(tmp, path)

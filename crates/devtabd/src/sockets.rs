@@ -10,6 +10,7 @@ use crate::confirm;
 use crate::peer::{self, Role};
 use crate::state::Supervisor;
 use crate::sys;
+use crate::sys::{UnixListener, UnixStream};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -21,8 +22,6 @@ use devtab_companion_api::open::{
 };
 use serde_json::json;
 use std::io;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,7 +37,7 @@ pub struct Sockets {
 fn bind_one(name: &str) -> io::Result<UnixListener> {
     // A socket left by a supervisor that died is replaced (the lock says none is running); anything else is not.
     match std::fs::symlink_metadata(name) {
-        Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(name)?,
+        Ok(meta) if sys::is_socket(&meta, Path::new(name)) => std::fs::remove_file(name)?,
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -47,9 +46,7 @@ fn bind_one(name: &str) -> io::Result<UnixListener> {
         }
         Err(_) => {}
     }
-    let listener = UnixListener::bind(name)?;
-    std::fs::set_permissions(name, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    sys::bind_socket(name)
 }
 
 /// Binds the sockets by name inside `run/` (a socket path holds only 104 bytes). Changes the working directory to
@@ -67,7 +64,7 @@ pub fn bind(layout: &Layout) -> io::Result<Sockets> {
 pub fn remove(layout: &Layout) {
     for name in [BROWSER_SOCKET, ADMIN_SOCKET, OPEN_SOCKET] {
         let path = layout.run().join(name);
-        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_socket()) {
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| sys::is_socket(&m, &path)) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -147,6 +144,7 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
             None,
             out_max,
         );
+        crate::sys::end_refused(&mut stream);
         return;
     }
     let Some(_slot) = sup.browser_slots.try_take() else {
@@ -164,6 +162,7 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
             Some(json!({"limit": sup.limits.max_browser_connections})),
             out_max,
         );
+        crate::sys::end_refused(&mut stream);
         return;
     };
     let Ok(mut writer) = stream.try_clone() else {
@@ -247,6 +246,7 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
             if let Ok(bytes) = serde_json::to_vec(&answer) {
                 let _ = write_frame(&mut stream, &bytes, MAX);
             }
+            crate::sys::end_refused(&mut stream);
             return;
         }
     };
@@ -348,6 +348,7 @@ pub fn open_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
                 message: message.into(),
             },
         );
+        crate::sys::end_refused(stream);
     };
     if let Err(refusal) = peer::check(&stream, Role::Open, &sup.open_helpers()) {
         tracing::warn!("open.sock refused {}", refusal.as_str());

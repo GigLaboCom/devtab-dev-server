@@ -18,7 +18,6 @@ use crate::state::{ProjectCtx, lock};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{Outgoing, ProjectParams, PushOutput, PushParams, Pushed};
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt as _;
 use std::sync::PoisonError;
 use std::time::Duration;
 
@@ -230,8 +229,8 @@ fn permission(
 /// Whether the repository has an executable `pre-push` hook.
 fn has_pre_push(git: &Git) -> bool {
     git.hooks_dir().is_ok_and(|dir| {
-        std::fs::metadata(dir.join("pre-push"))
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        let hook = dir.join("pre-push");
+        std::fs::metadata(&hook).is_ok_and(|m| crate::sys::runs_as_hook(&hook, &m))
     })
 }
 

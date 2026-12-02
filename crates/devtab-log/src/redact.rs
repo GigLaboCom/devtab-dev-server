@@ -82,10 +82,27 @@ pub struct Home {
 impl Home {
     pub fn new(home: &Path) -> Self {
         let mut spellings = Vec::new();
+        #[cfg(unix)]
         let mut add = |p: &Path| {
             let s = p.to_string_lossy().trim_end_matches('/').to_owned();
             if !s.is_empty() && !spellings.contains(&s) {
                 spellings.push(s);
+            }
+        };
+        // Windows: a drive's root matches every path; the canonical form drops `\\?\`; git and its hooks often
+        // write the same folder with `/` (`C:/Users/x`), so that spelling is added too.
+        #[cfg(windows)]
+        let mut add = |p: &Path| {
+            if p.parent().is_none() {
+                return;
+            }
+            let text = p.to_string_lossy();
+            let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+            let s = text.trim_end_matches(['/', '\\']).to_owned();
+            for s in [s.clone(), s.replace('\\', "/")] {
+                if s.len() > 3 && !spellings.contains(&s) {
+                    spellings.push(s);
+                }
             }
         };
         add(home);

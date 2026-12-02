@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::{self, Read as _};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -120,7 +119,7 @@ fn is_dir_nofollow(path: &Path) -> bool {
 
 /// Whether `path` is a regular file someone may execute (a symlink to one counts: browsers install so).
 pub fn is_executable(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    std::fs::metadata(path).is_ok_and(|m| crate::sys::is_executable(path, &m))
 }
 
 /// Where the browser part looks: the home folder (the browsers' data folders) and the applications folders.

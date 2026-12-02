@@ -14,11 +14,17 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
-use common::{Harness, fake_shell};
+use common::Harness;
+#[cfg(unix)]
+use common::fake_shell;
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+#[cfg(unix)]
 use serde_json::{Value, json};
 
+#[cfg(unix)]
 fn every_file(dir: &std::path::Path, out: &mut String) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let p = e.path();
@@ -31,6 +37,7 @@ fn every_file(dir: &std::path::Path, out: &mut String) {
 }
 
 #[test]
+#[cfg(unix)] // the stand-in login shell is a shell script
 fn only_the_named_variables_are_kept_and_the_shell_runs_at_home() {
     let h = Harness::new("env");
     let shell_dir = h.dir.path().join("shell");
@@ -59,10 +66,7 @@ fn only_the_named_variables_are_kept_and_the_shell_runs_at_home() {
     assert_eq!(result["git"], "/usr/bin/git");
     assert_eq!(result["shell"], shell.to_string_lossy().as_ref());
     let pwd = std::fs::read_to_string(shell_dir.join("pwd")).unwrap();
-    assert_eq!(
-        pwd.trim(),
-        h.home().canonicalize().unwrap().to_str().unwrap()
-    );
+    assert_eq!(pwd.trim(), h.home().canonical().unwrap().to_str().unwrap());
     let mut everything = String::new();
     every_file(&h.sup.layout.root, &mut everything);
     for leaked in [
@@ -98,6 +102,7 @@ fn only_the_named_variables_are_kept_and_the_shell_runs_at_home() {
 }
 
 #[test]
+#[cfg(unix)] // the stand-in login shell is a shell script
 fn a_shell_that_does_not_finish_is_stopped_with_what_it_started() {
     let h = Harness::new("env-timeout");
     let shell_dir = h.dir.path().join("shell");
@@ -154,9 +159,20 @@ fn no_known_shell_and_a_shell_that_prints_nothing_are_failures() {
     assert_eq!(h.admin_code(&answer), "failed");
     let dir = h.dir.path().join("silent");
     std::fs::create_dir_all(&dir).unwrap();
-    let silent = dir.join("sh");
-    std::fs::write(&silent, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&silent, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // A program that prints nothing and succeeds: a shell script, on Windows a batch file.
+    #[cfg(unix)]
+    let silent = {
+        let silent = dir.join("sh");
+        std::fs::write(&silent, "#!/bin/sh\nexit 0\n").unwrap();
+        common::set_mode(&silent, 0o755);
+        silent
+    };
+    #[cfg(windows)]
+    let silent = {
+        let silent = dir.join("sh.cmd");
+        std::fs::write(&silent, "@exit /b 0\r\n").unwrap();
+        silent
+    };
     h.sup.set_login_shell(Some(silent));
     let AdminResponse::Error { message, .. } = h.admin_no_tty(AdminRequest::EnvCapture, None)
     else {
@@ -166,6 +182,7 @@ fn no_known_shell_and_a_shell_that_prints_nothing_are_failures() {
 }
 
 #[test]
+#[cfg(unix)] // the stand-in login shell is a shell script
 fn the_page_s_request_needs_the_window_and_runs_nothing_without_it() {
     let h = Harness::new("env-page");
     let shell_dir = h.dir.path().join("shell");
@@ -179,6 +196,11 @@ fn the_page_s_request_needs_the_window_and_runs_nothing_without_it() {
     );
     let state: Value = h.result("companion.state", json!({}));
     assert_eq!(state["env"]["capturedAt"], Value::Null);
+}
+
+/// A text as JSON and TOML's basic strings write it: `\\` for each `\` (Windows's paths hold them).
+fn escaped(text: &str) -> String {
+    text.replace('\\', "\\\\")
 }
 
 fn path_add(
@@ -259,7 +281,19 @@ fn env_keep_and_path_add_refuse_what_would_change_git_or_the_supervisor_s_own() 
         "refused",
         "a control character in a value"
     );
-    for folder in ["relative/bin", "./bin", "/a/../b", "/a:b", ""] {
+    // Relative, with a `..` segment, with the separator of PATH, empty.
+    #[cfg(unix)]
+    let bad = ["relative/bin", "./bin", "/a/../b", "/a:b", ""];
+    #[cfg(windows)]
+    let bad = [
+        r"relative\bin",
+        r".\bin",
+        r"C:\a\..\b",
+        r"C:\a;b",
+        "",
+        "/a/b",
+    ];
+    for folder in bad {
         assert_eq!(
             h.admin_code(&path_add(&h, folder, None, false, &root)),
             "refused",
@@ -277,11 +311,11 @@ fn env_keep_and_path_add_refuse_what_would_change_git_or_the_supervisor_s_own() 
         "ok"
     );
     // Accepted ones land in config.toml and in the composed environment, in front of PATH and after the
-    // supervisor's own variables cannot be overridden.
-    assert_eq!(
-        h.admin_code(&path_add(&h, "/opt/tools/bin", None, false, &root)),
-        "ok"
-    );
+    // supervisor's own variables cannot be overridden. A folder of tools outside every project, absolute on this
+    // system.
+    let tools = h.dir.path().join("tools").join("bin");
+    let tools = tools.to_str().unwrap();
+    assert_eq!(h.admin_code(&path_add(&h, tools, None, false, &root)), "ok");
     assert_eq!(
         h.admin_code(&keep(&h, "NODE_ENV", Some("test"), Some(id), &root)),
         "ok"
@@ -291,16 +325,13 @@ fn env_keep_and_path_add_refuse_what_would_change_git_or_the_supervisor_s_own() 
         "ok"
     );
     let composed = h.sup.composed_env(id);
-    assert_eq!(
-        &composed.path[..2],
-        [inside.to_owned(), "/opt/tools/bin".to_owned()]
-    );
+    assert_eq!(&composed.path[..2], [inside.to_owned(), tools.to_owned()]);
     assert_eq!(composed.get("NODE_ENV"), Some("test"));
     assert_eq!(composed.get("HOME"), Some(h.home().to_str().unwrap()));
     let config = std::fs::read_to_string(h.sup.layout.config()).unwrap();
     assert!(
         config.contains("JAVA_HOME")
-            && config.contains("/opt/tools/bin")
+            && (config.contains(tools) || config.contains(&escaped(tools)))
             && config.contains("NODE_ENV")
     );
     // Another project than the current folder's: the terminal is needed.
@@ -338,22 +369,25 @@ fn env_keep_and_path_add_refuse_what_would_change_git_or_the_supervisor_s_own() 
     // The journal names what changed without values or paths.
     let journal = h.journal().join("\n");
     assert!(journal.contains("env.keep") && journal.contains("env.path-add"));
-    assert!(!journal.contains("/opt/tools/bin") && !journal.contains("\"test\""));
+    assert!(!journal.contains(&escaped(tools)) && !journal.contains(tools));
+    assert!(!journal.contains("\"test\""));
 }
 
 /// A captured `PATH` entry inside an added project is dropped when git's environment is composed.
 #[test]
 fn a_captured_path_into_a_project_is_dropped() {
     let h = Harness::mine("env-into");
+    // A folder of this system's own tools (`/usr/local/bin` on Linux, Git for Windows's on Windows).
+    let system_bin = devtabd::sys::folders::DEFAULT_TOOL_PATH[0].to_owned();
     devtabd::state::lock(&h.sup.config).env = Some(devtabd::config::CapturedEnv {
         captured_ms: 1,
         path: vec![
             h.root.join("bin").to_string_lossy().into_owned(),
-            "/usr/bin".into(),
+            system_bin.clone(),
         ],
         vars: std::collections::BTreeMap::new(),
         git: None,
     });
     let composed = h.sup.composed_env(common::PROJECT);
-    assert_eq!(composed.path, ["/usr/bin"]);
+    assert_eq!(composed.path, [system_bin]);
 }

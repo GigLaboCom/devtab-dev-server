@@ -1,11 +1,15 @@
 //! What the companion's three programs need to know about the operating system that is data rather than a system
 //! call: where the state lives under the home folder, where the service manager's agent file goes and the program
 //! that asks it to start the supervisor, where the menu bar program sits in its bundle, the browsers' bundle identifiers, where browsers look for Native Messaging hosts, the folders the system guards from a program in the background. The system calls are behind
-//! the supervisor's own boundary (`devtabd`'s `sys`). One implementation per system: `macos.rs` and `linux.rs`.
+//! the supervisor's own boundary (`devtabd`'s `sys`). One implementation per system: `macos.rs`, `linux.rs` and
+//! `windows.rs`.
+//!
+//! The local sockets (`net`) are named here too: every program reaches the supervisor through one, and the type is
+//! the system's (the standard library's unix sockets, or the unix sockets of Windows 10 1803 and later).
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 compile_error!(
-    "the companion knows the paths of macOS and Linux only: add them in crates/devtab-companion-api/src/platform/ for this system"
+    "the companion knows the paths of macOS, Linux and Windows only: add them in crates/devtab-companion-api/src/platform/ for this system"
 );
 
 #[cfg(target_os = "linux")]
@@ -16,6 +20,10 @@ mod macos;
 use linux as imp;
 #[cfg(target_os = "macos")]
 use macos as imp;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as imp;
 
 pub use imp::{
     AGENT_DIR_IN_HOME, AGENT_KIND, BROWSER_PROFILES_IN_HOME, BROWSERS, FILE_MANAGER,
@@ -23,6 +31,31 @@ pub use imp::{
     SERVICE_TOOL, STATE_IN_HOME, SYSTEM_GUARDED, SYSTEM_GUARDED_IN_HOME, agent_file_name,
     browser_bundle_id, service_commands,
 };
+
+#[cfg(unix)]
+mod unix;
+#[cfg(target_os = "windows")]
+pub use imp::{
+    HOME_VARIABLES, canonicalize, check_absolute, create_dirs_with_mode, exe_name, is_executable,
+    mode_bits, path_of_url_path, path_segments, set_mode, url_path_of, user_id, with_mode,
+};
+#[cfg(unix)]
+pub use unix::{
+    HOME_VARIABLES, canonicalize, check_absolute, create_dirs_with_mode, exe_name, is_executable,
+    mode_bits, path_of_url_path, path_segments, set_mode, url_path_of, user_id, with_mode,
+};
+
+#[cfg(target_os = "windows")]
+pub use imp::{EXE_SUFFIX, NATIVE_HOSTS_IN_REGISTRY, TASK_FOLDER, reserved_name, task_name};
+
+/// The local sockets every program uses to reach the supervisor: a stream and a listener with the standard
+/// library's interface (connect, bind, accept, timeouts, half-close).
+pub mod net {
+    #[cfg(unix)]
+    pub use std::os::unix::net::{UnixListener, UnixStream};
+    #[cfg(windows)]
+    pub use uds_windows::{UnixListener, UnixStream};
+}
 
 /// What the command line and the relay ask the service manager about the supervisor's agent (on macOS a launchd
 /// agent, on Linux a `systemd --user` unit); [`service_commands`] gives the system's own commands for each.

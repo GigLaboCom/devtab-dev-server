@@ -34,15 +34,16 @@ fn refuse(text: impl Into<String>) -> Result<PathBuf, RootRefused> {
 
 /// Checks `path` and returns its canonical form.
 pub fn check(path: &Path, rules: &RootRules<'_>) -> Result<PathBuf, RootRefused> {
-    let Ok(root) = std::fs::canonicalize(path) else {
+    let Ok(root) = devtab_companion_api::platform::canonicalize(path) else {
         return refuse("no such folder");
     };
     if !root.is_dir() {
         return refuse("not a folder");
     }
-    let home = std::fs::canonicalize(rules.home).unwrap_or_else(|_| rules.home.to_path_buf());
-    let state =
-        std::fs::canonicalize(rules.state_dir).unwrap_or_else(|_| rules.state_dir.to_path_buf());
+    let home = devtab_companion_api::platform::canonicalize(rules.home)
+        .unwrap_or_else(|_| rules.home.to_path_buf());
+    let state = devtab_companion_api::platform::canonicalize(rules.state_dir)
+        .unwrap_or_else(|_| rules.state_dir.to_path_buf());
     if root == Path::new("/") || home.starts_with(&root) {
         return refuse("the home folder and the folders above it cannot be projects");
     }
@@ -84,7 +85,7 @@ pub fn worktree_main(root: &Path) -> Option<PathBuf> {
     }
     let text = std::fs::read_to_string(&dot_git).ok()?;
     let target = text.trim().strip_prefix("gitdir:")?.trim();
-    let target = std::fs::canonicalize(root.join(target)).ok()?;
+    let target = devtab_companion_api::platform::canonicalize(root.join(target)).ok()?;
     let worktrees = target.parent()?;
     let main_git = worktrees.parent()?;
     (worktrees.file_name()? == "worktrees" && main_git.file_name()? == ".git")
@@ -120,7 +121,7 @@ fn check_git(root: &Path, rules: &RootRules<'_>) -> Result<(), RootRefused> {
     } else {
         root.join(target)
     };
-    let target = std::fs::canonicalize(&target)
+    let target = devtab_companion_api::platform::canonicalize(&target)
         .map_err(|_| RootRefused("the worktree's gitdir does not exist".into()))?;
     let worktrees = target
         .parent()
@@ -140,7 +141,7 @@ fn check_git(root: &Path, rules: &RootRules<'_>) -> Result<(), RootRefused> {
     }
     let back = std::fs::read_to_string(target.join("gitdir"))
         .map_err(|_| RootRefused("the worktree has no link back".into()))?;
-    let back = std::fs::canonicalize(back.trim())
+    let back = devtab_companion_api::platform::canonicalize(back.trim())
         .map_err(|_| RootRefused("the worktree's link back is broken".into()))?;
     if back != dot_git {
         return Err(RootRefused(

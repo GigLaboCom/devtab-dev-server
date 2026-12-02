@@ -131,7 +131,9 @@ fn main() {
     // The stand-in git, and the environment with it.
     let marks = dir.path().join("seen");
     clear(&marks);
+    #[cfg(unix)]
     let git = dir.path().join("git");
+    #[cfg(unix)]
     std::fs::write(
         &git,
         format!(
@@ -140,7 +142,22 @@ fn main() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // Windows: the stand-in is a batch file (what Windows starts without a shell of unix); it writes the
+    // environment down (`set`), has no list of descriptors to write (an empty one: Windows passes handles, not
+    // numbered descriptors), then runs Git for Windows with the same arguments.
+    #[cfg(windows)]
+    let git = dir.path().join("git.cmd");
+    #[cfg(windows)]
+    std::fs::write(
+        &git,
+        format!(
+            "@echo off\r\nset > \"{marks}\\%RANDOM%%RANDOM%.env\"\r\ntype nul > \"{marks}\\%RANDOM%%RANDOM%.fd\"\r\n\"{git}\" %*\r\n",
+            marks = marks.display(),
+            git = devtabd::sys::folders::DEFAULT_GIT,
+        ),
+    )
+    .unwrap();
+    common::set_mode(&git, 0o755);
     let mut vars = devtabd::server_env(&layout, None).vars();
     vars.push(("OPENIDEA_GIT", git.to_string_lossy().into_owned()));
     assert!(devtabd::sys::replace_environment(&vars));
@@ -169,6 +186,18 @@ fn main() {
     // A separate server process with the same environment, as the companion ran it before.
     clear(&marks);
     let stderr = std::fs::File::create(dir.path().join("outside.log")).unwrap();
+    // Windows: the system's own variables (`sys::SYSTEM_VARIABLES`) are what every process of the account starts
+    // with, and the supervisor keeps them; the separate process gets them as Windows would give them.
+    #[cfg(windows)]
+    let vars: Vec<(&str, String)> = vars
+        .iter()
+        .cloned()
+        .chain(
+            devtabd::sys::SYSTEM_VARIABLES
+                .iter()
+                .filter_map(|name| std::env::var(name).ok().map(|v| (*name, v))),
+        )
+        .collect();
     let mut child = child_command(&common::test_server(), &vars, stderr)
         .arg("--stdio")
         .spawn()

@@ -100,6 +100,16 @@ pub fn parse(raw: &str, limits: &Limits) -> Result<RelPath, ErrorBody> {
         if is_git(seg) {
             return Err(protected_git());
         }
+        // Windows: a name that is a device (`NUL`, `com1.txt`), holds a stream (`a:b`) or ends with a dot or a space
+        // (which Windows drops, so that two names would be one file) is no file's name.
+        #[cfg(windows)]
+        if devtab_companion_api::platform::reserved_name(seg)
+            || seg.contains(':')
+            || seg.ends_with('.')
+            || seg.ends_with(' ')
+        {
+            return Err(invalid("the path names no file Windows can hold"));
+        }
         segments.push(seg.to_owned());
     }
     Ok(RelPath { segments })
@@ -112,6 +122,14 @@ pub struct Resolved {
     pub abs: AbsPath,
     /// The canonical path relative to the root (names in the disk's spelling).
     pub canonical_rel: String,
+}
+
+/// A relative path inside a project as the page's API writes it: segments separated by `/` (on Windows too).
+pub fn rel_text(inner: &Path) -> Option<String> {
+    #[cfg(windows)]
+    return inner.to_str().map(|s| s.replace('\\', "/"));
+    #[cfg(not(windows))]
+    inner.to_str().map(ToOwned::to_owned)
 }
 
 /// Whether any segment of a relative path folds to `.git`.
@@ -127,7 +145,8 @@ pub fn resolve(root: &Path, rel: &RelPath) -> Result<Resolved, ErrorBody> {
         .segments()
         .iter()
         .fold(root.to_path_buf(), |p, s| p.join(s));
-    let canonical = std::fs::canonicalize(&joined).map_err(|_| not_found())?;
+    let canonical =
+        devtab_companion_api::platform::canonicalize(&joined).map_err(|_| not_found())?;
     contained(root, &canonical)
 }
 
@@ -138,7 +157,7 @@ fn contained(root: &Path, canonical: &Path) -> Result<Resolved, ErrorBody> {
     if has_git_segment(inner) {
         return Err(protected_git());
     }
-    let canonical_rel = inner.to_str().ok_or_else(not_found)?.to_owned();
+    let canonical_rel = rel_text(inner).ok_or_else(not_found)?;
     let abs = AbsPath::new(canonical.to_path_buf()).ok_or_else(not_found)?;
     Ok(Resolved { abs, canonical_rel })
 }
@@ -182,7 +201,7 @@ pub fn regular_file_for_history(root: &Path, rel: &RelPath) -> Result<Resolved, 
 
 /// Where a symlink in the project leads: inside (to an entry that is not under `.git`) or not.
 pub fn link_stays_inside(root: &Path, link: &Path) -> bool {
-    std::fs::canonicalize(link)
+    devtab_companion_api::platform::canonicalize(link)
         .ok()
         .and_then(|target| {
             target
@@ -193,6 +212,12 @@ pub fn link_stays_inside(root: &Path, link: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a path the server reported names `abs`. The server writes its paths with `/` on Windows too (`C:/a/b`,
+/// the drive letter in capitals): they are compared part by part, not as text.
+pub fn same_server_path(reported: &str, abs: &Path) -> bool {
+    Path::new(reported) == abs
+}
+
 /// The project-relative form of an absolute path the server reported, if it lies inside the root and not under
 /// `.git`; otherwise `None` (dropped from answers and events).
 pub fn server_path_to_rel(root: &Path, reported: &str) -> Option<String> {
@@ -200,8 +225,8 @@ pub fn server_path_to_rel(root: &Path, reported: &str) -> Option<String> {
     if inner.as_os_str().is_empty() || has_git_segment(inner) {
         return None;
     }
-    let s = inner.to_str()?;
-    (!s.chars().any(is_control)).then(|| s.to_owned())
+    let s = rel_text(inner)?;
+    (!s.chars().any(is_control)).then_some(s)
 }
 
 #[cfg(test)]
@@ -255,5 +280,28 @@ mod tests {
         assert_eq!(server_path_to_rel(root, "/r/proj/.git/config"), None);
         assert_eq!(server_path_to_rel(root, "/r/proj/sub/.GIT/x"), None);
         assert_eq!(server_path_to_rel(root, "/r/proj"), None);
+    }
+
+    /// Windows: the server writes `C:/a/b` for the companion's `C:\a\b`; both name one file, and its relative path
+    /// is written with `/`.
+    #[test]
+    #[cfg(windows)]
+    fn server_paths_of_windows_are_written_with_slashes() {
+        let root = Path::new(r"D:\r\proj");
+        assert!(same_server_path(
+            "D:/r/proj/src/a.rs",
+            &root.join(r"src\a.rs")
+        ));
+        assert!(same_server_path("d:/r/proj/a.rs", &root.join("a.rs")));
+        assert!(!same_server_path("D:/r/proj/b.rs", &root.join("a.rs")));
+        assert_eq!(
+            server_path_to_rel(root, "D:/r/proj/src/a.rs").as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            server_path_to_rel(root, r"D:\r\proj\src\a.rs").as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(server_path_to_rel(root, "D:/r/proj/.git/config"), None);
     }
 }

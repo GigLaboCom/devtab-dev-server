@@ -15,6 +15,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{TempDir, workspace};
 use devtab_companion_api::layout::Layout;
@@ -279,7 +281,7 @@ fn contract_vectors_of_every_method() {
     // The fixture lies in a trusted folder (`~/fx`): the project is writable through it.
     config.locations.push(devtabd::config::LocationEntry {
         id: "l_abcdefgh23".into(),
-        path: dir.path().join("fx").canonicalize().unwrap(),
+        path: dir.path().join("fx").canonical().unwrap(),
         name: "fx".into(),
         mode: LocationMode::Write,
         created_ms: 0,
@@ -751,27 +753,13 @@ fn contract_vectors_of_every_method() {
     // page, nothing left to go.
     let remote = dir.path().join("remote.git");
     let plain = |cwd: &std::path::Path, args: &[&str]| {
-        let out = std::process::Command::new("/usr/bin/git")
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", dir.path().join(".no-home"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        common::git_ok(cwd, args);
     };
     plain(
         dir.path(),
         &["init", "-q", "--bare", "-b", "main", "remote.git"],
     );
-    let remote = remote.canonicalize().unwrap();
+    let remote = remote.canonical().unwrap();
     plain(
         &root,
         &[
@@ -781,7 +769,7 @@ fn contract_vectors_of_every_method() {
             &format!("file://{}", remote.display()),
         ],
     );
-    let homes: Vec<String> = [dir.path().to_path_buf(), dir.path().canonicalize().unwrap()]
+    let homes: Vec<String> = [dir.path().to_path_buf(), dir.path().canonical().unwrap()]
         .iter()
         .map(|p| p.display().to_string())
         .collect();
@@ -1178,6 +1166,18 @@ fn contract_vectors_of_every_method() {
 
     let dir_out = workspace().join("contract/companion-api-v1/vectors");
     let update = std::env::var_os("DEVTAB_UPDATE_VECTORS").is_some();
+    // The vectors hold paths of unix (`<HOME>/fx/repo`, `/no-such-folder/app`), taken by script/golden on macOS or
+    // Linux: on Windows every call above ran and every answer was parsed into its type, but the files are not
+    // compared (D60, as the golden answers are not).
+    if cfg!(windows) && !update {
+        // Straight to the standard error, past the test runner's capture, so that every run shows it.
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            b"contract: the vectors are taken on macOS and Linux and are not compared on Windows (D60); every call \
+              ran and every answer was parsed into its type\n",
+        );
+        return;
+    }
     let mut drift = Vec::new();
     // `project.requestAdd` takes an absolute path: the run's home folder becomes `<HOME>`.
     let home = dir.path().to_str().unwrap().to_owned();

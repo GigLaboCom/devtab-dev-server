@@ -1,0 +1,4 @@
+# The item of "Open With" on Windows (`devtab integrate on open-with`): its identifier and the types Explorer
+# lists it for (the supervisor's default types, `DEFAULT_TYPES` in crates/devtabd/src/integration.rs).
+id=dev.devtab.open
+types=.txt .text .md .markdown .rst .adoc .log .csv .tsv .json .jsonc .json5 .yaml .yml .toml .xml .ini .cfg .conf .properties .env .sh .bash .zsh .fish .ps1 .py .pyi .rb .pl .php .lua .r .js .mjs .cjs .jsx .ts .mts .cts .tsx .vue .svelte .css .scss .sass .less .html .htm .svg .sql .graphql .proto .rs .go .java .kt .kts .scala .groovy .gradle .swift .m .mm .c .h .cc .cpp .cxx .hh .hpp .hxx .cs .fs .dart .zig .nim .ex .exs .erl .hs .ml .clj .elm .tf .hcl .nix .diff .patch .cmake

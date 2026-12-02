@@ -5,7 +5,6 @@
 use crate::dirs::ensure_private_dir;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -58,11 +57,10 @@ pub fn put(blobs: &Path, bytes: &[u8]) -> io::Result<Stored> {
         N.fetch_add(1, Ordering::SeqCst)
     ));
     let written = (|| {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut f = crate::sys::open_private(
+            std::fs::OpenOptions::new().write(true).create_new(true),
+            &tmp,
+        )?;
         f.write_all(&compressed)?;
         f.sync_all()?;
         std::fs::rename(&tmp, &target)
@@ -134,7 +132,6 @@ pub fn get(blobs: &Path, sha: &str) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_copy_is_compressed_private_and_stored_once() {
@@ -149,7 +146,7 @@ mod tests {
         assert_eq!(again.sha256, first.sha256);
         assert_eq!(get(&blobs, &first.sha256).unwrap(), text);
         let file = path_of(&blobs, &first.sha256);
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let mode = |p: &Path| crate::sys::privacy_mode(p, &std::fs::metadata(p).unwrap());
         assert_eq!(mode(&file), 0o600);
         assert_eq!(mode(file.parent().unwrap()), 0o700);
         assert_eq!(mode(&blobs), 0o700);

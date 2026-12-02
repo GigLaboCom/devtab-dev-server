@@ -57,7 +57,7 @@ pub fn ask(layout: &Layout, request: &AdminRequest) -> Result<Value, Failure> {
 #[allow(clippy::unwrap_used)] // test code
 mod tests {
     use super::*;
-    use std::os::unix::net::UnixListener;
+    use devtab_companion_api::platform::net::UnixListener;
 
     fn temp_home(label: &str) -> std::path::PathBuf {
         // Short: a socket's path holds 104 bytes, and it is reached by its name inside its folder anyway.
@@ -134,6 +134,8 @@ mod tests {
             Err(Failure::Said(m)) if m.contains("`devtab`")
         ));
         server.join().unwrap();
+        // Out of the folder first: Windows removes no folder that is a process's current one.
+        std::env::set_current_dir(std::env::temp_dir()).unwrap();
         let _ = std::fs::remove_dir_all(&home);
     }
 }

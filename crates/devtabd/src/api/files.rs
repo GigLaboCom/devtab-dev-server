@@ -4,13 +4,13 @@
 use super::tree::IgnoredLookup;
 use super::{Call, invalid_field, params, text_hash, to_value};
 use crate::policy::paths::{self, not_found};
+use crate::sys::MetadataExt as _;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{FileText, FindParams, FoundFile, LineEnding, PathParams};
 use devtab_server_client::types::{DocumentInfo, FileMatch, Probe};
 use devtab_server_client::{AbsPath, Command};
 use serde_json::{Value, json};
 use std::io::Read as _;
-use std::os::unix::fs::MetadataExt;
 
 /// A file's text as the server decoded it.
 pub struct DiskText {

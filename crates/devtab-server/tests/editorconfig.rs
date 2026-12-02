@@ -21,10 +21,35 @@ use serde_json::{Value, json};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
+/// The canonical form of a path, as the companion makes it: on Windows without the `\\?\` prefix.
+trait Canonical {
+    fn canonical(&self) -> std::io::Result<PathBuf>;
+}
+
+impl Canonical for Path {
+    fn canonical(&self) -> std::io::Result<PathBuf> {
+        let c = self.canonicalize()?;
+        #[cfg(windows)]
+        if let Some(s) = c.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+            return Ok(PathBuf::from(s));
+        }
+        Ok(c)
+    }
+}
+
+/// A path as an argument of Git for Windows's `bash` (which reads `\` as an escape): with `/` on Windows.
+#[allow(dead_code)]
+fn bash_arg(path: &Path) -> std::ffi::OsString {
+    #[cfg(windows)]
+    return path.to_string_lossy().replace('\\', "/").into();
+    #[cfg(not(windows))]
+    path.as_os_str().to_owned()
+}
+
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .canonicalize()
+        .canonical()
         .unwrap()
 }
 
@@ -170,7 +195,7 @@ fn editorconfig_changes_line_ends_unless_the_companion_turns_it_off() {
         .join(".state/test-tmp")
         .join(format!("editorconfig-{}", std::process::id()));
     std::fs::create_dir_all(&base).unwrap();
-    let base = base.canonicalize().unwrap();
+    let base = base.canonical().unwrap();
     let _keep = Scratch(base.clone());
 
     // The server's defaults: EditorConfig on, folders above the project root included.

@@ -23,7 +23,6 @@ use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::limits::Limits;
 use devtab_server_client::AbsPath;
 use serde_json::json;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// What the rules need to know about the project.
@@ -152,12 +151,13 @@ impl WriteRules<'_> {
         let parent: PathBuf = segments[..segments.len() - 1]
             .iter()
             .fold(self.root.to_path_buf(), |p, s| p.join(s));
-        let canonical = std::fs::canonicalize(&parent).map_err(|_| not_found())?;
+        let canonical =
+            devtab_companion_api::platform::canonicalize(&parent).map_err(|_| not_found())?;
         let inner = canonical.strip_prefix(self.root).map_err(|_| outside())?;
         if has_git_segment(inner) {
             return Err(protected_git());
         }
-        let inner = inner.to_str().ok_or_else(not_found)?.to_owned();
+        let inner = paths::rel_text(inner).ok_or_else(not_found)?;
         Ok((canonical, inner))
     }
 
@@ -180,7 +180,8 @@ impl WriteRules<'_> {
             return Err(not_found());
         };
         // The name as the disk spells it (a case-insensitive volume finds `.ENV` for `.env`).
-        let canonical = std::fs::canonicalize(&path).map_err(|_| not_found())?;
+        let canonical =
+            devtab_companion_api::platform::canonicalize(&path).map_err(|_| not_found())?;
         if canonical.parent() != Some(parent.as_path()) {
             return Err(outside());
         }
@@ -203,7 +204,7 @@ impl WriteRules<'_> {
             protected: self.marked(&rel),
             rel,
             kind,
-            id: (meta.dev(), meta.ino()),
+            id: crate::sys::file_id(&path, &meta),
         })
     }
 
@@ -229,7 +230,7 @@ impl WriteRules<'_> {
         for seg in &segments[existing_depth..] {
             check_new_name(seg)?;
         }
-        let base = std::fs::canonicalize(&at).map_err(|_| not_found())?;
+        let base = devtab_companion_api::platform::canonicalize(&at).map_err(|_| not_found())?;
         let inner = base.strip_prefix(self.root).map_err(|_| outside())?;
         if has_git_segment(inner) {
             return Err(protected_git());
@@ -237,7 +238,7 @@ impl WriteRules<'_> {
         if !base.is_dir() {
             return Err(invalid_name("a folder on the way is a file"));
         }
-        let base_rel = inner.to_str().ok_or_else(not_found)?.to_owned();
+        let base_rel = super::paths::rel_text(inner).ok_or_else(not_found)?;
         let rest = &segments[existing_depth..];
         let abs = rest.iter().fold(base.clone(), |p, s| p.join(s));
         let rel_new = rest.iter().fold(base_rel, |p, s| join(&p, s));
@@ -247,7 +248,7 @@ impl WriteRules<'_> {
         }
         let existing = match std::fs::symlink_metadata(&abs) {
             Ok(m) if m.file_type().is_symlink() => return Err(symlink_refused()),
-            Ok(m) => Some((m.dev(), m.ino())),
+            Ok(m) => Some(crate::sys::file_id(&abs, &m)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return Err(not_found()),
         };
@@ -325,7 +326,7 @@ pub fn written_inside(root: &Path, abs: &AbsPath, kind: Kind) -> bool {
         Kind::Folder => meta.file_type().is_dir(),
     };
     right_kind
-        && std::fs::canonicalize(abs.as_path()).is_ok_and(|c| {
+        && devtab_companion_api::platform::canonicalize(abs.as_path()).is_ok_and(|c| {
             c.strip_prefix(root)
                 .is_ok_and(|inner| !inner.as_os_str().is_empty() && !has_git_segment(inner))
         })

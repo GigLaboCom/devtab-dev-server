@@ -12,5 +12,7 @@ pub mod install;
 pub mod log;
 pub mod run;
 pub mod server_git;
+#[cfg(windows)]
+pub mod windows;
 
 pub use cli::command;

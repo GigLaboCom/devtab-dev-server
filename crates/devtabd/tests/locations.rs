@@ -14,6 +14,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{Harness, repo};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
@@ -87,7 +89,7 @@ fn folders_too_broad_are_refused_one_rule_at_a_time() {
     ] {
         std::fs::create_dir_all(home.join(sub)).unwrap();
     }
-    let rules_home = home.canonicalize().unwrap();
+    let rules_home = home.canonical().unwrap();
     let state = h.sup.layout.root.clone();
     let rules = FolderRules {
         home: &rules_home,
@@ -229,18 +231,16 @@ fn inside_means_the_canonical_root_inside_the_canonical_folder() {
     let work = h.dir.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     let outside = repo(&h.dir.path().join("elsewhere"), "outside-repo");
-    std::os::unix::fs::symlink(&outside, work.join("link")).unwrap();
+    common::symlink(&outside, work.join("link")).unwrap();
     let deep = repo(&work, "client/a/shop");
     let one = repo(&work, "one");
     // Trusted through a symlink to the folder: stored canonical.
     let alias = h.dir.path().join("alias");
-    std::os::unix::fs::symlink(&work, &alias).unwrap();
+    common::symlink(&work, &alias).unwrap();
     let t = ok(&h, &trust(&h, &alias, Some("Work"), None));
-    assert!(
-        t["location"]["displayPath"]
-            .as_str()
-            .unwrap()
-            .ends_with("/work"),
+    assert_eq!(
+        t["location"]["displayPath"],
+        h.sup.layout.display(&work.canonical().unwrap()),
         "{t}"
     );
     // Depth 1 and 3: writable at once.
@@ -290,7 +290,7 @@ fn a_folder_that_moved_is_lost_and_trusts_nothing() {
     // The folder moves; a symlink takes its place: the stored path now means another folder.
     let moved = h.dir.path().join("moved");
     std::fs::rename(&work, &moved).unwrap();
-    std::os::unix::fs::symlink(&moved, &work).unwrap();
+    common::symlink(&moved, &work).unwrap();
     let list = ok(&h, &h.admin_no_tty(AdminRequest::TrustList, None));
     assert_eq!(list[0]["lost"], true);
     assert_eq!(h.result("locations.list", json!({})), json!([]));
@@ -521,7 +521,10 @@ fn locations_list_is_what_the_page_sees() {
     assert_eq!(l["mode"], "read-only");
     assert_eq!(l["projects"], 1);
     assert_eq!(l["createdVia"], "terminal");
-    assert!(l["displayPath"].as_str().unwrap().ends_with("/work"));
+    assert_eq!(
+        l["displayPath"],
+        h.sup.layout.display(&work.canonical().unwrap())
+    );
     assert!(l.get("id").is_none() && l.get("path").is_none(), "{l}");
     let state = h.result("project.state", json!({"project": h.id_of(&a).unwrap()}));
     assert_eq!(state["locationName"], "Work");

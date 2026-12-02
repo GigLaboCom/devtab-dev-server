@@ -48,12 +48,12 @@ pub struct FolderRules<'a> {
 }
 
 fn canonical_or_self(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    devtab_companion_api::platform::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// Checks a folder to trust and returns its canonical path.
 pub fn check_folder(path: &Path, rules: &FolderRules<'_>) -> Result<PathBuf, Refused> {
-    let Ok(folder) = std::fs::canonicalize(path) else {
+    let Ok(folder) = devtab_companion_api::platform::canonicalize(path) else {
         return refuse("no such folder");
     };
     if !folder.is_dir() {
@@ -174,7 +174,7 @@ pub fn same_name(a: &str, b: &str) -> bool {
 
 /// A folder that moved or became a symlink since it was trusted: it trusts nothing.
 pub fn is_lost(location: &LocationEntry) -> bool {
-    match std::fs::canonicalize(&location.path) {
+    match devtab_companion_api::platform::canonicalize(&location.path) {
         Ok(c) => c != location.path || !c.is_dir(),
         Err(_) => true,
     }

@@ -154,10 +154,7 @@ pub fn check_path(path: &str) -> Result<(), &'static str> {
              opened",
         );
     }
-    if !path.starts_with('/') {
-        return Err("the path is not absolute; give the file's full path");
-    }
-    Ok(())
+    crate::platform::check_absolute(path)
 }
 
 fn hex(b: u8) -> Option<u8> {
@@ -190,10 +187,12 @@ fn path_of_file_url(url: &str) -> Result<String, &'static str> {
     if rest.contains(['?', '#']) {
         return Err("a file:// address with a query or a fragment is not opened");
     }
-    decode_path(rest).map_err(|e| match e {
-        Undecodable::Malformed => "the file:// address is not well formed",
-        Undecodable::NotUtf8 => "the file:// address does not name a UTF-8 path",
-    })
+    decode_path(rest)
+        .map(crate::platform::path_of_url_path)
+        .map_err(|e| match e {
+            Undecodable::Malformed => "the file:// address is not well formed",
+            Undecodable::NotUtf8 => "the file:// address does not name a UTF-8 path",
+        })
 }
 
 /// Why a percent-encoded path does not decode.
@@ -289,10 +288,12 @@ pub fn parse_link(raw: &str) -> Result<Link, &'static str> {
         Some((p, q)) => (p, Some(q)),
         None => (rest, None),
     };
-    let path = decode_path(encoded).map_err(|e| match e {
-        Undecodable::Malformed => "the link is not well formed",
-        Undecodable::NotUtf8 => "the link does not name a UTF-8 path",
-    })?;
+    let path = decode_path(encoded)
+        .map(crate::platform::path_of_url_path)
+        .map_err(|e| match e {
+            Undecodable::Malformed => "the link is not well formed",
+            Undecodable::NotUtf8 => "the link does not name a UTF-8 path",
+        })?;
     check_path(&path)?;
     if path.chars().any(deceptive) {
         return Err(
@@ -300,8 +301,7 @@ pub fn parse_link(raw: &str) -> Result<Link, &'static str> {
              opened",
         );
     }
-    if path[1..]
-        .split('/')
+    if crate::platform::path_segments(&path)
         .any(|segment| segment.is_empty() || segment == "." || segment == "..")
     {
         return Err(
@@ -339,7 +339,7 @@ pub fn parse_link(raw: &str) -> Result<Link, &'static str> {
 pub fn link_of(path: &str, line: Option<u32>, column: Option<u32>) -> String {
     use std::fmt::Write as _;
     let mut out = String::from("devtab://file");
-    for b in path.bytes() {
+    for b in crate::platform::url_path_of(path).bytes() {
         if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
             out.push(char::from(b));
         } else {
@@ -373,7 +373,9 @@ pub fn path_from_argument(argument: &OsStr) -> Result<String, &'static str> {
     Ok(path)
 }
 
-#[cfg(test)]
+// The paths of these tests are unix paths; Windows's own shapes are tested in `windows_tests` below and in
+// `platform/windows.rs`.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::ffi::OsStrExt;
@@ -613,5 +615,60 @@ mod tests {
             r#"{"type":"accepted","activate":"com.google.Chrome"}"#
         );
         assert_eq!(serde_json::from_str::<OpenAnswer>(&text).unwrap(), a);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    fn arg(s: &str) -> Result<String, &'static str> {
+        path_from_argument(OsStr::new(s))
+    }
+
+    #[test]
+    fn windows_paths_and_file_addresses_pass_and_hostile_ones_are_refused() {
+        assert_eq!(
+            arg(r"C:\h\a\notes\todo.md").unwrap(),
+            r"C:\h\a\notes\todo.md"
+        );
+        assert_eq!(
+            arg("file:///C:/h/a/My%20Notes.md").unwrap(),
+            r"C:\h\a\My Notes.md"
+        );
+        for bad in [
+            "",
+            "-rf",
+            "notes.md",
+            "/h/a/unix.md",
+            r"C:notes.md",
+            r"\\?\C:\x.md",
+            r"\\.\pipe\x",
+            r"C:\a\NUL",
+            r"C:\a\com1.md",
+            r"C:\a\x.md:secret",
+            r"C:\a\x.md.",
+            "C:\\a\\\u{202E}dm.exe",
+            "file://server/share/x.md",
+        ] {
+            assert!(arg(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_of_a_windows_path_reads_back_as_that_path() {
+        let link = link_of(r"C:\h\a\src\main.rs", Some(3), Some(7));
+        assert_eq!(link, "devtab://file/C%3A/h/a/src/main.rs?line=3&column=7");
+        let back = parse_link(&link).unwrap();
+        assert_eq!(back.path, r"C:\h\a\src\main.rs");
+        assert_eq!((back.line, back.column), (Some(2), Some(6)));
+        for bad in [
+            "devtab://file/C:/h/a/../b.rs",
+            "devtab://file/C:/h/a//b.rs",
+            "devtab://file/C:/a/NUL",
+            "devtab://file/h/a/b.rs",
+        ] {
+            assert!(parse_link(bad).is_err(), "{bad}");
+        }
     }
 }

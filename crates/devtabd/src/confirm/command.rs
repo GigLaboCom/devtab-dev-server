@@ -61,7 +61,8 @@ impl Confirmer for CommandConfirmer {
     }
 }
 
-#[cfg(test)]
+// Unix only: the stand-in is a shell script.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::confirm::{Asked, Origin, Prompt};

@@ -12,10 +12,11 @@ use crate::cli::{
 use crate::doctor;
 use crate::elevate;
 use crate::install::{
-    companion_binary, found_browsers, manifest, manifest_path, menu_bar_plist, menu_bar_program,
-    origin_for, plist, prepare_menu_bar_stderr_log, prepare_stderr_log, read_host_config,
-    write_file,
+    companion_binary, menu_bar_plist, menu_bar_program, origin_for, plist,
+    prepare_menu_bar_stderr_log, prepare_stderr_log, read_host_config, write_file,
 };
+#[cfg(not(windows))]
+use crate::install::{found_browsers, manifest, manifest_path};
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, PauseShown, PausedLine,
     ProjectLine, Status, Trusted,
@@ -29,7 +30,6 @@ use devtab_companion_api::platform::{
 use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL, MENU_BAR_LAUNCHD_LABEL};
 use devtab_server_client::pin::{SERVER_VERSION, UPSTREAM_COMMIT, UPSTREAM_REPOSITORY};
 use serde_json::Value;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -49,9 +49,9 @@ const COMPANION_LICENSE: &str = include_str!("../../../LICENSE.md");
 /// A command's failure: the exit code and the message (which names the command that fixes it).
 pub struct Fail(pub u8, pub String);
 
-type Done = Result<(), Fail>;
+pub(crate) type Done = Result<(), Fail>;
 
-fn fail(code: u8, message: impl Into<String>) -> Fail {
+pub(crate) fn fail(code: u8, message: impl Into<String>) -> Fail {
     Fail(code, message.into())
 }
 
@@ -178,7 +178,7 @@ pub fn run(cli: Cli) -> ExitCode {
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, Fail> {
-    std::fs::canonicalize(path)
+    devtab_companion_api::platform::canonicalize(path)
         .map_err(|_| fail(EXIT_FAILED, format!("no such folder: {}", path.display())))
 }
 
@@ -469,7 +469,7 @@ fn untrust(layout: &Layout, a: &UntrustArgs) -> Done {
     // A folder (a path, even one that no longer exists) or a name.
     let key = if a.location.contains('/') || a.location == "." {
         let abs = absolute(Path::new(&a.location))?;
-        std::fs::canonicalize(&abs)
+        devtab_companion_api::platform::canonicalize(&abs)
             .unwrap_or(abs)
             .to_string_lossy()
             .into_owned()
@@ -609,7 +609,7 @@ fn history_key(project: &str) -> Result<String, Fail> {
         return Ok(project.to_owned());
     }
     let path = absolute(Path::new(project))?;
-    Ok(std::fs::canonicalize(&path)
+    Ok(devtab_companion_api::platform::canonicalize(&path)
         .unwrap_or(path)
         .to_string_lossy()
         .into_owned())
@@ -1873,7 +1873,7 @@ fn launchctl() -> PathBuf {
 }
 
 fn uid(layout: &Layout) -> Option<u32> {
-    std::fs::metadata(&layout.home).ok().map(|m| m.uid())
+    devtab_companion_api::platform::user_id(&layout.home)
 }
 
 fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
@@ -1932,6 +1932,14 @@ fn loaded_words(line: &str) -> &str {
 
 /// The menu bar program exists on macOS only: on Linux the tray comes later (D56 part И5), and `devtab menubar` says
 /// so instead of writing a unit for a program that is not there.
+#[cfg(target_os = "windows")]
+fn menu_bar_on_this_system() -> Result<(), Fail> {
+    Err(fail(
+        EXIT_FAILED,
+        "there is no menu bar program on Windows yet: the companion runs without it (a tray icon comes later)",
+    ))
+}
+
 #[cfg(target_os = "linux")]
 fn menu_bar_on_this_system() -> Result<(), Fail> {
     Err(fail(
@@ -1940,7 +1948,7 @@ fn menu_bar_on_this_system() -> Result<(), Fail> {
     ))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 #[allow(clippy::unnecessary_wraps)] // the same signature as Linux's
 fn menu_bar_on_this_system() -> Result<(), Fail> {
     Ok(())
@@ -2134,13 +2142,31 @@ fn init_trust(layout: &Layout) {
     }
 }
 
-fn indent(text: &str) -> String {
+pub(crate) fn indent(text: &str) -> String {
     text.lines()
         .map(|l| format!("     {l}"))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
+#[cfg(windows)]
+fn register_host(
+    layout: &Layout,
+    origins: &[String],
+    dirs: &[PathBuf],
+    dry_run: bool,
+    required: bool,
+) -> Done {
+    let relay = companion_binary(layout, "devtab-host").ok_or_else(|| {
+        fail(
+            EXIT_FAILED,
+            "devtab-host.exe is not next to devtab or in the state folder's bin\\",
+        )
+    })?;
+    crate::windows::register_host(layout, &relay, origins, dirs, dry_run, required)
+}
+
+#[cfg(not(windows))]
 fn register_host(
     layout: &Layout,
     origins: &[String],
@@ -2208,7 +2234,7 @@ fn register_host(
     Ok(())
 }
 
-fn save_host_config(layout: &Layout, host: &HostConfig) -> Done {
+pub(crate) fn save_host_config(layout: &Layout, host: &HostConfig) -> Done {
     let text = toml::to_string_pretty(host).map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
     write_file(
         &layout.host_config(),
@@ -2221,6 +2247,8 @@ fn save_host_config(layout: &Layout, host: &HostConfig) -> Done {
 fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
     if a.remove {
         let host = read_host_config(layout);
+        #[cfg(windows)]
+        crate::windows::remove_registry_keys(&host, a.dry_run);
         for path in &host.manifests {
             let ours = path.file_name().is_some_and(|n| {
                 n == format!("{}.json", devtab_companion_api::NATIVE_HOST_NAME).as_str()

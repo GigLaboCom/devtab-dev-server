@@ -3,6 +3,8 @@
 //! asked through a stand-in `launchctl`), and the bundles' `Info.plist` read as data (`plutil`): the document types
 //! and their rank, the scheme of links, no window and no Dock icon. The Apple-event mode is never started here.
 
+// Unix only for now: its stand-in supervisor and browser are shell scripts; Windows runs its own tests of the same code paths elsewhere.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code
 
 use std::os::unix::ffi::OsStrExt;

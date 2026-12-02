@@ -106,15 +106,14 @@ fn may_pass(name: &str, value: &str) -> bool {
 }
 
 fn executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    p.is_absolute()
-        && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    p.is_absolute() && std::fs::metadata(p).is_ok_and(|m| crate::sys::is_executable(p, &m))
 }
 
 /// Whether `entry` lies inside one of `roots` (canonical roots of added projects).
 pub fn inside_a_project(entry: &str, roots: &[PathBuf]) -> bool {
     let path = Path::new(entry);
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical =
+        devtab_companion_api::platform::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     roots
         .iter()
         .any(|r| canonical.starts_with(r) || path.starts_with(r))
@@ -170,7 +169,7 @@ pub fn compose(
             set(k, v, &mut vars);
         }
     }
-    set("PATH", &path.join(":"), &mut vars);
+    set("PATH", &path.join(sys::PATH_SEPARATOR), &mut vars);
     // The supervisor's own, last.
     set("HOME", &base.home.to_string_lossy(), &mut vars);
     for (k, v) in &base.from_process {
@@ -243,6 +242,7 @@ pub fn check_value(value: &str) -> Result<(), Refused> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn check_folder_text(entry: &str) -> Result<(), Refused> {
     let normal = entry.starts_with('/')
         && entry.len() <= 4096
@@ -258,6 +258,30 @@ fn check_folder_text(entry: &str) -> Result<(), Refused> {
     } else {
         Err(Refused(
             "a PATH folder is an absolute path without `:`, `.` or `..` segments and control characters".into(),
+        ))
+    }
+}
+
+/// Windows: a drive's absolute path (`devtab_companion_api::platform::check_absolute`), without `;` (the separator
+/// of `PATH`), `.` or `..` segments and control characters.
+#[cfg(windows)]
+fn check_folder_text(entry: &str) -> Result<(), Refused> {
+    let root = 3.min(entry.len());
+    let normal = devtab_companion_api::platform::check_absolute(entry).is_ok()
+        && entry.as_bytes().get(1) == Some(&b':')
+        && entry.len() <= 4096
+        && !entry.contains(';')
+        && !entry.chars().any(char::is_control)
+        && (entry.len() == root
+            || entry[root..]
+                .trim_end_matches(['\\', '/'])
+                .split(['\\', '/'])
+                .all(|s| !matches!(s, "" | "." | "..")));
+    if normal {
+        Ok(())
+    } else {
+        Err(Refused(
+            "a PATH folder is a drive's absolute path without `;`, `.` or `..` segments and control characters".into(),
         ))
     }
 }
@@ -279,6 +303,7 @@ pub fn check_folder(entry: &str, roots: &[PathBuf], inside_project: bool) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::collections::BTreeMap;
 
     fn base() -> Base {
@@ -293,6 +318,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn names(c: &Composed) -> Vec<&str> {
         let mut n: Vec<&str> = c.vars.iter().map(|(k, _)| k.as_str()).collect();
         n.sort_unstable();
@@ -300,6 +326,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // unix folders
     fn only_the_listed_variables_and_the_supervisor_s_own_win() {
         let captured = CapturedEnv {
             captured_ms: 7,
@@ -429,6 +456,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // unix folders
     fn path_add_takes_absolute_folders_and_inside_a_project_only_when_told() {
         let roots = [PathBuf::from("/r/proj")];
         for bad in ["", "bin", "./bin", "/a/../b", "/a/./b", "/a:b", "/a\n"] {

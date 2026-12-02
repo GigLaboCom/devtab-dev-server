@@ -1,6 +1,7 @@
 //! Everything the supervisor needs from the operating system, behind one boundary. The companion is built for macOS
-//! and Linux and is meant for Windows later: the rest of the supervisor uses only the names this module exports, and
-//! each system has one implementation file — `macos.rs` and `linux.rs`. The implementation is the supervisor's only
+//! Linux and Windows: the rest of the supervisor uses only the names this module exports, and each system has one
+//! implementation file — `macos.rs`, `linux.rs` and `windows.rs`; what every unix answers the same way (the standard
+//! library's unix extensions) is in `unix.rs`. The implementations are the supervisor's only
 //! module with `unsafe` code; the sweep of descriptors it makes in a child before exec is the crate `devtab-fds`'s,
 //! which `devtab-git` (the server's git) shares.
 //!
@@ -24,10 +25,15 @@
 //! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers |
 //! | `launch`, `notify`, `take_notifications`, `recorded_notifications` | starting a browser; telling the person (on macOS through the menu bar program's bundle, which takes the messages with `menu-bar`) |
 //! | `integration`, [`Registrar`] | the system's entries ("Open With", links): the helpers' items, where `devtab integrate on` puts them, the registrar that tells the system about them and lists who else claims the companion's scheme |
+//! | `UnixListener`, `UnixStream`, `bind_socket`, `is_socket`, `end_refused` | the local sockets: the system's unix sockets (on Windows those of Windows 10 1803 and later), a listener made private and not inherited, whether an entry is one, the end of a connection refused before its request was read |
+//! | `spawn` | starts a child set up by `new_process_group` or `new_session` (on Windows its job object is made here) |
+//! | `MetadataExt`, `file_id`, `file_id_of`, `runs_as_hook`, `TEMP_VARIABLES`, `DEFAULT_TEMP`, `mtime_parts`, `writable_by_me`, `keep_permissions`, `set_mode`, `mode_of`, `is_executable`, `executable_name` | about one file: its identity (volume, number), when it changed, whether the person may write it, its permission bits, whether it runs |
+//! | `make_private_dir`, `make_private_file`, `privacy_mode`, `open_private`, `create_dir_with_mode` | files and folders only this user may open (0700 / 0600; on Windows a private access list the state folder's files inherit) |
+//! | `started_by_service_manager`, `random_bytes`, `symlink_file`, `symlink_dir` | whether the service manager started the supervisor; the system's random bytes; symlinks for tests and fixtures |
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 compile_error!(
-    "the companion has a system implementation for macOS and Linux only: add one in crates/devtabd/src/sys/ for this system"
+    "the companion has a system implementation for macOS, Linux and Windows only: add one in crates/devtabd/src/sys/ for this system"
 );
 
 #[cfg(target_os = "linux")]
@@ -36,6 +42,31 @@ mod linux;
 mod macos;
 #[cfg(target_os = "linux")]
 use linux as imp;
+
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as imp;
+
+#[cfg(target_os = "windows")]
+mod mailbox;
+#[cfg(target_os = "windows")]
+pub use windows::started_by_service_manager;
+
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as each;
+#[cfg(target_os = "windows")]
+use windows as each;
+
+pub use each::{
+    DEFAULT_TEMP, MetadataExt, PATH_SEPARATOR, TEMP_VARIABLES, UnixListener, UnixStream,
+    bind_socket, create_dir_with_mode, end_refused, executable_name, file_id, file_id_of,
+    is_executable, is_socket, keep_permissions, make_private_dir, make_private_file, mode_of,
+    mtime_parts, open_private, owner_uid, privacy_mode, random_bytes, runs_as_hook, set_mode,
+    spawn, symlink_dir, symlink_file, writable_by_me,
+};
 #[cfg(target_os = "macos")]
 use macos as imp;
 

@@ -40,6 +40,7 @@ pub struct AbsPath(PathBuf);
 
 impl AbsPath {
     /// `None` for a relative, non-UTF-8 or non-normalised path.
+    #[cfg(unix)]
     pub fn new(path: impl Into<PathBuf>) -> Option<Self> {
         let path = path.into();
         let normal = path.is_absolute()
@@ -49,6 +50,32 @@ impl AbsPath {
             && path
                 .components()
                 .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+        normal.then_some(Self(path))
+    }
+
+    /// Windows: a drive's path, `X:\…` (either separator), with no empty, `.` or `..` segment after the drive's root;
+    /// a network share's or the device namespace's is refused.
+    #[cfg(windows)]
+    pub fn new(path: impl Into<PathBuf>) -> Option<Self> {
+        let path = path.into();
+        let normal = path.is_absolute()
+            && path.to_str().is_some_and(|s| {
+                let b = s.as_bytes();
+                b.len() >= 3
+                    && b[0].is_ascii_alphabetic()
+                    && b[1] == b':'
+                    && matches!(b[2], b'\\' | b'/')
+                    && (s.len() == 3
+                        || s[3..]
+                            .split(['\\', '/'])
+                            .all(|seg| !matches!(seg, "" | "." | "..")))
+            })
+            && path.components().all(|c| {
+                matches!(
+                    c,
+                    Component::Prefix(_) | Component::RootDir | Component::Normal(_)
+                )
+            });
         normal.then_some(Self(path))
     }
 
@@ -451,9 +478,18 @@ impl Command {
 mod tests {
     use super::*;
 
+    /// An absolute path of this system for a test's own path `/…`.
+    fn abs(path: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{}", path.replace('/', "\\"))
+        } else {
+            path.to_owned()
+        }
+    }
+
     #[test]
     fn the_names_list_matches_the_variants() {
-        let p = AbsPath::new("/r").unwrap();
+        let p = AbsPath::new(abs("/r")).unwrap();
         let samples = [
             Command::OpenProject { path: p.clone() },
             Command::CloseProject,
@@ -645,10 +681,16 @@ mod tests {
 
     #[test]
     fn paths_must_be_absolute_and_normal() {
-        assert!(AbsPath::new("/a/b").is_some());
+        assert!(AbsPath::new(abs("/a/b")).is_some());
         assert!(AbsPath::new("a/b").is_none());
-        assert!(AbsPath::new("/a/../b").is_none());
-        assert!(AbsPath::new("/a/./b").is_none());
+        assert!(AbsPath::new(abs("/a/../b")).is_none());
+        assert!(AbsPath::new(abs("/a/./b")).is_none());
+        if cfg!(windows) {
+            assert!(AbsPath::new(r"C:\a/b").is_some());
+            assert!(AbsPath::new(r"\\server\share\a").is_none());
+            assert!(AbsPath::new(r"\\?\C:\a").is_none());
+            assert!(AbsPath::new("/a/b").is_none());
+        }
     }
 
     #[test]

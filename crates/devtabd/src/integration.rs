@@ -281,7 +281,7 @@ impl IntegrationSystem for RealIntegration {
             home: self.home.clone(),
             source: std::env::current_exe()
                 .ok()
-                .and_then(|e| std::fs::canonicalize(e).ok())
+                .and_then(|e| devtab_companion_api::platform::canonicalize(e).ok())
                 .and_then(|e| e.parent().map(Path::to_path_buf)),
         }
     }
@@ -443,8 +443,7 @@ pub struct Refused(pub &'static str, pub String);
 /// Copies the bundle `from` to `to` (which must not exist): folders and regular files only, each file with its
 /// permission bits; a symlink or anything else inside refuses the copy.
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-    std::fs::DirBuilder::new().mode(0o755).create(to)?;
+    sys::create_dir_with_mode(to, 0o755)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let kind = entry.file_type()?;
@@ -452,11 +451,12 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
         if kind.is_dir() {
             copy_tree(&entry.path(), &target)?;
         } else if kind.is_file() {
-            let mode = entry.metadata()?.permissions().mode() & 0o755;
+            let mode = sys::mode_of(&entry.metadata()?) & 0o755;
             let mut src = sys::open_read_nofollow(&entry.path())?;
             let mut dst = sys::create_new_nofollow(&target, 0o600)?;
             io::copy(&mut src, &mut dst)?;
-            dst.set_permissions(std::fs::Permissions::from_mode(mode))?;
+            drop(dst);
+            sys::set_mode(&target, mode)?;
         } else {
             return Err(io::Error::other(
                 "the assembled helper holds a symlink or a special file",
@@ -751,11 +751,7 @@ impl Supervisor {
             .collect();
         missing.reverse();
         for dir in &missing {
-            use std::os::unix::fs::DirBuilderExt as _;
-            std::fs::DirBuilder::new()
-                .mode(0o755)
-                .create(dir)
-                .map_err(failed)?;
+            sys::create_dir_with_mode(dir, 0o755).map_err(failed)?;
             if !created.contains(dir) {
                 created.push(dir.clone());
             }

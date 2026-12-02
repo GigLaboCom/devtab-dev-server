@@ -31,10 +31,35 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// The canonical form of a path, as the companion makes it: on Windows without the `\\?\` prefix.
+trait Canonical {
+    fn canonical(&self) -> std::io::Result<PathBuf>;
+}
+
+impl Canonical for Path {
+    fn canonical(&self) -> std::io::Result<PathBuf> {
+        let c = self.canonicalize()?;
+        #[cfg(windows)]
+        if let Some(s) = c.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+            return Ok(PathBuf::from(s));
+        }
+        Ok(c)
+    }
+}
+
+/// A path as an argument of Git for Windows's `bash` (which reads `\` as an escape): with `/` on Windows.
+#[allow(dead_code)]
+fn bash_arg(path: &Path) -> std::ffi::OsString {
+    #[cfg(windows)]
+    return path.to_string_lossy().replace('\\', "/").into();
+    #[cfg(not(windows))]
+    path.as_os_str().to_owned()
+}
+
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .canonicalize()
+        .canonical()
         .unwrap()
 }
 
@@ -62,10 +87,10 @@ fn scratch(label: &str) -> (Scratch, PathBuf, PathBuf) {
         .join(format!("{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = dir.canonical().unwrap();
     let out = std::process::Command::new("bash")
-        .arg(workspace().join("tests/fixtures/make-repo.sh"))
-        .arg(&dir)
+        .arg(bash_arg(&workspace().join("tests/fixtures/make-repo.sh")))
+        .arg(bash_arg(&dir))
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -86,15 +111,21 @@ fn env_for(dir: &Path) -> ServerEnv {
 /// `devtab-git` as the install makes it (a link named so to the built `devtab`, next to this crate's helper), in
 /// `dir`: the server's git through it (D52).
 fn devtab_git_in(dir: &Path) -> PathBuf {
-    let devtab = server().with_file_name("devtab");
+    let devtab = server().with_file_name(format!("devtab{}", std::env::consts::EXE_SUFFIX));
     assert!(
         devtab.is_file(),
         "{} is not built: run the workspace's tests (`cargo test --workspace`) or `cargo build -p devtab-cli` first",
         devtab.display()
     );
-    let link = dir.join("bin/devtab-git");
+    let link = dir
+        .join("bin")
+        .join(format!("devtab-git{}", std::env::consts::EXE_SUFFIX));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
+    // On Windows a hard link: a symlink needs a right a person does not have by default.
+    #[cfg(unix)]
     std::os::unix::fs::symlink(devtab, &link).unwrap();
+    #[cfg(windows)]
+    std::fs::hard_link(devtab, &link).unwrap();
     link
 }
 
@@ -221,6 +252,10 @@ fn result_or_error(r: Result<Value, devtab_server_client::ServerError>) -> Value
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the golden answers are taken on macOS and Linux and are not compared on Windows (D60)"
+)]
 fn golden_answers_of_the_pinned_server() {
     golden_answers(false);
 }
@@ -228,6 +263,10 @@ fn golden_answers_of_the_pinned_server() {
 /// The same answers, byte for byte, when the server runs git through `devtab-git` (`[server] git`'s default, D52):
 /// what git prints reaches the server unchanged. Never writes the answers.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the golden answers are taken on macOS and Linux and are not compared on Windows (D60)"
+)]
 fn golden_answers_of_the_pinned_server_with_git_through_devtab_git() {
     if std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some() {
         eprintln!("SKIPPED while the answers are taken again: compared after");
@@ -588,7 +627,10 @@ fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
         }
         if made.is_none_or(|m| m.elapsed() >= Duration::from_secs(2)) {
             let _ = std::fs::remove_file(&link);
+            #[cfg(unix)]
             std::os::unix::fs::symlink("../../outside/secret.txt", &link).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(r"..\..\outside\secret.txt", &link).unwrap();
             made = Some(Instant::now());
         }
         false
@@ -608,6 +650,10 @@ fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
 /// `doc_edit`, `doc_save`) with the settings the companion gives its server, in `tests/golden/<version>-writes/`.
 /// Also: a save keeps CRLF, and a character the encoding cannot hold is refused with nothing written.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the golden answers are taken on macOS and Linux and are not compared on Windows (D60)"
+)]
 fn golden_answers_of_the_writes() {
     let binary = server();
     let (_keep, dir, repo) = scratch("golden-writes");

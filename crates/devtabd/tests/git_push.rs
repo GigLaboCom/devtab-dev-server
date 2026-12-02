@@ -19,13 +19,14 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::{Harness, PROJECT, git_ok, plain_git};
 use devtab_companion_api::admin::AdminRequest;
 use devtab_companion_api::envelope::ServerFrame;
 use devtabd::confirm::{Outcome, ScriptedConfirmer};
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,15 +45,15 @@ fn mine(label: &str) -> Harness {
 fn bare(h: &Harness, name: &str) -> (PathBuf, String) {
     let path = h.dir.path().join(name);
     git_ok(h.dir.path(), &["init", "-q", "--bare", "-b", "main", name]);
-    let path = path.canonicalize().unwrap();
-    let url = format!("file://{}", path.display());
+    let path = path.canonical().unwrap();
+    let url = format!("file://{}", common::slashed(&path));
     (path, url)
 }
 
 fn hook(root: &Path, name: &str, body: &str) {
     let path = root.join(".git/hooks").join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&path, 0o755);
 }
 
 fn rev(dir: &Path, what: &str) -> Option<String> {
@@ -293,12 +294,12 @@ fn the_companion_s_window_asks_once_per_address_and_a_new_address_asks_again() {
     assert_eq!(confirmer.shown().len(), 2);
     assert!(rev(&other, "refs/heads/main").is_none());
     // `url.<base>.insteadOf` counts: a name that resolves to the allowed address needs no window …
-    let base = h.dir.path().canonicalize().unwrap();
+    let base = h.dir.path().canonical().unwrap();
     git_ok(
         &h.root,
         &["remote", "set-url", "origin", "mirror:remote.git"],
     );
-    let insteadof = format!("url.file://{}/.insteadOf", base.display());
+    let insteadof = format!("url.file://{}/.insteadOf", common::slashed(&base));
     git_ok(&h.root, &["config", &insteadof, "mirror:"]);
     h.clock.advance(10_000);
     assert_eq!(code(&push(&h).0), "ok");
@@ -314,7 +315,7 @@ fn the_companion_s_window_asks_once_per_address_and_a_new_address_asks_again() {
         &h.root,
         &[
             "config",
-            &format!("url.file://{}/elsewhere/.insteadOf", base.display()),
+            &format!("url.file://{}/elsewhere/.insteadOf", common::slashed(&base)),
             "mirror:",
         ],
     );
@@ -492,7 +493,7 @@ fn a_push_that_is_not_a_fast_forward_is_rejected_and_nothing_goes() {
         "#!/bin/sh\necho 'the server says no' >&2\nexit 1\n",
     )
     .unwrap();
-    std::fs::set_permissions(&receive, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&receive, 0o755);
     git_ok(&h.root, &["checkout", "-q", "-b", "feature"]);
     h.clock.advance(10_000);
     let e = error(push(&h).0);
@@ -563,12 +564,12 @@ fn the_home_folder_is_written_as_a_tilde_in_the_stream_and_in_an_error_s_output(
     let home = h.sup.layout.home.clone();
     let spellings = [
         home.display().to_string(),
-        home.canonicalize().unwrap().display().to_string(),
+        home.canonical().unwrap().display().to_string(),
     ];
     git_ok(&home, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
     let url = format!(
         "file://{}",
-        home.canonicalize().unwrap().join("remote.git").display()
+        common::slashed(&home.canonical().unwrap().join("remote.git"))
     );
     git_ok(&h.root, &["remote", "add", "origin", &url]);
     assert_eq!(allow(&h, None), "ok");
@@ -593,7 +594,7 @@ fn the_home_folder_is_written_as_a_tilde_in_the_stream_and_in_an_error_s_output(
     h.clock.advance(10_000);
     let gone = format!(
         "file://{}",
-        home.canonicalize().unwrap().join("gone.git").display()
+        common::slashed(&home.canonical().unwrap().join("gone.git"))
     );
     git_ok(&h.root, &["remote", "set-url", "origin", &gone]);
     assert_eq!(allow(&h, None), "ok");
@@ -632,10 +633,10 @@ fn a_push_that_wants_to_ask_is_push_needs_input_and_nothing_can_ask() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&ssh, 0o755);
     git_ok(
         &h.root,
-        &["config", "core.sshCommand", &ssh.display().to_string()],
+        &["config", "core.sshCommand", &common::slashed(&ssh)],
     );
     git_ok(
         &h.root,
@@ -959,7 +960,7 @@ fn git_outgoing_runs_nothing_a_repository_s_configuration_names() {
             format!("#!/bin/sh\ntouch '{}/{name}'\ncat\n", marks.display()),
         )
         .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::set_mode(&p, 0o755);
         p.to_string_lossy().into_owned()
     };
     for (key, name) in [

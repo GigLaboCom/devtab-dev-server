@@ -51,20 +51,19 @@ impl ServerGitStart {
 /// role by the name it is started by.
 pub fn next_to_me() -> Option<PathBuf> {
     let me = std::env::current_exe().ok()?;
-    Some(me.parent()?.join(PROGRAM))
+    Some(me.parent()?.join(&*crate::sys::executable_name(PROGRAM)))
 }
 
 /// Why `program` cannot be the server's git, if it cannot: it must be (or lead by links to) an executable file. The
 /// server itself only asks for a file and would otherwise fail on every git it runs.
 pub fn check(program: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt as _;
     match std::fs::metadata(program) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             Err(format!("{PROGRAM} is missing next to devtabd"))
         }
         Err(e) => Err(format!("{PROGRAM} next to devtabd cannot be read ({e})")),
         Ok(m) if !m.is_file() => Err(format!("{PROGRAM} next to devtabd is not a file")),
-        Ok(m) if m.permissions().mode() & 0o111 == 0 => {
+        Ok(m) if !crate::sys::is_executable(program, &m) => {
             Err(format!("{PROGRAM} next to devtabd is not executable"))
         }
         Ok(_) => Ok(()),
@@ -103,9 +102,11 @@ pub const RESTART: &str = "`devtab stop`, then `devtab start`";
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
 
     #[test]
+    #[cfg(unix)] // its stand-in is a shell script
     fn devtab_git_is_used_only_when_asked_for_and_present() {
         let dir = std::env::temp_dir().join(format!("devtabd-server-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -165,7 +166,10 @@ mod tests {
     #[test]
     fn it_is_looked_for_next_to_this_program_by_its_own_name() {
         let found = next_to_me().unwrap();
-        assert_eq!(found.file_name().unwrap(), PROGRAM);
+        assert_eq!(
+            found.file_name().unwrap(),
+            &*crate::sys::executable_name(PROGRAM)
+        );
         assert_eq!(found.parent(), std::env::current_exe().unwrap().parent());
     }
 }

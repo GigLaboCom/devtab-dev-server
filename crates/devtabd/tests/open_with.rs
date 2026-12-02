@@ -16,6 +16,8 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::Harness;
 use devtab_companion_api::admin::{
@@ -24,12 +26,11 @@ use devtab_companion_api::admin::{
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::open::OpenAnswer;
 use devtabd::integration::{IntegrationRoots, IntegrationSystem};
+use devtabd::sys::UnixStream;
 use devtabd::sys::{Registrar, integration as item};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -49,13 +50,18 @@ const LINK_PLIST: &str = include_str!("../../../packaging/app/link/Info.plist.in
 const PLIST: &str = include_str!("../../../packaging/desktop/open.desktop.in");
 #[cfg(target_os = "linux")]
 const LINK_PLIST: &str = include_str!("../../../packaging/desktop/link.desktop.in");
+#[cfg(target_os = "windows")]
+const PLIST: &str = include_str!("../../../packaging/app/open/devtab-item.txt.in");
+#[cfg(target_os = "windows")]
+const LINK_PLIST: &str = include_str!("../../../packaging/app/link/devtab-item.txt.in");
 
-/// Where `on` puts a helper, relative to the home folder, and as the person reads it.
-fn placed_rel(name: &str) -> String {
-    format!("{}/{name}", item::PLACE_IN_HOME)
+/// Where `on` puts a helper, relative to the home folder, and as the person reads it (`~/` and the rest with `/` on
+/// every system).
+fn placed_rel(name: &str) -> PathBuf {
+    Path::new(item::PLACE_IN_HOME).join(name)
 }
 fn shown_at(name: &str) -> String {
-    format!("~/{}", placed_rel(name))
+    format!("~/{}/{name}", item::PLACE_IN_HOME.replace('\\', "/"))
 }
 /// The folders `on` will create on the way to the place, outermost first: the ones not there yet (on Linux the
 /// companion's own state is under `~/.local/share` already).
@@ -109,7 +115,7 @@ fn note(h: &Harness, rel: &str, text: &str) -> PathBuf {
     let path = h.home().join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, text).unwrap();
-    path.canonicalize().unwrap()
+    path.canonical().unwrap()
 }
 
 fn refusal(answers: &[OpenAnswer]) -> (String, String) {
@@ -249,8 +255,11 @@ fn an_unknown_field_another_entry_or_not_a_request_is_refused_and_opens_nothing(
         message.contains("only a file (entry \"file\") or a link (entry \"url\")"),
         "{message}"
     );
-    // A path is not a link.
-    let (code, message) = refusal(&ask_bytes(&h, &frame(&json!({"entry": "url", "raw": raw}))));
+    // A path is not a link (written with `/`: a `\\` of Windows is refused before, as a character no link holds).
+    let (code, message) = refusal(&ask_bytes(
+        &h,
+        &frame(&json!({"entry": "url", "raw": common::slashed(&file)})),
+    ));
     assert_eq!(code, "invalid-params");
     assert!(message.contains("only devtab://file/"), "{message}");
     // Not JSON, and a frame above the limit.
@@ -336,18 +345,21 @@ fn a_sandboxed_peer_is_refused() {
 #[test]
 fn hostile_paths_are_refused_again_by_the_supervisor() {
     let h = harness("ow-paths", |_| {});
+    // Absolute on this system: from the root of the test's file system (`/`, or a drive's root on Windows).
+    let root = common::file_system_root(h.dir.path());
+    let abs = |rest: &str| root.join(rest).to_string_lossy().into_owned();
     for bad in [
         "relative/a.md".to_owned(),
         "-rf".to_owned(),
         String::new(),
-        "/a/line\nbreak.md".to_owned(),
-        "/a/\u{202E}dm.txt".to_owned(),
-        format!("/{}", "a".repeat(1100)),
+        abs("a/line\nbreak.md"),
+        abs("a/\u{202E}dm.txt"),
+        abs(&"a".repeat(1100)),
     ] {
         let (code, _) = refusal(&ask(&h, &bad));
         assert_eq!(code, "invalid-params", "{bad:?}");
     }
-    let (code, _) = refusal(&ask(&h, "/nonexistent/x.md"));
+    let (code, _) = refusal(&ask(&h, &abs("nonexistent/x.md")));
     assert_eq!(code, "not-found");
     let dir = h.home().join("notes");
     std::fs::create_dir_all(&dir).unwrap();
@@ -371,7 +383,7 @@ fn a_file_of_a_type_not_accepted_is_refused_in_a_sentence() {
     let py = note(&h, "notes/a.py", "print(1)\n");
     assert_eq!(refusal(&ask(&h, py.to_str().unwrap())).0, "not-accepted");
     // A symlink is judged by its target.
-    std::os::unix::fs::symlink(&png, h.home().join("notes/looks.md")).unwrap();
+    common::symlink(&png, h.home().join("notes/looks.md")).unwrap();
     assert_eq!(
         refusal(&ask(&h, h.home().join("notes/looks.md").to_str().unwrap())).0,
         "not-accepted"
@@ -515,10 +527,10 @@ fn the_mode_follows_the_places_as_for_a_person_s_own_opening() {
         .unwrap();
     assert_eq!(entry["executes"], json!(true));
     let ro = note(&h, "notes/ro.md", "r\n");
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
+    common::set_mode(&ro, 0o444);
     assert_eq!(mode_of(&ro), ("read".into(), Some("read-only-file".into())));
     // A symlink to a secret: the rules of the target.
-    std::os::unix::fs::symlink(&key, h.home().join("notes/k.md")).unwrap();
+    common::symlink(&key, h.home().join("notes/k.md")).unwrap();
     assert_eq!(
         mode_of(&h.home().join("notes/k.md")),
         ("read".into(), Some("secret".into()))
@@ -551,7 +563,7 @@ fn with_no_page_the_browser_is_started_and_its_page_claims() {
         ));
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&exe, 0o755);
     let page = Mutex::new(h.page(9, Some(EXT)));
     let claimed = Arc::new(Mutex::new(None));
     let out = claimed.clone();
@@ -680,7 +692,7 @@ fn assembled_one(dir: &Path, name: &str, id: &str, plist: &str) -> PathBuf {
     std::fs::write(app.join("Contents/PkgInfo"), "APPL????").unwrap();
     let exe = app.join("Contents/MacOS/devtab-open");
     std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&exe, 0o755);
     app
 }
 
@@ -702,10 +714,23 @@ fn assembled_one(dir: &Path, name: &str, id: &str, entry: &str) -> PathBuf {
     )
     .unwrap();
     // As the build makes it, whatever the test's umask.
-    std::fs::set_permissions(&entry_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    common::set_mode(&entry_file, 0o644);
     let exe = item::helper_in(&item_dir);
     std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&exe, 0o755);
+    item_dir
+}
+
+/// Windows: one assembled helper, its folder with a description that has the identifier of the real one but no
+/// types and no scheme (were the stand-in registered, it would claim nothing), and a stand-in executable.
+#[cfg(target_os = "windows")]
+fn assembled_one(dir: &Path, name: &str, id: &str, description: &str) -> PathBuf {
+    let item_dir = dir.join(item::ASSEMBLED_IN).join(name);
+    std::fs::create_dir_all(&item_dir).unwrap();
+    let id_line = description.lines().find(|l| l.starts_with("id=")).unwrap();
+    assert!(id_line.ends_with(id), "{id_line}");
+    std::fs::write(item_dir.join(item::DESCRIPTION), format!("{id_line}\n")).unwrap();
+    std::fs::write(item::helper_in(&item_dir), "MZ stand-in\n").unwrap();
     item_dir
 }
 
@@ -754,7 +779,7 @@ fn tree(root: &Path) -> BTreeMap<String, (u32, Vec<u8>)> {
             }
             let meta = std::fs::symlink_metadata(&p).unwrap();
             let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
-            let mode = meta.permissions().mode() & 0o7777;
+            let mode = devtabd::sys::mode_of(&meta);
             if meta.is_dir() {
                 out.insert(format!("{rel}/"), (mode, Vec::new()));
                 walk(root, &p, state, out);
@@ -809,11 +834,14 @@ fn status_is_off_by_default_and_names_where_the_helper_would_go() {
     assert_eq!(o["defaultTypes"], json!(true));
     assert_eq!(o["noExtension"], json!(true));
     assert!(o["types"].as_array().unwrap().contains(&json!("md")));
-    assert!(o["source"].as_str().unwrap().ends_with(&format!(
-        "build/{}/{}",
-        item::ASSEMBLED_IN,
-        item::OPEN_WITH_ITEM
-    )));
+    // Part by part: the path has the system's separator.
+    assert!(
+        Path::new(o["source"].as_str().unwrap()).ends_with(
+            Path::new("build")
+                .join(item::ASSEMBLED_IN)
+                .join(item::OPEN_WITH_ITEM)
+        )
+    );
     assert_eq!(shown["whenClosed"], json!("start"));
     assert!(
         registrar.calls.lock().unwrap().is_empty(),
@@ -837,14 +865,8 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
         .join(item::ASSEMBLED_IN)
         .join(item::OPEN_WITH_ITEM);
     assert_eq!(tree(&placed), placed_tree(&source, &placed));
-    assert_eq!(
-        std::fs::metadata(item::helper_in(&placed))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o755
-    );
+    #[cfg(unix)]
+    assert_eq!(common::mode_bits(item::helper_in(&placed)), 0o755);
     assert_eq!(item::item_id(&placed).as_deref(), Some(item::OPEN_WITH_ID));
     // Which registration call: one, for the placed bundle.
     assert_eq!(
@@ -876,11 +898,10 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
             .unwrap();
     assert_eq!(record["open_with"]["created"], json!(created_by_on));
     assert_eq!(
-        std::fs::metadata(h.sup.layout.integration())
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
+        devtabd::sys::privacy_mode(
+            &h.sup.layout.integration(),
+            &std::fs::metadata(h.sup.layout.integration()).unwrap()
+        ),
         0o600
     );
     // The placed helper is one `open.sock` accepts.
@@ -1051,11 +1072,14 @@ fn url_copies_the_helper_of_links_registers_it_and_off_undoes_exactly_that() {
         )
     );
     assert_eq!(u["place"], json!(shown_at(item::LINK_ITEM)));
-    assert!(u["source"].as_str().unwrap().ends_with(&format!(
-        "build/{}/{}",
-        item::ASSEMBLED_IN,
-        item::LINK_ITEM
-    )));
+    // Part by part: the path has the system's separator.
+    assert!(
+        Path::new(u["source"].as_str().unwrap()).ends_with(
+            Path::new("build")
+                .join(item::ASSEMBLED_IN)
+                .join(item::LINK_ITEM)
+        )
+    );
     assert_eq!(u["canConfirm"], json!(false));
     let shown = on_entry(&h, IntegrationEntry::Url, None).unwrap();
     let placed = h.home().join(placed_rel(item::LINK_ITEM));

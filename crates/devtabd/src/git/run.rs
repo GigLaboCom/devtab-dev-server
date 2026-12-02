@@ -108,7 +108,7 @@ pub fn run(
     }
     let started_wall = std::time::SystemTime::now();
     let started = spec.clock.now_ms();
-    let mut child = command.spawn()?;
+    let mut child = sys::spawn(&mut command)?;
     let group = i32::try_from(child.id()).unwrap_or(0);
     if let (Some(bytes), Some(mut stdin)) = (spec.stdin.clone(), child.stdin.take()) {
         std::thread::spawn(move || {
@@ -235,7 +235,9 @@ fn spawn_reader(
     });
 }
 
-#[cfg(test)]
+// Unix only: the child lists its descriptors through `/dev/fd` from a shell (the Windows sweep has its own test in
+// `devtab-fds`, and the jobs theirs in `sys/windows.rs`).
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::fd::AsRawFd as _;

@@ -105,8 +105,11 @@ impl Ctx<'_> {
         match &self.caller {
             Caller::Browser => Channel::Browser,
             Caller::Terminal { cwd } => {
-                let cwd = cwd.as_deref().and_then(|c| std::fs::canonicalize(c).ok());
-                let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+                let cwd = cwd
+                    .as_deref()
+                    .and_then(|c| devtab_companion_api::platform::canonicalize(c).ok());
+                let home = devtab_companion_api::platform::canonicalize(home)
+                    .unwrap_or_else(|_| home.to_path_buf());
                 Channel::terminal_for(target, cwd.as_deref(), &home)
             }
         }
@@ -485,7 +488,7 @@ impl Supervisor {
     /// `project.requestAdd`: an absolute path from the page.
     pub fn request_add(&self, raw: &str, ctx: &Ctx<'_>) -> Result<ProjectOutcome> {
         let lexical = absolute_text(raw)?;
-        let canonical = std::fs::canonicalize(&lexical).ok();
+        let canonical = devtab_companion_api::platform::canonicalize(&lexical).ok();
         if let Some(c) = &canonical {
             let existing = lock(&self.config).project_by_root(c).map(|p| p.id.clone());
             if let Some(id) = existing {
@@ -656,7 +659,7 @@ impl Supervisor {
 
     pub fn find_project(&self, key: &str) -> Result<String> {
         let config = lock(&self.config);
-        let root = std::fs::canonicalize(key).ok();
+        let root = devtab_companion_api::platform::canonicalize(key).ok();
         config
             .projects
             .iter()
@@ -848,7 +851,7 @@ impl Supervisor {
 
     /// `devtab untrust <folder | name>`: the projects writable only through it become read-only.
     pub fn untrust(&self, key: &str, ctx: &Ctx<'_>) -> Result<Trusted> {
-        let canonical = std::fs::canonicalize(key).ok();
+        let canonical = devtab_companion_api::platform::canonicalize(key).ok();
         let (entry, line) = {
             let config = lock(&self.config);
             let entry = config
@@ -950,7 +953,8 @@ impl Supervisor {
             .ok_or_else(|| ChangeError::Failed("the project went away meanwhile".into()))?;
         let current = match &ctx.caller {
             Caller::Terminal { cwd: Some(cwd) } => {
-                let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.clone());
+                let cwd = devtab_companion_api::platform::canonicalize(cwd)
+                    .unwrap_or_else(|_| cwd.clone());
                 cwd.starts_with(&root)
                     || ctx.channel_for(&root, &self.layout.home) == Channel::TerminalCwd
             }
@@ -1183,7 +1187,7 @@ impl Supervisor {
             return Ok((id, root, true));
         }
         let config = lock(&self.config);
-        let root = std::fs::canonicalize(key).ok();
+        let root = devtab_companion_api::platform::canonicalize(key).ok();
         config
             .removed
             .iter()
@@ -1354,6 +1358,7 @@ fn unavailable(ctx: &Ctx<'_>, command: &str) -> ErrorBody {
 
 /// The page's absolute path: text rules only (absolute, no `.`/`..`/empty segments, no control or invisible
 /// characters, at most 4096 bytes). Every refusal is the page's `not-found`.
+#[cfg(unix)]
 fn absolute_text(raw: &str) -> Result<PathBuf> {
     let refused = || ChangeError::Refused("not an absolute path the companion accepts".into());
     if !raw.starts_with('/')
@@ -1369,6 +1374,30 @@ fn absolute_text(raw: &str) -> Result<PathBuf> {
         }
     }
     Ok(PathBuf::from(if rest.is_empty() { "/" } else { rest }))
+}
+
+/// Windows: the page's absolute path, a drive's (`devtab_companion_api::platform::check_absolute`: no device
+/// namespace, no device names, no streams), with no `.`/`..`/empty segments, no control or invisible characters, at
+/// most 4096 bytes. Every refusal is the page's `not-found`.
+#[cfg(windows)]
+fn absolute_text(raw: &str) -> Result<PathBuf> {
+    let refused = || ChangeError::Refused("not an absolute path the companion accepts".into());
+    if devtab_companion_api::platform::check_absolute(raw).is_err()
+        || raw.as_bytes().get(1) != Some(&b':')
+        || raw.len() > 4096
+        || raw.chars().any(char::is_control)
+        || raw.chars().any(crate::policy::fold::is_deceptive)
+    {
+        return Err(refused());
+    }
+    let rest = raw.trim_end_matches(['\\', '/']);
+    let rest = if rest.len() < 3 { &raw[..3] } else { rest };
+    for segment in rest[3..].split(['\\', '/']).filter(|_| rest.len() > 3) {
+        if segment.is_empty() || segment == "." || segment == ".." || segment.len() > 255 {
+            return Err(refused());
+        }
+    }
+    Ok(PathBuf::from(rest.replace('/', "\\")))
 }
 
 /// A new project entry (its old id back if the root was removed before).
@@ -1463,6 +1492,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // unix paths; Windows has its own test below
     fn the_page_s_paths_follow_the_text_rules() {
         assert_eq!(absolute_text("/w/app/").unwrap(), PathBuf::from("/w/app"));
         for bad in [
@@ -1473,6 +1503,36 @@ mod tests {
             "/w//a",
             "/w/a\u{202E}b",
             "/w/\n",
+        ] {
+            assert!(absolute_text(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_page_s_paths_follow_the_text_rules_of_windows() {
+        assert_eq!(
+            absolute_text(r"C:\w\app\").unwrap(),
+            PathBuf::from(r"C:\w\app")
+        );
+        assert_eq!(
+            absolute_text("C:/w/app").unwrap(),
+            PathBuf::from(r"C:\w\app")
+        );
+        assert_eq!(absolute_text(r"C:\").unwrap(), PathBuf::from(r"C:\"));
+        for bad in [
+            r"w\app",
+            "/w/app",
+            r"\\?\C:\w",
+            r"\\server\share\w",
+            r"C:w",
+            r"C:\w\..\etc",
+            r"C:\w\.\a",
+            r"C:\w\\a",
+            r"C:\w\NUL",
+            r"C:\w\a:b",
+            "C:\\w\\a\u{202E}b",
+            "C:\\w\\\n",
         ] {
             assert!(absolute_text(bad).is_err(), "{bad:?}");
         }

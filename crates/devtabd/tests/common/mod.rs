@@ -49,7 +49,7 @@ pub fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
 pub fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .canonicalize()
+        .canonical()
         .unwrap()
 }
 
@@ -65,7 +65,7 @@ impl TempDir {
             .join(format!("{label}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Self(dir.canonicalize().unwrap())
+        Self(dir.canonical().unwrap())
     }
 
     pub fn path(&self) -> &Path {
@@ -81,24 +81,32 @@ impl Drop for TempDir {
 
 /// Builds the fixture repository (`tests/fixtures/make-repo.sh`) in `dir`; returns its canonical root.
 pub fn fixture(dir: &Path) -> PathBuf {
-    let out = std::process::Command::new("bash")
-        .arg(workspace().join("tests/fixtures/make-repo.sh"))
-        .arg(dir)
-        .output()
-        .unwrap();
+    let mut command = std::process::Command::new("bash");
+    command
+        .arg(bash_arg(&workspace().join("tests/fixtures/make-repo.sh")))
+        .arg(bash_arg(dir));
+    // Git for Windows's `ln -s` copies the target unless told to make a symlink of Windows; `nativestrict` fails
+    // rather than copy, so that the fixture's links are links (making one needs developer mode or an
+    // administrator, as `symlink` does).
+    #[cfg(windows)]
+    command.env("MSYS", "winsymlinks:nativestrict");
+    let out = command.output().unwrap();
     assert!(
         out.status.success(),
         "make-repo.sh: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    dir.join("repo").canonicalize().unwrap()
+    dir.join("repo").canonical().unwrap()
 }
 
 /// The companion's start-up of the server as a program of its own (`devtab-server-stdio` of `devtab-server`, built
 /// next to `devtabd`). A supervisor built inside a test runs its server there, not in the test's process: the server's
 /// library keeps state for the whole process, and the tests of one file share a process.
 pub fn test_server() -> PathBuf {
-    let program = Path::new(env!("CARGO_BIN_EXE_devtabd")).with_file_name("devtab-server-stdio");
+    let program = Path::new(env!("CARGO_BIN_EXE_devtabd")).with_file_name(format!(
+        "devtab-server-stdio{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     assert!(
         program.is_file(),
         "{} is not built: run the workspace's tests (`cargo test --workspace`) or `cargo build -p devtab-server` first",
@@ -113,14 +121,38 @@ pub fn test_server() -> PathBuf {
 pub fn devtab_git() -> PathBuf {
     let devtabd = Path::new(env!("CARGO_BIN_EXE_devtabd"));
     assert!(
-        devtabd.with_file_name("devtab").is_file(),
+        devtabd
+            .with_file_name(format!("devtab{}", std::env::consts::EXE_SUFFIX))
+            .is_file(),
         "devtab is not built next to devtabd: run the workspace's tests (`cargo test --workspace`) or `cargo build -p \
          devtab-cli` first"
     );
-    let link = devtabd.with_file_name("devtab-git");
+    let link = devtabd.with_file_name(format!("devtab-git{}", std::env::consts::EXE_SUFFIX));
+    // Relative, as packaging/install-dev.sh makes it; another test making it at the same moment is as good.
+    #[cfg(unix)]
     if std::fs::symlink_metadata(&link).is_err() {
-        // Relative, as packaging/install-dev.sh makes it; another test making it at the same moment is as good.
         let _ = std::os::unix::fs::symlink("devtab", &link);
+    }
+    // Windows: a hard link, as packaging/install-dev.ps1 makes it. A build writes `devtab.exe` anew and the link
+    // keeps the old file, so a link that is not `devtab.exe` any more is made again (under another name, then
+    // renamed over it: another test may be making it at the same moment).
+    #[cfg(windows)]
+    {
+        let devtab = devtabd.with_file_name("devtab.exe");
+        let id = |p: &Path| {
+            std::fs::metadata(p)
+                .map(|m| devtabd::sys::file_id(p, &m))
+                .ok()
+        };
+        if id(&link).is_none() || id(&link) != id(&devtab) {
+            let fresh = link.with_extension(format!("{}.exe", std::process::id()));
+            let _ = std::fs::remove_file(&fresh);
+            if std::fs::hard_link(&devtab, &fresh).is_ok()
+                && std::fs::rename(&fresh, &link).is_err()
+            {
+                let _ = std::fs::remove_file(&fresh);
+            }
+        }
     }
     link
 }
@@ -270,8 +302,8 @@ impl FakeServer {
                     .ok()
                     .zip(std::fs::metadata(from.as_path()).ok())
                     .is_some_and(|(a, b)| {
-                        std::os::unix::fs::MetadataExt::ino(&a)
-                            == std::os::unix::fs::MetadataExt::ino(&b)
+                        devtabd::sys::file_id(to.as_path(), &a)
+                            == devtabd::sys::file_id(from.as_path(), &b)
                     });
                 if std::fs::symlink_metadata(to.as_path()).is_ok() && !same {
                     Err(already_exists())
@@ -292,11 +324,7 @@ impl FakeServer {
         while !dir.join(".git").exists() {
             dir = dir.parent().unwrap().to_path_buf();
         }
-        let rel = path
-            .strip_prefix(&dir)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let rel = slashed(path.strip_prefix(&dir).unwrap());
         let spec = match rev {
             Rev::Head => format!("HEAD:{rel}"),
             Rev::Index => format!(":0:{rel}"),
@@ -318,11 +346,7 @@ impl FakeServer {
         directory: &Path,
     ) -> Result<Value, ServerError> {
         use devtab_server_client::commands::Rev;
-        let folder = directory
-            .strip_prefix(repo)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let folder = slashed(directory.strip_prefix(repo).unwrap());
         let rev = match revision {
             Rev::Head | Rev::Index => "HEAD".to_owned(),
             Rev::Commit(c) => c.clone(),
@@ -757,7 +781,7 @@ impl Harness {
     /// The id of the project at `root`, if added.
     pub fn id_of(&self, root: &Path) -> Option<String> {
         devtabd::state::lock(&self.sup.config)
-            .project_by_root(&root.canonicalize().ok()?)
+            .project_by_root(&root.canonical().ok()?)
             .map(|p| p.id.clone())
     }
 
@@ -807,11 +831,12 @@ pub fn tty(
 pub fn repo(dir: &Path, rel: &str) -> PathBuf {
     let root = dir.join(rel);
     std::fs::create_dir_all(root.join(".git")).unwrap();
-    root.canonicalize().unwrap()
+    root.canonical().unwrap()
 }
 
 /// A stand-in login shell: exports what `rc` holds (a secret among them), records its working folder in
 /// `pwd`, then runs the companion's `-ilc` script — the real login shell never runs in a test.
+#[cfg(unix)]
 pub fn fake_shell(dir: &Path, rc: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
@@ -831,20 +856,41 @@ pub fn fake_shell(dir: &Path, rc: &str) -> PathBuf {
 /// git as the tests run it themselves: in `dir`, away from the machine's configuration (no system file, an empty
 /// global one, a home folder that does not exist), with a fixed identity.
 pub fn plain_git(dir: &Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new("/usr/bin/git")
+    plain_git_command(dir, args).output().unwrap()
+}
+
+/// The command of [`plain_git`], for a test that gives it its input or starts it itself.
+pub fn plain_git_command(dir: &Path, args: &[&str]) -> std::process::Command {
+    #[cfg(unix)]
+    let (git, path, null) = ("/usr/bin/git", "/usr/bin:/bin".to_owned(), "/dev/null");
+    // Windows: Git for Windows in its default place, the system's folders, `NUL`; and `SystemRoot`, which every
+    // process of Windows needs.
+    #[cfg(windows)]
+    let (git, path, null) = (
+        devtabd::sys::folders::DEFAULT_GIT,
+        devtabd::sys::folders::DEFAULT_TOOL_PATH.join(devtabd::sys::PATH_SEPARATOR),
+        "NUL",
+    );
+    let mut command = std::process::Command::new(git);
+    command
         .args(args)
         .current_dir(dir)
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", path)
         .env("HOME", dir.join(".no-home"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", null)
         .env("GIT_AUTHOR_NAME", "Fixture")
         .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
-        .output()
-        .unwrap()
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+    // Windows: `SystemRoot`, which every process needs, and the temporary folder, where git writes a signature it
+    // checks (without one Windows names its own folder, which the person may not write).
+    #[cfg(windows)]
+    for name in ["SystemRoot", "TEMP", "TMP"] {
+        command.env(name, std::env::var_os(name).unwrap_or_default());
+    }
+    command
 }
 
 /// The same, asserting success; its stdout.
@@ -1042,6 +1088,23 @@ pub fn private_folder() -> &'static str {
     devtabd::sys::folders::PRIVATE_IN_HOME[0]
 }
 
+/// A system folder of this machine that never holds a project: the first of `sys::folders::SYSTEM_WITHOUT_PROJECTS`
+/// that exists (`/usr` on Linux, `/System` on macOS, `C:\Windows` on Windows).
+#[allow(dead_code)]
+pub fn system_folder() -> &'static Path {
+    devtabd::sys::folders::SYSTEM_WITHOUT_PROJECTS
+        .iter()
+        .map(Path::new)
+        .find(|p| p.is_dir())
+        .expect("a system folder of this machine")
+}
+
+/// The root of the file system `path` is on: `/` on macOS and Linux, its drive's root (`D:\`) on Windows.
+#[allow(dead_code)]
+pub fn file_system_root(path: &Path) -> PathBuf {
+    path.ancestors().last().unwrap_or(path).to_path_buf()
+}
+
 /// A file under the home folder that runs by itself, inside a folder of such files, on this system.
 #[allow(dead_code)]
 #[cfg(target_os = "macos")]
@@ -1049,6 +1112,10 @@ pub const AGENT_FILE: &str = "Library/LaunchAgents/com.example.test.plist";
 #[allow(dead_code)]
 #[cfg(target_os = "linux")]
 pub const AGENT_FILE: &str = ".config/autostart/com.example.test.desktop";
+#[allow(dead_code)]
+#[cfg(target_os = "windows")]
+pub const AGENT_FILE: &str =
+    "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/example.cmd";
 
 /// A file of Chrome's default profile, relative to the home folder, where this system keeps it.
 #[allow(dead_code)]
@@ -1066,3 +1133,71 @@ pub const STAT_MODE: &str = "stat -f '%Lp'";
 #[allow(dead_code)]
 #[cfg(target_os = "linux")]
 pub const STAT_MODE: &str = "stat -c '%a'";
+
+/// The mode bits of a file, from a shell script: Git for Windows's `stat` is GNU's.
+#[allow(dead_code)]
+#[cfg(target_os = "windows")]
+pub const STAT_MODE: &str = "stat -c '%a'";
+
+/// A symlink at `link` to `target` (a file or a folder; on Windows the kind is the target's, and making one needs
+/// the right to: an administrator or developer mode).
+#[allow(dead_code)]
+pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    let (target, link) = (target.as_ref(), link.as_ref());
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    {
+        // A relative target is kept as written in the link: Windows follows it only with its own separator.
+        let target = PathBuf::from(target.to_string_lossy().replace('/', "\\"));
+        let target = target.as_path();
+        let resolved = link
+            .parent()
+            .map_or_else(|| target.to_path_buf(), |p| p.join(target));
+        if resolved.is_dir() {
+            devtabd::sys::symlink_dir(target, link)
+        } else {
+            devtabd::sys::symlink_file(target, link)
+        }
+    }
+}
+
+/// Gives the file at `path` the permission bits `mode` (on Windows only "read-only").
+#[allow(dead_code)]
+pub fn set_mode(path: impl AsRef<Path>, mode: u32) {
+    devtabd::sys::set_mode(path.as_ref(), mode).unwrap();
+}
+
+/// The permission bits of a file (`mode & 0o777`; on Windows 0o444 or 0o644).
+#[allow(dead_code)]
+pub fn mode_bits(path: impl AsRef<Path>) -> u32 {
+    devtabd::sys::mode_of(&std::fs::metadata(path).unwrap()) & 0o777
+}
+
+/// The canonical form of a path as the companion makes it (`platform::canonicalize`: on Windows without the
+/// `\\?\` prefix the standard library gives).
+pub trait Canonical {
+    fn canonical(&self) -> std::io::Result<PathBuf>;
+}
+
+impl Canonical for Path {
+    fn canonical(&self) -> std::io::Result<PathBuf> {
+        devtab_companion_api::platform::canonicalize(self)
+    }
+}
+
+/// A path as git's addresses (`file://…`), its configuration and its shell take it: with `/` on Windows, where they
+/// read `\` as an escape; as it is elsewhere.
+#[allow(dead_code)]
+pub fn slashed(path: &Path) -> String {
+    bash_arg(path).to_string_lossy().into_owned()
+}
+
+/// A path as an argument of Git for Windows's `bash` (which reads `\` as an escape): with `/` on Windows.
+#[allow(dead_code)]
+pub fn bash_arg(path: &Path) -> std::ffi::OsString {
+    #[cfg(windows)]
+    return path.to_string_lossy().replace('\\', "/").into();
+    #[cfg(not(windows))]
+    path.as_os_str().to_owned()
+}

@@ -7,6 +7,8 @@
 //! (opened as that project's file), outside the projects and to a secret (refused), and a hostile link (refused by the
 //! helper). No server is needed: the supervisor runs without one.
 
+// Unix only for now: its stand-in browser and login shell are shell scripts, which Windows does not start.
+#![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -18,13 +20,14 @@
 )] // test code
 
 mod common;
+#[allow(unused_imports)]
+use common::Canonical as _;
 
 use common::TempDir;
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::test_clock;
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -47,7 +50,7 @@ fn bin(name: &str) -> Option<PathBuf> {
 fn write_exe(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(path, 0o755);
 }
 
 struct Companion {
@@ -563,7 +566,7 @@ fn a_link_handed_over_by_the_helper_opens_a_project_s_file_and_the_rest_is_refus
     let project = c.dir.path().join("shop");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("main.rs"), "fn main() {}\n").unwrap();
-    let project = project.canonicalize().unwrap();
+    let project = project.canonical().unwrap();
     let config = c
         .home
         .join(devtab_companion_api::platform::STATE_IN_HOME)
@@ -607,14 +610,14 @@ fn a_link_handed_over_by_the_helper_opens_a_project_s_file_and_the_rest_is_refus
         (&json!("project"), &json!("main.rs"), &json!(1))
     );
     // Outside the projects: refused (no window in this version); a secret: no such file.
-    let outside = c.note("notes/todo.md", "- one\n").canonicalize().unwrap();
+    let outside = c.note("notes/todo.md", "- one\n").canonical().unwrap();
     let (code, out) = run(&["--url", "--", &url(&outside, None)]);
     assert_eq!(code, 3, "{out}");
     assert!(
         out.contains("links open only files of the added projects"),
         "{out}"
     );
-    let key = c.note(".ssh/id_rsa", "KEY\n").canonicalize().unwrap();
+    let key = c.note(".ssh/id_rsa", "KEY\n").canonical().unwrap();
     let (code, out) = run(&["--url", "--", &url(&key, None)]);
     assert_eq!((code, out.trim_end()), (3, "devtab-open: no such file"));
     // A link that asks for anything else is refused by the helper before anything is sent.

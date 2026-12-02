@@ -18,6 +18,7 @@ use crate::policy::write::{
 };
 use crate::snapshots::{check_room, store::Before, store::JournalTurn};
 use crate::state::{ProjectCtx, lock};
+use crate::sys::MetadataExt as _;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{
     CreateParams, Created, DeleteParams, Deleted, PathParams, RenameParams, SaveParams, SaveReason,
@@ -27,7 +28,6 @@ use devtab_server_client::commands::LineEnding;
 use devtab_server_client::types::{DocumentInfo, Probe};
 use devtab_server_client::{AbsPath, Command, ServerError};
 use serde_json::{Value, json};
-use std::os::unix::fs::MetadataExt;
 
 fn conflict(current: &str) -> ErrorBody {
     ErrorBody::new(
@@ -234,8 +234,9 @@ pub fn write_text_over(
     let current = text_hash(&doc.info.text);
     doc.replace_and_save(text, || {
         let last = read_bytes(target.abs.as_path(), limit)?;
-        let same_file = std::fs::symlink_metadata(target.abs.as_path())
-            .is_ok_and(|m| m.file_type().is_file() && (m.dev(), m.ino()) == target.id);
+        let same_file = std::fs::symlink_metadata(target.abs.as_path()).is_ok_and(|m| {
+            m.file_type().is_file() && crate::sys::file_id(target.abs.as_path(), &m) == target.id
+        });
         if last == expected && same_file {
             Ok(())
         } else {
@@ -373,8 +374,9 @@ pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         // The last look before the server writes: the file is still what was compared and copied, still a plain
         // file. What changes after this look and before the server's rename is the remaining race (§10.3, п. 6).
         let last = read_bytes(target.abs.as_path(), limit)?;
-        let same_file = std::fs::symlink_metadata(target.abs.as_path())
-            .is_ok_and(|m| m.file_type().is_file() && (m.dev(), m.ino()) == target.id);
+        let same_file = std::fs::symlink_metadata(target.abs.as_path()).is_ok_and(|m| {
+            m.file_type().is_file() && crate::sys::file_id(target.abs.as_path(), &m) == target.id
+        });
         if last == before && same_file {
             new_ends.map_or(Ok(()), |ends| doc.set_line_ends(ends))
         } else {
@@ -548,8 +550,10 @@ pub fn restore_over(
     if new_hash != current {
         doc.replace_and_save(&text, || {
             let last = read_bytes(target.abs.as_path(), limit)?;
-            let same_file = std::fs::symlink_metadata(target.abs.as_path())
-                .is_ok_and(|m| m.file_type().is_file() && (m.dev(), m.ino()) == target.id);
+            let same_file = std::fs::symlink_metadata(target.abs.as_path()).is_ok_and(|m| {
+                m.file_type().is_file()
+                    && crate::sys::file_id(target.abs.as_path(), &m) == target.id
+            });
             if last == before && same_file {
                 Ok(())
             } else {

@@ -383,15 +383,14 @@ impl Git {
 
     /// The hooks of [`errors::COMMIT_HOOKS`] present in the hooks folder: regular executable files (`lstat`).
     pub fn commit_hooks(&self) -> Vec<String> {
-        use std::os::unix::fs::PermissionsExt;
         let Ok(dir) = self.hooks_dir() else {
             return Vec::new();
         };
         errors::COMMIT_HOOKS
             .iter()
             .filter(|h| {
-                std::fs::metadata(dir.join(h))
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                let hook = dir.join(h);
+                std::fs::metadata(&hook).is_ok_and(|m| crate::sys::runs_as_hook(&hook, &m))
             })
             .map(|h| (*h).to_owned())
             .collect()

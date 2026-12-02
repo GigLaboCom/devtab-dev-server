@@ -539,12 +539,11 @@ pub fn new_scratch_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
 }
 
 fn new_id(prefix: &str, taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
-    use std::io::Read as _;
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-    let mut random = std::fs::File::open("/dev/urandom")?;
     loop {
         let mut bytes = [0u8; 10];
-        random.read_exact(&mut bytes)?;
+        crate::sys::random_bytes(&mut bytes)
+            .ok_or_else(|| std::io::Error::other("the system gave no random bytes"))?;
         let id: String = std::iter::once(prefix.to_owned())
             .chain(
                 bytes
@@ -634,7 +633,11 @@ mod tests {
         let c = Config {
             browser: BrowserSection {
                 kind: Some(BrowserKind::Brave),
-                path: Some("/opt/brave/Brave Browser".into()),
+                path: Some(if cfg!(windows) {
+                    r"C:\opt\brave\brave.exe".into()
+                } else {
+                    "/opt/brave/Brave Browser".into()
+                }),
                 profile: Some("Profile 3".into()),
                 extension: Some(ExtensionChannel::Dev),
             },
