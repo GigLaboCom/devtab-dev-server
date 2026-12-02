@@ -69,13 +69,24 @@ pub fn pump_to_browser(socket: &mut impl Read, out: &mut impl Write, out_max: us
     }
 }
 
-/// Copies Chrome's frames to the supervisor until Chrome closes the port.
-pub fn pump_to_supervisor(input: &mut impl Read, socket: &mut impl Write, in_max: usize) {
+/// How Chrome's side of the relay ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Fed {
+    /// Chrome closed the port (or its side failed): the relay's work is done.
+    BrowserClosed,
+    /// The socket no longer takes frames: the supervisor closed it, perhaps after a last frame still on its way to
+    /// Chrome — the other direction ends the relay once that frame went out.
+    SupervisorGone,
+}
+
+/// Copies Chrome's frames to the supervisor until Chrome closes the port or the socket refuses a frame.
+pub fn pump_to_supervisor(input: &mut impl Read, socket: &mut impl Write, in_max: usize) -> Fed {
     while let Ok(Some(frame)) = read_frame(input, in_max) {
         if write_frame(socket, &frame, in_max).is_err() {
-            break;
+            return Fed::SupervisorGone;
         }
     }
+    Fed::BrowserClosed
 }
 
 #[cfg(test)]
@@ -121,8 +132,33 @@ mod tests {
     fn chrome_frames_are_forwarded_unchanged() {
         let input = framed(&[br#"{"type":"hello","extension":"1","api":[1]}"#]);
         let mut socket = Vec::new();
-        pump_to_supervisor(&mut input.as_slice(), &mut socket, 64 << 20);
+        assert_eq!(
+            pump_to_supervisor(&mut input.as_slice(), &mut socket, 64 << 20),
+            Fed::BrowserClosed
+        );
         assert_eq!(socket, input);
+    }
+
+    /// A socket that takes nothing: the supervisor closed it.
+    struct Closed;
+
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_socket_that_refuses_a_frame_is_the_supervisor_s_end_not_chrome_s() {
+        let input = framed(&[&vec![b'x'; 4096], br#"{"type":"hello"}"#]);
+        assert_eq!(
+            pump_to_supervisor(&mut input.as_slice(), &mut Closed, 64 << 20),
+            Fed::SupervisorGone
+        );
     }
 
     #[test]
