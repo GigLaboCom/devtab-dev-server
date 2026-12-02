@@ -1,7 +1,8 @@
 # The menu bar
 
-The companion puts its icon in the menu bar: the product's mark as a template image, which macOS paints for the light
-and the dark menu bar. It is lit while the companion answers and dimmed when it does not (stopped, or starting). It
+The companion puts its icon in the menu bar — on Linux in the desktop's tray, on Windows in the notification area
+([below](#on-linux-and-windows)). On macOS it is the product's mark as a template image, which macOS paints for the
+light and the dark menu bar. It is lit while the companion answers and dimmed when it does not (stopped, or starting). It
 is a program of its own, `DevTab.Dev Companion.app` (`devtab-menubar`), without a Dock icon; the companion itself
 (`devtabd`) draws nothing. Besides the menu it has a Settings window and two system-wide shortcuts, "Open File in
 DevTab.Dev…" (⌃⌥⌘O) and "New Scratch" (⌃⌥⌘N), unless you choose others.
@@ -130,9 +131,28 @@ folder, shown and changed as `devtab scratch dir` does). So it can do nothing `d
 trusts no folder, allows no push, and answers no confirmation — anything that needs one is done in your terminal. A
 sandboxed program cannot reach the socket, as for `devtab`.
 
+## On Linux and Windows
+
+The same program, `devtab-menubar`, with the same menu, Settings window and shortcuts; what differs:
+
+| | Linux | Windows |
+|---|---|---|
+| The icon | in the desktop's tray: a StatusNotifierItem, which KDE Plasma shows, and GNOME with the AppIndicator extension (Ubuntu's own `ubuntu-appindicators`). Plain GNOME shows none: the program runs without it (the shortcuts work), and `devtab menubar status` says so | in the notification area (Windows may keep it in the overflow until you drag it out) |
+| Lit and dimmed | the colour mark (`companion-tray.svg`), and its grey one (`companion-tray-offline.svg`) while the companion does not answer | the same, at the size the notification area asks for |
+| The shortcuts | Ctrl+Alt+Super+O and Ctrl+Alt+Super+N; registered on X11; **not on Wayland**, which gives a program no system-wide shortcut — the Settings window says "Not registered" and why | Ctrl+Alt+Win+O and Ctrl+Alt+Win+N (`RegisterHotKey`); Windows may hold some Win-key shortcuts itself, and then the Settings window says it refused |
+| The window to choose a file | the desktop's, through xdg-desktop-portal (`xdg-desktop-portal-gnome`, `-kde`, `-gtk`) | the system's (`IFileOpenDialog`) |
+| Open Logs Folder | in the file manager | in Explorer |
+| About | the program's own small window | the same |
+| Notifications | the desktop's notifications, as "DevTab.Dev" (GNOME lists them under "Unknown": it names a sender only from an installed desktop entry) | toasts, as "DevTab.Dev"; Windows keeps that name in `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`, written the first time, removed by `devtab menubar off` |
+| At login | the systemd user unit `~/.config/systemd/user/dev.devtab.menubar.service`, with the graphical session | the task `\DevTab.Dev\dev.devtab.menubar` of the Task Scheduler, at sign-in; its stderr goes to `logs\devtab-menubar.stderr.log` |
+| Its settings file | `~/.local/share/devtab/menubar.toml` | `%LOCALAPPDATA%\DevTab.Dev\menubar.toml` |
+
+The tray's menu shows no shortcut beside Open File and New Scratch on Linux (the StatusNotifierItem's menu does not
+carry them); on Windows the notification area's menu shows them as on macOS.
+
 ## Two implementations
 
-The program is built with GPUI (the menu inside GPUI's loop, the Settings window, the shortcut): the default. The
-first implementation — the same menu on Cocoa's own loop, without a window, a shortcut or New Scratch — is kept as an alternative
-that a build can choose (`cargo build -p devtab-menubar --no-default-features --features appkit`;
+The program is built with GPUI (the menu inside GPUI's loop, the Settings window, the shortcut): the default, and the
+only one on Linux and Windows. On macOS the first implementation — the same menu on Cocoa's own loop, without a
+window, a shortcut or New Scratch — is kept as an alternative that a build can choose (`cargo build -p devtab-menubar --no-default-features --features appkit`;
 [development.md](../development.md)).

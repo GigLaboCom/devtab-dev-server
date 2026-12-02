@@ -1,9 +1,11 @@
 # The companion on Linux
 
 The companion builds and runs on Linux (x86_64 and arm64) as it does on macOS: the supervisor `devtabd`, the relay
-`devtab-host`, the command line `devtab` and the helper `devtab-open`. Everything that depends on the system is behind
-the same boundaries as on macOS — `crates/devtabd/src/sys/linux.rs`, `crates/devtab-companion-api/src/platform/linux.rs`
-and `crates/devtab-fds/src/linux.rs` — and the rest of the code is the same on both systems.
+`devtab-host`, the command line `devtab`, the helper `devtab-open` and the menu bar program `devtab-menubar`, whose
+icon is in the desktop's tray. Everything that depends on the system is behind the same boundaries as on macOS —
+`crates/devtabd/src/sys/linux.rs`, `crates/devtab-companion-api/src/platform/linux.rs`,
+`crates/devtab-fds/src/linux.rs` and `crates/devtab-menubar/src/app/system/linux.rs` — and the rest of the code is the
+same on both systems.
 
 Supported in this first version: the distributions' and the vendors' packages of the browsers (deb, rpm) — Google
 Chrome, Chromium (Debian's `chromium`), Brave, Microsoft Edge, Vivaldi — on a desktop with `systemd --user` (Ubuntu,
@@ -15,7 +17,7 @@ without `systemd --user` (the companion still runs started by hand, without auto
 
 ```sh
 packaging/install-dev.sh            # builds the release binaries and copies them to ~/.local/share/devtab/bin
-devtab init --extension-id <id>     # the systemd user unit, then the browser host for that extension
+devtab init --extension-id <id>     # the systemd user units (the companion, its tray icon), then the browser host
 devtab integrate on open-with       # optional: the file manager's Open With
 devtab integrate on url             # optional: links devtab://file/…
 ```
@@ -26,12 +28,14 @@ What it writes, all derived from `$HOME`:
 |---|---|
 | `~/.local/share/devtab/` | the companion's state: `config.toml`, `run/` (the sockets), `logs/`, `journal/`, `snapshots/`, `bin/` |
 | `~/.config/systemd/user/dev.devtab.companion.service` | the unit `devtab init` writes and enables (`systemctl --user daemon-reload`, `enable --now`): devtabd starts at login and again if it fails; its stderr goes to `logs/devtabd.stderr.log` |
+| `~/.config/systemd/user/dev.devtab.menubar.service` | the tray icon's unit (`devtab menubar on`, step 2 of `devtab init`; `devtab menubar off` removes it): `devtab-menubar` starts with the desktop's graphical session (`graphical-session.target`, which GNOME and KDE Plasma start), stops with it, and starts again if it fails, not after its Quit; its stderr goes to `logs/devtab-menubar.stderr.log` |
+| `~/.local/share/devtab/menubar.toml` | the tray program's own settings, its shortcuts (written by its Settings window) |
 | `~/.config/<browser>/NativeMessagingHosts/dev.devtab.companion.json` | the browser host manifest (`devtab install-host`), for each browser whose folder is there: `google-chrome`, `google-chrome-beta`, `google-chrome-unstable`, `chromium`, `BraveSoftware/Brave-Browser`, `microsoft-edge`, `vivaldi` |
 | `~/.local/share/applications/dev.devtab.open/`, `…/dev.devtab.link/` | `devtab integrate on`: the desktop entry `devtab.desktop`, the helper `devtab-open` and its icon; then `update-desktop-database` |
 
-Undo: `packaging/uninstall-dev.sh` (`--purge` removes the state too). By hand: `systemctl --user disable --now
-dev.devtab.companion.service`, remove the unit file and `systemctl --user daemon-reload`; `devtab install-host
---remove`; `devtab integrate off all`.
+Undo: `packaging/uninstall-dev.sh` (`--purge` removes the state too). By hand: `devtab menubar off`;
+`systemctl --user disable --now dev.devtab.companion.service`, remove the unit file and `systemctl --user
+daemon-reload`; `devtab install-host --remove`; `devtab integrate off all`.
 
 The paths are fixed relative to the home folder: `XDG_DATA_HOME` and `XDG_CONFIG_HOME` are not read, because the
 three programs must agree on them whatever environment each was started in (a terminal, `systemd --user`, a browser),
@@ -51,10 +55,12 @@ and a temporary `HOME` must move all of them (the tests, `devtab-probe`).
 | Case-sensitive names | `pathconf(_PC_CASE_SENSITIVE)` | the file system's type (FAT, exFAT, NTFS, HFS+ are not) and ext4/F2FS's casefold flag |
 | Open With, links | an application bundle each, Launch Services | a desktop entry each in `~/.local/share/applications`, the desktop database |
 | Browser executables | `/Applications`, `~/Applications` | `/usr/bin`, `/usr/local/bin` (`google-chrome-stable`, `chromium`, `brave-browser`, `microsoft-edge-stable`, `vivaldi-stable`) |
-| Notifications | through the menu bar program | kept for a taker as on macOS; there is no menu bar program on Linux yet (`devtab menubar` says so), so nothing shows them |
+| Notifications | through the menu bar program | through the tray program too: the desktop's notifications (freedesktop `org.freedesktop.Notifications`, through GPUI), as "DevTab.Dev"; GNOME 46 lists the sender as "Unknown", because it names a sender only from an installed desktop entry |
 | Trash | none yet (probe Д8) | none yet: `file.delete` answers `trash-unavailable`, as on macOS |
-| Menu bar program | GPUI (`devtab-menubar`): the menu, Open File and New Scratch with their system-wide shortcuts, the Settings window | none yet: the crate builds on Linux (its GPUI, tray and AppKit dependencies are macOS's only) into a program that says "only macOS has a menu bar program yet" and exits 1 |
+| Menu bar program | GPUI (`devtab-menubar`): the menu, Open File and New Scratch with their system-wide shortcuts, the Settings window | the same program and menu, its icon in the desktop's tray: a StatusNotifierItem over D-Bus (`tray-icon`'s `ksni`, no GTK), shown by KDE Plasma and by GNOME with the AppIndicator extension (Ubuntu's `ubuntu-appindicators`). Plain GNOME shows no icon: the program still runs, its shortcuts work, and `devtab menubar status` says the icon does not show. The window to choose a file is the desktop's, through xdg-desktop-portal; the about window is the program's own; the logs folder opens in the file manager. The tray's menu shows no shortcut beside its items |
+| Its autostart | launchd agent `dev.devtab.menubar` (`devtab menubar on`) | `systemd --user` unit `dev.devtab.menubar.service` with the graphical session (`devtab menubar on`) |
 | Its shortcuts' defaults | ⌃⌥⌘O, ⌃⌥⌘N; `menubar.toml` spells them `CmdOrCtrl+Ctrl+Alt+O` | Ctrl+Alt+Super+O, Ctrl+Alt+Super+N, spelled `Ctrl+Alt+Super+O` — the same three keys; no default of GNOME, KDE Plasma, Chrome or the page has them. A value with both `CmdOrCtrl` and `Ctrl` (a Mac's ⌃⌥⌘) names Control twice on Linux and is not used, with the reason (`devtab_companion_api::menubar`) |
+| Its shortcuts, registered | Carbon's `RegisterEventHotKey`, no permission | on X11 a grab of the key on the root window (`global-hotkey`); **on Wayland none**: Wayland keeps the system-wide shortcuts to the desktop, and the Settings window says "Not registered: on Wayland the desktop keeps every system-wide shortcut and lends none to a program" (`devtab menubar status` says the session is Wayland) |
 | Scratches on disk | `scratches/` in the state folder, or `[scratches] dir`; a warning for a folder TCC guards (Desktop, Documents, Downloads, iCloud Drive, cloud storage, `/Volumes`) | the same, in `~/.local/share/devtab/scratches` by default; no folder is guarded, so no such warning (`platform::SYSTEM_GUARDED*` are empty) |
 
 ## What is weaker than on macOS (residual risks)
@@ -75,11 +81,29 @@ and a temporary `HOME` must move all of them (the tests, `devtab-probe`).
 - **Focus on Wayland.** A browser brought forward through `xdg-activation` needs the token the file manager passes;
   whether it reaches an already running Chrome is not checked (Н8).
 - **The browser needs the session's display**: devtabd started by `systemd --user` has `DISPLAY` or
-  `WAYLAND_DISPLAY` only when the desktop gave them to the user manager (GNOME and KDE do at log-in).
+  `WAYLAND_DISPLAY` only when the desktop gave them to the user manager (GNOME and KDE do at log-in). The tray
+  program's unit waits for `graphical-session.target` for the same reason; a desktop that does not start that target
+  (some lighter ones) does not start the tray program at login — run `devtab-menubar` from its own autostart there.
+- **The tray icon needs a StatusNotifierItem host.** GNOME has none of its own: without the AppIndicator extension
+  the icon does not show (the program runs, its shortcuts and notifications work). The legacy X11 tray (XEmbed) is
+  not used.
+- **No system-wide shortcut on Wayland**, by the protocol's design; the xdg-desktop-portal's GlobalShortcuts (GNOME 48
+  and later, KDE Plasma) is not used yet. The window to choose a file comes from xdg-desktop-portal: without a portal
+  backend with a file chooser (`xdg-desktop-portal-gnome`, `-kde` or `-gtk`) Open File says the window could not be
+  shown.
 
 ## Building
 
-`cargo build --locked` and `script/check` as on macOS. For arm64 on an x86_64 machine: the Rust target
+`cargo build --locked` and `script/check` as on macOS. The menu bar program (`-p devtab-menubar`, which `script/check`
+builds, lints and tests too) is a GPUI program and needs the desktop's development packages; on Debian and Ubuntu:
+
+```sh
+sudo apt install pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev
+```
+
+It links `libxcb`, `libxcb-xkb`, `libxkbcommon` and `libxkbcommon-x11`, and loads Wayland, fontconfig and Vulkan (or
+OpenGL) when it runs. GTK and the AppIndicator libraries are not needed: the tray is the pure-Rust StatusNotifierItem.
+`packaging/install-dev.sh --no-menubar` installs the companion without it. For arm64 on an x86_64 machine: the Rust target
 `aarch64-unknown-linux-gnu` and a cross C compiler and linker (Debian/Ubuntu: `gcc-aarch64-linux-gnu`), then
 
 ```sh
@@ -89,5 +113,5 @@ cargo build --locked --release --target aarch64-unknown-linux-gnu -p devtabd -p 
 ```
 
 The tests that are about one system only are marked with `cfg(target_os = …)` and have a counterpart on the other:
-the bundles' `Info.plist` (macOS, `plutil`) and the desktop entries (Linux); the menu bar program's agent (macOS) and
-`devtab menubar` refusing (Linux); `sandbox-exec` (macOS) and a seccomp filter (Linux) for a sandboxed helper.
+the bundles' `Info.plist` (macOS, `plutil`) and the desktop entries (Linux); the menu bar program's launchd agent
+(macOS) and its systemd user unit (Linux); `sandbox-exec` (macOS) and a seccomp filter (Linux) for a sandboxed helper.
