@@ -648,9 +648,50 @@ pub fn replace_environment(vars: &[(&str, String)]) -> bool {
     true
 }
 
-/// Whether the process was started by the Task Scheduler (the companion's task names it with `--started-by-task`).
+/// Whether the process was started by the Task Scheduler: its parent is the scheduler's service host
+/// (`svchost.exe`, or `taskhostw.exe` / `taskeng.exe`), by the snapshot of the system's processes.
 pub fn started_by_service_manager() -> bool {
-    std::env::args_os().any(|a| a == "--started-by-task")
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    // SAFETY: plain call; the handle is checked and owned.
+    let Some(snapshot) = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return false;
+    };
+    // SAFETY: plain data; zeroed is a valid value, its size set below.
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = u32::try_from(size_of::<PROCESSENTRY32W>()).unwrap_or(0);
+    let mut processes: Vec<(u32, u32, String)> = Vec::new();
+    // SAFETY: a snapshot handle and a writable entry with its size set.
+    let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &raw mut entry) } != 0;
+    while more {
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        processes.push((
+            entry.th32ProcessID,
+            entry.th32ParentProcessID,
+            String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase(),
+        ));
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snapshot.as_raw_handle(), &raw mut entry) } != 0;
+    }
+    // SAFETY: the process id of this process.
+    let me = unsafe { GetCurrentProcessId() };
+    let parent = processes
+        .iter()
+        .find(|(pid, _, _)| *pid == me)
+        .map(|(_, parent, _)| *parent);
+    parent
+        .and_then(|parent| processes.iter().find(|(pid, _, _)| *pid == parent))
+        .is_some_and(|(_, _, name)| {
+            matches!(
+                name.as_str(),
+                "svchost.exe" | "taskhostw.exe" | "taskeng.exe"
+            )
+        })
 }
 
 /// The system's name in `welcome.platform`.

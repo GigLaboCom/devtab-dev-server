@@ -112,6 +112,7 @@ pub fn parse(args: &[OsString], in_bundle: bool) -> Result<Mode, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::ffi::OsStringExt;
 
     fn os(args: &[&str]) -> Vec<OsString> {
@@ -119,6 +120,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // bytes that are not UTF-8 make no Windows file name
     fn exactly_one_path_after_the_separator() {
         assert_eq!(
             parse(&os(&["--file", "--", "/a/b.md"]), false),
@@ -173,6 +175,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // bytes that are not UTF-8 make no Windows file name
     fn exactly_one_link_after_the_separator_and_only_the_one_form() {
         assert_eq!(
             parse(&os(&["--url", "--", "devtab://file/a/b.md?line=3"]), false),

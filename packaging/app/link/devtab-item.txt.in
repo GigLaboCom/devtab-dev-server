@@ -1,0 +1,3 @@
+# The item of links on Windows (`devtab integrate on url`): its identifier and the scheme it claims.
+id=dev.devtab.link
+scheme=devtab

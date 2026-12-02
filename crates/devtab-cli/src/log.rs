@@ -14,7 +14,6 @@ use devtab_log::read::{Filter, last_lines, line};
 use devtab_log::record::Level;
 use devtab_log::size::human;
 use std::io::{Read as _, Seek as _, SeekFrom};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -499,7 +498,7 @@ pub fn files(dir: &Path) -> Vec<(String, u64, u32)> {
                 (
                     entry.file_name().to_string_lossy().into_owned(),
                     meta.len(),
-                    meta.permissions().mode() & 0o777,
+                    devtab_companion_api::platform::mode_bits(&meta),
                 )
             })
         })
@@ -564,7 +563,9 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn doctor_names_a_log_that_is_not_private() {
+        use std::os::unix::fs::PermissionsExt as _;
         let layout = temp_layout("doctor");
         assert_eq!(doctor_checks(&layout, false)[0].level, "warn");
         std::fs::create_dir_all(layout.logs()).unwrap();

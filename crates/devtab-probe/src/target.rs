@@ -248,9 +248,16 @@ impl Target {
         .map_err(io)?;
         // `devtab-git` next to that `devtabd`, as the install makes it (a link to `devtab`): its server's git goes
         // through it unless `[server] git = "direct"`. Cargo builds no such link; it is made here when missing.
-        let devtab_git = bins.devtabd.with_file_name("devtab-git");
+        let devtab_git = bins
+            .devtabd
+            .with_file_name(devtab_companion_api::platform::exe_name("devtab-git"));
         if std::fs::symlink_metadata(&devtab_git).is_err() {
-            match std::os::unix::fs::symlink("devtab", &devtab_git) {
+            // On Windows a hard link: a symlink needs a right a person does not have by default.
+            #[cfg(unix)]
+            let made = std::os::unix::fs::symlink("devtab", &devtab_git);
+            #[cfg(windows)]
+            let made = std::fs::hard_link(bins.devtabd.with_file_name("devtab.exe"), &devtab_git);
+            match made {
                 Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
                     return Err(format!("cannot make {}: {e}", devtab_git.display()));
                 }

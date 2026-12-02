@@ -7,9 +7,8 @@
 
 use devtab_companion_api::LAUNCHD_LABEL;
 use devtab_companion_api::layout::{Layout, connect_in};
+use devtab_companion_api::platform::net::UnixStream;
 use devtab_companion_api::test_clock;
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -54,7 +53,7 @@ pub fn kickstart(layout: &Layout) -> bool {
         let _ = std::fs::write(&stamp, now.to_string());
     }
     // The user is the owner of the home folder (the relay runs as that user).
-    let Ok(uid) = std::fs::metadata(&layout.home).map(|m| m.uid()) else {
+    let Some(uid) = devtab_companion_api::platform::user_id(&layout.home) else {
         return false;
     };
     let commands = devtab_companion_api::platform::service_commands(

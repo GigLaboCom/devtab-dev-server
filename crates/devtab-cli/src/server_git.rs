@@ -17,29 +17,32 @@ use std::process::ExitCode;
 /// The name `devtab` answers to as the server's git; `packaging/install-dev.sh` makes it a link to `devtab`.
 pub const NAME: &str = "devtab-git";
 
-/// Whether this process was started as [`NAME`] (by the file name it was started by, not its target).
+/// Whether this process was started as [`NAME`] (by the file name it was started by, not its target; on Windows
+/// `devtab-git.exe`).
 pub fn invoked_as() -> bool {
-    std::env::args_os()
-        .next()
-        .is_some_and(|arg0| Path::new(&arg0).file_name() == Some(OsStr::new(NAME)))
+    std::env::args_os().next().is_some_and(|arg0| {
+        Path::new(&arg0).file_name()
+            == Some(OsStr::new(&devtab_companion_api::platform::exe_name(NAME)))
+    })
 }
 
 /// The first executable `git` in the folders of `path`, as the server's own lookup (`which git`) finds it, skipping
 /// `me` (by canonical path: a `git` that is this program under another name).
 pub fn find_git(path: &OsStr, me: Option<&Path>) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let me = me.and_then(|m| std::fs::canonicalize(m).ok());
+    let me = me.and_then(|m| devtab_companion_api::platform::canonicalize(m).ok());
+    let git = devtab_companion_api::platform::exe_name("git");
     std::env::split_paths(path)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("git"))
+        .map(|dir| dir.join(&git))
         .find(|candidate| {
             std::fs::metadata(candidate)
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                && std::fs::canonicalize(candidate).ok() != me
+                .is_ok_and(|m| devtab_companion_api::platform::is_executable(candidate, &m))
+                && devtab_companion_api::platform::canonicalize(candidate).ok() != me
         })
 }
 
 /// Runs git as above; returns only when it cannot (127: no git found, 126: it could not be run), as a shell does.
+#[cfg(unix)]
 pub fn run() -> ExitCode {
     use std::os::unix::process::CommandExt as _;
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -60,13 +63,40 @@ pub fn run() -> ExitCode {
     ExitCode::from(126)
 }
 
+/// Runs git as above. Windows has no exec: git runs as this program's child, with the same arguments, environment
+/// and standard streams, and this program ends with git's code (127: no git found, 126: it could not be run). The
+/// sweep makes no handle of this process inheritable first, so git gets only the standard ones.
+#[cfg(windows)]
+pub fn run() -> ExitCode {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let path = std::env::var_os("PATH").unwrap_or_else(|| SERVER_PATH.into());
+    let me = std::env::current_exe().ok();
+    let Some(git) = find_git(&path, me.as_deref()) else {
+        eprintln!("{NAME}: no git on PATH ({})", path.to_string_lossy());
+        return ExitCode::from(127);
+    };
+    devtab_fds::mark_all_above_stderr_close_on_exec();
+    match std::process::Command::new(&git).args(args).status() {
+        Ok(status) => ExitCode::from(
+            status
+                .code()
+                .map_or(1, |c| u8::try_from(c & 0xff).unwrap_or(1)),
+        ),
+        Err(error) => {
+            eprintln!("{NAME}: cannot run {}: {error}", git.display());
+            ExitCode::from(126)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
 
     #[test]
+    #[cfg(unix)]
     fn git_is_the_first_executable_on_path_and_never_this_program() {
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("devtab-git-find-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for sub in ["a", "b", "c"] {

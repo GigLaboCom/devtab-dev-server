@@ -179,6 +179,10 @@ pub struct HostConfig {
     /// The Native Messaging manifests written, to remove them later.
     #[serde(default)]
     pub manifests: Vec<PathBuf>,
+    /// The registry keys that name the manifest to the browsers (Windows: `HKCU\…\NativeMessagingHosts\<name>`),
+    /// to remove them later; empty on the other systems.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry_keys: Vec<String>,
 }
 
 /// Whether `id` is a Chrome extension id: 32 letters `a`–`p`.
