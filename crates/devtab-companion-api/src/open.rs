@@ -658,10 +658,7 @@ mod windows_tests {
     #[test]
     fn a_link_of_a_windows_path_reads_back_as_that_path() {
         let link = link_of(r"C:\h\a\src\main.rs", Some(3), Some(7));
-        assert_eq!(
-            link,
-            "devtab://file/C%3A/h/a/src/main.rs?line=3&column=7"
-        );
+        assert_eq!(link, "devtab://file/C%3A/h/a/src/main.rs?line=3&column=7");
         let back = parse_link(&link).unwrap();
         assert_eq!(back.path, r"C:\h\a\src\main.rs");
         assert_eq!((back.line, back.column), (Some(2), Some(6)));

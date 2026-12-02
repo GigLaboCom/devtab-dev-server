@@ -7,6 +7,8 @@
 //! (opened as that project's file), outside the projects and to a secret (refused), and a hostile link (refused by the
 //! helper). No server is needed: the supervisor runs without one.
 
+// Unix only for now: its stand-in browser and login shell are shell scripts, which Windows does not start.
+#![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -24,7 +26,6 @@ use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::test_clock;
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -47,7 +48,7 @@ fn bin(name: &str) -> Option<PathBuf> {
 fn write_exe(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(path, 0o755);
 }
 
 struct Companion {

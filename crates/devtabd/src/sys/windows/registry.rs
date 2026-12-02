@@ -426,4 +426,72 @@ mod tests {
         ));
         assert!(command_line(Path::new(r#"C:\a"b\devtab-open.exe"#), "--url").is_err());
     }
+
+    /// The person's classes, exported by the system's `reg.exe` (the whole branch, as text).
+    fn exported() -> Vec<u8> {
+        let file = std::env::temp_dir().join(format!("devtab-classes-{}.reg", std::process::id()));
+        let status = std::process::Command::new("reg.exe")
+            .args(["export", r"HKCU\Software\Classes"])
+            .arg(&file)
+            .arg("/y")
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        bytes
+    }
+
+    /// A probe, run by hand on a machine whose registry may be written (`cargo test -p devtabd --lib -- --ignored
+    /// registry`): registers both items for real, checks what Explorer would read, unregisters them and compares
+    /// the whole of `HKCU\Software\Classes` with what it was before.
+    #[test]
+    #[ignore = "writes the person's registry: a probe, run by hand"]
+    fn on_then_off_leaves_the_person_s_classes_as_they_were() {
+        use crate::sys::Registrar as _;
+        let dir =
+            std::env::temp_dir().join(format!("devtab-registry-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = dir.join(super::super::integration::OPEN_WITH_ITEM);
+        let link = dir.join(super::super::integration::LINK_ITEM);
+        for (item, description) in [
+            (
+                &open,
+                "id=dev.devtab.open\ntypes=.devtabprobea .devtabprobeb\n",
+            ),
+            (&link, "id=dev.devtab.link\nscheme=devtab\n"),
+        ] {
+            std::fs::create_dir_all(item).unwrap();
+            std::fs::write(item.join(DESCRIPTION), description).unwrap();
+            std::fs::copy(std::env::current_exe().unwrap(), helper_in(item)).unwrap();
+        }
+        let before = exported();
+        let classes = Classes;
+        assert_eq!(classes.known(&open), Some(false));
+        classes.register(&open).unwrap();
+        classes.register(&link).unwrap();
+        assert_eq!(classes.known(&open), Some(true));
+        assert_eq!(classes.known(&link), Some(true));
+        let command = default_of(
+            HKEY_CURRENT_USER,
+            &format!(r"{CLASSES}\{PROG_ID}\shell\open\command"),
+        )
+        .unwrap();
+        assert!(
+            command.ends_with(r#"devtab-open.exe" --file -- "%1""#),
+            "{command}"
+        );
+        assert!(open_writable(&format!(r"{CLASSES}\.devtabprobea\OpenWithProgids")).is_some());
+        let handlers = classes.scheme_handlers("devtab").unwrap();
+        assert!(
+            handlers.iter().any(|h| h.contains("--url -- \"%1\"")),
+            "{handlers:?}"
+        );
+        classes.unregister(&open).unwrap();
+        classes.unregister(&link).unwrap();
+        assert_eq!(classes.known(&open), Some(false));
+        assert!(exported() == before, "HKCU\\Software\\Classes changed");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

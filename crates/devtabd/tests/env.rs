@@ -15,7 +15,9 @@
 
 mod common;
 
-use common::{Harness, fake_shell};
+use common::Harness;
+#[cfg(unix)]
+use common::fake_shell;
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use serde_json::{Value, json};
 
@@ -31,6 +33,7 @@ fn every_file(dir: &std::path::Path, out: &mut String) {
 }
 
 #[test]
+#[cfg(unix)] // the stand-in login shell is a shell script
 fn only_the_named_variables_are_kept_and_the_shell_runs_at_home() {
     let h = Harness::new("env");
     let shell_dir = h.dir.path().join("shell");
@@ -98,6 +101,7 @@ fn only_the_named_variables_are_kept_and_the_shell_runs_at_home() {
 }
 
 #[test]
+#[cfg(unix)] // the stand-in login shell is a shell script
 fn a_shell_that_does_not_finish_is_stopped_with_what_it_started() {
     let h = Harness::new("env-timeout");
     let shell_dir = h.dir.path().join("shell");
@@ -156,7 +160,7 @@ fn no_known_shell_and_a_shell_that_prints_nothing_are_failures() {
     std::fs::create_dir_all(&dir).unwrap();
     let silent = dir.join("sh");
     std::fs::write(&silent, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&silent, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    common::set_mode(&silent, 0o755);
     h.sup.set_login_shell(Some(silent));
     let AdminResponse::Error { message, .. } = h.admin_no_tty(AdminRequest::EnvCapture, None)
     else {
@@ -166,6 +170,7 @@ fn no_known_shell_and_a_shell_that_prints_nothing_are_failures() {
 }
 
 #[test]
+#[cfg(unix)] // the stand-in login shell is a shell script
 fn the_page_s_request_needs_the_window_and_runs_nothing_without_it() {
     let h = Harness::new("env-page");
     let shell_dir = h.dir.path().join("shell");

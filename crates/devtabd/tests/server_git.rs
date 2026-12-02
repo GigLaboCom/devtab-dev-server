@@ -80,11 +80,7 @@ fn parent() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(
-        stand_in.join("git"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
+    common::set_mode(stand_in.join("git"), 0o755);
     // Built next to devtabd: `devtab`, and its link `devtab-git`.
     let devtab_git = common::devtab_git();
 

@@ -250,8 +250,8 @@ fn the_person_reads_where_from_what_and_what_the_repository_runs() {
     let elsewhere = h.dir.path().join("elsewhere");
     let tricky = repo(&elsewhere, "a\u{202E}gnp.exe");
     let zero_width = repo(&elsewhere, "sh\u{200B}op");
-    std::os::unix::fs::symlink(&tricky, elsewhere.join("plain-link")).unwrap();
-    std::os::unix::fs::symlink(&zero_width, elsewhere.join("plain-link-2")).unwrap();
+    common::symlink(&tricky, elsewhere.join("plain-link")).unwrap();
+    common::symlink(&zero_width, elsewhere.join("plain-link-2")).unwrap();
     scripted.push(Step::Answer(Outcome::YES));
     for path in [
         tricky.clone(),
@@ -266,6 +266,7 @@ fn the_person_reads_where_from_what_and_what_the_repository_runs() {
 }
 
 #[test]
+#[cfg(unix)] // the stand-in login shell is a shell script
 fn the_capture_box_and_a_page_s_capture_after_the_window() {
     let h = Harness::new("capture-box");
     let shell = common::fake_shell(
@@ -313,7 +314,7 @@ fn the_terminal_s_question_travels_as_confirm_frames() {
     use devtab_companion_api::frames::{read_frame, write_frame};
     use devtabd::confirm::TtyConfirmer;
     use devtabd::confirm::tty::AdminPrompter;
-    use std::os::unix::net::UnixStream;
+    use devtabd::sys::UnixStream;
     let h = Harness::new("tty-frames");
     for (typed, expected) in [("nope", "confirmation-declined"), ("repo", "ok")] {
         let (supervisor_end, mut devtab_end) = UnixStream::pair().unwrap();

@@ -84,15 +84,21 @@ fn env_for(dir: &Path) -> ServerEnv {
 /// `devtab-git` as the install makes it (a link named so to the built `devtab`, next to this crate's helper), in
 /// `dir`: the server's git through it (D52).
 fn devtab_git_in(dir: &Path) -> PathBuf {
-    let devtab = server().with_file_name("devtab");
+    let devtab = server().with_file_name(format!("devtab{}", std::env::consts::EXE_SUFFIX));
     assert!(
         devtab.is_file(),
         "{} is not built: run the workspace's tests (`cargo test --workspace`) or `cargo build -p devtab-cli` first",
         devtab.display()
     );
-    let link = dir.join("bin/devtab-git");
+    let link = dir
+        .join("bin")
+        .join(format!("devtab-git{}", std::env::consts::EXE_SUFFIX));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
+    // On Windows a hard link: a symlink needs a right a person does not have by default.
+    #[cfg(unix)]
     std::os::unix::fs::symlink(devtab, &link).unwrap();
+    #[cfg(windows)]
+    std::fs::hard_link(devtab, &link).unwrap();
     link
 }
 
@@ -567,7 +573,10 @@ fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
         }
         if made.is_none_or(|m| m.elapsed() >= Duration::from_secs(2)) {
             let _ = std::fs::remove_file(&link);
+            #[cfg(unix)]
             std::os::unix::fs::symlink("../../outside/secret.txt", &link).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(r"..\..\outside\secret.txt", &link).unwrap();
             made = Some(Instant::now());
         }
         false

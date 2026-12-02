@@ -98,7 +98,10 @@ pub fn fixture(dir: &Path) -> PathBuf {
 /// next to `devtabd`). A supervisor built inside a test runs its server there, not in the test's process: the server's
 /// library keeps state for the whole process, and the tests of one file share a process.
 pub fn test_server() -> PathBuf {
-    let program = Path::new(env!("CARGO_BIN_EXE_devtabd")).with_file_name("devtab-server-stdio");
+    let program = Path::new(env!("CARGO_BIN_EXE_devtabd")).with_file_name(format!(
+        "devtab-server-stdio{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     assert!(
         program.is_file(),
         "{} is not built: run the workspace's tests (`cargo test --workspace`) or `cargo build -p devtab-server` first",
@@ -113,14 +116,20 @@ pub fn test_server() -> PathBuf {
 pub fn devtab_git() -> PathBuf {
     let devtabd = Path::new(env!("CARGO_BIN_EXE_devtabd"));
     assert!(
-        devtabd.with_file_name("devtab").is_file(),
+        devtabd
+            .with_file_name(format!("devtab{}", std::env::consts::EXE_SUFFIX))
+            .is_file(),
         "devtab is not built next to devtabd: run the workspace's tests (`cargo test --workspace`) or `cargo build -p \
          devtab-cli` first"
     );
-    let link = devtabd.with_file_name("devtab-git");
+    let link = devtabd.with_file_name(format!("devtab-git{}", std::env::consts::EXE_SUFFIX));
     if std::fs::symlink_metadata(&link).is_err() {
-        // Relative, as packaging/install-dev.sh makes it; another test making it at the same moment is as good.
+        // Relative, as packaging/install-dev.sh makes it; another test making it at the same moment is as good. On
+        // Windows a hard link, as packaging/install-dev.ps1 makes it.
+        #[cfg(unix)]
         let _ = std::os::unix::fs::symlink("devtab", &link);
+        #[cfg(windows)]
+        let _ = std::fs::hard_link(devtabd.with_file_name("devtab.exe"), &link);
     }
     link
 }
@@ -270,8 +279,8 @@ impl FakeServer {
                     .ok()
                     .zip(std::fs::metadata(from.as_path()).ok())
                     .is_some_and(|(a, b)| {
-                        std::os::unix::fs::MetadataExt::ino(&a)
-                            == std::os::unix::fs::MetadataExt::ino(&b)
+                        devtabd::sys::file_id(to.as_path(), &a)
+                            == devtabd::sys::file_id(from.as_path(), &b)
                     });
                 if std::fs::symlink_metadata(to.as_path()).is_ok() && !same {
                     Err(already_exists())
@@ -813,6 +822,7 @@ pub fn repo(dir: &Path, rel: &str) -> PathBuf {
 
 /// A stand-in login shell: exports what `rc` holds (a secret among them), records its working folder in
 /// `pwd`, then runs the companion's `-ilc` script — the real login shell never runs in a test.
+#[cfg(unix)]
 pub fn fake_shell(dir: &Path, rc: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
@@ -1050,6 +1060,10 @@ pub const AGENT_FILE: &str = "Library/LaunchAgents/com.example.test.plist";
 #[allow(dead_code)]
 #[cfg(target_os = "linux")]
 pub const AGENT_FILE: &str = ".config/autostart/com.example.test.desktop";
+#[allow(dead_code)]
+#[cfg(target_os = "windows")]
+pub const AGENT_FILE: &str =
+    "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/example.cmd";
 
 /// A file of Chrome's default profile, relative to the home folder, where this system keeps it.
 #[allow(dead_code)]
@@ -1067,3 +1081,40 @@ pub const STAT_MODE: &str = "stat -f '%Lp'";
 #[allow(dead_code)]
 #[cfg(target_os = "linux")]
 pub const STAT_MODE: &str = "stat -c '%a'";
+
+/// The mode bits of a file, from a shell script: Git for Windows's `stat` is GNU's.
+#[allow(dead_code)]
+#[cfg(target_os = "windows")]
+pub const STAT_MODE: &str = "stat -c '%a'";
+
+/// A symlink at `link` to `target` (a file or a folder; on Windows the kind is the target's, and making one needs
+/// the right to: an administrator or developer mode).
+#[allow(dead_code)]
+pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    let (target, link) = (target.as_ref(), link.as_ref());
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    {
+        let resolved = link
+            .parent()
+            .map_or_else(|| target.to_path_buf(), |p| p.join(target));
+        if resolved.is_dir() {
+            devtabd::sys::symlink_dir(target, link)
+        } else {
+            devtabd::sys::symlink_file(target, link)
+        }
+    }
+}
+
+/// Gives the file at `path` the permission bits `mode` (on Windows only "read-only").
+#[allow(dead_code)]
+pub fn set_mode(path: impl AsRef<Path>, mode: u32) {
+    devtabd::sys::set_mode(path.as_ref(), mode).unwrap();
+}
+
+/// The permission bits of a file (`mode & 0o777`; on Windows 0o444 or 0o644).
+#[allow(dead_code)]
+pub fn mode_bits(path: impl AsRef<Path>) -> u32 {
+    devtabd::sys::mode_of(&std::fs::metadata(path).unwrap()) & 0o777
+}

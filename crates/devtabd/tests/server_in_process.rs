@@ -140,7 +140,7 @@ fn main() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    common::set_mode(&git, 0o755);
     let mut vars = devtabd::server_env(&layout, None).vars();
     vars.push(("OPENIDEA_GIT", git.to_string_lossy().into_owned()));
     assert!(devtabd::sys::replace_environment(&vars));

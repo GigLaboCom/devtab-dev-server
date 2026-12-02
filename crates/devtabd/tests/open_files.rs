@@ -21,7 +21,7 @@ mod common;
 use common::{Harness, PROJECT, Page};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use serde_json::{Value, json};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
 use std::path::{Path, PathBuf};
 
 const EXT: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
@@ -232,7 +232,7 @@ fn without_a_page_the_opening_waits_and_a_page_that_connects_later_asks_for_it()
 fn reading_saving_and_a_conflict_keep_the_file_s_byte_order_mark_line_ends_and_permissions() {
     let h = harness("open-save");
     let note = file(&h, "notes/crlf.txt", b"\xEF\xBB\xBFfirst\r\nsecond\r\n");
-    std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o640)).unwrap();
+    common::set_mode(&note, 0o640);
     let page = focused_page(&h);
     let id = open_and_claim(&h, &page, &note)["file"]
         .as_str()
@@ -254,10 +254,9 @@ fn reading_saving_and_a_conflict_keep_the_file_s_byte_order_mark_line_ends_and_p
         std::fs::read(&note).unwrap(),
         b"\xEF\xBB\xBFfirst\r\nsecond\r\nthird\r\n"
     );
-    assert_eq!(
-        std::fs::metadata(&note).unwrap().permissions().mode() & 0o777,
-        0o640
-    );
+    // The file's permission bits are kept (Windows has only "read-only").
+    #[cfg(unix)]
+    assert_eq!(common::mode_bits(&note), 0o640);
     assert_eq!(read(&page, &id)["hash"], saved["hash"]);
     // Nothing else was left in the folder (the temporary file was renamed over the file).
     let names: Vec<String> = std::fs::read_dir(note.parent().unwrap())
@@ -370,7 +369,7 @@ fn secrets_and_symlinks_to_secrets_are_read_only() {
         .join("notes.txt");
     std::fs::write(&state, b"state\n").unwrap();
     let link = h.home().join("notes/innocent.txt");
-    std::os::unix::fs::symlink(&key, &link).unwrap();
+    common::symlink(&key, &link).unwrap();
     let browser = file(&h, &common::chrome_file("Bookmarks"), b"{}\n");
     for path in [&key, &env, &state, &link, &browser] {
         let claimed = open_and_claim(&h, &page, path);
@@ -624,7 +623,7 @@ fn a_file_replaced_moved_or_turned_into_a_symlink_falls_to_read_only_until_opene
         .to_owned();
     let sbase = read(&page, &sid)["hash"].as_str().unwrap().to_owned();
     std::fs::remove_file(&s).unwrap();
-    std::os::unix::fs::symlink(&key, &s).unwrap();
+    common::symlink(&key, &s).unwrap();
     assert_eq!(
         page.code("openFile.read", json!({"file": sid})),
         "not-found"
@@ -679,7 +678,7 @@ fn the_file_s_own_limits_binary_too_large_not_utf8_and_read_only_on_disk() {
     assert_eq!(text["encoding"], "windows-1252");
     // Read-only on disk.
     let locked = file(&h, "notes/locked.txt", b"x\n");
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o444)).unwrap();
+    common::set_mode(&locked, 0o444);
     let claimed = open_and_claim(&h, &page, &locked);
     assert_eq!(claimed["reason"], "read-only-file");
     // Asked read-only, then opened again without: writable.
@@ -809,7 +808,7 @@ fn a_file_inside_an_added_project_opens_as_the_project_s_file() {
     assert_eq!(page.result("openFile.list", json!({})), json!([]));
     // Through a symlink into the project too.
     let link = h.home().join("app-link.txt");
-    std::os::unix::fs::symlink(h.root.join("src/app.txt"), &link).unwrap();
+    common::symlink(h.root.join("src/app.txt"), &link).unwrap();
     assert_eq!(h.opened(&link)["target"], "project");
     // Never anything under .git.
     assert_eq!(
@@ -1034,7 +1033,10 @@ fn the_open_file_list_survives_a_restart_of_the_supervisor() {
     let stored = std::fs::read_to_string(h.sup.layout.open_files()).unwrap();
     assert!(stored.contains(&id));
     assert_eq!(
-        std::fs::metadata(h.sup.layout.open_files()).unwrap().mode() & 0o777,
+        devtabd::sys::privacy_mode(
+            &h.sup.layout.open_files(),
+            &std::fs::metadata(h.sup.layout.open_files()).unwrap()
+        ),
         0o600
     );
     let again = devtabd::open_files::OpenFiles::new(h.sup.layout.open_files());

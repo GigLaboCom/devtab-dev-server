@@ -301,7 +301,7 @@ fn a_symlink_out_of_the_project_is_outside_and_one_into_git_is_protected() {
         );
     }
     // A folder symlink out, and a path through it.
-    std::os::unix::fs::symlink("../outside", h.root.join("dir-out")).unwrap();
+    common::symlink("../outside", h.root.join("dir-out")).unwrap();
     assert_eq!(path_call(&h, "tree.list", "dir-out"), "outside-project");
     assert_eq!(
         path_call(&h, "file.read", "dir-out/secret.txt"),
@@ -428,7 +428,7 @@ fn reads_are_rate_limited_for_the_whole_supervisor() {
 #[test]
 fn history_of_a_symlink_is_never_served_even_when_the_server_has_it() {
     let h = Harness::new("history");
-    std::os::unix::fs::symlink("../../outside/secret.txt", h.root.join("docs/k")).unwrap();
+    common::symlink("../../outside/secret.txt", h.root.join("docs/k")).unwrap();
     let root = h.root.clone();
     h.server.set_answer(move |c| {
         Ok(match c {
@@ -1588,7 +1588,7 @@ mod writes {
     fn symlinks_are_never_written_through_or_to() {
         let h = Harness::mine("w-link");
         with_trash(&h);
-        std::os::unix::fs::symlink("../outside", h.root.join("out-dir")).unwrap();
+        common::symlink("../outside", h.root.join("out-dir")).unwrap();
         let outside = std::fs::read(h.dir.path().join("outside/secret.txt")).unwrap();
         // The entry itself a symlink (inside, outside, into .git).
         for path in ["link-in", "link-out", "link-git"] {
@@ -2115,7 +2115,7 @@ mod writes {
                 // Between the check and the write the folder turns into a symlink leading out: the server's
                 // atomic write follows it.
                 std::fs::rename(root.join("docs"), root.join("docs.moved")).unwrap();
-                std::os::unix::fs::symlink(&outside, root.join("docs")).unwrap();
+                common::symlink(&outside, root.join("docs")).unwrap();
             }
             server
                 .write_answer(c)
@@ -2282,17 +2282,16 @@ mod writes {
 
     #[test]
     fn a_read_only_file_is_not_changed() {
-        use std::os::unix::fs::PermissionsExt;
         let h = Harness::mine("w-readonly");
         let file = h.root.join("src/new.txt");
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        common::set_mode(&file, 0o444);
         let e = h.error(
             "file.save",
             json!({"project": PROJECT, "path": "src/new.txt", "baseHash": hash(&h, "src/new.txt"), "text": "x\n"}),
         );
         assert_eq!(e.code, ErrorCode::ProtectedPath);
         assert_eq!(e.data.unwrap()["rule"], "read-only-file");
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        common::set_mode(&file, 0o644);
         assert_eq!(std::fs::read(&file).unwrap(), b"not yet in git\n");
     }
 
@@ -2765,7 +2764,7 @@ mod history {
         assert!(r["before"].is_null());
         // A symlink seen at the path: nothing of the server's is served for it once it is gone.
         std::fs::remove_file(h.root.join("notes.txt")).unwrap();
-        std::os::unix::fs::symlink("../outside/secret.txt", h.root.join("notes.txt")).unwrap();
+        common::symlink("../outside/secret.txt", h.root.join("notes.txt")).unwrap();
         created(&h, &["notes.txt"]);
         h.sup.run_history_jobs();
         std::fs::remove_file(h.root.join("notes.txt")).unwrap();
@@ -3073,7 +3072,6 @@ mod history {
         h.sup.run_history_jobs();
         assert_eq!(h.sup.snapshots.points(PROJECT).len(), points.len());
         // Every copy is a private file in a private folder.
-        use std::os::unix::fs::PermissionsExt;
         let store = h
             .home()
             .join(devtab_companion_api::platform::STATE_IN_HOME)
@@ -3082,7 +3080,7 @@ mod history {
         let mut stack = vec![store];
         while let Some(dir) = stack.pop() {
             assert_eq!(
-                std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                devtabd::sys::privacy_mode(&dir, &std::fs::metadata(&dir).unwrap()),
                 0o700
             );
             for e in std::fs::read_dir(&dir).unwrap().flatten() {
@@ -3091,7 +3089,7 @@ mod history {
                     stack.push(e.path());
                 } else {
                     assert_eq!(
-                        m.permissions().mode() & 0o777,
+                        devtabd::sys::privacy_mode(&e.path(), &m),
                         0o600,
                         "{}",
                         e.path().display()

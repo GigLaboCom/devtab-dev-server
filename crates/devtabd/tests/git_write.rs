@@ -26,7 +26,6 @@ use common::{Harness, PROJECT, git_ok, plain_git};
 use devtab_companion_api::envelope::ServerFrame;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 fn hex(bytes: &[u8]) -> String {
@@ -86,7 +85,7 @@ fn app_hunks(h: &Harness) {
 fn hook(root: &Path, name: &str, body: &str) {
     let path = root.join(".git/hooks").join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&path, 0o755);
 }
 
 fn no_hooks(root: &Path) {
@@ -674,7 +673,7 @@ fn a_hook_finds_a_tool_on_the_captured_path_and_the_doctor_says_what_is_missing(
     // A captured PATH with the tool on it.
     let tool = tools.join("faketool");
     std::fs::write(&tool, "#!/bin/sh\necho faketool ran\n").unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&tool, 0o755);
     devtabd::state::lock(&h.sup.config).env = Some(devtabd::config::CapturedEnv {
         captured_ms: 1_700_000_000_000,
         path: vec![
@@ -919,7 +918,7 @@ fn signing_that_fails_is_signing_failed_and_commits_nothing() {
         "#!/bin/sh\necho 'fake gpg: no secret key' >&2\nexit 2\n",
     )
     .unwrap();
-    std::fs::set_permissions(&gpg, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&gpg, 0o755);
     git_ok(&root, &["config", "commit.gpgSign", "true"]);
     git_ok(&root, &["config", "gpg.program", gpg.to_str().unwrap()]);
     git_ok(&root, &["config", "user.signingKey", "TESTKEY"]);
@@ -960,7 +959,7 @@ fn ssh_signing_that_fails_is_signing_failed_and_commits_nothing() {
         "#!/bin/sh\ncat > /dev/null\necho \"Couldn't find key in agent?\" >&2\nexit 255\n",
     )
     .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&program, 0o755);
     git_ok(&root, &["config", "gpg.format", "ssh"]);
     git_ok(&root, &["config", "commit.gpgSign", "true"]);
     git_ok(
@@ -1525,7 +1524,7 @@ fn a_hostile_repository_configuration_runs_nothing_outside_add_and_the_commit() 
             format!("#!/bin/sh\ntouch '{}/{name}'\ncat\n", marks.display()),
         )
         .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::set_mode(&p, 0o755);
         p.to_string_lossy().into_owned()
     };
     for (key, name) in [

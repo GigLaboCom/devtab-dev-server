@@ -3,6 +3,8 @@
 //! as loaded), browser profile folders under the temporary home, a stand-in menu bar program in the state folder's
 //! `bin/`. Nothing here touches the real launchd, browsers or `~/Library`.
 
+// Unix only for now: its stand-in programs (the service manager, a login shell, git) are shell scripts; Windows runs its own tests of the same code paths elsewhere.
+#![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

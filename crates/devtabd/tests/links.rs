@@ -23,9 +23,9 @@ use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::open::{OpenAnswer, link_of};
 use devtabd::confirm::scripted::Step;
 use devtabd::confirm::{Asked, Origin, Outcome, ScriptedConfirmer};
+use devtabd::sys::UnixStream;
 use serde_json::{Value, json};
 use std::io::Write as _;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -430,16 +430,16 @@ fn a_symlink_is_judged_by_its_target_and_its_name_and_a_swap_during_the_window_o
     let key = note(&h, ".ssh/id_rsa", "KEY\n");
     let innocent = h.home().join("notes/innocent.txt");
     std::fs::create_dir_all(innocent.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(&key, &innocent).unwrap();
+    common::symlink(&key, &innocent).unwrap();
     assert_eq!(refusal(&link(&h, &to(&innocent))).0, "not-found");
     let plain = note(&h, "notes/plain.txt", "plain\n");
     let named_env = h.home().join("notes/.env");
-    std::os::unix::fs::symlink(&plain, &named_env).unwrap();
+    common::symlink(&plain, &named_env).unwrap();
     assert_eq!(refusal(&link(&h, &to(&named_env))).0, "not-found");
     assert!(confirmer.shown().is_empty());
     // A symlink to a plain file: the window shows where it leads.
     let alias = h.home().join("notes/alias.txt");
-    std::os::unix::fs::symlink(&plain, &alias).unwrap();
+    common::symlink(&plain, &alias).unwrap();
     let (_, display, mode, _) = opened(&link(&h, &to(&alias)));
     assert_eq!(
         (display.as_str(), mode.as_str()),
@@ -463,7 +463,7 @@ fn a_symlink_is_judged_by_its_target_and_its_name_and_a_swap_during_the_window_o
     client.shutdown(std::net::Shutdown::Write).unwrap();
     assert!(confirmer.wait_until_waiting(common::PATIENCE));
     std::fs::remove_file(&other).unwrap();
-    std::os::unix::fs::symlink(&key, &other).unwrap();
+    common::symlink(&key, &other).unwrap();
     confirmer.release(Outcome::YES);
     let mut answers = Vec::new();
     while let Ok(Some(f)) = read_frame(&mut client, 1 << 20) {

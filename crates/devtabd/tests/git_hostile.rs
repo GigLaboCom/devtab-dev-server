@@ -25,7 +25,6 @@ use devtabd::config::{Config, ProjectEntry};
 use devtabd::server::{ServerApi, ServerManager};
 use devtabd::state::Supervisor;
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -55,7 +54,7 @@ fn hostile(dir: &Path, root: &Path, marks: &Path) {
             format!("#!/bin/sh\ntouch '{}/{name}'\ncat\n", marks.display()),
         )
         .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::set_mode(&p, 0o755);
         p.to_string_lossy().into_owned()
     };
     for (key, name) in [
@@ -88,7 +87,7 @@ fn hostile(dir: &Path, root: &Path, marks: &Path) {
             format!("#!/bin/sh\ntouch '{}/hook-{name}'\n", marks.display()),
         )
         .unwrap();
-        std::fs::set_permissions(&h, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::set_mode(&h, 0o755);
     }
     git_ok(root, &["config", "core.hooksPath", hooks.to_str().unwrap()]);
     std::fs::write(root.join(".git/info/attributes"), "* filter=x diff=x\n").unwrap();

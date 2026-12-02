@@ -17,8 +17,8 @@
 )] // test code
 
 use devtab_server_client::stdio::child_command;
+use devtabd::sys::{UnixListener, UnixStream};
 use std::io::Read as _;
-use std::os::unix::net::{UnixListener, UnixStream};
 
 #[test]
 fn a_child_sees_only_stdin_stdout_and_stderr() {

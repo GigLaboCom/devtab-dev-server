@@ -4,6 +4,8 @@
 //! A wrong origin is refused before anything else. `launchctl` is a stand-in that records its arguments (debug
 //! builds only take `DEVTAB_LAUNCHCTL`).
 
+// Unix only for now: the stand-in service manager is a shell script.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code
 
 use devtab_companion_api::envelope::ServerFrame;

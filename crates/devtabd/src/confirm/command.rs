@@ -68,6 +68,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
 
+    #[cfg(unix)]
     fn request() -> Request {
         Request {
             origin: Origin::Link,

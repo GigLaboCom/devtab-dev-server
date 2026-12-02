@@ -24,12 +24,11 @@ use devtab_companion_api::admin::{
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::open::OpenAnswer;
 use devtabd::integration::{IntegrationRoots, IntegrationSystem};
+use devtabd::sys::UnixStream;
 use devtabd::sys::{Registrar, integration as item};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -371,7 +370,7 @@ fn a_file_of_a_type_not_accepted_is_refused_in_a_sentence() {
     let py = note(&h, "notes/a.py", "print(1)\n");
     assert_eq!(refusal(&ask(&h, py.to_str().unwrap())).0, "not-accepted");
     // A symlink is judged by its target.
-    std::os::unix::fs::symlink(&png, h.home().join("notes/looks.md")).unwrap();
+    common::symlink(&png, h.home().join("notes/looks.md")).unwrap();
     assert_eq!(
         refusal(&ask(&h, h.home().join("notes/looks.md").to_str().unwrap())).0,
         "not-accepted"
@@ -515,10 +514,10 @@ fn the_mode_follows_the_places_as_for_a_person_s_own_opening() {
         .unwrap();
     assert_eq!(entry["executes"], json!(true));
     let ro = note(&h, "notes/ro.md", "r\n");
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
+    common::set_mode(&ro, 0o444);
     assert_eq!(mode_of(&ro), ("read".into(), Some("read-only-file".into())));
     // A symlink to a secret: the rules of the target.
-    std::os::unix::fs::symlink(&key, h.home().join("notes/k.md")).unwrap();
+    common::symlink(&key, h.home().join("notes/k.md")).unwrap();
     assert_eq!(
         mode_of(&h.home().join("notes/k.md")),
         ("read".into(), Some("secret".into()))
@@ -551,7 +550,7 @@ fn with_no_page_the_browser_is_started_and_its_page_claims() {
         ));
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&exe, 0o755);
     let page = Mutex::new(h.page(9, Some(EXT)));
     let claimed = Arc::new(Mutex::new(None));
     let out = claimed.clone();
@@ -680,7 +679,7 @@ fn assembled_one(dir: &Path, name: &str, id: &str, plist: &str) -> PathBuf {
     std::fs::write(app.join("Contents/PkgInfo"), "APPL????").unwrap();
     let exe = app.join("Contents/MacOS/devtab-open");
     std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&exe, 0o755);
     app
 }
 
@@ -754,7 +753,7 @@ fn tree(root: &Path) -> BTreeMap<String, (u32, Vec<u8>)> {
             }
             let meta = std::fs::symlink_metadata(&p).unwrap();
             let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
-            let mode = meta.permissions().mode() & 0o7777;
+            let mode = devtabd::sys::mode_of(&meta);
             if meta.is_dir() {
                 out.insert(format!("{rel}/"), (mode, Vec::new()));
                 walk(root, &p, state, out);
@@ -837,12 +836,9 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
         .join(item::ASSEMBLED_IN)
         .join(item::OPEN_WITH_ITEM);
     assert_eq!(tree(&placed), placed_tree(&source, &placed));
+    #[cfg(unix)]
     assert_eq!(
-        std::fs::metadata(item::helper_in(&placed))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
+        common::mode_bits(item::helper_in(&placed)),
         0o755
     );
     assert_eq!(item::item_id(&placed).as_deref(), Some(item::OPEN_WITH_ID));
@@ -876,11 +872,10 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
             .unwrap();
     assert_eq!(record["open_with"]["created"], json!(created_by_on));
     assert_eq!(
-        std::fs::metadata(h.sup.layout.integration())
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
+        devtabd::sys::privacy_mode(
+            &h.sup.layout.integration(),
+            &std::fs::metadata(h.sup.layout.integration()).unwrap()
+        ),
         0o600
     );
     // The placed helper is one `open.sock` accepts.

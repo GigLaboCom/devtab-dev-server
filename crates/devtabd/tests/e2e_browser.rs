@@ -2,6 +2,8 @@
 //! `devtabd`, `devtabd` to the server inside it on the fixture. Who may connect (S2), the connection limit (S16), the
 //! empty trust list, and a server that fails: `devtabd` ends (D51) and the page is told.
 
+// Unix only for now: its stand-in browsers and login shell are shell scripts, which Windows does not start.
+#![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -90,11 +92,7 @@ impl Companion {
         if !stand_in.join("launchctl").exists() {
             std::fs::create_dir_all(&stand_in).unwrap();
             std::fs::write(stand_in.join("launchctl"), "#!/bin/sh\nexit 1\n").unwrap();
-            std::fs::set_permissions(
-                stand_in.join("launchctl"),
-                std::os::unix::fs::PermissionsExt::from_mode(0o755),
-            )
-            .unwrap();
+            common::set_mode(stand_in.join("launchctl"), 0o755);
         }
         let out = Command::new(bin("devtab").unwrap())
             .args(args)
@@ -733,7 +731,7 @@ fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
         .or_else(|_| std::fs::copy(env!("CARGO_BIN_EXE_devtabd"), &devtabd).map(drop))
         .unwrap();
     #[cfg(not(target_os = "linux"))]
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_devtabd"), &devtabd).unwrap();
+    common::symlink(env!("CARGO_BIN_EXE_devtabd"), &devtabd).unwrap();
     let daemon = spawn_devtabd_at(&devtabd, dir.path(), &home, &[]);
     let mut c = Companion {
         dir,
@@ -808,7 +806,7 @@ fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
     );
 
     // devtab-git back next to it and the setting too: through it again after a restart.
-    std::os::unix::fs::symlink(bin("devtab").unwrap(), alone.join("devtab-git")).unwrap();
+    common::symlink(bin("devtab").unwrap(), alone.join("devtab-git")).unwrap();
     let (code, back) = c.devtab(&["server", "git", "--use", "devtab-git"], &here);
     assert_eq!(code, 0, "{back}");
     c.halt();

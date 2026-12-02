@@ -25,7 +25,6 @@ use devtab_companion_api::admin::AdminRequest;
 use devtab_companion_api::envelope::ServerFrame;
 use devtabd::confirm::{Outcome, ScriptedConfirmer};
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,7 +51,7 @@ fn bare(h: &Harness, name: &str) -> (PathBuf, String) {
 fn hook(root: &Path, name: &str, body: &str) {
     let path = root.join(".git/hooks").join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&path, 0o755);
 }
 
 fn rev(dir: &Path, what: &str) -> Option<String> {
@@ -492,7 +491,7 @@ fn a_push_that_is_not_a_fast_forward_is_rejected_and_nothing_goes() {
         "#!/bin/sh\necho 'the server says no' >&2\nexit 1\n",
     )
     .unwrap();
-    std::fs::set_permissions(&receive, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&receive, 0o755);
     git_ok(&h.root, &["checkout", "-q", "-b", "feature"]);
     h.clock.advance(10_000);
     let e = error(push(&h).0);
@@ -632,7 +631,7 @@ fn a_push_that_wants_to_ask_is_push_needs_input_and_nothing_can_ask() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&ssh, 0o755);
     git_ok(
         &h.root,
         &["config", "core.sshCommand", &ssh.display().to_string()],
@@ -959,7 +958,7 @@ fn git_outgoing_runs_nothing_a_repository_s_configuration_names() {
             format!("#!/bin/sh\ntouch '{}/{name}'\ncat\n", marks.display()),
         )
         .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::set_mode(&p, 0o755);
         p.to_string_lossy().into_owned()
     };
     for (key, name) in [
