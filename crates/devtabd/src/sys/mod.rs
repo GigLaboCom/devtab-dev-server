@@ -25,7 +25,7 @@
 //! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers |
 //! | `launch`, `notify`, `take_notifications`, `recorded_notifications` | starting a browser; telling the person (on macOS through the menu bar program's bundle, which takes the messages with `menu-bar`) |
 //! | `integration`, [`Registrar`] | the system's entries ("Open With", links): the helpers' items, where `devtab integrate on` puts them, the registrar that tells the system about them and lists who else claims the companion's scheme |
-//! | `UnixListener`, `UnixStream`, `bind_socket`, `is_socket` | the local sockets: the system's unix sockets (on Windows those of Windows 10 1803 and later), a listener made private and not inherited, whether an entry is one |
+//! | `UnixListener`, `UnixStream`, `bind_socket`, `is_socket`, `end_refused` | the local sockets: the system's unix sockets (on Windows those of Windows 10 1803 and later), a listener made private and not inherited, whether an entry is one, the end of a connection refused before its request was read |
 //! | `spawn` | starts a child set up by `new_process_group` or `new_session` (on Windows its job object is made here) |
 //! | `MetadataExt`, `file_id`, `file_id_of`, `runs_as_hook`, `TEMP_VARIABLES`, `DEFAULT_TEMP`, `mtime_parts`, `writable_by_me`, `keep_permissions`, `set_mode`, `mode_of`, `is_executable`, `executable_name` | about one file: its identity (volume, number), when it changed, whether the person may write it, its permission bits, whether it runs |
 //! | `make_private_dir`, `make_private_file`, `privacy_mode`, `open_private`, `create_dir_with_mode` | files and folders only this user may open (0700 / 0600; on Windows a private access list the state folder's files inherit) |
@@ -62,10 +62,10 @@ use windows as each;
 
 pub use each::{
     DEFAULT_TEMP, MetadataExt, PATH_SEPARATOR, TEMP_VARIABLES, UnixListener, UnixStream,
-    bind_socket, create_dir_with_mode, executable_name, file_id, file_id_of, is_executable,
-    is_socket, keep_permissions, make_private_dir, make_private_file, mode_of, mtime_parts,
-    open_private, owner_uid, privacy_mode, random_bytes, runs_as_hook, set_mode, spawn,
-    symlink_dir, symlink_file, writable_by_me,
+    bind_socket, create_dir_with_mode, end_refused, executable_name, file_id, file_id_of,
+    is_executable, is_socket, keep_permissions, make_private_dir, make_private_file, mode_of,
+    mtime_parts, open_private, owner_uid, privacy_mode, random_bytes, runs_as_hook, set_mode,
+    spawn, symlink_dir, symlink_file, writable_by_me,
 };
 #[cfg(target_os = "macos")]
 use macos as imp;

@@ -92,6 +92,27 @@ use windows_sys::Win32::System::WindowsProgramming::{
 
 pub use devtab_companion_api::platform::net::{UnixListener, UnixStream};
 
+/// The most a refused connection's peer may still send before it is closed (more than one request may hold).
+const MOST_DROPPED: usize = 1 << 20;
+
+/// Ends a connection refused before what the peer sent was read, after its last answer: Windows resets a socket
+/// closed with unread data, and the reset drops what the peer had not read yet — the answer. So the writing side is
+/// shut (the peer reads the answer, then the end), and what the peer sent is read and dropped until it closes its
+/// side: at most [`MOST_DROPPED`] bytes, a wait of at most five seconds for each read.
+pub fn end_refused(stream: &mut UnixStream) {
+    use std::io::Read as _;
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let mut dropped = [0u8; 4096];
+    let mut left = MOST_DROPPED;
+    while left > 0 {
+        match stream.read(&mut dropped) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => left = left.saturating_sub(n),
+        }
+    }
+}
+
 /// What separates the folders of `PATH`.
 pub const PATH_SEPARATOR: &str = ";";
 

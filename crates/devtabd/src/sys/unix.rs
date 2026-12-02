@@ -28,6 +28,10 @@ pub fn bind_socket(name: &str) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// Ends a connection refused before what the peer sent was read, after its last answer: nothing to do here (a unix
+/// socket closed with unread data still lets the peer read what was written to it).
+pub fn end_refused(_stream: &mut UnixStream) {}
+
 /// Whether the entry `meta` (from `symlink_metadata` of `path`) is a socket.
 pub fn is_socket(meta: &Metadata, _path: &Path) -> bool {
     meta.file_type().is_socket()

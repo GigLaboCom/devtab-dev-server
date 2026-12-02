@@ -144,6 +144,7 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
             None,
             out_max,
         );
+        crate::sys::end_refused(&mut stream);
         return;
     }
     let Some(_slot) = sup.browser_slots.try_take() else {
@@ -161,6 +162,7 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
             Some(json!({"limit": sup.limits.max_browser_connections})),
             out_max,
         );
+        crate::sys::end_refused(&mut stream);
         return;
     };
     let Ok(mut writer) = stream.try_clone() else {
@@ -245,6 +247,7 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
             if let Ok(bytes) = serde_json::to_vec(&answer) {
                 let _ = write_frame(&mut stream, &bytes, MAX);
             }
+            crate::sys::end_refused(&mut stream);
             return;
         }
     };
@@ -346,6 +349,7 @@ pub fn open_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
                 message: message.into(),
             },
         );
+        crate::sys::end_refused(stream);
     };
     if let Err(refusal) = peer::check(&stream, Role::Open, &sup.open_helpers()) {
         tracing::warn!("open.sock refused {}", refusal.as_str());
