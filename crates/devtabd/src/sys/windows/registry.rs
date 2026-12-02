@@ -2,7 +2,7 @@
 //! a default: `UserChoice` is the person's own): what `devtab integrate on` writes for "Open With" and for links,
 //! and what `off` removes — exactly that.
 //!
-//! - "Open With": the companion's ProgID `DevTab.Dev.Open` (`shell\open\command` = `"…\devtab-open.exe" --file --
+//! - "Open With": the companion's `ProgID` `DevTab.Dev.Open` (`shell\open\command` = `"…\devtab-open.exe" --file --
 //!   "%1"`), the application's own entry `Applications\devtab-open.exe` (its name, the types it opens), and, for
 //!   each type the item lists, a value `DevTab.Dev.Open` under `.<type>\OpenWithProgids`;
 //! - links: the scheme's key `devtab` (`URL Protocol`, `shell\open\command` = `"…\devtab-open.exe" --url -- "%1"`).
@@ -30,7 +30,7 @@ use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNo
 pub struct Classes;
 
 const CLASSES: &str = r"Software\Classes";
-/// The companion's ProgID for "Open With".
+/// The companion's `ProgID` for "Open With".
 pub const PROG_ID: &str = "DevTab.Dev.Open";
 /// The application's own entry.
 const APPLICATION: &str = r"Applications\devtab-open.exe";
@@ -98,7 +98,7 @@ fn set_string(key: &Key, name: Option<&str>, value: &str) -> io::Result<()> {
     check(unsafe {
         RegSetValueExW(
             key.0,
-            name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
+            name.as_ref().map_or(std::ptr::null(), Vec::as_ptr),
             0,
             REG_SZ,
             data.as_ptr().cast(),
@@ -107,7 +107,7 @@ fn set_string(key: &Key, name: Option<&str>, value: &str) -> io::Result<()> {
     })
 }
 
-/// Sets an empty value of no type (how `OpenWithProgids` lists a ProgID).
+/// Sets an empty value of no type (how `OpenWithProgids` lists a `ProgID`).
 fn set_none(key: &Key, name: &str) -> io::Result<()> {
     let name = wide(OsStr::new(name));
     // SAFETY: an open key; `name` is NUL-terminated; no data.
@@ -211,11 +211,11 @@ fn tell_explorer() {
     // SAFETY: an event without items.
     unsafe {
         SHChangeNotify(
-            SHCNE_ASSOCCHANGED as i32,
+            SHCNE_ASSOCCHANGED.cast_signed(),
             SHCNF_IDLIST,
             std::ptr::null(),
             std::ptr::null(),
-        )
+        );
     };
 }
 

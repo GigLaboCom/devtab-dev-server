@@ -196,15 +196,16 @@ fn from_wide_ptr(ptr: *const u16) -> String {
 // Tokens and the peer.
 
 /// One piece of a token's information, in a buffer of the size the system asks for.
-fn token_info(token: HANDLE, class: i32) -> Option<Vec<u8>> {
+/// The buffer is of `u64`s: aligned for the structures the call writes (`TOKEN_USER`, `TOKEN_MANDATORY_LABEL`).
+fn token_info(token: HANDLE, class: i32) -> Option<Vec<u64>> {
     let mut size = 0u32;
     // SAFETY: a size query with no buffer; the call writes the size needed.
     unsafe { GetTokenInformation(token, class, std::ptr::null_mut(), 0, &raw mut size) };
     if size == 0 || size > 64 * 1024 {
         return None;
     }
-    let mut buf = vec![0u8; size as usize];
-    // SAFETY: `buf` is writable for `size` bytes.
+    let mut buf = vec![0u64; usize::try_from(size).ok()?.div_ceil(8)];
+    // SAFETY: `buf` is writable for at least `size` bytes.
     let ok =
         unsafe { GetTokenInformation(token, class, buf.as_mut_ptr().cast(), size, &raw mut size) };
     (ok != 0).then_some(buf)
@@ -221,7 +222,8 @@ struct TokenFacts {
 
 fn token_facts(token: HANDLE) -> Option<TokenFacts> {
     let user = token_info(token, TokenUser)?;
-    // SAFETY: the buffer holds a `TOKEN_USER` the call wrote (its size was checked by the call).
+    // SAFETY: the buffer holds a `TOKEN_USER` the call wrote (its size was checked by the call), and its `u64`s
+    // align it.
     let sid = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
     let mut text: *mut u16 = std::ptr::null_mut();
     // SAFETY: `sid` points into `user`, alive here; `text` receives a `LocalAlloc`ed string.
@@ -231,7 +233,7 @@ fn token_facts(token: HANDLE) -> Option<TokenFacts> {
     let text = Local(text.cast());
     let user = from_wide_ptr(text.0.cast());
     let label = token_info(token, TokenIntegrityLevel)?;
-    // SAFETY: the buffer holds a `TOKEN_MANDATORY_LABEL`; its SID points into the same buffer.
+    // SAFETY: the buffer holds a `TOKEN_MANDATORY_LABEL`, aligned by its `u64`s; its SID points into the same buffer.
     let integrity = unsafe {
         let label_sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
         let count = *GetSidSubAuthorityCount(label_sid);
@@ -241,7 +243,7 @@ fn token_facts(token: HANDLE) -> Option<TokenFacts> {
         *GetSidSubAuthority(label_sid, u32::from(count) - 1)
     };
     let container = token_info(token, TokenIsAppContainer)?;
-    let app_container = container.first().is_some_and(|&b| b != 0);
+    let app_container = container.first().is_some_and(|&w| w != 0);
     Some(TokenFacts {
         user,
         integrity,
@@ -304,7 +306,7 @@ pub fn peer_cred(stream: &UnixStream) -> io::Result<PeerCred> {
     // SAFETY: an open socket; the output buffer is one writable `u32` of the size given; no overlapped I/O.
     let rc = unsafe {
         WSAIoctl(
-            stream.as_raw_socket() as usize,
+            usize::try_from(stream.as_raw_socket()).unwrap_or(INVALID_SOCKET),
             SIO_AF_UNIX_GETPEERPID,
             std::ptr::null(),
             0,
@@ -436,8 +438,10 @@ fn process_parameters(pid: i32) -> Option<(PathBuf, u64)> {
     }
     let raw = read_remote(handle, buffer, len)?;
     let units: Vec<u16> = raw
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .collect();
     let mut cwd = OsString::from_wide(&units).into_string().ok()?;
     // `C:\work\` → `C:\work`; a drive's root keeps its separator.
@@ -540,7 +544,11 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: the child's main thread, suspended since it was created.
-        if unsafe { ResumeThread(child.main_thread_handle().as_raw_handle()) } == u32::MAX {
+        // `main_thread_handle` is std's since 1.100, the toolchain `rust-toolchain.toml` pins; the workspace's
+        // `rust-version` (1.96) is older — the safe way to the suspended child's thread is this one call.
+        #[allow(clippy::incompatible_msrv)]
+        let resumed = unsafe { ResumeThread(child.main_thread_handle().as_raw_handle()) };
+        if resumed == u32::MAX {
             return Err(io::Error::last_os_error());
         }
         Ok(job)
@@ -826,7 +834,7 @@ fn reparse_tag(path: &Path) -> Option<u32> {
 /// tag.
 pub fn is_socket(meta: &Metadata, path: &Path) -> bool {
     meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        && reparse_tag(path) == Some(IO_REPARSE_TAG_AF_UNIX as u32)
+        && reparse_tag(path) == Some(IO_REPARSE_TAG_AF_UNIX)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1526,7 +1534,7 @@ pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
             .spawn()
     };
     let mut child = match start(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB) {
-        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED.cast_signed()) => {
             start(CREATE_NEW_PROCESS_GROUP)?
         }
         other => other?,
@@ -1650,7 +1658,9 @@ mod tests {
         for kind in BrowserKind::ALL {
             assert!(browsers::data_in_home(kind).starts_with(r"AppData\Local\"));
             assert!(
-                browsers::executable_in_apps(kind).ends_with(".exe"),
+                Path::new(browsers::executable_in_apps(kind))
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("exe")),
                 "{kind:?}"
             );
             assert!(devtab_companion_api::open::valid_bundle_id(
