@@ -341,7 +341,9 @@ mod tests {
         assert_eq!(records[2]["github_token"], "***");
         assert_eq!(records[2]["attempt"], 2);
         assert_eq!(logger.failed(), 0);
-        assert!(lines(&temp("unused")).is_empty());
+        let unused = temp("unused");
+        assert!(lines(&unused).is_empty());
+        std::fs::remove_dir_all(&unused).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
