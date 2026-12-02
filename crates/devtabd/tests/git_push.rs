@@ -29,7 +29,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(50_000);
 
@@ -866,12 +865,23 @@ fn cancel_and_the_time_limit_stop_a_push_with_everything_it_started() {
             p = pids.display()
         ),
     );
-    // The time limit.
-    let started = Instant::now();
-    let e = error(push(&h).0);
+    // The time limit, on the supervisor's clock: it runs out when the test moves the time on, once the hook runs.
+    let o = h.result("git.outgoing", json!({"project": PROJECT}));
+    h.send(json!({"type": "call", "id": 7100, "method": "git.push", "params": expect_of(&o)}));
+    common::wait_until("the hook did not start", || pids.join("sleep").exists());
+    h.clock.advance(1500);
+    let e = loop {
+        match h.recv() {
+            ServerFrame::Error {
+                id: Some(7100),
+                error,
+            } => break error,
+            ServerFrame::Result { id: 7100, .. } => panic!("pushed"),
+            _ => {}
+        }
+    };
     assert_eq!(e.code.as_str(), "push-timeout");
-    assert!(e.data.unwrap()["afterMs"].as_u64().unwrap() >= 1500);
-    assert!(started.elapsed() < Duration::from_secs(30));
+    assert_eq!(e.data.unwrap()["afterMs"], 1500);
     let pid = std::fs::read_to_string(pids.join("sleep")).unwrap();
     assert!(!alive(&pid), "the hook's child was stopped");
     std::fs::remove_file(pids.join("sleep")).unwrap();
@@ -879,11 +889,7 @@ fn cancel_and_the_time_limit_stop_a_push_with_everything_it_started() {
     h.clock.advance(10_000);
     let o = h.result("git.outgoing", json!({"project": PROJECT}));
     h.send(json!({"type": "call", "id": 7101, "method": "git.push", "params": expect_of(&o)}));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !pids.join("sleep").exists() {
-        assert!(Instant::now() < deadline, "the hook did not start");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    common::wait_until("the hook did not start", || pids.join("sleep").exists());
     h.send(json!({"type": "cancel", "id": 7101}));
     let error = loop {
         match h.recv() {
@@ -913,7 +919,7 @@ fn cancel_closes_the_window_of_a_first_push() {
     h.script(confirmer.clone());
     let o = h.result("git.outgoing", json!({"project": PROJECT}));
     h.send(json!({"type": "call", "id": 7201, "method": "git.push", "params": expect_of(&o)}));
-    assert!(confirmer.wait_until_waiting(Duration::from_secs(10)));
+    assert!(confirmer.wait_until_waiting(common::PATIENCE));
     h.send(json!({"type": "cancel", "id": 7201}));
     let error = loop {
         match h.recv() {

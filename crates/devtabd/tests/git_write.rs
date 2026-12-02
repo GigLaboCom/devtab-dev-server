@@ -28,7 +28,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 fn hex(bytes: &[u8]) -> String {
     devtab_server_client::pin::hex(&Sha256::digest(bytes))
@@ -815,14 +814,24 @@ fn a_hook_that_hangs_is_stopped_at_the_limit_leaving_no_lock_and_no_process() {
         ),
     );
     let before = head(&root);
-    let started = Instant::now();
-    let e = h.error(
-        "git.commit",
-        commit_params(&h, "Hangs", json!([{"path": "src/new.txt"}]), true),
-    );
+    // The limit is on the supervisor's clock: it runs out when the test moves the time on, once the hook runs —
+    // however long the machine took to start it.
+    let params = commit_params(&h, "Hangs", json!([{"path": "src/new.txt"}]), true);
+    h.send(json!({"type": "call", "id": 7002, "method": "git.commit", "params": params}));
+    common::wait_until("the hook did not start", || pids.join("sleep").exists());
+    h.clock.advance(2000);
+    let e = loop {
+        match h.recv() {
+            ServerFrame::Error {
+                id: Some(7002),
+                error,
+            } => break error,
+            ServerFrame::Result { id: 7002, .. } => panic!("committed"),
+            _ => {}
+        }
+    };
     assert_eq!(e.code.as_str(), "hook-timeout", "{e:?}");
-    assert!(started.elapsed() >= Duration::from_secs(2));
-    assert!(e.data.unwrap()["afterMs"].as_u64().unwrap() >= 2000);
+    assert_eq!(e.data.unwrap()["afterMs"], 2000);
     assert!(!root.join(".git/index.lock").exists(), "no index.lock left");
     assert!(!root.join(".git/refs/heads/main.lock").exists());
     for p in ["hook", "sleep"] {
@@ -856,11 +865,7 @@ fn cancel_stops_a_commit_and_its_hook() {
     );
     let params = commit_params(&h, "Cancelled", json!([{"path": "src/new.txt"}]), true);
     h.send(json!({"type": "call", "id": 7001, "method": "git.commit", "params": params}));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !pids.join("sleep").exists() {
-        assert!(Instant::now() < deadline, "the hook did not start");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    common::wait_until("the hook did not start", || pids.join("sleep").exists());
     h.send(json!({"type": "cancel", "id": 7001}));
     let error = loop {
         match h.recv() {

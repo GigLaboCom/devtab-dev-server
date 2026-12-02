@@ -5,13 +5,14 @@
 //! `GNUPGHOME` are kept; everything else (tokens and keys live in rc files) is dropped at once: never stored,
 //! never logged. The first `git` on the captured `PATH` is remembered for the companion's own git.
 
+use crate::clock::Clock;
 use crate::sys;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The variables kept.
 pub const KEPT: &[&str] = &["PATH", "LANG", "LC_CTYPE", "GNUPGHOME"];
@@ -97,10 +98,12 @@ fn marker() -> String {
 }
 
 /// Runs `shell -ilc` in `home` and keeps what §6.3 names, and the names the person added (`devtab env keep NAME`).
+/// `limit` is on `clock` (the supervisor's: a test moves it past the limit instead of waiting).
 pub fn capture(
     shell: &Path,
     home: &Path,
     limit: Duration,
+    clock: &dyn Clock,
     extra: &[String],
 ) -> Result<Captured, CaptureError> {
     if !usable(shell) {
@@ -142,11 +145,13 @@ pub fn capture(
         let _ = (&mut stdout).take(4 << 20).read_to_end(&mut out);
         out
     });
-    let deadline = Instant::now() + limit;
+    let deadline = clock
+        .now_ms()
+        .saturating_add(u64::try_from(limit.as_millis()).unwrap_or(u64::MAX));
     let finished = loop {
         match child.try_wait() {
             Ok(Some(_)) => break true,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if clock.now_ms() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => break false,
         }
     };

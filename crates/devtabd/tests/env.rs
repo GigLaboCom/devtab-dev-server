@@ -18,7 +18,6 @@ mod common;
 use common::{Harness, fake_shell};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use serde_json::{Value, json};
-use std::time::Duration;
 
 fn every_file(dir: &std::path::Path, out: &mut String) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -108,9 +107,24 @@ fn a_shell_that_does_not_finish_is_stopped_with_what_it_started() {
         &format!("sleep 300 &\necho $! > '{}'\nsleep 300", pid_file.display()),
     );
     h.sup.set_login_shell(Some(shell));
-    // Long enough for the shell to start its background process on a busy machine, far below the real limit.
-    *devtabd::state::lock(&h.sup.capture_limit) = Duration::from_secs(5);
-    let answer = h.admin_no_tty(AdminRequest::EnvCapture, None);
+    // The limit is on the supervisor's clock: it runs out when the test moves the time on, once the shell has
+    // started its background process — however long the machine took to start it.
+    let sup = h.sup.clone();
+    let capture = std::thread::spawn(move || {
+        let none = devtabd::confirm::TtyConfirmer::new(false, Box::new(common::NoPrompt));
+        devtabd::admin::handle(
+            &sup,
+            &AdminRequest::EnvCapture,
+            &devtabd::admin::AdminCaller::default(),
+            &none,
+        )
+    });
+    common::wait_until("the shell did not start its background process", || {
+        std::fs::read_to_string(&pid_file).is_ok_and(|t| t.ends_with('\n'))
+    });
+    let limit = *devtabd::state::lock(&h.sup.capture_limit);
+    h.clock.advance(u64::try_from(limit.as_millis()).unwrap());
+    let answer = capture.join().unwrap();
     let AdminResponse::Error { code, message } = answer else {
         panic!("{answer:?}")
     };
