@@ -155,6 +155,8 @@ impl Layout {
     pub fn display(&self, path: &Path) -> String {
         match path.strip_prefix(&self.home) {
             Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+            // `displayPath` of the page's API is `~/` and the rest with `/` on every system.
+            Ok(rest) if cfg!(windows) => format!("~/{}", rest.display()).replace('\\', "/"),
             Ok(rest) => format!("~/{}", rest.display()),
             Err(_) => path.display().to_string(),
         }
@@ -239,7 +241,7 @@ mod tests {
         );
         assert_eq!(
             l.display(Path::new(r"C:\Users\someone\work\app")),
-            r"~/work\app"
+            "~/work/app"
         );
         assert_eq!(l.display(Path::new(r"D:\x")), r"D:\x");
         assert_eq!(l.display(Path::new(r"C:\Users\someone")), "~");

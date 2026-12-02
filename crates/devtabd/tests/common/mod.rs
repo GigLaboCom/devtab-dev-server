@@ -842,20 +842,35 @@ pub fn fake_shell(dir: &Path, rc: &str) -> PathBuf {
 /// git as the tests run it themselves: in `dir`, away from the machine's configuration (no system file, an empty
 /// global one, a home folder that does not exist), with a fixed identity.
 pub fn plain_git(dir: &Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new("/usr/bin/git")
+    #[cfg(unix)]
+    let (git, path, null) = ("/usr/bin/git", "/usr/bin:/bin".to_owned(), "/dev/null");
+    // Windows: Git for Windows in its default place, the system's folders, `NUL`; and `SystemRoot`, which every
+    // process of Windows needs.
+    #[cfg(windows)]
+    let (git, path, null) = (
+        devtabd::sys::folders::DEFAULT_GIT,
+        devtabd::sys::folders::DEFAULT_TOOL_PATH.join(devtabd::sys::PATH_SEPARATOR),
+        "NUL",
+    );
+    let mut command = std::process::Command::new(git);
+    command
         .args(args)
         .current_dir(dir)
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", path)
         .env("HOME", dir.join(".no-home"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", null)
         .env("GIT_AUTHOR_NAME", "Fixture")
         .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
-        .output()
-        .unwrap()
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+    #[cfg(windows)]
+    command.env(
+        "SystemRoot",
+        std::env::var_os("SystemRoot").unwrap_or_default(),
+    );
+    command.output().unwrap()
 }
 
 /// The same, asserting success; its stdout.

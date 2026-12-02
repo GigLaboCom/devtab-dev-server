@@ -303,6 +303,7 @@ pub fn check_folder(entry: &str, roots: &[PathBuf], inside_project: bool) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::collections::BTreeMap;
 
     fn base() -> Base {
@@ -317,6 +318,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn names(c: &Composed) -> Vec<&str> {
         let mut n: Vec<&str> = c.vars.iter().map(|(k, _)| k.as_str()).collect();
         n.sort_unstable();
