@@ -31,8 +31,8 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked -p devtab-menubar --no-default-features --features appkit --all-targets -- -D warnings
 
 step "tests"
-# Two runs: the menu bar program's GPUI turns on features of shared crates (serde_json's `preserve_order`) that must
-# not reach the companion's own tests (Cargo.toml, `default-members`).
+# Two runs: the menu bar program's GPUI turns on features of shared crates (serde_json's `preserve_order`) that the
+# companion is not built with (Cargo.toml, `default-members`), so its tests run as it ships. They pass in one run too.
 cargo test --locked --workspace --exclude devtab-menubar
 cargo test --locked -p devtab-menubar
 

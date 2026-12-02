@@ -386,7 +386,9 @@ Both share `model.rs`, `client.rs`, `worker.rs` and the notifications, the about
 `devtabd`'s JSON (and its tests) would depend on the menu bar's dependencies. So the workspace's `default-members`
 leave `devtab-menubar` out (`cargo build` and `cargo test` without `-p` skip it), `script/check` tests it in a second
 run (`cargo test -p devtab-menubar`), and `packaging/install-dev.sh` builds it with a `cargo build` of its own. Do
-the same by hand: never `-p devtabd -p devtab-menubar` in one command when the result is used.
+the same by hand: never `-p devtabd -p devtab-menubar` in one command when the result is used. The tests do not
+depend on it: they compare JSON parsed, or printed with its keys sorted (the golden answers and the contract's
+vectors), so `cargo test --workspace` in one run passes as well.
 
 **Looking at it without installing.** `HOME=$(mktemp -d) target/debug/devtab-menubar --settings` runs the built
 program against an empty home (no companion: the icon is dimmed) with its Settings window open; a bare binary prints

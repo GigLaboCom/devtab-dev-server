@@ -46,6 +46,26 @@ pub fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
     }
 }
 
+/// `v` with the keys of every object in alphabetical order, as the contract's vectors are written and compared:
+/// `serde_json` keeps the order the keys were put in when another crate of the same build turns on its
+/// `preserve_order` (GPUI does, in `cargo test --workspace`), and sorts them otherwise.
+pub fn sorted_keys(v: Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let mut entries: Vec<(String, Value)> = m.into_iter().collect();
+            entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k, sorted_keys(v)))
+                    .collect(),
+            )
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(sorted_keys).collect()),
+        other => other,
+    }
+}
+
 pub fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -788,6 +808,29 @@ impl Harness {
     /// The journal's lines.
     pub fn journal(&self) -> Vec<String> {
         self.sup.journal.tail(10_000)
+    }
+
+    /// The `detail` of each journal line that has one, parsed. Compare these, not the text: the order of a detail's
+    /// fields is the order they were put in when another crate of the same build turns on `serde_json`'s
+    /// `preserve_order` (GPUI does, in `cargo test --workspace`), and alphabetical otherwise.
+    pub fn journal_details(&self) -> Vec<Value> {
+        self.journal()
+            .iter()
+            .filter_map(|line| {
+                let action: Value = serde_json::from_str(line).expect("a journal line is JSON");
+                action.get("detail").cloned()
+            })
+            .collect()
+    }
+
+    /// Whether a journal line's `detail` has each of `fields` with that value, in any order.
+    pub fn journal_has_detail(&self, fields: &Value) -> bool {
+        let fields = fields.as_object().expect("the fields are an object");
+        self.journal_details().iter().any(|detail| {
+            detail
+                .as_object()
+                .is_some_and(|d| fields.iter().all(|(k, v)| d.get(k) == Some(v)))
+        })
     }
 }
 
