@@ -21,7 +21,7 @@ param([switch]$NoBuild, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-if (-not $env:USERPROFILE) { Write-Error 'install-dev: USERPROFILE is not set'; exit 2 }
+if (-not $env:USERPROFILE) { [Console]::Error.WriteLine('install-dev: USERPROFILE is not set'); exit 2 }
 $state = Join-Path $env:USERPROFILE 'AppData\Local\DevTab.Dev'
 $bin = Join-Path $state 'bin'
 $release = Join-Path $root 'target\release'

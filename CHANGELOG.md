@@ -387,5 +387,7 @@
   toolchain, and an older one refused to build). `--dry-run` / `-DryRun` names cargo's version.
 - Fixed: `packaging/install-dev.ps1` finds cargo outside `PATH` as `script/lib.sh` does: on `PATH`, else in
   `$env:CARGO_HOME\bin`, else in `%USERPROFILE%\.cargo\bin`, and without cargo says how to get it (exit code 2).
+- Fixed: `packaging/install-dev.ps1` with `USERPROFILE` not set exits with code 2 as it says: `Write-Error` under
+  `$ErrorActionPreference = 'Stop'` ended the script with code 1 before `exit 2`; the message goes to stderr directly.
 - Fixed: the companion's log line when the server fails names the system's service manager (launchd,
   `systemd --user`, Task Scheduler), not launchd on every system.
