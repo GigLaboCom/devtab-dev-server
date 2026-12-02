@@ -211,6 +211,11 @@ With a companion release, in this order:
 
 ## Tests
 
+**Windows (D60):** the golden answers (`crates/devtab-server/tests/golden.rs`) and the contract vectors
+(`crates/devtabd/tests/contract.rs`) are taken on macOS and Linux, with unix paths, and are not compared on Windows:
+there the golden tests are ignored with that reason, and the contract test makes every call and parses every answer
+but prints that it leaves the vectors uncompared. They are the check of macOS and Linux.
+
 No test depends on the machine's speed. A test checks what happened — the result, the count, the order — never that
 it happened within some time, and it moves a clock instead of waiting for time to pass:
 

@@ -252,7 +252,7 @@ fn result_or_error(r: Result<Value, devtab_server_client::ServerError>) -> Value
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "the golden answers were taken on macOS; Windows needs its own (script/golden)"
+    ignore = "the golden answers are taken on macOS and Linux and are not compared on Windows (D60)"
 )]
 fn golden_answers_of_the_pinned_server() {
     golden_answers(false);
@@ -263,7 +263,7 @@ fn golden_answers_of_the_pinned_server() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "the golden answers were taken on macOS; Windows needs its own (script/golden)"
+    ignore = "the golden answers are taken on macOS and Linux and are not compared on Windows (D60)"
 )]
 fn golden_answers_of_the_pinned_server_with_git_through_devtab_git() {
     if std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some() {
@@ -631,7 +631,7 @@ fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "the golden answers were taken on macOS; Windows needs its own (script/golden)"
+    ignore = "the golden answers are taken on macOS and Linux and are not compared on Windows (D60)"
 )]
 fn golden_answers_of_the_writes() {
     let binary = server();

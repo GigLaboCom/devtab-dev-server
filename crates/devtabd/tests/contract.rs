@@ -1146,8 +1146,14 @@ fn contract_vectors_of_every_method() {
     let update = std::env::var_os("DEVTAB_UPDATE_VECTORS").is_some();
     // The vectors hold paths of unix (`<HOME>/fx/repo`, `/no-such-folder/app`), taken by script/golden on macOS or
     // Linux: on Windows every call above ran and every answer was parsed into its type, but the files are not
-    // compared (as the golden answers are not).
+    // compared (D60, as the golden answers are not).
     if cfg!(windows) && !update {
+        // Straight to the standard error, past the test runner's capture, so that every run shows it.
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            b"contract: the vectors are taken on macOS and Linux and are not compared on Windows (D60); every call \
+              ran and every answer was parsed into its type\n",
+        );
         return;
     }
     let mut drift = Vec::new();
