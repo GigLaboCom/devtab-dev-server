@@ -110,7 +110,7 @@ error_codes! {
     ServerRestarting = "server-restarting", "{retryAfterMs}", "read", "The server is starting (a `devtabd` that just started, or one waiting out the pause after earlier failures); retry after the given time. The page is also told `server.restarted` when it is ready.";
     UnsupportedVersion = "unsupported-version", "{supported}", "read", "No API version in common (`hello`).";
     Cancelled = "cancelled", "—", "read", "The call was cancelled by a `cancel` frame.";
-    TrashUnavailable = "trash-unavailable", "—", "files", "The Trash is unavailable; nothing was deleted. This version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`.";
+    TrashUnavailable = "trash-unavailable", "—", "files", "The Trash is unavailable; nothing was deleted. On Windows the Recycle Bin cannot take the item (on a network share or a removable drive, larger than the bin, the bin turned off); on macOS and Linux this version has no Trash yet, so `file.delete` always answers this and is not listed in `welcome.methods`.";
     ConfirmationRequired = "confirmation-required", "{reason, files}", "write", "A commit or push waits for the companion's window.";
     DiskLow = "disk-low", "{freeBytes, floorBytes, usedBytes, budgetBytes}", "files", "Free disk space is below the floor, or the companion's \"before\" copies reached their budget; nothing was written.";
     NotEncodable = "not-encodable", "{encoding}", "files", "The text has characters the file's encoding cannot hold, or (`history.restore`) a copy that is not UTF-8 would go into a file that is not `windows-1252`; nothing was written.";
