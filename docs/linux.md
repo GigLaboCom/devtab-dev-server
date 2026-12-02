@@ -54,6 +54,7 @@ and a temporary `HOME` must move all of them (the tests, `devtab-probe`).
 | Notifications | through the menu bar program | kept for a taker as on macOS; there is no menu bar program on Linux yet (`devtab menubar` says so), so nothing shows them |
 | Trash | none yet (probe Д8) | none yet: `file.delete` answers `trash-unavailable`, as on macOS |
 | Menu bar program | GPUI (`devtab-menubar`): the menu, Open File and New Scratch with their system-wide shortcuts, the Settings window | none yet: the crate builds on Linux (its GPUI, tray and AppKit dependencies are macOS's only) into a program that says "only macOS has a menu bar program yet" and exits 1 |
+| Its shortcuts' defaults | ⌃⌥⌘O, ⌃⌥⌘N; `menubar.toml` spells them `CmdOrCtrl+Ctrl+Alt+O` | Ctrl+Alt+Super+O, Ctrl+Alt+Super+N, spelled `Ctrl+Alt+Super+O` — the same three keys; no default of GNOME, KDE Plasma, Chrome or the page has them. A value with both `CmdOrCtrl` and `Ctrl` (a Mac's ⌃⌥⌘) names Control twice on Linux and is not used, with the reason (`devtab_companion_api::menubar`) |
 | Scratches on disk | `scratches/` in the state folder, or `[scratches] dir`; a warning for a folder TCC guards (Desktop, Documents, Downloads, iCloud Drive, cloud storage, `/Volumes`) | the same, in `~/.local/share/devtab/scratches` by default; no folder is guarded, so no such warning (`platform::SYSTEM_GUARDED*` are empty) |
 
 ## What is weaker than on macOS (residual risks)

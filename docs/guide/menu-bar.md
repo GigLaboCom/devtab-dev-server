@@ -88,6 +88,13 @@ open-file = "CmdOrCtrl+Ctrl+Alt+O"     # "" for none; without the line, the defa
 new-scratch = "CmdOrCtrl+Ctrl+Alt+N"   # the same
 ```
 
+The words: `CmdOrCtrl` is ⌘ on macOS (Control on Linux and Windows), `Ctrl` is ⌃, `Alt` is ⌥, `Shift` is ⇧;
+`Super` (also `Cmd`, `Meta`, `Win`) is ⌘ too. A value that names one key twice — `CmdOrCtrl+Super+O` here, or a
+shortcut with both `CmdOrCtrl` and `Ctrl` copied to Linux or Windows, where those are one key — is not used: the
+Settings window and `devtab menubar status` say why, and you record the shortcut again. The defaults are the same
+three keys on every keyboard: Control, Alt and the system key (⌃⌥⌘ here; Ctrl+Alt+Super on Linux, Ctrl+Alt+Win on
+Windows), with O and N.
+
 ## Notifications
 
 The companion tells you a few things outside the terminal — for example, that a file you opened waits for a

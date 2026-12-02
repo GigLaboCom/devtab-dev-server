@@ -358,3 +358,11 @@
   supervisor's clock; a debug build takes a test clock from a file (`DEVTAB_TEST_CLOCK`), which the probe's isolated
   companion and the end-to-end tests move instead of waiting; `devtab-probe`'s `limits` meets the rates at one
   instant of that clock.
+- Changed: the menu bar's shortcuts are the keys a person holds — Control, Alt, Shift and the system key (⌘, Super,
+  Win) — the same on every system; only `menubar.toml`'s words differ. On Linux and Windows the file says `Ctrl`,
+  `Alt`, `Shift`, `Super`, and the defaults are Ctrl+Alt+Super+O and Ctrl+Alt+Super+N (the same three keys as macOS's
+  ⌃⌥⌘O and ⌃⌥⌘N, which do not change); before, ⌃ and the command key were folded into Control there, so the defaults
+  read back as other keys (Ctrl+Alt+O) and two tests failed on Linux. A value that names one key twice
+  (`CmdOrCtrl` with `Ctrl` on Linux and Windows, with `Super` on macOS) is kept but not used, and the Settings window
+  and `devtab menubar status` say why. Which shortcuts Chrome, GNOME, KDE Plasma, Windows and the page already use is
+  named per system.
