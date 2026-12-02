@@ -282,10 +282,9 @@ pub fn point_content(call: &Call, point: &Point) -> Result<(Content, PathNow), E
             let entries: Vec<HistoryEntry> = call.invoke_as(&Command::HistoryList {
                 path: file.abs.clone(),
             })?;
-            let abs_text = file.abs.as_path().to_string_lossy().into_owned();
             let of_path: Vec<&HistoryEntry> = entries
                 .iter()
-                .filter(|e| snapshot(e) && e.path == abs_text)
+                .filter(|e| snapshot(e) && paths::same_server_path(&e.path, file.abs.as_path()))
                 .collect();
             let allowed: Vec<&HistoryEntry> = match &now {
                 PathNow::File(_) => of_path,
@@ -373,11 +372,12 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let rel = paths::parse(&p.path, &call.sup.limits)?;
     let now = path_now(&project.root, &rel)?;
     let resolved = now.resolved();
-    let abs_text = resolved.abs.as_path().to_string_lossy().into_owned();
     let entries: Vec<HistoryEntry> = call.invoke_as(&Command::HistoryList {
         path: resolved.abs.clone(),
     })?;
-    let of_path = entries.iter().filter(|e| snapshot(e) && e.path == abs_text);
+    let of_path = entries
+        .iter()
+        .filter(|e| snapshot(e) && paths::same_server_path(&e.path, resolved.abs.as_path()));
     let served: Vec<&HistoryEntry> = match &now {
         PathNow::File(_) => of_path.collect(),
         PathNow::Gone(_) => {

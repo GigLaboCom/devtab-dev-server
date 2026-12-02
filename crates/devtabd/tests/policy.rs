@@ -2832,8 +2832,14 @@ mod history {
             Command::HistoryListDir { .. } => Some(json!({"entries": in_dir, "deleted": []})),
             Command::HistoryContent { .. } => Some(json!("old\n")),
             Command::VcsLog { path, .. } => {
-                let rel = path.as_path().strip_prefix(&base).ok()?.to_str()?;
-                Some(log.get(rel).cloned().unwrap_or(json!([])))
+                // The page's form of the path: `/` between its parts on every system.
+                let rel = path
+                    .as_path()
+                    .strip_prefix(&base)
+                    .ok()?
+                    .to_str()?
+                    .replace('\\', "/");
+                Some(log.get(&rel).cloned().unwrap_or(json!([])))
             }
             Command::VcsFileAt { path, rev } => Some(FakeServer::file_at(path.as_path(), rev)),
             Command::VcsRevisionChildren {

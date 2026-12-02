@@ -212,6 +212,12 @@ pub fn link_stays_inside(root: &Path, link: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a path the server reported names `abs`. The server writes its paths with `/` on Windows too (`C:/a/b`,
+/// the drive letter in capitals): they are compared part by part, not as text.
+pub fn same_server_path(reported: &str, abs: &Path) -> bool {
+    Path::new(reported) == abs
+}
+
 /// The project-relative form of an absolute path the server reported, if it lies inside the root and not under
 /// `.git`; otherwise `None` (dropped from answers and events).
 pub fn server_path_to_rel(root: &Path, reported: &str) -> Option<String> {
@@ -219,8 +225,8 @@ pub fn server_path_to_rel(root: &Path, reported: &str) -> Option<String> {
     if inner.as_os_str().is_empty() || has_git_segment(inner) {
         return None;
     }
-    let s = inner.to_str()?;
-    (!s.chars().any(is_control)).then(|| s.to_owned())
+    let s = rel_text(inner)?;
+    (!s.chars().any(is_control)).then_some(s)
 }
 
 #[cfg(test)]
@@ -274,5 +280,28 @@ mod tests {
         assert_eq!(server_path_to_rel(root, "/r/proj/.git/config"), None);
         assert_eq!(server_path_to_rel(root, "/r/proj/sub/.GIT/x"), None);
         assert_eq!(server_path_to_rel(root, "/r/proj"), None);
+    }
+
+    /// Windows: the server writes `C:/a/b` for the companion's `C:\a\b`; both name one file, and its relative path
+    /// is written with `/`.
+    #[test]
+    #[cfg(windows)]
+    fn server_paths_of_windows_are_written_with_slashes() {
+        let root = Path::new(r"D:\r\proj");
+        assert!(same_server_path(
+            "D:/r/proj/src/a.rs",
+            &root.join(r"src\a.rs")
+        ));
+        assert!(same_server_path("d:/r/proj/a.rs", &root.join("a.rs")));
+        assert!(!same_server_path("D:/r/proj/b.rs", &root.join("a.rs")));
+        assert_eq!(
+            server_path_to_rel(root, "D:/r/proj/src/a.rs").as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            server_path_to_rel(root, r"D:\r\proj\src\a.rs").as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(server_path_to_rel(root, "D:/r/proj/.git/config"), None);
     }
 }

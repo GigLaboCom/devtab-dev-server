@@ -731,21 +731,7 @@ fn contract_vectors_of_every_method() {
     // page, nothing left to go.
     let remote = dir.path().join("remote.git");
     let plain = |cwd: &std::path::Path, args: &[&str]| {
-        let out = std::process::Command::new("/usr/bin/git")
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", dir.path().join(".no-home"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        common::git_ok(cwd, args);
     };
     plain(
         dir.path(),
@@ -1158,6 +1144,12 @@ fn contract_vectors_of_every_method() {
 
     let dir_out = workspace().join("contract/companion-api-v1/vectors");
     let update = std::env::var_os("DEVTAB_UPDATE_VECTORS").is_some();
+    // The vectors hold paths of unix (`<HOME>/fx/repo`, `/no-such-folder/app`), taken by script/golden on macOS or
+    // Linux: on Windows every call above ran and every answer was parsed into its type, but the files are not
+    // compared (as the golden answers are not).
+    if cfg!(windows) && !update {
+        return;
+    }
     let mut drift = Vec::new();
     // `project.requestAdd` takes an absolute path: the run's home folder becomes `<HOME>`.
     let home = dir.path().to_str().unwrap().to_owned();
