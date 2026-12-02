@@ -237,8 +237,7 @@ impl Target {
         let server_git = opts
             .server_git
             .as_ref()
-            .map(|way| format!("\n[server]\ngit = \"{way}\"\n"))
-            .unwrap_or_default();
+            .map_or_default(|way| format!("\n[server]\ngit = \"{way}\"\n"));
         std::fs::write(
             layout.config(),
             format!(

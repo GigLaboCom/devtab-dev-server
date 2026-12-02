@@ -108,13 +108,11 @@ fn mine() -> Harness {
 }
 
 fn temp_indexes_left(h: &Harness) -> Vec<String> {
-    std::fs::read_dir(h.sup.layout.git_run())
-        .map(|d| {
-            d.flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+    std::fs::read_dir(h.sup.layout.git_run()).map_or_default(|d| {
+        d.flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    })
 }
 
 #[test]

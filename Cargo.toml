@@ -35,7 +35,9 @@ default-members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+# The same as rust-toolchain.toml: the companion is a program, not a library, so it declares what it is built with
+# (D61). Raise both together.
+rust-version = "1.100"
 # Fair Core License (FCL-1.0-ALv2): the text is the repository's LICENSE.md.
 license-file = "LICENSE.md"
 publish = false

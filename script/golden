@@ -11,6 +11,9 @@ set -euo pipefail
 
 root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 cd "$root"
+# shellcheck source=lib.sh
+source script/lib.sh
+find_cargo golden || exit 2
 export DEVTAB_UPDATE_GOLDEN=1 DEVTAB_UPDATE_VECTORS=1
 cargo build --locked -p devtab-server --bin devtab-server-stdio
 cargo test --locked -p devtab-server --test golden

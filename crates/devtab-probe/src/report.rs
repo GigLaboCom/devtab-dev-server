@@ -80,14 +80,12 @@ impl CoverageReport {
             .filter(|m| !seen.methods.contains(*m))
             .cloned()
             .collect();
-        let not_offered = contract
-            .map(|c| {
-                c.methods()
-                    .filter(|m| !offered.iter().any(|o| o == m))
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let not_offered = contract.map_or_default(|c| {
+            c.methods()
+                .filter(|m| !offered.iter().any(|o| o == m))
+                .map(str::to_owned)
+                .collect()
+        });
         let errors_not_seen = devtab_companion_api::errors::ErrorCode::ALL
             .iter()
             .filter(|c| c.since() != "write" && !seen.errors.contains(c.as_str()))
@@ -259,10 +257,7 @@ impl Report {
                 s.kind.label(),
                 s.source,
                 secs(s.ms),
-                s.reason
-                    .as_deref()
-                    .map(|r| format!(" {r}"))
-                    .unwrap_or_default()
+                s.reason.as_deref().map_or_default(|r| format!(" {r}"))
             );
             for (i, step) in s.steps.iter().enumerate() {
                 let mark = match step.status {

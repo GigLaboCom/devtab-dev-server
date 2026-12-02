@@ -209,8 +209,7 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
     for (_, cancel) in conn
         .cancels
         .lock()
-        .map(|mut c| c.drain().collect::<Vec<_>>())
-        .unwrap_or_default()
+        .map_or_default(|mut c| c.drain().collect::<Vec<_>>())
     {
         cancel.flag.store(true, Ordering::SeqCst);
         if let Some((request, window)) = cancel.server {

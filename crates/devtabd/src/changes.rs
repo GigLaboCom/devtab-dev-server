@@ -770,8 +770,7 @@ impl Supervisor {
             (None, None) => {
                 let base = folder
                     .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                    .map_or_default(|n| n.to_string_lossy().into_owned());
                 locations::check_name(&base)
                     .map_err(|e| ChangeError::Refused(format!("{e}; give one with --name")))?
             }
@@ -908,10 +907,9 @@ impl Supervisor {
         let env = config.env.as_ref();
         EnvShown {
             captured_at: env.map(|e| e.captured_ms),
-            path: env.map(|e| e.path.clone()).unwrap_or_default(),
+            path: env.map_or_default(|e| e.path.clone()),
             vars: env
-                .map(|e| e.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-                .unwrap_or_default(),
+                .map_or_default(|e| e.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
             git: env
                 .and_then(|e| e.git.as_ref())
                 .map(|g| g.to_string_lossy().into_owned()),
@@ -1421,8 +1419,7 @@ fn add_location(
         || {
             folder
                 .file_name()
-                .map(|n| n.to_string_lossy().chars().take(36).collect::<String>())
-                .unwrap_or_default()
+                .map_or_default(|n| n.to_string_lossy().chars().take(36).collect::<String>())
         },
         str::to_owned,
     );

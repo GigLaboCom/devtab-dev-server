@@ -70,8 +70,7 @@ pub fn run(target: &Target, timeout: Duration) -> Result<(), String> {
                     "\nthe connection closed{}",
                     port.last_error
                         .as_ref()
-                        .map(|e| format!(": {}", e.code.as_str()))
-                        .unwrap_or_default()
+                        .map_or_default(|e| format!(": {}", e.code.as_str()))
                 );
                 break;
             }

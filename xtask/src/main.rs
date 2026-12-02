@@ -403,8 +403,7 @@ fn lock_packages(path: &Path) -> Result<Vec<toml::Table>, String> {
     Ok(lock
         .get("package")
         .and_then(toml::Value::as_array)
-        .map(|a| a.iter().filter_map(|p| p.as_table().cloned()).collect())
-        .unwrap_or_default())
+        .map_or_default(|a| a.iter().filter_map(|p| p.as_table().cloned()).collect()))
 }
 
 /// Adds to the workspace's `Cargo.lock` every registry and git package of `from` it lacks, but where the workspace

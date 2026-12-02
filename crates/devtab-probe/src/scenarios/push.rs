@@ -93,8 +93,7 @@ fn push(cx: &mut Cx, p: &str, o: &Value, cancel_after: Option<usize>) -> Flow<Ex
 fn leaks(ex: &Exchange) -> bool {
     let error = ex
         .error()
-        .map(|e| format!("{} {}", e.message, e.data.clone().unwrap_or(Value::Null)))
-        .unwrap_or_default();
+        .map_or_default(|e| format!("{} {}", e.message, e.data.clone().unwrap_or(Value::Null)));
     error.contains(SECRET)
         || streamed(ex).contains(SECRET)
         || ex.result().is_some_and(|r| r.to_string().contains(SECRET))

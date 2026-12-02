@@ -305,10 +305,7 @@ impl Supervisor {
     pub fn composed_env(&self, project: &str) -> crate::env::compose::Composed {
         let config = lock(&self.config);
         let roots: Vec<PathBuf> = config.projects.iter().map(|p| p.root.clone()).collect();
-        let project_env = config
-            .project(project)
-            .map(|p| p.env.clone())
-            .unwrap_or_default();
+        let project_env = config.project(project).map_or_default(|p| p.env.clone());
         crate::env::compose::compose(
             config.env.as_ref(),
             &config.env_add,

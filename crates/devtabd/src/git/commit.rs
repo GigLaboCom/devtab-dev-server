@@ -310,8 +310,7 @@ pub fn commit(
     let sha = head_now.ok_or_else(|| internal("the new commit was not found"))?;
     let tree_after = git
         .guarded(&["rev-parse", &format!("{sha}^{{tree}}")], None, None)
-        .map(|t| String::from_utf8_lossy(&t).trim().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|t| String::from_utf8_lossy(&t).trim().to_owned());
     let hook_changed_commit = if tree_after == tree_before || tree_after.is_empty() {
         Vec::new()
     } else {
@@ -328,8 +327,7 @@ pub fn commit(
             None,
             None,
         )
-        .map(|o| names(&o))
-        .unwrap_or_default()
+        .map_or_default(|o| names(&o))
     };
     let paths = git
         .guarded(
@@ -346,8 +344,7 @@ pub fn commit(
             None,
             None,
         )
-        .map(|o| names(&o))
-        .unwrap_or_default();
+        .map_or_default(|o| names(&o));
     let after = disk_state(git);
     let mut changed: BTreeSet<String> = BTreeSet::new();
     for (path, sig) in &before {

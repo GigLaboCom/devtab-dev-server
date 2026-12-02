@@ -209,8 +209,7 @@ fn add(layout: &Layout, a: &AddArgs) -> Done {
     let folder = added
         .location
         .as_deref()
-        .map(|l| format!(", in the trusted folder {l}"))
-        .unwrap_or_default();
+        .map_or_default(|l| format!(", in the trusted folder {l}"));
     if added.new {
         println!(
             "Added {} as {}: {} ({}, via {}{folder}).",
@@ -338,7 +337,7 @@ fn list(layout: &Layout) -> Done {
         println!("No projects. Add one: cd <project> && devtab add");
     }
     for p in projects {
-        let folder = p.location.map(|l| format!("  [{l}]")).unwrap_or_default();
+        let folder = p.location.map_or_default(|l| format!("  [{l}]"));
         println!(
             "{}  {:<4}  {:<8}  {:<7}  {}{folder}",
             p.id, p.class, p.via, p.state, p.display_path
@@ -832,8 +831,7 @@ fn files(layout: &Layout, a: &FilesArgs) -> Done {
                 let mut marks = f
                     .reason
                     .as_ref()
-                    .map(|r| format!("  [read-only: {r}]"))
-                    .unwrap_or_default();
+                    .map_or_default(|r| format!("  [read-only: {r}]"));
                 if f.executes {
                     marks.push_str("  [executes]");
                 }
@@ -1310,8 +1308,7 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
         "server     {}{}",
         s.server_state,
         s.server_version
-            .map(|v| format!(" (openidea-server {v})"))
-            .unwrap_or_default()
+            .map_or_default(|v| format!(" (openidea-server {v})"))
     );
     if a.verbose {
         match &s.server_commit {
@@ -1371,8 +1368,7 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
             layout.display(p)
         } else {
             p.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
+                .map_or_default(|n| n.to_string_lossy().into_owned())
         }
     };
     let mut out = Vec::new();
@@ -1522,11 +1518,7 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
                     println!("  no profile folders");
                 }
                 for p in &b.profiles {
-                    let label = p
-                        .label
-                        .as_ref()
-                        .map(|l| format!("  ({l})"))
-                        .unwrap_or_default();
+                    let label = p.label.as_ref().map_or_default(|l| format!("  ({l})"));
                     let ext = match p.extension.as_deref() {
                         Some("store") => "extension: from a store",
                         Some(_) => "extension: unpacked",
@@ -2130,8 +2122,7 @@ fn init_trust(layout: &Layout) {
     };
     let default = folder
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|n| n.to_string_lossy().into_owned());
     let name = elevate::read_line(&format!(
         "   Its name on the Projects page (Enter for {default}): "
     ))
@@ -2502,8 +2493,7 @@ fn menu_bar_shortcuts(layout: &Layout) -> Vec<String> {
                     let why = settings
                         .shortcut(action)
                         .problem()
-                        .map(|why| format!(" ({why})"))
-                        .unwrap_or_default();
+                        .map_or_default(|why| format!(" ({why})"));
                     format!(
                         "none: {raw:?} in {file} is not a shortcut{why} (Settings records one): {label}"
                     )

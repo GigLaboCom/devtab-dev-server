@@ -316,8 +316,7 @@ pub fn labels(data: &Path) -> BTreeMap<String, String> {
     };
     state
         .profile
-        .map(|p| p.info_cache)
-        .unwrap_or_default()
+        .map_or_default(|p| p.info_cache)
         .into_iter()
         .filter(|(folder, _)| valid_profile_folder(folder))
         .filter_map(|(folder, n)| {
@@ -659,8 +658,7 @@ fn dev_ids(layout: &devtab_companion_api::layout::Layout) -> Vec<String> {
     std::fs::read_to_string(layout.host_config())
         .ok()
         .and_then(|t| toml::from_str::<HostConfig>(&t).ok())
-        .map(|h| h.allowed_origins)
-        .unwrap_or_default()
+        .map_or_default(|h| h.allowed_origins)
         .iter()
         .filter_map(|o| {
             o.strip_prefix("chrome-extension://")
@@ -816,8 +814,7 @@ impl Supervisor {
     /// Their origins (none when none is known: then any page the relay named may take an opening, as before).
     pub fn expected_origins(&self) -> Vec<String> {
         self.expected_ids()
-            .map(|ids| ids.iter().map(|id| extension_origin(id)).collect())
-            .unwrap_or_default()
+            .map_or_default(|ids| ids.iter().map(|id| extension_origin(id)).collect())
     }
 
     /// A page connected through a relay that named `origin` and said `install` in `hello`.
@@ -1023,10 +1020,7 @@ impl Supervisor {
         let roots = self.browser_system().roots();
         let ids = self.expected_ids();
         let found = self.choose_browser();
-        let matched = found
-            .as_ref()
-            .map(|r| r.matched.clone())
-            .unwrap_or_default();
+        let matched = found.as_ref().map_or_default(|r| r.matched.clone());
         let id_list = ids.clone().unwrap_or_default();
         let kinds: Vec<BrowserKind> = setting.kind.map_or(BrowserKind::ALL.to_vec(), |k| vec![k]);
         let mut browsers = Vec::new();

@@ -14,6 +14,9 @@ set -euo pipefail
 
 root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 cd "$root"
+# shellcheck source=lib.sh
+source script/lib.sh
+find_cargo check || exit 2
 
 step() { echo; echo "== $*"; }
 

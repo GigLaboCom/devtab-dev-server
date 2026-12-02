@@ -1421,11 +1421,7 @@ fn server_git_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
     let Some(start) = sup.server_git() else {
         return;
     };
-    let shown = start
-        .program
-        .as_deref()
-        .map(|p| sup.display(p))
-        .unwrap_or_default();
+    let shown = start.program.as_deref().map_or_default(|p| sup.display(p));
     checks.push(match (start.way, &start.problem) {
         (ServerGit::DevtabGit, None) => check(
             "ok",

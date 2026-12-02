@@ -15,8 +15,7 @@ pub fn allowed(layout: &Layout) -> Vec<String> {
     std::fs::read_to_string(layout.host_config())
         .ok()
         .and_then(|t| toml::from_str::<HostConfig>(&t).ok())
-        .map(|c| c.allowed_origins)
-        .unwrap_or_default()
+        .map_or_default(|c| c.allowed_origins)
 }
 
 /// Whether `origin` is exactly one of the allowed ones (no prefixes, no patterns).

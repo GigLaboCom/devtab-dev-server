@@ -75,10 +75,7 @@ fn run_one(
     println!(
         "\n▶ {}{} — {}",
         meta.id,
-        meta.probe
-            .as_deref()
-            .map(|p| format!(" ({p})"))
-            .unwrap_or_default(),
+        meta.probe.as_deref().map_or_default(|p| format!(" ({p})")),
         meta.summary
     );
     let started = Instant::now();
@@ -153,10 +150,7 @@ fn run_one(
         "  {} {}{}",
         verdict.label(),
         meta.id,
-        reason
-            .as_deref()
-            .map(|r| format!(": {r}"))
-            .unwrap_or_default()
+        reason.as_deref().map_or_default(|r| format!(": {r}"))
     );
     ScenarioReport {
         id: meta.id,

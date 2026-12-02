@@ -75,7 +75,7 @@ pub struct Startup {
 impl Startup {
     pub fn read(layout: &Layout) -> Self {
         let config = Config::load(layout);
-        let way = config.as_ref().map(|c| c.server.git).unwrap_or_default();
+        let way = config.as_ref().map_or_default(|c| c.server.git);
         let server_git = server_git::decide(way, server_git::next_to_me());
         Self { config, server_git }
     }

@@ -38,13 +38,12 @@ pub fn on_server_event(sup: &Supervisor, window: Option<&str>, event: &Value) {
                 event
                     .get(key)
                     .and_then(Value::as_array)
-                    .map(|a| {
+                    .map_or_default(|a| {
                         a.iter()
                             .filter_map(Value::as_str)
                             .map(str::to_owned)
                             .collect()
                     })
-                    .unwrap_or_default()
             };
             // The history's top-up looks at the batch in the server's order, on its own thread.
             let mut changed = list("created");

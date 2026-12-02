@@ -94,7 +94,7 @@ impl ManualClock {
 
     /// Every sleep asked for, in order.
     pub fn sleeps(&self) -> Vec<u64> {
-        self.slept.lock().map(|s| s.clone()).unwrap_or_default()
+        self.slept.lock().map_or_default(|s| s.clone())
     }
 }
 

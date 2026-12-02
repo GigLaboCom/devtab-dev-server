@@ -174,10 +174,7 @@ impl Scenario for History {
                 json!({"project": p}),
                 crate::port::CallOpts::default(),
             )?;
-            let deleted = ex
-                .result()
-                .map(|v| v["deleted"].to_string())
-                .unwrap_or_default();
+            let deleted = ex.result().map_or_default(|v| v["deleted"].to_string());
             if deleted.contains("gone.txt") || Instant::now() >= deadline {
                 cx.record_exchange(&ex, crate::scenario::StepStatus::Info, None);
                 break deleted;

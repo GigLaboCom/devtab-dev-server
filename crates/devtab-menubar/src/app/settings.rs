@@ -258,8 +258,7 @@ impl SettingsView {
         let (from, done, left) = shown.as_ref().map_or((None, None, None), folder_words);
         let warnings: Vec<SharedString> = shown
             .as_ref()
-            .map(|f| f.warnings.iter().cloned().map(SharedString::from).collect())
-            .unwrap_or_default();
+            .map_or_default(|f| f.warnings.iter().cloned().map(SharedString::from).collect());
         let failed = self.folder_failed.clone().map(SharedString::from);
         let busy = self.folder_busy;
         v_flex()

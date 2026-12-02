@@ -60,9 +60,7 @@ fn find_tools() -> (Vec<Found>, Vec<String>) {
         }),
         None => missing.push("pre-commit (Python)".to_owned()),
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home = std::env::var_os("HOME").map_or_default(PathBuf::from);
     let nvm = newest_bin(&home.join(".nvm/versions/node"), "node");
     let mise = newest_bin(&home.join(".local/share/mise/installs/node"), "node");
     match &nvm {

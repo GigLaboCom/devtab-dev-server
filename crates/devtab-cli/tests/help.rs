@@ -67,10 +67,7 @@ fn every_command_and_flag_is_described_with_examples() {
         {
             problems.push(format!("{name}: no long description"));
         }
-        let after = c
-            .get_after_long_help()
-            .map(ToString::to_string)
-            .unwrap_or_default();
+        let after = c.get_after_long_help().map_or_default(ToString::to_string);
         if !after.contains("Examples:")
             || !after
                 .lines()
@@ -82,10 +79,7 @@ fn every_command_and_flag_is_described_with_examples() {
             problems.push(format!("{name}: no exit codes"));
         }
         if name != "devtab" {
-            let long = c
-                .get_long_about()
-                .map(ToString::to_string)
-                .unwrap_or_default();
+            let long = c.get_long_about().map_or_default(ToString::to_string);
             let changes = long.contains("Changes nothing")
                 || long.contains("What changes on this machine")
                 || long.contains("Changes nothing on disk")

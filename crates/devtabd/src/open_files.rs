@@ -105,8 +105,7 @@ impl FileEntry {
     pub fn name(&self) -> String {
         self.path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .map_or_default(|n| n.to_string_lossy().into_owned())
     }
 
     /// Whether the file at the path is still the one opened: a regular file with the same volume and inode, at a
@@ -190,8 +189,7 @@ impl OpenFiles {
                 .ok()
                 .and_then(|t| serde_json::from_str::<Stored>(&t).ok())
                 .filter(|s| s.version == STORE_VERSION)
-                .map(|s| s.files)
-                .unwrap_or_default();
+                .map_or_default(|s| s.files);
             state
                 .files
                 .retain(|f| valid_id(&f.id) && f.path.is_absolute());
