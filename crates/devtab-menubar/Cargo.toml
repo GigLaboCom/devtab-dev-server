@@ -11,18 +11,35 @@ publish.workspace = true
 name = "devtab-menubar"
 path = "src/main.rs"
 
+# Two implementations of the same program, chosen when it is built (D57). `gpui`, the default: the application is
+# GPUI's, with the tray inside its loop, a settings window and the system-wide shortcut "open a file". `appkit`, the
+# alternative kept as it was before: the menu on Cocoa's own loop (src/cocoa.rs), no window, no shortcut —
+# `cargo build -p devtab-menubar --no-default-features --features appkit`. With both, `gpui` is the one that runs.
+[features]
+default = ["gpui"]
+gpui = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:global-hotkey", "dep:async-channel"]
+appkit = []
+
 [dependencies]
 devtab-companion-api.workspace = true
 serde_json.workspace = true
 
-# Only the macOS side: the status item and its menu, the application's event loop, the system's notifications.
+# Only the macOS side: the status item and its menu, the application's event loop, the system's notifications; with
+# `gpui`, GPUI and its components, and the system-wide shortcut.
 [target.'cfg(target_os = "macos")'.dependencies]
+gpui = { workspace = true, optional = true }
+gpui_platform = { workspace = true, optional = true }
+gpui-component = { workspace = true, optional = true }
+global-hotkey = { workspace = true, optional = true }
+# GPUI's own channel crate: the menu's clicks and the shortcut's presses into GPUI's loop.
+async-channel = { workspace = true, optional = true }
 tray-icon.workspace = true
 muda.workspace = true
 block2.workspace = true
 # `exception`: the notification centre raises an Objective-C exception when the system does not know the bundle.
 objc2 = { workspace = true, features = ["exception"] }
 objc2-foundation = { workspace = true, features = [
+  "NSArray",
   "NSBundle",
   "NSDate",
   "NSError",
@@ -35,6 +52,11 @@ objc2-foundation = { workspace = true, features = [
 objc2-app-kit = { workspace = true, features = [
   "NSApplication",
   "NSButton",
+  "NSOpenPanel",
+  "NSPanel",
+  "NSSavePanel",
+  "NSWindow",
+  "block2",
   "NSControl",
   "NSResponder",
   "NSRunningApplication",

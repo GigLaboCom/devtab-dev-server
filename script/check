@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Every check of the repository, in order; CI runs the same:
-#   rustfmt; clippy (pedantic, warnings as errors); the tests; the generated documentation and contract are
+#   rustfmt; clippy (pedantic, warnings as errors; the menu bar program's alternative too); the tests (the menu bar
+#   program in a run of its own); the generated documentation and contract are
 #   current (docs/commands.md, docs/api.md, man/, completions/, contract/companion-api-v1/); cargo deny.
 #
 #   script/check
@@ -23,9 +24,14 @@ step "clippy"
 # Clippy reports a warm cache as clean for lints it never re-evaluated: touch the crate roots.
 touch crates/*/src/lib.rs xtask/src/main.rs
 cargo clippy --locked --workspace --all-targets -- -D warnings
+# The menu bar program's alternative implementation (feature `appkit`, D57) keeps building.
+cargo clippy --locked -p devtab-menubar --no-default-features --features appkit --all-targets -- -D warnings
 
 step "tests"
-cargo test --locked --workspace
+# Two runs: the menu bar program's GPUI turns on features of shared crates (serde_json's `preserve_order`) that must
+# not reach the companion's own tests (Cargo.toml, `default-members`).
+cargo test --locked --workspace --exclude devtab-menubar
+cargo test --locked -p devtab-menubar
 
 step "generated documentation and contract"
 cargo run --locked -q -p xtask -- gen-docs --check

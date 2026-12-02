@@ -49,6 +49,8 @@ allow = [
   "CC0-1.0",             # notify
   "MIT-0",               # borrow-or-share
   "Unlicense",           # win_uds (Windows only)
+  # The menu bar program's GPUI side (D57):
+  "0BSD",                # enum-iterator, enum-iterator-derive (through gpui-component): public-domain-like, no conditions
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"

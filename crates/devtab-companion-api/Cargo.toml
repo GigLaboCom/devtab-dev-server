@@ -11,6 +11,8 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
+# The menu bar program's settings file (src/menubar.rs), read by `devtab menubar status` too.
+toml.workspace = true
 
 [lints]
 workspace = true

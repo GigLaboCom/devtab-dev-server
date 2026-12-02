@@ -576,15 +576,10 @@ pub mod browsers {
         }
     }
 
-    /// The bundle identifier of a browser's application: what the helper of "Open With" yields its activation to.
+    /// The bundle identifier of a browser's application: what the helper of "Open With" yields its activation to
+    /// (data shared with the menu bar program: `platform::browser_bundle_id`).
     pub fn bundle_id(kind: BrowserKind) -> &'static str {
-        match kind {
-            BrowserKind::Chrome => "com.google.Chrome",
-            BrowserKind::Edge => "com.microsoft.edgemac",
-            BrowserKind::Brave => "com.brave.Browser",
-            BrowserKind::Vivaldi => "com.vivaldi.Vivaldi",
-            BrowserKind::Chromium => "org.chromium.Chromium",
-        }
+        devtab_companion_api::platform::browser_bundle_id(kind)
     }
 
     /// The applications folders searched for a browser, for the home folder `home`: `/Applications`, then

@@ -24,3 +24,17 @@ pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 /// state folder's `bin/`, or the build's `target/<profile>/`): the bundle gives its notifications a name and an icon.
 pub const MENU_BAR_IN_BIN: &str =
     "helpers.noindex/DevTab.Dev Companion.app/Contents/MacOS/devtab-menubar";
+
+/// The bundle identifier of a browser's application: what a helper the person just started (the "Open With"
+/// helper, the menu bar program after its window to choose a file) yields its activation to, so that the browser
+/// can come in front.
+pub fn browser_bundle_id(kind: crate::admin::BrowserKind) -> &'static str {
+    use crate::admin::BrowserKind;
+    match kind {
+        BrowserKind::Chrome => "com.google.Chrome",
+        BrowserKind::Edge => "com.microsoft.edgemac",
+        BrowserKind::Brave => "com.brave.Browser",
+        BrowserKind::Vivaldi => "com.vivaldi.Vivaldi",
+        BrowserKind::Chromium => "org.chromium.Chromium",
+    }
+}

@@ -1289,7 +1289,7 @@ _devtab_commands() {
 'secrets:Which file names are secrets\: the built-in list, your own patterns, and names that are not secrets' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
-'menubar:The companion'\''s icon in the menu bar\: its state, Open DevTab.Dev, pause, the logs, notifications' \
+'menubar:The companion'\''s icon in the menu bar\: its state, Open DevTab.Dev, open a file, pause, the logs, settings, notifications' \
 'server:The OpenIDEA server inside the companion\: how it runs git' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
@@ -1535,7 +1535,7 @@ _devtab__subcmd__help_commands() {
 'secrets:Which file names are secrets\: the built-in list, your own patterns, and names that are not secrets' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
-'menubar:The companion'\''s icon in the menu bar\: its state, Open DevTab.Dev, pause, the logs, notifications' \
+'menubar:The companion'\''s icon in the menu bar\: its state, Open DevTab.Dev, open a file, pause, the logs, settings, notifications' \
 'server:The OpenIDEA server inside the companion\: how it runs git' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \

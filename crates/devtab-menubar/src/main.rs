@@ -8,14 +8,22 @@ const USAGE: &str = "\
 devtab-menubar: the DevTab.Dev companion's menu bar program.
 
 It is started at login by its launchd agent (`devtab menubar on`, a step of `devtab init`) from inside
-DevTab.Dev Companion.app, and takes no arguments. `devtab menubar off` takes it away.";
+DevTab.Dev Companion.app. `devtab menubar off` takes it away.
+
+  --settings   open the Settings window at start (development: to look at it without the menu)";
 
 fn main() -> ExitCode {
-    let mut given = std::env::args_os().skip(1);
+    let mut settings = false;
     // Older systems pass a process serial number (`-psn_…`) to a program Launch Services starts.
-    if let Some(arg) = given.find(|a| !a.to_string_lossy().starts_with("-psn_")) {
-        let help = arg == "-h" || arg == "--help";
-        if help {
+    for arg in std::env::args_os()
+        .skip(1)
+        .filter(|a| !a.to_string_lossy().starts_with("-psn_"))
+    {
+        if arg == "--settings" {
+            settings = true;
+            continue;
+        }
+        if arg == "-h" || arg == "--help" {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
         }
@@ -26,14 +34,26 @@ fn main() -> ExitCode {
         eprintln!("devtab-menubar: HOME is not set to an absolute path");
         return ExitCode::from(1);
     };
-    #[cfg(target_os = "macos")]
+    // The GPUI implementation, unless the program was built with the alternative alone (D57).
+    #[cfg(all(target_os = "macos", feature = "gpui"))]
     {
+        devtab_menubar::app::run(layout, settings)
+    }
+    #[cfg(all(target_os = "macos", feature = "appkit", not(feature = "gpui")))]
+    {
+        if settings {
+            eprintln!(
+                "devtab-menubar: this build (the alternative, `appkit`) has no Settings window"
+            );
+        }
         devtab_menubar::cocoa::run(layout)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(all(target_os = "macos", any(feature = "gpui", feature = "appkit"))))]
     {
-        let _ = layout;
-        eprintln!("devtab-menubar: only macOS has a menu bar program yet");
+        let _ = (layout, settings);
+        eprintln!(
+            "devtab-menubar: only macOS has a menu bar program yet, built with the feature `gpui` or `appkit`"
+        );
         ExitCode::from(1)
     }
 }

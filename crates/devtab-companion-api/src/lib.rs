@@ -22,6 +22,7 @@ pub mod events;
 pub mod frames;
 pub mod layout;
 pub mod limits;
+pub mod menubar;
 pub mod methods;
 pub mod open;
 pub mod platform;
