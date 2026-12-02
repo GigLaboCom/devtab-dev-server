@@ -1,7 +1,7 @@
 //! `devtab-open`, the system's entries "Open With" and links of the companion's scheme. It never reads the file and
 //! never talks to the browser: it hands the path or the link the system gave to the supervisor's `open.sock`
-//! (`devtab_companion_api::open`), which decides everything — and, on macOS, yields its activation to the browser
-//! the supervisor names, so that the page can bring its window forward.
+//! (`devtab_companion_api::open`), which decides everything — and lets the browser the supervisor names bring its
+//! window forward: on macOS it yields its activation, on Windows it passes its right to the foreground (`windows`).
 //!
 //! The ways in:
 //!
@@ -19,7 +19,7 @@
 //! (`devtab_host::start`).
 
 // `unsafe` is denied here and allowed only in `cocoa`, the application's event loop (AppKit through `objc2`), and in
-// `windows`, the console on Windows (`windows-sys`).
+// `windows`, the console and the foreground on Windows (`windows-sys`).
 #![deny(unsafe_code)]
 
 pub mod args;

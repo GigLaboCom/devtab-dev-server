@@ -15,7 +15,7 @@ fn hand_over(what: What<'_>) -> ExitCode {
         eprintln!("devtab-open: HOME is not set to an absolute path");
         return ExitCode::from(send::EXIT_FAILED);
     };
-    match send::open(&layout, what, &mut |_| {}) {
+    match send::open(&layout, what, &mut accepted) {
         Ok(message) => {
             println!("{message}");
             ExitCode::SUCCESS
@@ -25,6 +25,18 @@ fn hand_over(what: What<'_>) -> ExitCode {
             ExitCode::from(exit)
         }
     }
+}
+
+/// Once the supervisor accepted the opening. On Windows, where Explorer starts the helper with these arguments, the
+/// browser the supervisor names may bring its window forward; elsewhere the command line passes nothing on (macOS
+/// yields its activation in its application mode, `cocoa`).
+fn accepted(activate: Option<&str>) {
+    #[cfg(windows)]
+    if let Some(exe) = activate {
+        devtab_open::windows::allow_foreground(exe);
+    }
+    #[cfg(not(windows))]
+    let _ = activate;
 }
 
 fn main() -> ExitCode {
