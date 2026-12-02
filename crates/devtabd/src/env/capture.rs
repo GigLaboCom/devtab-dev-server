@@ -206,8 +206,11 @@ pub fn keep(pairs: &[(String, String)], extra: &[String]) -> Captured {
 /// among its files).
 pub fn clean_path(raw: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for entry in raw.split(':') {
-        if entry.starts_with('/') && !out.iter().any(|e| e == entry) {
+    for entry in std::env::split_paths(raw) {
+        let Some(entry) = entry.to_str() else {
+            continue;
+        };
+        if std::path::Path::new(entry).is_absolute() && !out.iter().any(|e| e == entry) {
             out.push(entry.to_owned());
         }
     }
@@ -247,6 +250,8 @@ mod tests {
             ["LANG", "LC_CTYPE"],
             "only the named variables"
         );
+        // Windows looks for `git.exe` and finds none in these folders.
+        #[cfg(unix)]
         assert_eq!(c.git.as_deref(), Some(Path::new("/usr/bin/git")));
     }
 

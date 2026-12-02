@@ -10,6 +10,9 @@ use std::process::{Child, Command};
 
 pub use devtab_companion_api::platform::net::{UnixListener, UnixStream};
 
+/// What separates the folders of `PATH`.
+pub const PATH_SEPARATOR: &str = ":";
+
 /// What the supervisor reads from a file's metadata the same way on every system: `mtime`, `mtime_nsec`, `size`
 /// (on unix the standard library's own trait).
 pub use std::os::unix::fs::MetadataExt;

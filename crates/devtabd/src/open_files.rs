@@ -20,7 +20,7 @@ use devtab_companion_api::methods::{FileMode, OpenedVia, ReadReason};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -47,7 +47,8 @@ pub fn valid_token(token: &str) -> bool {
 /// `n` random bytes from the system's random source, in hexadecimal.
 pub fn random_hex(n: usize) -> io::Result<String> {
     let mut bytes = vec![0u8; n];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    crate::sys::random_bytes(&mut bytes)
+        .ok_or_else(|| io::Error::other("the system gave no random bytes"))?;
     Ok(devtab_server_client::pin::hex(&bytes))
 }
 

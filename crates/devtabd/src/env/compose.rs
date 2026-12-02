@@ -169,7 +169,7 @@ pub fn compose(
             set(k, v, &mut vars);
         }
     }
-    set("PATH", &path.join(":"), &mut vars);
+    set("PATH", &path.join(sys::PATH_SEPARATOR), &mut vars);
     // The supervisor's own, last.
     set("HOME", &base.home.to_string_lossy(), &mut vars);
     for (k, v) in &base.from_process {
@@ -242,6 +242,7 @@ pub fn check_value(value: &str) -> Result<(), Refused> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn check_folder_text(entry: &str) -> Result<(), Refused> {
     let normal = entry.starts_with('/')
         && entry.len() <= 4096
@@ -257,6 +258,30 @@ fn check_folder_text(entry: &str) -> Result<(), Refused> {
     } else {
         Err(Refused(
             "a PATH folder is an absolute path without `:`, `.` or `..` segments and control characters".into(),
+        ))
+    }
+}
+
+/// Windows: a drive's absolute path (`devtab_companion_api::platform::check_absolute`), without `;` (the separator
+/// of `PATH`), `.` or `..` segments and control characters.
+#[cfg(windows)]
+fn check_folder_text(entry: &str) -> Result<(), Refused> {
+    let root = 3.min(entry.len());
+    let normal = devtab_companion_api::platform::check_absolute(entry).is_ok()
+        && entry.as_bytes().get(1) == Some(&b':')
+        && entry.len() <= 4096
+        && !entry.contains(';')
+        && !entry.chars().any(char::is_control)
+        && (entry.len() == root
+            || entry[root..]
+                .trim_end_matches(['\\', '/'])
+                .split(['\\', '/'])
+                .all(|s| !matches!(s, "" | "." | "..")));
+    if normal {
+        Ok(())
+    } else {
+        Err(Refused(
+            "a PATH folder is a drive's absolute path without `;`, `.` or `..` segments and control characters".into(),
         ))
     }
 }

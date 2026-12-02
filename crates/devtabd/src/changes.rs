@@ -1360,6 +1360,7 @@ fn unavailable(ctx: &Ctx<'_>, command: &str) -> ErrorBody {
 
 /// The page's absolute path: text rules only (absolute, no `.`/`..`/empty segments, no control or invisible
 /// characters, at most 4096 bytes). Every refusal is the page's `not-found`.
+#[cfg(unix)]
 fn absolute_text(raw: &str) -> Result<PathBuf> {
     let refused = || ChangeError::Refused("not an absolute path the companion accepts".into());
     if !raw.starts_with('/')
@@ -1375,6 +1376,30 @@ fn absolute_text(raw: &str) -> Result<PathBuf> {
         }
     }
     Ok(PathBuf::from(if rest.is_empty() { "/" } else { rest }))
+}
+
+/// Windows: the page's absolute path, a drive's (`devtab_companion_api::platform::check_absolute`: no device
+/// namespace, no device names, no streams), with no `.`/`..`/empty segments, no control or invisible characters, at
+/// most 4096 bytes. Every refusal is the page's `not-found`.
+#[cfg(windows)]
+fn absolute_text(raw: &str) -> Result<PathBuf> {
+    let refused = || ChangeError::Refused("not an absolute path the companion accepts".into());
+    if devtab_companion_api::platform::check_absolute(raw).is_err()
+        || raw.as_bytes().get(1) != Some(&b':')
+        || raw.len() > 4096
+        || raw.chars().any(char::is_control)
+        || raw.chars().any(crate::policy::fold::is_deceptive)
+    {
+        return Err(refused());
+    }
+    let rest = raw.trim_end_matches(['\\', '/']);
+    let rest = if rest.len() < 3 { &raw[..3] } else { rest };
+    for segment in rest[3..].split(['\\', '/']).filter(|_| rest.len() > 3) {
+        if segment.is_empty() || segment == "." || segment == ".." || segment.len() > 255 {
+            return Err(refused());
+        }
+    }
+    Ok(PathBuf::from(rest.replace('/', "\\")))
 }
 
 /// A new project entry (its old id back if the root was removed before).

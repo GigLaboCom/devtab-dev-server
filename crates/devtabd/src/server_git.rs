@@ -166,7 +166,10 @@ mod tests {
     #[test]
     fn it_is_looked_for_next_to_this_program_by_its_own_name() {
         let found = next_to_me().unwrap();
-        assert_eq!(found.file_name().unwrap(), PROGRAM);
+        assert_eq!(
+            found.file_name().unwrap(),
+            &*crate::sys::executable_name(PROGRAM)
+        );
         assert_eq!(found.parent(), std::env::current_exe().unwrap().parent());
     }
 }

@@ -48,6 +48,10 @@ const LINK_PLIST: &str = include_str!("../../../packaging/app/link/Info.plist.in
 const PLIST: &str = include_str!("../../../packaging/desktop/open.desktop.in");
 #[cfg(target_os = "linux")]
 const LINK_PLIST: &str = include_str!("../../../packaging/desktop/link.desktop.in");
+#[cfg(target_os = "windows")]
+const PLIST: &str = include_str!("../../../packaging/app/open/devtab-item.txt.in");
+#[cfg(target_os = "windows")]
+const LINK_PLIST: &str = include_str!("../../../packaging/app/link/devtab-item.txt.in");
 
 /// Where `on` puts a helper, relative to the home folder, and as the person reads it.
 fn placed_rel(name: &str) -> String {
@@ -701,10 +705,23 @@ fn assembled_one(dir: &Path, name: &str, id: &str, entry: &str) -> PathBuf {
     )
     .unwrap();
     // As the build makes it, whatever the test's umask.
-    std::fs::set_permissions(&entry_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    common::set_mode(&entry_file, 0o644);
     let exe = item::helper_in(&item_dir);
     std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::set_mode(&exe, 0o755);
+    item_dir
+}
+
+/// Windows: one assembled helper, its folder with a description that has the identifier of the real one but no
+/// types and no scheme (were the stand-in registered, it would claim nothing), and a stand-in executable.
+#[cfg(target_os = "windows")]
+fn assembled_one(dir: &Path, name: &str, id: &str, description: &str) -> PathBuf {
+    let item_dir = dir.join(item::ASSEMBLED_IN).join(name);
+    std::fs::create_dir_all(&item_dir).unwrap();
+    let id_line = description.lines().find(|l| l.starts_with("id=")).unwrap();
+    assert!(id_line.ends_with(id), "{id_line}");
+    std::fs::write(item_dir.join(item::DESCRIPTION), format!("{id_line}\n")).unwrap();
+    std::fs::write(item::helper_in(&item_dir), "MZ stand-in\n").unwrap();
     item_dir
 }
 
@@ -837,10 +854,7 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
         .join(item::OPEN_WITH_ITEM);
     assert_eq!(tree(&placed), placed_tree(&source, &placed));
     #[cfg(unix)]
-    assert_eq!(
-        common::mode_bits(item::helper_in(&placed)),
-        0o755
-    );
+    assert_eq!(common::mode_bits(item::helper_in(&placed)), 0o755);
     assert_eq!(item::item_id(&placed).as_deref(), Some(item::OPEN_WITH_ID));
     // Which registration call: one, for the placed bundle.
     assert_eq!(

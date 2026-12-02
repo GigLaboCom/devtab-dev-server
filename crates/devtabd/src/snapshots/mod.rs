@@ -410,7 +410,7 @@ mod tests {
         let outside = dir.join("outside");
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = devtab_companion_api::platform::canonicalize(&root).unwrap();
         std::fs::write(outside.join("secret.txt"), "outside\n").unwrap();
         std::fs::write(root.join("src/a.txt"), "inside\n").unwrap();
         std::fs::write(root.join("bin.dat"), b"a\0b").unwrap();

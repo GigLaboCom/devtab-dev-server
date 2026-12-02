@@ -92,6 +92,9 @@ use windows_sys::Win32::System::WindowsProgramming::{
 
 pub use devtab_companion_api::platform::net::{UnixListener, UnixStream};
 
+/// What separates the folders of `PATH`.
+pub const PATH_SEPARATOR: &str = ";";
+
 /// What the supervisor reads from a file's metadata the same way on every system, as the unix trait names it:
 /// `mtime` and `mtime_nsec` (from the last write time), `size` (the length).
 pub trait MetadataExt {
@@ -280,7 +283,8 @@ pub fn peer_cred(stream: &UnixStream) -> io::Result<PeerCred> {
             None,
         )
     };
-    if rc == SOCKET_ERROR || returned != 4 || pid == 0 {
+    // The call answers the four bytes of the process id but reports 0 bytes returned (seen on Windows 10 22H2).
+    if rc == SOCKET_ERROR || returned > 4 || pid == 0 {
         return Err(io::Error::other(
             "the socket does not tell its peer's process",
         ));
@@ -1291,6 +1295,11 @@ pub mod folders {
     ];
     /// Files under the home folder that run by themselves (a shell's start-up files, git's configuration).
     pub const EXECUTES_IN_HOME: &[&str] = &[
+        ".zshrc",
+        ".zshenv",
+        ".zprofile",
+        ".zlogin",
+        ".zlogout",
         ".bashrc",
         ".bash_profile",
         ".bash_login",
@@ -1306,6 +1315,10 @@ pub mod folders {
         "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
         "Documents/WindowsPowerShell",
         "Documents/PowerShell",
+        // The shells of Git for Windows and of other unix tools read these too.
+        ".config/fish",
+        ".config/autostart",
+        ".config/systemd/user",
     ];
 }
 

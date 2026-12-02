@@ -157,6 +157,9 @@ pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 /// The menu bar program relative to the folder of the companion's binaries. Windows has no menu bar program yet
 /// (the tray icon is a later step): `devtab menubar` says so instead of starting anything.
 pub const MENU_BAR_IN_BIN: &str = "devtab-menubar.exe";
+/// The file manager and its menu of "Open With", as the companion's sentences name them.
+pub const FILE_MANAGER: &str = "Explorer";
+pub const OPEN_WITH_MENU: &str = "Explorer's Open With";
 /// The suffix of an executable's file name.
 pub const EXE_SUFFIX: &str = ".exe";
 /// The variables that name the home folder, in order: `HOME` first (the tests and the development passes move it),

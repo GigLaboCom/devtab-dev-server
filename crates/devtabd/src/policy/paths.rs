@@ -100,6 +100,16 @@ pub fn parse(raw: &str, limits: &Limits) -> Result<RelPath, ErrorBody> {
         if is_git(seg) {
             return Err(protected_git());
         }
+        // Windows: a name that is a device (`NUL`, `com1.txt`), holds a stream (`a:b`) or ends with a dot or a space
+        // (which Windows drops, so that two names would be one file) is no file's name.
+        #[cfg(windows)]
+        if devtab_companion_api::platform::reserved_name(seg)
+            || seg.contains(':')
+            || seg.ends_with('.')
+            || seg.ends_with(' ')
+        {
+            return Err(invalid("the path names no file Windows can hold"));
+        }
         segments.push(seg.to_owned());
     }
     Ok(RelPath { segments })
