@@ -666,7 +666,10 @@ fn scratches_from_the_command_line() {
     let made = text(&made);
     assert!(
         made.contains("Made the scratch s_")
-            && made.contains("(scratch): ~/Library/Application Support/DevTab.Dev/scratches/s_"),
+            && made.contains(&format!(
+                "(scratch): ~/{}/scratches/s_",
+                devtab_companion_api::platform::STATE_IN_HOME
+            )),
         "{made}"
     );
     let list = text(&h.devtab(&["scratch", "list"], &h.home()));
@@ -692,7 +695,10 @@ fn scratches_from_the_command_line() {
     let doctor = text(&h.devtab(&["doctor"], &h.home()));
     assert!(doctor.contains("ok    scratches folder: 700"), "{doctor}");
     assert!(
-        doctor.contains("ok    scratches folder: 700, the default: ~/Library/Application Support/DevTab.Dev/scratches"),
+        doctor.contains(&format!(
+            "ok    scratches folder: 700, the default: ~/{}/scratches",
+            devtab_companion_api::platform::STATE_IN_HOME
+        )),
         "{doctor}"
     );
     assert!(
@@ -714,9 +720,10 @@ fn the_scratches_folder_is_changed_only_by_the_person_and_the_scratches_move_wit
     }
     let shown = text(&h.devtab(&["scratch", "dir"], &h.home()));
     assert!(
-        shown.contains(
-            "Scratches folder: ~/Library/Application Support/DevTab.Dev/scratches (the default)."
-        ),
+        shown.contains(&format!(
+            "Scratches folder: ~/{}/scratches (the default).",
+            devtab_companion_api::platform::STATE_IN_HOME
+        )),
         "{shown}"
     );
     // Refused: a symlink, inside an added project, another user's folder, the home folder; nothing changes.
@@ -790,13 +797,14 @@ fn the_scratches_folder_is_changed_only_by_the_person_and_the_scratches_move_wit
         ) && doctor.contains("ok    scratches: 2 of at most 200 on disk"),
         "{doctor}"
     );
-    // Documents: accepted, with the system's guard said.
+    // Documents: accepted, with the system's guard said (macOS; Linux guards no folder).
     std::fs::create_dir_all(h.home().join("Documents")).unwrap();
     let guarded = h.devtab(&["scratch", "dir", "Documents/scratches"], &h.home());
     assert!(guarded.status.success(), "{}", text(&guarded));
-    assert!(
+    assert_eq!(
         String::from_utf8_lossy(&guarded.stderr)
             .contains("warning: the folder is in the Documents folder"),
+        cfg!(target_os = "macos"),
         "{}",
         text(&guarded)
     );

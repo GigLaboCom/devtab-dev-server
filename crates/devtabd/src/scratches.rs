@@ -306,7 +306,7 @@ impl DirRefusal {
                 "the folder is a symlink: choose the folder it points to (nothing here follows a symlink)".into()
             }
             DirRefusal::NotAFolder => "that is a file, not a folder".into(),
-            DirRefusal::NotYours => "the folder belongs to another user of this Mac".into(),
+            DirRefusal::NotYours => "the folder belongs to another user of this computer".into(),
             DirRefusal::InsideState => {
                 "not inside the companion's own folder: choose the default (`devtab scratch dir --default`) or a \
                  folder elsewhere"
@@ -407,7 +407,7 @@ pub fn check_dir(dir: &Path, rules: &DirRules<'_>) -> Result<CheckedDir, DirRefu
         && m.permissions().mode() & 0o077 != 0
     {
         warnings.push(format!(
-            "other users of this Mac can look into the folder (mode {:o}): each scratch is private (0600), but \
+            "other users of this computer can look into the folder (mode {:o}): each scratch is private (0600), but \
              their ids show; `chmod 700` the folder to close it",
             m.permissions().mode() & 0o777
         ));
@@ -1172,7 +1172,7 @@ mod tests {
         let d = dir(name);
         std::fs::create_dir_all(&d.0).unwrap();
         let home = std::fs::canonicalize(&d.0).unwrap().join("home");
-        let state = home.join("Library/Application Support/DevTab.Dev");
+        let state = home.join(devtab_companion_api::platform::STATE_IN_HOME);
         let project = home.join("code/project");
         std::fs::create_dir_all(&state).unwrap();
         std::fs::create_dir_all(&project).unwrap();
@@ -1273,14 +1273,18 @@ mod tests {
             check_dir(&h.root.join("n/scratches"), &rules).unwrap().dir,
             real.join("scratches")
         );
-        // Documents: macOS asks a program in the background first.
+        // Documents: macOS asks a program in the background first; Linux guards no folder.
         std::fs::create_dir(h.root.join("Documents")).unwrap();
         let guarded = check_dir(&h.root.join("Documents/scratches"), &rules).unwrap();
-        assert_eq!(guarded.warnings.len(), 1);
-        assert!(
-            guarded.warnings[0].contains("the Documents folder"),
-            "{guarded:?}"
-        );
+        if cfg!(target_os = "macos") {
+            assert_eq!(guarded.warnings.len(), 1);
+            assert!(
+                guarded.warnings[0].contains("the Documents folder"),
+                "{guarded:?}"
+            );
+        } else {
+            assert!(guarded.warnings.is_empty(), "{guarded:?}");
+        }
         // A folder others can look into is accepted with a warning; its mode is the person's.
         std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
         let open = check_dir(&real, &rules).unwrap();
