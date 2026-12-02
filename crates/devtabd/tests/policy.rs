@@ -4778,8 +4778,15 @@ mod scratches {
             .layout
             .scratches()
             .join(format!("{}.py", a["id"].as_str().unwrap()));
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        // The edit outside gets a time a second later, set rather than waited for.
+        let before = std::fs::metadata(&file).unwrap().modified().unwrap();
         std::fs::write(&file, b"caf\xe9\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(before + std::time::Duration::from_secs(1))
+            .unwrap();
         let read = h.result("scratch.read", json!({"id": a["id"]}));
         assert_ne!(read["version"], a["version"]);
         assert_eq!(read["text"], "café\n");

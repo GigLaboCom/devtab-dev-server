@@ -1063,9 +1063,15 @@ mod tests {
         assert_eq!(w2.path.extension().unwrap(), "rs");
         assert!(!r.path.exists());
         assert_eq!(mode(&w2.path), 0o600);
-        // An edit outside the page gives a new version.
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        // An edit outside the page gives a new version (its time set a second later, not waited for).
+        let before = std::fs::metadata(&w2.path).unwrap().modified().unwrap();
         std::fs::write(&w2.path, b"outside\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&w2.path)
+            .unwrap()
+            .set_modified(before + std::time::Duration::from_secs(1))
+            .unwrap();
         let outside = s.find(&id).unwrap();
         assert_ne!(outside.summary.version, w2.summary.version);
         assert!(matches!(
