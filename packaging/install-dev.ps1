@@ -6,6 +6,8 @@ that, when you run them. No administrator, nothing under HKEY_LOCAL_MACHINE.
 
   powershell -ExecutionPolicy Bypass -File packaging\install-dev.ps1 [-NoBuild] [-DryRun]
 
+cargo is taken from PATH, else from $env:CARGO_HOME\bin, else from %USERPROFILE%\.cargo\bin.
+
 Writes (all under %USERPROFILE%):
   AppData\Local\DevTab.Dev\bin\{devtabd,devtab-host,devtab,devtab-open}.exe
   AppData\Local\DevTab.Dev\bin\devtab-git.exe, a hard link to devtab.exe (its second name: the git of the server
@@ -19,7 +21,7 @@ param([switch]$NoBuild, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-if (-not $env:USERPROFILE) { Write-Error 'install-dev: USERPROFILE is not set'; exit 2 }
+if (-not $env:USERPROFILE) { [Console]::Error.WriteLine('install-dev: USERPROFILE is not set'); exit 2 }
 $state = Join-Path $env:USERPROFILE 'AppData\Local\DevTab.Dev'
 $bin = Join-Path $state 'bin'
 $release = Join-Path $root 'target\release'
@@ -28,14 +30,52 @@ function Run([string]$what, [scriptblock]$action) {
   if ($DryRun) { Write-Output "would run: $what" } else { & $action }
 }
 
-if (-not $NoBuild) {
-  Run 'cargo build --locked --release -p devtabd -p devtab-host -p devtab-cli -p devtab-open' {
-    cargo build --locked --release --manifest-path (Join-Path $root 'Cargo.toml') -p devtabd -p devtab-host -p devtab-cli -p devtab-open
-    if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+# Finds cargo in the order of find_cargo in script/lib.sh: on PATH, then in $env:CARGO_HOME\bin, then in
+# %USERPROFILE%\.cargo\bin (rustup's default). A window opened before Rust was installed, an install with
+# --no-modify-path or a task started with another environment lacks rustup's folder on PATH. The folder found outside
+# PATH is put first on this process's PATH, so cargo's subcommands and the toolchain's programs come from the same
+# place. Returns cargo's path; without cargo, says what to do on stderr and returns $null.
+function Find-Cargo {
+  $found = Get-Command cargo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($found) { return $found.Source }
+  $dirs = @()
+  if ($env:CARGO_HOME) { $dirs += Join-Path $env:CARGO_HOME 'bin' }
+  $dirs += Join-Path $env:USERPROFILE '.cargo\bin'
+  foreach ($dir in $dirs) {
+    $cargo = Join-Path $dir 'cargo.exe'
+    if (Test-Path -LiteralPath $cargo -PathType Leaf) {
+      $env:PATH = "$dir;$env:PATH"
+      [Console]::Error.WriteLine("install-dev: cargo is not on PATH; using $cargo")
+      return $cargo
+    }
   }
-  Run 'cargo run -p xtask -- assemble-apps --release' {
-    cargo run --locked --quiet --manifest-path (Join-Path $root 'Cargo.toml') -p xtask -- assemble-apps --release
-    if ($LASTEXITCODE -ne 0) { throw 'xtask assemble-apps failed' }
+  $notIn = if ($env:CARGO_HOME) { "not in $env:CARGO_HOME\bin, " } else { '' }
+  [Console]::Error.WriteLine("install-dev: cargo not found: not on PATH, ${notIn}not in %USERPROFILE%\.cargo\bin.")
+  [Console]::Error.WriteLine('Install Rust with rustup (https://rustup.rs): the version this repository builds with is in')
+  [Console]::Error.WriteLine('rust-toolchain.toml, rustup takes it by itself. If cargo is installed elsewhere, put its folder on PATH or')
+  [Console]::Error.WriteLine('set CARGO_HOME to the folder that holds bin\cargo.exe; a window opened before the rustup install does not')
+  [Console]::Error.WriteLine('see it on PATH yet: open a new one.')
+  return $null
+}
+
+if (-not $NoBuild) {
+  $cargo = Find-Cargo
+  if (-not $cargo) { exit 2 }
+  # rustup takes the toolchain from the current folder (rust-toolchain.toml), not from --manifest-path: build from the
+  # repository's root, so cargo is the pinned version wherever the script is started from.
+  Push-Location $root
+  try {
+    if ($DryRun) { Write-Output "would use cargo: $cargo ($(& $cargo --version))" }
+    Run 'cargo build --locked --release -p devtabd -p devtab-host -p devtab-cli -p devtab-open' {
+      & $cargo build --locked --release --manifest-path (Join-Path $root 'Cargo.toml') -p devtabd -p devtab-host -p devtab-cli -p devtab-open
+      if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+    }
+    Run 'cargo run -p xtask -- assemble-apps --release' {
+      & $cargo run --locked --quiet --manifest-path (Join-Path $root 'Cargo.toml') -p xtask -- assemble-apps --release
+      if ($LASTEXITCODE -ne 0) { throw 'xtask assemble-apps failed' }
+    }
+  } finally {
+    Pop-Location
   }
 }
 Run "mkdir $bin" { New-Item -ItemType Directory -Force -Path $bin | Out-Null }

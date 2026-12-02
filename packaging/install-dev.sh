@@ -45,6 +45,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "${HOME:-}" && "$HOME" == /* ]] || { echo "install-dev: HOME must be an absolute path" >&2; exit 2; }
+# rustup takes the toolchain from the current folder (rust-toolchain.toml), not from --manifest-path: run from the
+# repository's root, so cargo is the pinned version wherever the script is started from.
+cd "$root"
 
 case "$(uname -s)" in
   Darwin) system=macos; state="$HOME/Library/Application Support/DevTab.Dev" ;;
@@ -60,7 +63,7 @@ if [[ $build -eq 1 ]]; then
   # shellcheck source=../script/lib.sh
   source "$root/script/lib.sh"
   find_cargo install-dev || exit 2
-  [[ $dry -eq 1 ]] && echo "would use cargo: $cargo"
+  [[ $dry -eq 1 ]] && echo "would use cargo: $cargo ($("$cargo" --version))"
   run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtabd -p devtab-host -p devtab-cli \
     -p devtab-open
   if [[ $menubar -eq 1 ]]; then

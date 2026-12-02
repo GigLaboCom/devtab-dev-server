@@ -260,13 +260,14 @@ pub fn shutdown(sup: &Supervisor) -> ! {
 /// The stop after the server failed (`server`): its library keeps state for the whole process, so only a new process
 /// has a clean server. The journal and the debug log say why (never a path or the server's own words), the history
 /// notes when the companion stopped watching each project, the sockets are removed, and the process ends with
-/// [`EXIT_SERVER_FAILED`]; launchd (autostart) or the relay (the next page) starts it again. The server is not waited
-/// for: it may be the thing that hangs.
+/// [`EXIT_SERVER_FAILED`]; the system's service manager (autostart: launchd, systemd, the Task Scheduler) or the relay
+/// (the next page) starts it again. The server is not waited for: it may be the thing that hangs.
 pub fn fail(sup: &Supervisor, failure: Failure) -> ! {
     sup.stopping.store(true, Ordering::SeqCst);
     tracing::warn!(
-        "stopping: {}; launchd or the relay starts the companion again",
-        failure.reason()
+        "stopping: {}; {} or the relay starts the companion again",
+        failure.reason(),
+        devtab_companion_api::platform::SERVICE_MANAGER_NAME
     );
     sup.journal
         .record("companion", "stop", None, failure.code(), 0);
