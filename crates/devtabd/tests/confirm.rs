@@ -23,7 +23,6 @@ use devtabd::confirm::scripted::Step;
 use devtabd::confirm::{Outcome, ScriptedConfirmer};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::time::Duration;
 
 fn frame_for(h: &Harness, id: u64) -> ServerFrame {
     loop {
@@ -111,7 +110,7 @@ fn one_confirmation_at_a_time_and_cancel_closes_it() {
     let scripted = Arc::new(ScriptedConfirmer::new([Step::Wait, Step::Wait]));
     h.script(scripted.clone());
     h.send(json!({"type": "call", "id": 100, "method": "project.requestMine", "params": {"project": PROJECT}}));
-    assert!(scripted.wait_until_waiting(Duration::from_secs(10)));
+    assert!(scripted.wait_until_waiting(common::PATIENCE));
     let other = repo(&h.dir.path().join("elsewhere"), "x");
     h.send(json!({"type": "call", "id": 101, "method": "project.requestAdd", "params": {"path": other}}));
     assert_eq!(code(&frame_for(&h, 101)), "confirmation-busy");
@@ -128,7 +127,7 @@ fn one_confirmation_at_a_time_and_cancel_closes_it() {
     let mine_now = h.class_of(PROJECT).0;
     assert_eq!(mine_now, "mine");
     h.send(json!({"type": "call", "id": 104, "method": "project.requestAdd", "params": {"path": other}}));
-    assert!(scripted.wait_until_waiting(Duration::from_secs(10)));
+    assert!(scripted.wait_until_waiting(common::PATIENCE));
     h.send(json!({"type": "cancel", "id": 104}));
     assert_eq!(code(&frame_for(&h, 104)), "cancelled");
     assert!(h.id_of(&other).is_none());

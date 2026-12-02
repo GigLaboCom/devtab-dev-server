@@ -94,7 +94,7 @@ impl Live {
             }
         }));
         manager.start();
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + common::PATIENCE;
         while sup.server.status().state != ServerRunState::Running
             || sup.project_state(PROJECT) != ProjectRunState::Open
         {
@@ -118,7 +118,7 @@ impl Live {
                 .to_string()
                 .as_bytes(),
         );
-        live.out.recv_timeout(Duration::from_secs(30)).unwrap();
+        live.out.recv_timeout(common::PATIENCE).unwrap();
         live
     }
 
@@ -129,10 +129,7 @@ impl Live {
         handle_frame(&self.sup, &self.conn, request.to_string().as_bytes());
         loop {
             let frame: Value = serde_json::from_slice(
-                &self
-                    .out
-                    .recv_timeout(Duration::from_secs(60))
-                    .expect("an answer"),
+                &self.out.recv_timeout(common::PATIENCE).expect("an answer"),
             )
             .unwrap();
             if frame["type"] == "result" || frame["type"] == "error" {

@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 const PROJECT: &str = "p_abcdefgh23";
 /// How long anything may take on a busy machine.
-const LIMIT: Duration = Duration::from_secs(120);
+const LIMIT: Duration = common::PATIENCE;
 
 /// A supervisor as `devtabd` runs it: the real server, its events, the history's worker.
 struct Live {
@@ -112,7 +112,7 @@ impl Live {
                 .to_string()
                 .as_bytes(),
         );
-        live.out.recv_timeout(Duration::from_secs(30)).unwrap();
+        live.out.recv_timeout(common::PATIENCE).unwrap();
         live
     }
 
@@ -143,10 +143,7 @@ impl Live {
         handle_frame(&self.sup, &self.conn, request.to_string().as_bytes());
         loop {
             let frame: Value = serde_json::from_slice(
-                &self
-                    .out
-                    .recv_timeout(Duration::from_secs(60))
-                    .expect("an answer"),
+                &self.out.recv_timeout(common::PATIENCE).expect("an answer"),
             )
             .unwrap();
             if (frame["type"] == "result" || frame["type"] == "error") && frame["id"] == id {
