@@ -1,7 +1,8 @@
 //! `devtab` against a temporary `HOME` and stand-ins: a `launchctl` on `PATH` that records its arguments (and, for
 //! `bootstrap` of the companion's agent, starts `devtabd` the way launchd would; the menu bar's agent is only noted
 //! as loaded), browser profile folders under the temporary home, a stand-in menu bar program in the state folder's
-//! `bin/`. Nothing here touches the real launchd, browsers or `~/Library`.
+//! `bin/`; on Linux a `systemctl` and a `busctl` instead. Nothing here touches the real launchd or systemd, the
+//! session's D-Bus, browsers or `~/Library`.
 
 // Unix only for now: its stand-in programs (the service manager, a login shell, git) are shell scripts; Windows runs its own tests of the same code paths elsewhere.
 #![cfg(unix)]
@@ -83,6 +84,21 @@ impl Home {
             .join(devtab_companion_api::platform::SERVICE_TOOL);
         std::fs::write(&tool, stand_in).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // On Linux the stand-in `busctl` `devtab menubar status` asks whether a StatusNotifierItem host is on the
+        // session's bus: none (plain GNOME), unless the test writes `sni-host`.
+        #[cfg(target_os = "linux")]
+        {
+            let busctl = dir.join("bin/busctl");
+            std::fs::write(
+                &busctl,
+                format!(
+                    "#!/bin/sh\nif [ -e '{host}' ]; then echo 'b true'; else echo 'b false'; fi\n",
+                    host = dir.join("sni-host").display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&busctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         // The menu bar program, where an install puts it (never run: the menu bar's agent starts nothing here).
         let program = dir
             .join("home")
@@ -162,16 +178,13 @@ const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::platform::{ServiceAction, service_commands};
 
-/// The word of the stand-in's log for loading an agent, and how many agents `init` loads: the companion's and, on
-/// macOS, the menu bar program's.
+/// The word of the stand-in's log for loading an agent, and how many agents `init` loads: the companion's and the
+/// menu bar program's.
 #[cfg(target_os = "macos")]
 const LOAD: &str = "bootstrap";
 #[cfg(target_os = "linux")]
 const LOAD: &str = "enable --now";
-#[cfg(target_os = "macos")]
 const AGENTS_AT_INIT: usize = 2;
-#[cfg(target_os = "linux")]
-const AGENTS_AT_INIT: usize = 1;
 /// A line of the agent file that says it starts at login.
 #[cfg(target_os = "macos")]
 const AT_LOGIN: &str = "<key>RunAtLoad</key>";
@@ -295,7 +308,7 @@ fn init_registers_the_agent_through_launchctl_and_the_companion_answers() {
         "{agent}"
     );
     let calls = h.launchctl_calls();
-    // The companion's agent, and on macOS the menu bar's.
+    // The companion's agent and the menu bar's.
     assert_eq!(calls.matches(LOAD).count(), AGENTS_AT_INIT, "{calls}");
     for command in h
         .commands(ServiceAction::Loaded)
@@ -1053,22 +1066,134 @@ fn the_debug_log_is_set_by_logging_toml_while_the_companion_runs() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn menubar_says_that_linux_has_no_menu_bar_program_and_writes_nothing() {
+fn menubar_on_off_and_status_write_and_enable_the_unit_of_the_program_with_the_graphical_session() {
     let h = Home::new("menubar-linux");
-    for args in [&["menubar", "on"][..], &["menubar", "off"]] {
-        let out = h.devtab(args, &h.home());
-        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", text(&out));
-        assert!(
-            text(&out).contains("no menu bar program on Linux"),
-            "{}",
-            text(&out)
-        );
-    }
-    let status = h.devtab(&["menubar", "status"], &h.home());
-    assert!(status.status.success(), "{}", text(&status));
-    assert!(text(&status).contains("no menu bar program on Linux"));
-    assert!(!h.layout().menu_bar_agent_plist().exists());
-    assert_eq!(h.launchctl_calls(), "");
+    let unit = h
+        .home()
+        .join(".config/systemd/user/dev.devtab.menubar.service");
+    // A dry run writes and enables nothing.
+    let dry = h.devtab(&["menubar", "on", "--dry-run"], &h.home());
+    assert!(dry.status.success(), "{}", text(&dry));
+    assert!(
+        text(&dry).contains(
+            "would run: systemctl --user daemon-reload && systemctl --user enable --now dev.devtab.menubar.service"
+        ),
+        "{}",
+        text(&dry)
+    );
+    assert!(text(&dry).contains("WantedBy=graphical-session.target"));
+    assert!(!unit.exists());
+    assert!(!h.launchctl_calls().contains("enable"));
+    // Off: no unit, not enabled; no StatusNotifierItem host on this (stand-in) desktop, which the status says.
+    let off = text(&h.devtab(&["menubar", "status"], &h.home()));
+    assert!(off.contains("agent file   not there"), "{off}");
+    assert!(
+        off.contains("systemd      dev.devtab.menubar is not enabled"),
+        "{off}"
+    );
+    assert!(
+        off.contains(
+            "tray         no StatusNotifierItem host on this desktop: the icon does not show"
+        ),
+        "{off}"
+    );
+    assert!(
+        off.contains("program      ~/.local/share/devtab/bin/devtab-menubar"),
+        "{off}"
+    );
+    // The shortcuts in Linux's words: the same three keys as ⌃⌥⌘ on a Mac.
+    assert!(
+        off.contains(
+            "shortcut     Ctrl+Alt+Super+O (Ctrl+Alt+Super+O), the default: Open File in DevTab.Dev…"
+        ),
+        "{off}"
+    );
+    // A Mac's file names Control twice here: not used, and the line says why.
+    std::fs::create_dir_all(h.state()).unwrap();
+    let settings = h.state().join("menubar.toml");
+    std::fs::write(
+        &settings,
+        "[shortcuts]\nopen-file = \"CmdOrCtrl+Ctrl+Alt+O\"\n",
+    )
+    .unwrap();
+    let mac = text(&h.devtab(&["menubar", "status"], &h.home()));
+    assert!(
+        mac.contains("\"CmdOrCtrl\" and \"Ctrl\" are one key on Linux (Ctrl)"),
+        "{mac}"
+    );
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::write(h.dir.join("sni-host"), "").unwrap();
+    let hosted = text(&h.devtab(&["menubar", "status"], &h.home()));
+    assert!(
+        hosted.contains("tray         a StatusNotifierItem host is running: the icon shows"),
+        "{hosted}"
+    );
+    // On: the unit names the program in the state folder's bin/, with the graphical session; enabled once.
+    let on = h.devtab(&["menubar", "on"], &h.home());
+    assert!(on.status.success(), "{}", text(&on));
+    assert!(
+        text(&on).contains("the icon is in the tray"),
+        "{}",
+        text(&on)
+    );
+    let written = std::fs::read_to_string(&unit).unwrap();
+    assert!(
+        written.contains("/.local/share/devtab/bin/devtab-menubar\"\n")
+            && written.contains("PartOf=graphical-session.target"),
+        "{written}"
+    );
+    // Its stderr is a log like the others: made 0600 before systemd would create it, so `doctor` is quiet.
+    let stderr = h.state().join("logs/devtab-menubar.stderr.log");
+    assert!(written.contains(&stderr.display().to_string()), "{written}");
+    assert_eq!(
+        std::fs::metadata(&stderr).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(
+        h.launchctl_calls()
+            .contains("--user enable --now dev.devtab.menubar.service"),
+        "{}",
+        h.launchctl_calls()
+    );
+    let status = text(&h.devtab(&["menubar", "status"], &h.home()));
+    assert!(
+        status.contains("systemd      dev.devtab.menubar is enabled"),
+        "{status}"
+    );
+    // On again: started again (a new build takes over), not enabled twice.
+    assert!(h.devtab(&["menubar", "on"], &h.home()).status.success());
+    let calls = h.launchctl_calls();
+    assert_eq!(
+        calls.matches("enable --now dev.devtab.menubar").count(),
+        1,
+        "{calls}"
+    );
+    assert!(
+        calls.contains("--user restart dev.devtab.menubar.service"),
+        "{calls}"
+    );
+    // Off: disabled and removed; off again says so.
+    let off = h.devtab(&["menubar", "off"], &h.home());
+    assert!(off.status.success(), "{}", text(&off));
+    assert!(text(&off).contains("gone from the tray"), "{}", text(&off));
+    assert!(!unit.exists());
+    assert!(
+        h.launchctl_calls()
+            .contains("--user disable --now dev.devtab.menubar.service"),
+        "{}",
+        h.launchctl_calls()
+    );
+    let again = h.devtab(&["menubar", "off"], &h.home());
+    assert!(text(&again).contains("off already"), "{}", text(&again));
+    // `init --no-menubar` leaves it off.
+    let init = h.devtab(&["init", "--yes", "--no-menubar"], &h.home());
+    assert!(init.status.success(), "{}", text(&init));
+    assert!(
+        text(&init).contains("skipped (--no-menubar)"),
+        "{}",
+        text(&init)
+    );
+    assert!(!unit.exists());
 }
 
 #[cfg(target_os = "macos")]

@@ -1,9 +1,13 @@
-Unloads the launchd agent dev.devtab.menubar (the menu bar program ends) and removes its file, so
-that it does not start at the next login. The companion itself keeps running; its notifications then
-wait unshown (`devtab journal` lists them as browser.notify). Running `devtab init` again turns the
-icon back on unless you pass --no-menubar.
+Unloads the agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it
+does not start at the next login: launchd's agent on macOS, the systemd user unit on Linux, the Task
+Scheduler's task on Windows (and there the name its notifications came under). The companion itself
+keeps running; its notifications then wait unshown (`devtab journal` lists them as browser.notify).
+Running `devtab init` again turns the icon back on unless you pass --no-menubar.
 
-What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist is removed.
+What changes on this machine: the agent's file is removed (macOS:
+~/Library/LaunchAgents/dev.devtab.menubar.plist; Linux:
+~/.config/systemd/user/dev.devtab.menubar.service; Windows: the task and its definition, and
+HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar).
 
 To undo: `devtab menubar on`.
 
@@ -22,4 +26,4 @@ Examples:
   See what would be removed, without removing anything:
   $ devtab menubar off --dry-run
 
-Exit codes: 0 off; 1 launchd did not unload it, or the file could not be removed.
+Exit codes: 0 off; 1 the service manager did not unload it, or the file could not be removed.

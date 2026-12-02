@@ -25,7 +25,8 @@ use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
 use devtab_companion_api::methods::{CreatedVia, LocationMode};
 use devtab_companion_api::platform::{
-    AGENT_KIND, OPEN_WITH_MENU, SERVICE_MANAGER_NAME, SERVICE_TOOL, ServiceAction, service_commands,
+    AGENT_KIND, MENU_BAR_PLACE, OPEN_WITH_MENU, SERVICE_MANAGER_NAME, SERVICE_TOOL, ServiceAction,
+    service_commands,
 };
 use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL, MENU_BAR_LAUNCHD_LABEL};
 use devtab_server_client::pin::{SERVER_VERSION, UPSTREAM_COMMIT, UPSTREAM_REPOSITORY};
@@ -1930,29 +1931,25 @@ fn loaded_words(line: &str) -> &str {
     line.split_once(" ~/").map_or(line, |(head, _)| head)
 }
 
-/// The menu bar program exists on macOS only: on Linux the tray comes later (D56 part И5), and `devtab menubar` says
-/// so instead of writing a unit for a program that is not there.
-#[cfg(target_os = "windows")]
-fn menu_bar_on_this_system() -> Result<(), Fail> {
-    Err(fail(
-        EXIT_FAILED,
-        "there is no menu bar program on Windows yet: the companion runs without it (a tray icon comes later)",
-    ))
-}
-
-#[cfg(target_os = "linux")]
-fn menu_bar_on_this_system() -> Result<(), Fail> {
-    Err(fail(
-        EXIT_FAILED,
-        "there is no menu bar program on Linux yet: the companion runs without it (a tray icon comes later)",
-    ))
-}
-
+/// Where an install puts the menu bar program, for the sentence that says it is missing.
 #[cfg(target_os = "macos")]
-#[allow(clippy::unnecessary_wraps)] // the same signature as Linux's
-fn menu_bar_on_this_system() -> Result<(), Fail> {
-    Ok(())
-}
+const MENU_BAR_MISSING: &str = "DevTab.Dev Companion.app is neither in the state folder's bin/helpers.noindex/ nor \
+                                next to devtab: install the companion again (packaging/install-dev.sh)";
+#[cfg(target_os = "linux")]
+const MENU_BAR_MISSING: &str = "devtab-menubar is neither in the state folder's bin/ nor next to devtab: install the \
+                                companion again (packaging/install-dev.sh)";
+#[cfg(target_os = "windows")]
+const MENU_BAR_MISSING: &str = "devtab-menubar.exe is neither in the state folder's bin\\ nor next to devtab.exe: \
+                                build it (`cargo build --release -p devtab-menubar`) and copy it there";
+
+/// What the service manager's answer about the menu bar's agent is called: launchd loads an agent, systemd enables a
+/// unit, the Task Scheduler has a task registered.
+#[cfg(target_os = "macos")]
+const MENU_BAR_LOADED: (&str, &str, &str) = ("launchd", "is loaded", "is not loaded");
+#[cfg(target_os = "linux")]
+const MENU_BAR_LOADED: (&str, &str, &str) = ("systemd", "is enabled", "is not enabled");
+#[cfg(target_os = "windows")]
+const MENU_BAR_LOADED: (&str, &str, &str) = ("scheduler", "is registered", "is not registered");
 
 fn wait_for_companion(layout: &Layout, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
@@ -2356,18 +2353,12 @@ fn menubar(layout: &Layout, a: &MenubarArgs) -> Done {
     }
 }
 
-/// `devtab menubar on`, also step 2 of `init`: writes the agent dev.devtab.menubar for the program inside
-/// `DevTab.Dev Companion.app` and loads it, which starts the program now and at every login; loaded already, it is
-/// started again (a new build takes over).
+/// `devtab menubar on`, also step 2 of `init`: writes the agent dev.devtab.menubar for the program (macOS: the
+/// launchd agent of the program inside `DevTab.Dev Companion.app`; Linux: its `systemd --user` unit, with the
+/// graphical session; Windows: its task of the Task Scheduler) and loads it, which starts the program now and at
+/// every login; loaded already, it is started again (a new build takes over).
 fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
-    menu_bar_on_this_system()?;
-    let program = menu_bar_program(layout).ok_or_else(|| {
-        fail(
-            EXIT_FAILED,
-            "DevTab.Dev Companion.app is neither in the state folder's bin/helpers.noindex/ nor next to devtab: \
-             install the companion again (packaging/install-dev.sh)",
-        )
-    })?;
+    let program = menu_bar_program(layout).ok_or_else(|| fail(EXIT_FAILED, MENU_BAR_MISSING))?;
     let path = layout.menu_bar_agent_plist();
     let text = menu_bar_plist(layout, &program);
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
@@ -2397,7 +2388,7 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
         println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
     } else if run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
         println!(
-            "   loaded: {}; the icon is in the menu bar",
+            "   loaded: {}; the icon is in the {MENU_BAR_PLACE}",
             loaded_words(&load)
         );
     } else {
@@ -2413,9 +2404,9 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     Ok(())
 }
 
-/// `devtab menubar off`: unloads the agent (the program ends) and removes its file.
+/// `devtab menubar off`: unloads the agent (the program ends) and removes its file; on Windows also the name its
+/// notifications came under (`windows::remove_app_user_model_id`).
 fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
-    menu_bar_on_this_system()?;
     let path = layout.menu_bar_agent_plist();
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
     let target = service_line(
@@ -2427,6 +2418,8 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
     );
     let loaded = launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true);
     let there = path.is_file();
+    #[cfg(windows)]
+    crate::windows::remove_app_user_model_id(dry_run);
     if !loaded && !there {
         println!("The menu bar program is off already.");
         return Ok(());
@@ -2452,17 +2445,14 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
         })?;
     }
     println!(
-        "The menu bar program is off: the icon is gone, and it does not start at login. To undo: devtab menubar on"
+        "The menu bar program is off: its icon is gone from the {MENU_BAR_PLACE}, and it does not start at login. \
+         To undo: devtab menubar on"
     );
     Ok(())
 }
 
 /// `devtab menubar status`.
 fn menubar_status(layout: &Layout) {
-    if let Err(Fail(_, m)) = menu_bar_on_this_system() {
-        println!("{m}");
-        return;
-    }
     let path = layout.menu_bar_agent_plist();
     let there = path.is_file();
     println!(
@@ -2473,24 +2463,73 @@ fn menubar_status(layout: &Layout) {
             "not there (off: `devtab menubar on`)".to_owned()
         }
     );
+    let (manager, loaded, not_loaded) = MENU_BAR_LOADED;
     println!(
-        "launchd      {}",
+        "{manager:<13}{}",
         match launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) {
-            Some(true) => format!("{MENU_BAR_LAUNCHD_LABEL} is loaded"),
-            Some(false) => format!("{MENU_BAR_LAUNCHD_LABEL} is not loaded"),
+            Some(true) => format!("{MENU_BAR_LAUNCHD_LABEL} {loaded}"),
+            Some(false) => format!("{MENU_BAR_LAUNCHD_LABEL} {not_loaded}"),
             None => format!("{SERVICE_TOOL} cannot be run"),
         }
     );
     println!(
         "program      {}",
         menu_bar_program(layout).map_or_else(
-            || "DevTab.Dev Companion.app not found: install the companion again".to_owned(),
+            || format!("not found: {MENU_BAR_MISSING}"),
             |p| layout.display(&p)
         )
     );
+    #[cfg(target_os = "linux")]
+    for line in linux_desktop_lines() {
+        println!("{line}");
+    }
     for line in menu_bar_shortcuts(layout) {
         println!("shortcut     {line}");
     }
+}
+
+/// What the desktop lets the menu bar program do on Linux: whether a StatusNotifierItem host is on the session's
+/// D-Bus (asked with `busctl --user`, systemd's own client: without a host — plain GNOME — the icon cannot show), and
+/// whether the session is Wayland, where a program gets no system-wide shortcut.
+#[cfg(target_os = "linux")]
+fn linux_desktop_lines() -> Vec<String> {
+    let host = std::process::Command::new("busctl")
+        .args([
+            "--user",
+            "call",
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            "s",
+            "org.kde.StatusNotifierWatcher",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+    let tray = match host.as_deref() {
+        Some("b true") => "a StatusNotifierItem host is running: the icon shows".to_owned(),
+        Some("b false") => "no StatusNotifierItem host on this desktop: the icon does not show (on GNOME, the \
+                            AppIndicator extension shows it; the menu bar program runs without its icon)"
+            .to_owned(),
+        _ => "whether this desktop shows the icon cannot be asked (`busctl --user`, no session bus?)".to_owned(),
+    };
+    let set = |name: &str| std::env::var_os(name).is_some_and(|d| !d.is_empty());
+    // The same order as GPUI's: Wayland when it names one, then X11.
+    let session = if set("WAYLAND_DISPLAY") {
+        "Wayland: the shortcuts below are not registered (Wayland gives a program no system-wide shortcut)"
+    } else if set("DISPLAY") {
+        "X11: the shortcuts below can be registered"
+    } else {
+        "no display in this terminal: in an X11 session the shortcuts below are registered, in a Wayland one not"
+    };
+    vec![
+        format!("tray         {tray}"),
+        format!("session      {session}"),
+    ]
 }
 
 /// The menu bar program's shortcuts (Open File, New Scratch) as its settings file sets them, in words, one line each.

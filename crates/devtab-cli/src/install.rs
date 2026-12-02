@@ -1,6 +1,6 @@
-//! What `devtab init` and `devtab install-host` write: the supervisor's agent file (macOS: the launchd agent's
-//! property list; Linux: the `systemd --user` unit) and the Native Messaging host manifests, every path derived from
-//! `HOME`.
+//! What `devtab init`, `devtab menubar on` and `devtab install-host` write: the supervisor's and the menu bar
+//! program's agent files (macOS: the launchd agents' property lists; Linux: `systemd --user` units; Windows: the Task
+//! Scheduler's task definitions) and the Native Messaging host manifests, every path derived from `HOME`.
 
 use devtab_companion_api::NATIVE_HOST_NAME;
 use devtab_companion_api::layout::{HostConfig, Layout, extension_origin, valid_extension_id};
@@ -10,10 +10,18 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "windows")]
 pub const TASK_TEMPLATE: &str =
     include_str!("../../../packaging/taskscheduler/dev.devtab.companion.xml.in");
+/// The menu bar program's task (Windows).
+#[cfg(target_os = "windows")]
+pub const MENU_BAR_TASK_TEMPLATE: &str =
+    include_str!("../../../packaging/taskscheduler/dev.devtab.menubar.xml.in");
 /// The `systemd --user` unit with autostart on (Linux).
 #[cfg(target_os = "linux")]
 pub const UNIT_TEMPLATE: &str =
     include_str!("../../../packaging/systemd/dev.devtab.companion.service.in");
+/// The menu bar program's `systemd --user` unit, with the graphical session (Linux).
+#[cfg(target_os = "linux")]
+pub const MENU_BAR_UNIT_TEMPLATE: &str =
+    include_str!("../../../packaging/systemd/dev.devtab.menubar.service.in");
 /// The agent with autostart on.
 pub const PLIST_TEMPLATE: &str =
     include_str!("../../../packaging/launchd/dev.devtab.companion.plist.in");
@@ -26,6 +34,7 @@ pub const MANIFEST_TEMPLATE: &str = include_str!("../../../packaging/nm-host.jso
 /// Browsers whose profile folders the system knows (`platform::BROWSERS`).
 pub use devtab_companion_api::platform::BROWSERS;
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -33,25 +42,30 @@ fn xml_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The agent's file for `devtabd` at `devtabd`: on Windows the Task Scheduler's definition of the task, which runs
-/// it when this person signs in (`USERDOMAIN\\USERNAME`), in the state folder.
+/// The person a task runs for (`USERDOMAIN\\USERNAME`).
 #[cfg(target_os = "windows")]
-pub fn plist(layout: &Layout, devtabd: &Path) -> String {
+fn task_user() -> String {
     // A local account's domain is the computer's name; some sessions (OpenSSH's) report `WORKGROUP` instead, which
     // the Task Scheduler cannot map to an account.
     let domain = std::env::var("USERDOMAIN")
         .ok()
         .filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case("WORKGROUP"))
         .or_else(|| std::env::var("COMPUTERNAME").ok());
-    let user = match (domain, std::env::var("USERNAME")) {
+    match (domain, std::env::var("USERNAME")) {
         (Some(domain), Ok(name)) => format!("{domain}\\{name}"),
         (None, Ok(name)) => name,
         _ => String::new(),
-    };
+    }
+}
+
+/// The agent's file for `devtabd` at `devtabd`: on Windows the Task Scheduler's definition of the task, which runs
+/// it when this person signs in (`USERDOMAIN\\USERNAME`), in the state folder.
+#[cfg(target_os = "windows")]
+pub fn plist(layout: &Layout, devtabd: &Path) -> String {
     TASK_TEMPLATE
         .replace("@DEVTABD@", &xml_escape(&devtabd.to_string_lossy()))
         .replace("@STATE@", &xml_escape(&layout.root.to_string_lossy()))
-        .replace("@USER@", &xml_escape(&user))
+        .replace("@USER@", &xml_escape(&task_user()))
 }
 
 /// The agent's property list for `devtabd` at `devtabd`.
@@ -85,14 +99,40 @@ pub fn plist(layout: &Layout, devtabd: &Path) -> String {
 }
 
 /// The menu bar program's agent's property list for the program at `program` (inside its bundle).
+#[cfg(target_os = "macos")]
 pub fn menu_bar_plist(layout: &Layout, program: &Path) -> String {
     MENU_BAR_PLIST_TEMPLATE
         .replace("@MENUBAR@", &xml_escape(&program.to_string_lossy()))
         .replace("@LOGS@", &xml_escape(&layout.logs().to_string_lossy()))
 }
 
-/// The menu bar program inside `DevTab.Dev Companion.app`: in the state folder's `bin/` (a development install),
-/// else next to `devtab` (a build's `target/<profile>/`, after `cargo run -p xtask -- assemble-apps`).
+/// The menu bar program's agent file for the program at `program`: on Linux its `systemd --user` unit, which starts
+/// it with the graphical session (the name `plist` is the command line's for every system).
+#[cfg(target_os = "linux")]
+pub fn menu_bar_plist(layout: &Layout, program: &Path) -> String {
+    let log = layout
+        .menu_bar_stderr_log()
+        .to_string_lossy()
+        .replace('%', "%%");
+    MENU_BAR_UNIT_TEMPLATE
+        .replace("@MENUBAR@", &unit_quoted(program))
+        .replace("@STDERR_LOG@", &log)
+}
+
+/// The menu bar program's agent file for the program at `program`: on Windows the Task Scheduler's definition of its
+/// task, which starts it when this person signs in. Its stderr goes to its log by the program's own doing
+/// (Windows has no redirection in a task).
+#[cfg(target_os = "windows")]
+pub fn menu_bar_plist(layout: &Layout, program: &Path) -> String {
+    MENU_BAR_TASK_TEMPLATE
+        .replace("@MENUBAR@", &xml_escape(&program.to_string_lossy()))
+        .replace("@STATE@", &xml_escape(&layout.root.to_string_lossy()))
+        .replace("@USER@", &xml_escape(&task_user()))
+}
+
+/// The menu bar program: on macOS inside `DevTab.Dev Companion.app`, elsewhere the bare program; in the state
+/// folder's `bin/` (a development install), else next to `devtab` (a build's `target/<profile>/`, on macOS after
+/// `cargo run -p xtask -- assemble-apps`).
 pub fn menu_bar_program(layout: &Layout) -> Option<PathBuf> {
     let rel = devtab_companion_api::platform::MENU_BAR_IN_BIN;
     let installed = layout.bin().join(rel);
@@ -271,5 +311,50 @@ mod tests {
         assert!(p.contains("<string>Aqua</string>"));
         assert!(p.contains("<key>SuccessfulExit</key>"));
         assert!(!p.contains('@'));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_menu_bar_unit_starts_the_program_with_the_graphical_session_and_quotes_its_path() {
+        let layout = Layout::for_home(Path::new("/h/a b"));
+        let u = menu_bar_plist(&layout, Path::new("/h/a b/100%/devtab-menubar"));
+        assert!(
+            u.contains("ExecStart=\"/h/a b/100%%/devtab-menubar\"\n"),
+            "{u}"
+        );
+        // With the desktop's session only: started with it, stopped with it, never without it.
+        assert!(u.contains("PartOf=graphical-session.target\n"));
+        assert!(u.contains("Requisite=graphical-session.target\n"));
+        assert!(u.contains("WantedBy=graphical-session.target\n"));
+        // Again after a failure, not after its own Quit.
+        assert!(u.contains("Restart=on-failure\n"));
+        assert!(u.contains(
+            "StandardError=append:/h/a b/.local/share/devtab/logs/devtab-menubar.stderr.log\n"
+        ));
+        assert!(!u.contains('@'));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_menu_bar_task_starts_the_program_at_sign_in_once_without_a_time_limit_and_escapes_it() {
+        let layout = Layout::for_home(Path::new(r"C:\Users\a&b"));
+        let program = layout
+            .bin()
+            .join(devtab_companion_api::platform::MENU_BAR_IN_BIN);
+        let t = menu_bar_plist(&layout, &program);
+        assert!(
+            t.contains(
+                r"<Command>C:\Users\a&amp;b\AppData\Local\DevTab.Dev\bin\devtab-menubar.exe</Command>"
+            ),
+            "{t}"
+        );
+        assert!(t.contains(r"<URI>\DevTab.Dev\dev.devtab.menubar</URI>"));
+        assert!(t.contains("<LogonTrigger>"));
+        assert!(t.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
+        assert!(t.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        assert!(t.contains("<LogonType>InteractiveToken</LogonType>"));
+        assert!(!t.contains('@'));
+        // schtasks refuses a file that declares UTF-8.
+        assert!(!t.contains("<?xml"));
     }
 }

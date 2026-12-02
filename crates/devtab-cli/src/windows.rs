@@ -138,6 +138,29 @@ pub fn remove_registry_keys(host: &HostConfig, dry_run: bool) {
     }
 }
 
+/// The key under which Windows knows the name of the menu bar program's notifications ("DevTab.Dev"): GPUI writes it
+/// the first time the program posts one, as Windows wants for a program without a Start menu shortcut (an
+/// AppUserModelID, the label of its task).
+pub fn app_user_model_id_key() -> String {
+    format!(
+        r"HKCU\Software\Classes\AppUserModelId\{}",
+        devtab_companion_api::MENU_BAR_LAUNCHD_LABEL
+    )
+}
+
+/// `devtab menubar off` on Windows: removes that key, when it is there.
+pub fn remove_app_user_model_id(dry_run: bool) {
+    let key = app_user_model_id_key();
+    if !reg(&["query", &key]).unwrap_or(false) {
+        return;
+    }
+    if dry_run {
+        println!("would run: reg delete \"{key}\" /f");
+    } else if reg(&["delete", &key, "/f"]).unwrap_or(false) {
+        println!("removed {key}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +179,15 @@ mod tests {
         assert!(
             manifest_file(&layout)
                 .ends_with(r"DevTab.Dev\NativeMessagingHosts\dev.devtab.companion.json")
+        );
+    }
+
+    #[test]
+    fn the_name_of_the_menu_bar_s_notifications_is_a_key_of_the_person_s_classes_named_after_its_task()
+     {
+        assert_eq!(
+            app_user_model_id_key(),
+            r"HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar"
         );
     }
 }
