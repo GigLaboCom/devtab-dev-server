@@ -196,8 +196,11 @@ fn a_path_outside_the_projects_is_refused_by_default_in_one_sentence() {
     assert_eq!(code, "outside-projects");
     assert_eq!(
         message,
-        "links open only files of the added projects, and ~/notes/todo.md is outside them; `devtab open` or \
-         Finder's Open With opens it"
+        format!(
+            "links open only files of the added projects, and ~/notes/todo.md is outside them; `devtab open` or \
+             {} opens it",
+            devtab_companion_api::platform::OPEN_WITH_MENU
+        )
     );
     assert!(confirmer.shown().is_empty());
     assert!(files(&h).is_empty());
@@ -684,11 +687,15 @@ fn a_peer_that_is_not_the_helper_is_refused_for_links_too() {
     assert_eq!(code, "peer-not-allowed");
     // Both placed helpers are among the accepted ones.
     let accepted = h.sup.open_helpers();
-    for item in ["DevTab.Dev Open.app", "DevTab.Dev Link.app"] {
+    for item in [
+        devtabd::sys::integration::OPEN_WITH_ITEM,
+        devtabd::sys::integration::LINK_ITEM,
+    ] {
+        let placed = Path::new(devtabd::sys::integration::PLACE_IN_HOME).join(item);
         assert!(
-            accepted.iter().any(|p| p.ends_with(format!(
-                "Applications/DevTab.Dev/{item}/Contents/MacOS/devtab-open"
-            ))),
+            accepted
+                .iter()
+                .any(|p| p.ends_with(devtabd::sys::integration::helper_in(&placed))),
             "{item}: {accepted:?}"
         );
     }

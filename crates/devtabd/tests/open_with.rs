@@ -35,9 +35,40 @@ use std::sync::{Arc, Mutex};
 
 const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
 const EXT: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
-const CHROME_DATA: &str = "Library/Application Support/Google/Chrome";
+/// Chrome's data folder, relative to the home folder, where this system keeps it.
+fn chrome_data() -> &'static str {
+    devtabd::sys::browsers::data_in_home(devtab_companion_api::admin::BrowserKind::Chrome)
+}
+/// The real files that give each helper its identifier: the bundles' `Info.plist` on macOS, the desktop entries on
+/// Linux.
+#[cfg(target_os = "macos")]
 const PLIST: &str = include_str!("../../../packaging/app/open/Info.plist.in");
+#[cfg(target_os = "macos")]
 const LINK_PLIST: &str = include_str!("../../../packaging/app/link/Info.plist.in");
+#[cfg(target_os = "linux")]
+const PLIST: &str = include_str!("../../../packaging/desktop/open.desktop.in");
+#[cfg(target_os = "linux")]
+const LINK_PLIST: &str = include_str!("../../../packaging/desktop/link.desktop.in");
+
+/// Where `on` puts a helper, relative to the home folder, and as the person reads it.
+fn placed_rel(name: &str) -> String {
+    format!("{}/{name}", item::PLACE_IN_HOME)
+}
+fn shown_at(name: &str) -> String {
+    format!("~/{}", placed_rel(name))
+}
+/// The folders `on` will create on the way to the place, outermost first: the ones not there yet (on Linux the
+/// companion's own state is under `~/.local/share` already).
+fn created_on_the_way(home: &Path) -> Vec<String> {
+    let mut at = home.to_path_buf();
+    Path::new(item::PLACE_IN_HOME)
+        .components()
+        .filter_map(|c| {
+            at = at.join(c);
+            (!at.exists()).then(|| at.to_string_lossy().into_owned())
+        })
+        .collect()
+}
 
 fn frame(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
@@ -114,7 +145,12 @@ fn the_one_request_opens_the_file_with_via_open_with_tells_the_page_and_is_journ
     let file = note(&h, "notes/todo.md", "- one\n");
     let (activate, done) = opened(&ask(&h, file.to_str().unwrap()));
     // The browser to yield activation to: the one set (none is installed in the harness to be found).
-    assert_eq!(activate.as_deref(), Some("com.google.Chrome"));
+    assert_eq!(
+        activate.as_deref(),
+        Some(devtabd::sys::browsers::bundle_id(
+            devtab_companion_api::admin::BrowserKind::Chrome
+        ))
+    );
     let OpenAnswer::Done {
         message,
         target,
@@ -258,7 +294,9 @@ fn a_peer_that_is_not_the_helper_is_refused() {
     );
     // The helper `devtab integrate on` placed is always among the accepted ones.
     assert!(h.sup.open_helpers().iter().any(|p| {
-        p.ends_with("Applications/DevTab.Dev/DevTab.Dev Open.app/Contents/MacOS/devtab-open")
+        p.ends_with(item::helper_in(Path::new(&placed_rel(
+            item::OPEN_WITH_ITEM,
+        ))))
     }));
 }
 
@@ -501,13 +539,16 @@ fn with_no_page_the_browser_is_started_and_its_page_claims() {
         format!("allowed_origins = [\"{EXT}\"]\nmanifests = []\n"),
     )
     .unwrap();
-    let profile = h.home().join(CHROME_DATA).join("Default");
+    let profile = h.home().join(chrome_data()).join("Default");
     std::fs::create_dir_all(profile.join("Extensions").join(ID).join("1.0.0_0")).unwrap();
     std::fs::write(profile.join("Preferences"), "{}").unwrap();
     let exe = h
         .dir
         .path()
-        .join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        .join("Applications")
+        .join(devtabd::sys::browsers::executable_in_apps(
+            devtab_companion_api::admin::BrowserKind::Chrome,
+        ));
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -524,7 +565,12 @@ fn with_no_page_the_browser_is_started_and_its_page_claims() {
     });
     let file = note(&h, "notes/todo.md", "- one\n");
     let (activate, done) = opened(&ask(&h, file.to_str().unwrap()));
-    assert_eq!(activate.as_deref(), Some("com.google.Chrome"));
+    assert_eq!(
+        activate.as_deref(),
+        Some(devtabd::sys::browsers::bundle_id(
+            devtab_companion_api::admin::BrowserKind::Chrome
+        ))
+    );
     let OpenAnswer::Done {
         message,
         browser,
@@ -614,6 +660,7 @@ fn assembled(dir: &Path) -> PathBuf {
 
 /// One assembled helper: the bundle's identifier from its real `Info.plist`, but no document types and no URL types
 /// (were the system to notice the stand-in, it would list it nowhere and send it no link), and a stand-in executable.
+#[cfg(target_os = "macos")]
 fn assembled_one(dir: &Path, name: &str, id: &str, plist: &str) -> PathBuf {
     let app = dir.join(item::ASSEMBLED_IN).join(name);
     std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
@@ -637,6 +684,31 @@ fn assembled_one(dir: &Path, name: &str, id: &str, plist: &str) -> PathBuf {
     app
 }
 
+/// Linux: one assembled helper, its folder with a desktop entry that has the identifier of the real one but no
+/// types and no scheme (were a desktop to notice the stand-in, it would list it nowhere), and a stand-in executable.
+#[cfg(target_os = "linux")]
+fn assembled_one(dir: &Path, name: &str, id: &str, entry: &str) -> PathBuf {
+    let item_dir = dir.join(item::ASSEMBLED_IN).join(name);
+    std::fs::create_dir_all(&item_dir).unwrap();
+    let id_line = entry
+        .lines()
+        .find(|l| l.starts_with("X-DevTab-Id="))
+        .unwrap();
+    assert!(id_line.ends_with(id), "{id_line}");
+    let entry_file = item_dir.join(item::ENTRY_IN_ITEM);
+    std::fs::write(
+        &entry_file,
+        format!("[Desktop Entry]\nType=Application\nName=stand-in\nExec=devtab-open --file -- %f\nNoDisplay=true\n{id_line}\n"),
+    )
+    .unwrap();
+    // As the build makes it, whatever the test's umask.
+    std::fs::set_permissions(&entry_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let exe = item::helper_in(&item_dir);
+    std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    item_dir
+}
+
 fn scripted(h: &Harness, with_source: bool) -> Arc<Recorder> {
     let source = h.dir.path().join("build");
     if with_source {
@@ -651,6 +723,23 @@ fn scripted(h: &Harness, with_source: bool) -> Arc<Recorder> {
         registrar: registrar.clone(),
     }));
     registrar
+}
+
+/// What `on` places for the assembled helper `source` at `placed`: the same files; on Linux the desktop entry's
+/// `Exec=` names the placed helper by its absolute path.
+fn placed_tree(source: &Path, placed: &Path) -> BTreeMap<String, (u32, Vec<u8>)> {
+    #[allow(unused_mut)] // changed on Linux only
+    let mut expected = tree(source);
+    #[cfg(target_os = "linux")]
+    if let Some((_, text)) = expected.get_mut(item::ENTRY_IN_ITEM) {
+        let fixed = String::from_utf8(text.clone()).unwrap().replace(
+            "Exec=devtab-open ",
+            &format!("Exec={} ", item::helper_in(placed).display()),
+        );
+        *text = fixed.into_bytes();
+    }
+    let _ = placed;
+    expected
 }
 
 /// Every file and folder under `root` (relative path → mode and contents), leaving out the companion's state.
@@ -716,19 +805,15 @@ fn status_is_off_by_default_and_names_where_the_helper_would_go() {
     assert_eq!(o["on"], json!(false));
     assert_eq!(o["present"], json!(false));
     assert_eq!(o["known"], Value::Null);
-    assert_eq!(
-        o["place"],
-        json!("~/Applications/DevTab.Dev/DevTab.Dev Open.app")
-    );
+    assert_eq!(o["place"], json!(shown_at(item::OPEN_WITH_ITEM)));
     assert_eq!(o["defaultTypes"], json!(true));
     assert_eq!(o["noExtension"], json!(true));
     assert!(o["types"].as_array().unwrap().contains(&json!("md")));
-    assert!(
-        o["source"]
-            .as_str()
-            .unwrap()
-            .ends_with("build/helpers.noindex/DevTab.Dev Open.app")
-    );
+    assert!(o["source"].as_str().unwrap().ends_with(&format!(
+        "build/{}/{}",
+        item::ASSEMBLED_IN,
+        item::OPEN_WITH_ITEM
+    )));
     assert_eq!(shown["whenClosed"], json!("start"));
     assert!(
         registrar.calls.lock().unwrap().is_empty(),
@@ -741,8 +826,9 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
     let h = harness("int-onoff", |_| {});
     let registrar = scripted(&h, true);
     let before = tree(&h.home());
+    let created_by_on = created_on_the_way(&h.home());
     let shown = on(&h, None).unwrap();
-    let placed = h.home().join("Applications/DevTab.Dev/DevTab.Dev Open.app");
+    let placed = h.home().join(placed_rel(item::OPEN_WITH_ITEM));
     // What was copied: the assembled bundle, file for file, the executable still executable.
     let source = h
         .dir
@@ -750,9 +836,9 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
         .join("build")
         .join(item::ASSEMBLED_IN)
         .join(item::OPEN_WITH_ITEM);
-    assert_eq!(tree(&placed), tree(&source));
+    assert_eq!(tree(&placed), placed_tree(&source, &placed));
     assert_eq!(
-        std::fs::metadata(placed.join("Contents/MacOS/devtab-open"))
+        std::fs::metadata(item::helper_in(&placed))
             .unwrap()
             .permissions()
             .mode()
@@ -772,10 +858,12 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
     assert_eq!(
         done,
         vec![
-            "Copied the helper ~/Applications/DevTab.Dev/DevTab.Dev Open.app.".to_owned(),
-            "Registered it with the system: Finder's Open With lists DevTab.Dev for text and source files; the \
-             system's default applications do not change."
-                .to_owned()
+            format!("Copied the helper {}.", shown_at(item::OPEN_WITH_ITEM)),
+            format!(
+                "Registered it with the system: {} lists DevTab.Dev for text and source files; the system's \
+                 default applications do not change.",
+                devtab_companion_api::platform::OPEN_WITH_MENU
+            )
         ]
     );
     let config = std::fs::read_to_string(h.sup.layout.config()).unwrap();
@@ -786,13 +874,7 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
     let record: Value =
         serde_json::from_str(&std::fs::read_to_string(h.sup.layout.integration()).unwrap())
             .unwrap();
-    assert_eq!(
-        record["open_with"]["created"],
-        json!([
-            h.home().join("Applications").to_string_lossy(),
-            h.home().join("Applications/DevTab.Dev").to_string_lossy()
-        ])
-    );
+    assert_eq!(record["open_with"]["created"], json!(created_by_on));
     assert_eq!(
         std::fs::metadata(h.sup.layout.integration())
             .unwrap()
@@ -802,11 +884,7 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
         0o600
     );
     // The placed helper is one `open.sock` accepts.
-    assert!(
-        h.sup
-            .open_helpers()
-            .contains(&placed.join("Contents/MacOS/devtab-open"))
-    );
+    assert!(h.sup.open_helpers().contains(&item::helper_in(&placed)));
     // On again: copied anew, registered again.
     let again = on(&h, None).unwrap();
     assert!(
@@ -827,12 +905,13 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
     assert_eq!(shown["openWith"]["present"], json!(false));
     assert!(shown["changed"].as_bool().unwrap());
     let done: Vec<String> = serde_json::from_value(shown["done"].clone()).unwrap();
-    assert_eq!(done.len(), 4, "{done:?}");
-    assert!(
-        done[0]
-            .starts_with("Unregistered the helper ~/Applications/DevTab.Dev/DevTab.Dev Open.app")
-    );
-    assert!(done[1].starts_with("Removed ~/Applications/DevTab.Dev/DevTab.Dev Open.app"));
+    // Unregistered, removed, and each folder `on` created on the way removed again.
+    assert_eq!(done.len(), 2 + created_by_on.len(), "{done:?}");
+    assert!(done[0].starts_with(&format!(
+        "Unregistered the helper {}",
+        shown_at(item::OPEN_WITH_ITEM)
+    )));
+    assert!(done[1].starts_with(&format!("Removed {}", shown_at(item::OPEN_WITH_ITEM))));
     let record: Value =
         serde_json::from_str(&std::fs::read_to_string(h.sup.layout.integration()).unwrap())
             .unwrap();
@@ -852,16 +931,18 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
             && journal.contains("\"method\":\"integrate-off\""),
         "{journal}"
     );
-    assert!(!journal.contains("Applications"), "{journal}");
+    assert!(!journal.contains(item::PLACE_IN_HOME), "{journal}");
 }
 
 #[test]
 fn off_keeps_what_was_there_before_on() {
     let h = harness("int-keep", |_| {});
     let registrar = scripted(&h, true);
-    let other = h.home().join("Applications/Other.app/Contents");
+    // Something of someone else's next to where the helpers go, so that the folder above the place is there.
+    let place = h.home().join(item::PLACE_IN_HOME);
+    let other = place.parent().unwrap().join("Other");
     std::fs::create_dir_all(&other).unwrap();
-    std::fs::write(other.join("Info.plist"), "<plist/>").unwrap();
+    std::fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
     let before = tree(&h.home());
     on(&h, None).unwrap();
     let record: Value =
@@ -869,15 +950,15 @@ fn off_keeps_what_was_there_before_on() {
             .unwrap();
     assert_eq!(
         record["open_with"]["created"],
-        json!([h.home().join("Applications/DevTab.Dev").to_string_lossy()])
+        json!([place.to_string_lossy()])
     );
     // Something else put into its folder meanwhile stays, and so does the folder.
-    let theirs = h.home().join("Applications/DevTab.Dev/notes.txt");
+    let theirs = place.join("notes.txt");
     std::fs::write(&theirs, "mine\n").unwrap();
     off(&h).unwrap();
     assert!(theirs.exists());
     std::fs::remove_file(&theirs).unwrap();
-    std::fs::remove_dir(h.home().join("Applications/DevTab.Dev")).unwrap();
+    std::fs::remove_dir(&place).unwrap();
     assert_eq!(tree(&h.home()), before);
     assert_eq!(registrar.calls.lock().unwrap().len(), 2);
 }
@@ -890,12 +971,16 @@ fn on_refuses_without_an_assembled_helper_or_with_something_else_in_its_place() 
     let (code, message) = on(&h, None).unwrap_err();
     assert_eq!(code, "not-found");
     assert!(
-        message.contains("helpers.noindex/DevTab.Dev Open.app is not next to devtabd"),
+        message.contains(&format!(
+            "{}/{} is not next to devtabd",
+            item::ASSEMBLED_IN,
+            item::OPEN_WITH_ITEM
+        )),
         "{message}"
     );
     assert_eq!(tree(&h.home()), before);
     let registrar2 = scripted(&h, true);
-    let theirs = h.home().join("Applications/DevTab.Dev/DevTab.Dev Open.app");
+    let theirs = h.home().join(placed_rel(item::OPEN_WITH_ITEM));
     std::fs::create_dir_all(&theirs).unwrap();
     let (code, message) = on(&h, None).unwrap_err();
     assert_eq!(code, "refused");
@@ -965,32 +1050,24 @@ fn url_copies_the_helper_of_links_registers_it_and_off_undoes_exactly_that() {
             &json!("refuse")
         )
     );
-    assert_eq!(
-        u["place"],
-        json!("~/Applications/DevTab.Dev/DevTab.Dev Link.app")
-    );
-    assert!(
-        u["source"]
-            .as_str()
-            .unwrap()
-            .ends_with("build/helpers.noindex/DevTab.Dev Link.app")
-    );
+    assert_eq!(u["place"], json!(shown_at(item::LINK_ITEM)));
+    assert!(u["source"].as_str().unwrap().ends_with(&format!(
+        "build/{}/{}",
+        item::ASSEMBLED_IN,
+        item::LINK_ITEM
+    )));
     assert_eq!(u["canConfirm"], json!(false));
     let shown = on_entry(&h, IntegrationEntry::Url, None).unwrap();
-    let placed = h.home().join("Applications/DevTab.Dev/DevTab.Dev Link.app");
+    let placed = h.home().join(placed_rel(item::LINK_ITEM));
     let source = h
         .dir
         .path()
         .join("build")
         .join(item::ASSEMBLED_IN)
         .join(item::LINK_ITEM);
-    assert_eq!(tree(&placed), tree(&source));
+    assert_eq!(tree(&placed), placed_tree(&source, &placed));
     assert_eq!(item::item_id(&placed).as_deref(), Some(item::LINK_ID));
-    assert!(
-        !h.home()
-            .join("Applications/DevTab.Dev/DevTab.Dev Open.app")
-            .exists()
-    );
+    assert!(!h.home().join(placed_rel(item::OPEN_WITH_ITEM)).exists());
     assert_eq!(
         *registrar.calls.lock().unwrap(),
         vec![format!("register {}", placed.display())]
@@ -1002,7 +1079,7 @@ fn url_copies_the_helper_of_links_registers_it_and_off_undoes_exactly_that() {
     assert_eq!(
         done,
         vec![
-            "Copied the helper ~/Applications/DevTab.Dev/DevTab.Dev Link.app.".to_owned(),
+            format!("Copied the helper {}.", shown_at(item::LINK_ITEM)),
             "Registered it with the system: links devtab://file/… come to the companion, which opens only what the \
              rules of links allow; the system's default applications do not change."
                 .to_owned(),
@@ -1017,11 +1094,7 @@ fn url_copies_the_helper_of_links_registers_it_and_off_undoes_exactly_that() {
         "{config}"
     );
     // The placed helper of links is one `open.sock` accepts.
-    assert!(
-        h.sup
-            .open_helpers()
-            .contains(&placed.join("Contents/MacOS/devtab-open"))
-    );
+    assert!(h.sup.open_helpers().contains(&item::helper_in(&placed)));
     let shown = off_entry(&h, IntegrationEntry::Url).unwrap();
     assert_eq!(
         registrar.calls.lock().unwrap().last().unwrap(),
@@ -1049,7 +1122,7 @@ fn both_entries_share_their_folder_and_off_in_either_order_leaves_nothing_behind
     let registrar = scripted(&h, true);
     let before = tree(&h.home());
     on_entry(&h, IntegrationEntry::All, None).unwrap();
-    let place = h.home().join("Applications/DevTab.Dev");
+    let place = h.home().join(item::PLACE_IN_HOME);
     assert!(place.join(item::OPEN_WITH_ITEM).is_dir() && place.join(item::LINK_ITEM).is_dir());
     assert_eq!(registrar.calls.lock().unwrap().len(), 2);
     // Open With off first: its folders still hold the helper of links, which removes them later.
@@ -1106,7 +1179,11 @@ fn a_setting_of_one_entry_is_refused_for_the_other_and_all_needs_both_helpers() 
     let (code, message) = on_entry(&h, IntegrationEntry::All, None).unwrap_err();
     assert_eq!(code, "not-found");
     assert!(
-        message.contains("helpers.noindex/DevTab.Dev Link.app is not next to devtabd"),
+        message.contains(&format!(
+            "{}/{} is not next to devtabd",
+            item::ASSEMBLED_IN,
+            item::LINK_ITEM
+        )),
         "{message}"
     );
     assert_eq!(tree(&h.home()), before);
@@ -1277,7 +1354,7 @@ fn doctor_says_what_is_on_and_what_is_missing() {
     );
     *registrar.known.lock().unwrap() = Some(false);
     assert_eq!(line(&h)["level"], json!("warn"));
-    std::fs::remove_dir_all(h.home().join("Applications/DevTab.Dev/DevTab.Dev Open.app")).unwrap();
+    std::fs::remove_dir_all(h.home().join(placed_rel(item::OPEN_WITH_ITEM))).unwrap();
     let gone = line(&h);
     assert_eq!(gone["level"], json!("warn"));
     assert!(
