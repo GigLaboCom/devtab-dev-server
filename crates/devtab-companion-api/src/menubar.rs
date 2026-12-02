@@ -1,6 +1,7 @@
 //! The menu bar program's own settings (`menubar.toml` in the state folder, D57): its system-wide shortcuts. The
 //! program's settings window writes the file; `devtab menubar status` reads it. The supervisor never reads it: a
-//! shortcut is the menu bar's business, and what a shortcut does is a request `devtab` has too (`open`).
+//! shortcut is the menu bar's business, and what a shortcut does is a request `devtab` has too (`open`,
+//! `scratch-new`).
 //!
 //! # A shortcut, three spellings
 //!
@@ -39,6 +40,16 @@ pub const DEFAULT_OPEN_FILE: Hotkey = Hotkey {
     alt: true,
     shift: false,
     key: Key::Letter('o'),
+};
+
+/// The shortcut "New Scratch" until the person says otherwise: ⌃⌥⌘N, of the same family as [`DEFAULT_OPEN_FILE`]
+/// and as free (Chrome's split view is ⌥⌘N, without ⌃; the page's new scratch is ⌥⇧⌘N).
+pub const DEFAULT_NEW_SCRATCH: Hotkey = Hotkey {
+    command: true,
+    control: true,
+    alt: true,
+    shift: false,
+    key: Key::Letter('n'),
 };
 
 /// A key that is not a modifier, named by position.
@@ -551,6 +562,44 @@ pub struct MenuBarSettings {
     /// "Open a file in DevTab.Dev": the system's window to choose a file, then the file on the page as
     /// `devtab open` opens it.
     pub open_file: Shortcut,
+    /// "New Scratch": an empty scratch on disk and the page on it, as `devtab scratch new` does.
+    pub new_scratch: Shortcut,
+}
+
+/// The menu bar program's actions that have a shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShortcutAction {
+    OpenFile,
+    NewScratch,
+}
+
+impl ShortcutAction {
+    /// Every action with a shortcut, in the order of the settings window.
+    pub const ALL: [ShortcutAction; 2] = [ShortcutAction::OpenFile, ShortcutAction::NewScratch];
+
+    /// The key in the file.
+    pub fn key(self) -> &'static str {
+        match self {
+            ShortcutAction::OpenFile => "open-file",
+            ShortcutAction::NewScratch => "new-scratch",
+        }
+    }
+
+    /// The build's default.
+    pub fn default_chord(self) -> Hotkey {
+        match self {
+            ShortcutAction::OpenFile => DEFAULT_OPEN_FILE,
+            ShortcutAction::NewScratch => DEFAULT_NEW_SCRATCH,
+        }
+    }
+
+    /// The menu item's words.
+    pub fn label(self) -> &'static str {
+        match self {
+            ShortcutAction::OpenFile => "Open File in DevTab.Dev…",
+            ShortcutAction::NewScratch => "New Scratch",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -563,6 +612,8 @@ struct FileShape {
 struct ShortcutsShape {
     #[serde(default, rename = "open-file")]
     open_file: Option<String>,
+    #[serde(default, rename = "new-scratch")]
+    new_scratch: Option<String>,
 }
 
 /// Why the file could not be used.
@@ -576,7 +627,35 @@ impl MenuBarSettings {
             toml::from_str(text).map_err(|e| Unreadable(e.message().to_owned()))?;
         Ok(Self {
             open_file: Shortcut::from_value(shape.shortcuts.open_file.as_deref()),
+            new_scratch: Shortcut::from_value(shape.shortcuts.new_scratch.as_deref()),
         })
+    }
+
+    /// The setting of one action.
+    pub fn shortcut(&self, action: ShortcutAction) -> &Shortcut {
+        match action {
+            ShortcutAction::OpenFile => &self.open_file,
+            ShortcutAction::NewScratch => &self.new_scratch,
+        }
+    }
+
+    /// The same, to change.
+    pub fn shortcut_mut(&mut self, action: ShortcutAction) -> &mut Shortcut {
+        match action {
+            ShortcutAction::OpenFile => &mut self.open_file,
+            ShortcutAction::NewScratch => &mut self.new_scratch,
+        }
+    }
+
+    /// The shortcut in effect for one action: none when another action's shortcut in effect is the same chord and
+    /// comes first (one chord, one action; the settings window says so).
+    pub fn effective(&self, action: ShortcutAction) -> Option<Hotkey> {
+        let chord = self.shortcut(action).effective(action.default_chord())?;
+        let earlier = ShortcutAction::ALL
+            .iter()
+            .take_while(|a| **a != action)
+            .any(|a| self.shortcut(*a).effective(a.default_chord()) == Some(chord));
+        (!earlier).then_some(chord)
     }
 
     /// The settings in the file at `path`; the defaults when there is none.
@@ -595,13 +674,13 @@ impl MenuBarSettings {
              # `devtab menubar status` shows them. A shortcut is spelled like CmdOrCtrl+Ctrl+Alt+O; \"\" is none;\n\
              # without the line, the program's default.\n\n[shortcuts]\n",
         );
-        let value = match &self.open_file {
-            Shortcut::Default => None,
-            Shortcut::Off => Some(String::new()),
-            Shortcut::Set(chord) => Some(chord.to_string()),
-            Shortcut::Unreadable(raw) => Some(raw.clone()),
-        };
-        if let Some(value) = value {
+        for action in ShortcutAction::ALL {
+            let value = match self.shortcut(action) {
+                Shortcut::Default => continue,
+                Shortcut::Off => String::new(),
+                Shortcut::Set(chord) => chord.to_string(),
+                Shortcut::Unreadable(raw) => raw.clone(),
+            };
             // A TOML basic string: the value is a shortcut's spelling, but an unreadable one is kept as it was.
             let escaped: String = value
                 .chars()
@@ -612,7 +691,8 @@ impl MenuBarSettings {
                     c => vec![c],
                 })
                 .collect();
-            text.push_str("open-file = \"");
+            text.push_str(action.key());
+            text.push_str(" = \"");
             text.push_str(&escaped);
             text.push_str("\"\n");
         }
@@ -775,10 +855,47 @@ mod tests {
         assert_eq!(bad.open_file.effective(DEFAULT_OPEN_FILE), None);
         assert!(MenuBarSettings::parse("[shortcuts\n").is_err());
         // A later build's keys are no error.
-        assert!(
-            MenuBarSettings::parse("[shortcuts]\nnew-scratch = \"Alt+N\"\n[other]\nx = 1\n")
-                .is_ok()
+        assert!(MenuBarSettings::parse("[shortcuts]\nlater = \"Alt+N\"\n[other]\nx = 1\n").is_ok());
+        // "New Scratch" reads the same way.
+        let both = MenuBarSettings::parse(
+            "[shortcuts]\nopen-file = \"\"\nnew-scratch = \"CmdOrCtrl+Shift+E\"\n",
+        )
+        .unwrap();
+        assert_eq!(both.open_file, Shortcut::Off);
+        assert_eq!(
+            both.effective(ShortcutAction::NewScratch)
+                .unwrap()
+                .to_string(),
+            "CmdOrCtrl+Shift+E"
         );
+        assert_eq!(
+            MenuBarSettings::default().effective(ShortcutAction::NewScratch),
+            Some(DEFAULT_NEW_SCRATCH)
+        );
+    }
+
+    #[test]
+    fn one_chord_works_one_action_the_first() {
+        let mut s = MenuBarSettings {
+            new_scratch: Shortcut::Set(DEFAULT_OPEN_FILE),
+            ..MenuBarSettings::default()
+        };
+        assert_eq!(
+            s.effective(ShortcutAction::OpenFile),
+            Some(DEFAULT_OPEN_FILE)
+        );
+        assert_eq!(s.effective(ShortcutAction::NewScratch), None);
+        s.open_file = Shortcut::Off;
+        assert_eq!(
+            s.effective(ShortcutAction::NewScratch),
+            Some(DEFAULT_OPEN_FILE)
+        );
+        assert_ne!(DEFAULT_OPEN_FILE, DEFAULT_NEW_SCRATCH);
+        assert_eq!(known_use(DEFAULT_NEW_SCRATCH), None);
+        if cfg!(target_os = "macos") {
+            assert_eq!(DEFAULT_NEW_SCRATCH.to_string(), "CmdOrCtrl+Ctrl+Alt+N");
+            assert_eq!(DEFAULT_NEW_SCRATCH.symbols(), "⌃⌥⌘N");
+        }
     }
 
     #[test]
@@ -792,13 +909,17 @@ mod tests {
             MenuBarSettings::read(&path).unwrap(),
             MenuBarSettings::default()
         );
-        for open_file in [
+        let all = [
             Shortcut::Default,
             Shortcut::Off,
             Shortcut::Set(Hotkey::parse("CmdOrCtrl+Alt+Backslash").unwrap()),
             Shortcut::Unreadable("Hyper+\"O\"".into()),
-        ] {
-            let settings = MenuBarSettings { open_file };
+        ];
+        for (open_file, new_scratch) in all.iter().zip(all.iter().rev()) {
+            let settings = MenuBarSettings {
+                open_file: open_file.clone(),
+                new_scratch: new_scratch.clone(),
+            };
             settings.write(&path).unwrap();
             assert_eq!(MenuBarSettings::read(&path).unwrap(), settings);
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;

@@ -1,6 +1,6 @@
 //! The thread that talks to the supervisor, so that the menu never waits for it: every [`POLL`] it asks `menu-bar`
-//! (the state, and the messages to post), and it does the jobs the main thread sends it: a choice of the menu, or a
-//! file the person chose to open. What it learns goes into [`Shared`], which the main thread looks at.
+//! (the state, and the messages to post), and it does the jobs the main thread sends it: a choice of the menu, a
+//! file the person chose to open, or a new scratch. What it learns goes into [`Shared`], which the main thread looks at.
 
 use crate::client::{self, Failure};
 use crate::model::{Action, Link};
@@ -8,6 +8,7 @@ use devtab_companion_api::admin::{
     AdminRequest, BrowserDetected, BrowserShown, MenuBarState, Notice,
 };
 use devtab_companion_api::layout::Layout;
+use devtab_companion_api::scratch::ScratchOpened;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -24,6 +25,8 @@ pub enum Job {
     /// Open this file (absolute, chosen by the person in the system's window) on the page, as `devtab open` does:
     /// the same request, so the same rules of open files and the same "when no page is open".
     Open(PathBuf),
+    /// Make an empty scratch on disk and start the page on it, as `devtab scratch new` does: the same request.
+    NewScratch,
 }
 
 /// What the worker found, for the main thread.
@@ -84,8 +87,13 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         Action::Pause => AdminRequest::Pause,
         Action::Resume => AdminRequest::Resume,
         Action::Quit => AdminRequest::Stop,
-        // The program's own (Open File… asks the system's window first and sends `Job::Open`); never sent here.
-        Action::OpenFile | Action::OpenLogs | Action::About | Action::Settings => return,
+        // The program's own (Open File… asks the system's window first and sends `Job::Open`; New Scratch hands the
+        // activation on first and sends `Job::NewScratch`); never sent here.
+        Action::OpenFile
+        | Action::NewScratch
+        | Action::OpenLogs
+        | Action::About
+        | Action::Settings => return,
     };
     match client::ask(layout, &request) {
         Ok(_) => {}
@@ -158,6 +166,38 @@ pub fn open(
     }
 }
 
+/// Makes a new scratch with the request `devtab scratch new` sends, and the page on it. As for a file, the browser
+/// gets the activation first (`yield_to`), then the request: the supervisor starts the browser on the scratch's
+/// address. What went wrong becomes a notification without a name or a path; `devtab scratch new` in a terminal
+/// says the whole sentence.
+pub fn new_scratch(layout: &Layout, shared: &Mutex<Shared>, yield_to: &dyn Fn(&str)) {
+    if let Some(bundle) = browser_bundle(layout) {
+        yield_to(bundle);
+    }
+    match client::ask(layout, &AdminRequest::ScratchNew { open: true }) {
+        Ok(value) => {
+            let opened = serde_json::from_value::<ScratchOpened>(value).is_ok_and(|o| o.opened);
+            if !opened {
+                tell(
+                    shared,
+                    "DevTab.Dev made the scratch, but the page did not open: `devtab scratch list` and \
+                     `devtab browser detect`, in a terminal, say why."
+                        .into(),
+                );
+            }
+        }
+        Err(Failure::NotRunning) => tell(
+            shared,
+            "The DevTab.Dev companion is not running: start it with `devtab start`, then make the scratch again."
+                .into(),
+        ),
+        Err(Failure::Said(_)) => tell(
+            shared,
+            "DevTab.Dev did not make a scratch: `devtab scratch new`, in a terminal, says why.".into(),
+        ),
+    }
+}
+
 /// The worker's loop: a job as soon as it comes, the state after it and every [`POLL`]. Ends when the main thread
 /// drops its sender, or after Quit.
 pub fn run(
@@ -176,6 +216,7 @@ pub fn run(
                 }
             }
             Ok(Job::Open(file)) => open(layout, shared, &file, yield_to),
+            Ok(Job::NewScratch) => new_scratch(layout, shared, yield_to),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -202,6 +243,19 @@ mod tests {
         act(&layout, &shared, Action::Quit);
         assert!(lock(&shared).quit);
         assert!(lock(&shared).notices.is_empty());
+    }
+
+    #[test]
+    fn a_new_scratch_without_a_supervisor_says_how_to_start_it() {
+        let home = std::env::temp_dir().join(format!("dtmb-scratch-{}", std::process::id()));
+        let layout = Layout::for_home(&home);
+        let shared = Mutex::new(Shared::default());
+        let yielded = std::cell::Cell::new(false);
+        new_scratch(&layout, &shared, &|_| yielded.set(true));
+        assert!(!yielded.get());
+        let notices = std::mem::take(&mut lock(&shared).notices);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].body.contains("`devtab start`"));
     }
 
     #[test]

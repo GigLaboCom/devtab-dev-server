@@ -231,7 +231,7 @@ mod alternative {
                 }
             }
             // Not in this implementation's menu.
-            Action::OpenFile | Action::Settings => {}
+            Action::OpenFile | Action::NewScratch | Action::Settings => {}
             _ => {
                 let _ = jobs.send(Job::Act(action));
             }

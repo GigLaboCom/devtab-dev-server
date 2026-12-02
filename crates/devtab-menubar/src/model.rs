@@ -1,7 +1,8 @@
 //! What the menu shows, from what the supervisor answered: the lines of state (never a project's name or a path),
 //! whether the icon is lit, which of "Pause Writing" and "Resume Writing" is offered. Words only, no system calls,
-//! so that it is tested on its own. "Open File…" and "Settings…" are only in the menu of the GPUI implementation,
-//! the one with windows (D57); the alternative (`appkit`) one shows the menu it always had.
+//! so that it is tested on its own. "Open File…", "New Scratch" and "Settings…" are only in the menu of the GPUI
+//! implementation, the one with windows and shortcuts (D57, D58); the alternative (`appkit`) one shows the menu it
+//! always had.
 
 use devtab_companion_api::admin::MenuBarState;
 
@@ -20,11 +21,12 @@ pub enum Link {
 
 /// A choice of the menu. The ones the supervisor does are sent to it as `devtab` would; the logs folder, the
 /// about panel and the settings window are the program's own. "Open File…" asks the system's window for a file and
-/// sends what the person chose as `devtab open` does.
+/// sends what the person chose as `devtab open` does; "New Scratch" sends what `devtab scratch new` sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     OpenPage,
     OpenFile,
+    NewScratch,
     Pause,
     Resume,
     OpenLogs,
@@ -35,9 +37,10 @@ pub enum Action {
 
 impl Action {
     /// Every choice.
-    pub const ALL: [Action; 8] = [
+    pub const ALL: [Action; 9] = [
         Action::OpenPage,
         Action::OpenFile,
+        Action::NewScratch,
         Action::Pause,
         Action::Resume,
         Action::OpenLogs,
@@ -51,6 +54,7 @@ impl Action {
         match self {
             Action::OpenPage => "open-page",
             Action::OpenFile => "open-file",
+            Action::NewScratch => "new-scratch",
             Action::Pause => "pause",
             Action::Resume => "resume",
             Action::OpenLogs => "open-logs",
@@ -69,6 +73,7 @@ impl Action {
         match self {
             Action::OpenPage => "Open DevTab.Dev",
             Action::OpenFile => "Open File…",
+            Action::NewScratch => "New Scratch",
             Action::Pause => "Pause Writing",
             Action::Resume => "Resume Writing",
             Action::OpenLogs => "Open Logs Folder",
@@ -111,7 +116,7 @@ fn ago(since_ms: u64, now_ms: u64) -> String {
 }
 
 /// The menu for what the last asking found, at `now_ms` (milliseconds since the epoch); `windows`: the
-/// implementation has windows, so "Open File…" and "Settings…" are offered.
+/// implementation has windows, so "Open File…", "New Scratch" and "Settings…" are offered.
 pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
     let mut lines = Vec::new();
     let mut paused = false;
@@ -167,6 +172,7 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
             None,
             Some((Action::OpenPage, connected)),
             windows.then_some((Action::OpenFile, connected)),
+            windows.then_some((Action::NewScratch, connected)),
             Some((pause, connected)),
             Some((Action::OpenLogs, true)),
             None,
@@ -176,8 +182,8 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
         ]
         .into_iter()
         .enumerate()
-        // A choice this implementation does not offer leaves no gap; a separator (index 0 and 5) stays.
-        .filter(|(i, item)| item.is_some() || *i == 0 || *i == 5)
+        // A choice this implementation does not offer leaves no gap; a separator (index 0 and 6) stays.
+        .filter(|(i, item)| item.is_some() || *i == 0 || *i == 6)
         .map(|(_, item)| item)
         .collect(),
         tooltip,
@@ -277,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn with_windows_open_file_follows_open_and_settings_comes_before_about() {
+    fn with_windows_open_file_and_new_scratch_follow_open_and_settings_comes_before_about() {
         let s = shown(&Link::Connected(state()), 0, true);
         assert_eq!(
             s.items,
@@ -285,6 +291,7 @@ mod tests {
                 None,
                 Some((Action::OpenPage, true)),
                 Some((Action::OpenFile, true)),
+                Some((Action::NewScratch, true)),
                 Some((Action::Pause, true)),
                 Some((Action::OpenLogs, true)),
                 None,
@@ -296,12 +303,10 @@ mod tests {
         // Without windows, the menu the AppKit implementation always had.
         let s = shown(&Link::Connected(state()), 0, false);
         assert_eq!(s.items.len(), 7);
-        assert!(
-            !s.items
-                .iter()
-                .flatten()
-                .any(|i| matches!(i.0, Action::OpenFile | Action::Settings))
-        );
+        assert!(!s.items.iter().flatten().any(|i| matches!(
+            i.0,
+            Action::OpenFile | Action::NewScratch | Action::Settings
+        )));
     }
 
     #[test]

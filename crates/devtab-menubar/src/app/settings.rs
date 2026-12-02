@@ -1,11 +1,12 @@
-//! The settings window (D57): the shortcut "Open File in DevTab.Dev…" — recorded in a field, kept in `menubar.toml`
-//! (`devtab_companion_api::menubar`), with what the system said about it — and nothing the menu bar may not do: no
-//! setting of the companion's (those are `devtab`'s). One window; "Settings…" again brings it in front.
+//! The settings window (D57, D58): the shortcuts "Open File in DevTab.Dev…" and "New Scratch" — each recorded in a
+//! field, kept in `menubar.toml` (`devtab_companion_api::menubar`), with what the system said about it — and nothing
+//! the menu bar may not do: no setting of the companion's (those are `devtab`'s). One window; "Settings…" again
+//! brings it in front.
 
 use crate::app::Shortcuts;
 use crate::app::hotkey::Registration;
 use crate::app::recorder::{Recorder, RecorderEvent};
-use devtab_companion_api::menubar::{DEFAULT_OPEN_FILE, Shortcut, known_use};
+use devtab_companion_api::menubar::{Shortcut, ShortcutAction, known_use};
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Entity, Global, SharedString, Subscription, TitlebarOptions, Window,
@@ -31,7 +32,7 @@ pub fn open(shortcuts: Entity<Shortcuts>, cx: &mut App) {
     {
         return;
     }
-    let bounds = Bounds::centered(None, size(px(520.), px(330.)), cx);
+    let bounds = Bounds::centered(None, size(px(520.), px(560.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -62,29 +63,54 @@ pub fn open(shortcuts: Entity<Shortcuts>, cx: &mut App) {
 /// What the window shows.
 pub struct SettingsView {
     shortcuts: Entity<Shortcuts>,
-    recorder: Entity<Recorder>,
+    /// One field per action, in the order of `ShortcutAction::ALL`.
+    recorders: Vec<(ShortcutAction, Entity<Recorder>)>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What a section says under its title.
+fn description(action: ShortcutAction) -> &'static str {
+    match action {
+        ShortcutAction::OpenFile => {
+            "Shows the system's window to choose a file, then opens it in the DevTab.Dev page's editor, as \
+             `devtab open` does (the browser starts when no page is open)."
+        }
+        ShortcutAction::NewScratch => {
+            "Makes an empty scratch on disk and opens the DevTab.Dev page on it, as `devtab scratch new` does."
+        }
+    }
 }
 
 impl SettingsView {
     fn new(shortcuts: Entity<Shortcuts>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let value = shortcuts.read(cx).open_file();
-        let recorder = cx.new(|cx| Recorder::new(value, window, cx));
-        let mut subscriptions = vec![
-            cx.subscribe(&recorder, |this, _, event: &RecorderEvent, cx| {
-                this.shortcuts.update(cx, |s, cx| match *event {
-                    RecorderEvent::Changed(Some(chord)) => {
-                        s.set_open_file(Shortcut::Set(chord), cx);
-                    }
-                    RecorderEvent::Changed(None) => s.set_open_file(Shortcut::Off, cx),
-                    RecorderEvent::Listening(listening) => s.recording(listening, cx),
-                });
-            }),
-            cx.observe(&shortcuts, |_, _, cx| cx.notify()),
-            cx.observe_window_appearance(window, |_, window, cx| {
-                Theme::sync_system_appearance(Some(window), cx);
-            }),
-        ];
+        let mut recorders = Vec::new();
+        let mut subscriptions = Vec::new();
+        for action in ShortcutAction::ALL {
+            // The keys set for it, also when an action above has the same ones (the window says so).
+            let value = shortcuts
+                .read(cx)
+                .settings
+                .shortcut(action)
+                .effective(action.default_chord());
+            let recorder = cx.new(|cx| Recorder::new(value, window, cx));
+            subscriptions.push(cx.subscribe(
+                &recorder,
+                move |this, _, event: &RecorderEvent, cx| {
+                    this.shortcuts.update(cx, |s, cx| match *event {
+                        RecorderEvent::Changed(Some(chord)) => {
+                            s.set(action, Shortcut::Set(chord), cx);
+                        }
+                        RecorderEvent::Changed(None) => s.set(action, Shortcut::Off, cx),
+                        RecorderEvent::Listening(listening) => s.recording(listening, cx),
+                    });
+                },
+            ));
+            recorders.push((action, recorder));
+        }
+        subscriptions.push(cx.observe(&shortcuts, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe_window_appearance(window, |_, window, cx| {
+            Theme::sync_system_appearance(Some(window), cx);
+        }));
         // When the window closes, a recording in it ends and the window is forgotten.
         subscriptions.push(cx.on_release(|this, cx| {
             this.shortcuts.update(cx, |s, cx| {
@@ -96,50 +122,115 @@ impl SettingsView {
         }));
         Self {
             shortcuts,
-            recorder,
+            recorders,
             _subscriptions: subscriptions,
         }
     }
 
-    fn use_default(&self, cx: &mut Context<Self>) {
+    fn use_default(&self, action: ShortcutAction, cx: &mut Context<Self>) {
         self.shortcuts
-            .update(cx, |s, cx| s.set_open_file(Shortcut::Default, cx));
-        self.recorder
-            .update(cx, |r, cx| r.show(Some(DEFAULT_OPEN_FILE), cx));
+            .update(cx, |s, cx| s.set(action, Shortcut::Default, cx));
+        if let Some((_, recorder)) = self.recorders.iter().find(|(a, _)| *a == action) {
+            recorder.update(cx, |r, cx| r.show(Some(action.default_chord()), cx));
+        }
     }
-}
 
-impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// One action's section: its title and what it does, the field, what the system said, and every warning.
+    fn section(
+        &self,
+        action: ShortcutAction,
+        recorder: &Entity<Recorder>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let (foreground, muted, danger, success, background) = (
-            theme.foreground,
-            theme.muted_foreground,
-            theme.danger,
-            theme.success,
-            theme.background,
-        );
+        let (muted, danger, success) = (theme.muted_foreground, theme.danger, theme.success);
         let s = self.shortcuts.read(cx);
-        let registration = s.registration.clone();
+        let setting = s.settings.shortcut(action).clone();
+        let wanted = setting.effective(action.default_chord());
+        let chord = s.chord(action);
+        let registration = s.registration(action);
         let status_color = match registration {
             Registration::Registered => success,
             Registration::Refused(_) | Registration::Unavailable => danger,
             Registration::Unset | Registration::Paused => muted,
         };
         let status: SharedString = registration.sentence().into();
-        let taken = s.open_file().and_then(known_use).map(|whose| {
+        let taken = chord.and_then(known_use).map(|whose| {
             SharedString::from(format!(
                 "{whose} uses this shortcut too: while it is set here, {whose} does not get it."
             ))
         });
-        let unreadable = match &s.settings.open_file {
+        // The same chord as an action above: that one has it.
+        let twice = (wanted.is_some() && chord.is_none()).then(|| {
+            SharedString::from(
+                "Another action above has this shortcut: it works there, not here. Choose another.",
+            )
+        });
+        let unreadable = match &setting {
             Shortcut::Unreadable(raw) => Some(SharedString::from(format!(
                 "The settings file holds \"{raw}\", which is not a shortcut this program can use."
             ))),
             _ => None,
         };
-        let problem = s.file_problem.clone().map(SharedString::from);
-        let is_default = s.settings.open_file == Shortcut::Default;
+        let is_default = setting == Shortcut::Default;
+        let default = action.default_chord();
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(div().child(action.label()))
+                    .when(!is_default, |row| {
+                        row.child(
+                            Button::new(SharedString::from(format!(
+                                "use-default-{}",
+                                action.key()
+                            )))
+                            .small()
+                            .ghost()
+                            .label(format!("Use the default ({})", default.symbols()))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.use_default(action, cx);
+                                },
+                            )),
+                        )
+                    }),
+            )
+            .child(div().text_sm().text_color(muted).child(description(action)))
+            .child(recorder.clone())
+            // Not registered because another action has the keys: that is said below, not "No shortcut".
+            .when(twice.is_none(), |section| {
+                section.child(div().text_sm().text_color(status_color).child(status))
+            })
+            .children(taken.map(|t| div().text_sm().text_color(danger).child(t)))
+            .children(twice.map(|t| div().text_sm().text_color(danger).child(t)))
+            .children(unreadable.map(|t| div().text_sm().text_color(danger).child(t)))
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (foreground, muted, danger, background) = (
+            theme.foreground,
+            theme.muted_foreground,
+            theme.danger,
+            theme.background,
+        );
+        let problem = self
+            .shortcuts
+            .read(cx)
+            .file_problem
+            .clone()
+            .map(SharedString::from);
+        let sections: Vec<_> = self
+            .recorders
+            .clone()
+            .iter()
+            .map(|(action, recorder)| self.section(*action, recorder, cx))
+            .collect();
 
         v_flex()
             .size_full()
@@ -155,36 +246,13 @@ impl Render for SettingsView {
                         "System-wide: they work in every application, Chrome too, while the menu bar program runs.",
                     )),
             )
+            .children(sections)
+            .children(problem.map(|t| div().text_sm().text_color(danger).child(t)))
             .child(
-                v_flex()
-                    .gap_2()
-                    .child(div().child("Open File in DevTab.Dev…"))
-                    .child(div().text_sm().text_color(muted).child(
-                        "Shows the system's window to choose a file, then opens it in the DevTab.Dev page's editor, \
-                         as `devtab open` does (the browser starts when no page is open).",
-                    ))
-                    .child(self.recorder.clone())
-                    .child(div().text_sm().text_color(status_color).child(status))
-                    .children(taken.map(|t| div().text_sm().text_color(danger).child(t)))
-                    .children(unreadable.map(|t| div().text_sm().text_color(danger).child(t)))
-                    .children(problem.map(|t| div().text_sm().text_color(danger).child(t))),
-            )
-            .child(
-                h_flex().justify_between().items_center().child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child("Kept for this user of the Mac; `devtab menubar status` shows it."),
-                )
-                .when(!is_default, |row| {
-                    row.child(
-                        Button::new("use-default")
-                            .small()
-                            .ghost()
-                            .label(format!("Use the default ({})", DEFAULT_OPEN_FILE.symbols()))
-                            .on_click(cx.listener(|this, _, _, cx| this.use_default(cx))),
-                    )
-                }),
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Kept for this user of the Mac; `devtab menubar status` shows them."),
             )
     }
 }
