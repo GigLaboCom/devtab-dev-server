@@ -31,6 +31,8 @@ pub mod pause;
 pub mod peer;
 pub mod policy;
 pub mod restarts;
+pub mod scratch_events;
+pub mod scratch_languages;
 pub mod scratches;
 pub mod server;
 pub mod server_git;
@@ -200,6 +202,7 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
         }
     }));
     sup.start_history_worker();
+    sup.start_scratch_watch();
     tracing::info!("the server runs git {}", server_git.words());
     if let Some(problem) = server_git.problem {
         manager.refuse(problem);

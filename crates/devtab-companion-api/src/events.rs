@@ -61,8 +61,9 @@ pub struct HistoryGap {
     pub paths: u64,
 }
 
-/// `open.requested`: a person opened a file (`devtab open`) and this page was chosen to show it. Claim the token
-/// with `openFile.claim`.
+/// `open.requested`: a person opened a file (`devtab open`), or made or opened a scratch (`devtab scratch new`, the
+/// menu bar's New Scratch…, `devtab scratch open`; only to a page that named `scratch` in `page.activity.opens`), and
+/// this page was chosen to show it. Claim the token with `openFile.claim`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenRequested {
@@ -80,6 +81,27 @@ pub struct CompanionPaused {}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompanionResumed {}
+
+/// `scratch.changed`: a scratch on disk was made, written, renamed or deleted — by a page, by `devtab scratch new`
+/// or the menu bar's New Scratch…, by a change of the scratches' folder, or by an edit in the folder outside the page
+/// (the companion watches the folder). The same state is not sent twice. Read the scratch again (`scratch.read`) when
+/// `version` is not the one the page has; drop it when `deleted`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScratchChanged {
+    /// The scratch's id: `s_` and 10 base32 characters.
+    #[schemars(regex(pattern = r"^s_[a-z2-7]{10}$"))]
+    pub id: String,
+    /// The scratch is gone (deleted, or its file removed outside the page); `version`, `name` and `language` are
+    /// null then.
+    pub deleted: bool,
+    /// The version of its text now, as `scratch.list` gives it (a rename keeps it).
+    pub version: Option<String>,
+    /// Its name now, without its extension.
+    pub name: Option<String>,
+    /// Its language now.
+    pub language: Option<String>,
+}
 
 /// The events this companion sends: name, what it means, and the schema of its data.
 pub struct EventInfo {
@@ -127,8 +149,9 @@ pub const EVENTS: &[EventInfo] = &[
     },
     EventInfo {
         name: "open.requested",
-        summary: "Sent to one connection (`project` null): a person opened a file and this page reported the latest \
-                  focus (`page.activity`); claim `token` with `openFile.claim`.",
+        summary: "Sent to one connection (`project` null): a person opened a file, or made or opened a scratch, and \
+                  this page reported the latest focus (`page.activity`; for a scratch, only a page that named \
+                  `scratch` in its `opens`); claim `token` with `openFile.claim`.",
         schema: || schemars::schema_for!(OpenRequested),
     },
     EventInfo {
@@ -142,4 +165,18 @@ pub const EVENTS: &[EventInfo] = &[
         summary: "Sent to every connection (`project` null): writing is on again (`devtab resume` in a terminal).",
         schema: || schemars::schema_for!(CompanionResumed),
     },
+    EventInfo {
+        name: "scratch.changed",
+        summary: "Sent to every connection (`project` null): a scratch on disk was made, written, renamed or deleted — \
+                  by a page (the one that wrote it too), from the terminal or the menu bar, by a change of the \
+                  scratches' folder, or outside the page in the folder; read it again when `version` changed, drop it \
+                  when `deleted`. The same state is not sent twice. Its name in `welcome.events` tells the page it \
+                  need not ask `scratch.list` on a timer.",
+        schema: || schemars::schema_for!(ScratchChanged),
+    },
 ];
+
+/// The names of [`EVENTS`], as `welcome.events` gives them.
+pub fn event_names() -> Vec<String> {
+    EVENTS.iter().map(|e| e.name.to_owned()).collect()
+}

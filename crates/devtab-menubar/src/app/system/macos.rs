@@ -5,7 +5,7 @@ use crate::cocoa;
 use crate::{TEMPLATE, TEMPLATE_SIDE};
 use devtab_companion_api::admin::Notice;
 use devtab_companion_api::menubar::Hotkey;
-use gpui::{App, WindowingRequest};
+use gpui::{App, Window, WindowKind, WindowingRequest};
 use muda::accelerator::Accelerator;
 use objc2::rc::Retained;
 use objc2_app_kit::NSRunningApplication;
@@ -78,6 +78,41 @@ pub fn frontmost() -> Option<Frontmost> {
 /// Gives the keyboard back after a cancelled window (cooperative activation, macOS 14 and later).
 pub fn give_back(previous: &Frontmost) {
     cocoa::give_back(previous);
+}
+
+/// Whether the program is the active application now (Enter in the window of New Scratch… brought it forward).
+pub fn is_active() -> bool {
+    cocoa::is_active()
+}
+
+/// The window of New Scratch…: a non-activating panel (GPUI's `PopUp`) that takes the keyboard without bringing the
+/// program forward, shown by [`show_picker`].
+pub const PICKER: WindowKind = WindowKind::PopUp;
+
+/// The display the pointer is on, as GPUI numbers displays: the window of New Scratch… opens there.
+pub fn pointer_display() -> Option<u32> {
+    cocoa::pointer_display()
+}
+
+/// Shows the window of New Scratch… over the application in front, a full-screen one too, with the keyboard
+/// (`cocoa::float`), once GPUI's update has returned: the system tells GPUI of the key window at once.
+pub fn show_picker(window: &mut Window, cx: &mut App) {
+    match cocoa::native_window(window) {
+        Some(native) => cx
+            .foreground_executor()
+            .spawn(async move { cocoa::float(&native) })
+            .detach(),
+        None => window.activate_window(),
+    }
+}
+
+/// The window of New Scratch… in front again, with the keyboard (`cocoa::raise`), after GPUI's update.
+pub fn raise_picker(window: &Window, cx: &App) {
+    if let Some(native) = cocoa::native_window(window) {
+        cx.foreground_executor()
+            .spawn(async move { cocoa::raise(&native) })
+            .detach();
+    }
 }
 
 /// Lets the browser of `bundle` make itself active once the page asks.

@@ -326,6 +326,13 @@ writing is paused; at most 200 scratches of 1 MiB, the general write rate, nothi
 moves the scratch to `scratches/.deleted/` (30 days, at most 200), never deletes it for good at once. Scratches are
 the person's own files: the companion does not look for secrets in them. The journal names a scratch by its id only.
 
+Every change is told to every connected page (`scratch.changed`: the id, the version, the name and the language —
+what `scratch.list` already gives any page). A thread watches the folder and its `.meta/` with the system's file
+events (not their subfolders, never a poll); an event only makes it list the folder again through the same code as
+`scratch.list` — no path an event names is opened or trusted. A scratch made or opened from the terminal or the menu
+bar goes to a connected page only as an opening of its own (a one-time token, five seconds, the page's extension, a
+page that said it claims scratches); the page learns the scratch's summary, never its path.
+
 The folder is the default `scratches/` or one the person chose (`[scratches] dir`): only `devtab scratch dir` and
 the menu bar's settings window (the same request on `admin.sock`) change it; the page has no method for it and never
 learns the path. A chosen folder is refused unless it is absolute without `..`, its parent exists (only the last

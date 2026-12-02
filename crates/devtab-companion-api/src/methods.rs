@@ -1151,7 +1151,16 @@ pub struct PageActivityParams {
     pub visible: bool,
     /// When the page last got the focus (ms since the epoch).
     pub focused_at: u64,
+    /// The kinds of openings beyond `file` and `project` this connection claims: `scratch` (a scratch made or
+    /// opened from the terminal or the menu bar comes to it as `open.requested`, its claim answering
+    /// `kind: scratch`). A word the companion does not know is skipped. Send it only to a companion whose
+    /// `welcome.events` names `scratch.changed`: an older one refuses the parameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<Vec<String>>,
 }
+
+/// The kind of opening `page.activity.opens` names for a scratch.
+pub const OPENS_SCRATCH: &str = "scratch";
 
 /// `openFile.pending`: the tokens of openings waiting for this page (each lives `limits.openTokenMs`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1168,13 +1177,24 @@ pub struct ClaimParams {
     pub token: String,
 }
 
-/// `openFile.claim`: what the person opened — a file of its own (`kind: file`), or a file inside an added project,
-/// which opens as that project's file with the project's class (`kind: project`).
+/// `openFile.claim`: what the person opened — a file of its own (`kind: file`), a file inside an added project,
+/// which opens as that project's file with the project's class (`kind: project`), or a scratch on disk they made or
+/// opened from the terminal or the menu bar (`kind: scratch`, only for a page that named `scratch` in
+/// `page.activity.opens`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Claimed {
     File(ClaimedFile),
     Project(ClaimedProjectFile),
+    Scratch(ClaimedScratch),
+}
+
+/// `openFile.claim` of a scratch on disk: show it (`#/projects/scratches/<id>`); read and write it with `scratch.*`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaimedScratch {
+    /// The scratch as `scratch.list` gives it.
+    pub scratch: crate::scratch::ScratchSummary,
 }
 
 /// `openFile.claim` of a file outside the added projects.

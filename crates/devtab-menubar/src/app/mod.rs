@@ -19,14 +19,18 @@
 //! notifies). Which window, profile and tab the page opens in is the supervisor's and the extension's, as for
 //! `devtab open`. A second press while the window is open brings it in front.
 //!
-//! "New Scratch" — from the menu or its shortcut — brings the program forward too (so that it may hand its
-//! activation on), and the worker yields the activation to the browser the page is expected in, then sends the
-//! request `devtab scratch new` sends: the supervisor makes an empty scratch on disk and starts the page on it.
+//! "New Scratch…" — from the menu or its shortcut — opens the program's window to choose the scratch's language
+//! (`picker`, D62): the languages of the page's editor, the recent ones first. Enter brings the program forward (so
+//! that it may hand its activation on), and the worker yields the activation to the browser the page is expected in,
+//! then sends the request `devtab scratch new --language` sends: the supervisor makes an empty scratch on disk and
+//! starts the page on it. The shortcut pressed again while the window is open closes it. While the settings window
+//! records a shortcut, both are released, so the window does not open from a press then.
 
 #[cfg(not(target_os = "macos"))]
 pub mod about;
 pub mod hotkey;
 pub mod keys;
+pub mod picker;
 pub mod recorder;
 pub mod settings;
 pub mod system;
@@ -97,6 +101,18 @@ impl Shortcuts {
         cx.notify();
     }
 
+    /// A language was chosen in the window of New Scratch… and its scratch made: first among the recent ones, kept
+    /// in the file.
+    pub fn remember_language(&mut self, language: &str, cx: &mut gpui::Context<Self>) {
+        self.settings.remember_language(language);
+        self.file_problem = self
+            .settings
+            .write(&self.file)
+            .err()
+            .map(|e| format!("The setting was not saved: {e}"));
+        cx.notify();
+    }
+
     /// The settings window started (`true`) or stopped recording: the shortcuts are released meanwhile, so their
     /// keys reach the window, and asked for again after.
     pub fn recording(&mut self, recording: bool, cx: &mut gpui::Context<Self>) {
@@ -139,7 +155,7 @@ impl Shortcuts {
         };
         for (action, registration) in &self.registrations {
             if let Registration::Refused(why) = registration {
-                eprintln!(
+                crate::say!(
                     "devtab-menubar: the shortcut of {} was not registered: {why}",
                     action.label()
                 );
@@ -308,14 +324,23 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
                 jobs: jobs.clone(),
             };
 
-            // The shortcuts' presses.
+            // The shortcuts' presses. None comes while the settings window records (the shortcuts are released then);
+            // one that was on its way is dropped.
             {
                 let shared = shared.clone();
+                let shortcuts = shortcuts.clone();
                 cx.spawn(async move |cx| {
                     while let Ok(action) = presses.recv().await {
-                        cx.update(|cx| match action {
-                            ShortcutAction::OpenFile => open_file(&jobs, &shared, cx),
-                            ShortcutAction::NewScratch => new_scratch(&jobs, &shared, cx),
+                        cx.update(|cx| {
+                            if shortcuts.read(cx).recording {
+                                return;
+                            }
+                            match action {
+                                ShortcutAction::OpenFile => open_file(&jobs, &shared, cx),
+                                ShortcutAction::NewScratch => {
+                                    new_scratch(&jobs, &shared, &shortcuts, cx);
+                                }
+                            }
                         });
                     }
                 })
@@ -343,11 +368,20 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
         return true;
     }
     for notice in &notices {
+        // Always in the log too: the system drops a notification silently when they are off.
         match &bar.notifier {
-            Some(n) => n.post(notice, cx),
-            None => eprintln!(
+            Some(n) => {
+                crate::say!(
+                    "devtab-menubar: notification: {}: {}",
+                    notice.title,
+                    notice.body
+                );
+                n.post(notice, cx);
+            }
+            None => crate::say!(
                 "devtab-menubar: a notification (not shown outside the application bundle): {}: {}",
-                notice.title, notice.body
+                notice.title,
+                notice.body
             ),
         }
     }
@@ -387,7 +421,7 @@ fn draw(bar: &mut Bar, shown: &Shown, hints: &[(Action, Hotkey)]) {
         match system::new_tray(builder) {
             Ok(t) => bar.tray = Some(t),
             Err(e) => {
-                eprintln!("devtab-menubar: {e}");
+                crate::say!("devtab-menubar: {e}");
                 return;
             }
         }
@@ -442,7 +476,7 @@ fn chosen(
             }
         }
         Action::OpenFile => open_file(jobs, shared, cx),
-        Action::NewScratch => new_scratch(jobs, shared, cx),
+        Action::NewScratch => new_scratch(jobs, shared, shortcuts, cx),
         Action::Settings => settings::open(
             shortcuts.clone(),
             settings::Companion {
@@ -464,19 +498,22 @@ fn tell(shared: &Mutex<Shared>, body: &str) {
     });
 }
 
-/// "New Scratch": the program forward (a program without a Dock icon is never active by itself, and only the active
-/// application may hand its activation on), then the worker: it yields the activation to the browser and sends the
-/// request `devtab scratch new` sends. Without the companion running there is nothing to make it: said at once.
-fn new_scratch(jobs: &Sender<Job>, shared: &Mutex<Shared>, cx: &App) {
-    if !matches!(worker::lock(shared).link, model::Link::Connected(_)) {
-        tell(
-            shared,
-            "The DevTab.Dev companion is not running: start it with `devtab start`, then make the scratch again.",
-        );
-        return;
-    }
-    cx.activate(true);
-    let _ = jobs.send(Job::NewScratch);
+/// "New Scratch…": the window to choose the scratch's language, or closed when it is open (`picker`). Without the
+/// companion running the window opens all the same and says so in itself (D62: notifications may be off).
+fn new_scratch(
+    jobs: &Sender<Job>,
+    shared: &Arc<Mutex<Shared>>,
+    shortcuts: &Entity<Shortcuts>,
+    cx: &mut App,
+) {
+    picker::toggle(
+        picker::Companion {
+            shared: shared.clone(),
+            jobs: jobs.clone(),
+            shortcuts: shortcuts.clone(),
+        },
+        cx,
+    );
 }
 
 /// "Open File in DevTab.Dev…": the application in front remembered, the program forward, the system's window to
@@ -503,7 +540,7 @@ fn open_file(jobs: &Sender<Job>, shared: &Arc<Mutex<Shared>>, cx: &mut App) {
         let _ = answer.try_send(file);
     });
     let Some(panel) = panel else {
-        eprintln!("devtab-menubar: the window to choose a file could not be made");
+        crate::say!("devtab-menubar: the window to choose a file could not be made");
         return;
     };
     cx.set_global(Choosing(Some(panel)));
@@ -522,7 +559,7 @@ fn open_file(jobs: &Sender<Job>, shared: &Arc<Mutex<Shared>>, cx: &mut App) {
                 }
             }
             Err(why) => {
-                eprintln!("devtab-menubar: the window to choose a file could not be shown: {why}");
+                crate::say!("devtab-menubar: the window to choose a file could not be shown: {why}");
                 tell(
                     &shared,
                     "The system's window to choose a file could not be shown: `devtab open <file>`, in a \

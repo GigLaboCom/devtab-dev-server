@@ -49,6 +49,8 @@ pub struct Call {
     pub cancel: Arc<AtomicBool>,
     seq: AtomicU64,
     journal: Mutex<JournalNote>,
+    /// What runs once the answer is queued (an event about what the call did comes after its answer).
+    after: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
 }
 
 /// What the handler adds to the call's line in the journal.
@@ -145,6 +147,22 @@ impl Call {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .file = Some(id.to_owned());
+    }
+
+    /// Runs `f` once the call's answer is queued: an event about what the call did reaches its own page after the
+    /// answer.
+    pub fn after_reply(&self, f: impl FnOnce() + Send + 'static) {
+        self.after
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Box::new(f));
+    }
+
+    fn run_after(&self) {
+        let after = std::mem::take(&mut *self.after.lock().unwrap_or_else(PoisonError::into_inner));
+        for f in after {
+            f();
+        }
     }
 
     /// No line in the journal for this call (when it succeeds).
@@ -398,6 +416,7 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         cancel: Arc::new(AtomicBool::new(false)),
         seq: AtomicU64::new(0),
         journal: Mutex::new(JournalNote::default()),
+        after: Mutex::new(Vec::new()),
     };
     if refused_while_paused(&call, started) {
         return;
@@ -418,6 +437,7 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
                 let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
                 call.journal_line(outcome, sup.clock.now_ms().saturating_sub(started));
                 reply(&call.conn, call.id, result);
+                call.run_after();
             });
         return;
     }
@@ -427,6 +447,7 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         sup.clock.now_ms().saturating_sub(started),
     );
     reply(conn, id, result);
+    call.run_after();
 }
 
 /// A write while writing is paused (`allowlist::PAUSED_WRITES`): answered `paused`, with its line in the journal

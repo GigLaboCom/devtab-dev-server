@@ -139,9 +139,10 @@ mod alternative {
             for notice in &notices {
                 match self.ivars().notifier.borrow().as_ref() {
                     Some(n) => n.post(notice),
-                    None => eprintln!(
+                    None => crate::say!(
                         "devtab-menubar: a notification (not shown outside the application bundle): {}: {}",
-                        notice.title, notice.body
+                        notice.title,
+                        notice.body
                     ),
                 }
             }
@@ -164,7 +165,7 @@ mod alternative {
                 let icon = match Icon::from_rgba(TEMPLATE.to_vec(), TEMPLATE_SIDE, TEMPLATE_SIDE) {
                     Ok(icon) => icon,
                     Err(e) => {
-                        eprintln!("devtab-menubar: the menu bar's image cannot be used: {e}");
+                        crate::say!("devtab-menubar: the menu bar's image cannot be used: {e}");
                         return;
                     }
                 };
@@ -177,7 +178,7 @@ mod alternative {
                 {
                     Ok(t) => *tray = Some(t),
                     Err(e) => {
-                        eprintln!("devtab-menubar: the status item cannot be made: {e}");
+                        crate::say!("devtab-menubar: the status item cannot be made: {e}");
                         return;
                     }
                 }
@@ -297,7 +298,7 @@ impl Notifier {
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
         if !in_bundle {
-            eprintln!(
+            crate::say!(
                 "devtab-menubar: not inside DevTab.Dev Companion.app: notifications are printed here instead"
             );
             return None;
@@ -309,7 +310,7 @@ impl Notifier {
         ) {
             Ok(center) => center,
             Err(e) => {
-                eprintln!(
+                crate::say!(
                     "devtab-menubar: the system's notifications are not available to this bundle: {}",
                     e.map_or_else(|| "no reason given".to_owned(), |e| format!("{e:?}"))
                 );
@@ -318,7 +319,7 @@ impl Notifier {
         };
         let answered = RcBlock::new(|granted: Bool, error: *mut NSError| {
             if !granted.as_bool() {
-                eprintln!(
+                crate::say!(
                     "devtab-menubar: notifications are not allowed (System Settings → Notifications → \
                      DevTab.Dev){}",
                     described(error)
@@ -346,7 +347,7 @@ impl Notifier {
             UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
         let done = RcBlock::new(|error: *mut NSError| {
             if !error.is_null() {
-                eprintln!(
+                crate::say!(
                     "devtab-menubar: the notification was not posted{}",
                     described(error)
                 );
@@ -396,6 +397,11 @@ pub fn frontmost() -> Option<Retained<NSRunningApplication>> {
     NSWorkspace::sharedWorkspace()
         .frontmostApplication()
         .filter(|app| !app.isEqual(Some(&NSRunningApplication::currentApplication())))
+}
+
+/// Whether the program is the active application now.
+pub fn is_active() -> bool {
+    MainThreadMarker::new().is_some_and(|mtm| NSApplication::sharedApplication(mtm).isActive())
 }
 
 /// Gives the keyboard back to `previous` (cooperative activation, macOS 14 and later: the active application yields,
@@ -484,4 +490,68 @@ impl FilePanel {
         self.panel.makeKeyAndOrderFront(None);
         self.panel.orderFrontRegardless();
     }
+}
+
+/// The `NSWindow` of a GPUI window (the window of New Scratch…), to set what GPUI does not: `None` when it has none.
+#[cfg(feature = "gpui")]
+pub fn native_window(window: &gpui::Window) -> Option<Retained<objc2_app_kit::NSWindow>> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: the pointer is the `NSView` GPUI opened this window with, alive while the window is, borrowed on the
+    // main thread for this call only.
+    let view = unsafe { handle.ns_view.cast::<objc2_app_kit::NSView>().as_ref() };
+    view.window()
+}
+
+/// Puts the window of New Scratch… over the application in front, a full-screen one too, on the space the person
+/// is on, with the keyboard: it is a non-activating panel (GPUI's `PopUp`), so the application in front stays
+/// active and gets the keyboard back when the panel goes. Called after GPUI's update returned: the system
+/// answers a key window at once, and GPUI must not be borrowed then.
+#[cfg(feature = "gpui")]
+pub fn float(native: &objc2_app_kit::NSWindow) {
+    native.setHidesOnDeactivate(false);
+    // On every space, a full-screen application's too. GPUI's pop-up already joins all spaces, which the system
+    // refuses together with `MoveToActiveSpace` (it raises an exception).
+    native.setCollectionBehavior(
+        (native.collectionBehavior() & !NSWindowCollectionBehavior::MoveToActiveSpace)
+            | NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+    );
+    raise(native);
+}
+
+/// In front again, with the keyboard (after the page did not open, so that the window's sentence is read and
+/// Escape reaches it).
+#[cfg(feature = "gpui")]
+pub fn raise(native: &objc2_app_kit::NSWindow) {
+    native.orderFrontRegardless();
+    native.makeKeyWindow();
+}
+
+/// The display the pointer is on (the menu bar is on every display; the pointer says where the person looks), as the
+/// number GPUI names a display by (`CGDirectDisplayID`).
+#[cfg(feature = "gpui")]
+pub fn pointer_display() -> Option<u32> {
+    use objc2_app_kit::{NSEvent, NSScreen};
+    use objc2_foundation::{NSNumber, ns_string};
+    let mtm = MainThreadMarker::new()?;
+    // Both in AppKit's global space (bottom-left origin, one plane across the displays).
+    let at = NSEvent::mouseLocation();
+    let screens = NSScreen::screens(mtm);
+    let screen = screens.iter().find(|s| {
+        let f = s.frame();
+        at.x >= f.origin.x
+            && at.x < f.origin.x + f.size.width
+            && at.y >= f.origin.y
+            && at.y < f.origin.y + f.size.height
+    })?;
+    let number: Retained<NSNumber> = screen
+        .deviceDescription()
+        .objectForKey(ns_string!("NSScreenNumber"))?
+        .downcast()
+        .ok()?;
+    Some(number.unsignedIntValue())
 }

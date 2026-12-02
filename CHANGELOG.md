@@ -381,19 +381,6 @@
 - Fixed: `packaging/install-dev.sh`, `script/check` and `script/golden` no longer stop at "cargo: command not found" in
   a shell without rustup's folder on `PATH` (one started without the profile): they take cargo from `PATH`, else from
   `$CARGO_HOME/bin`, else from `~/.cargo/bin` (`script/lib.sh`), and without cargo say how to get it.
-- **The menu bar program on Linux and Windows**: the same GPUI program `devtab-menubar`, its icon in the desktop's tray
-  on Linux (a StatusNotifierItem over D-Bus — KDE Plasma, GNOME with the AppIndicator extension; plain GNOME shows
-  none, which `devtab menubar status` says) and in the notification area on Windows, with the same menu, Settings
-  window and shortcuts (Ctrl+Alt+Super+O and +N on X11; Ctrl+Alt+Win+O and +N on Windows; on Wayland the Settings
-  window says they are not registered, and why). Lit and grey colour icons drawn from `companion-tray.svg` and
-  `companion-tray-offline.svg`; the desktop's notifications and Windows toasts (as "DevTab.Dev"); the desktop's window
-  to choose a file (xdg-desktop-portal, `IFileOpenDialog`); its own About window; the logs folder in the file manager
-  or Explorer. `devtab menubar on|off|status` and `devtab init`'s second step work there: a `systemd --user` unit
-  `dev.devtab.menubar.service` with the graphical session on Linux (`packaging/systemd/`), a task
-  `\DevTab.Dev\dev.devtab.menubar` of the Task Scheduler at sign-in on Windows (`packaging/taskscheduler/`); on
-  Windows `off` also removes `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`, the name of its toasts.
-  `packaging/install-dev.sh` builds and installs it on Linux (`--no-menubar` leaves it out); its build needs the
-  desktop's development packages there (`docs/linux.md`).
 - Fixed: `packaging/install-dev.sh` and `packaging/install-dev.ps1` build with the toolchain `rust-toolchain.toml`
   pins wherever they are started from: rustup takes the toolchain from the current folder, not from
   `--manifest-path`, so they now run cargo from the repository's root (before, a run from elsewhere took the default
@@ -404,3 +391,51 @@
   `$ErrorActionPreference = 'Stop'` ended the script with code 1 before `exit 2`; the message goes to stderr directly.
 - Fixed: the companion's log line when the server fails names the system's service manager (launchd,
   `systemd --user`, Task Scheduler), not launchd on every system.
+- Changed: the menu bar's **New Scratch…** (D62; the item and the shortcut, ⌃⌥⌘N by default) opens a window to choose
+  the scratch's language instead of making a plain-text scratch at once: a search field with the keyboard at once
+  (by name, id, word of the name or file extension, without case; the Russian layout's same keys too), the languages
+  of the page's editor with the five chosen last first (`[new-scratch] recent` in `menubar.toml`), ↑ ↓ and Enter, the
+  mouse; Escape, losing the keyboard or the shortcut pressed again closes it and gives the keyboard back. On macOS a
+  non-activating panel (GPUI, gpui-component) over the application in front, a full-screen one too, on the display
+  under the pointer. Enter makes the scratch with `scratch-new` and its language and opens the page on it; the window
+  closes on the answer, or says in itself what went wrong (the companion not running; made but the page not opened),
+  as notifications may be off. The menu bar program writes every message it notifies, with its local time, to its
+  log (`logs/devtab-menubar.stderr.log`).
+- New: `devtab scratch new --language <id>` (admin request `scratch-new` takes `language`; without it, plain text as
+  before; a string that is not a language id is refused with `invalid-params`, exit code 1) and
+  `devtab scratch languages` (admin request `scratch-languages`, read-only): the languages a scratch can be made in.
+- API (additive, D34, D62): `hello.languages`, optional — the languages of the page's editor (`id`, `label`,
+  `extensions`), which the companion keeps (`scratch-languages.json` in the state folder, 0600) as the list of New
+  Scratch… and `devtab scratch languages`; without it, the last list kept, or the companion's built-in one
+  (`scratch::EXTENSIONS` with the page's names, now only the fallback). A list that breaks a rule is not kept and the
+  connection goes on. New limits `maxScratchLanguages` (200), `maxScratchLanguageLabelChars` (64),
+  `maxScratchLanguageExtensions` (16). A scratch's file extension on disk still comes from the built-in table.
+- API (additive, D63): event `scratch.changed` (`project` null, to every connection) — `{id, deleted, version, name,
+  language}`, the last three null when deleted — after every change of a scratch on disk: `scratch.write`,
+  `scratch.rename`, `scratch.delete` (after the call's answer, to the page that made it too), `devtab scratch new` and
+  the menu bar's New Scratch…, a change of folder, and a change made outside the page, which a thread of `devtabd` sees
+  by watching the folder and its `.meta/` with the system's file events (`notify`; never a poll) and comparing a new
+  listing with what it told last. The same state is never told twice. `welcome.events` (new) lists the events the
+  companion sends: with `scratch.changed` there, the page need not ask `scratch.list` on a timer.
+- API (additive, D63): `page.activity.opens`, optional — the kinds of openings beyond files the page claims; `scratch`
+  makes it the target of a scratch made or opened from the terminal or the menu bar: `open.requested`, then
+  `openFile.claim` answers the new variant `{kind: "scratch", scratch}` (the scratch as `scratch.list` gives it). A page
+  that did not name `scratch` is never given one, not by `openFile.pending` either.
+- Changed: `devtab scratch new`, `devtab scratch open` and the menu bar's New Scratch… show the scratch in the
+  connected page that claims scratches (the latest focus) instead of starting the browser; the browser starts only
+  without such a page, or when the page does not claim the opening in five seconds (it is taken back). The answer's
+  new `claimed` says a page took it; `opened` is true when a page claimed it or the browser was started.
+- **The menu bar program on Linux and Windows**: the same GPUI program `devtab-menubar`, its icon in the desktop's tray
+  on Linux (a StatusNotifierItem over D-Bus — KDE Plasma, GNOME with the AppIndicator extension; plain GNOME shows
+  none, which `devtab menubar status` says) and in the notification area on Windows, with the same menu, Settings
+  window and shortcuts (Ctrl+Alt+Super+O and +N on X11; Ctrl+Alt+Win+O and +N on Windows; on Wayland the Settings
+  window says they are not registered, and why). Lit and grey colour icons drawn from `companion-tray.svg` and
+  `companion-tray-offline.svg`; the desktop's notifications and Windows toasts (as "DevTab.Dev"); the desktop's window
+  to choose a file (xdg-desktop-portal, `IFileOpenDialog`); its own About window; the logs folder in the file manager
+  or Explorer; the window of New Scratch… (a tool window above the others on Windows, a normal window the window
+  manager places on Linux). `devtab menubar on|off|status` and `devtab init`'s second step work there: a `systemd --user` unit
+  `dev.devtab.menubar.service` with the graphical session on Linux (`packaging/systemd/`), a task
+  `\DevTab.Dev\dev.devtab.menubar` of the Task Scheduler at sign-in on Windows (`packaging/taskscheduler/`); on
+  Windows `off` also removes `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`, the name of its toasts.
+  `packaging/install-dev.sh` builds and installs it on Linux (`--no-menubar` leaves it out); its build needs the
+  desktop's development packages there (`docs/linux.md`).

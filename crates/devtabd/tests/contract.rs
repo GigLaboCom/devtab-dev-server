@@ -206,6 +206,8 @@ struct Run {
     conn: Arc<Conn>,
     out: Receiver<Vec<u8>>,
     next: u64,
+    /// The events that came between answers, in order.
+    events: Vec<Value>,
 }
 
 impl Run {
@@ -221,7 +223,7 @@ impl Run {
             let frame: Value = serde_json::from_slice(&bytes).unwrap();
             match frame["type"].as_str() {
                 Some("stream") => stream.push(frame),
-                Some("event") => {}
+                Some("event") => self.events.push(frame),
                 _ => return (request, frame, stream),
             }
         }
@@ -378,6 +380,7 @@ fn contract_vectors_of_every_method() {
         conn,
         out,
         next: 1,
+        events: Vec::new(),
     };
     let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     vectors
@@ -408,6 +411,35 @@ fn contract_vectors_of_every_method() {
             .entry("hello".into())
             .or_default()
             .push(json!({"request": hello, "response": normalise(welcome)}));
+    }
+    // A page that names the languages of its editor (optional, additive; D34, D62): the same welcome; the companion
+    // keeps the list for the menu bar's New Scratch….
+    {
+        let (tx, out) = mpsc::sync_channel(64);
+        let conn = Arc::new(Conn::new(3, tx, 900 * 1024));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        let hello = json!({"type": "hello", "extension": "1.6.0", "api": [1],
+        "install": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "languages": [
+            {"id": "text", "label": "Plain text", "extensions": ["txt", "text", "log"]},
+            {"id": "cpp", "label": "C++", "extensions": ["cpp", "cc", "cxx", "hpp", "hh", "hxx"]},
+            {"id": "python", "label": "Python", "extensions": ["py", "pyi"]},
+            {"id": "tsx", "label": "TSX / JSX", "extensions": ["tsx", "jsx"]}
+        ]});
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let welcome: Value = serde_json::from_slice(&out.recv().unwrap()).unwrap();
+        vectors
+            .entry("hello".into())
+            .or_default()
+            .push(json!({"request": hello, "response": normalise(welcome)}));
+        assert_eq!(
+            run.sup
+                .scratch_languages
+                .shown(&run.sup.limits)
+                .languages
+                .len(),
+            4
+        );
     }
 
     let p = |path: &str| json!({"project": PROJECT, "path": path});
@@ -1124,7 +1156,15 @@ fn contract_vectors_of_every_method() {
     let written = std::fs::read_to_string(sup.browser_log.path()).unwrap();
     assert_eq!(written.lines().count(), 4, "{written}");
     // Scratches on disk: made, listed, read, written with its version and against a stale one, renamed with a new
-    // language, a name against the rules, deleted, then no more.
+    // language, a name against the rules, deleted, then no more. Each change is told to every page after the answer
+    // (`scratch.changed`); the page says it claims scratches too (`page.activity.opens`).
+    record(
+        &mut vectors,
+        &mut run,
+        "page.activity",
+        json!({"visible": true, "focusedAt": 1_767_225_600_000_u64, "opens": ["scratch"]}),
+    );
+    run.events.clear();
     record(&mut vectors, &mut run, "scratch.list", json!({}));
     let made = record(
         &mut vectors,
@@ -1162,6 +1202,47 @@ fn contract_vectors_of_every_method() {
     );
     record(&mut vectors, &mut run, "scratch.delete", json!({"id": id}));
     record(&mut vectors, &mut run, "scratch.read", json!({"id": id}));
+    // A scratch made from the terminal or the menu bar: told, then offered to this page, which claims it.
+    let entry = sup
+        .scratches
+        .create_new("rust", sup.limits.max_scratches, sup.clock.now_ms())
+        .unwrap();
+    sup.scratch_saw(&entry.summary);
+    let (token, _) = sup
+        .offer_scratch(&entry.summary.id)
+        .expect("the page that claims scratches is offered the new one");
+    let requested = loop {
+        let frame: Value =
+            serde_json::from_slice(&run.out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
+        if frame["name"] == "open.requested" {
+            break frame;
+        }
+        run.events.push(frame);
+    };
+    assert_eq!(requested["data"]["token"], json!(token));
+    vectors
+        .entry("open.requested".into())
+        .or_default()
+        .push(json!({"event": normalise(requested)}));
+    let claimed = record(
+        &mut vectors,
+        &mut run,
+        "openFile.claim",
+        json!({"token": token}),
+    );
+    assert_eq!(claimed["result"]["kind"], "scratch", "{claimed}");
+    let told: Vec<Value> = std::mem::take(&mut run.events)
+        .into_iter()
+        .filter(|e| e["name"] == "scratch.changed")
+        .collect();
+    // Made, written, renamed, deleted; the stale write and the refused name told nothing; the one made outside.
+    assert_eq!(told.len(), 5, "{told:?}");
+    for event in told {
+        vectors
+            .entry("scratch.changed".into())
+            .or_default()
+            .push(json!({"event": normalise(event)}));
+    }
     sup.server.stop();
 
     let dir_out = workspace().join("contract/companion-api-v1/vectors");

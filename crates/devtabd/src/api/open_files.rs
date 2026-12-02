@@ -22,10 +22,10 @@ use crate::state::lock;
 use crate::sys::MetadataExt as _;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{
-    ClaimParams, Claimed, ClaimedFile, ClaimedProjectFile, Empty, FileHistory, FileMode,
-    FileParams, FilePointParams, FileRestoreParams, FileRestored, FileSaveParams, FileSaved,
-    FileText, HistoryContent, HistoryPoint, NoParams, OpenFileSummary, PageActivityParams,
-    PendingOpens, PointSource, ReadReason,
+    ClaimParams, Claimed, ClaimedFile, ClaimedProjectFile, ClaimedScratch, Empty, FileHistory,
+    FileMode, FileParams, FilePointParams, FileRestoreParams, FileRestored, FileSaveParams,
+    FileSaved, FileText, HistoryContent, HistoryPoint, NoParams, OpenFileSummary,
+    PageActivityParams, PendingOpens, PointSource, ReadReason,
 };
 use serde_json::{Value, json};
 
@@ -114,6 +114,10 @@ pub fn page_activity(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         visible: p.visible,
         focused_at: p.focused_at.min(now),
         reported_ms: now,
+        scratch: p.opens.as_ref().is_some_and(|o| {
+            o.iter()
+                .any(|k| k == devtab_companion_api::methods::OPENS_SCRATCH)
+        }),
     });
     // Reported often; not a line each time.
     call.journal_skip();
@@ -123,7 +127,9 @@ pub fn page_activity(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
 pub fn pending(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let NoParams {} = params(raw)?;
     to_value(&PendingOpens {
-        tokens: call.sup.pending_opens(call.conn.origin().as_deref()),
+        tokens: call
+            .sup
+            .pending_opens(call.conn.origin().as_deref(), call.conn.claims_scratches()),
     })
 }
 
@@ -176,6 +182,15 @@ pub fn claim(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 class,
                 line: pending.line,
                 column: pending.column,
+            })
+        }
+        Target::Scratch(id) => {
+            let entry = sup.scratches.find(&id).map_err(|_| {
+                ErrorBody::new(ErrorCode::NotFound, "the scratch is no longer there")
+            })?;
+            call.journal_detail(json!({"target": "scratch", "scratch": id}));
+            Claimed::Scratch(ClaimedScratch {
+                scratch: entry.summary,
             })
         }
     };

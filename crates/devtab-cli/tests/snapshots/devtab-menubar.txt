@@ -14,12 +14,14 @@ lit while the companion answers and dimmed when it does not. Its menu:
                        editor, as `devtab open <file>` opens it; also the system-wide
                        shortcut, ⌃⌥⌘O (Ctrl+Alt+Super+O, Ctrl+Alt+Win+O) unless you choose another
                        in Settings; Wayland gives a program none
-  New Scratch          an empty scratch on disk and the page on it, as `devtab scratch new`;
-                       also the system-wide shortcut, ⌃⌥⌘N (Ctrl+Alt+Super+N, Ctrl+Alt+Win+N)
+  New Scratch…         a window to choose the scratch's language (the recent ones first), then
+                       an empty scratch on disk and the page on it, as `devtab scratch new
+                       --language`; also the system-wide shortcut, ⌃⌥⌘N (Ctrl+Alt+Super+N,
+                       Ctrl+Alt+Win+N)
   Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
   Open Logs Folder     the companion's logs folder in Finder, the file manager or Explorer
                        (`devtab log path`)
-  Settings…            the shortcuts of Open File and New Scratch, recorded by pressing them
+  Settings…            the shortcuts of Open File and New Scratch…, recorded by pressing them
                        (with ⌘ or ⌃, Ctrl or Super); one that Chrome, the system or the page uses
                        is named
   About                versions and licences
@@ -34,10 +36,10 @@ DevTab.Dev (Windows keeps that name in HKCU\Software\Classes\AppUserModelId\dev.
 which `off` removes).
 
 It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same
-requests, and answers no confirmation. Its own settings (the shortcuts) are menubar.toml in the
-state folder (macOS: ~/Library/Application Support/DevTab.Dev/, Linux: ~/.local/share/devtab/,
-Windows: %LOCALAPPDATA%\DevTab.Dev\), which its Settings window writes; the companion does not read
-it.
+requests, and answers no confirmation. Its own settings (the shortcuts, the recent languages of New
+Scratch…) are menubar.toml in the state folder (macOS: ~/Library/Application Support/DevTab.Dev/,
+Linux: ~/.local/share/devtab/, Windows: %LOCALAPPDATA%\DevTab.Dev\), which its Settings window
+writes; the companion does not read it.
 
   devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does
   it)

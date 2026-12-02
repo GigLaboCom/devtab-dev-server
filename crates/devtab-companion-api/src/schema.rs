@@ -399,8 +399,9 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "page.activity",
         scope: Scope::Companion,
-        summary: "The page tells whether it is visible and when it last got the focus; `open.requested` goes to the \
-                  page with the latest focus, and never to one that did not report.",
+        summary: "The page tells whether it is visible and when it last got the focus, and (`opens`) whether it claims \
+                  scratches too; `open.requested` goes to the page with the latest focus, never to one that did not \
+                  report, and for a scratch only to a page that named `scratch`.",
         params: || schema_for!(PageActivityParams),
         result: || schema_for!(Empty),
         stream: None,
@@ -635,7 +636,7 @@ pub fn api_markdown() -> String {
         (
             "hello",
             "extension →",
-            r#"`{"type":"hello","extension":"1.4.0","api":[1],"install"?:"…"}` — the first frame"#,
+            r#"`{"type":"hello","extension":"1.4.0","api":[1],"install"?:"…","languages"?:[…]}` — the first frame"#,
         ),
         (
             "welcome",
@@ -751,7 +752,21 @@ fn handshake_paragraph(s: &mut String) {
          `crypto.randomUUID()`), made once and kept in the extension's own `chrome.storage.local`, and the same in \
          every `hello` of that installation. The companion looks for it, as plain bytes, in the extension's own \
          settings folder of each browser profile to know which profile to start (see Open files); a malformed one is \
-         ignored, and `hello` is answered the same either way.\n\n",
+         ignored, and `hello` is answered the same either way. `languages` (optional; older pages omit it) is the \
+         list of the languages of the page's editor, the ones a scratch's language is chosen from (D34): each \
+         `{\"id\":\"python\",\"label\":\"Python\",\"extensions\":[\"py\",\"pyi\"]}` — the id a scratch keeps \
+         (`^[a-z][a-z0-9_-]{0,31}$`), the name as the page shows it in its current language (1 to \
+         `limits.maxScratchLanguageLabelChars` characters, no control, invisible or bidirectional character) and the \
+         file extensions without the dot, the first the one a file of it is saved with (`^[a-z0-9][a-z0-9_+-]{0,15}$`, \
+         at most `limits.maxScratchLanguageExtensions`); at most `limits.maxScratchLanguages` languages, each id once. \
+         The companion keeps the last list a page of a named origin sent, on disk, for the menu bar's New Scratch… \
+         (`devtab scratch languages` prints it); without one it offers its own built-in list. A list that breaks a \
+         rule is not kept (the list before stays) and `hello` is answered the same; a field of another shape makes the \
+         frame invalid, as any frame. Send it in every `hello`: the page's languages are the truth, and its names \
+         follow the page's language.\n\n\
+         `welcome.events` lists every event this companion sends; a companion older than the field sends none. \
+         `scratch.changed` among them means the page hears every change of a scratch on disk and need not ask \
+         `scratch.list` on a timer (see Scratches).\n\n",
     );
 }
 
@@ -1026,8 +1041,9 @@ fn open_files_section(s: &mut String) {
          `Local Extension Settings/<id>`); else the one whose extension settings hold the `install` number a page \
          named in `hello`. `devtab browser detect`, `set` and `show` say and change which.\n\n\
          `openFile.claim` answers what was opened: `kind: file` with the \
-         open file's id, mode and marks, or `kind: project` with the project and the path of a file inside an added \
-         project (read and written with the project's methods and class). A token that is unknown, claimed already, \
+         open file's id, mode and marks, `kind: project` with the project and the path of a file inside an added \
+         project (read and written with the project's methods and class), or `kind: scratch` with a scratch on disk \
+         the person made or opened from the terminal or the menu bar (see Scratches). A token that is unknown, claimed already, \
          expired or bound to another extension is `not-found`. At most `limits.maxPendingOpens` openings wait at \
          once and at most `limits.opensPerTenSeconds` are made in any ten seconds; `devtab open` is refused above \
          either. A binary file or one above `limits.maxTextBytes` is not opened.\n\n\
@@ -1120,10 +1136,26 @@ fn scratch_section(s: &mut String) {
          **Pause and journal.** The three writes (`scratch.write`, `scratch.rename`, `scratch.delete`) answer \
          `paused` while writing is paused. The journal records making, renaming and deleting a scratch, by its id \
          — never its name or text; a write of a scratch's text alone leaves no line.\n\n\
-         **From the person.** `devtab scratch new` (and the menu bar's \"New Scratch\") makes an empty scratch in \
-         plain text, named as the page names a new one (`scratch`, `scratch_1`, …), and starts the page on it: the \
-         browser and profile an opening would start, at `#/projects/scratches/<id>`. `devtab scratch list` shows \
-         the scratches with their files.\n\n",
+         **From the person.** `devtab scratch new` makes an empty scratch in plain text, or in the language \
+         `--language` names; the menu bar's \"New Scratch…\" first lets the person choose the language in its own \
+         window, from the list the page named in `hello.languages`. It is named as the page names a new one \
+         (`scratch`, `scratch_1`, …), and the page shows it (`devtab scratch open <id>` the same for one there \
+         already): a connected page that named `scratch` in `page.activity.opens` gets `open.requested` (the page \
+         with the latest focus among them, a visible one first, as for open files) and has five seconds to claim it \
+         with `openFile.claim`, which answers `{\"kind\":\"scratch\",\"scratch\":{…}}` — the scratch as \
+         `scratch.list` gives it. With no such page, or when the opening is not claimed in time (it is taken back \
+         then, and a later claim is `not-found`), the companion starts the browser and profile an opening would \
+         start, at `#/projects/scratches/<id>`. A page that did not name `scratch` is never given a scratch's \
+         opening, not even by `openFile.pending`. `devtab scratch list` shows the scratches with their files.\n\n\
+         **Told at once.** Every change of a scratch is sent to every connection as `scratch.changed` \
+         (`project` null): `{\"id\",\"deleted\",\"version\",\"name\",\"language\"}`, the last three null when \
+         `deleted`. It comes after the answer of the call that made the change (to the page that made it, too), and \
+         for a scratch made from the terminal or the menu bar before its opening. A change made outside the page \
+         — the file edited, put there or removed by hand, its record in `.meta/` edited — is seen by watching the \
+         folder (the system's file events, never a poll): the companion lists the folder again and tells what \
+         differs from what it told last; a change of folder (`devtab scratch dir`) tells what moved differently. \
+         The same state is never told twice. Read the scratch again (`scratch.read`) when `version` is not the \
+         one the page has; a rename keeps the version and changes `name` or `language`.\n\n",
     );
 }
 
@@ -1426,7 +1458,8 @@ mod tests {
                         "point",
                         "currentHash",
                         "visible",
-                        "focusedAt"
+                        "focusedAt",
+                        "opens"
                     ]
                     .contains(&name.as_str()),
                     "{} takes `{name}`",

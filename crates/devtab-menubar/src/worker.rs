@@ -1,14 +1,18 @@
 //! The thread that talks to the supervisor, so that the menu never waits for it: every [`POLL`] it asks `menu-bar`
 //! (the state, and the messages to post), and it does the jobs the main thread sends it: a choice of the menu, a
-//! file the person chose to open, a new scratch, or the scratches' folder of the settings window. What it learns goes into [`Shared`], which the main thread looks at.
+//! file the person chose to open, the languages and the new scratch of the window of New Scratch…, or the
+//! scratches' folder of the settings window. What it learns goes into [`Shared`], which the main thread looks at.
 
 use crate::client::{self, Failure};
 use crate::model::{Action, Link};
+use crate::picker::Answer;
 use devtab_companion_api::admin::{
     AdminRequest, BrowserDetected, BrowserShown, MenuBarState, Notice,
 };
 use devtab_companion_api::layout::Layout;
-use devtab_companion_api::scratch::{ScratchDirShown, ScratchOpened};
+use devtab_companion_api::scratch::{
+    ScratchDirShown, ScratchLanguage, ScratchLanguagesShown, ScratchOpened,
+};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -25,8 +29,11 @@ pub enum Job {
     /// Open this file (absolute, chosen by the person in the system's window) on the page, as `devtab open` does:
     /// the same request, so the same rules of open files and the same "when no page is open".
     Open(PathBuf),
-    /// Make an empty scratch on disk and start the page on it, as `devtab scratch new` does: the same request.
-    NewScratch,
+    /// Make an empty scratch in this language on disk and start the page on it, as `devtab scratch new --language`
+    /// does: the same request. The answer goes to [`Shared::scratch`] for the window of New Scratch….
+    NewScratch(String),
+    /// The languages a scratch can be made in, as `devtab scratch languages` asks: into [`Shared::languages`].
+    Languages,
     /// The scratches' folder of the settings window, as `devtab scratch dir` asks for it or changes it: the same
     /// request.
     ScratchFolder(FolderJob),
@@ -63,6 +70,13 @@ pub struct Shared {
     /// one).
     pub folder: Option<Folder>,
     pub folder_answers: u64,
+    /// The last answer to a new scratch, and how many there were (the window of New Scratch… waits for a new one).
+    pub scratch: Option<Answer>,
+    pub scratch_answers: u64,
+    /// The languages the supervisor last gave (`None`: not asked yet, or it could not be asked), and how many
+    /// answers there were.
+    pub languages: Option<Vec<ScratchLanguage>>,
+    pub language_answers: u64,
 }
 
 impl Default for Shared {
@@ -73,6 +87,10 @@ impl Default for Shared {
             quit: false,
             folder: None,
             folder_answers: 0,
+            scratch: None,
+            scratch_answers: 0,
+            languages: None,
+            language_answers: 0,
         }
     }
 }
@@ -115,8 +133,8 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         Action::Pause => AdminRequest::Pause,
         Action::Resume => AdminRequest::Resume,
         Action::Quit => AdminRequest::Stop,
-        // The program's own (Open File… asks the system's window first and sends `Job::Open`; New Scratch hands the
-        // activation on first and sends `Job::NewScratch`); never sent here.
+        // The program's own (Open File… asks the system's window first and sends `Job::Open`; New Scratch… asks its
+        // own window for the language and sends `Job::NewScratch`); never sent here.
         Action::OpenFile
         | Action::NewScratch
         | Action::OpenLogs
@@ -194,36 +212,52 @@ pub fn open(
     }
 }
 
-/// Makes a new scratch with the request `devtab scratch new` sends, and the page on it. As for a file, the browser
-/// gets the activation first (`yield_to`), then the request: the supervisor starts the browser on the scratch's
-/// address. What went wrong becomes a notification without a name or a path; `devtab scratch new` in a terminal
-/// says the whole sentence.
-pub fn new_scratch(layout: &Layout, shared: &Mutex<Shared>, yield_to: &dyn Fn(&str)) {
+/// Makes a new scratch in `language` with the request `devtab scratch new --language` sends, and the page on it.
+/// As for a file, the browser gets the activation first (`yield_to`), then the request: the supervisor starts the
+/// browser on the scratch's address. The answer goes to [`Shared::scratch`], which the window of New Scratch… shows
+/// (D62: in the window, since notifications may be off); what went wrong is a notification too, without a name or a
+/// path.
+pub fn new_scratch(
+    layout: &Layout,
+    shared: &Mutex<Shared>,
+    language: &str,
+    yield_to: &dyn Fn(&str),
+) {
     if let Some(bundle) = browser_bundle(layout) {
         yield_to(bundle);
     }
-    match client::ask(layout, &AdminRequest::ScratchNew { open: true }) {
-        Ok(value) => {
-            let opened = serde_json::from_value::<ScratchOpened>(value).is_ok_and(|o| o.opened);
-            if !opened {
-                tell(
-                    shared,
-                    "DevTab.Dev made the scratch, but the page did not open: `devtab scratch list` and \
-                     `devtab browser detect`, in a terminal, say why."
-                        .into(),
-                );
-            }
-        }
-        Err(Failure::NotRunning) => tell(
-            shared,
-            "The DevTab.Dev companion is not running: start it with `devtab start`, then make the scratch again."
-                .into(),
-        ),
-        Err(Failure::Said(_)) => tell(
-            shared,
-            "DevTab.Dev did not make a scratch: `devtab scratch new`, in a terminal, says why.".into(),
-        ),
+    let request = AdminRequest::ScratchNew {
+        open: true,
+        language: Some(language.to_owned()),
+    };
+    let answer = match client::ask(layout, &request) {
+        Ok(value) => Answer::Made {
+            opened: serde_json::from_value::<ScratchOpened>(value).is_ok_and(|o| o.opened),
+        },
+        Err(Failure::NotRunning) => Answer::NotRunning,
+        Err(Failure::Said(message)) => Answer::Refused(message),
+    };
+    if let Some(sentence) = answer.sentence() {
+        tell(shared, sentence);
     }
+    let mut shared = lock(shared);
+    shared.scratch = Some(answer);
+    shared.scratch_answers += 1;
+}
+
+/// Asks for the languages a scratch can be made in, with the request `devtab scratch languages` sends: the page's
+/// own list, or the companion's built-in one. Kept for the window of New Scratch…; when it cannot be asked, the
+/// window keeps the list it shows.
+pub fn languages(layout: &Layout, shared: &Mutex<Shared>) {
+    let list = client::ask(layout, &AdminRequest::ScratchLanguages)
+        .ok()
+        .and_then(|v| serde_json::from_value::<ScratchLanguagesShown>(v).ok())
+        .map(|shown| shown.languages);
+    let mut shared = lock(shared);
+    if list.is_some() {
+        shared.languages = list;
+    }
+    shared.language_answers += 1;
 }
 
 /// Asks for the scratches' folder, or changes it, with the request `devtab scratch dir` sends, and keeps the answer
@@ -278,7 +312,8 @@ pub fn run(
                 }
             }
             Ok(Job::Open(file)) => open(layout, shared, &file, yield_to),
-            Ok(Job::NewScratch) => new_scratch(layout, shared, yield_to),
+            Ok(Job::NewScratch(language)) => new_scratch(layout, shared, &language, yield_to),
+            Ok(Job::Languages) => languages(layout, shared),
             Ok(Job::ScratchFolder(job)) => scratch_folder(layout, shared, &job),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
@@ -309,16 +344,35 @@ mod tests {
     }
 
     #[test]
-    fn a_new_scratch_without_a_supervisor_says_how_to_start_it() {
+    fn a_new_scratch_without_a_supervisor_is_answered_for_the_window_and_notified() {
         let home = std::env::temp_dir().join(format!("dtmb-scratch-{}", std::process::id()));
         let layout = Layout::for_home(&home);
         let shared = Mutex::new(Shared::default());
         let yielded = std::cell::Cell::new(false);
-        new_scratch(&layout, &shared, &|_| yielded.set(true));
+        new_scratch(&layout, &shared, "python", &|_| yielded.set(true));
         assert!(!yielded.get());
-        let notices = std::mem::take(&mut lock(&shared).notices);
+        let mut shared = lock(&shared);
+        assert_eq!(shared.scratch_answers, 1);
+        assert_eq!(shared.scratch, Some(Answer::NotRunning));
+        let notices = std::mem::take(&mut shared.notices);
         assert_eq!(notices.len(), 1);
         assert!(notices[0].body.contains("`devtab start`"));
+    }
+
+    #[test]
+    fn the_languages_without_a_supervisor_leave_the_list_as_it_was_and_count_the_answer() {
+        let home = std::env::temp_dir().join(format!("dtmb-languages-{}", std::process::id()));
+        let layout = Layout::for_home(&home);
+        let shared = Mutex::new(Shared::default());
+        lock(&shared).languages = Some(devtab_companion_api::scratch::builtin_languages());
+        languages(&layout, &shared);
+        let shared = lock(&shared);
+        assert_eq!(shared.language_answers, 1);
+        assert_eq!(
+            shared.languages,
+            Some(devtab_companion_api::scratch::builtin_languages())
+        );
+        assert!(shared.notices.is_empty());
     }
 
     #[test]

@@ -134,6 +134,26 @@ mod tests {
             Err(Failure::Said(m)) if m.contains("`devtab`")
         ));
         server.join().unwrap();
+        // A new scratch of the window of New Scratch… names its language; the answer of the supervisor comes back.
+        std::fs::remove_file(layout.admin_socket()).unwrap();
+        let server = one_answer(
+            &layout,
+            AdminResponse::Ok {
+                result: serde_json::json!({"opened": true}),
+            },
+        );
+        ask(
+            &layout,
+            &AdminRequest::ScratchNew {
+                open: true,
+                language: Some("python".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            server.join().unwrap(),
+            serde_json::json!({"command": "scratch-new", "open": true, "language": "python"})
+        );
         // Out of the folder first: Windows removes no folder that is a process's current one.
         std::env::set_current_dir(std::env::temp_dir()).unwrap();
         let _ = std::fs::remove_dir_all(&home);

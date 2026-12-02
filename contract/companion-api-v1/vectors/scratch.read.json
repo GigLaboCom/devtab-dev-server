@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 126,
+      "id": 127,
       "method": "scratch.read",
       "params": {
         "id": "s_<ID>"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 126,
+      "id": 127,
       "result": {
         "created": 0,
         "id": "s_<ID>",
@@ -25,7 +25,7 @@
   },
   {
     "request": {
-      "id": 132,
+      "id": 133,
       "method": "scratch.read",
       "params": {
         "id": "s_<ID>"
@@ -37,7 +37,7 @@
         "code": "not-found",
         "message": "no such scratch"
       },
-      "id": 132,
+      "id": 133,
       "type": "error"
     }
   }

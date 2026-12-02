@@ -4,7 +4,7 @@
 
 use super::Chosen;
 use devtab_companion_api::admin::Notice;
-use gpui::{App, PathPromptOptions, SharedString, SystemNotification};
+use gpui::{App, PathPromptOptions, SharedString, SystemNotification, Window};
 use std::cell::Cell;
 use std::path::Path;
 
@@ -49,6 +49,7 @@ pub fn open_folder(path: &Path, cx: &App) -> bool {
 
 /// No application to give the keyboard back to: when the window to choose a file closes, the system puts the window
 /// that was in front before back in front.
+#[derive(Clone)]
 pub struct Frontmost;
 
 #[allow(clippy::unnecessary_wraps)] // macOS remembers one
@@ -57,6 +58,29 @@ pub fn frontmost() -> Option<Frontmost> {
 }
 
 pub fn give_back(_previous: &Frontmost) {}
+
+/// Never asked for: with no application remembered ([`frontmost`]) there is nothing to give the keyboard back to.
+pub fn is_active() -> bool {
+    false
+}
+
+/// No display to choose: GPUI centres the window of New Scratch… on the main one. (On X11 the pointer's display
+/// could be asked of the server; on Wayland a program is not told where the pointer is.)
+pub fn pointer_display() -> Option<u32> {
+    None
+}
+
+/// Shows the window of New Scratch… with the keyboard. The system decides: a shortcut's press or a click on the
+/// menu lets the program take the foreground on Windows; on Linux the window manager places and focuses it by its
+/// own rules.
+pub fn show_picker(window: &mut Window, _cx: &mut App) {
+    window.activate_window();
+}
+
+/// The window of New Scratch… in front again, with the keyboard, as far as the system allows.
+pub fn raise_picker(window: &Window, _cx: &App) {
+    window.activate_window();
+}
 
 /// The system's window to choose one file (or one folder), through GPUI, while it is open.
 pub struct FilePanel;

@@ -59,7 +59,7 @@ pub fn open(cx: &mut App) {
             cx.set_global(Open(Some(handle)));
             let _ = handle.update(cx, |_, window, _| window.activate_window());
         }
-        Err(e) => eprintln!("devtab-menubar: the about window could not be opened: {e}"),
+        Err(e) => crate::say!("devtab-menubar: the about window could not be opened: {e}"),
     }
 }
 

@@ -109,7 +109,8 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   everywhere): a program of the Windows subsystem (no console window; started from a terminal it writes there, started
   by its task into `logs\devtab-menubar.stderr.log`), started at sign-in by its task `\DevTab.Dev\dev.devtab.menubar`
   (`devtab menubar on`, from `packaging/taskscheduler/`). Its toasts come under the name GPUI registers once in
-  `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`; `devtab menubar off` removes it.
+  `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`; `devtab menubar off` removes it. The window of New
+  Scratch… is a tool window above the others (GPUI's `PopUp`).
   `packaging/install-dev.ps1` does not build or copy it yet: `devtab menubar on` finds it next to `devtab.exe` in a
   build's `target\<profile>\`.
 - Not on Windows yet: capturing the environment from a login shell (Windows has none; `SHELL`, when set, still names

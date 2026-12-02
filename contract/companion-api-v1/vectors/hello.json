@@ -10,6 +10,18 @@
     "response": {
       "api": 1,
       "companion": "0.1.0",
+      "events": [
+        "files.changed",
+        "git.changed",
+        "server.restarted",
+        "project.changed",
+        "history.gap",
+        "projects.changed",
+        "open.requested",
+        "companion.paused",
+        "companion.resumed",
+        "scratch.changed"
+      ],
       "limits": {
         "binarySniffBytes": 8192,
         "commitTimeoutMs": 300000,
@@ -29,6 +41,9 @@
         "maxPendingOpens": 8,
         "maxRequestBytes": 8388608,
         "maxScratchBytes": 1048576,
+        "maxScratchLanguageExtensions": 16,
+        "maxScratchLanguageLabelChars": 64,
+        "maxScratchLanguages": 200,
         "maxScratchNameChars": 100,
         "maxScratches": 200,
         "maxSearchBytes": 20971520,
@@ -118,6 +133,18 @@
     "response": {
       "api": 1,
       "companion": "0.1.0",
+      "events": [
+        "files.changed",
+        "git.changed",
+        "server.restarted",
+        "project.changed",
+        "history.gap",
+        "projects.changed",
+        "open.requested",
+        "companion.paused",
+        "companion.resumed",
+        "scratch.changed"
+      ],
       "limits": {
         "binarySniffBytes": 8192,
         "commitTimeoutMs": 300000,
@@ -137,6 +164,171 @@
         "maxPendingOpens": 8,
         "maxRequestBytes": 8388608,
         "maxScratchBytes": 1048576,
+        "maxScratchLanguageExtensions": 16,
+        "maxScratchLanguageLabelChars": 64,
+        "maxScratchLanguages": 200,
+        "maxScratchNameChars": 100,
+        "maxScratches": 200,
+        "maxSearchBytes": 20971520,
+        "maxSearchMatches": 5000,
+        "maxSegmentBytes": 255,
+        "maxTextBytes": 5242880,
+        "maxTreeEntries": 5000,
+        "minPushIntervalMs": 10000,
+        "minSaveIntervalMs": 0,
+        "openFileIdleMs": 2592000000,
+        "openTokenMs": 120000,
+        "opensPerTenSeconds": 5,
+        "pushTimeoutMs": 300000,
+        "readsPerSecond": 50,
+        "relayMaxInBytes": 67108864,
+        "relayMaxOutBytes": 1048576,
+        "searchesPerConnection": 1,
+        "snapshotBudgetBytes": 2147483648,
+        "writesPerSecond": 1000
+      },
+      "methods": [
+        "companion.state",
+        "companion.pause",
+        "projects.list",
+        "project.state",
+        "events.subscribe",
+        "events.unsubscribe",
+        "tree.list",
+        "file.read",
+        "files.find",
+        "search.start",
+        "git.status",
+        "git.identity",
+        "diff.sides",
+        "git.hunks",
+        "history.file",
+        "history.project",
+        "history.content",
+        "history.restore",
+        "history.requestPurge",
+        "locations.list",
+        "project.requestAdd",
+        "project.requestMine",
+        "project.setView",
+        "project.remove",
+        "env.requestCapture",
+        "file.save",
+        "file.create",
+        "folder.create",
+        "file.rename",
+        "git.commit",
+        "git.rollback",
+        "git.undoCommit",
+        "git.messages",
+        "git.outgoing",
+        "git.push",
+        "page.activity",
+        "openFile.pending",
+        "openFile.claim",
+        "openFile.list",
+        "openFile.read",
+        "openFile.save",
+        "openFile.history",
+        "openFile.historyContent",
+        "openFile.restore",
+        "openFile.forget",
+        "scratch.list",
+        "scratch.read",
+        "scratch.write",
+        "scratch.rename",
+        "scratch.delete"
+      ],
+      "platform": "macos",
+      "server": "0.1.44",
+      "type": "welcome"
+    }
+  },
+  {
+    "request": {
+      "api": [
+        1
+      ],
+      "extension": "1.6.0",
+      "install": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "languages": [
+        {
+          "extensions": [
+            "txt",
+            "text",
+            "log"
+          ],
+          "id": "text",
+          "label": "Plain text"
+        },
+        {
+          "extensions": [
+            "cpp",
+            "cc",
+            "cxx",
+            "hpp",
+            "hh",
+            "hxx"
+          ],
+          "id": "cpp",
+          "label": "C++"
+        },
+        {
+          "extensions": [
+            "py",
+            "pyi"
+          ],
+          "id": "python",
+          "label": "Python"
+        },
+        {
+          "extensions": [
+            "tsx",
+            "jsx"
+          ],
+          "id": "tsx",
+          "label": "TSX / JSX"
+        }
+      ],
+      "type": "hello"
+    },
+    "response": {
+      "api": 1,
+      "companion": "0.1.0",
+      "events": [
+        "files.changed",
+        "git.changed",
+        "server.restarted",
+        "project.changed",
+        "history.gap",
+        "projects.changed",
+        "open.requested",
+        "companion.paused",
+        "companion.resumed",
+        "scratch.changed"
+      ],
+      "limits": {
+        "binarySniffBytes": 8192,
+        "commitTimeoutMs": 300000,
+        "diskFloorBytes": 0,
+        "editSessionMs": 600000,
+        "maxBrowserConnections": 4,
+        "maxChangedPaths": 500,
+        "maxFindResults": 100,
+        "maxFolderFiles": 2000,
+        "maxFrameBytes": 921600,
+        "maxGitPaths": 5000,
+        "maxHistoryPage": 500,
+        "maxHookOutputBytes": 65536,
+        "maxHookStreamBytes": 1048576,
+        "maxOpenFiles": 20,
+        "maxPathBytes": 4096,
+        "maxPendingOpens": 8,
+        "maxRequestBytes": 8388608,
+        "maxScratchBytes": 1048576,
+        "maxScratchLanguageExtensions": 16,
+        "maxScratchLanguageLabelChars": 64,
+        "maxScratchLanguages": 200,
         "maxScratchNameChars": 100,
         "maxScratches": 200,
         "maxSearchBytes": 20971520,

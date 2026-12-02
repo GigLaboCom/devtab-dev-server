@@ -11,6 +11,10 @@
 //! 128 random bits, claimed once, within `limits.openTokenMs`, by a page of the extension they were first given to
 //! (or whose page the browser was started on, `crate::browser`). An opening no connected page takes starts the
 //! browser, or only tells the person (`[integration] when_closed`).
+//!
+//! A scratch the person made or opened from the terminal or the menu bar is an opening too (`Target::Scratch`), but
+//! only for a page that claims scratches (`page.activity.opens`): it waits five seconds for that page's claim and is
+//! taken back then; without such a page the browser is started on the scratch's address (`Supervisor::show_scratch`).
 
 use crate::policy::places::{self, Decision, Entry, Facts, PlaceRules};
 use crate::state::{Supervisor, lock};
@@ -22,7 +26,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 const STORE_VERSION: u32 = 1;
 const BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -131,6 +135,8 @@ pub enum Target {
     File(String),
     /// A file inside an added project, by the project's id and the canonical project-relative path.
     Project { id: String, rel: String },
+    /// A scratch on disk, by its id: given only to a page that claims scratches (`page.activity.opens`).
+    Scratch(String),
 }
 
 /// An opening waiting for a page.
@@ -161,7 +167,12 @@ struct State {
 pub struct OpenFiles {
     path: PathBuf,
     state: Mutex<State>,
+    /// Told when an opening is claimed (a scratch's opening waits for its claim).
+    claimed: Condvar,
 }
+
+/// How often a wait for a claim looks at the clock meanwhile (a claim itself wakes it at once).
+const CLAIM_LOOK_MS: u64 = 50;
 
 /// Why a write did not replace the file.
 #[derive(Debug)]
@@ -178,6 +189,7 @@ impl OpenFiles {
         Self {
             path,
             state: Mutex::new(State::default()),
+            claimed: Condvar::new(),
         }
     }
 
@@ -269,6 +281,33 @@ impl OpenFiles {
                 p.origin = Some(origin.to_owned());
             }
         });
+    }
+
+    /// Waits until the opening `token` is no longer waiting (claimed) or the clock reaches `until`; true when it was
+    /// claimed. The time is the supervisor's clock: a still test clock ends the wait only by a claim.
+    pub fn wait_claimed(&self, token: &str, clock: &dyn crate::clock::Clock, until: u64) -> bool {
+        let mut state = lock(&self.state);
+        loop {
+            if !state.pending.iter().any(|p| p.token == token) {
+                return true;
+            }
+            if clock.now_ms() >= until {
+                return false;
+            }
+            state = self
+                .claimed
+                .wait_timeout(state, std::time::Duration::from_millis(CLAIM_LOOK_MS))
+                .map_or_else(|e| e.into_inner().0, |(g, _)| g);
+        }
+    }
+
+    /// Takes back an opening no page claimed; false when it was claimed meanwhile (or is gone).
+    pub fn take_back(&self, token: &str) -> bool {
+        self.with(|s| {
+            let before = s.pending.len();
+            s.pending.retain(|p| p.token != token);
+            s.pending.len() != before
+        })
     }
 
     /// The openings still waiting (those older than `token_ms` are dropped).
@@ -933,8 +972,8 @@ impl Supervisor {
     }
 
     /// The tokens waiting for a page of `origin`; those given to no page yet are bound to it now. A connection whose
-    /// origin the relay did not name gets none.
-    pub fn pending_opens(&self, origin: Option<&str>) -> Vec<String> {
+    /// origin the relay did not name gets none; a scratch's, only a page that claims scratches (`scratches`).
+    pub fn pending_opens(&self, origin: Option<&str>, scratches: bool) -> Vec<String> {
         let Some(origin) = origin else {
             return Vec::new();
         };
@@ -945,6 +984,7 @@ impl Supervisor {
             s.pending
                 .iter_mut()
                 .filter(|p| p.origin.as_deref().is_none_or(|o| o == origin))
+                .filter(|p| scratches || !matches!(p.target, Target::Scratch(_)))
                 .map(|p| {
                     p.origin = Some(origin.to_owned());
                     p.token.clone()
@@ -974,9 +1014,66 @@ impl Supervisor {
                         "no such opening: it was claimed already, it expired, or it is for another extension",
                     )
                 })?;
-            Ok(s.pending.remove(at))
+            let pending = s.pending.remove(at);
+            self.open_files.claimed.notify_all();
+            Ok(pending)
         })
     }
+
+    /// A scratch the person made or opened from the terminal or the menu bar (`devtab scratch new`, New Scratch…,
+    /// `devtab scratch open`), shown: offered to a connected page ([`Self::offer_scratch`]), which has
+    /// [`CLAIM_WAIT_MS`](crate::browser::CLAIM_WAIT_MS) to claim it; with no such page, or not claimed in time (the
+    /// opening is taken back then), the browser is started on the scratch's address.
+    pub fn show_scratch(&self, id: &str) -> ScratchShown {
+        if let Some((token, at)) = self.offer_scratch(id) {
+            let claimed = self.open_files.wait_claimed(
+                &token,
+                &*self.clock,
+                at.saturating_add(crate::browser::CLAIM_WAIT_MS),
+            );
+            // Not claimed in time: taken back, unless the claim came in between.
+            if claimed || !self.open_files.take_back(&token) {
+                return ScratchShown::Claimed;
+            }
+            tracing::info!(
+                "the page did not claim the scratch's opening; starting the browser on it"
+            );
+        }
+        ScratchShown::Started(self.open_page(Some(id)))
+    }
+
+    /// Offers a scratch as `open.requested` to the connected page that claims scratches (`page.activity.opens`) with
+    /// the latest focus: the opening's token and when it was made, or `None` when no such page is connected (or it
+    /// could not be told: the opening is taken back).
+    pub fn offer_scratch(&self, id: &str) -> Option<(String, u64)> {
+        let conn = self.hub.pick_for_scratch_among(&self.expected_origins())?;
+        let token = random_hex(16).ok()?;
+        let now = self.clock.now_ms();
+        self.open_files.with(|s| {
+            s.pending.push(Pending {
+                token: token.clone(),
+                target: Target::Scratch(id.to_owned()),
+                created_ms: now,
+                origin: None,
+                line: None,
+                column: None,
+            });
+        });
+        if self.send_open_requested(&conn, &token) {
+            Some((token, now))
+        } else {
+            self.open_files.take_back(&token);
+            None
+        }
+    }
+}
+
+/// How a scratch was shown ([`Supervisor::show_scratch`]).
+pub enum ScratchShown {
+    /// A connected page claimed it.
+    Claimed,
+    /// No page took it: the browser was started on it, or could not be.
+    Started(Result<devtab_companion_api::admin::BrowserStart, crate::browser::Problem>),
 }
 
 #[cfg(test)]

@@ -1280,15 +1280,17 @@ with `devtab scratch dir`): one file each, named by its id and its language's ex
 folder 0700). The page names a scratch only by that id, never by a path, and can reach nothing outside the folder; \
 it never chooses or sees the folder.
 
-  devtab scratch new     make an empty scratch in plain text and open the page on it (the menu bar's New Scratch)
+  devtab scratch new     make an empty scratch (plain text, or --language) and open the page on it (the menu bar's
+                         New Scratch…)
   devtab scratch list    the scratches with their names, languages, sizes and files
+  devtab scratch languages  the languages a scratch can be made in, as the page named them
   devtab scratch open    open the page on a scratch
   devtab scratch path    print the folder, to open it in your own editor or Finder
   devtab scratch dir     keep them in another folder, or back in the default one
 
 What changes on this machine: `new` writes a file in the scratches' folder and starts the browser on the page; \
-`open` starts the browser; `dir` with a folder writes config.toml and moves the scratches; `list` and `path` change \
-nothing.
+`open` starts the browser; `dir` with a folder writes config.toml and moves the scratches; `list`, `languages` and \
+`path` change nothing.
 
 To undo: delete the scratch on the page (it is kept in the folder's .deleted/ for 30 days); \
 `devtab scratch dir --default` brings the folder back.";
@@ -1296,33 +1298,55 @@ To undo: delete the scratch on the page (it is kept in the folder's .deleted/ fo
 pub const SCRATCH_AFTER: &str = "\
 Examples:
   $ devtab scratch new
+  $ devtab scratch new --language python
   $ devtab scratch list
   $ devtab scratch open s_abcdefgh23
   $ open \"$(devtab scratch path)\"
   $ devtab scratch dir ~/scratches
 
-Exit codes: 0 done; 1 no such scratch, or too many scratches; 3 a folder the rules refuse; 4 the companion is not \
-running.";
+Exit codes: 0 done; 1 no such scratch, too many scratches, or not a language id; 3 a folder the rules refuse; 4 the \
+companion is not running.";
 
-pub const SCRATCH_NEW_ABOUT: &str = "Make an empty scratch in plain text and open the page on it";
+pub const SCRATCH_NEW_ABOUT: &str =
+    "Make an empty scratch (plain text, or --language) and open the page on it";
 
 pub const SCRATCH_NEW_LONG: &str = "\
-Makes an empty scratch in plain text, named as the page names a new one (scratch, scratch_1, …), and starts the \
-page on it: the browser and profile an opening would start (`devtab browser detect`), at the scratch's address. The \
-menu bar's New Scratch and its shortcut do the same. Writing paused (`devtab pause`) does not stop it: you asked. \
-When the browser cannot be started, the scratch is made all the same and the message says why.
+Makes an empty scratch in plain text, or in the language --language names (an id of the page's editor: `devtab \
+scratch languages` lists them; another lowercase word is kept too, its file .txt), named as the page names a new one \
+(scratch, scratch_1, …), and shows it: in the open DevTab.Dev page, when one is connected that takes scratches \
+(it has five seconds to take it), else in the page started on it — the browser and profile an opening would start \
+(`devtab browser detect`), at the scratch's address. The menu bar's New Scratch… and its shortcut do the same after \
+you chose the language in their window. Writing paused (`devtab pause`) does not stop it: you asked. When the browser \
+cannot be started, the scratch is made all the same and the message says why.
 
-What changes on this machine: a file in the scratches' folder; the browser is started (a new tab of the page).
+What changes on this machine: a file in the scratches' folder; the open page shows it, or the browser is started (a \
+new tab of the page).
 
 To undo: delete the scratch on the page.";
 
 pub const SCRATCH_NEW_AFTER: &str = "\
 Examples:
   $ devtab scratch new
+  $ devtab scratch new --language python
   $ devtab scratch new --no-open
 
-Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches; 4 the companion is not \
-running.";
+Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, or not a language id; 4 the \
+companion is not running.";
+
+pub const SCRATCH_LANGUAGES_ABOUT: &str =
+    "List the languages a scratch can be made in, as the page named them";
+
+pub const SCRATCH_LANGUAGES_LONG: &str = "\
+Prints each language of the page's editor: its id (what `devtab scratch new --language` takes), its name as the page \
+shows it, and its file extensions. The page names them when it connects to the companion, which keeps the last list \
+on disk; until a page has connected, the companion's own list. The menu bar's New Scratch… offers the same. Changes \
+nothing.";
+
+pub const SCRATCH_LANGUAGES_AFTER: &str = "\
+Examples:
+  $ devtab scratch languages
+
+Exit codes: 0 done; 4 the companion is not running.";
 
 pub const SCRATCH_LIST_ABOUT: &str = "List the scratches on disk with their files";
 
@@ -1339,9 +1363,11 @@ Exit codes: 0 done; 4 the companion is not running.";
 pub const SCRATCH_OPEN_ABOUT: &str = "Open the page on a scratch, by its id";
 
 pub const SCRATCH_OPEN_LONG: &str = "\
-Starts the page on a scratch (its id from `devtab scratch list`), in the browser and profile an opening would start.
+Shows a scratch (its id from `devtab scratch list`): in the open DevTab.Dev page, when one is connected that takes \
+scratches, else in the page started on it, in the browser and profile an opening would start.
 
-What changes on this machine: the browser is started (a new tab of the page); no file changes.
+What changes on this machine: the open page shows it, or the browser is started (a new tab of the page); no file \
+changes.
 
 To undo: close the tab.";
 
@@ -1664,12 +1690,14 @@ does not. Its menu:
                        editor, as `devtab open <file>` opens it; also the system-wide
                        shortcut, ⌃⌥⌘O (Ctrl+Alt+Super+O, Ctrl+Alt+Win+O) unless you choose another
                        in Settings; Wayland gives a program none
-  New Scratch          an empty scratch on disk and the page on it, as `devtab scratch new`;
-                       also the system-wide shortcut, ⌃⌥⌘N (Ctrl+Alt+Super+N, Ctrl+Alt+Win+N)
+  New Scratch…         a window to choose the scratch's language (the recent ones first), then
+                       an empty scratch on disk and the page on it, as `devtab scratch new
+                       --language`; also the system-wide shortcut, ⌃⌥⌘N (Ctrl+Alt+Super+N,
+                       Ctrl+Alt+Win+N)
   Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
   Open Logs Folder     the companion's logs folder in Finder, the file manager or Explorer
                        (`devtab log path`)
-  Settings…            the shortcuts of Open File and New Scratch, recorded by pressing them
+  Settings…            the shortcuts of Open File and New Scratch…, recorded by pressing them
                        (with ⌘ or ⌃, Ctrl or Super); one that Chrome, the system or the page uses
                        is named
   About                versions and licences
@@ -1682,8 +1710,9 @@ are the desktop's notifications; on Windows toasts under the name DevTab.Dev (Wi
 HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar, which `off` removes).
 
 It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same requests, and \
-answers no confirmation. Its own settings (the shortcuts) are menubar.toml in the state folder (macOS: \
-~/Library/Application Support/DevTab.Dev/, Linux: ~/.local/share/devtab/, Windows: %LOCALAPPDATA%\\DevTab.Dev\\), \
+answers no confirmation. Its own settings (the shortcuts, the recent languages of New Scratch…) are menubar.toml in \
+the state folder (macOS: ~/Library/Application Support/DevTab.Dev/, Linux: ~/.local/share/devtab/, Windows: \
+%LOCALAPPDATA%\\DevTab.Dev\\), \
 which its Settings window writes; the companion does not read it.
 
   devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does it)

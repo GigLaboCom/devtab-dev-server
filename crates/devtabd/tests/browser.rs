@@ -823,7 +823,13 @@ fn the_page_itself_opens_in_the_profile_an_opening_would_start_with_exactly_this
 fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
     let h = harness("browser-scratch");
     // No browser to start: the scratch is made all the same, and the answer says why the page did not open.
-    let answer = ok(h.admin_no_tty(AdminRequest::ScratchNew { open: true }, None));
+    let answer = ok(h.admin_no_tty(
+        AdminRequest::ScratchNew {
+            open: true,
+            language: None,
+        },
+        None,
+    ));
     assert_eq!(answer["opened"], json!(false));
     assert!(
         answer["problem"]
@@ -851,7 +857,13 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
     );
     profile(&h, chrome_data(), "Profile 1", Some(true));
     let exe = chrome(&h);
-    let answer = ok(h.admin_no_tty(AdminRequest::ScratchNew { open: true }, None));
+    let answer = ok(h.admin_no_tty(
+        AdminRequest::ScratchNew {
+            open: true,
+            language: None,
+        },
+        None,
+    ));
     assert_eq!(answer["opened"], json!(true), "{answer}");
     assert_eq!(answer["scratch"]["scratch"]["name"], json!("scratch_1"));
     let id = answer["scratch"]["scratch"]["id"]
@@ -869,7 +881,13 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
         ]
     );
     // Without `open`, nothing is started; `open` by id starts the page on that scratch.
-    ok(h.admin_no_tty(AdminRequest::ScratchNew { open: false }, None));
+    ok(h.admin_no_tty(
+        AdminRequest::ScratchNew {
+            open: false,
+            language: None,
+        },
+        None,
+    ));
     assert_eq!(h.browser.launches().len(), 1);
     let opened = ok(h.admin_no_tty(
         AdminRequest::ScratchOpen {
@@ -894,13 +912,121 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
     assert!(!page.to_string().contains("Library"), "{page}");
     // Writing paused stops the page, not the person.
     ok(h.admin_no_tty(AdminRequest::Pause, None));
-    ok(h.admin_no_tty(AdminRequest::ScratchNew { open: false }, None));
+    ok(h.admin_no_tty(
+        AdminRequest::ScratchNew {
+            open: false,
+            language: None,
+        },
+        None,
+    ));
     let journal = h.journal().join("\n");
     assert!(
         journal.contains("\"method\":\"scratch-new\"") && journal.contains("\"why\":\"scratch\""),
         "{journal}"
     );
     journal_is_clean(&h, &["Profile 1"]);
+}
+
+#[test]
+fn a_new_scratch_takes_a_language_and_refuses_one_that_is_no_language_id() {
+    let h = harness("browser-scratch-language");
+    let answer = ok(h.admin_no_tty(
+        AdminRequest::ScratchNew {
+            open: false,
+            language: Some("python".into()),
+        },
+        None,
+    ));
+    assert_eq!(answer["scratch"]["scratch"]["language"], json!("python"));
+    assert_eq!(answer["scratch"]["scratch"]["name"], json!("scratch"));
+    assert_eq!(
+        std::path::Path::new(answer["scratch"]["displayPath"].as_str().unwrap())
+            .extension()
+            .and_then(|e| e.to_str()),
+        Some("py"),
+        "{answer}"
+    );
+    // A language the built-in table does not know is kept, its file `.txt` (D34: the page decides).
+    let answer = ok(h.admin_no_tty(
+        AdminRequest::ScratchNew {
+            open: false,
+            language: Some("zig".into()),
+        },
+        None,
+    ));
+    assert_eq!(answer["scratch"]["scratch"]["language"], json!("zig"));
+    for bad in ["Python", "", "../x", "a b"] {
+        let (code, message) = refused(h.admin_no_tty(
+            AdminRequest::ScratchNew {
+                open: false,
+                language: Some(bad.into()),
+            },
+            None,
+        ));
+        assert_eq!(code, "invalid-params", "{bad}");
+        assert!(message.contains("not a language id"), "{message}");
+    }
+    assert_eq!(
+        ok(h.admin_no_tty(AdminRequest::ScratchList, None))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let journal = h.journal().join("\n");
+    assert!(journal.contains("\"language\":\"python\""), "{journal}");
+}
+
+#[test]
+fn the_languages_of_scratches_are_the_last_list_a_page_named_in_hello_else_the_built_in_one() {
+    let h = harness("browser-scratch-languages");
+    let shown = ok(h.admin_no_tty(AdminRequest::ScratchLanguages, None));
+    assert_eq!(shown["source"], json!("built-in"));
+    assert_eq!(shown["languages"][0]["id"], json!("text"));
+    assert_eq!(shown["languages"][0]["label"], json!("Plain text"));
+    let origin = EXT;
+    let list = json!([
+        {"id": "text", "label": "Texte brut", "extensions": ["txt", "log"]},
+        {"id": "zig", "label": "Zig", "extensions": ["zig"]}
+    ]);
+    let _page = h.page_with(
+        2,
+        Some(origin),
+        json!({"type": "hello", "extension": "1.5.0", "api": [1], "languages": list}),
+    );
+    let shown = ok(h.admin_no_tty(AdminRequest::ScratchLanguages, None));
+    assert_eq!(shown["source"], json!("page"));
+    assert_eq!(shown["extension"], json!("1.5.0"));
+    assert_eq!(shown["languages"], list);
+    assert!(h.sup.layout.scratch_languages().exists());
+    // An older page names none: the list stays.
+    let _old = h.page(3, Some(origin));
+    assert_eq!(
+        ok(h.admin_no_tty(AdminRequest::ScratchLanguages, None))["languages"],
+        list
+    );
+    // A list that breaks a rule is not kept, and the connection goes on (the page got its welcome).
+    let _bad = h.page_with(
+        4,
+        Some(origin),
+        json!({"type": "hello", "extension": "1.5.1", "api": [1],
+               "languages": [{"id": "text", "label": "a\u{202e}b", "extensions": []}]}),
+    );
+    assert_eq!(
+        ok(h.admin_no_tty(AdminRequest::ScratchLanguages, None))["extension"],
+        json!("1.5.0")
+    );
+    // A connection whose relay named no origin is not listened to.
+    let _anonymous = h.page_with(
+        5,
+        None,
+        json!({"type": "hello", "extension": "9.9.9", "api": [1],
+               "languages": [{"id": "text", "label": "Text", "extensions": ["txt"]}]}),
+    );
+    assert_eq!(
+        ok(h.admin_no_tty(AdminRequest::ScratchLanguages, None))["extension"],
+        json!("1.5.0")
+    );
 }
 
 #[test]

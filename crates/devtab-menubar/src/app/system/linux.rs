@@ -7,7 +7,7 @@
 //! show.
 
 use devtab_companion_api::menubar::Hotkey;
-use gpui::App;
+use gpui::{App, WindowKind};
 use muda::accelerator::Accelerator;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -21,6 +21,10 @@ pub const NO_REGISTRAR: &str = "the desktop gave the program no system-wide shor
 static LIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-32.rgba"));
 static DIM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-32.rgba"));
 const SIDE: u32 = 32;
+
+/// The window of New Scratch…: a normal window. GPUI's `PopUp` on X11 is an override-redirect window the window
+/// manager never gives the keyboard to, and Wayland has no window above the others for a program.
+pub const PICKER: WindowKind = WindowKind::Normal;
 
 /// GPUI's application, on the display server the environment names (Wayland first, then X11).
 pub fn application() -> gpui::Application {

@@ -89,6 +89,11 @@ impl Layout {
     pub fn browser(&self) -> PathBuf {
         self.root.join("browser.json")
     }
+    /// `scratch-languages.json`: the languages of the page's editor the last page named in `hello` (D62), which the
+    /// menu bar's New Scratch… shows; absent until a page has named them, 0600.
+    pub fn scratch_languages(&self) -> PathBuf {
+        self.root.join("scratch-languages.json")
+    }
     /// `integration.json`: what `devtab integrate on` put into the system (the copied helper, whether it was
     /// registered), so that `off` undoes exactly that, 0600.
     pub fn integration(&self) -> PathBuf {

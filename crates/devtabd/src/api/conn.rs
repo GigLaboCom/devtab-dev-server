@@ -41,6 +41,8 @@ pub struct Activity {
     pub focused_at: u64,
     /// When it said so.
     pub reported_ms: u64,
+    /// It claims scratches too (`opens` named `scratch`).
+    pub scratch: bool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -101,6 +103,11 @@ impl Conn {
                 Ok(()) => true,
                 Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
             })
+    }
+
+    /// Whether the page said it claims scratches (`page.activity.opens`).
+    pub fn claims_scratches(&self) -> bool {
+        lock(&self.activity).is_some_and(|a| a.scratch)
     }
 
     pub fn subscribed(&self, project: &str) -> bool {
@@ -167,6 +174,16 @@ impl EventHub {
     /// their origin — one of `origins`, unless that is empty — a visible one before a hidden one, then the latest
     /// focus, then the latest report. A page that never reported (older than open files) is never chosen.
     pub fn pick_for_open_among(&self, origins: &[String]) -> Option<Arc<Conn>> {
+        self.pick(origins, |_| true)
+    }
+
+    /// The same among the pages that claim scratches (`page.activity.opens` named `scratch`): a page older than
+    /// that is never sent a scratch's opening it could not read.
+    pub fn pick_for_scratch_among(&self, origins: &[String]) -> Option<Arc<Conn>> {
+        self.pick(origins, |a| a.scratch)
+    }
+
+    fn pick(&self, origins: &[String], takes: impl Fn(&Activity) -> bool) -> Option<Arc<Conn>> {
         self.live()
             .into_iter()
             .filter(|c| {
@@ -176,7 +193,7 @@ impl EventHub {
                         .is_some_and(|o| origins.is_empty() || origins.contains(o))
             })
             .filter_map(|c| {
-                let a = (*lock(&c.activity))?;
+                let a = (*lock(&c.activity)).filter(|a| takes(a))?;
                 Some(((a.visible, a.focused_at, a.reported_ms, c.id), c))
             })
             .max_by_key(|(key, _)| *key)

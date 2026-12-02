@@ -754,10 +754,16 @@ impl Scratches {
         self.find(&id)
     }
 
-    /// An empty scratch in plain text, named as the page names a new one (`devtab scratch new`).
+    /// An empty scratch in plain text, named as the page names a new one.
     pub fn create_default(&self, max_count: u64, now: u64) -> Result<Entry, Refused> {
-        let name = self.new_name(DEFAULT_LANGUAGE)?;
-        self.create(&name, DEFAULT_LANGUAGE, b"", max_count, now)
+        self.create_new(DEFAULT_LANGUAGE, max_count, now)
+    }
+
+    /// An empty scratch in `language` (a [`valid_language`](devtab_companion_api::scratch::valid_language)), named
+    /// as the page names a new one (`devtab scratch new [--language]`, the menu bar's New Scratch…).
+    pub fn create_new(&self, language: &str, max_count: u64, now: u64) -> Result<Entry, Refused> {
+        let name = self.new_name(language)?;
+        self.create(&name, language, b"", max_count, now)
     }
 
     /// Writes a scratch's new text if its version is still `base`; a new name or language too, when given (the

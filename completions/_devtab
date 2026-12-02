@@ -354,12 +354,19 @@ _arguments "${_arguments_options[@]}" : \
         case $line[1] in
             (new)
 _arguments "${_arguments_options[@]}" : \
+'--language=[The scratch'\''s language, an id of the page'\''s editor such as python or rust (\`devtab scratch languages\` lists them); plain text without it]:ID:_default' \
 '--no-open[Make the scratch only\: do not start the page on it]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
 (list)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(languages)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
@@ -403,6 +410,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (list)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(languages)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1155,6 +1166,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (list)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(languages)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1992,8 +2007,9 @@ _devtab__subcmd__help__subcmd__resume-requests_commands() {
 (( $+functions[_devtab__subcmd__help__subcmd__scratch_commands] )) ||
 _devtab__subcmd__help__subcmd__scratch_commands() {
     local commands; commands=(
-'new:Make an empty scratch in plain text and open the page on it' \
+'new:Make an empty scratch (plain text, or --language) and open the page on it' \
 'list:List the scratches on disk with their files' \
+'languages:List the languages a scratch can be made in, as the page named them' \
 'open:Open the page on a scratch, by its id' \
 'path:Print the scratches'\'' folder' \
 'dir:Keep the scratches in another folder, or back in the default one' \
@@ -2004,6 +2020,11 @@ _devtab__subcmd__help__subcmd__scratch_commands() {
 _devtab__subcmd__help__subcmd__scratch__subcmd__dir_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help scratch dir commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__scratch__subcmd__languages_commands] )) ||
+_devtab__subcmd__help__subcmd__scratch__subcmd__languages_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help scratch languages commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__scratch__subcmd__list_commands] )) ||
 _devtab__subcmd__help__subcmd__scratch__subcmd__list_commands() {
@@ -2423,8 +2444,9 @@ _devtab__subcmd__resume-requests_commands() {
 (( $+functions[_devtab__subcmd__scratch_commands] )) ||
 _devtab__subcmd__scratch_commands() {
     local commands; commands=(
-'new:Make an empty scratch in plain text and open the page on it' \
+'new:Make an empty scratch (plain text, or --language) and open the page on it' \
 'list:List the scratches on disk with their files' \
+'languages:List the languages a scratch can be made in, as the page named them' \
 'open:Open the page on a scratch, by its id' \
 'path:Print the scratches'\'' folder' \
 'dir:Keep the scratches in another folder, or back in the default one' \
@@ -2440,8 +2462,9 @@ _devtab__subcmd__scratch__subcmd__dir_commands() {
 (( $+functions[_devtab__subcmd__scratch__subcmd__help_commands] )) ||
 _devtab__subcmd__scratch__subcmd__help_commands() {
     local commands; commands=(
-'new:Make an empty scratch in plain text and open the page on it' \
+'new:Make an empty scratch (plain text, or --language) and open the page on it' \
 'list:List the scratches on disk with their files' \
+'languages:List the languages a scratch can be made in, as the page named them' \
 'open:Open the page on a scratch, by its id' \
 'path:Print the scratches'\'' folder' \
 'dir:Keep the scratches in another folder, or back in the default one' \
@@ -2458,6 +2481,11 @@ _devtab__subcmd__scratch__subcmd__help__subcmd__dir_commands() {
 _devtab__subcmd__scratch__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'devtab scratch help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__scratch__subcmd__help__subcmd__languages_commands] )) ||
+_devtab__subcmd__scratch__subcmd__help__subcmd__languages_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab scratch help languages commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__scratch__subcmd__help__subcmd__list_commands] )) ||
 _devtab__subcmd__scratch__subcmd__help__subcmd__list_commands() {
@@ -2478,6 +2506,11 @@ _devtab__subcmd__scratch__subcmd__help__subcmd__open_commands() {
 _devtab__subcmd__scratch__subcmd__help__subcmd__path_commands() {
     local commands; commands=()
     _describe -t commands 'devtab scratch help path commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__scratch__subcmd__languages_commands] )) ||
+_devtab__subcmd__scratch__subcmd__languages_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab scratch languages commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__scratch__subcmd__list_commands] )) ||
 _devtab__subcmd__scratch__subcmd__list_commands() {

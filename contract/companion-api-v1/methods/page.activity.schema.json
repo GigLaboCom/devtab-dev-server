@@ -11,6 +11,16 @@
         "minimum": 0,
         "type": "integer"
       },
+      "opens": {
+        "description": "The kinds of openings beyond `file` and `project` this connection claims: `scratch` (a scratch made or\nopened from the terminal or the menu bar comes to it as `open.requested`, its claim answering\n`kind: scratch`). A word the companion does not know is skipped. Send it only to a companion whose\n`welcome.events` names `scratch.changed`: an older one refuses the parameter.",
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
       "visible": {
         "type": "boolean"
       }
@@ -30,5 +40,5 @@
     "type": "object"
   },
   "scope": "companion",
-  "summary": "The page tells whether it is visible and when it last got the focus; `open.requested` goes to the page with the latest focus, and never to one that did not report."
+  "summary": "The page tells whether it is visible and when it last got the focus, and (`opens`) whether it claims scratches too; `open.requested` goes to the page with the latest focus, never to one that did not report, and for a scratch only to a page that named `scratch`."
 }

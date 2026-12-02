@@ -63,9 +63,9 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 - **The menu bar program is no more than `devtab`.** It reaches the supervisor only through `admin.sock`, with
   requests `devtab` has too (`menu-bar` is read-only and not journaled), answers no confirmation, and shows no
   project's name and no path but the scratches' folder in its settings window (`scratch-dir`, as `devtab scratch
-  dir`). A new item of its menu is a command of `devtab` first (Open File is `devtab open`, New Scratch is
-  `devtab scratch new`). Its
-  own settings (the shortcuts) are its file `menubar.toml`, which the supervisor never reads. It has two
+  dir`). A new item of its menu is a command of `devtab` first (Open File is `devtab open`, New Scratch… is
+  `devtab scratch new --language`, its list `devtab scratch languages`). Its
+  own settings (the shortcuts, the recent languages of New Scratch…) are its file `menubar.toml`, which the supervisor never reads. It has two
   implementations behind a Cargo feature: `gpui` (the default, `src/app/`) and `appkit`, the first one, kept as the
   alternative (`cocoa::run`); a change to the shared menu or requests keeps both building
   (`cargo clippy -p devtab-menubar --no-default-features --features appkit --all-targets`).
@@ -75,7 +75,9 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   `devtab_companion_api::scratch`; nothing there follows a symlink, a write is a new temporary file renamed over the
   scratch, a delete moves it to `.deleted/`. No server command. Only the person changes the folder (`devtab scratch
   dir`, the menu bar's settings window), never the page; a chosen folder passes `scratches::check_dir`, whose every
-  refusal has a test.
+  refusal has a test. Every change is told to the pages as `scratch.changed` (`crates/devtabd/src/scratch_events.rs`):
+  by the supervisor after each change it makes, and by a thread watching the folder with the system's file events
+  (`notify`, never a poll), whose event only makes it list the folder again — no path from an event is read.
 - **Help is part of a command.** Every command and flag has help with examples, what it changes, how to undo it;
   `docs/commands.md`, `docs/api.md`, `man/` and `completions/` are generated (`cargo run -p xtask -- gen-docs`) and
   checked by `script/check`.

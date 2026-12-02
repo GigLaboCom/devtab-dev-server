@@ -69,6 +69,10 @@ windows-core = { version = "=0.62.2", default-features = false }
 clap = { version = "=4.6.7", features = ["derive", "wrap_help", "string"] }
 clap_complete = "=4.6.11"
 clap_mangen = "=0.3.3"
+# The system's file events (FSEvents, inotify, ReadDirectoryChangesW; CC0-1.0), at the version of the server's
+# Cargo.lock: the supervisor watches the scratches' folder for changes made outside the page (crates/devtabd/src/
+# scratch_events.rs).
+notify = "=8.2.0"
 # Zstandard frames for the "before" copies of files (pure Rust, MIT).
 ruzstd = "=0.9.1"
 # gitoxide (MIT or Apache-2.0), at the version of the server's Cargo.lock: the supervisor reads a branch's upstream
@@ -122,6 +126,8 @@ gpui-component = { version = "=0.10.0", default-features = false }
 global-hotkey = { version = "=0.10.0", default-features = false }
 # The channel GPUI itself uses (already in the tree through it): clicks and presses into GPUI's loop.
 async-channel = "=2.5.0"
+# The handle of a GPUI window, as GPUI gives it (the menu bar program's window of New Scratch…).
+raw-window-handle = "=0.6.2"
 # SVG to pixels (Apache-2.0 or MIT), without text, fonts or raster images: the application icon of the bundles
 # (xtask assemble-apps) and the menu bar's template image (crates/devtab-menubar/build.rs), from packaging/icons/.
 resvg = { version = "=0.50.0", default-features = false }

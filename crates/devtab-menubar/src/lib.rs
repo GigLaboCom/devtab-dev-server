@@ -24,8 +24,8 @@
 //!   loop, without windows or a shortcut. `cargo build -p devtab-menubar --no-default-features --features appkit`.
 //!
 //! What is the same for both is here: the requests (`client`), the menu's words from the state (`model`), the
-//! thread that asks and acts (`worker`); on macOS the notifications, the about panel and the logs folder are
-//! `cocoa`'s for both.
+//! thread that asks and acts (`worker`) and the model of the window of New Scratch… (`picker`, drawn by
+//! `app::picker`); on macOS the notifications, the about panel and the logs folder are `cocoa`'s for both.
 
 // `unsafe` is denied here and allowed only in `cocoa` (macOS: the application's event loop and its notifications)
 // and `win32` (Windows: the foreground, the icons' size, stderr).
@@ -37,6 +37,7 @@ pub mod client;
 #[cfg(target_os = "macos")]
 pub mod cocoa;
 pub mod model;
+pub mod picker;
 #[cfg(target_os = "windows")]
 pub mod win32;
 pub mod worker;
@@ -55,6 +56,25 @@ pub fn now_ms() -> u64 {
 }
 
 use devtab_companion_api::layout::Layout;
+
+/// Writes one line to the program's log — its stderr, which the service manager keeps in
+/// `logs/devtab-menubar.stderr.log` (launchd, `systemd --user`; on Windows `win32` sends it there) — with the local
+/// time first, so that a line can be matched to a press or a click. Every notification the program posts is written
+/// here too: the system drops one silently when notifications are off.
+pub fn log(line: &str) {
+    eprintln!(
+        "{} {line}",
+        jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S%.3f %:z")
+    );
+}
+
+/// [`log`] with `format!`'s arguments.
+#[macro_export]
+macro_rules! say {
+    ($($arg:tt)*) => {
+        $crate::log(&format!($($arg)*))
+    };
+}
 
 /// The companion's state folder, from `HOME`.
 pub fn layout() -> Option<Layout> {

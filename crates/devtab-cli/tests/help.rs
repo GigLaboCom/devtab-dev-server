@@ -249,6 +249,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "files policy",
             "scratch new",
             "scratch list",
+            "scratch languages",
             "scratch open",
             "scratch path",
             "scratch dir",

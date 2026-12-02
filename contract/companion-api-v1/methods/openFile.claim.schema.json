@@ -86,10 +86,60 @@
             "type": "string"
           }
         ]
+      },
+      "ScratchSummary": {
+        "additionalProperties": false,
+        "description": "One scratch, as `scratch.list` gives it (by name, as a tree of files sorts).",
+        "properties": {
+          "created": {
+            "description": "When it was made (ms since the epoch).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "The companion's id: `s_` and 10 base32 characters.",
+            "type": "string"
+          },
+          "language": {
+            "description": "The language of the page's editor.",
+            "type": "string"
+          },
+          "modified": {
+            "description": "When its text last changed, from the page or outside it (ms since the epoch).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "The name, without its extension.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The text's size in bytes (UTF-8).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The version of its text: an opaque string, compared only for equality; the next write's `baseVersion`. A\nrename keeps it; a change of the text, from the page or outside it, gives a new one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "language",
+          "size",
+          "created",
+          "modified",
+          "version"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "`openFile.claim`: what the person opened — a file of its own (`kind: file`), or a file inside an added project,\nwhich opens as that project's file with the project's class (`kind: project`).",
+    "description": "`openFile.claim`: what the person opened — a file of its own (`kind: file`), a file inside an added project,\nwhich opens as that project's file with the project's class (`kind: project`), or a scratch on disk they made or\nopened from the terminal or the menu bar (`kind: scratch`, only for a page that named `scratch` in\n`page.activity.opens`).",
     "oneOf": [
       {
         "additionalProperties": false,
@@ -205,6 +255,25 @@
           "name",
           "displayPath",
           "class"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "`openFile.claim` of a scratch on disk: show it (`#/projects/scratches/<id>`); read and write it with `scratch.*`.",
+        "properties": {
+          "kind": {
+            "const": "scratch",
+            "type": "string"
+          },
+          "scratch": {
+            "$ref": "#/$defs/ScratchSummary",
+            "description": "The scratch as `scratch.list` gives it."
+          }
+        },
+        "required": [
+          "kind",
+          "scratch"
         ],
         "type": "object"
       }

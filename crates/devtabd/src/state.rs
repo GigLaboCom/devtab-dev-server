@@ -112,6 +112,8 @@ pub struct Supervisor {
     pub open_files: crate::open_files::OpenFiles,
     /// The page's scratches on disk (`scratch.*`, `devtab scratch`).
     pub scratches: crate::scratches::Scratches,
+    /// What the pages were last told of the scratches (`scratch.changed`) and the thread watching their folder.
+    pub scratch_events: crate::scratch_events::ScratchEvents,
     /// The pause of writing (`devtab pause`, `companion.pause`; `crate::pause`): the one switch every write looks
     /// at — the dispatcher for the methods of `PAUSED_WRITES`, any other write path through `writes_paused`.
     pause: crate::pause::Pause,
@@ -119,6 +121,8 @@ pub struct Supervisor {
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
     /// The install numbers pages named, and the profiles they were found in.
     pub browser_memory: crate::browser::BrowserMemory,
+    /// The languages of the page's editor the last page named in `hello` (D62), for the menu bar's New Scratch….
+    pub scratch_languages: crate::scratch_languages::ScratchLanguages,
     /// The helper executables `open.sock` accepts besides the ones `devtab integrate on` placed (S2): the
     /// `devtab-open` next to this `devtabd` and the ones inside the assembled bundles there.
     open_helpers: Mutex<Vec<PathBuf>>,
@@ -171,11 +175,15 @@ impl Supervisor {
                 // Only an absolute folder: a hand-edited relative one is not taken (the default is used).
                 config.scratches.dir.clone().filter(|d| d.is_absolute()),
             ),
+            scratch_events: crate::scratch_events::ScratchEvents::default(),
             pause,
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),
             })),
             browser_memory: crate::browser::BrowserMemory::new(layout.browser()),
+            scratch_languages: crate::scratch_languages::ScratchLanguages::new(
+                layout.scratch_languages(),
+            ),
             open_helpers: Mutex::new(Vec::new()),
             server_git: Mutex::new(None),
             server_line_separator: Mutex::new(None),

@@ -62,17 +62,22 @@ A folder elsewhere in your home, such as `~/scratches`, needs nothing.
 ## From the terminal and the menu bar
 
 ```sh
-devtab scratch new            # an empty scratch in plain text, and the page on it
-devtab scratch new --no-open  # the scratch only
-devtab scratch list           # id, language, size, when it last changed, name, file
+devtab scratch new                     # an empty scratch in plain text, and the page on it
+devtab scratch new --language python   # an empty Python scratch (scratch.py), and the page on it
+devtab scratch new --no-open           # the scratch only
+devtab scratch languages               # the languages a scratch can be made in, as the page named them
+devtab scratch list                    # id, language, size, when it last changed, name, file
 devtab scratch open s_k3m9x2a7qp
 ```
 
 `new` names the scratch as the page names a new one — `scratch`, then `scratch_1`, `scratch_2`, … — and starts the
 DevTab.Dev page on it, in the browser and profile an opening would start ([browser.md](browser.md)), at the
 scratch's address. When the browser cannot be started, the scratch is made all the same and the message says why.
-The menu bar's **New Scratch** and its shortcut (⌃⌥⌘N unless you choose another, [menu-bar.md](menu-bar.md)) do the
-same. Writing paused (`devtab pause`) stops the page's writes, not yours.
+`--language` takes a language id of the page's editor (`devtab scratch languages` lists them: the page names them when
+it connects, and the companion keeps the last list; until a page has connected, its own); another lowercase word is
+kept too, its file written with `.txt`. The menu bar's **New Scratch…** and its shortcut (⌃⌥⌘N unless you choose
+another, [menu-bar.md](menu-bar.md#a-new-scratch-from-anywhere)) first show a window to choose the language, the
+recent ones first, then do the same. Writing paused (`devtab pause`) stops the page's writes, not yours.
 
 ## What the page can do
 

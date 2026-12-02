@@ -144,7 +144,7 @@ impl Registrar {
         let manager = match GlobalHotKeyManager::new() {
             Ok(manager) => manager,
             Err(e) => {
-                eprintln!("devtab-menubar: no system-wide shortcuts: {e}");
+                crate::say!("devtab-menubar: no system-wide shortcuts: {e}");
                 return None;
             }
         };
@@ -181,7 +181,7 @@ impl Registrar {
     ) -> Vec<(ShortcutAction, Registration)> {
         for (_, previous) in self.live.drain(..) {
             if let Err(e) = self.manager.unregister(previous) {
-                eprintln!("devtab-menubar: a previous shortcut was not released: {e}");
+                crate::say!("devtab-menubar: a previous shortcut was not released: {e}");
             }
         }
         let mut answers = Vec::new();

@@ -4,7 +4,7 @@
 
 use crate::win32;
 use devtab_companion_api::menubar::Hotkey;
-use gpui::App;
+use gpui::{App, WindowKind};
 use muda::accelerator::Accelerator;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -36,6 +36,9 @@ static DIM: [&[u8]; 5] = [
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-32.rgba")),
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-40.rgba")),
 ];
+
+/// The window of New Scratch…: GPUI's `PopUp`, a tool window above the others and without a button on the taskbar.
+pub const PICKER: WindowKind = WindowKind::PopUp;
 
 /// GPUI's application.
 pub fn application() -> gpui::Application {

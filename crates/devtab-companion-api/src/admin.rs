@@ -189,13 +189,19 @@ pub enum AdminRequest {
     BrowserOpen,
     /// The scratches on disk, with their files (`devtab scratch list`).
     ScratchList,
-    /// Make an empty scratch in plain text, named as the page names a new one, and with `open` start the page on it
-    /// (`devtab scratch new`, the menu bar's "New Scratch"): the browser and profile an opening would start, at
-    /// `#/projects/scratches/<id>`. Writing paused does not stop it: the person asked.
+    /// Make an empty scratch, named as the page names a new one, in `language` (an id as `scratch.write` takes it;
+    /// plain text without it), and with `open` start the page on it (`devtab scratch new [--language]`, the menu
+    /// bar's "New Scratch…"): the browser and profile an opening would start, at `#/projects/scratches/<id>`.
+    /// Writing paused does not stop it: the person asked.
     ScratchNew {
         #[serde(default)]
         open: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
     },
+    /// The languages a scratch can be made in: the last list a page named in `hello.languages`, or the built-in one
+    /// (`devtab scratch languages`, the menu bar's "New Scratch…"). Only reads.
+    ScratchLanguages,
     /// Start the page on a scratch, by its id (`devtab scratch open`).
     ScratchOpen { scratch: String },
     /// Show the scratches' folder in effect and where it comes from, or set it (`dir`, absolute) or go back to the
@@ -1109,4 +1115,39 @@ pub struct FilesPolicyShown {
     pub executes: String,
     /// Whether the request changed it.
     pub changed: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_scratch_names_its_language_only_when_it_has_one_and_an_older_request_still_reads() {
+        let older: AdminRequest =
+            serde_json::from_str(r#"{"command":"scratch-new","open":true}"#).unwrap();
+        assert_eq!(
+            older,
+            AdminRequest::ScratchNew {
+                open: true,
+                language: None
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&older).unwrap(),
+            serde_json::json!({"command": "scratch-new", "open": true})
+        );
+        let with: AdminRequest =
+            serde_json::from_str(r#"{"command":"scratch-new","open":false,"language":"rust"}"#)
+                .unwrap();
+        assert_eq!(
+            with,
+            AdminRequest::ScratchNew {
+                open: false,
+                language: Some("rust".into())
+            }
+        );
+        let languages: AdminRequest =
+            serde_json::from_str(r#"{"command":"scratch-languages"}"#).unwrap();
+        assert_eq!(languages, AdminRequest::ScratchLanguages);
+    }
 }

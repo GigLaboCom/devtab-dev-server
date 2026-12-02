@@ -35,6 +35,7 @@ fn main() {
                 server: "none".to_owned(),
                 platform: std::env::consts::OS.to_owned(),
                 methods: methods.clone(),
+                events: Vec::new(),
                 limits: Limits::default().announced(),
             }),
             Ok(ClientFrame::Call { id, method, .. })

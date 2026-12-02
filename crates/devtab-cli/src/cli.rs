@@ -382,6 +382,8 @@ pub enum ScratchCommand {
     New(ScratchNewArgs),
     #[command(about = h::SCRATCH_LIST_ABOUT, long_about = h::SCRATCH_LIST_LONG, after_long_help = h::SCRATCH_LIST_AFTER)]
     List,
+    #[command(about = h::SCRATCH_LANGUAGES_ABOUT, long_about = h::SCRATCH_LANGUAGES_LONG, after_long_help = h::SCRATCH_LANGUAGES_AFTER)]
+    Languages,
     #[command(about = h::SCRATCH_OPEN_ABOUT, long_about = h::SCRATCH_OPEN_LONG, after_long_help = h::SCRATCH_OPEN_AFTER)]
     Open(ScratchOpenArgs),
     #[command(about = h::SCRATCH_PATH_ABOUT, long_about = h::SCRATCH_PATH_LONG, after_long_help = h::SCRATCH_PATH_AFTER)]
@@ -406,6 +408,10 @@ pub struct ScratchNewArgs {
     /// Make the scratch only: do not start the page on it
     #[arg(long)]
     pub no_open: bool,
+    /// The scratch's language, an id of the page's editor such as python or rust (`devtab scratch languages` lists
+    /// them); plain text without it
+    #[arg(long, value_name = "ID")]
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Args)]

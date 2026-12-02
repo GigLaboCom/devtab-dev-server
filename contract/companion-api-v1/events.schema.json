@@ -95,7 +95,7 @@
     "data": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "`open.requested`: a person opened a file (`devtab open`) and this page was chosen to show it. Claim the token\nwith `openFile.claim`.",
+      "description": "`open.requested`: a person opened a file (`devtab open`), or made or opened a scratch (`devtab scratch new`, the\nmenu bar's New Scratch…, `devtab scratch open`; only to a page that named `scratch` in `page.activity.opens`), and\nthis page was chosen to show it. Claim the token with `openFile.claim`.",
       "properties": {
         "token": {
           "description": "One-time, `limits.openTokenMs` long, only for a page of the same extension.",
@@ -108,7 +108,7 @@
       "title": "OpenRequested",
       "type": "object"
     },
-    "summary": "Sent to one connection (`project` null): a person opened a file and this page reported the latest focus (`page.activity`); claim `token` with `openFile.claim`."
+    "summary": "Sent to one connection (`project` null): a person opened a file, or made or opened a scratch, and this page reported the latest focus (`page.activity`; for a scratch, only a page that named `scratch` in its `opens`); claim `token` with `openFile.claim`."
   },
   "project.changed": {
     "data": {
@@ -219,6 +219,52 @@
       "type": "object"
     },
     "summary": "Sent to every connection (`project` null): a project was added or removed, a class changed, or a trusted folder changed; read `projects.list` and `locations.list` again."
+  },
+  "scratch.changed": {
+    "data": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`scratch.changed`: a scratch on disk was made, written, renamed or deleted — by a page, by `devtab scratch new`\nor the menu bar's New Scratch…, by a change of the scratches' folder, or by an edit in the folder outside the page\n(the companion watches the folder). The same state is not sent twice. Read the scratch again (`scratch.read`) when\n`version` is not the one the page has; drop it when `deleted`.",
+      "properties": {
+        "deleted": {
+          "description": "The scratch is gone (deleted, or its file removed outside the page); `version`, `name` and `language` are\nnull then.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The scratch's id: `s_` and 10 base32 characters.",
+          "pattern": "^s_[a-z2-7]{10}$",
+          "type": "string"
+        },
+        "language": {
+          "description": "Its language now.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its name now, without its extension.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The version of its text now, as `scratch.list` gives it (a rename keeps it).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "deleted"
+      ],
+      "title": "ScratchChanged",
+      "type": "object"
+    },
+    "summary": "Sent to every connection (`project` null): a scratch on disk was made, written, renamed or deleted — by a page (the one that wrote it too), from the terminal or the menu bar, by a change of the scratches' folder, or outside the page in the folder; read it again when `version` changed, drop it when `deleted`. The same state is not sent twice. Its name in `welcome.events` tells the page it need not ask `scratch.list` on a timer."
   },
   "server.restarted": {
     "data": {
