@@ -662,7 +662,7 @@
             "type": "array"
           },
           "platform": {
-            "description": "The system the companion runs on: `macos` or `linux`.",
+            "description": "The system the companion runs on: `macos`, `linux` or `windows`.",
             "type": "string"
           },
           "server": {
