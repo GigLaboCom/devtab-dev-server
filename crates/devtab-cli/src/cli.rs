@@ -65,6 +65,13 @@ pub enum Command {
     )]
     Files(FilesArgs),
     #[command(
+        about = h::SCRATCH_ABOUT,
+        long_about = h::SCRATCH_LONG,
+        after_long_help = h::SCRATCH_AFTER,
+        subcommand_required = true
+    )]
+    Scratch(ScratchArgs),
+    #[command(
         about = h::SECRETS_ABOUT,
         long_about = h::SECRETS_LONG,
         after_long_help = h::SECRETS_AFTER,
@@ -361,6 +368,38 @@ pub struct FilesForgetArgs {
     /// Forget every open file
     #[arg(long, conflicts_with = "file")]
     pub all: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ScratchArgs {
+    #[command(subcommand)]
+    pub command: ScratchCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ScratchCommand {
+    #[command(about = h::SCRATCH_NEW_ABOUT, long_about = h::SCRATCH_NEW_LONG, after_long_help = h::SCRATCH_NEW_AFTER)]
+    New(ScratchNewArgs),
+    #[command(about = h::SCRATCH_LIST_ABOUT, long_about = h::SCRATCH_LIST_LONG, after_long_help = h::SCRATCH_LIST_AFTER)]
+    List,
+    #[command(about = h::SCRATCH_OPEN_ABOUT, long_about = h::SCRATCH_OPEN_LONG, after_long_help = h::SCRATCH_OPEN_AFTER)]
+    Open(ScratchOpenArgs),
+    #[command(about = h::SCRATCH_PATH_ABOUT, long_about = h::SCRATCH_PATH_LONG, after_long_help = h::SCRATCH_PATH_AFTER)]
+    Path,
+}
+
+#[derive(Debug, Args)]
+pub struct ScratchNewArgs {
+    /// Make the scratch only: do not start the page on it
+    #[arg(long)]
+    pub no_open: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ScratchOpenArgs {
+    /// The scratch's id, from `devtab scratch list`
+    #[arg(value_name = "ID")]
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

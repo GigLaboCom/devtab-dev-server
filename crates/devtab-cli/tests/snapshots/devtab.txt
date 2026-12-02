@@ -33,6 +33,7 @@ Commands by group:
   Environment:      env capture, env show, env path-add, env keep
   History:          history purge, history exclude, history include
   Open files:       open, files list, files forget, files policy
+  Scratches:        scratch new, scratch list, scratch open, scratch path
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, browser open, integrate
   Running:          start, stop, status, pause, resume, resume-requests, server git
@@ -66,6 +67,8 @@ Commands:
                    read-only
   files            The files you opened with `devtab open`: list them, forget them, choose whether
                    files that run by themselves are writable
+  scratch          The scratches the page keeps on disk: make one and open the page on it, list
+                   them, find their folder
   secrets          Which file names are secrets: the built-in list, your own patterns, and names
                    that are not secrets
   browser          The browser `devtab open` starts when no DevTab.Dev page is open: find it, set

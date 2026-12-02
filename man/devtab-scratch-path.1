@@ -1,0 +1,19 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-scratch-path 1  "devtab-scratch-path " 
+.SH NAME
+devtab\-scratch\-path \- Print the scratches\*(Aq folder
+.SH SYNOPSIS
+\fBdevtab scratch path\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints the folder the companion keeps the page\*(Aqs scratches in, without asking the companion. A scratch edited there in another editor gets a new version: the page sees the change and does not write over it. Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab scratch path
+  $ open "$(devtab scratch path)"
+
+Exit codes: 0 done.

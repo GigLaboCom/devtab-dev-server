@@ -588,6 +588,59 @@ fn pause_and_resume_from_the_command_line() {
 }
 
 #[test]
+fn scratches_from_the_command_line() {
+    let h = Home::new("scratch");
+    // The folder is known without the companion; the rest needs it.
+    let path = h.devtab(&["scratch", "path"], &h.home());
+    assert!(path.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&path.stdout).trim(),
+        h.state().join("scratches").to_str().unwrap()
+    );
+    assert_eq!(
+        h.devtab(&["scratch", "list"], &h.home()).status.code(),
+        Some(4)
+    );
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let empty = text(&h.devtab(&["scratch", "list"], &h.home()));
+    assert!(empty.contains("No scratches on disk"), "{empty}");
+    let made = h.devtab(&["scratch", "new", "--no-open"], &h.home());
+    assert!(made.status.success(), "{}", text(&made));
+    let made = text(&made);
+    assert!(
+        made.contains("Made the scratch s_")
+            && made.contains("(scratch): ~/Library/Application Support/DevTab.Dev/scratches/s_"),
+        "{made}"
+    );
+    let list = text(&h.devtab(&["scratch", "list"], &h.home()));
+    assert!(
+        list.contains("text") && list.contains("  scratch  ~/"),
+        "{list}"
+    );
+    // No browser in this home: the scratch is made, the page not opened, and the message says why.
+    let opened = h.devtab(&["scratch", "new"], &h.home());
+    assert_eq!(opened.status.code(), Some(1), "{}", text(&opened));
+    assert!(
+        text(&opened).contains("the page was not opened"),
+        "{}",
+        text(&opened)
+    );
+    let missing = h.devtab(&["scratch", "open", "s_aaaaaaaaaa"], &h.home());
+    assert_eq!(missing.status.code(), Some(1), "{}", text(&missing));
+    assert!(
+        text(&missing).contains("no such scratch"),
+        "{}",
+        text(&missing)
+    );
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(doctor.contains("ok    scratches folder: 700"), "{doctor}");
+    assert!(
+        doctor.contains("ok    scratches: 2 of at most 200 on disk"),
+        "{doctor}"
+    );
+}
+
+#[test]
 fn add_needs_the_companion() {
     let h = Home::new("add");
     let project = h.dir.join("p");
@@ -844,11 +897,27 @@ fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bund
         set.contains("shortcut     ⇧⌘E (CmdOrCtrl+Shift+E)"),
         "{set}"
     );
+    // New Scratch: its own line, ⌃⌥⌘N by default.
+    assert!(
+        set.contains("shortcut     ⌃⌥⌘N (CmdOrCtrl+Ctrl+Alt+N), the default: New Scratch"),
+        "{set}"
+    );
     std::fs::write(&settings, "[shortcuts]\nopen-file = \"\"\n").unwrap();
     let cleared = text(&h.devtab(&["menubar", "status"], &h.home()));
     assert!(
         cleared.contains("shortcut     none (cleared in Settings)"),
         "{cleared}"
+    );
+    // The same chord twice: the first action has it, the second says so.
+    std::fs::write(
+        &settings,
+        "[shortcuts]\nnew-scratch = \"CmdOrCtrl+Ctrl+Alt+O\"\n",
+    )
+    .unwrap();
+    let twice = text(&h.devtab(&["menubar", "status"], &h.home()));
+    assert!(
+        twice.contains("New Scratch — not active: an action above has the same shortcut"),
+        "{twice}"
     );
     std::fs::remove_file(&settings).unwrap();
     // On: the agent names the program inside its bundle, in the graphical session; loaded once.

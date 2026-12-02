@@ -1,0 +1,15 @@
+Prints the folder the companion keeps the page's scratches in, without asking the companion. A
+scratch edited there in another editor gets a new version: the page sees the change and does not
+write over it. Changes nothing.
+
+Usage: devtab scratch path
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch path
+  $ open "$(devtab scratch path)"
+
+Exit codes: 0 done.

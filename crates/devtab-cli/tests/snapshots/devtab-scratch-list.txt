@@ -1,0 +1,13 @@
+Prints each scratch the page keeps on disk: its id, its language, its size, when its text last
+changed, its name and its file. Changes nothing.
+
+Usage: devtab scratch list
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch list
+
+Exit codes: 0 done; 4 the companion is not running.

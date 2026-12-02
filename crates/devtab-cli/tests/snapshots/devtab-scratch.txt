@@ -1,0 +1,37 @@
+A scratch is a file of no project that the Projects page makes, edits and downloads. The companion
+keeps the page's scratches on disk, in its own folder (~/Library/Application
+Support/DevTab.Dev/scratches/): one file each, named by its id and its language's extension, private
+to you (0600 in a folder 0700). The page names a scratch only by that id, never by a path, and can
+reach nothing outside the folder.
+
+  devtab scratch new     make an empty scratch in plain text and open the page on it (the menu bar's
+  New Scratch)
+  devtab scratch list    the scratches with their names, languages, sizes and files
+  devtab scratch open    open the page on a scratch
+  devtab scratch path    print the folder, to open it in your own editor or Finder
+
+What changes on this machine: `new` writes a file in the scratches' folder and starts the browser on
+the page; `open` starts the browser; `list` and `path` change nothing.
+
+To undo: delete the scratch on the page (it is kept in the folder's .deleted/ for 30 days).
+
+Usage: devtab scratch <COMMAND>
+
+Commands:
+  new   Make an empty scratch in plain text and open the page on it
+  list  List the scratches on disk with their files
+  open  Open the page on a scratch, by its id
+  path  Print the scratches' folder
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch new
+  $ devtab scratch list
+  $ devtab scratch open s_abcdefgh23
+  $ open "$(devtab scratch path)"
+
+Exit codes: 0 done; 1 no such scratch, or too many scratches; 4 the companion is not running.

@@ -1,0 +1,26 @@
+Makes an empty scratch in plain text, named as the page names a new one (scratch, scratch_1, …), and
+starts the page on it: the browser and profile an opening would start (`devtab browser detect`), at
+the scratch's address. The menu bar's New Scratch and its shortcut do the same. Writing paused
+(`devtab pause`) does not stop it: you asked. When the browser cannot be started, the scratch is
+made all the same and the message says why.
+
+What changes on this machine: a file in the scratches' folder; the browser is started (a new tab of
+the page).
+
+To undo: delete the scratch on the page.
+
+Usage: devtab scratch new [OPTIONS]
+
+Options:
+      --no-open
+          Make the scratch only: do not start the page on it
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch new
+  $ devtab scratch new --no-open
+
+Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches; 4 the
+companion is not running.
