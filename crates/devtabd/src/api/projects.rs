@@ -169,7 +169,7 @@ pub fn hooks_path_in_project(root: &Path) -> Option<String> {
     } else {
         path.to_path_buf()
     };
-    let rel = inner.to_str()?.to_owned();
+    let rel = crate::policy::paths::rel_text(&inner)?;
     (!rel.split('/').any(|s| s == "..") && !rel.is_empty()).then_some(rel)
 }
 

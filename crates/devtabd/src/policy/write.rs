@@ -157,7 +157,7 @@ impl WriteRules<'_> {
         if has_git_segment(inner) {
             return Err(protected_git());
         }
-        let inner = inner.to_str().ok_or_else(not_found)?.to_owned();
+        let inner = paths::rel_text(inner).ok_or_else(not_found)?;
         Ok((canonical, inner))
     }
 
