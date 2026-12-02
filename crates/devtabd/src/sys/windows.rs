@@ -544,9 +544,6 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: the child's main thread, suspended since it was created.
-        // `main_thread_handle` is std's since 1.100, the toolchain `rust-toolchain.toml` pins; the workspace's
-        // `rust-version` (1.96) is older — the safe way to the suspended child's thread is this one call.
-        #[allow(clippy::incompatible_msrv)]
         let resumed = unsafe { ResumeThread(child.main_thread_handle().as_raw_handle()) };
         if resumed == u32::MAX {
             return Err(io::Error::last_os_error());
