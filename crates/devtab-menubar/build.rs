@@ -1,42 +1,92 @@
-//! Draws the menu bar's template image from `packaging/icons/companion-macos-template.svg` into the build's output
-//! folder, as raw RGBA pixels the program includes: 44 by 44 pixels, which the status item shows as 22 points at
-//! twice the resolution (the height of the menu bar). The 24-unit drawing takes 36 of them, centred, so that its
-//! plate (21 units) is about 16 points, the weight Apple's guidelines give a menu bar icon. As a template, only the
-//! alpha counts: macOS paints it for the light and the dark menu bar.
+//! Draws the status item's images from `packaging/icons/` into the build's output folder, as raw RGBA pixels the
+//! program includes; which ones depends on the system the program is built for:
+//!
+//! * **macOS** — the template image `companion-macos-template.svg`, 44 by 44 pixels, which the status item shows as
+//!   22 points at twice the resolution (the height of the menu bar). The 24-unit drawing takes 36 of them, centred,
+//!   so that its plate (21 units) is about 16 points, the weight Apple's guidelines give a menu bar icon. As a
+//!   template, only the alpha counts: macOS paints it for the light and the dark menu bar.
+//! * **Linux** — the colour icons `companion-tray.svg` (the companion answers) and `companion-tray-offline.svg` (it
+//!   does not), 32 by 32 pixels: the `StatusNotifierItem` hands the pixels to the desktop's tray, which scales them to
+//!   its panel (16 pixels at 1x, 32 at 2x).
+//! * **Windows** — the same two drawings at each size the notification area asks for at a common scale (16 pixels
+//!   at 100 %, 20, 24, 32 and 40 at 250 %): the program picks the one the system's small-icon size names.
+//!
+//! The colour drawings fill their 24 units edge to edge; their plate already leaves a margin of 1.5 units.
 
 #![forbid(unsafe_code)]
 
 use std::path::Path;
 
-/// The image's side in pixels, and the drawing's inside it.
-const SIZE: u32 = 44;
-const SIDE: f32 = 36.0;
+/// The macOS template's side in pixels, and the drawing's inside it.
+const TEMPLATE_SIZE: u32 = 44;
+const TEMPLATE_SIDE: f32 = 36.0;
+/// The sides of the colour icons for Linux and for Windows.
+const LINUX_SIDES: &[u32] = &[32];
+const WINDOWS_SIDES: &[u32] = &[16, 20, 24, 32, 40];
 
 fn main() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
-    let source = Path::new(&manifest).join("../../packaging/icons/companion-macos-template.svg");
+    let icons = Path::new(&manifest).join("../../packaging/icons");
+    let out = std::env::var("OUT_DIR").unwrap_or_default();
+    let out = Path::new(&out);
+    let system = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if system == "macos" {
+        let tree = read(&icons.join("companion-macos-template.svg"));
+        write(
+            &out.join("template-44.rgba"),
+            &draw(&tree, TEMPLATE_SIZE, TEMPLATE_SIDE),
+        );
+        return;
+    }
+    let sides = if system == "windows" {
+        WINDOWS_SIDES
+    } else {
+        LINUX_SIDES
+    };
+    for (name, file) in [
+        ("lit", "companion-tray.svg"),
+        ("dim", "companion-tray-offline.svg"),
+    ] {
+        let tree = read(&icons.join(file));
+        for &side in sides {
+            #[allow(clippy::cast_precision_loss)] // at most 40
+            let pixels = draw(&tree, side, side as f32);
+            write(&out.join(format!("tray-{name}-{side}.rgba")), &pixels);
+        }
+    }
+}
+
+fn read(source: &Path) -> resvg::usvg::Tree {
     println!("cargo::rerun-if-changed={}", source.display());
-    let svg = std::fs::read_to_string(&source).unwrap_or_else(|e| {
+    let svg = std::fs::read_to_string(source).unwrap_or_else(|e| {
         panic!("{}: {e}", source.display());
     });
-    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
-        .unwrap_or_else(|e| panic!("{}: {e}", source.display()));
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(SIZE, SIZE).unwrap_or_else(|| panic!("empty"));
-    #[allow(clippy::cast_precision_loss)] // 44
-    let offset = (SIZE as f32 - SIDE) / 2.0;
-    let scale = SIDE / tree.size().width().max(tree.size().height());
+    resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
+        .unwrap_or_else(|e| panic!("{}: {e}", source.display()))
+}
+
+/// The drawing scaled to `side` pixels, centred in a square of `square` pixels, as straight (not premultiplied)
+/// RGBA.
+fn draw(tree: &resvg::usvg::Tree, square: u32, side: f32) -> Vec<u8> {
+    let mut pixmap =
+        resvg::tiny_skia::Pixmap::new(square, square).unwrap_or_else(|| panic!("empty"));
+    #[allow(clippy::cast_precision_loss)] // at most 44
+    let offset = (square as f32 - side) / 2.0;
+    let scale = side / tree.size().width().max(tree.size().height());
     let transform =
         resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(offset, offset);
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    resvg::render(tree, transform, &mut pixmap.as_mut());
     // tiny-skia keeps premultiplied alpha; the icon wants it straight.
-    let rgba: Vec<u8> = pixmap
+    pixmap
         .pixels()
         .iter()
         .flat_map(|p| {
             let c = p.demultiply();
             [c.red(), c.green(), c.blue(), c.alpha()]
         })
-        .collect();
-    let out = Path::new(&std::env::var("OUT_DIR").unwrap_or_default()).join("template-44.rgba");
-    std::fs::write(&out, rgba).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+        .collect()
+}
+
+fn write(path: &Path, pixels: &[u8]) {
+    std::fs::write(path, pixels).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }

@@ -154,9 +154,11 @@ pub const NATIVE_HOSTS_IN_REGISTRY: &[(&str, &str)] = &[
 /// The folder that holds the host manifest on this system: the state folder's own (the registry names the file, so
 /// it is not inside a browser's profile).
 pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
-/// The menu bar program relative to the folder of the companion's binaries. Windows has no menu bar program yet
-/// (the tray icon is a later step): `devtab menubar` says so instead of starting anything.
+/// The menu bar program relative to the folder of the companion's binaries: on Windows its icon is in the
+/// notification area, and the program is started by its own task of the Task Scheduler.
 pub const MENU_BAR_IN_BIN: &str = "devtab-menubar.exe";
+/// Where the menu bar program's icon is, as the person reads it.
+pub const MENU_BAR_PLACE: &str = "notification area";
 /// Folders the system guards from a program in the background: none by default on Windows (Controlled folder
 /// access, when the person turns it on, guards Documents, Pictures and the Desktop from programs it does not know,
 /// and asks in its own notification, which the companion cannot tell beforehand).

@@ -268,12 +268,8 @@ mod alternative {
     }
 }
 
-/// Milliseconds since the epoch.
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
+/// Milliseconds since the epoch (the crate's, kept here for the alternative's look).
+pub use crate::now_ms;
 
 /// The system's notifications, from the application bundle.
 pub struct Notifier {
@@ -385,6 +381,7 @@ pub fn open_folder(path: &Path) -> bool {
 }
 
 /// Dims the status item while the supervisor does not answer: the same template, as the system draws a disabled one.
+#[cfg(feature = "gpui")]
 pub fn dim(tray: &tray_icon::TrayIcon, dimmed: bool) {
     if let Some(mtm) = MainThreadMarker::new()
         && let Some(button) = tray.ns_status_item().and_then(|item| item.button(mtm))

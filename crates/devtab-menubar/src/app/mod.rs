@@ -1,6 +1,7 @@
-//! The menu bar program as a GPUI application (feature `gpui`, the default; D57): no Dock icon (`LSUIElement` in the
-//! bundle; GPUI's headless windowing, which is the `Accessory` policy, when run bare), the status item and its menu
-//! inside GPUI's loop, a settings window, and the system-wide shortcuts "open a file" and "new scratch".
+//! The menu bar program as a GPUI application (feature `gpui`, the default; D57) on macOS, Linux and Windows: the
+//! status item and its menu inside GPUI's loop (the menu bar's on macOS, without a Dock icon; the tray's on Linux and
+//! Windows), a settings window, and the system-wide shortcuts "open a file" and "new scratch". What it needs of each
+//! system beyond GPUI is [`system`]'s; nothing else here names a system.
 //!
 //! The menu, its words and its requests are the ones the alternative implementation has (`model`, `worker`,
 //! `client`): every half second the main thread looks at what the worker found ([`Shared`]), redraws the menu when
@@ -8,11 +9,12 @@
 //! of GPUI in scope, so the callback sends the choice on a channel and the acting happens in GPUI's loop.
 //!
 //! "Open File in DevTab.Dev…" — from the menu or the shortcut, whatever application is in front, Chrome with the
-//! page too — remembers the application in front, brings the program forward (`activateIgnoringOtherApps`, which
-//! macOS 14 and later still grant a program the person just pressed a key for), and shows the system's window to
-//! choose one file (`cocoa::FilePanel`, an `NSOpenPanel` that also comes over a full-screen browser). Cancel gives
-//! the keyboard back to the application that had it. A file chosen goes to the worker: it yields the activation to
-//! the browser the page is expected in, then sends the request `devtab open <file>` sends, so the supervisor applies
+//! page too — remembers the application in front (macOS), brings the program forward (`activateIgnoringOtherApps`,
+//! which macOS 14 and later still grant a program the person just pressed a key for), and shows the system's window
+//! to choose one file ([`system::FilePanel`]: an `NSOpenPanel` that also comes over a full-screen browser on macOS,
+//! the desktop's file chooser through xdg-desktop-portal on Linux, `IFileOpenDialog` on Windows). Cancel gives the
+//! keyboard back to the application that had it. A file chosen goes to the worker: it lets the browser the page is
+//! expected in come in front ([`system::yield_to`]), then sends the request `devtab open <file>` sends, so the supervisor applies
 //! the same rules of open files and does the same when no page is open (tells the page, or starts the browser, or
 //! notifies). Which window, profile and tab the page opens in is the supervisor's and the extension's, as for
 //! `devtab open`. A second press while the window is open brings it in front.
@@ -21,19 +23,20 @@
 //! activation on), and the worker yields the activation to the browser the page is expected in, then sends the
 //! request `devtab scratch new` sends: the supervisor makes an empty scratch on disk and starts the page on it.
 
+#[cfg(not(target_os = "macos"))]
+pub mod about;
 pub mod hotkey;
 pub mod keys;
 pub mod recorder;
 pub mod settings;
+pub mod system;
 
-use crate::cocoa::{self, Notifier};
 use crate::model::{self, Action, Shown};
 use crate::worker::{self, Job, Shared};
-use crate::{TEMPLATE, TEMPLATE_SIDE};
 use devtab_companion_api::admin::Notice;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::menubar::{Hotkey, MenuBarSettings, Shortcut, ShortcutAction};
-use gpui::{App, AppContext as _, Entity, Global, QuitMode, WindowingRequest};
+use gpui::{App, AppContext as _, Entity, Global, QuitMode};
 use hotkey::{Registrar, Registration};
 use muda::accelerator::Accelerator;
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -42,7 +45,8 @@ use std::process::ExitCode;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use system::{FilePanel, Notifier};
+use tray_icon::{TrayIcon, TrayIconBuilder};
 
 /// How often the main thread looks at what the worker found.
 const LOOK: Duration = Duration::from_millis(500);
@@ -117,6 +121,7 @@ impl Shortcuts {
             .iter()
             .map(|a| (*a, self.chord(*a)))
             .collect();
+        let missing = missing(cx);
         self.registrations = match registrar(cx) {
             Some(registrar) => registrar.assign(&wanted),
             None => wanted
@@ -127,7 +132,7 @@ impl Shortcuts {
                         if chord.is_none() {
                             Registration::Unset
                         } else {
-                            Registration::Unavailable
+                            Registration::Unavailable(missing.clone())
                         },
                     )
                 })
@@ -144,17 +149,26 @@ impl Shortcuts {
     }
 }
 
-/// The registrar, on the main thread; `None` when the system gave none.
-struct Hotkeys(Option<Registrar>);
+/// The registrar, on the main thread; `None` when the system gave none, and then why (its words).
+struct Hotkeys {
+    registrar: Option<Registrar>,
+    missing: String,
+}
 
 impl Global for Hotkeys {}
 
 fn registrar(cx: &mut App) -> Option<&mut Registrar> {
     if cx.has_global::<Hotkeys>() {
-        cx.global_mut::<Hotkeys>().0.as_mut()
+        cx.global_mut::<Hotkeys>().registrar.as_mut()
     } else {
         None
     }
+}
+
+/// Why there is no registrar.
+fn missing(cx: &App) -> String {
+    cx.try_global::<Hotkeys>()
+        .map_or_else(|| system::NO_REGISTRAR.to_owned(), |h| h.missing.clone())
 }
 
 /// What the main thread keeps between looks.
@@ -166,7 +180,7 @@ struct Bar {
 
 /// The window to choose a file, while it is open.
 #[derive(Default)]
-struct Choosing(Option<cocoa::FilePanel>);
+struct Choosing(Option<FilePanel>);
 
 impl Global for Choosing {}
 
@@ -192,12 +206,11 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
             worker::run(&layout, &received, &shared, &yield_to);
         });
     }
-    gpui_platform::application()
-        // No Dock icon and no menu of its own, also run bare: the `Accessory` policy, before the loop starts.
-        .with_windowing(WindowingRequest::Headless)
+    system::application()
         // Closing the settings window leaves the program running; Quit ends it.
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
+            system::started(cx);
             gpui_component::init(cx);
             gpui_component::Theme::sync_system_appearance(None, cx);
 
@@ -212,7 +225,18 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
                 ),
             };
             let (presses_tx, presses) = async_channel::unbounded::<ShortcutAction>();
-            cx.set_global(Hotkeys(Registrar::install(presses_tx)));
+            // No registrar where the desktop gives a program no system-wide shortcuts (Wayland), and then why.
+            let hotkeys = match system::shortcuts_unavailable(cx) {
+                Some(missing) => Hotkeys {
+                    registrar: None,
+                    missing,
+                },
+                None => Hotkeys {
+                    registrar: Registrar::install(presses_tx),
+                    missing: system::NO_REGISTRAR.to_owned(),
+                },
+            };
+            cx.set_global(hotkeys);
             cx.set_global(Choosing::default());
             let shortcuts = cx.new(|cx| {
                 let mut s = Shortcuts {
@@ -236,7 +260,7 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
             let bar = std::rc::Rc::new(std::cell::RefCell::new(Bar {
                 tray: None,
                 drawn: None,
-                notifier: Notifier::new(),
+                notifier: Notifier::new(cx),
             }));
 
             // The looks.
@@ -274,7 +298,7 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
             // The yields of activation the worker asks for.
             cx.spawn(async move |_| {
                 while let Ok((bundle, done)) = yields.recv().await {
-                    cocoa::yield_to(&bundle);
+                    system::yield_to(&bundle);
                     let _ = done.send(());
                 }
             })
@@ -321,14 +345,14 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
     }
     for notice in &notices {
         match &bar.notifier {
-            Some(n) => n.post(notice),
+            Some(n) => n.post(notice, cx),
             None => eprintln!(
                 "devtab-menubar: a notification (not shown outside the application bundle): {}: {}",
                 notice.title, notice.body
             ),
         }
     }
-    let shown = model::shown(&link, cocoa::now_ms(), true);
+    let shown = model::shown(&link, crate::now_ms(), true);
     // The shortcuts beside "Open File…" and "New Scratch", while the system delivers them.
     let hints: Vec<(Action, String)> = {
         let s = shortcuts.read(cx);
@@ -349,37 +373,30 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
     false
 }
 
-/// Puts the menu, the tooltip and the icon's look in the menu bar (the status item is made the first time).
+/// Puts the menu, the tooltip and the icon's look in the menu bar or the tray (the status item is made the first
+/// time, with the system's image).
 fn draw(bar: &mut Bar, shown: &Shown, hints: &[(Action, String)]) {
     let menu = menu(shown, hints);
     if let Some(tray) = bar.tray.as_ref() {
         tray.set_menu(Some(Box::new(menu)));
         let _ = tray.set_tooltip(Some(&shown.tooltip));
     } else {
-        let icon = match Icon::from_rgba(TEMPLATE.to_vec(), TEMPLATE_SIDE, TEMPLATE_SIDE) {
-            Ok(icon) => icon,
-            Err(e) => {
-                eprintln!("devtab-menubar: the menu bar's image cannot be used: {e}");
-                return;
-            }
-        };
-        match TrayIconBuilder::new()
+        let builder = TrayIconBuilder::new()
             .with_id("dev.devtab.menubar")
-            .with_icon_templated(icon)
             .with_tooltip(&shown.tooltip)
-            .with_menu(Box::new(menu))
-            .build()
-        {
+            .with_menu(Box::new(menu));
+        match system::new_tray(builder) {
             Ok(t) => bar.tray = Some(t),
             Err(e) => {
-                eprintln!("devtab-menubar: the status item cannot be made: {e}");
+                eprintln!("devtab-menubar: {e}");
                 return;
             }
         }
     }
-    // Dimmed while the supervisor does not answer: the same template, as the system draws a disabled one.
+    // Dimmed while the supervisor does not answer (macOS: the template as the system draws a disabled one;
+    // elsewhere: the grey icon).
     if let Some(tray) = bar.tray.as_ref() {
-        cocoa::dim(tray, !shown.connected);
+        system::dim(tray, !shown.connected);
     }
 }
 
@@ -419,13 +436,9 @@ fn chosen(
     cx: &mut App,
 ) {
     match action {
-        Action::About => {
-            if let Some(mtm) = objc2::MainThreadMarker::new() {
-                cocoa::about(mtm);
-            }
-        }
+        Action::About => system::about(cx),
         Action::OpenLogs => {
-            if !cocoa::open_folder(logs) {
+            if !system::open_folder(logs, cx) {
                 tell(shared, "The companion has written no logs yet.");
             }
         }
@@ -470,7 +483,7 @@ fn new_scratch(jobs: &Sender<Job>, shared: &Mutex<Shared>, cx: &App) {
 /// "Open File in DevTab.Dev…": the application in front remembered, the program forward, the system's window to
 /// choose one file; Cancel gives the keyboard back, a file goes to the worker, which sends it as `devtab open` does.
 /// Without the companion running there is nothing to open it: said at once, before the window.
-fn open_file(jobs: &Sender<Job>, shared: &Mutex<Shared>, cx: &mut App) {
+fn open_file(jobs: &Sender<Job>, shared: &Arc<Mutex<Shared>>, cx: &mut App) {
     if let Some(panel) = cx.global::<Choosing>().0.as_ref() {
         cx.activate(true);
         panel.front();
@@ -483,11 +496,11 @@ fn open_file(jobs: &Sender<Job>, shared: &Mutex<Shared>, cx: &mut App) {
         );
         return;
     }
-    let previous = cocoa::frontmost();
+    let previous = system::frontmost();
     // A program without a Dock icon is never active by itself; the window must come in front of the browser.
     cx.activate(true);
-    let (answer, answered) = async_channel::bounded::<Option<PathBuf>>(1);
-    let panel = cocoa::FilePanel::show("Open in DevTab.Dev", move |file| {
+    let (answer, answered) = async_channel::bounded::<system::Chosen>(1);
+    let panel = FilePanel::show("Open in DevTab.Dev", false, cx, move |file| {
         let _ = answer.try_send(file);
     });
     let Some(panel) = panel else {
@@ -496,17 +509,26 @@ fn open_file(jobs: &Sender<Job>, shared: &Mutex<Shared>, cx: &mut App) {
     };
     cx.set_global(Choosing(Some(panel)));
     let jobs = jobs.clone();
+    let shared = shared.clone();
     cx.spawn(async move |cx| {
-        let file = answered.recv().await.ok().flatten();
+        let file = answered.recv().await.unwrap_or(Ok(None));
         cx.update(|cx| cx.set_global(Choosing(None)));
         match file {
-            Some(file) => {
+            Ok(Some(file)) => {
                 let _ = jobs.send(Job::Open(file));
             }
-            None => {
+            Ok(None) => {
                 if let Some(previous) = previous {
-                    cocoa::give_back(&previous);
+                    system::give_back(&previous);
                 }
+            }
+            Err(why) => {
+                eprintln!("devtab-menubar: the window to choose a file could not be shown: {why}");
+                tell(
+                    &shared,
+                    "The system's window to choose a file could not be shown: `devtab open <file>`, in a \
+                     terminal, opens one.",
+                );
             }
         }
     })

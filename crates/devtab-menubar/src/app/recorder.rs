@@ -19,7 +19,7 @@
 
 use crate::app::hotkey::{self, Meaning};
 use crate::app::keys::{self, Keys};
-use devtab_companion_api::menubar::{Hotkey, Key, Named};
+use devtab_companion_api::menubar::{Hotkey, Key, Named, System};
 use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Keystroke,
@@ -59,6 +59,15 @@ enum Phase {
 enum Note {
     NeedsModifier,
     Unrecordable,
+}
+
+/// What the field says to a key pressed with Alt or Shift only, in this system's names of the keys.
+fn needs_modifier() -> SharedString {
+    if System::CURRENT == System::MacOs {
+        return "Hold ⌘ or ⌃ with the key (⌥ or Shift alone are not enough).".into();
+    }
+    let [control, alt, shift, key] = System::CURRENT.modifier_names();
+    format!("Hold {control} or {key} with the key ({alt} or {shift} alone are not enough).").into()
 }
 
 /// The field.
@@ -327,10 +336,10 @@ impl Render for Recorder {
 
         let note = self.note.map(|note| {
             div().text_sm().text_color(danger).child(match note {
-                Note::NeedsModifier => {
-                    "Hold ⌘ or ⌃ with the key (⌥ or Shift alone are not enough)."
+                Note::NeedsModifier => needs_modifier(),
+                Note::Unrecordable => {
+                    SharedString::from("This key cannot be used for a shortcut: choose another.")
                 }
-                Note::Unrecordable => "This key cannot be used for a shortcut: choose another.",
             })
         });
 

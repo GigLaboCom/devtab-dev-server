@@ -1,6 +1,6 @@
 //! What the companion's three programs need to know about the operating system that is data rather than a system
 //! call: where the state lives under the home folder, where the service manager's agent file goes and the program
-//! that asks it to start the supervisor, where the menu bar program sits in its bundle, the browsers' bundle identifiers, where browsers look for Native Messaging hosts, the folders the system guards from a program in the background. The system calls are behind
+//! that asks it to start the supervisor, where the menu bar program sits (in its bundle on macOS) and where its icon is, the browsers' bundle identifiers, where browsers look for Native Messaging hosts, the folders the system guards from a program in the background. The system calls are behind
 //! the supervisor's own boundary (`devtabd`'s `sys`). One implementation per system: `macos.rs`, `linux.rs` and
 //! `windows.rs`.
 //!
@@ -27,9 +27,9 @@ use windows as imp;
 
 pub use imp::{
     AGENT_DIR_IN_HOME, AGENT_KIND, BROWSER_PROFILES_IN_HOME, BROWSERS, FILE_MANAGER,
-    MENU_BAR_IN_BIN, NATIVE_HOSTS_DIR, OPEN_WITH_MENU, SERVICE_MANAGER, SERVICE_MANAGER_NAME,
-    SERVICE_TOOL, STATE_IN_HOME, SYSTEM_GUARDED, SYSTEM_GUARDED_IN_HOME, agent_file_name,
-    browser_bundle_id, service_commands,
+    MENU_BAR_IN_BIN, MENU_BAR_PLACE, NATIVE_HOSTS_DIR, OPEN_WITH_MENU, SERVICE_MANAGER,
+    SERVICE_MANAGER_NAME, SERVICE_TOOL, STATE_IN_HOME, SYSTEM_GUARDED, SYSTEM_GUARDED_IN_HOME,
+    agent_file_name, browser_bundle_id, service_commands,
 };
 
 #[cfg(unix)]

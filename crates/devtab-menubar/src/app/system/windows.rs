@@ -1,0 +1,109 @@
+//! Windows: GPUI's application, the icon in the notification area (`tray-icon`, the shell's `Shell_NotifyIcon`), the
+//! shortcuts through `RegisterHotKey` (`global-hotkey`), both on the main thread, whose messages GPUI's loop
+//! dispatches; the few calls neither makes are `win32`'s.
+
+use crate::win32;
+use gpui::App;
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+/// The program, in a sentence of the settings window, and what the person's machine is called there.
+pub const PROGRAM: &str = "DevTab.Dev's tray program";
+pub const MACHINE: &str = "computer";
+/// Why there are no system-wide shortcuts when the system gave the program no registrar.
+pub const NO_REGISTRAR: &str = "Windows gave the program no system-wide shortcuts";
+
+/// The program's AppUserModelID: the name Windows shows its notifications under ("DevTab.Dev"). GPUI writes it the
+/// first time it posts one, as Windows wants for a program without a Start menu shortcut:
+/// `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar` (`DisplayName`); `devtab menubar off` removes it.
+pub const APP_ID: &str = devtab_companion_api::MENU_BAR_LAUNCHD_LABEL;
+
+/// The colour icons at the notification area's sizes (`build.rs`): lit while the companion answers, grey when it
+/// does not.
+const SIDES: [u32; 5] = [16, 20, 24, 32, 40];
+static LIT: [&[u8]; 5] = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-16.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-20.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-24.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-32.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-40.rgba")),
+];
+static DIM: [&[u8]; 5] = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-16.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-20.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-24.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-32.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-40.rgba")),
+];
+
+/// GPUI's application.
+pub fn application() -> gpui::Application {
+    gpui_platform::application()
+}
+
+/// Once the loop runs: the identity the notifications come under.
+pub fn started(cx: &mut App) {
+    cx.set_app_identity(APP_ID, "DevTab.Dev");
+}
+
+/// Which of [`SIDES`] to draw for the system's small-icon size: the smallest at least that large (the shell
+/// shrinks it a little rather than stretching a smaller one), else the largest.
+fn side_for(wanted: u32) -> usize {
+    SIDES
+        .iter()
+        .position(|&side| side >= wanted)
+        .unwrap_or(SIDES.len() - 1)
+}
+
+fn icon(lit: bool) -> Result<Icon, String> {
+    let at = side_for(win32::small_icon_side().max(16));
+    let pixels = if lit { LIT[at] } else { DIM[at] };
+    Icon::from_rgba(pixels.to_vec(), SIDES[at], SIDES[at])
+        .map_err(|e| format!("the notification area's image cannot be used: {e}"))
+}
+
+/// The icon in the notification area, lit. Started before the taskbar (at sign-in), `tray-icon` adds it when the
+/// taskbar comes (`TaskbarCreated`), and again after Explorer restarts.
+pub fn new_tray(builder: TrayIconBuilder) -> Result<TrayIcon, String> {
+    builder
+        .with_icon(icon(true)?)
+        .build()
+        .map_err(|e| format!("the notification area's icon cannot be made: {e}"))
+}
+
+/// The grey icon while the supervisor does not answer, the lit one when it does.
+pub fn dim(tray: &TrayIcon, dimmed: bool) {
+    if let Ok(icon) = icon(!dimmed) {
+        let _ = tray.set_icon(Some(icon));
+    }
+}
+
+/// Lets the browser bring its window to the foreground once the page asks: the program is in front right after its
+/// window to choose a file or the shortcut's press, and only that process may hand the right on.
+pub fn yield_to(_bundle: &str) {
+    win32::allow_foreground();
+}
+
+/// No reason against a registrar: `RegisterHotKey` needs no permission.
+pub fn shortcuts_unavailable(_cx: &App) -> Option<String> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_icon_is_the_smallest_drawing_at_least_as_large_as_the_system_asks() {
+        assert_eq!(SIDES[side_for(16)], 16);
+        assert_eq!(SIDES[side_for(18)], 20);
+        assert_eq!(SIDES[side_for(24)], 24);
+        assert_eq!(SIDES[side_for(32)], 32);
+        assert_eq!(SIDES[side_for(64)], 40);
+        for (lit, dim) in LIT.iter().zip(DIM.iter()) {
+            assert_eq!(lit.len(), dim.len());
+        }
+        for (at, side) in SIDES.iter().enumerate() {
+            assert_eq!(LIT[at].len(), (side * side * 4) as usize);
+        }
+    }
+}

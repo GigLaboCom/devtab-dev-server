@@ -10,7 +10,7 @@
 use crate::app::Shortcuts;
 use crate::app::hotkey::Registration;
 use crate::app::recorder::{Recorder, RecorderEvent};
-use crate::cocoa;
+use crate::app::system::{self, FilePanel};
 use crate::worker::{self, Folder, FolderJob, Job, Shared};
 use devtab_companion_api::menubar::{Shortcut, ShortcutAction, known_use};
 use devtab_companion_api::scratch::{ScratchDirShown, ScratchDirSource};
@@ -94,7 +94,7 @@ pub struct SettingsView {
     folder_failed: Option<String>,
     folder_seen: u64,
     folder_busy: bool,
-    choosing: Option<cocoa::FilePanel>,
+    choosing: Option<FilePanel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -213,8 +213,8 @@ impl SettingsView {
             panel.front();
             return;
         }
-        let (answer, answered) = async_channel::bounded::<Option<std::path::PathBuf>>(1);
-        let Some(panel) = cocoa::FilePanel::show_folder("Use for Scratches", move |dir| {
+        let (answer, answered) = async_channel::bounded::<system::Chosen>(1);
+        let Some(panel) = FilePanel::show("Use for Scratches", true, cx, move |dir| {
             let _ = answer.try_send(dir);
         }) else {
             self.folder_failed = Some("The window to choose a folder could not be made.".into());
@@ -223,12 +223,18 @@ impl SettingsView {
         };
         self.choosing = Some(panel);
         cx.spawn(async move |this, cx| {
-            let dir = answered.recv().await.ok().flatten();
+            let dir = answered.recv().await.unwrap_or(Ok(None));
             let _ = this.update(cx, |view, cx| {
                 view.choosing = None;
                 match dir {
-                    Some(dir) => view.send_folder(FolderJob::Set(dir), cx),
-                    None => cx.notify(),
+                    Ok(Some(dir)) => view.send_folder(FolderJob::Set(dir), cx),
+                    Ok(None) => cx.notify(),
+                    Err(why) => {
+                        view.folder_failed = Some(format!(
+                            "The window to choose a folder could not be shown: {why}"
+                        ));
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -344,7 +350,7 @@ impl SettingsView {
         let registration = s.registration(action);
         let status_color = match registration {
             Registration::Registered => success,
-            Registration::Refused(_) | Registration::Unavailable => danger,
+            Registration::Refused(_) | Registration::Unavailable(_) => danger,
             Registration::Unset | Registration::Paused => muted,
         };
         let status: SharedString = registration.sentence().into();
@@ -473,9 +479,10 @@ impl Render for SettingsView {
                 v_flex()
                     .gap_1()
                     .child(div().text_lg().child("Shortcuts"))
-                    .child(div().text_sm().text_color(muted).child(
-                        "System-wide: they work in every application, Chrome too, while the menu bar program runs.",
-                    )),
+                    .child(div().text_sm().text_color(muted).child(SharedString::from(format!(
+                        "System-wide: they work in every application, Chrome too, while {} runs.",
+                        system::PROGRAM
+                    )))),
             )
             .children(sections)
             .children(problem.map(|t| div().text_sm().text_color(danger).child(t)))
@@ -483,7 +490,10 @@ impl Render for SettingsView {
                 div()
                     .text_xs()
                     .text_color(muted)
-                    .child("Kept for this user of the Mac; `devtab menubar status` shows them."),
+                    .child(SharedString::from(format!(
+                        "Kept for this user of the {}; `devtab menubar status` shows them.",
+                        system::MACHINE
+                    ))),
             )
             .child(self.folder_section(cx))
     }
