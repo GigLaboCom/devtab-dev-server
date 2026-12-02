@@ -2423,9 +2423,16 @@ fn menu_bar_shortcuts(layout: &Layout) -> Vec<String> {
                 }
                 Shortcut::Set(chord) => format!("{} ({chord}): {label}", chord.symbols()),
                 Shortcut::Off => format!("none (cleared in Settings): {label}"),
-                Shortcut::Unreadable(raw) => format!(
-                    "none: {raw:?} in {file} is not a shortcut (Settings records one): {label}"
-                ),
+                Shortcut::Unreadable(raw) => {
+                    let why = settings
+                        .shortcut(action)
+                        .problem()
+                        .map(|why| format!(" ({why})"))
+                        .unwrap_or_default();
+                    format!(
+                        "none: {raw:?} in {file} is not a shortcut{why} (Settings records one): {label}"
+                    )
+                }
             };
             let shadowed = settings
                 .shortcut(action)

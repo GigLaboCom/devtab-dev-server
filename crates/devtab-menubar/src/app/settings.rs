@@ -361,9 +361,14 @@ impl SettingsView {
             )
         });
         let unreadable = match &setting {
-            Shortcut::Unreadable(raw) => Some(SharedString::from(format!(
-                "The settings file holds \"{raw}\", which is not a shortcut this program can use."
-            ))),
+            Shortcut::Unreadable(raw) => Some(SharedString::from(match setting.problem() {
+                Some(why) => format!(
+                    "The settings file holds \"{raw}\", which is not a shortcut this program can use: {why}."
+                ),
+                None => format!(
+                    "The settings file holds \"{raw}\", which is not a shortcut this program can use."
+                ),
+            })),
             _ => None,
         };
         let is_default = setting == Shortcut::Default;

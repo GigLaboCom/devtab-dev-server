@@ -5,24 +5,26 @@
 //! Origin: adapted from the keys painter of an earlier GPUI menu bar application by the same author (FSL-1.1-ALv2), carried
 //! here under this repository's licence.
 
+use devtab_companion_api::menubar::System;
 use gpui::prelude::*;
 use gpui::{App, Keystroke, Modifiers, SharedString, Window, div, relative};
 use gpui_component::ActiveTheme as _;
 use gpui_component::kbd::Kbd;
 
-/// One shortcut for a person: the platform's order (⌃⌥⇧⌘ on macOS), the key in `Kbd`'s spelling, `divider` between.
+/// One shortcut for a person: the system's names and order (⌃⌥⇧⌘ on macOS, Ctrl Alt Shift Super on Linux), the key in
+/// `Kbd`'s spelling, `divider` between.
 /// An empty key is the modifiers alone, which the field shows while they are held.
 pub fn spelled(stroke: &Keystroke, divider: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
-    let mac = cfg!(target_os = "macos");
-    for (on, macos, other) in [
-        (stroke.modifiers.control, "⌃", "Ctrl"),
-        (stroke.modifiers.alt, "⌥", "Alt"),
-        (stroke.modifiers.shift, "⇧", "Shift"),
-        (stroke.modifiers.platform, "⌘", "Win"),
-    ] {
+    let held = [
+        stroke.modifiers.control,
+        stroke.modifiers.alt,
+        stroke.modifiers.shift,
+        stroke.modifiers.platform,
+    ];
+    for (on, name) in held.into_iter().zip(System::CURRENT.modifier_names()) {
         if on {
-            parts.push(if mac { macos } else { other }.to_owned());
+            parts.push(name.to_owned());
         }
     }
     if !stroke.key.is_empty() {

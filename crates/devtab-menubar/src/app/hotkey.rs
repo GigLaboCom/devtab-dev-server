@@ -1,10 +1,10 @@
 //! The system-wide shortcuts (Open File, New Scratch): what a keystroke means while the settings window records one,
 //! and the registration with the system.
 //!
-//! The shortcut itself — its file spelling (`CmdOrCtrl+Ctrl+Alt+O`), its keys, the rule that it needs a modifier
-//! other than Shift — is `devtab_companion_api::menubar`, which `devtab menubar status` reads too. Here is what needs
-//! GPUI or the system: the keystroke the window hears (a *character*: GPUI reports ⇧7 as `&` with Shift folded in,
-//! and [`meaning`] folds it back out) and the registration (a key *position* plus modifier bits:
+//! The shortcut itself — its file spelling (`CmdOrCtrl+Ctrl+Alt+O` on macOS), its keys, the rule that it needs
+//! Control or the system key — is `devtab_companion_api::menubar`, which `devtab menubar status` reads too. Here is
+//! what needs GPUI or the system: the keystroke the window hears (a *character*: GPUI reports ⇧7 as `&` with Shift
+//! folded in, and [`meaning`] folds it back out) and the registration (a key *position* plus modifier bits:
 //! `global-hotkey` on macOS is Carbon's `RegisterEventHotKey`, which needs no Accessibility permission and is matched
 //! on the physical key, so a person on another layout presses the key they recorded).
 //!
@@ -35,19 +35,14 @@ pub enum Meaning {
     Unrecordable,
 }
 
-/// The modifiers GPUI reports, as the file spells them: ⌘ is `platform` on macOS and Ctrl is `control` elsewhere,
-/// both `command` here.
+/// The modifiers GPUI reports: the same four keys as a shortcut's, its `platform` being the system key (⌘ on macOS,
+/// Super or Win elsewhere).
 pub fn held(modifiers: &Modifiers) -> Hotkey {
-    let (command, control) = if cfg!(target_os = "macos") {
-        (modifiers.platform, modifiers.control)
-    } else {
-        (modifiers.control, false)
-    };
     Hotkey {
-        command,
-        control,
+        control: modifiers.control,
         alt: modifiers.alt,
         shift: modifiers.shift,
+        system: modifiers.platform,
         key: Key::Named(Named::Space),
     }
 }
@@ -62,7 +57,7 @@ pub fn meaning(keystroke: &Keystroke) -> Meaning {
         return Meaning::Modifier;
     }
     let mut chord = held(&keystroke.modifiers);
-    let bare = !(chord.command || chord.control || chord.alt || chord.shift);
+    let bare = !(chord.control || chord.alt || chord.shift || chord.system);
     if bare {
         match keystroke.key.as_str() {
             "escape" => return Meaning::Cancel,
@@ -86,14 +81,10 @@ pub fn meaning(keystroke: &Keystroke) -> Meaning {
 pub fn keystroke(chord: Hotkey) -> Keystroke {
     Keystroke {
         modifiers: Modifiers {
-            control: if cfg!(target_os = "macos") {
-                chord.control
-            } else {
-                chord.command
-            },
+            control: chord.control,
             alt: chord.alt,
             shift: chord.shift,
-            platform: cfg!(target_os = "macos") && chord.command,
+            platform: chord.system,
             function: false,
         },
         key: chord.key.keystroke_key(),
@@ -224,6 +215,7 @@ impl Registrar {
 #[allow(clippy::unwrap_used)] // test code
 mod tests {
     use super::*;
+    use devtab_companion_api::menubar::System;
 
     fn stroke(text: &'static str) -> Keystroke {
         Keystroke::parse(text).unwrap()
@@ -285,7 +277,8 @@ mod tests {
         }
     }
 
-    /// Every key the window can record is one the registrar and the menu's accelerator parse.
+    /// Every key the window can record is one the registrar and the menu's accelerator parse, in every system's
+    /// words (the crates read the same words on every system: `Ctrl`, `Alt`, `Shift`, `Super`, `CmdOrCtrl`).
     #[test]
     fn every_key_is_one_the_registrar_parses() {
         let mut keys: Vec<Key> = Named::ALL.into_iter().map(Key::Named).collect();
@@ -294,18 +287,20 @@ mod tests {
         keys.extend((1..=24).map(Key::Function));
         for key in keys {
             let chord = Hotkey {
-                command: true,
                 control: true,
                 alt: true,
                 shift: true,
+                system: true,
                 key,
             };
-            let text = chord.to_string();
-            assert!(text.parse::<HotKey>().is_ok(), "global-hotkey: {text}");
-            assert!(
-                text.parse::<muda::accelerator::Accelerator>().is_ok(),
-                "muda: {text}"
-            );
+            for system in System::ALL {
+                let text = chord.spelled_on(system);
+                assert!(text.parse::<HotKey>().is_ok(), "global-hotkey: {text}");
+                assert!(
+                    text.parse::<muda::accelerator::Accelerator>().is_ok(),
+                    "muda: {text}"
+                );
+            }
         }
     }
 }

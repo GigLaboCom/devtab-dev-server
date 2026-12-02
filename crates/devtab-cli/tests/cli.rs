@@ -1120,6 +1120,17 @@ fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bund
         cleared.contains("shortcut     none (cleared in Settings)"),
         "{cleared}"
     );
+    // A value naming one key twice (⌘ as CmdOrCtrl and as Super) is no shortcut, and the line says why.
+    std::fs::write(
+        &settings,
+        "[shortcuts]\nopen-file = \"CmdOrCtrl+Super+O\"\n",
+    )
+    .unwrap();
+    let doubled = text(&h.devtab(&["menubar", "status"], &h.home()));
+    assert!(
+        doubled.contains("is not a shortcut (\"CmdOrCtrl\" and \"Super\" are one key on macOS (⌘)"),
+        "{doubled}"
+    );
     // The same chord twice: the first action has it, the second says so.
     std::fs::write(
         &settings,

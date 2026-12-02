@@ -5,23 +5,40 @@
 //!
 //! # A shortcut, three spellings
 //!
-//! * **The file's** — `CmdOrCtrl+Alt+O`, the accelerator spelling of the tray's crates (`muda`, `global-hotkey`):
-//!   modifiers in a fixed order, then the key. Never localised and never the system's: `CmdOrCtrl` is ⌘ on macOS and
-//!   Ctrl elsewhere, so a file copied between systems names the same keys.
+//! * **The file's** — `CmdOrCtrl+Ctrl+Alt+O`, the accelerator spelling of the tray's crates (`muda`, `global-hotkey`):
+//!   modifiers in a fixed order, then the key. Never localised; the words are the system's ([`System`]).
 //! * **The window's** — the keystroke the window hears while it records, and the symbols it paints (⌥ ⌘ O): the
 //!   menu bar program's own (`devtab-menubar`).
 //! * **The system's** — a key position and modifier bits, which is what `global-hotkey` registers: on macOS Carbon's
 //!   `RegisterEventHotKey`, matched on the physical key, so a person on another layout presses the key they recorded.
 //!
+//! # The keys, on each system
+//!
+//! A [`Hotkey`] is the keys a person holds: Control, Alt, Shift and the system key (⌘ on macOS, Super on Linux, Win
+//! on Windows — GPUI's `platform`), and one more key. Every keyboard has those four, so the value means the same keys
+//! on every system; only the words of the file differ. In the file, `Ctrl` is Control, `Alt` (`Option`) is Alt,
+//! `Shift` is Shift and `Super` (`Cmd`, `Command`, `Meta`, `Win`) is the system key, on every system; `CmdOrCtrl` is
+//! ⌘ on macOS and Control elsewhere, the accelerator's word for "the key of copy and paste". macOS writes ⌘ as
+//! `CmdOrCtrl`, as it always has; Linux and Windows write Control as `Ctrl` and the system key as `Super`.
+//!
+//! **One key, two words.** On Linux and Windows `CmdOrCtrl` and `Ctrl` are one key, Control; on macOS `CmdOrCtrl` and
+//! `Super` are one key, ⌘. A value that names one key twice — `CmdOrCtrl+Ctrl+Alt+O`, written on a Mac, read on
+//! Linux — is not read as a shortcut there ([`NotAShortcut::SameKeyTwice`]): kept in the file, registered nowhere,
+//! and the settings window and `devtab menubar status` say why, so the person records it again. Folding the two words
+//! into one would quietly register other keys than the ones recorded (`Ctrl+Alt+O` for ⌃⌥⌘O), which may be another
+//! program's. A value that names `Ctrl` alone on Linux is Control, as it says.
+//!
 //! # What a shortcut needs
 //!
-//! ⌘ or ⌃ (Ctrl elsewhere): a system-wide `O` or `Shift+O` would take a letter away from every application, and
-//! since macOS 15 the system refuses a shortcut of ⌥ or ⌥⇧ alone to a program like this one. A shortcut Chrome, macOS
-//! or the DevTab.Dev page already uses is accepted but named ([`known_use`]): registered, it is taken from them in
-//! every application.
+//! Control or the system key: a system-wide `O` or `Shift+O` would take a letter away from every application, and
+//! since macOS 15 the system refuses a shortcut of ⌥ or ⌥⇧ alone to a program like this one. A shortcut Chrome, the
+//! system or the DevTab.Dev page already uses is accepted but named ([`known_use`]): registered, it is taken from them
+//! in every application.
 //!
 //! Origin: adapted from the shortcut value and its spellings of an earlier GPUI menu bar application by the same author (FSL-1.1-ALv2), carried
 //! here under this repository's licence.
+
+mod taken;
 
 use serde::Deserialize;
 use std::fmt;
@@ -30,27 +47,114 @@ use std::path::Path;
 /// The file's name in the state folder (`Layout::menu_bar_settings`).
 pub const MENU_BAR_SETTINGS: &str = "menubar.toml";
 
-/// The shortcut "Open File in DevTab.Dev…" until the person says otherwise: ⌃⌥⌘O on macOS (Ctrl+Alt+O elsewhere,
-/// where ⌃ and the command key are one). The ⌃⌥⌘ family takes nothing from the page (it never binds ⌃ on a Mac) nor
-/// from Chrome (none of its shortcuts on a Mac), and macOS uses only ⌃⌥⌘8, ⌃⌥⌘, and ⌃⌥⌘. of it. Not written to the file: an absent key is what means "nobody answered", so a later default follows a later build,
+/// The shortcut "Open File in DevTab.Dev…" until the person says otherwise: Control, Alt and the system key with O —
+/// ⌃⌥⌘O on macOS, Ctrl+Alt+Super+O on Linux, Ctrl+Alt+Win+O on Windows, the same three keys on every keyboard.
+///
+/// Three modifiers, so that nothing in use gives way: on macOS the ⌃⌥⌘ family takes nothing from the page (it never
+/// binds ⌃ on a Mac) nor from Chrome (none of its shortcuts on a Mac), and macOS uses only ⌃⌥⌘8, ⌃⌥⌘, and ⌃⌥⌘. of it.
+/// On Linux and Windows Control is the page's and Chrome's key, and Ctrl+Alt+Shift is the page's own family (its
+/// Ctrl+Alt+Shift+O and +N), so the third key is the system key: neither GNOME, KDE Plasma nor Windows has a default
+/// with Control, Alt and the system key together (KDE's one, Meta+Ctrl+Alt+Shift+Space, has four), Chrome and the
+/// page never bind the system key, and Windows's own Ctrl+Alt is `AltGr` on many layouts, which with the system key
+/// held types nothing. The shortcuts of those systems are the lists in `menubar/taken.rs`.
+///
+/// Not written to the file: an absent key is what means "nobody answered", so a later default follows a later build,
 /// and an empty value (the field cleared) is an answer that stays.
 pub const DEFAULT_OPEN_FILE: Hotkey = Hotkey {
-    command: true,
     control: true,
     alt: true,
     shift: false,
+    system: true,
     key: Key::Letter('o'),
 };
 
-/// The shortcut "New Scratch" until the person says otherwise: ⌃⌥⌘N, of the same family as [`DEFAULT_OPEN_FILE`]
-/// and as free (Chrome's split view is ⌥⌘N, without ⌃; the page's new scratch is ⌥⇧⌘N).
+/// The shortcut "New Scratch" until the person says otherwise: Control, Alt and the system key with N (⌃⌥⌘N,
+/// Ctrl+Alt+Super+N, Ctrl+Alt+Win+N), of the same family as [`DEFAULT_OPEN_FILE`] and as free (Chrome's split view on
+/// a Mac is ⌥⌘N, without ⌃; the page's new scratch is ⌥⇧⌘N, Ctrl+Alt+Shift+N elsewhere).
 pub const DEFAULT_NEW_SCRATCH: Hotkey = Hotkey {
-    command: true,
     control: true,
     alt: true,
     shift: false,
+    system: true,
     key: Key::Letter('n'),
 };
+
+/// The system a shortcut is pressed on: how the file's words name its keys, how a person reads them, and whose
+/// shortcuts are already there. A value rather than only `cfg!`, so that the tests read and write every system's
+/// shortcuts on any machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum System {
+    MacOs,
+    /// Linux, and every other Unix desktop: the same keyboard.
+    Linux,
+    Windows,
+}
+
+impl System {
+    /// Every system.
+    pub const ALL: [System; 3] = [System::MacOs, System::Linux, System::Windows];
+
+    /// The system this build runs on.
+    pub const CURRENT: System = if cfg!(target_os = "macos") {
+        System::MacOs
+    } else if cfg!(target_os = "windows") {
+        System::Windows
+    } else {
+        System::Linux
+    };
+
+    /// Its name, in a sentence.
+    pub fn name(self) -> &'static str {
+        match self {
+            System::MacOs => "macOS",
+            System::Linux => "Linux",
+            System::Windows => "Windows",
+        }
+    }
+
+    /// The four modifiers as a person reads them here, in the order they are shown: Control, Alt, Shift, the system
+    /// key (macOS's ⌃⌥⇧⌘; Ctrl+Alt+Shift+Super on Linux, as GNOME and KDE name them; Win on Windows).
+    pub fn modifier_names(self) -> [&'static str; 4] {
+        match self {
+            System::MacOs => ["⌃", "⌥", "⇧", "⌘"],
+            System::Linux => ["Ctrl", "Alt", "Shift", "Super"],
+            System::Windows => ["Ctrl", "Alt", "Shift", "Win"],
+        }
+    }
+
+    /// Which of the four modifiers a word of the file names here (0 Control, 1 Alt, 2 Shift, 3 the system key);
+    /// `None` for a word that is not a modifier. Without case.
+    fn modifier(self, word: &str) -> Option<usize> {
+        let is = |words: &[&str]| words.iter().any(|w| w.eq_ignore_ascii_case(word));
+        if is(&[
+            "CmdOrCtrl",
+            "CommandOrControl",
+            "CmdOrControl",
+            "CommandOrCtrl",
+        ]) {
+            Some(if self == System::MacOs {
+                SYSTEM
+            } else {
+                CONTROL
+            })
+        } else if is(&["Ctrl", "Control"]) {
+            Some(CONTROL)
+        } else if is(&["Alt", "Option"]) {
+            Some(ALT)
+        } else if is(&["Shift"]) {
+            Some(SHIFT)
+        } else if is(&["Super", "Cmd", "Command", "Meta", "Win"]) {
+            Some(SYSTEM)
+        } else {
+            None
+        }
+    }
+}
+
+const CONTROL: usize = 0;
+const ALT: usize = 1;
+const SHIFT: usize = 2;
+const SYSTEM: usize = 3;
 
 /// A key that is not a modifier, named by position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -294,231 +398,205 @@ impl Key {
     }
 }
 
-/// A shortcut: the modifiers held and the key pressed with them. `command` is ⌘ on macOS and Ctrl elsewhere;
-/// `control` is ⌃, a modifier of its own only on macOS (elsewhere a stored `Ctrl` reads as `command`).
+/// A shortcut: the modifiers held and the key pressed with them. The keys themselves, the same on every system
+/// (see "The keys, on each system" above); [`Hotkey::spelled_on`] and [`Hotkey::read`] are the file's words for them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(clippy::struct_excessive_bools)] // four modifiers
 pub struct Hotkey {
-    /// `CmdOrCtrl`.
-    pub command: bool,
-    /// `Ctrl`: ⌃ on macOS.
+    /// Control: ⌃ on macOS, Ctrl elsewhere.
     pub control: bool,
-    /// `Alt`: ⌥ on macOS.
+    /// Alt: ⌥ on macOS.
     pub alt: bool,
-    /// `Shift`: never enough on its own.
+    /// Shift: never enough on its own.
     pub shift: bool,
+    /// The system key: ⌘ on macOS, Super on Linux, Win on Windows.
+    pub system: bool,
     pub key: Key,
 }
 
+/// Why a value of the file is not a shortcut on this system: said under the field and by `devtab menubar status`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotAShortcut {
+    /// Not modifiers and then one key, joined by `+`: no key, two keys, a key before a modifier, an empty part.
+    Malformed,
+    /// A word that is neither a modifier nor a key this build knows (`Hyper`, `é`, `F25`).
+    Unknown(String),
+    /// Two words for one key of this system, or one word twice: `CmdOrCtrl` with `Ctrl` on Linux and Windows
+    /// (Control both), with `Super` on macOS (⌘ both). Most often a shortcut recorded on another system.
+    SameKeyTwice {
+        first: String,
+        second: String,
+        /// The key both name, as a person reads it on `system`.
+        key: &'static str,
+        system: System,
+    },
+    /// Neither Control nor the system key: Alt or Shift alone are not enough.
+    NeedsModifier(System),
+}
+
+impl fmt::Display for NotAShortcut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NotAShortcut::Malformed => {
+                f.write_str("a shortcut is modifiers and then one key, joined by +")
+            }
+            NotAShortcut::Unknown(word) => write!(f, "{word:?} is not a key this program knows"),
+            NotAShortcut::SameKeyTwice {
+                first,
+                second,
+                key,
+                system,
+            } if first.eq_ignore_ascii_case(second) => {
+                write!(f, "it names {first:?} twice ({key} on {})", system.name())
+            }
+            NotAShortcut::SameKeyTwice {
+                first,
+                second,
+                key,
+                system,
+            } => write!(
+                f,
+                "{first:?} and {second:?} are one key on {} ({key}); it was written for another system, where they \
+                 are two: record the shortcut again",
+                system.name()
+            ),
+            NotAShortcut::NeedsModifier(system) => {
+                let [control, alt, shift, key] = system.modifier_names();
+                write!(
+                    f,
+                    "it needs {control} or {key}: {alt} or {shift} alone are not enough"
+                )
+            }
+        }
+    }
+}
+
 impl Hotkey {
-    /// Whether the system may be asked for it: ⌘ or ⌃ in it (⌥ or Shift alone are not enough).
+    /// Whether the system may be asked for it: Control or the system key in it (Alt or Shift alone are not enough).
     pub fn usable(self) -> bool {
-        self.command || self.control
+        self.control || self.system
     }
 
-    /// The shortcut the file names; `None` for one this build cannot use. Case and spaces around `+` do not
-    /// matter; modifiers in any order; a key before a modifier, two keys or none are refused.
+    /// The shortcut the file names on this system; `None` for one this build cannot use ([`Hotkey::read`] says why).
     pub fn parse(text: &str) -> Option<Self> {
-        let mut chord = Hotkey {
-            command: false,
-            control: false,
-            alt: false,
-            shift: false,
-            key: Key::Named(Named::Space),
-        };
+        Self::read(System::CURRENT, text).ok()
+    }
+
+    /// The shortcut the file names on `system`, or why it is none. Case and spaces around `+` do not matter;
+    /// modifiers in any order; a key before a modifier, two keys or none are refused, and so is one key named twice
+    /// (see "One key, two words" above).
+    pub fn read(system: System, text: &str) -> Result<Self, NotAShortcut> {
+        let mut held: [Option<&str>; 4] = [None; 4];
         let mut key = None;
         for token in text.split('+') {
             let token = token.trim();
             if key.is_some() || token.is_empty() {
-                return None;
+                return Err(NotAShortcut::Malformed);
             }
-            if token.eq_ignore_ascii_case("CmdOrCtrl")
-                || token.eq_ignore_ascii_case("CommandOrControl")
-            {
-                chord.command = true;
-            } else if token.eq_ignore_ascii_case("Ctrl") || token.eq_ignore_ascii_case("Control") {
-                if cfg!(target_os = "macos") {
-                    chord.control = true;
-                } else {
-                    chord.command = true;
+            if let Some(index) = system.modifier(token) {
+                if let Some(first) = held[index] {
+                    return Err(NotAShortcut::SameKeyTwice {
+                        first: first.to_owned(),
+                        second: token.to_owned(),
+                        key: system.modifier_names()[index],
+                        system,
+                    });
                 }
-            } else if token.eq_ignore_ascii_case("Alt") || token.eq_ignore_ascii_case("Option") {
-                chord.alt = true;
-            } else if token.eq_ignore_ascii_case("Shift") {
-                chord.shift = true;
+                held[index] = Some(token);
             } else {
-                key = Some(Key::parse(token)?);
+                key =
+                    Some(Key::parse(token).ok_or_else(|| NotAShortcut::Unknown(token.to_owned()))?);
             }
         }
-        chord.key = key?;
-        chord.usable().then_some(chord)
+        let chord = Hotkey {
+            control: held[CONTROL].is_some(),
+            alt: held[ALT].is_some(),
+            shift: held[SHIFT].is_some(),
+            system: held[SYSTEM].is_some(),
+            key: key.ok_or(NotAShortcut::Malformed)?,
+        };
+        if chord.usable() {
+            Ok(chord)
+        } else {
+            Err(NotAShortcut::NeedsModifier(system))
+        }
     }
 
-    /// The shortcut as a person reads it on this system: `⌃⌥⌘O` on macOS, `Ctrl+Alt+O` elsewhere.
-    pub fn symbols(self) -> String {
+    /// The file's spelling on `system`: modifiers in a fixed order, then the key. macOS: `CmdOrCtrl` (⌘), `Ctrl`
+    /// (⌃), `Alt`, `Shift` — as it always was; Linux and Windows: `Ctrl`, `Alt`, `Shift`, `Super`. Each reads back as
+    /// the same keys on its own system, and `global-hotkey` and `muda` parse both.
+    pub fn spelled_on(self, system: System) -> String {
+        let words = match system {
+            System::MacOs => [
+                (self.system, "CmdOrCtrl"),
+                (self.control, "Ctrl"),
+                (self.alt, "Alt"),
+                (self.shift, "Shift"),
+            ],
+            System::Linux | System::Windows => [
+                (self.control, "Ctrl"),
+                (self.alt, "Alt"),
+                (self.shift, "Shift"),
+                (self.system, "Super"),
+            ],
+        };
         let mut s = String::new();
-        if cfg!(target_os = "macos") {
-            for (on, sign) in [
-                (self.control, "⌃"),
-                (self.alt, "⌥"),
-                (self.shift, "⇧"),
-                (self.command, "⌘"),
-            ] {
-                if on {
-                    s.push_str(sign);
-                }
+        for (on, word) in words {
+            if on {
+                s.push_str(word);
+                s.push('+');
             }
-            s.push_str(&self.key.spelling());
-        } else {
-            for (on, word) in [
-                (self.command, "Ctrl+"),
-                (self.alt, "Alt+"),
-                (self.shift, "Shift+"),
-            ] {
-                if on {
-                    s.push_str(word);
-                }
-            }
-            s.push_str(&self.key.spelling());
         }
+        s.push_str(&self.key.spelling());
+        s
+    }
+
+    /// The shortcut as a person reads it on this system.
+    pub fn symbols(self) -> String {
+        self.symbols_on(System::CURRENT)
+    }
+
+    /// The shortcut as a person reads it on `system`: `⌃⌥⌘O` on macOS, `Ctrl+Alt+Super+O` on Linux,
+    /// `Ctrl+Alt+Win+O` on Windows.
+    pub fn symbols_on(self, system: System) -> String {
+        let names = system.modifier_names();
+        let joint = if system == System::MacOs { "" } else { "+" };
+        let mut s = String::new();
+        for (on, name) in [self.control, self.alt, self.shift, self.system]
+            .into_iter()
+            .zip(names)
+        {
+            if on {
+                s.push_str(name);
+                s.push_str(joint);
+            }
+        }
+        s.push_str(&self.key.spelling());
         s
     }
 }
 
-/// The file's spelling: modifiers in a fixed order, then the key.
+/// The file's spelling on this system.
 impl fmt::Display for Hotkey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.command {
-            f.write_str("CmdOrCtrl+")?;
-        }
-        if self.control {
-            f.write_str("Ctrl+")?;
-        }
-        if self.alt {
-            f.write_str("Alt+")?;
-        }
-        if self.shift {
-            f.write_str("Shift+")?;
-        }
-        f.write_str(&self.key.spelling())
+        f.write_str(&self.spelled_on(System::CURRENT))
     }
 }
 
-/// Shortcuts others already use, in the file's spelling (macOS), with whose they are: registered system-wide, a
-/// shortcut is taken from them in every application, so the settings window says so. Only shortcuts with ⌘ or ⌃
-/// (the others cannot be recorded). Data, from Chrome's and macOS's published lists and the page's defaults.
-const TAKEN: &[(&str, &[&str])] = &[
-    (
-        "Chrome",
-        &[
-            "CmdOrCtrl+T",
-            "CmdOrCtrl+N",
-            "CmdOrCtrl+W",
-            "CmdOrCtrl+Q",
-            "CmdOrCtrl+L",
-            "CmdOrCtrl+F",
-            "CmdOrCtrl+G",
-            "CmdOrCtrl+P",
-            "CmdOrCtrl+R",
-            "CmdOrCtrl+D",
-            "CmdOrCtrl+Y",
-            "CmdOrCtrl+O",
-            "CmdOrCtrl+E",
-            "CmdOrCtrl+Comma",
-            "CmdOrCtrl+0",
-            "CmdOrCtrl+1",
-            "CmdOrCtrl+2",
-            "CmdOrCtrl+3",
-            "CmdOrCtrl+4",
-            "CmdOrCtrl+5",
-            "CmdOrCtrl+6",
-            "CmdOrCtrl+7",
-            "CmdOrCtrl+8",
-            "CmdOrCtrl+9",
-            "CmdOrCtrl+Shift+N",
-            "CmdOrCtrl+Shift+W",
-            "CmdOrCtrl+Shift+T",
-            "CmdOrCtrl+Shift+BracketLeft",
-            "CmdOrCtrl+Shift+BracketRight",
-            "CmdOrCtrl+Shift+B",
-            "CmdOrCtrl+Shift+O",
-            "CmdOrCtrl+Shift+D",
-            "CmdOrCtrl+Shift+A",
-            "CmdOrCtrl+Shift+M",
-            "CmdOrCtrl+Shift+J",
-            "CmdOrCtrl+Shift+H",
-            "CmdOrCtrl+Shift+F",
-            "CmdOrCtrl+Shift+Backspace",
-            "CmdOrCtrl+Alt+B",
-            "CmdOrCtrl+Alt+I",
-            "CmdOrCtrl+Alt+J",
-            "CmdOrCtrl+Alt+C",
-            "CmdOrCtrl+Alt+U",
-            "CmdOrCtrl+Alt+L",
-            "CmdOrCtrl+Alt+N",
-            "CmdOrCtrl+Alt+Left",
-            "CmdOrCtrl+Alt+Right",
-            "CmdOrCtrl+Ctrl+F",
-            "Ctrl+Tab",
-            "Ctrl+Shift+Tab",
-        ],
-    ),
-    (
-        "macOS",
-        &[
-            "CmdOrCtrl+Space",
-            "CmdOrCtrl+Ctrl+Space",
-            "CmdOrCtrl+Ctrl+Q",
-            "CmdOrCtrl+Ctrl+D",
-            "CmdOrCtrl+Alt+D",
-            "CmdOrCtrl+Alt+Escape",
-            "CmdOrCtrl+Shift+3",
-            "CmdOrCtrl+Shift+4",
-            "CmdOrCtrl+Shift+5",
-            "CmdOrCtrl+Shift+6",
-            "CmdOrCtrl+Shift+Slash",
-            "CmdOrCtrl+Shift+L",
-            "CmdOrCtrl+Shift+Y",
-            "CmdOrCtrl+Ctrl+Alt+8",
-            "CmdOrCtrl+Ctrl+Alt+Comma",
-            "CmdOrCtrl+Ctrl+Alt+Period",
-            "CmdOrCtrl+Tab",
-        ],
-    ),
-    (
-        "the DevTab.Dev page",
-        &[
-            "CmdOrCtrl+K",
-            "CmdOrCtrl+Shift+K",
-            "CmdOrCtrl+Shift+E",
-            "CmdOrCtrl+Shift+X",
-            "CmdOrCtrl+Shift+Comma",
-            "CmdOrCtrl+Shift+1",
-            "CmdOrCtrl+Shift+2",
-            "CmdOrCtrl+Shift+9",
-            "CmdOrCtrl+Alt+Shift+H",
-            "CmdOrCtrl+Alt+Shift+L",
-            "CmdOrCtrl+Alt+Shift+N",
-            "CmdOrCtrl+Alt+Shift+S",
-            "CmdOrCtrl+Alt+Shift+R",
-            "CmdOrCtrl+Alt+Shift+Backspace",
-            "CmdOrCtrl+Alt+Shift+F",
-            "CmdOrCtrl+Alt+Shift+O",
-            "CmdOrCtrl+Alt+Shift+D",
-            "CmdOrCtrl+Alt+Shift+Up",
-            "CmdOrCtrl+Alt+Shift+Down",
-            "CmdOrCtrl+Enter",
-            "CmdOrCtrl+S",
-            "CmdOrCtrl+Shift+S",
-        ],
-    ),
-];
-
-/// Whose shortcut `chord` already is (`Chrome`, `macOS`, `the DevTab.Dev page`), if it is one of theirs.
+/// Whose shortcut `chord` already is on this system (`Chrome`, `macOS`, `GNOME`, `the DevTab.Dev page`, …), if it
+/// is one of theirs.
 pub fn known_use(chord: Hotkey) -> Option<&'static str> {
-    TAKEN
+    known_use_on(System::CURRENT, chord)
+}
+
+/// Whose shortcut `chord` already is on `system`.
+pub fn known_use_on(system: System, chord: Hotkey) -> Option<&'static str> {
+    taken::lists(system)
         .iter()
-        .find(|(_, list)| list.iter().any(|text| Hotkey::parse(text) == Some(chord)))
+        .find(|(_, list)| {
+            list.iter()
+                .any(|text| Hotkey::read(system, text) == Ok(chord))
+        })
         .map(|(whose, _)| *whose)
 }
 
@@ -532,7 +610,8 @@ pub enum Shortcut {
     Off,
     /// A shortcut the person recorded.
     Set(Hotkey),
-    /// A value this build cannot use (edited by hand, or a later build's): no shortcut, and said so.
+    /// A value this build cannot use here (edited by hand, a later build's, or written on another system): no
+    /// shortcut, and said so ([`Shortcut::problem`]).
     Unreadable(String),
 }
 
@@ -546,12 +625,20 @@ impl Shortcut {
         }
     }
 
-    fn from_value(value: Option<&str>) -> Self {
+    /// Why an unreadable value is no shortcut on this system; `None` for every other setting.
+    pub fn problem(&self) -> Option<NotAShortcut> {
+        match self {
+            Shortcut::Unreadable(raw) => Hotkey::read(System::CURRENT, raw).err(),
+            _ => None,
+        }
+    }
+
+    fn from_value(system: System, value: Option<&str>) -> Self {
         match value.map(str::trim) {
             None => Shortcut::Default,
             Some("") => Shortcut::Off,
-            Some(text) => Hotkey::parse(text)
-                .map_or_else(|| Shortcut::Unreadable(text.to_owned()), Shortcut::Set),
+            Some(text) => Hotkey::read(system, text)
+                .map_or_else(|_| Shortcut::Unreadable(text.to_owned()), Shortcut::Set),
         }
     }
 }
@@ -621,13 +708,18 @@ struct ShortcutsShape {
 pub struct Unreadable(pub String);
 
 impl MenuBarSettings {
-    /// The settings in `text` (the file's contents). Unknown keys are left alone (a later build's).
+    /// The settings in `text` (the file's contents) on this system. Unknown keys are left alone (a later build's).
     pub fn parse(text: &str) -> Result<Self, Unreadable> {
+        Self::parse_on(System::CURRENT, text)
+    }
+
+    /// The settings in `text` as `system` reads them.
+    pub fn parse_on(system: System, text: &str) -> Result<Self, Unreadable> {
         let shape: FileShape =
             toml::from_str(text).map_err(|e| Unreadable(e.message().to_owned()))?;
         Ok(Self {
-            open_file: Shortcut::from_value(shape.shortcuts.open_file.as_deref()),
-            new_scratch: Shortcut::from_value(shape.shortcuts.new_scratch.as_deref()),
+            open_file: Shortcut::from_value(system, shape.shortcuts.open_file.as_deref()),
+            new_scratch: Shortcut::from_value(system, shape.shortcuts.new_scratch.as_deref()),
         })
     }
 
@@ -667,18 +759,24 @@ impl MenuBarSettings {
         }
     }
 
-    /// The file's contents for these settings. A setting left at its default is not written.
+    /// The file's contents for these settings on this system. A setting left at its default is not written.
     pub fn to_text(&self) -> String {
-        let mut text = String::from(
+        self.to_text_on(System::CURRENT)
+    }
+
+    /// The file's contents for these settings, in `system`'s words.
+    pub fn to_text_on(&self, system: System) -> String {
+        let mut text = format!(
             "# The DevTab.Dev menu bar program's settings, written by its Settings window.\n\
-             # `devtab menubar status` shows them. A shortcut is spelled like CmdOrCtrl+Ctrl+Alt+O; \"\" is none;\n\
+             # `devtab menubar status` shows them. A shortcut is spelled like {}; \"\" is none;\n\
              # without the line, the program's default.\n\n[shortcuts]\n",
+            DEFAULT_OPEN_FILE.spelled_on(system)
         );
         for action in ShortcutAction::ALL {
             let value = match self.shortcut(action) {
                 Shortcut::Default => continue,
                 Shortcut::Off => String::new(),
-                Shortcut::Set(chord) => chord.to_string(),
+                Shortcut::Set(chord) => chord.spelled_on(system),
                 Shortcut::Unreadable(raw) => raw.clone(),
             };
             // A TOML basic string: the value is a shortcut's spelling, but an unreadable one is kept as it was.
@@ -728,8 +826,30 @@ impl MenuBarSettings {
 mod tests {
     use super::*;
 
+    const MAC: System = System::MacOs;
+    const LINUX: System = System::Linux;
+    const WINDOWS: System = System::Windows;
+    const PCS: [System; 2] = [System::Linux, System::Windows];
+
+    fn read(system: System, text: &str) -> Hotkey {
+        Hotkey::read(system, text).unwrap_or_else(|e| panic!("{text} on {system:?}: {e}"))
+    }
+
+    /// Every combination of the four modifiers, with or without Control or the system key.
+    fn every_modifier_set(key: Key) -> Vec<Hotkey> {
+        (0..16u8)
+            .map(|bits| Hotkey {
+                control: bits & 1 != 0,
+                alt: bits & 2 != 0,
+                shift: bits & 4 != 0,
+                system: bits & 8 != 0,
+                key,
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_shortcut_reads_back_as_it_was_written_in_any_case_and_order() {
+    fn a_shortcut_reads_back_as_it_was_written_on_each_system_in_any_case_and_order() {
         for text in [
             "CmdOrCtrl+Alt+O",
             "CmdOrCtrl+Ctrl+Alt+Shift+F12",
@@ -737,69 +857,267 @@ mod tests {
             "CmdOrCtrl+Shift+Slash",
             "CmdOrCtrl+7",
         ] {
-            let chord = Hotkey::parse(text).unwrap();
-            assert_eq!(chord.to_string(), text);
+            assert_eq!(read(MAC, text).spelled_on(MAC), text);
         }
-        assert_eq!(
-            Hotkey::parse(" shift + cmdorctrl + o ")
-                .unwrap()
-                .to_string(),
-            "CmdOrCtrl+Shift+O"
-        );
-        assert_eq!(
-            Hotkey::parse("Option+CommandOrControl+pageup")
-                .unwrap()
-                .to_string(),
-            "CmdOrCtrl+Alt+PageUp"
-        );
-    }
-
-    #[test]
-    fn a_shortcut_needs_command_or_control_and_exactly_one_known_key() {
-        for text in [
-            "O",
-            "Shift+O",
-            "Alt+O",
-            "Alt+Shift+Space",
-            "CmdOrCtrl",
-            "CmdOrCtrl+O+P",
-            "O+CmdOrCtrl",
-            "CmdOrCtrl+F25",
-            "CmdOrCtrl+é",
-            "CmdOrCtrl++O",
-            "",
-        ] {
-            assert_eq!(Hotkey::parse(text), None, "{text:?}");
-        }
-    }
-
-    #[test]
-    fn the_default_is_usable_and_spelled_with_three_modifiers() {
-        assert!(DEFAULT_OPEN_FILE.usable());
-        let spelled = DEFAULT_OPEN_FILE.to_string();
-        if cfg!(target_os = "macos") {
-            assert_eq!(spelled, "CmdOrCtrl+Ctrl+Alt+O");
-            assert_eq!(DEFAULT_OPEN_FILE.symbols(), "⌃⌥⌘O");
-        }
-        assert_eq!(Hotkey::parse(&spelled), Some(DEFAULT_OPEN_FILE));
-    }
-
-    #[test]
-    fn shortcuts_of_chrome_macos_and_the_page_are_named_and_the_default_is_nobody_s() {
-        for (_, list) in TAKEN {
-            for text in *list {
-                assert!(Hotkey::parse(text).is_some(), "{text}");
+        for system in PCS {
+            for text in [
+                "Ctrl+Alt+O",
+                "Ctrl+Alt+Shift+Super+F12",
+                "Alt+Super+Space",
+                "Ctrl+Shift+Slash",
+                "Ctrl+7",
+                "Super+Period",
+            ] {
+                assert_eq!(read(system, text).spelled_on(system), text, "{system:?}");
             }
         }
-        assert_eq!(known_use(DEFAULT_OPEN_FILE), None);
-        let p = |t: &str| Hotkey::parse(t).unwrap();
-        assert_eq!(known_use(p("CmdOrCtrl+Alt+I")), Some("Chrome"));
-        assert_eq!(known_use(p("CmdOrCtrl+Alt+D")), Some("macOS"));
+        for (text, mac, pc) in [
+            (
+                " shift + cmdorctrl + o ",
+                "CmdOrCtrl+Shift+O",
+                "Ctrl+Shift+O",
+            ),
+            (
+                "Option+CommandOrControl+pageup",
+                "CmdOrCtrl+Alt+PageUp",
+                "Ctrl+Alt+PageUp",
+            ),
+            ("win+control+o", "CmdOrCtrl+Ctrl+O", "Ctrl+Super+O"),
+            ("Meta+Alt+N", "CmdOrCtrl+Alt+N", "Alt+Super+N"),
+        ] {
+            assert_eq!(read(MAC, text).spelled_on(MAC), mac);
+            for system in PCS {
+                assert_eq!(read(system, text).spelled_on(system), pc, "{system:?}");
+            }
+        }
+        // Every usable chord, spelled on a system, is the same keys read there again.
+        for system in System::ALL {
+            for key in [
+                Key::Letter('o'),
+                Key::Digit('7'),
+                Key::Function(12),
+                Key::Named(Named::Backslash),
+            ] {
+                for chord in every_modifier_set(key) {
+                    let spelled = chord.spelled_on(system);
+                    if chord.usable() {
+                        assert_eq!(Hotkey::read(system, &spelled), Ok(chord), "{spelled}");
+                    } else {
+                        assert_eq!(
+                            Hotkey::read(system, &spelled),
+                            Err(NotAShortcut::NeedsModifier(system)),
+                            "{spelled}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_shortcut_needs_control_or_the_system_key_and_exactly_one_known_key() {
+        for system in System::ALL {
+            for text in [
+                "O",
+                "Shift+O",
+                "Alt+O",
+                "Alt+Shift+Space",
+                "CmdOrCtrl",
+                "CmdOrCtrl+O+P",
+                "O+CmdOrCtrl",
+                "CmdOrCtrl+F25",
+                "CmdOrCtrl+é",
+                "CmdOrCtrl++O",
+                "Hyper+O",
+                "",
+            ] {
+                assert_eq!(Hotkey::read(system, text).ok(), None, "{text:?}");
+            }
+            assert_eq!(
+                Hotkey::read(system, "Alt+Shift+O"),
+                Err(NotAShortcut::NeedsModifier(system))
+            );
+            assert_eq!(
+                Hotkey::read(system, "Hyper+O"),
+                Err(NotAShortcut::Unknown("Hyper".into()))
+            );
+            assert_eq!(
+                Hotkey::read(system, "O+CmdOrCtrl"),
+                Err(NotAShortcut::Malformed)
+            );
+        }
         assert_eq!(
-            known_use(p("CmdOrCtrl+Alt+Shift+O")),
+            NotAShortcut::NeedsModifier(MAC).to_string(),
+            "it needs ⌃ or ⌘: ⌥ or ⇧ alone are not enough"
+        );
+        assert_eq!(
+            NotAShortcut::NeedsModifier(LINUX).to_string(),
+            "it needs Ctrl or Super: Alt or Shift alone are not enough"
+        );
+    }
+
+    /// `CmdOrCtrl` and `Ctrl` are two keys on a Mac and one elsewhere; `CmdOrCtrl` and `Super` the other way round.
+    /// A value naming one key twice is refused, with the reason, on the system where they are one.
+    #[test]
+    fn one_key_named_twice_is_refused_where_two_words_are_one_key() {
+        for system in PCS {
+            let refused = Hotkey::read(system, "CmdOrCtrl+Ctrl+Alt+O").unwrap_err();
+            assert_eq!(
+                refused,
+                NotAShortcut::SameKeyTwice {
+                    first: "CmdOrCtrl".into(),
+                    second: "Ctrl".into(),
+                    key: "Ctrl",
+                    system,
+                }
+            );
+            assert!(
+                refused.to_string().contains("record the shortcut again"),
+                "{refused}"
+            );
+            // A Mac's ⌘ shortcut is Control here, as `CmdOrCtrl` promises; a Mac's ⌃ one is Control too.
+            assert_eq!(
+                read(system, "CmdOrCtrl+Shift+E"),
+                read(system, "Ctrl+Shift+E")
+            );
+            assert_eq!(
+                read(system, "Ctrl+Alt+Space").spelled_on(system),
+                "Ctrl+Alt+Space"
+            );
+        }
+        assert!(matches!(
+            Hotkey::read(MAC, "CmdOrCtrl+Super+O"),
+            Err(NotAShortcut::SameKeyTwice { key: "⌘", .. })
+        ));
+        // Two keys on a Mac.
+        assert_eq!(read(MAC, "CmdOrCtrl+Ctrl+Alt+O").symbols_on(MAC), "⌃⌥⌘O");
+        for system in System::ALL {
+            assert!(
+                matches!(
+                    Hotkey::read(system, "Alt+alt+Ctrl+O"),
+                    Err(NotAShortcut::SameKeyTwice { .. })
+                ),
+                "{system:?}"
+            );
+        }
+        // The default family, written on Linux, is the same keys on a Mac; written on a Mac, refused on Linux.
+        assert_eq!(
+            read(MAC, &DEFAULT_OPEN_FILE.spelled_on(LINUX)),
+            DEFAULT_OPEN_FILE
+        );
+        assert!(Hotkey::read(LINUX, &DEFAULT_OPEN_FILE.spelled_on(MAC)).is_err());
+    }
+
+    #[test]
+    fn the_defaults_are_three_modifiers_the_same_keys_on_every_system_and_nobody_s() {
+        for default in [DEFAULT_OPEN_FILE, DEFAULT_NEW_SCRATCH] {
+            assert!(default.usable());
+            let held = [default.control, default.alt, default.shift, default.system];
+            assert_eq!(held.iter().filter(|on| **on).count(), 3);
+            for system in System::ALL {
+                assert_eq!(
+                    Hotkey::read(system, &default.spelled_on(system)),
+                    Ok(default)
+                );
+                assert_eq!(known_use_on(system, default), None, "{system:?}");
+            }
+        }
+        assert_ne!(DEFAULT_OPEN_FILE, DEFAULT_NEW_SCRATCH);
+        for (system, spelled, symbols) in [
+            (MAC, "CmdOrCtrl+Ctrl+Alt+O", "⌃⌥⌘O"),
+            (LINUX, "Ctrl+Alt+Super+O", "Ctrl+Alt+Super+O"),
+            (WINDOWS, "Ctrl+Alt+Super+O", "Ctrl+Alt+Win+O"),
+        ] {
+            assert_eq!(DEFAULT_OPEN_FILE.spelled_on(system), spelled);
+            assert_eq!(DEFAULT_OPEN_FILE.symbols_on(system), symbols);
+        }
+        assert_eq!(DEFAULT_NEW_SCRATCH.symbols_on(MAC), "⌃⌥⌘N");
+        assert_eq!(DEFAULT_NEW_SCRATCH.symbols_on(LINUX), "Ctrl+Alt+Super+N");
+        // Ctrl+Alt+Shift, the other family of three on Linux and Windows, is the page's (its O and N): not a default.
+        assert_eq!(
+            read(LINUX, "Ctrl+Alt+Shift+O"),
+            Hotkey {
+                shift: true,
+                system: false,
+                ..DEFAULT_OPEN_FILE
+            }
+        );
+        assert_eq!(
+            known_use_on(LINUX, read(LINUX, "Ctrl+Alt+Shift+O")),
             Some("the DevTab.Dev page")
         );
-        assert_eq!(known_use(p("CmdOrCtrl+Ctrl+Alt+E")), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn on_macos_the_file_says_cmd_or_ctrl_for_command_and_the_symbols_are_the_mac_s() {
+        assert_eq!(System::CURRENT, MAC);
+        assert_eq!(DEFAULT_OPEN_FILE.to_string(), "CmdOrCtrl+Ctrl+Alt+O");
+        assert_eq!(DEFAULT_OPEN_FILE.symbols(), "⌃⌥⌘O");
+        assert_eq!(DEFAULT_NEW_SCRATCH.to_string(), "CmdOrCtrl+Ctrl+Alt+N");
+        assert_eq!(
+            Hotkey::parse("CmdOrCtrl+Ctrl+Alt+O"),
+            Some(DEFAULT_OPEN_FILE)
+        );
+        assert_eq!(
+            known_use(Hotkey::parse("CmdOrCtrl+Alt+D").unwrap()),
+            Some("macOS")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_the_file_says_ctrl_and_super_and_a_mac_s_two_keys_are_refused() {
+        assert_eq!(System::CURRENT, LINUX);
+        assert_eq!(DEFAULT_OPEN_FILE.to_string(), "Ctrl+Alt+Super+O");
+        assert_eq!(DEFAULT_OPEN_FILE.symbols(), "Ctrl+Alt+Super+O");
+        assert_eq!(DEFAULT_NEW_SCRATCH.to_string(), "Ctrl+Alt+Super+N");
+        assert_eq!(Hotkey::parse("Ctrl+Alt+Super+O"), Some(DEFAULT_OPEN_FILE));
+        assert_eq!(Hotkey::parse("CmdOrCtrl+Ctrl+Alt+O"), None);
+        assert_eq!(known_use(Hotkey::parse("Super+L").unwrap()), Some("GNOME"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn on_windows_the_file_says_ctrl_and_super_and_the_symbols_say_win() {
+        assert_eq!(System::CURRENT, WINDOWS);
+        assert_eq!(DEFAULT_OPEN_FILE.to_string(), "Ctrl+Alt+Super+O");
+        assert_eq!(DEFAULT_OPEN_FILE.symbols(), "Ctrl+Alt+Win+O");
+    }
+
+    #[test]
+    fn shortcuts_of_chrome_the_systems_and_the_page_are_named_on_their_system() {
+        for system in System::ALL {
+            for (whose, list) in taken::lists(system) {
+                for text in *list {
+                    assert!(
+                        Hotkey::read(system, text).is_ok(),
+                        "{whose} on {system:?}: {text}"
+                    );
+                }
+            }
+        }
+        for (system, text, whose) in [
+            (MAC, "CmdOrCtrl+Alt+I", Some("Chrome")),
+            (MAC, "CmdOrCtrl+Alt+D", Some("macOS")),
+            (MAC, "CmdOrCtrl+Alt+Shift+O", Some("the DevTab.Dev page")),
+            (MAC, "CmdOrCtrl+Ctrl+Alt+E", None),
+            (LINUX, "Ctrl+Shift+I", Some("Chrome")),
+            (LINUX, "Super+L", Some("GNOME")),
+            (LINUX, "Ctrl+Super+T", Some("KDE Plasma")),
+            (LINUX, "Ctrl+Alt+Shift+N", Some("the DevTab.Dev page")),
+            (LINUX, "Ctrl+Alt+Super+E", None),
+            (WINDOWS, "Super+E", Some("Windows")),
+            (WINDOWS, "Ctrl+Super+O", Some("Windows")),
+            (WINDOWS, "Ctrl+Alt+Shift+O", Some("the DevTab.Dev page")),
+            (WINDOWS, "Ctrl+Alt+Super+E", None),
+        ] {
+            assert_eq!(
+                known_use_on(system, read(system, text)),
+                whose,
+                "{system:?} {text}"
+            );
+        }
     }
 
     #[test]
@@ -831,47 +1149,90 @@ mod tests {
     #[test]
     fn the_file_without_a_line_means_the_default_an_empty_one_none_and_a_bad_one_is_kept_and_said()
     {
-        assert_eq!(
-            MenuBarSettings::parse("").unwrap().open_file,
-            Shortcut::Default
-        );
-        assert_eq!(
-            MenuBarSettings::parse("[shortcuts]\nopen-file = \"\"\n")
-                .unwrap()
-                .open_file,
-            Shortcut::Off
-        );
-        let set =
-            MenuBarSettings::parse("[shortcuts]\nopen-file = \"CmdOrCtrl+Shift+E\"\n").unwrap();
-        assert_eq!(
-            set.open_file
-                .effective(DEFAULT_OPEN_FILE)
-                .unwrap()
-                .to_string(),
-            "CmdOrCtrl+Shift+E"
-        );
-        let bad = MenuBarSettings::parse("[shortcuts]\nopen-file = \"Shift+E\"\n").unwrap();
-        assert_eq!(bad.open_file, Shortcut::Unreadable("Shift+E".into()));
-        assert_eq!(bad.open_file.effective(DEFAULT_OPEN_FILE), None);
-        assert!(MenuBarSettings::parse("[shortcuts\n").is_err());
-        // A later build's keys are no error.
-        assert!(MenuBarSettings::parse("[shortcuts]\nlater = \"Alt+N\"\n[other]\nx = 1\n").is_ok());
-        // "New Scratch" reads the same way.
-        let both = MenuBarSettings::parse(
-            "[shortcuts]\nopen-file = \"\"\nnew-scratch = \"CmdOrCtrl+Shift+E\"\n",
-        )
-        .unwrap();
-        assert_eq!(both.open_file, Shortcut::Off);
-        assert_eq!(
-            both.effective(ShortcutAction::NewScratch)
-                .unwrap()
-                .to_string(),
-            "CmdOrCtrl+Shift+E"
-        );
+        for system in System::ALL {
+            let parse = |text: &str| MenuBarSettings::parse_on(system, text).unwrap();
+            assert_eq!(parse("").open_file, Shortcut::Default);
+            assert_eq!(
+                parse("[shortcuts]\nopen-file = \"\"\n").open_file,
+                Shortcut::Off
+            );
+            let set = parse("[shortcuts]\nopen-file = \"CmdOrCtrl+Shift+E\"\n");
+            assert_eq!(
+                set.open_file.effective(DEFAULT_OPEN_FILE),
+                Some(read(system, "CmdOrCtrl+Shift+E"))
+            );
+            let bad = parse("[shortcuts]\nopen-file = \"Shift+E\"\n");
+            assert_eq!(bad.open_file, Shortcut::Unreadable("Shift+E".into()));
+            assert_eq!(bad.open_file.effective(DEFAULT_OPEN_FILE), None);
+            assert!(MenuBarSettings::parse_on(system, "[shortcuts\n").is_err());
+            // A later build's keys are no error.
+            assert!(
+                MenuBarSettings::parse_on(
+                    system,
+                    "[shortcuts]\nlater = \"Alt+N\"\n[other]\nx = 1\n"
+                )
+                .is_ok()
+            );
+            // "New Scratch" reads the same way.
+            let both =
+                parse("[shortcuts]\nopen-file = \"\"\nnew-scratch = \"CmdOrCtrl+Shift+E\"\n");
+            assert_eq!(both.open_file, Shortcut::Off);
+            assert_eq!(
+                both.effective(ShortcutAction::NewScratch),
+                Some(read(system, "CmdOrCtrl+Shift+E"))
+            );
+        }
         assert_eq!(
             MenuBarSettings::default().effective(ShortcutAction::NewScratch),
             Some(DEFAULT_NEW_SCRATCH)
         );
+        // A Mac's file on Linux: the ⌃⌥⌘ value is kept and registers nothing; the Mac reads it as it was.
+        let mac_file = "[shortcuts]\nopen-file = \"CmdOrCtrl+Ctrl+Alt+P\"\n";
+        let on_linux = MenuBarSettings::parse_on(LINUX, mac_file).unwrap();
+        assert_eq!(
+            on_linux.open_file,
+            Shortcut::Unreadable("CmdOrCtrl+Ctrl+Alt+P".into())
+        );
+        assert_eq!(on_linux.effective(ShortcutAction::OpenFile), None);
+        assert!(
+            on_linux
+                .to_text_on(LINUX)
+                .contains("open-file = \"CmdOrCtrl+Ctrl+Alt+P\"\n"),
+            "kept as it was"
+        );
+        assert_eq!(
+            MenuBarSettings::parse_on(MAC, mac_file).unwrap().open_file,
+            Shortcut::Set(read(MAC, "CmdOrCtrl+Ctrl+Alt+P"))
+        );
+        assert_eq!(
+            Shortcut::Unreadable("Shift+E".into()).problem(),
+            Some(NotAShortcut::NeedsModifier(System::CURRENT))
+        );
+        assert_eq!(Shortcut::Off.problem(), None);
+    }
+
+    #[test]
+    fn every_setting_written_in_a_system_s_words_reads_back_there() {
+        let all = [
+            Shortcut::Default,
+            Shortcut::Off,
+            Shortcut::Set(DEFAULT_OPEN_FILE),
+            Shortcut::Set(read(MAC, "CmdOrCtrl+Alt+Backslash")),
+            Shortcut::Unreadable("Hyper+\"O\"".into()),
+        ];
+        for system in System::ALL {
+            for (open_file, new_scratch) in all.iter().zip(all.iter().rev()) {
+                let settings = MenuBarSettings {
+                    open_file: open_file.clone(),
+                    new_scratch: new_scratch.clone(),
+                };
+                assert_eq!(
+                    MenuBarSettings::parse_on(system, &settings.to_text_on(system)),
+                    Ok(settings),
+                    "{system:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -890,12 +1251,6 @@ mod tests {
             s.effective(ShortcutAction::NewScratch),
             Some(DEFAULT_OPEN_FILE)
         );
-        assert_ne!(DEFAULT_OPEN_FILE, DEFAULT_NEW_SCRATCH);
-        assert_eq!(known_use(DEFAULT_NEW_SCRATCH), None);
-        if cfg!(target_os = "macos") {
-            assert_eq!(DEFAULT_NEW_SCRATCH.to_string(), "CmdOrCtrl+Ctrl+Alt+N");
-            assert_eq!(DEFAULT_NEW_SCRATCH.symbols(), "⌃⌥⌘N");
-        }
     }
 
     #[test]
