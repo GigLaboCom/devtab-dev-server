@@ -124,7 +124,6 @@ pub fn create_dir_with_mode(dir: &Path, mode: u32) -> io::Result<()> {
     std::fs::DirBuilder::new().mode(mode).create(dir)
 }
 
-
 /// Makes a symlink at `link` to the file `target` (tests and fixtures).
 pub fn symlink_file(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
