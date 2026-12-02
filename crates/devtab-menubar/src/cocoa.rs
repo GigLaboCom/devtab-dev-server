@@ -434,6 +434,22 @@ impl FilePanel {
     /// Shows the window (files only, one) over the space in front, a full-screen browser's too
     /// (`FullScreenAuxiliary`, `MoveToActiveSpace`); `done` gets the chosen file, or `None` for Cancel.
     pub fn show(prompt: &str, done: impl Fn(Option<std::path::PathBuf>) + 'static) -> Option<Self> {
+        Self::shown(prompt, false, done)
+    }
+
+    /// The same window to choose one folder, which it may also make (the settings window's scratches' folder).
+    pub fn show_folder(
+        prompt: &str,
+        done: impl Fn(Option<std::path::PathBuf>) + 'static,
+    ) -> Option<Self> {
+        Self::shown(prompt, true, done)
+    }
+
+    fn shown(
+        prompt: &str,
+        folders: bool,
+        done: impl Fn(Option<std::path::PathBuf>) + 'static,
+    ) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
         // AppKit may return nil here despite the annotation of the binding (as GPUI notes); asked as an optional.
         // SAFETY: `openPanel` is a class method of NSOpenPanel returning a retained panel or nil.
@@ -441,8 +457,9 @@ impl FilePanel {
             unsafe { objc2::msg_send![objc2::class!(NSOpenPanel), openPanel] };
         let panel = panel?;
         let _ = mtm;
-        panel.setCanChooseFiles(true);
-        panel.setCanChooseDirectories(false);
+        panel.setCanChooseFiles(!folders);
+        panel.setCanChooseDirectories(folders);
+        panel.setCanCreateDirectories(folders);
         panel.setAllowsMultipleSelection(false);
         panel.setResolvesAliases(true);
         panel.setPrompt(Some(&NSString::from_str(prompt)));

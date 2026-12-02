@@ -1,6 +1,6 @@
 //! The thread that talks to the supervisor, so that the menu never waits for it: every [`POLL`] it asks `menu-bar`
 //! (the state, and the messages to post), and it does the jobs the main thread sends it: a choice of the menu, a
-//! file the person chose to open, or a new scratch. What it learns goes into [`Shared`], which the main thread looks at.
+//! file the person chose to open, a new scratch, or the scratches' folder of the settings window. What it learns goes into [`Shared`], which the main thread looks at.
 
 use crate::client::{self, Failure};
 use crate::model::{Action, Link};
@@ -8,7 +8,7 @@ use devtab_companion_api::admin::{
     AdminRequest, BrowserDetected, BrowserShown, MenuBarState, Notice,
 };
 use devtab_companion_api::layout::Layout;
-use devtab_companion_api::scratch::ScratchOpened;
+use devtab_companion_api::scratch::{ScratchDirShown, ScratchOpened};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -27,6 +27,28 @@ pub enum Job {
     Open(PathBuf),
     /// Make an empty scratch on disk and start the page on it, as `devtab scratch new` does: the same request.
     NewScratch,
+    /// The scratches' folder of the settings window, as `devtab scratch dir` asks for it or changes it: the same
+    /// request.
+    ScratchFolder(FolderJob),
+}
+
+/// What the settings window asks about the scratches' folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderJob {
+    /// The folder in effect (`devtab scratch dir`).
+    Show,
+    /// Keep the scratches in this folder (absolute, chosen by the person in the system's window).
+    Set(PathBuf),
+    /// Back to the default folder (`devtab scratch dir --default`).
+    Default,
+}
+
+/// What the supervisor said of the scratches' folder, for the settings window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Folder {
+    Shown(ScratchDirShown),
+    /// It refused, or could not be asked: the sentence. What the folder is then stays as it was shown.
+    Failed(String),
 }
 
 /// What the worker found, for the main thread.
@@ -37,6 +59,10 @@ pub struct Shared {
     pub notices: Vec<Notice>,
     /// Quit was chosen and done: the program ends.
     pub quit: bool,
+    /// The last answer about the scratches' folder, and how many there were (the settings window redraws on a new
+    /// one).
+    pub folder: Option<Folder>,
+    pub folder_answers: u64,
 }
 
 impl Default for Shared {
@@ -45,6 +71,8 @@ impl Default for Shared {
             link: Link::Starting,
             notices: Vec::new(),
             quit: false,
+            folder: None,
+            folder_answers: 0,
         }
     }
 }
@@ -198,6 +226,40 @@ pub fn new_scratch(layout: &Layout, shared: &Mutex<Shared>, yield_to: &dyn Fn(&s
     }
 }
 
+/// Asks for the scratches' folder, or changes it, with the request `devtab scratch dir` sends, and keeps the answer
+/// for the settings window. The settings window shows the folder: the person chose it there or with `devtab`.
+pub fn scratch_folder(layout: &Layout, shared: &Mutex<Shared>, job: &FolderJob) {
+    let request = match job {
+        FolderJob::Show => AdminRequest::ScratchDir {
+            dir: None,
+            reset: false,
+        },
+        FolderJob::Set(dir) => AdminRequest::ScratchDir {
+            dir: Some(dir.to_string_lossy().into_owned()),
+            reset: false,
+        },
+        FolderJob::Default => AdminRequest::ScratchDir {
+            dir: None,
+            reset: true,
+        },
+    };
+    let folder = match client::ask(layout, &request) {
+        Ok(value) => match serde_json::from_value::<ScratchDirShown>(value) {
+            Ok(shown) => Folder::Shown(shown),
+            Err(_) => Folder::Failed(
+                "The companion's answer was not understood; is it the same version? (`devtab about`)".into(),
+            ),
+        },
+        Err(Failure::NotRunning) => Folder::Failed(
+            "The DevTab.Dev companion is not running: start it with `devtab start`.".into(),
+        ),
+        Err(Failure::Said(message)) => Folder::Failed(message),
+    };
+    let mut shared = lock(shared);
+    shared.folder = Some(folder);
+    shared.folder_answers += 1;
+}
+
 /// The worker's loop: a job as soon as it comes, the state after it and every [`POLL`]. Ends when the main thread
 /// drops its sender, or after Quit.
 pub fn run(
@@ -217,6 +279,7 @@ pub fn run(
             }
             Ok(Job::Open(file)) => open(layout, shared, &file, yield_to),
             Ok(Job::NewScratch) => new_scratch(layout, shared, yield_to),
+            Ok(Job::ScratchFolder(job)) => scratch_folder(layout, shared, &job),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -256,6 +319,23 @@ mod tests {
         let notices = std::mem::take(&mut lock(&shared).notices);
         assert_eq!(notices.len(), 1);
         assert!(notices[0].body.contains("`devtab start`"));
+    }
+
+    #[test]
+    fn the_scratches_folder_without_a_supervisor_says_how_to_start_it_in_the_window_not_a_notification()
+     {
+        let home = std::env::temp_dir().join(format!("dtmb-folder-{}", std::process::id()));
+        let layout = Layout::for_home(&home);
+        let shared = Mutex::new(Shared::default());
+        scratch_folder(&layout, &shared, &FolderJob::Set(home.join("scratches")));
+        let shared = lock(&shared);
+        assert_eq!(shared.folder_answers, 1);
+        assert!(
+            matches!(&shared.folder, Some(Folder::Failed(m)) if m.contains("`devtab start`")),
+            "{:?}",
+            shared.folder
+        );
+        assert!(shared.notices.is_empty());
     }
 
     #[test]

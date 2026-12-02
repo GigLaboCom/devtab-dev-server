@@ -280,6 +280,11 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
             })
             .detach();
 
+            let companion = settings::Companion {
+                shared: shared.clone(),
+                jobs: jobs.clone(),
+            };
+
             // The shortcuts' presses.
             {
                 let shared = shared.clone();
@@ -295,7 +300,7 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
             }
 
             if open_settings {
-                settings::open(shortcuts, cx);
+                settings::open(shortcuts, companion, cx);
             }
         });
     ExitCode::SUCCESS
@@ -409,7 +414,7 @@ fn chosen(
     action: Action,
     logs: &std::path::Path,
     jobs: &Sender<Job>,
-    shared: &Mutex<Shared>,
+    shared: &Arc<Mutex<Shared>>,
     shortcuts: &Entity<Shortcuts>,
     cx: &mut App,
 ) {
@@ -426,7 +431,14 @@ fn chosen(
         }
         Action::OpenFile => open_file(jobs, shared, cx),
         Action::NewScratch => new_scratch(jobs, shared, cx),
-        Action::Settings => settings::open(shortcuts.clone(), cx),
+        Action::Settings => settings::open(
+            shortcuts.clone(),
+            settings::Companion {
+                shared: shared.clone(),
+                jobs: jobs.clone(),
+            },
+            cx,
+        ),
         Action::OpenPage | Action::Pause | Action::Resume | Action::Quit => {
             let _ = jobs.send(Job::Act(action));
         }
