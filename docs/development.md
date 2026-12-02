@@ -191,6 +191,10 @@ it happened within some time, and it moves a clock instead of waiting for time t
   (`DEVTAB_TEST_PANIC_MS`) is timed on that clock;
 - a wait for something that must come polls for it with a guard only against a hang, `PATIENCE` (120 s: the
   tests' `common` modules, the probe's `port::PATIENCE`), never a shorter one;
+- what the server does in the background is waited for by its own word, not by the moment of asking: it indexes an
+  opened project on a thread of its own and answers `find_files` from what it has indexed so far (an empty list at
+  first), so the golden answers and the contract vectors ask only after its `indexState` event with
+  `indexing: false`;
 - a pause that keeps to one of the companion's rates (the probe's pacing between saves and openings) stays: a slower
   machine only waits longer.
 
