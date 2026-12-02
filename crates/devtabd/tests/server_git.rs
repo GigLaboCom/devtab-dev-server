@@ -48,10 +48,7 @@ const WAYS: [&str; 2] = ["devtab-git", "direct"];
 
 fn main() {
     #[cfg(windows)]
-    if std::env::current_exe()
-        .ok()
-        .is_some_and(|me| me.file_stem().is_some_and(|stem| stem == "git"))
-    {
+    if std::env::current_exe().is_ok_and(|me| me.file_stem().is_some_and(|stem| stem == "git")) {
         return stand_in_git();
     }
     let args: Vec<String> = std::env::args().collect();
@@ -67,15 +64,14 @@ fn main() {
 /// standard streams, and ends with git's code.
 #[cfg(windows)]
 fn stand_in_git() {
+    use std::fmt::Write as _;
     let me = std::env::current_exe().unwrap();
     let dir = me.parent().and_then(Path::parent).unwrap();
-    let seen: String = devtab_fds::inheritable_handles()
-        .iter()
-        .map(|h| {
-            let which = if h.standard { "standard" } else { "other" };
-            format!("{which} {} {}\n", h.value, h.kind)
-        })
-        .collect();
+    let mut seen = String::new();
+    for h in devtab_fds::inheritable_handles() {
+        let which = if h.standard { "standard" } else { "other" };
+        let _ = writeln!(seen, "{which} {} {}", h.value, h.kind);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     std::fs::write(
         dir.join(format!("seen-{}", std::process::id())),

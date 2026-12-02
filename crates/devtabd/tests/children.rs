@@ -161,15 +161,14 @@ fn a_child_inherits_only_its_standard_handles() {
 #[test]
 #[cfg(windows)]
 fn the_child_lists_the_handles_it_inherited() {
+    use std::fmt::Write as _;
     let Some(listed) = std::env::var_os(PROBE) else {
         return;
     };
-    let text: String = devtab_fds::inheritable_handles()
-        .iter()
-        .map(|h| {
-            let which = if h.standard { "standard" } else { "other" };
-            format!("{which} {} {}\n", h.value, h.kind)
-        })
-        .collect();
+    let mut text = String::new();
+    for h in devtab_fds::inheritable_handles() {
+        let which = if h.standard { "standard" } else { "other" };
+        let _ = writeln!(text, "{which} {} {}", h.value, h.kind);
+    }
     std::fs::write(listed, text).unwrap();
 }
