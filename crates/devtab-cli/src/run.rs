@@ -22,6 +22,9 @@ use devtab_companion_api::admin::{
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
 use devtab_companion_api::methods::{CreatedVia, LocationMode};
+use devtab_companion_api::platform::{
+    AGENT_KIND, SERVICE_MANAGER_NAME, SERVICE_TOOL, ServiceAction, service_commands,
+};
 use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL, MENU_BAR_LAUNCHD_LABEL};
 use devtab_server_client::pin::{SERVER_VERSION, UPSTREAM_COMMIT, UPSTREAM_REPOSITORY};
 use serde_json::Value;
@@ -1158,29 +1161,33 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
     let mut out = Vec::new();
     let plist_path = layout.launch_agent_plist();
     if plist_path.is_file() {
-        out.push(check("ok", "launchd agent file", shown(&plist_path)));
+        out.push(check(
+            "ok",
+            &format!("{AGENT_KIND} file"),
+            shown(&plist_path),
+        ));
     } else {
         out.push(check(
             "warn",
-            "launchd agent file",
+            &format!("{AGENT_KIND} file"),
             "missing: run `devtab init`".into(),
         ));
     }
     match launchctl_status(layout) {
         Some(true) => out.push(check(
             "ok",
-            "launchd agent",
+            AGENT_KIND,
             format!("{LAUNCHD_LABEL} is loaded"),
         )),
         Some(false) => out.push(check(
             "warn",
-            "launchd agent",
+            AGENT_KIND,
             format!("{LAUNCHD_LABEL} is not loaded: run `devtab init`"),
         )),
         None => out.push(check(
             "warn",
-            "launchd agent",
-            "launchctl cannot be run".into(),
+            AGENT_KIND,
+            format!("{SERVICE_TOOL} cannot be run"),
         )),
     }
     for name in ["devtabd", "devtab-host"] {
@@ -1643,12 +1650,13 @@ fn log(layout: &Layout, a: &LogArgs) -> Done {
     crate::log::run(layout, &a.command)
 }
 
-/// `launchctl` from `PATH` (the person's own), else `/bin/launchctl`.
+/// The service manager's program (`launchctl` on macOS, `systemctl` on Linux) from `PATH` (the person's own), else
+/// `platform::SERVICE_MANAGER`.
 fn launchctl() -> PathBuf {
     std::env::var_os("PATH")
         .and_then(|paths| {
             std::env::split_paths(&paths)
-                .map(|d| d.join("launchctl"))
+                .map(|d| d.join(SERVICE_TOOL))
                 .find(|p| p.is_file())
         })
         .unwrap_or_else(|| PathBuf::from(devtab_companion_api::platform::SERVICE_MANAGER))
@@ -1665,18 +1673,67 @@ fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map_err(|e| fail(EXIT_FAILED, format!("launchctl cannot be run: {e}")))?;
+        .map_err(|e| fail(EXIT_FAILED, format!("{SERVICE_TOOL} cannot be run: {e}")))?;
     Ok(status.success())
+}
+
+/// Runs the service manager's commands for `action` on the agent `label` (file `file`), in order, stopping at the
+/// first that fails; true when all succeeded.
+fn run_service(uid: u32, action: ServiceAction, label: &str, file: &Path) -> Result<bool, Fail> {
+    for args in service_commands(action, label, uid, &file.to_string_lossy()) {
+        if !run_launchctl(&args)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The service manager's commands for `action`, as the person reads them (the file shown with `~/`).
+fn service_line(
+    layout: &Layout,
+    uid: u32,
+    action: ServiceAction,
+    label: &str,
+    file: &Path,
+) -> String {
+    service_commands(action, label, uid, &layout.display(file))
+        .iter()
+        .map(|args| format!("{SERVICE_TOOL} {}", args.join(" ")))
+        .collect::<Vec<_>>()
+        .join(" && ")
 }
 
 fn launchctl_status(layout: &Layout) -> Option<bool> {
     launchctl_loaded(layout, LAUNCHD_LABEL)
 }
 
-/// Whether launchd has the agent `label` loaded in this user's graphical session; `None` when it cannot be asked.
+/// Whether the service manager has the agent `label` loaded (launchd: in this user's graphical session; systemd:
+/// enabled); `None` when it cannot be asked.
 fn launchctl_loaded(layout: &Layout, label: &str) -> Option<bool> {
     let uid = uid(layout)?;
-    run_launchctl(&["print".into(), format!("gui/{uid}/{label}")]).ok()
+    run_service(uid, ServiceAction::Loaded, label, Path::new("")).ok()
+}
+
+/// What `init` says it ran to load the agent: the commands without the agent file's path (macOS: `launchctl
+/// bootstrap gui/<uid>`; Linux: `systemctl --user daemon-reload && systemctl --user enable --now <unit>`).
+fn loaded_words(line: &str) -> &str {
+    line.split_once(" ~/").map_or(line, |(head, _)| head)
+}
+
+/// The menu bar program exists on macOS only: on Linux the tray comes later (D56 part И5), and `devtab menubar` says
+/// so instead of writing a unit for a program that is not there.
+#[cfg(target_os = "linux")]
+fn menu_bar_on_this_system() -> Result<(), Fail> {
+    Err(fail(
+        EXIT_FAILED,
+        "there is no menu bar program on Linux yet: the companion runs without it (a tray icon comes later)",
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(clippy::unnecessary_wraps)] // the same signature as Linux's
+fn menu_bar_on_this_system() -> Result<(), Fail> {
+    Ok(())
 }
 
 fn wait_for_companion(layout: &Layout, limit: Duration) -> bool {
@@ -1706,7 +1763,6 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
     let plist_path = layout.launch_agent_plist();
     let plist_text = plist(layout, &devtabd);
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
-    let domain = format!("gui/{uid}");
     println!("1. Background agent {LAUNCHD_LABEL}");
     if a.dry_run {
         println!(
@@ -1715,8 +1771,8 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
             indent(&plist_text)
         );
         println!(
-            "   would run: launchctl bootstrap {domain} {}",
-            layout.display(&plist_path)
+            "   would run: {}",
+            service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)
         );
     } else {
         write_file(&plist_path, &plist_text, 0o644)
@@ -1724,16 +1780,16 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         println!("   wrote {}", layout.display(&plist_path));
         // launchd would create the file of the supervisor's stderr world-readable.
         let _ = prepare_stderr_log(layout);
+        let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path);
         if launchctl_status(layout) == Some(true) {
-            println!("   already loaded in launchd");
-        } else if run_launchctl(&[
-            "bootstrap".into(),
-            domain.clone(),
-            plist_path.to_string_lossy().into_owned(),
-        ])? {
-            println!("   loaded: launchctl bootstrap {domain}");
+            println!("   already loaded in {SERVICE_MANAGER_NAME}");
+        } else if run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)? {
+            println!("   loaded: {}", loaded_words(&load));
         } else {
-            println!("   launchctl bootstrap failed; `devtab doctor` will say more");
+            println!(
+                "   {} failed; `devtab doctor` will say more",
+                loaded_words(&load)
+            );
         }
         if wait_for_companion(layout, Duration::from_secs(10)) {
             println!("   the companion answers");
@@ -2000,10 +2056,12 @@ fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
 /// is off.
 fn start_menu_bar(layout: &Layout, uid: u32) {
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
-        let _ = run_launchctl(&[
-            "kickstart".into(),
-            format!("gui/{uid}/{MENU_BAR_LAUNCHD_LABEL}"),
-        ]);
+        let _ = run_service(
+            uid,
+            ServiceAction::Start,
+            MENU_BAR_LAUNCHD_LABEL,
+            Path::new(""),
+        );
     }
 }
 
@@ -2016,10 +2074,12 @@ fn start(layout: &Layout) -> Done {
         return Ok(());
     }
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
-    if !run_launchctl(&["kickstart".into(), format!("gui/{uid}/{LAUNCHD_LABEL}")])? {
+    if !run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))? {
         return Err(fail(
             EXIT_FAILED,
-            "launchd did not start the companion: is it set up? run `devtab init`",
+            format!(
+                "{SERVICE_MANAGER_NAME} did not start the companion: is it set up? run `devtab init`"
+            ),
         ));
     }
     if wait_for_companion(layout, Duration::from_secs(10)) {
@@ -2063,6 +2123,7 @@ fn menubar(layout: &Layout, a: &MenubarArgs) -> Done {
 /// `DevTab.Dev Companion.app` and loads it, which starts the program now and at every login; loaded already, it is
 /// started again (a new build takes over).
 fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
+    menu_bar_on_this_system()?;
     let program = menu_bar_program(layout).ok_or_else(|| {
         fail(
             EXIT_FAILED,
@@ -2073,17 +2134,20 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     let path = layout.menu_bar_agent_plist();
     let text = menu_bar_plist(layout, &program);
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
-    let domain = format!("gui/{uid}");
+    let load = service_line(
+        layout,
+        uid,
+        ServiceAction::Load,
+        MENU_BAR_LAUNCHD_LABEL,
+        &path,
+    );
     if dry_run {
         println!(
             "   would write {}:\n{}",
             layout.display(&path),
             indent(&text)
         );
-        println!(
-            "   would run: launchctl bootstrap {domain} {}",
-            layout.display(&path)
-        );
+        println!("   would run: {load}");
         return Ok(());
     }
     write_file(&path, &text, 0o644)
@@ -2092,22 +2156,20 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     // launchd would create the file of the program's stderr world-readable; `devtab doctor` names such a log.
     let _ = prepare_menu_bar_stderr_log(layout);
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
-        run_launchctl(&[
-            "kickstart".into(),
-            "-k".into(),
-            format!("{domain}/{MENU_BAR_LAUNCHD_LABEL}"),
-        ])?;
-        println!("   already loaded in launchd: started again");
-    } else if run_launchctl(&[
-        "bootstrap".into(),
-        domain.clone(),
-        path.to_string_lossy().into_owned(),
-    ])? {
-        println!("   loaded: launchctl bootstrap {domain}; the icon is in the menu bar");
+        run_service(uid, ServiceAction::Restart, MENU_BAR_LAUNCHD_LABEL, &path)?;
+        println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
+    } else if run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
+        println!(
+            "   loaded: {}; the icon is in the menu bar",
+            loaded_words(&load)
+        );
     } else {
         return Err(fail(
             EXIT_FAILED,
-            "launchctl bootstrap failed; is this a graphical session? (`devtab menubar status`)",
+            format!(
+                "{} failed; is this a graphical session? (`devtab menubar status`)",
+                loaded_words(&load)
+            ),
         ));
     }
     println!("   To undo: devtab menubar off");
@@ -2116,9 +2178,16 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
 
 /// `devtab menubar off`: unloads the agent (the program ends) and removes its file.
 fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
+    menu_bar_on_this_system()?;
     let path = layout.menu_bar_agent_plist();
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
-    let target = format!("gui/{uid}/{MENU_BAR_LAUNCHD_LABEL}");
+    let target = service_line(
+        layout,
+        uid,
+        ServiceAction::Unload,
+        MENU_BAR_LAUNCHD_LABEL,
+        &path,
+    );
     let loaded = launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true);
     let there = path.is_file();
     if !loaded && !there {
@@ -2127,18 +2196,15 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
     }
     if dry_run {
         if loaded {
-            println!("would run: launchctl bootout {target}");
+            println!("would run: {target}");
         }
         if there {
             println!("would remove {}", layout.display(&path));
         }
         return Ok(());
     }
-    if loaded && !run_launchctl(&["bootout".into(), target.clone()])? {
-        return Err(fail(
-            EXIT_FAILED,
-            format!("launchctl bootout {target} failed"),
-        ));
+    if loaded && !run_service(uid, ServiceAction::Unload, MENU_BAR_LAUNCHD_LABEL, &path)? {
+        return Err(fail(EXIT_FAILED, format!("{target} failed")));
     }
     if there {
         std::fs::remove_file(&path).map_err(|e| {
@@ -2156,6 +2222,10 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
 
 /// `devtab menubar status`.
 fn menubar_status(layout: &Layout) {
+    if let Err(Fail(_, m)) = menu_bar_on_this_system() {
+        println!("{m}");
+        return;
+    }
     let path = layout.menu_bar_agent_plist();
     let there = path.is_file();
     println!(
@@ -2171,7 +2241,7 @@ fn menubar_status(layout: &Layout) {
         match launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) {
             Some(true) => format!("{MENU_BAR_LAUNCHD_LABEL} is loaded"),
             Some(false) => format!("{MENU_BAR_LAUNCHD_LABEL} is not loaded"),
-            None => "launchctl cannot be run".to_owned(),
+            None => format!("{SERVICE_TOOL} cannot be run"),
         }
     );
     println!(

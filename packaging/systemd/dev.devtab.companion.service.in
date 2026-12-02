@@ -1,0 +1,14 @@
+# The companion's systemd user unit, autostart on: devtabd starts at login and again if it fails (as the launchd
+# agent of packaging/launchd/ does on macOS). Written by `devtab init`; removed by packaging/uninstall-dev.sh.
+[Unit]
+Description=DevTab.Dev companion (devtabd)
+
+[Service]
+Type=simple
+ExecStart=@DEVTABD@
+Restart=on-failure
+RestartSec=2
+StandardError=append:@STDERR_LOG@
+
+[Install]
+WantedBy=default.target
