@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=DevTab.Dev
+Comment=Open the file in DevTab.Dev in the browser
+Exec=devtab-open --file -- %f
+MimeType=text/plain;text/markdown;text/x-markdown;text/csv;text/tab-separated-values;text/x-log;text/x-python;text/x-rust;text/x-go;text/x-java;text/x-c;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-csharp;text/x-kotlin;text/x-swift;text/x-ruby;text/x-php;text/x-lua;text/x-sql;text/x-shellscript;application/x-shellscript;text/javascript;application/javascript;text/x-typescript;application/typescript;application/json;application/x-yaml;application/yaml;text/x-yaml;application/toml;application/xml;text/xml;text/html;text/css;text/x-scss;text/x-ini;text/x-dockerfile;text/x-makefile;
+Icon=icon.png
+NoDisplay=true
+Terminal=false
+X-DevTab-Id=dev.devtab.open

@@ -852,13 +852,14 @@ pub mod integration {
         item.join(HELPER_IN_ITEM)
     }
 
-    /// Makes a placed item's desktop entry start the helper placed with it: its `Exec=` lines name the helper by its
-    /// absolute path (a desktop entry cannot name a path relative to itself). Called after the item is copied to its
-    /// place and before it is registered.
-    pub fn finish_placed(item: &Path) -> io::Result<()> {
-        let entry = item.join(ENTRY_IN_ITEM);
+    /// Makes the desktop entry of the copy `copy` of an item start the helper where the item will be, `placed`: its
+    /// `Exec=` lines name the helper by its absolute path, and an `Icon=` of a file inside the item names that file
+    /// by its absolute path (a desktop entry cannot name a path relative to itself). Called on the copy before it
+    /// takes the item's place, and before it is registered.
+    pub fn finish_placed(copy: &Path, placed: &Path) -> io::Result<()> {
+        let entry = copy.join(ENTRY_IN_ITEM);
         let text = std::fs::read_to_string(&entry)?;
-        let helper = helper_in(item);
+        let helper = helper_in(placed);
         let helper = helper
             .to_str()
             .ok_or_else(|| io::Error::other("the helper's path is not UTF-8"))?;
@@ -869,12 +870,15 @@ pub mod integration {
         }
         let fixed: String = text
             .lines()
-            .map(|l| match l.strip_prefix("Exec=") {
-                Some(rest) => {
+            .map(|l| {
+                if let Some(rest) = l.strip_prefix("Exec=") {
                     let args = rest.split_once(' ').map_or("", |(_, a)| a);
                     format!("Exec={helper} {args}\n")
+                } else if let Some(icon) = l.strip_prefix("Icon=").filter(|i| !i.contains('/')) {
+                    format!("Icon={}\n", placed.join(icon).display())
+                } else {
+                    format!("{l}\n")
                 }
-                None => format!("{l}\n"),
             })
             .collect();
         std::fs::write(&entry, fixed)
@@ -989,7 +993,7 @@ mod tests {
         std::fs::create_dir_all(&item).unwrap();
         std::fs::write(
             item.join(integration::ENTRY_IN_ITEM),
-            "[Desktop Entry]\nType=Application\nExec=devtab-open --file -- %f\nX-DevTab-Id=dev.devtab.open\n",
+            "[Desktop Entry]\nType=Application\nExec=devtab-open --file -- %f\nIcon=icon.png\nX-DevTab-Id=dev.devtab.open\n",
         )
         .unwrap();
         assert_eq!(
@@ -1000,13 +1004,14 @@ mod tests {
         assert_eq!(integration::item_id(&dir.join("link")), None);
         assert_eq!(integration::item_id(&dir.join("missing")), None);
         assert!(integration::helper_in(&item).ends_with("dev.devtab.open/devtab-open"));
-        integration::finish_placed(&item).unwrap();
+        integration::finish_placed(&item, &item).unwrap();
         let entry = std::fs::read_to_string(item.join(integration::ENTRY_IN_ITEM)).unwrap();
         assert!(entry.contains(&format!(
             "Exec={} --file -- %f\n",
             integration::helper_in(&item).display()
         )));
         assert!(entry.contains("X-DevTab-Id=dev.devtab.open\n"));
+        assert!(entry.contains(&format!("Icon={}\n", item.join("icon.png").display())));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

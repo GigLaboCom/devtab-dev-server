@@ -239,6 +239,7 @@ fn app_icon() -> Result<Vec<(&'static str, Vec<u8>)>, String> {
 
 /// `AppIcon.icns` at `out`: the pictures of [`app_icon`] in a `.iconset` folder next to it, packed by `iconutil`
 /// (part of macOS).
+#[cfg(not(target_os = "linux"))]
 fn write_icns(out: &Path) -> Result<(), String> {
     let set = out.with_extension("iconset");
     if std::fs::symlink_metadata(&set).is_ok() {
@@ -269,6 +270,7 @@ fn write_icns(out: &Path) -> Result<(), String> {
 /// document types of the one nor the URL scheme of the other). Assembles only; nothing is registered with the system
 /// or copied anywhere else. The menu bar program's bundle is then signed for this machine alone (`codesign --sign
 /// -`, no identity): it seals `Info.plist` and the icon to the executable, which the system's notifications go by.
+#[cfg(not(target_os = "linux"))]
 fn assemble_apps(release: bool) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     let profile = root()
@@ -330,6 +332,53 @@ fn assemble_apps(release: bool) -> Result<(), String> {
         println!("assembled {}", app.display());
     }
     std::fs::remove_file(&icon).map_err(|e| format!("{}: {e}", icon.display()))
+}
+
+/// Linux: the entries of "Open With" and links, each a folder `target/<profile>/helpers/<id>/` with its desktop entry
+/// (`devtab.desktop`, from `packaging/desktop/<name>.desktop.in`) and a copy of the built `devtab-open`, next to
+/// `devtabd`, where `devtab integrate on` looks for them. Desktops read only the applications folders, so nothing
+/// finds them there before `devtab integrate on` copies one to `~/.local/share/applications`. Linux has no menu bar
+/// program yet. Assembles only; nothing is registered with the system or copied anywhere else.
+#[cfg(target_os = "linux")]
+fn assemble_apps(release: bool) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let profile = root()
+        .join("target")
+        .join(if release { "release" } else { "debug" });
+    if !profile.join("devtab-open").is_file() {
+        return Err(format!(
+            "{} is not built: cargo build -p devtab-open{}",
+            profile.join("devtab-open").display(),
+            if release { " --release" } else { "" }
+        ));
+    }
+    // The application icon at 256 pixels: the entry's `Icon=` names it by its absolute path once the item is placed.
+    let icon = app_icon()?
+        .into_iter()
+        .find(|(name, _)| *name == "icon_256x256.png")
+        .map(|(_, png)| png)
+        .ok_or("the application icon has no picture of 256 pixels")?;
+    for (id, files) in [("dev.devtab.open", "open"), ("dev.devtab.link", "link")] {
+        let item = profile.join("helpers").join(id);
+        if std::fs::symlink_metadata(&item).is_ok() {
+            std::fs::remove_dir_all(&item).map_err(|e| format!("{}: {e}", item.display()))?;
+        }
+        std::fs::create_dir_all(&item).map_err(|e| format!("{}: {e}", item.display()))?;
+        let rel = format!("packaging/desktop/{files}.desktop.in");
+        let entry =
+            std::fs::read_to_string(root().join(&rel)).map_err(|e| format!("{rel}: {e}"))?;
+        std::fs::write(item.join("devtab.desktop"), entry)
+            .map_err(|e| format!("{}: {e}", item.display()))?;
+        let inside = item.join("devtab-open");
+        std::fs::copy(profile.join("devtab-open"), &inside)
+            .map_err(|e| format!("{}: {e}", inside.display()))?;
+        std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("{}: {e}", inside.display()))?;
+        std::fs::write(item.join("icon.png"), &icon)
+            .map_err(|e| format!("{}: {e}", item.display()))?;
+        println!("assembled {}", item.display());
+    }
+    Ok(())
 }
 
 /// A package's name, source and the part of its version Cargo keeps only one of in a tree (`1.2.3`: `1`; `0.2.3`:
