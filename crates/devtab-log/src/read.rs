@@ -78,6 +78,8 @@ pub fn line(raw: &str) -> Line {
         {
             shown_pairs(k, v, &mut fields);
         }
+        // By name, whatever order the map keeps (a build with serde_json's `preserve_order` keeps the file's).
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
         return Line {
             level,
             conn,

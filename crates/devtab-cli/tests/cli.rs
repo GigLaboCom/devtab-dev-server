@@ -55,7 +55,7 @@ impl Home {
         // bar's starts nothing), `bootout` unloads the menu bar's, and `print` answers whether one is loaded.
         let devtabd = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd");
         let stand_in = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  print) case \"$2\" in *menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  print) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
             log = dir.join("launchctl.log").display(),
             loaded = dir.join("loaded").display(),
             home = dir.join("home").display(),
