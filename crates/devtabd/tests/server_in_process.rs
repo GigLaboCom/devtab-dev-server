@@ -131,12 +131,29 @@ fn main() {
     // The stand-in git, and the environment with it.
     let marks = dir.path().join("seen");
     clear(&marks);
+    #[cfg(unix)]
     let git = dir.path().join("git");
+    #[cfg(unix)]
     std::fs::write(
         &git,
         format!(
             "#!/bin/sh\nout='{}'/$$\n/usr/bin/env > \"$out.env\"\nls /dev/fd > \"$out.fd\"\nexec /usr/bin/git \"$@\"\n",
             marks.display()
+        ),
+    )
+    .unwrap();
+    // Windows: the stand-in is a batch file (what Windows starts without a shell of unix); it writes the
+    // environment down (`set`), has no list of descriptors to write (an empty one: Windows passes handles, not
+    // numbered descriptors), then runs Git for Windows with the same arguments.
+    #[cfg(windows)]
+    let git = dir.path().join("git.cmd");
+    #[cfg(windows)]
+    std::fs::write(
+        &git,
+        format!(
+            "@echo off\r\nset > \"{marks}\\%RANDOM%%RANDOM%.env\"\r\ntype nul > \"{marks}\\%RANDOM%%RANDOM%.fd\"\r\n\"{git}\" %*\r\n",
+            marks = marks.display(),
+            git = devtabd::sys::folders::DEFAULT_GIT,
         ),
     )
     .unwrap();
