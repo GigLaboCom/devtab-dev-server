@@ -53,3 +53,7 @@ pub fn service_commands(
         A::Unload => vec!["bootout".into(), target],
     }]
 }
+
+/// The file manager and its menu of "Open With", as the companion's sentences name them.
+pub const FILE_MANAGER: &str = "Finder";
+pub const OPEN_WITH_MENU: &str = "Finder's Open With";

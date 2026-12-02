@@ -27,6 +27,7 @@ use devtab_companion_api::admin::{LinkOutside, Opened};
 use devtab_companion_api::errors::ErrorCode;
 use devtab_companion_api::methods::{FileMode, OpenedVia};
 use devtab_companion_api::open::parse_link;
+use devtab_companion_api::platform::OPEN_WITH_MENU;
 use serde_json::json;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
@@ -165,7 +166,7 @@ impl Supervisor {
                 "outside-projects",
                 format!(
                     "links open only files of the added projects, and {display} is outside them; `devtab open` or \
-                     Finder's Open With opens it"
+                     {OPEN_WITH_MENU} opens it"
                 ),
                 "outside",
             ));
@@ -193,8 +194,10 @@ impl Supervisor {
         if !confirmer.available() {
             return Err(refused(
                 ErrorCode::ConfirmationUnavailable.as_str(),
-                "the companion has no window to ask you in, so a link to a file outside the added projects is \
-                 refused; `devtab open` or Finder's Open With opens it",
+                format!(
+                    "the companion has no window to ask you in, so a link to a file outside the added projects is \
+                     refused; `devtab open` or {OPEN_WITH_MENU} opens it"
+                ),
                 "unavailable",
             ));
         }

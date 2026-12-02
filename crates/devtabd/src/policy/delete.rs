@@ -17,7 +17,10 @@ pub enum DeletePolicy {
 pub fn trash_unavailable() -> ErrorBody {
     ErrorBody::new(
         ErrorCode::TrashUnavailable,
-        "the companion cannot move files to the Trash here, so it deleted nothing; delete the file in Finder",
+        format!(
+            "the companion cannot move files to the Trash here, so it deleted nothing; delete the file in {}",
+            devtab_companion_api::platform::FILE_MANAGER
+        ),
     )
 }
 

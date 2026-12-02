@@ -68,3 +68,8 @@ pub fn service_commands(
         A::Unload => vec![user(&["disable", "--now", &unit])],
     }
 }
+
+/// The file manager and its menu of "Open With", as the companion's sentences name them (working words: the desktops
+/// differ — Nautilus, Dolphin, Thunar — and none is named).
+pub const FILE_MANAGER: &str = "your file manager";
+pub const OPEN_WITH_MENU: &str = "the file manager's Open With";

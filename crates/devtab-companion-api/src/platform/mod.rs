@@ -18,9 +18,9 @@ use linux as imp;
 use macos as imp;
 
 pub use imp::{
-    AGENT_DIR_IN_HOME, AGENT_KIND, BROWSER_PROFILES_IN_HOME, BROWSERS, MENU_BAR_IN_BIN,
-    NATIVE_HOSTS_DIR, SERVICE_MANAGER, SERVICE_MANAGER_NAME, SERVICE_TOOL, STATE_IN_HOME,
-    agent_file_name, service_commands,
+    AGENT_DIR_IN_HOME, AGENT_KIND, BROWSER_PROFILES_IN_HOME, BROWSERS, FILE_MANAGER,
+    MENU_BAR_IN_BIN, NATIVE_HOSTS_DIR, OPEN_WITH_MENU, SERVICE_MANAGER, SERVICE_MANAGER_NAME,
+    SERVICE_TOOL, STATE_IN_HOME, agent_file_name, service_commands,
 };
 
 /// What the command line and the relay ask the service manager about the supervisor's agent (on macOS a launchd

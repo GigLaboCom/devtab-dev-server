@@ -23,7 +23,7 @@ use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
 use devtab_companion_api::methods::{CreatedVia, LocationMode};
 use devtab_companion_api::platform::{
-    AGENT_KIND, SERVICE_MANAGER_NAME, SERVICE_TOOL, ServiceAction, service_commands,
+    AGENT_KIND, OPEN_WITH_MENU, SERVICE_MANAGER_NAME, SERVICE_TOOL, ServiceAction, service_commands,
 };
 use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL, MENU_BAR_LAUNCHD_LABEL};
 use devtab_server_client::pin::{SERVER_VERSION, UPSTREAM_COMMIT, UPSTREAM_REPOSITORY};
@@ -1441,11 +1441,12 @@ pub fn integration_lines(s: &devtab_companion_api::admin::IntegrationShown) -> V
     } else {
         o.types.join(", ")
     };
+    let on_words = format!("on: {OPEN_WITH_MENU} lists DevTab.Dev");
     vec![
         format!(
             "Open With   {}",
             if o.on {
-                "on: Finder's Open With lists DevTab.Dev"
+                on_words.as_str()
             } else {
                 "off (`devtab integrate on open-with` turns it on)"
             }
