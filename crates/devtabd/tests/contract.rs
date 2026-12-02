@@ -37,6 +37,7 @@ use devtabd::state::Supervisor;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -242,9 +243,24 @@ fn contract_vectors_of_every_method() {
         // compared in both ways (`crates/devtab-server/tests/golden.rs`).
         git: Some(common::devtab_git()),
     };
+    // The server indexes an opened project on a thread of its own and answers `find_files` (`files.find`) from what
+    // it has indexed so far (an empty list at first); `indexState` with `indexing: false` says the first scan is
+    // complete.
+    let indexed = Arc::new(AtomicBool::new(false));
+    let on_event = {
+        let indexed = indexed.clone();
+        move |from: Option<String>, event: Value| {
+            if from.as_deref() == Some(PROJECT)
+                && event["type"] == "indexState"
+                && event["indexing"] == false
+            {
+                indexed.store(true, Ordering::SeqCst);
+            }
+        }
+    };
     let manager = ServerManager::new(
         common::stdio_server(&binary, env, server_log),
-        Arc::new(|_, _| {}),
+        Arc::new(on_event),
     );
     let mut config = Config::default();
     // Vectors must not depend on how fast the machine is: the write rates and the free space are out of the way
@@ -323,6 +339,12 @@ fn contract_vectors_of_every_method() {
         serde_json::from_slice(&early_out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
     assert_eq!(restarted["name"], "server.restarted", "{restarted}");
     drop(early);
+    // The vector of `files.find` is the answer of a complete index, not of the moment: waited for the server's own
+    // word that the scan is done.
+    common::wait_until(
+        "the server never said its index of the project is complete",
+        || indexed.load(Ordering::SeqCst),
+    );
     // A change on disk, so that the server's history has a point: waited for in the server's history itself, not
     // for a while. Written again now and then, in case the server's watcher had not settled yet (the same text
     // makes no second point).

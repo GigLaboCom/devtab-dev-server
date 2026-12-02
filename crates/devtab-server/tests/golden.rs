@@ -27,6 +27,8 @@ use devtab_server_client::{AbsPath, Command, StreamItem, Window};
 use serde_json::{Map, Value, json};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 fn workspace() -> PathBuf {
@@ -251,17 +253,31 @@ fn golden_answers(through_devtab_git: bool) {
     if through_devtab_git {
         env.git = Some(devtab_git_in(&dir));
     }
+    let w = Window::for_project("p_abcdefgh23").unwrap();
+    // The server indexes an opened project on a thread of its own and answers `find_files` from what it has
+    // indexed so far (an empty list at first); `indexState` with `indexing: false` says the first scan is complete.
+    let indexed = Arc::new(AtomicBool::new(false));
+    let on_event = {
+        let (indexed, window) = (indexed.clone(), w.as_str().to_owned());
+        move |from: Option<String>, event: Value| {
+            if from.as_deref() == Some(window.as_str())
+                && event["type"] == "indexState"
+                && event["indexing"] == false
+            {
+                indexed.store(true, Ordering::SeqCst);
+            }
+        }
+    };
     let running = spawn(
         &binary,
         &env,
         &dir.join("server.log"),
-        Box::new(|_, _| {}),
+        Box::new(on_event),
         Box::new(|| {}),
     )
     .unwrap();
     let client = running.client.clone();
     assert_eq!(handshake(&client, &Pin::pinned()).unwrap(), "0.1.44");
-    let w = Window::for_project("p_abcdefgh23").unwrap();
     let t = PATIENCE;
     let mut rec = Recorder {
         dir: dir.clone(),
@@ -325,6 +341,11 @@ fn golden_answers(through_devtab_git: bool) {
         false,
     );
     run(&mut rec, Command::DocClose { doc: 999_999 }, false);
+    // The answer of a complete index, not of the moment: waited for the server's own word that the scan is done.
+    wait_until(
+        "the server never said its index of the project is complete",
+        || indexed.load(Ordering::SeqCst),
+    );
     run(
         &mut rec,
         Command::FindFiles {
