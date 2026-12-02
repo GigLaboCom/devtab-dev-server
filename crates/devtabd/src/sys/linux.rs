@@ -667,15 +667,9 @@ pub mod browsers {
     }
 
     /// The browser's desktop entry (its desktop file id): what stands on Linux for the bundle identifier the helper
-    /// of "Open With" yields its activation to.
+    /// of "Open With" yields its activation to (data shared with the menu bar program: `platform::browser_bundle_id`).
     pub fn bundle_id(kind: BrowserKind) -> &'static str {
-        match kind {
-            BrowserKind::Chrome => "google-chrome.desktop",
-            BrowserKind::Edge => "microsoft-edge.desktop",
-            BrowserKind::Brave => "brave-browser.desktop",
-            BrowserKind::Vivaldi => "vivaldi-stable.desktop",
-            BrowserKind::Chromium => "chromium.desktop",
-        }
+        devtab_companion_api::platform::browser_bundle_id(kind)
     }
 
     /// The folders searched for a browser's start command: `/usr/bin`, `/usr/local/bin`. A debug build (the tests,

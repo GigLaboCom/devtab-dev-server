@@ -73,3 +73,23 @@ pub fn service_commands(
 /// differ — Nautilus, Dolphin, Thunar — and none is named).
 pub const FILE_MANAGER: &str = "your file manager";
 pub const OPEN_WITH_MENU: &str = "the file manager's Open With";
+
+/// Folders the system guards from a program in the background, relative to the home folder (on macOS the folders
+/// of documents, TCC). Linux guards none: the supervisor, a `systemd --user` unit, reads the person's files as the
+/// person does. `devtab scratch dir` warns about none.
+pub const SYSTEM_GUARDED_IN_HOME: &[(&str, &str)] = &[];
+/// Absolute folders the system guards the same way: none on Linux.
+pub const SYSTEM_GUARDED: &[(&str, &str)] = &[];
+
+/// The browser's desktop entry (its desktop file id): what stands on Linux for the bundle identifier a helper the
+/// person just started yields its activation to, so that the browser can come in front.
+pub fn browser_bundle_id(kind: crate::admin::BrowserKind) -> &'static str {
+    use crate::admin::BrowserKind;
+    match kind {
+        BrowserKind::Chrome => "google-chrome.desktop",
+        BrowserKind::Edge => "microsoft-edge.desktop",
+        BrowserKind::Brave => "brave-browser.desktop",
+        BrowserKind::Vivaldi => "vivaldi-stable.desktop",
+        BrowserKind::Chromium => "chromium.desktop",
+    }
+}
