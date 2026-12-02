@@ -56,6 +56,13 @@ windows-sys = { workspace = true, features = [
   "Win32_System_WindowsProgramming",
   "Win32_UI_Shell",
 ] }
+# The Recycle Bin (`sys/windows/recycle.rs`): `IFileOperation` and its progress sink, COM interfaces.
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+] }
+windows-core.workspace = true
 [[test]]
 name = "server_in_process"
 harness = false

@@ -1560,6 +1560,9 @@ fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
         "deletions",
         if sup.trash().is_some() {
             "delete = \"trash\" (the only value in this version; it does not change): to the Trash, or nothing"
+        } else if cfg!(windows) {
+            "delete = \"trash\" (the only value in this version; it does not change); a development build never \
+             uses the Recycle Bin, so the page's deletions are refused and nothing is deleted"
         } else {
             "delete = \"trash\" (the only value in this version; it does not change); this version has no Trash, \
              so the page's deletions are refused and nothing is deleted"
