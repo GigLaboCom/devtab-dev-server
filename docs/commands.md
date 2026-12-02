@@ -85,12 +85,12 @@ hooks, as in your terminal). Nothing in a read-only project is run.
 Each project you add is read-only ("view") or writable ("mine"). In a writable project the page may
 change, create and rename files, never secrets (.env, keys) or anything under .git; the companion
 keeps a copy of a file before every write, in its state folder. Deleting from the page goes to the
-Trash or not at all (delete = "trash", the only value, not changeable); this version has no Trash
-yet, so it is refused. You decide in your terminal: `devtab add` in a project's folder adds it
-read-only, `devtab add --write` writable, and `devtab trust <folder>` makes every project you add
-inside a folder writable. The page can only ask; what it asks outside trusted folders needs the
-companion's window, which this version does not have yet (the page then shows the command to run
-instead).
+Trash (the Recycle Bin on Windows) or not at all (delete = "trash", the only value, not changeable);
+on macOS and Linux this version has no Trash yet, so it is refused. You decide in your terminal:
+`devtab add` in a project's folder adds it read-only, `devtab add --write` writable, and `devtab
+trust <folder>` makes every project you add inside a folder writable. The page can only ask; what it
+asks outside trusted folders needs the companion's window, which this version does not have yet (the
+page then shows the command to run instead).
 
 Pushing from the page sends the current branch to its remote with your git and your credentials, and
 is the only time the companion uses the network. The first push of a project to a remote needs your

@@ -331,9 +331,10 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "file.delete",
         scope: Scope::MineProject,
-        summary: "Moves a file or folder to the Trash, or refuses with nothing deleted. This version has no Trash: \
-                  it answers `trash-unavailable`, is not listed in `welcome.methods`, and \
-                  `companion.state.deletePolicy` is `unavailable`.",
+        summary: "Moves a file or folder to the Trash (on Windows the Recycle Bin), or refuses with nothing \
+                  deleted. Where the companion has no Trash — macOS and Linux in this version — it answers \
+                  `trash-unavailable`, is not listed in `welcome.methods`, and `companion.state.deletePolicy` is \
+                  `unavailable`.",
         params: || schema_for!(DeleteParams),
         result: || schema_for!(Deleted),
         stream: None,
@@ -824,9 +825,13 @@ fn writes_section(s: &mut String) {
          the encoding cannot hold is refused (`not-encodable`), never written with replacement characters. New \
          files are UTF-8 without a byte order mark, with LF; `.editorconfig` files are not applied (the companion \
          turns EditorConfig off for its server, so that a save keeps the file's own line ends).\n\n\
-         `file.delete` moves to the Trash or deletes nothing (`trash-unavailable`). This version has no Trash, so \
-         `file.delete` is not listed in `welcome.methods`, always answers `trash-unavailable`, and \
-         `companion.state.deletePolicy` is `unavailable` (`trash` when deletions go to the Trash).\n\n\
+         `file.delete` moves to the Trash or deletes nothing (`trash-unavailable`), never deletes for good. On \
+         Windows the Trash is the Recycle Bin: `file.delete` is listed in `welcome.methods` and \
+         `companion.state.deletePolicy` is `trash`; an item the Recycle Bin cannot take (on a network share or a \
+         removable drive, larger than the bin, the bin turned off) is refused with `trash-unavailable`. On macOS and \
+         Linux this version has no Trash, so `file.delete` is not listed in `welcome.methods`, always answers \
+         `trash-unavailable`, and `companion.state.deletePolicy` is `unavailable`. A development build of the \
+         companion never uses the system's Trash, on any system.\n\n\
          Writes are limited to `limits.writesPerSecond` for the whole companion and one `file.save` of a file per \
          `limits.minSaveIntervalMs` (`rate-limited`).\n\n",
     );
@@ -869,8 +874,8 @@ fn git_section(s: &mut String) {
          changed text file is written with HEAD's text through the server's document layer (keeping its encoding \
          and line ends); a deleted, binary or line-ends-only changed file is restored by the companion's git; the \
          index entry goes back to HEAD. A new file leaves the index and stays on disk; with `deleteAdded` it goes to \
-         the Trash through the deletion policy — this version has no Trash, so that is refused \
-         (`trash-unavailable`) before anything changes.\n\n\
+         the Trash through the deletion policy — where the companion has no Trash (macOS and Linux in this \
+         version) that is refused (`trash-unavailable`) before anything changes.\n\n\
          **Undo commit** undoes the last commit of the current branch when it is `headSha`, has one parent and no \
          remote branch contains it (`undo-unavailable` otherwise); its changes are uncommitted again, on disk as \
          they were, and its message is returned. `git.status.headUndoable` answers beforehand with the same check \

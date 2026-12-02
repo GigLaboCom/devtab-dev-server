@@ -75,7 +75,8 @@ pub struct Supervisor {
     pub history_turn: Mutex<()>,
     /// When retention last ran.
     retention_ms: AtomicU64,
-    /// The Trash deletions go to (none in this version; a scripted one in tests).
+    /// The Trash deletions go to (`sys::trash`: the Recycle Bin in a release build on Windows, none elsewhere; a
+    /// scripted one in tests).
     trash: Mutex<Option<Arc<dyn crate::sys::Trash>>>,
     pub browser_slots: Slots,
     pub problems: Mutex<Vec<String>>,
@@ -417,7 +418,7 @@ impl Supervisor {
         lock(&self.trash).clone()
     }
 
-    /// Replaces it (tests: a scripted one; the real Trash is never used by a test).
+    /// Replaces it (tests: a scripted one; a test build has no system Trash to start with, `sys::trash`).
     pub fn set_trash(&self, trash: Option<Arc<dyn crate::sys::Trash>>) {
         *lock(&self.trash) = trash;
     }

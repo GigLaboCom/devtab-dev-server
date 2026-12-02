@@ -90,10 +90,22 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   (`HKCU\Software\Classes`: the ProgID `DevTab.Dev.Open`, `Applications\devtab-open.exe`, `OpenWithProgids` of each
   type, the scheme `devtab`) and `off` removes exactly that; defaults (`UserChoice`) are never touched. The items
   are folders assembled by `xtask assemble-apps` (`devtab-open.exe` and `devtab-item.txt`).
-- Not on Windows yet: the menu bar program (a tray icon comes later), the Recycle Bin (`file.delete` answers
-  `trash-unavailable`, as on macOS), capturing the environment from a login shell (Windows has none; `SHELL`, when
-  set, still names one), a gentle stop of a child (a job ends at once: no SIGTERM), Authenticode signing and an
-  installer.
+- `devtab-open.exe` is a program of the Windows subsystem, so Explorer starts it without a console window. From a
+  terminal it attaches to the terminal's console for its messages. A batch file and `start /wait devtab-open …`
+  wait for it and give its exit code; an interactive `cmd` and PowerShell's `&` do not wait, and `cmd`'s `>`, `2>`
+  and `|` do not reach it (in PowerShell, `… | Out-String` or `Start-Process -Wait -NoNewWindow` do; a program's
+  pipes, as in the tests, always do). Once the supervisor accepts an
+  opening it lets the browser bring its window forward (`AllowSetForegroundWindow`: to the browser's process when
+  exactly one has windows on the desktop, to any process otherwise — the browser may not be running yet).
+- The Recycle Bin (`sys/windows/recycle.rs`, only in a release build: a debug build has no Trash, as it has no
+  registrar): the shell's `IFileOperation` with `FOF_ALLOWUNDO`, whose progress sink stops the move — nothing
+  deleted, `trash-unavailable` — when an item would not go to the bin: without `TSF_DELETE_RECYCLE_IF_POSSIBLE` (a
+  network share, a `subst` or removable drive, a bin turned off) or larger than its volume's bin, which the shell
+  would delete for good without asking. Its tests use the person's real Recycle Bin with files of their own and take
+  them out again; one makes a drive letter with `subst` while it runs.
+- Not on Windows yet: the menu bar program (a tray icon comes later), capturing the environment from a login shell
+  (Windows has none; `SHELL`, when set, still names one), a gentle stop of a child (a job ends at once: no SIGTERM),
+  Authenticode signing and an installer.
 
 Generated, never edited by hand: `docs/commands.md`, `docs/api.md`, `man/`, `completions/`,
 `contract/companion-api-v1/` (`cargo run -p xtask -- gen-docs`; the vectors come from `script/golden`).

@@ -2065,6 +2065,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2124,6 +2125,8 @@ dependencies = [
  "toml 1.2.1+spec-1.1.0",
  "tracing",
  "unicode-normalization",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-sys 0.61.2",
 ]
 

@@ -21,7 +21,7 @@
 //! | `create_new_nofollow` | creates a new file, never over an existing entry nor through a symlink |
 //! | `set_umask`, `close_inherited_on_exec`, `uid`, `thread_count`, `replace_environment`, `SYSTEM_VARIABLES` | the process itself (the environment is replaced once, at start, while the process has one thread; the system's own variables stay) |
 //! | `folders` | the system's folders that never hold a project or a trusted folder; the default `PATH` and git of the companion's own git; the secret places and the files that run by themselves, for open files |
-//! | [`Trash`], [`trash`] | moving a file to the person's Trash (none yet: see [`trash`]) |
+//! | [`Trash`], [`trash`] | moving a file to the person's Trash (the Recycle Bin on Windows; none yet on macOS and Linux: see [`trash`]) |
 //! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers |
 //! | `launch`, `notify`, `take_notifications`, `recorded_notifications` | starting a browser; telling the person (on macOS through the menu bar program's bundle, which takes the messages with `menu-bar`) |
 //! | `integration`, [`Registrar`] | the system's entries ("Open With", links): the helpers' items, where `devtab integrate on` puts them, the registrar that tells the system about them and lists who else claims the companion's scheme |
@@ -155,9 +155,15 @@ pub trait Trash: Send + Sync {
     fn trash(&self, path: &Path) -> Result<(), TrashError>;
 }
 
-/// The system's Trash, when the companion has one. `None` in this version: whether a background agent can use the
-/// macOS Trash (`NSFileManager trashItemAtURL`) is an open probe (Д8), so there is no implementation yet, and
-/// `file.delete` answers `trash-unavailable` and is not announced in `welcome.methods`.
+/// The system's Trash, when the companion has one: on Windows the Recycle Bin (`sys/windows/recycle.rs`). None on
+/// macOS — whether a background agent can use its Trash (`NSFileManager trashItemAtURL`) is an open probe (Д8) — and
+/// on Linux in this version: there `file.delete` answers `trash-unavailable` and is not announced in
+/// `welcome.methods`. Only a release build uses the system's Trash, as only it uses the system's registrar
+/// (`crate::integration`): no test and no development pass moves a person's files to it (tests set a scripted one,
+/// `Supervisor::set_trash`; the Recycle Bin's own tests call it directly).
 pub fn trash() -> Option<Arc<dyn Trash>> {
+    if cfg!(debug_assertions) {
+        return None;
+    }
     imp::trash()
 }

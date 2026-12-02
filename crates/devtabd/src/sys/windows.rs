@@ -27,6 +27,7 @@
 
 #![allow(unsafe_code)]
 
+mod recycle;
 mod registry;
 
 use std::ffi::{OsStr, OsString, c_void};
@@ -738,12 +739,11 @@ pub fn started_by_service_manager() -> bool {
 /// The system's name in `welcome.platform`.
 pub const PLATFORM: &str = "windows";
 
-/// The Recycle Bin: not used in this version. With no dialog allowed (the supervisor has no window), the shell
-/// deletes for good, without asking, a file it cannot recycle (too large for the bin, on a network share, the bin
-/// turned off), and the companion never deletes so (S9); a move that refuses instead is the progress sink of
-/// `IFileOperation`, a later step. `file.delete` answers `trash-unavailable`, as on macOS until its probe.
+/// The Recycle Bin: the shell's `IFileOperation` with a progress sink that refuses, before anything is touched, an
+/// item the bin cannot take — the shell would delete it for good without asking (`recycle`).
+#[allow(clippy::unnecessary_wraps)] // the signature of every system's `trash`: macOS and Linux have none yet
 pub fn trash() -> Option<std::sync::Arc<dyn super::Trash>> {
-    None
+    Some(recycle::recycle_bin())
 }
 
 // ---------------------------------------------------------------------------------------------------------------

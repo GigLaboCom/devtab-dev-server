@@ -61,6 +61,11 @@ libc = "=0.2.191"
 uds_windows = "=1.2.1"
 dunce = "=1.0.5"
 windows-sys = "=0.61.2"
+# The Recycle Bin on Windows (crates/devtabd/src/sys/windows/recycle.rs): the shell's `IFileOperation` and the progress
+# sink it calls are COM interfaces, which windows-sys does not have. The version Cargo.lock already holds (through the
+# server's `trash` crate and GPUI); the `implement` macro of the sink names windows-core directly.
+windows = { version = "=0.62.2", default-features = false }
+windows-core = { version = "=0.62.2", default-features = false }
 clap = { version = "=4.6.7", features = ["derive", "wrap_help", "string"] }
 clap_complete = "=4.6.11"
 clap_mangen = "=0.3.3"
@@ -121,9 +126,9 @@ resvg = { version = "=0.50.0", default-features = false }
 
 [workspace.lints.rust]
 # Forbidden in every crate but devtabd, which allows it in one audited module (src/sys/macos.rs, the macOS side of
-# its system boundary), devtab-open and devtab-menubar, which allow it in their Cocoa modules (src/cocoa.rs), and
-# devtab-fds, the sweep of descriptors devtabd and devtab-git share (src/macos.rs); each other crate root forbids it
-# again.
+# its system boundary), devtab-open and devtab-menubar, which allow it in their Cocoa modules (src/cocoa.rs;
+# devtab-open also in src/windows.rs, its console and foreground on Windows), and devtab-fds, the sweep of
+# descriptors devtabd and devtab-git share (src/macos.rs); each other crate root forbids it again.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]
