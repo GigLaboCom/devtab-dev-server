@@ -134,6 +134,8 @@ mod tests {
             Err(Failure::Said(m)) if m.contains("`devtab`")
         ));
         server.join().unwrap();
+        // Out of the folder first: Windows removes no folder that is a process's current one.
+        std::env::set_current_dir(std::env::temp_dir()).unwrap();
         let _ = std::fs::remove_dir_all(&home);
     }
 }

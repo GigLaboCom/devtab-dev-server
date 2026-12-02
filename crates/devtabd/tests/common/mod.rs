@@ -128,13 +128,31 @@ pub fn devtab_git() -> PathBuf {
          devtab-cli` first"
     );
     let link = devtabd.with_file_name(format!("devtab-git{}", std::env::consts::EXE_SUFFIX));
+    // Relative, as packaging/install-dev.sh makes it; another test making it at the same moment is as good.
+    #[cfg(unix)]
     if std::fs::symlink_metadata(&link).is_err() {
-        // Relative, as packaging/install-dev.sh makes it; another test making it at the same moment is as good. On
-        // Windows a hard link, as packaging/install-dev.ps1 makes it.
-        #[cfg(unix)]
         let _ = std::os::unix::fs::symlink("devtab", &link);
-        #[cfg(windows)]
-        let _ = std::fs::hard_link(devtabd.with_file_name("devtab.exe"), &link);
+    }
+    // Windows: a hard link, as packaging/install-dev.ps1 makes it. A build writes `devtab.exe` anew and the link
+    // keeps the old file, so a link that is not `devtab.exe` any more is made again (under another name, then
+    // renamed over it: another test may be making it at the same moment).
+    #[cfg(windows)]
+    {
+        let devtab = devtabd.with_file_name("devtab.exe");
+        let id = |p: &Path| {
+            std::fs::metadata(p)
+                .map(|m| devtabd::sys::file_id(p, &m))
+                .ok()
+        };
+        if id(&link).is_none() || id(&link) != id(&devtab) {
+            let fresh = link.with_extension(format!("{}.exe", std::process::id()));
+            let _ = std::fs::remove_file(&fresh);
+            if std::fs::hard_link(&devtab, &fresh).is_ok()
+                && std::fs::rename(&fresh, &link).is_err()
+            {
+                let _ = std::fs::remove_file(&fresh);
+            }
+        }
     }
     link
 }
@@ -306,11 +324,7 @@ impl FakeServer {
         while !dir.join(".git").exists() {
             dir = dir.parent().unwrap().to_path_buf();
         }
-        let rel = path
-            .strip_prefix(&dir)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let rel = slashed(path.strip_prefix(&dir).unwrap());
         let spec = match rev {
             Rev::Head => format!("HEAD:{rel}"),
             Rev::Index => format!(":0:{rel}"),
@@ -332,11 +346,7 @@ impl FakeServer {
         directory: &Path,
     ) -> Result<Value, ServerError> {
         use devtab_server_client::commands::Rev;
-        let folder = directory
-            .strip_prefix(repo)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let folder = slashed(directory.strip_prefix(repo).unwrap());
         let rev = match revision {
             Rev::Head | Rev::Index => "HEAD".to_owned(),
             Rev::Commit(c) => c.clone(),
@@ -847,6 +857,11 @@ pub fn fake_shell(dir: &Path, rc: &str) -> PathBuf {
 /// git as the tests run it themselves: in `dir`, away from the machine's configuration (no system file, an empty
 /// global one, a home folder that does not exist), with a fixed identity.
 pub fn plain_git(dir: &Path, args: &[&str]) -> std::process::Output {
+    plain_git_command(dir, args).output().unwrap()
+}
+
+/// The command of [`plain_git`], for a test that gives it its input or starts it itself.
+pub fn plain_git_command(dir: &Path, args: &[&str]) -> std::process::Command {
     #[cfg(unix)]
     let (git, path, null) = ("/usr/bin/git", "/usr/bin:/bin".to_owned(), "/dev/null");
     // Windows: Git for Windows in its default place, the system's folders, `NUL`; and `SystemRoot`, which every
@@ -870,12 +885,13 @@ pub fn plain_git(dir: &Path, args: &[&str]) -> std::process::Output {
         .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "Fixture")
         .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+    // Windows: `SystemRoot`, which every process needs, and the temporary folder, where git writes a signature it
+    // checks (without one Windows names its own folder, which the person may not write).
     #[cfg(windows)]
-    command.env(
-        "SystemRoot",
-        std::env::var_os("SystemRoot").unwrap_or_default(),
-    );
-    command.output().unwrap()
+    for name in ["SystemRoot", "TEMP", "TMP"] {
+        command.env(name, std::env::var_os(name).unwrap_or_default());
+    }
+    command
 }
 
 /// The same, asserting success; its stdout.
@@ -1169,6 +1185,13 @@ impl Canonical for Path {
     fn canonical(&self) -> std::io::Result<PathBuf> {
         devtab_companion_api::platform::canonicalize(self)
     }
+}
+
+/// A path as git's addresses (`file://…`), its configuration and its shell take it: with `/` on Windows, where they
+/// read `\` as an escape; as it is elsewhere.
+#[allow(dead_code)]
+pub fn slashed(path: &Path) -> String {
+    bash_arg(path).to_string_lossy().into_owned()
 }
 
 /// A path as an argument of Git for Windows's `bash` (which reads `\` as an escape): with `/` on Windows.

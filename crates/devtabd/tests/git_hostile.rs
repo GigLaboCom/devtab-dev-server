@@ -55,7 +55,8 @@ fn hostile(dir: &Path, root: &Path, marks: &Path) {
         )
         .unwrap();
         common::set_mode(&p, 0o755);
-        p.to_string_lossy().into_owned()
+        // git runs these through its shell, which reads `\` as an escape: `/` on Windows.
+        common::slashed(&p)
     };
     for (key, name) in [
         ("core.fsmonitor", "fsmonitor"),
@@ -89,7 +90,10 @@ fn hostile(dir: &Path, root: &Path, marks: &Path) {
         .unwrap();
         common::set_mode(&h, 0o755);
     }
-    git_ok(root, &["config", "core.hooksPath", hooks.to_str().unwrap()]);
+    git_ok(
+        root,
+        &["config", "core.hooksPath", &common::slashed(&hooks)],
+    );
     std::fs::write(root.join(".git/info/attributes"), "* filter=x diff=x\n").unwrap();
     // HEAD: a commit with a forged signature (its tree is the old HEAD's).
     let tree = git_ok(root, &["rev-parse", "HEAD^{tree}"]);
@@ -122,10 +126,6 @@ fn hostile(dir: &Path, root: &Path, marks: &Path) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "Git for Windows does not run a script named in core.fsmonitor, so the control run proves nothing"
-)]
 fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
     let binary = common::test_server();
     let dir = TempDir::new("hostile");

@@ -1567,7 +1567,8 @@ fn a_hostile_repository_configuration_runs_nothing_outside_add_and_the_commit() 
         )
         .unwrap();
         common::set_mode(&p, 0o755);
-        p.to_string_lossy().into_owned()
+        // git runs these through its shell, which reads `\` as an escape: `/` on Windows.
+        common::slashed(&p)
     };
     for (key, name) in [
         ("core.fsmonitor", "fsmonitor"),

@@ -46,7 +46,7 @@ fn bare(h: &Harness, name: &str) -> (PathBuf, String) {
     let path = h.dir.path().join(name);
     git_ok(h.dir.path(), &["init", "-q", "--bare", "-b", "main", name]);
     let path = path.canonical().unwrap();
-    let url = format!("file://{}", path.display());
+    let url = format!("file://{}", common::slashed(&path));
     (path, url)
 }
 
@@ -299,7 +299,7 @@ fn the_companion_s_window_asks_once_per_address_and_a_new_address_asks_again() {
         &h.root,
         &["remote", "set-url", "origin", "mirror:remote.git"],
     );
-    let insteadof = format!("url.file://{}/.insteadOf", base.display());
+    let insteadof = format!("url.file://{}/.insteadOf", common::slashed(&base));
     git_ok(&h.root, &["config", &insteadof, "mirror:"]);
     h.clock.advance(10_000);
     assert_eq!(code(&push(&h).0), "ok");
@@ -315,7 +315,7 @@ fn the_companion_s_window_asks_once_per_address_and_a_new_address_asks_again() {
         &h.root,
         &[
             "config",
-            &format!("url.file://{}/elsewhere/.insteadOf", base.display()),
+            &format!("url.file://{}/elsewhere/.insteadOf", common::slashed(&base)),
             "mirror:",
         ],
     );
@@ -569,7 +569,7 @@ fn the_home_folder_is_written_as_a_tilde_in_the_stream_and_in_an_error_s_output(
     git_ok(&home, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
     let url = format!(
         "file://{}",
-        home.canonical().unwrap().join("remote.git").display()
+        common::slashed(&home.canonical().unwrap().join("remote.git"))
     );
     git_ok(&h.root, &["remote", "add", "origin", &url]);
     assert_eq!(allow(&h, None), "ok");
@@ -594,7 +594,7 @@ fn the_home_folder_is_written_as_a_tilde_in_the_stream_and_in_an_error_s_output(
     h.clock.advance(10_000);
     let gone = format!(
         "file://{}",
-        home.canonical().unwrap().join("gone.git").display()
+        common::slashed(&home.canonical().unwrap().join("gone.git"))
     );
     git_ok(&h.root, &["remote", "set-url", "origin", &gone]);
     assert_eq!(allow(&h, None), "ok");
@@ -636,7 +636,7 @@ fn a_push_that_wants_to_ask_is_push_needs_input_and_nothing_can_ask() {
     common::set_mode(&ssh, 0o755);
     git_ok(
         &h.root,
-        &["config", "core.sshCommand", &ssh.display().to_string()],
+        &["config", "core.sshCommand", &common::slashed(&ssh)],
     );
     git_ok(
         &h.root,

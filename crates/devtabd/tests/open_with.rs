@@ -55,12 +55,13 @@ const PLIST: &str = include_str!("../../../packaging/app/open/devtab-item.txt.in
 #[cfg(target_os = "windows")]
 const LINK_PLIST: &str = include_str!("../../../packaging/app/link/devtab-item.txt.in");
 
-/// Where `on` puts a helper, relative to the home folder, and as the person reads it.
-fn placed_rel(name: &str) -> String {
-    format!("{}/{name}", item::PLACE_IN_HOME)
+/// Where `on` puts a helper, relative to the home folder, and as the person reads it (`~/` and the rest with `/` on
+/// every system).
+fn placed_rel(name: &str) -> PathBuf {
+    Path::new(item::PLACE_IN_HOME).join(name)
 }
 fn shown_at(name: &str) -> String {
-    format!("~/{}", placed_rel(name))
+    format!("~/{}/{name}", item::PLACE_IN_HOME.replace('\\', "/"))
 }
 /// The folders `on` will create on the way to the place, outermost first: the ones not there yet (on Linux the
 /// companion's own state is under `~/.local/share` already).
@@ -254,8 +255,11 @@ fn an_unknown_field_another_entry_or_not_a_request_is_refused_and_opens_nothing(
         message.contains("only a file (entry \"file\") or a link (entry \"url\")"),
         "{message}"
     );
-    // A path is not a link.
-    let (code, message) = refusal(&ask_bytes(&h, &frame(&json!({"entry": "url", "raw": raw}))));
+    // A path is not a link (written with `/`: a `\\` of Windows is refused before, as a character no link holds).
+    let (code, message) = refusal(&ask_bytes(
+        &h,
+        &frame(&json!({"entry": "url", "raw": common::slashed(&file)})),
+    ));
     assert_eq!(code, "invalid-params");
     assert!(message.contains("only devtab://file/"), "{message}");
     // Not JSON, and a frame above the limit.
@@ -341,18 +345,21 @@ fn a_sandboxed_peer_is_refused() {
 #[test]
 fn hostile_paths_are_refused_again_by_the_supervisor() {
     let h = harness("ow-paths", |_| {});
+    // Absolute on this system: from the root of the test's file system (`/`, or a drive's root on Windows).
+    let root = common::file_system_root(h.dir.path());
+    let abs = |rest: &str| root.join(rest).to_string_lossy().into_owned();
     for bad in [
         "relative/a.md".to_owned(),
         "-rf".to_owned(),
         String::new(),
-        "/a/line\nbreak.md".to_owned(),
-        "/a/\u{202E}dm.txt".to_owned(),
-        format!("/{}", "a".repeat(1100)),
+        abs("a/line\nbreak.md"),
+        abs("a/\u{202E}dm.txt"),
+        abs(&"a".repeat(1100)),
     ] {
         let (code, _) = refusal(&ask(&h, &bad));
         assert_eq!(code, "invalid-params", "{bad:?}");
     }
-    let (code, _) = refusal(&ask(&h, "/nonexistent/x.md"));
+    let (code, _) = refusal(&ask(&h, &abs("nonexistent/x.md")));
     assert_eq!(code, "not-found");
     let dir = h.home().join("notes");
     std::fs::create_dir_all(&dir).unwrap();
@@ -827,11 +834,14 @@ fn status_is_off_by_default_and_names_where_the_helper_would_go() {
     assert_eq!(o["defaultTypes"], json!(true));
     assert_eq!(o["noExtension"], json!(true));
     assert!(o["types"].as_array().unwrap().contains(&json!("md")));
-    assert!(o["source"].as_str().unwrap().ends_with(&format!(
-        "build/{}/{}",
-        item::ASSEMBLED_IN,
-        item::OPEN_WITH_ITEM
-    )));
+    // Part by part: the path has the system's separator.
+    assert!(
+        Path::new(o["source"].as_str().unwrap()).ends_with(
+            Path::new("build")
+                .join(item::ASSEMBLED_IN)
+                .join(item::OPEN_WITH_ITEM)
+        )
+    );
     assert_eq!(shown["whenClosed"], json!("start"));
     assert!(
         registrar.calls.lock().unwrap().is_empty(),
@@ -1062,11 +1072,14 @@ fn url_copies_the_helper_of_links_registers_it_and_off_undoes_exactly_that() {
         )
     );
     assert_eq!(u["place"], json!(shown_at(item::LINK_ITEM)));
-    assert!(u["source"].as_str().unwrap().ends_with(&format!(
-        "build/{}/{}",
-        item::ASSEMBLED_IN,
-        item::LINK_ITEM
-    )));
+    // Part by part: the path has the system's separator.
+    assert!(
+        Path::new(u["source"].as_str().unwrap()).ends_with(
+            Path::new("build")
+                .join(item::ASSEMBLED_IN)
+                .join(item::LINK_ITEM)
+        )
+    );
     assert_eq!(u["canConfirm"], json!(false));
     let shown = on_entry(&h, IntegrationEntry::Url, None).unwrap();
     let placed = h.home().join(placed_rel(item::LINK_ITEM));

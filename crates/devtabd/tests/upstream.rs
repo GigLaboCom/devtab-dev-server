@@ -13,7 +13,7 @@ use serde_json::json;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Commits for `git fast-import`: each changes one file, at `time` seconds (marks and times are the caller's).
 #[derive(Default)]
@@ -60,14 +60,7 @@ impl Stream {
     }
 
     fn import(&self, root: &Path) {
-        let mut child = Command::new("/usr/bin/git")
-            .args(["fast-import", "--quiet"])
-            .current_dir(root)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", root.join(".no-home"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        let mut child = common::plain_git_command(root, &["fast-import", "--quiet"])
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
