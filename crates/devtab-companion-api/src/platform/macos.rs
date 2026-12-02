@@ -24,3 +24,32 @@ pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 /// state folder's `bin/`, or the build's `target/<profile>/`): the bundle gives its notifications a name and an icon.
 pub const MENU_BAR_IN_BIN: &str =
     "helpers.noindex/DevTab.Dev Companion.app/Contents/MacOS/devtab-menubar";
+
+/// The service manager as the person reads it, and its program's name.
+pub const SERVICE_MANAGER_NAME: &str = "launchd";
+pub const SERVICE_TOOL: &str = "launchctl";
+/// What the service manager calls the supervisor's registration.
+pub const AGENT_KIND: &str = "launchd agent";
+/// The file name of an agent `label`, inside [`AGENT_DIR_IN_HOME`].
+pub fn agent_file_name(label: &str) -> String {
+    format!("{label}.plist")
+}
+
+/// The commands (arguments of [`SERVICE_MANAGER`]) for `action` on the agent `label` of the user `uid` whose agent
+/// file is `file`, in order.
+pub fn service_commands(
+    action: super::ServiceAction,
+    label: &str,
+    uid: u32,
+    file: &str,
+) -> Vec<Vec<String>> {
+    use super::ServiceAction as A;
+    let target = format!("gui/{uid}/{label}");
+    vec![match action {
+        A::Loaded => vec!["print".into(), target],
+        A::Load => vec!["bootstrap".into(), format!("gui/{uid}"), file.into()],
+        A::Start => vec!["kickstart".into(), target],
+        A::Restart => vec!["kickstart".into(), "-k".into(), target],
+        A::Unload => vec!["bootout".into(), target],
+    }]
+}

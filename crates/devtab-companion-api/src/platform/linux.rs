@@ -1,0 +1,70 @@
+//! Linux: the state in `~/.local/share/devtab` (the XDG data folder's default), a `systemd --user` unit in
+//! `~/.config/systemd/user`, browsers' Native Messaging hosts in their configuration folders under `~/.config`.
+//!
+//! Every path is relative to the home folder, as on macOS, so that a temporary `HOME` moves all of them: the
+//! variables `XDG_DATA_HOME` and `XDG_CONFIG_HOME` are not read. The three programs must agree on the paths whatever
+//! environment each was started in (a terminal, `systemd --user`, a browser), and the supervisor replaces its own
+//! environment at start.
+
+/// The companion's state folder, relative to the home folder.
+pub const STATE_IN_HOME: &str = ".local/share/devtab";
+/// Where the supervisor's unit file goes, relative to the home folder (`systemd --user`'s own folder).
+pub const AGENT_DIR_IN_HOME: &str = ".config/systemd/user";
+/// The program that asks the service manager to start the supervisor (`systemctl --user`).
+pub const SERVICE_MANAGER: &str = "/usr/bin/systemctl";
+/// The folder holding the browsers' configuration folders, relative to the home folder.
+pub const BROWSER_PROFILES_IN_HOME: &str = ".config";
+/// Browsers and their configuration folders inside [`BROWSER_PROFILES_IN_HOME`]: the packages of the vendors and
+/// of the distributions (deb, rpm). Flatpak and Snap keep theirs elsewhere and run in a sandbox that does not start a
+/// host outside it: not supported.
+pub const BROWSERS: &[(&str, &str)] = &[
+    ("Google Chrome", "google-chrome"),
+    ("Google Chrome Beta", "google-chrome-beta"),
+    ("Google Chrome Dev", "google-chrome-unstable"),
+    ("Chromium", "chromium"),
+    ("Brave", "BraveSoftware/Brave-Browser"),
+    ("Microsoft Edge", "microsoft-edge"),
+    ("Vivaldi", "vivaldi"),
+];
+/// The folder inside a browser's configuration folder that holds host manifests.
+pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
+/// The menu bar program, relative to the folder of the companion's binaries. On Linux there is none yet (the tray
+/// is later, D56 part И5): the name is where it will be.
+pub const MENU_BAR_IN_BIN: &str = "devtab-menubar";
+
+/// The service manager as the person reads it, and its program's name.
+pub const SERVICE_MANAGER_NAME: &str = "systemd --user";
+pub const SERVICE_TOOL: &str = "systemctl";
+/// What the service manager calls the supervisor's registration.
+pub const AGENT_KIND: &str = "systemd user unit";
+/// The file name of the unit of `label`, inside [`AGENT_DIR_IN_HOME`].
+pub fn agent_file_name(label: &str) -> String {
+    format!("{label}.service")
+}
+
+/// The commands (arguments of [`SERVICE_MANAGER`]) for `action` on the unit of `label`, in order. `systemctl --user`
+/// finds the person's own service manager through `XDG_RUNTIME_DIR`; the user id and the unit file are not needed.
+/// Loading reads the unit files again first (a changed file is taken), then enables the unit, which starts it now
+/// and at every login.
+pub fn service_commands(
+    action: super::ServiceAction,
+    label: &str,
+    _uid: u32,
+    _file: &str,
+) -> Vec<Vec<String>> {
+    use super::ServiceAction as A;
+    let unit = agent_file_name(label);
+    let user = |args: &[&str]| -> Vec<String> {
+        std::iter::once("--user")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect()
+    };
+    match action {
+        A::Loaded => vec![user(&["is-enabled", "--quiet", &unit])],
+        A::Load => vec![user(&["daemon-reload"]), user(&["enable", "--now", &unit])],
+        A::Start => vec![user(&["start", &unit])],
+        A::Restart => vec![user(&["restart", &unit])],
+        A::Unload => vec![user(&["disable", "--now", &unit])],
+    }
+}
