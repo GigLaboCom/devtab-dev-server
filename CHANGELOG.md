@@ -400,3 +400,18 @@
   (`scratch::EXTENSIONS` with the page's names, now only the fallback). A list that breaks a rule is not kept and the
   connection goes on. New limits `maxScratchLanguages` (200), `maxScratchLanguageLabelChars` (64),
   `maxScratchLanguageExtensions` (16). A scratch's file extension on disk still comes from the built-in table.
+- API (additive, D63): event `scratch.changed` (`project` null, to every connection) — `{id, deleted, version, name,
+  language}`, the last three null when deleted — after every change of a scratch on disk: `scratch.write`,
+  `scratch.rename`, `scratch.delete` (after the call's answer, to the page that made it too), `devtab scratch new` and
+  the menu bar's New Scratch…, a change of folder, and a change made outside the page, which a thread of `devtabd` sees
+  by watching the folder and its `.meta/` with the system's file events (`notify`; never a poll) and comparing a new
+  listing with what it told last. The same state is never told twice. `welcome.events` (new) lists the events the
+  companion sends: with `scratch.changed` there, the page need not ask `scratch.list` on a timer.
+- API (additive, D63): `page.activity.opens`, optional — the kinds of openings beyond files the page claims; `scratch`
+  makes it the target of a scratch made or opened from the terminal or the menu bar: `open.requested`, then
+  `openFile.claim` answers the new variant `{kind: "scratch", scratch}` (the scratch as `scratch.list` gives it). A page
+  that did not name `scratch` is never given one, not by `openFile.pending` either.
+- Changed: `devtab scratch new`, `devtab scratch open` and the menu bar's New Scratch… show the scratch in the
+  connected page that claims scratches (the latest focus) instead of starting the browser; the browser starts only
+  without such a page, or when the page does not claim the opening in five seconds (it is taken back). The answer's
+  new `claimed` says a page took it; `opened` is true when a page claimed it or the browser was started.
