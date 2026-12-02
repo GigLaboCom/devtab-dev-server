@@ -94,6 +94,12 @@ pub struct Limits {
     pub max_scratch_bytes: u64,
     /// Longest name of a scratch, without its extension, in characters (`invalid-params` above it).
     pub max_scratch_name_chars: u64,
+    /// Most languages in `hello.languages` (a longer list is not kept).
+    pub max_scratch_languages: u64,
+    /// Longest name of a language in `hello.languages`, in characters (a list with a longer one is not kept).
+    pub max_scratch_language_label_chars: u64,
+    /// Most file extensions of one language in `hello.languages` (a list with more is not kept).
+    pub max_scratch_language_extensions: u64,
 }
 
 impl Default for Limits {
@@ -136,6 +142,9 @@ impl Default for Limits {
             max_scratches: 200,
             max_scratch_bytes: MIB,
             max_scratch_name_chars: 100,
+            max_scratch_languages: 200,
+            max_scratch_language_label_chars: 64,
+            max_scratch_language_extensions: 16,
         }
     }
 }

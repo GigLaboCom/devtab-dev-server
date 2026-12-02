@@ -1,0 +1,15 @@
+Prints each language of the page's editor: its id (what `devtab scratch new --language` takes), its
+name as the page shows it, and its file extensions. The page names them when it connects to the
+companion, which keeps the last list on disk; until a page has connected, the companion's own list.
+The menu bar's New Scratch… offers the same. Changes nothing.
+
+Usage: devtab scratch languages
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch languages
+
+Exit codes: 0 done; 4 the companion is not running.

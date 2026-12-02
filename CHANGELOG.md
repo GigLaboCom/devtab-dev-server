@@ -381,3 +381,22 @@
 - Fixed: `packaging/install-dev.sh`, `script/check` and `script/golden` no longer stop at "cargo: command not found" in
   a shell without rustup's folder on `PATH` (one started without the profile): they take cargo from `PATH`, else from
   `$CARGO_HOME/bin`, else from `~/.cargo/bin` (`script/lib.sh`), and without cargo say how to get it.
+- Changed: the menu bar's **New Scratch…** (D62; the item and the shortcut, ⌃⌥⌘N by default) opens a window to choose
+  the scratch's language instead of making a plain-text scratch at once: a search field with the keyboard at once
+  (by name, id, word of the name or file extension, without case; the Russian layout's same keys too), the languages
+  of the page's editor with the five chosen last first (`[new-scratch] recent` in `menubar.toml`), ↑ ↓ and Enter, the
+  mouse; Escape, losing the keyboard or the shortcut pressed again closes it and gives the keyboard back. On macOS a
+  non-activating panel (GPUI, gpui-component) over the application in front, a full-screen one too, on the display
+  under the pointer. Enter makes the scratch with `scratch-new` and its language and opens the page on it; the window
+  closes on the answer, or says in itself what went wrong (the companion not running; made but the page not opened),
+  as notifications may be off. The menu bar program writes every message it notifies, with its local time, to its
+  log (`logs/devtab-menubar.stderr.log`).
+- New: `devtab scratch new --language <id>` (admin request `scratch-new` takes `language`; without it, plain text as
+  before; a string that is not a language id is refused with `invalid-params`, exit code 1) and
+  `devtab scratch languages` (admin request `scratch-languages`, read-only): the languages a scratch can be made in.
+- API (additive, D34, D62): `hello.languages`, optional — the languages of the page's editor (`id`, `label`,
+  `extensions`), which the companion keeps (`scratch-languages.json` in the state folder, 0600) as the list of New
+  Scratch… and `devtab scratch languages`; without it, the last list kept, or the companion's built-in one
+  (`scratch::EXTENSIONS` with the page's names, now only the fallback). A list that breaks a rule is not kept and the
+  connection goes on. New limits `maxScratchLanguages` (200), `maxScratchLanguageLabelChars` (64),
+  `maxScratchLanguageExtensions` (16). A scratch's file extension on disk still comes from the built-in table.

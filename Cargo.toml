@@ -115,6 +115,8 @@ gpui-component = { version = "=0.10.0", default-features = false }
 global-hotkey = { version = "=0.10.0", default-features = false }
 # The channel GPUI itself uses (already in the tree through it): clicks and presses into GPUI's loop.
 async-channel = "=2.5.0"
+# The handle of a GPUI window, as GPUI gives it (the menu bar program's window of New Scratch…).
+raw-window-handle = "=0.6.2"
 # SVG to pixels (Apache-2.0 or MIT), without text, fonts or raster images: the application icon of the bundles
 # (xtask assemble-apps) and the menu bar's template image (crates/devtab-menubar/build.rs), from packaging/icons/.
 resvg = { version = "=0.50.0", default-features = false }

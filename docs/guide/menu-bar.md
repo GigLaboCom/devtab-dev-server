@@ -4,7 +4,7 @@ The companion puts its icon in the menu bar: the product's mark as a template im
 and the dark menu bar. It is lit while the companion answers and dimmed when it does not (stopped, or starting). It
 is a program of its own, `DevTab.Dev Companion.app` (`devtab-menubar`), without a Dock icon; the companion itself
 (`devtabd`) draws nothing. Besides the menu it has a Settings window and two system-wide shortcuts, "Open File in
-DevTab.Dev…" (⌃⌥⌘O) and "New Scratch" (⌃⌥⌘N), unless you choose others.
+DevTab.Dev…" (⌃⌥⌘O) and "New Scratch…" (⌃⌥⌘N), unless you choose others.
 
 ## The menu
 
@@ -13,7 +13,7 @@ DevTab.Dev…" (⌃⌥⌘O) and "New Scratch" (⌃⌥⌘N), unless you choose ot
 | the state, greyed | whether the companion runs and its version, whether its server runs, how many DevTab.Dev pages are connected, whether writing is paused (by you or by the page, and for how long), how many problems `devtab doctor` has to show |
 | Open DevTab.Dev | opens the extension's page in your browser: the browser and profile `devtab open` would start, the same command line, the page itself (`devtab browser open`) |
 | Open File in DevTab.Dev… | the system's window to choose a file, then the file in the page's editor, as `devtab open <file>` opens it ([below](#open-a-file-from-anywhere)); the shortcut is shown beside it while it works |
-| New Scratch | an empty scratch on disk and the DevTab.Dev page on it, as `devtab scratch new` ([below](#a-new-scratch-from-anywhere)); the shortcut is shown beside it while it works |
+| New Scratch… | a window to choose the scratch's language, then an empty scratch on disk and the DevTab.Dev page on it, as `devtab scratch new --language` ([below](#a-new-scratch-from-anywhere)); the shortcut is shown beside it while it works |
 | Pause Writing | the same as `devtab pause`: the page keeps reading but writes nothing |
 | Resume Writing | shown instead while writing is paused: the same as `devtab resume` |
 | Open Logs Folder | the companion's logs folder in Finder, the one `devtab log path` prints ([logs.md](logs.md)) |
@@ -49,17 +49,35 @@ which neither Chrome nor the page uses.
 
 ## A new scratch from anywhere
 
-Press ⌃⌥⌘N in any application — Chrome with the DevTab.Dev page too — or choose New Scratch in the menu: the companion
-makes an empty scratch in plain text on disk, named as the page names a new one (`scratch`, `scratch_1`, …), and
-starts the DevTab.Dev page on it, in the browser and profile an opening would start (a new tab of the page, at
-`#/projects/scratches/<id>`); the browser comes in front. The scratch is a file in the companion's folder of
-scratches ([scratches.md](scratches.md)); change its language and name on the page. When the companion is not
-running, a notification says so; when the scratch is made but the page does not open, a notification says so without
-a name or a path, and `devtab scratch new` in a terminal gives the whole reason.
+Press ⌃⌥⌘N in any application — Chrome with the DevTab.Dev page too, in full screen as well — or choose New Scratch…
+in the menu: a small window comes up in the middle of the screen the pointer is on, over the application you are in,
+with the keyboard in its search field.
+
+- It lists the languages of the page's editor, the ones you chose last first (up to five, marked "recent"), each with
+  its file extensions. The list is the page's own: the page names its languages when it connects to the companion,
+  and the companion keeps the last list, so the window has it while no page is open (`devtab scratch languages`
+  prints it). Until a page has connected, the companion's own list.
+- Type to filter: by the name, the id, a word of the name or a file extension (`ts`, `.rs`), without case — and on the
+  Russian layout left on, the same keys (`ыйд` finds SQL). ↑ and ↓ move the choice; a click chooses too.
+- **Enter** makes an empty scratch of that language on disk, named as the page names a new one (`scratch`,
+  `scratch_1`, …), and starts the DevTab.Dev page on it, in the browser and profile an opening would start (a new tab
+  of the page, at `#/projects/scratches/<id>`); the browser comes in front and the window closes. It is what
+  `devtab scratch new --language <id>` does.
+- **Escape**, clicking elsewhere or pressing ⌃⌥⌘N again closes the window and leaves nothing behind; the application
+  you were in keeps the keyboard.
+
+What goes wrong is said in the window itself, in red, since notifications may be off: the companion is not running
+(start it with `devtab start`, then choose again), or the scratch was made but the page did not open (`devtab browser
+detect` in a terminal says why). A notification says the same, without a name or a path, and the menu bar program
+writes each message with its time in its log (`logs/devtab-menubar.stderr.log`). The window stays, and you may choose
+again or close it.
+
+The scratch is a file in the companion's folder of scratches ([scratches.md](scratches.md)); rename it on the page.
+While the Settings window records a shortcut, both shortcuts are off, so the window does not open from a press.
 
 ## Settings
 
-Settings… opens a small window with the shortcuts of Open File and New Scratch, one field each:
+Settings… opens a small window with the shortcuts of Open File and New Scratch…, one field each:
 
 - click the field and press the keys; it needs ⌘ or ⌃ (⌥ or Shift alone are not enough — macOS 15 and later refuse
   them to a program like this one). Escape keeps the old one, Backspace leaves none; Escape and Tab themselves are
@@ -86,6 +104,9 @@ companion does not read it. `devtab menubar status` shows the shortcuts it sets:
 [shortcuts]
 open-file = "CmdOrCtrl+Ctrl+Alt+O"     # "" for none; without the line, the default
 new-scratch = "CmdOrCtrl+Ctrl+Alt+N"   # the same
+
+[new-scratch]
+recent = ["python", "rust"]            # the languages chosen last in New Scratch…, the latest first (at most 5)
 ```
 
 The words: `CmdOrCtrl` is ⌘ on macOS (Control on Linux and Windows), `Ctrl` is ⌃, `Alt` is ⌥, `Shift` is ⇧;
@@ -125,14 +146,15 @@ loads it; launchd starts it at every login and again if it fails, not after its 
 The menu bar program talks to the companion only through the command line's socket (`admin.sock`), with the
 requests `devtab` sends: the state (`menu-bar`, every three seconds, read-only and not journaled), `browser-open`,
 `pause`, `resume`, `stop`, for Open File `browser-detect` (which browser to bring in front, read-only) and `open`,
-for New Scratch `browser-detect` and `scratch-new`, and in the Settings window `scratch-dir` (the scratches'
+for New Scratch… `scratch-languages` (read-only), `browser-detect` and `scratch-new`, and in the Settings window `scratch-dir` (the scratches'
 folder, shown and changed as `devtab scratch dir` does). So it can do nothing `devtab` cannot: it adds no project, makes nothing writable,
 trusts no folder, allows no push, and answers no confirmation — anything that needs one is done in your terminal. A
 sandboxed program cannot reach the socket, as for `devtab`.
 
 ## Two implementations
 
-The program is built with GPUI (the menu inside GPUI's loop, the Settings window, the shortcut): the default. The
-first implementation — the same menu on Cocoa's own loop, without a window, a shortcut or New Scratch — is kept as an alternative
+The program is built with GPUI (the menu inside GPUI's loop, the Settings window, the window of New Scratch…, the
+shortcuts): the default. The first implementation — the same menu on Cocoa's own loop, without a window, a shortcut or
+New Scratch… — is kept as an alternative
 that a build can choose (`cargo build -p devtab-menubar --no-default-features --features appkit`;
 [development.md](../development.md)).

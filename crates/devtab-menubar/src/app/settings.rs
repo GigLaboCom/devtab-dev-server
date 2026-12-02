@@ -1,4 +1,4 @@
-//! The settings window (D57, D58): the shortcuts "Open File in DevTab.Dev…" and "New Scratch" — each recorded in a
+//! The settings window (D57, D58): the shortcuts "Open File in DevTab.Dev…" and "New Scratch…" — each recorded in a
 //! field, kept in `menubar.toml` (`devtab_companion_api::menubar`), with what the system said about it — and the
 //! scratches' folder, the one setting of the companion's here: it is shown and changed with the request `devtab
 //! scratch dir` sends (the worker's [`FolderJob`]), the folder chosen in the system's window. Nothing else the
@@ -78,7 +78,7 @@ pub fn open(shortcuts: Entity<Shortcuts>, companion: Companion, cx: &mut App) {
             cx.set_global(Open(Some(handle)));
             let _ = handle.update(cx, |_, window, _| window.activate_window());
         }
-        Err(e) => eprintln!("devtab-menubar: the settings window could not be opened: {e}"),
+        Err(e) => crate::say!("devtab-menubar: the settings window could not be opened: {e}"),
     }
 }
 
@@ -106,7 +106,9 @@ fn description(action: ShortcutAction) -> &'static str {
              `devtab open` does (the browser starts when no page is open)."
         }
         ShortcutAction::NewScratch => {
-            "Makes an empty scratch on disk and opens the DevTab.Dev page on it, as `devtab scratch new` does."
+            "Shows a window to choose the scratch's language (the recent ones first), then makes an empty scratch \
+             on disk and opens the DevTab.Dev page on it, as `devtab scratch new --language` does. Pressed again, \
+             it closes the window."
         }
     }
 }

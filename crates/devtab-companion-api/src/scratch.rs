@@ -24,6 +24,11 @@ pub const DEFAULT_LANGUAGE: &str = "text";
 /// Each language of the page's editor and the extension its scratches are written with: the first extension of
 /// the language in the page's list (`extension/src/compare/languages.ts`). Data: a language the page learns later is
 /// kept with the extension `txt` until this table learns it too.
+///
+/// **The page is the source of truth** for which languages there are (D34: a scratch's language is any the editor
+/// has; D62: the page names them in `hello.languages` when it connects, and the companion keeps the last list,
+/// [`ScratchLanguage`]). This table is the fallback until a page has said so, and it names the file extension of a
+/// scratch on disk, which must not change under a scratch already written.
 pub const EXTENSIONS: &[(&str, &str)] = &[
     ("text", "txt"),
     ("bash", "sh"),
@@ -49,6 +54,158 @@ pub const EXTENSIONS: &[(&str, &str)] = &[
     ("typescript", "ts"),
     ("yaml", "yaml"),
 ];
+
+/// The name of each language of [`EXTENSIONS`] as the page shows it (`label` in `extension/src/compare/languages.ts`):
+/// the fallback names until a page has named its languages (D62). "Plain text" is the English of the page's word.
+pub const LABELS: &[(&str, &str)] = &[
+    ("text", "Plain text"),
+    ("bash", "Shell"),
+    ("c", "C"),
+    ("cpp", "C++"),
+    ("csharp", "C#"),
+    ("css", "CSS"),
+    ("go", "Go"),
+    ("html", "HTML"),
+    ("java", "Java"),
+    ("javascript", "JavaScript"),
+    ("json", "JSON"),
+    ("kotlin", "Kotlin"),
+    ("markdown", "Markdown"),
+    ("php", "PHP"),
+    ("python", "Python"),
+    ("ruby", "Ruby"),
+    ("rust", "Rust"),
+    ("sql", "SQL"),
+    ("swift", "Swift"),
+    ("toml", "TOML"),
+    ("tsx", "TSX / JSX"),
+    ("typescript", "TypeScript"),
+    ("yaml", "YAML"),
+];
+
+/// One language of the page's editor, as the page names it in `hello.languages` (D62): its id (what a scratch
+/// keeps), its name as the page shows it, and the file extensions the page gives it, the first being the one a file
+/// of it is saved with. The companion keeps the last list a page sent and the menu bar shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScratchLanguage {
+    /// The language's id, as a scratch keeps it (`text`, `python`, …).
+    #[schemars(regex(pattern = r"^[a-z][a-z0-9_-]{0,31}$"))]
+    pub id: String,
+    /// Its name as the page shows it, in the page's language (1 to `limits.maxScratchLanguageLabelChars`
+    /// characters, no control, invisible or bidirectional character).
+    #[schemars(length(min = 1))]
+    pub label: String,
+    /// Its file extensions without the dot, lowercase, the first the one a file of it is saved with (at most
+    /// `limits.maxScratchLanguageExtensions`; may be empty).
+    #[serde(default)]
+    #[schemars(inner(regex(pattern = r"^[a-z0-9][a-z0-9_+-]{0,15}$")))]
+    pub extensions: Vec<String>,
+}
+
+/// The built-in list (D62's fallback): [`EXTENSIONS`] with [`LABELS`], in the page's order.
+pub fn builtin_languages() -> Vec<ScratchLanguage> {
+    EXTENSIONS
+        .iter()
+        .map(|(id, ext)| ScratchLanguage {
+            id: (*id).to_owned(),
+            label: LABELS
+                .iter()
+                .find(|(l, _)| l == id)
+                .map_or(*id, |(_, label)| label)
+                .to_owned(),
+            extensions: vec![(*ext).to_owned()],
+        })
+        .collect()
+}
+
+/// Whether `ext` is a file extension a page may name: lowercase ASCII letters, digits, `_`, `+`, `-`, 1 to 16,
+/// starting with a letter or a digit.
+pub fn valid_extension(ext: &str) -> bool {
+    let mut bytes = ext.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && ext.len() <= 16
+        && bytes.all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'+' || b == b'-'
+        })
+}
+
+/// Checks the list of languages a page sent (`hello.languages`): 1 to `max_count` languages, each id a
+/// [`valid_language`] and none twice, each name 1 to `max_label` characters with no control, invisible or
+/// bidirectional character (S13: the menu bar shows it), at most `max_extensions` extensions, each a
+/// [`valid_extension`]. The sentence says what is wrong; a list that fails is not kept at all.
+pub fn check_languages(
+    list: &[ScratchLanguage],
+    max_count: u64,
+    max_label: u64,
+    max_extensions: u64,
+) -> Result<(), String> {
+    if list.is_empty() {
+        return Err("the list of languages is empty".into());
+    }
+    if list.len() as u64 > max_count {
+        return Err(format!(
+            "{} languages, more than limits.maxScratchLanguages ({max_count})",
+            list.len()
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for l in list {
+        if !valid_language(&l.id) {
+            return Err(format!("{:?} is not a language id", l.id));
+        }
+        if !seen.insert(l.id.as_str()) {
+            return Err(format!("the language {} is named twice", l.id));
+        }
+        let chars = l.label.chars().count() as u64;
+        if chars == 0 || chars > max_label {
+            return Err(format!(
+                "the name of {} is not 1 to limits.maxScratchLanguageLabelChars ({max_label}) characters",
+                l.id
+            ));
+        }
+        if l.label.chars().any(deceptive) {
+            return Err(format!(
+                "the name of {} holds a control, invisible or bidirectional character",
+                l.id
+            ));
+        }
+        if l.extensions.len() as u64 > max_extensions {
+            return Err(format!(
+                "{} has more than limits.maxScratchLanguageExtensions ({max_extensions}) extensions",
+                l.id
+            ));
+        }
+        if let Some(bad) = l.extensions.iter().find(|e| !valid_extension(e)) {
+            return Err(format!("{bad:?} of {} is not a file extension", l.id));
+        }
+    }
+    Ok(())
+}
+
+/// Where the languages `scratch-languages` gives come from: the last page that named them, or the built-in table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScratchLanguagesSource {
+    Page,
+    BuiltIn,
+}
+
+/// `scratch-languages` (`devtab scratch languages`, the menu bar's window of New Scratch…): the languages a scratch
+/// can be made in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScratchLanguagesShown {
+    pub source: ScratchLanguagesSource,
+    /// When a page sent them (ms since the epoch), and the version of its extension: with `source` `page`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+    pub languages: Vec<ScratchLanguage>,
+}
 
 /// The extension of a language's scratch file: from [`EXTENSIONS`], `txt` for any other language.
 pub fn extension_of(language: &str) -> &'static str {
@@ -347,6 +504,73 @@ mod tests {
             assert!(!valid_language(bad), "{bad}");
         }
         assert!(valid_language("objective-c"));
+    }
+
+    #[test]
+    fn the_built_in_list_names_every_language_of_the_table_in_its_order() {
+        let list = builtin_languages();
+        assert_eq!(list.len(), EXTENSIONS.len());
+        assert_eq!(LABELS.len(), EXTENSIONS.len());
+        for ((l, (id, ext)), (label_id, _)) in list.iter().zip(EXTENSIONS).zip(LABELS) {
+            assert_eq!(l.id, *id);
+            assert_eq!(label_id, id);
+            assert_eq!(l.extensions, [*ext]);
+            assert_ne!(l.label, l.id, "{id} has a name");
+        }
+        assert_eq!(list[0].label, "Plain text");
+        assert!(check_languages(&list, 200, 64, 16).is_ok());
+    }
+
+    fn language(id: &str, label: &str, extensions: &[&str]) -> ScratchLanguage {
+        ScratchLanguage {
+            id: id.into(),
+            label: label.into(),
+            extensions: extensions.iter().map(|e| (*e).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_page_s_list_of_languages_is_kept_whole_or_refused_with_its_reason() {
+        let good = vec![
+            language("text", "Texte brut", &["txt", "log"]),
+            language("cpp", "C++", &["cpp", "c++", "h"]),
+            language("zig", "Zig", &[]),
+        ];
+        assert!(check_languages(&good, 200, 64, 16).is_ok());
+        let refused = |list: &[ScratchLanguage], why: &str| {
+            let e = check_languages(list, 3, 10, 2).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        };
+        refused(&[], "empty");
+        refused(
+            &[
+                language("a", "A", &[]),
+                language("b", "B", &[]),
+                language("c", "C", &[]),
+                language("d", "D", &[]),
+            ],
+            "maxScratchLanguages",
+        );
+        refused(&[language("Python", "Python", &[])], "not a language id");
+        refused(
+            &[language("go", "Go", &[]), language("go", "Golang", &[])],
+            "twice",
+        );
+        refused(&[language("go", "", &[])], "maxScratchLanguageLabelChars");
+        refused(
+            &[language("go", "x".repeat(11).as_str(), &[])],
+            "maxScratchLanguageLabelChars",
+        );
+        refused(&[language("go", "Go\u{202E}", &[])], "bidirectional");
+        refused(
+            &[language("go", "Go", &["go", "g", "gg"])],
+            "maxScratchLanguageExtensions",
+        );
+        refused(&[language("go", "Go", &[".go"])], "not a file extension");
+        for bad in ["", "GO", "a/b", "x".repeat(17).as_str(), "-x"] {
+            assert!(!valid_extension(bad), "{bad}");
+        }
+        assert!(valid_extension("c++"));
     }
 
     #[test]

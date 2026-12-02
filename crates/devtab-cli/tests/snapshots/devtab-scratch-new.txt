@@ -1,8 +1,10 @@
-Makes an empty scratch in plain text, named as the page names a new one (scratch, scratch_1, …), and
-starts the page on it: the browser and profile an opening would start (`devtab browser detect`), at
-the scratch's address. The menu bar's New Scratch and its shortcut do the same. Writing paused
-(`devtab pause`) does not stop it: you asked. When the browser cannot be started, the scratch is
-made all the same and the message says why.
+Makes an empty scratch in plain text, or in the language --language names (an id of the page's
+editor: `devtab scratch languages` lists them; another lowercase word is kept too, its file .txt),
+named as the page names a new one (scratch, scratch_1, …), and starts the page on it: the browser
+and profile an opening would start (`devtab browser detect`), at the scratch's address. The menu
+bar's New Scratch… and its shortcut do the same after you chose the language in their window.
+Writing paused (`devtab pause`) does not stop it: you asked. When the browser cannot be started, the
+scratch is made all the same and the message says why.
 
 What changes on this machine: a file in the scratches' folder; the browser is started (a new tab of
 the page).
@@ -15,12 +17,17 @@ Options:
       --no-open
           Make the scratch only: do not start the page on it
 
+      --language <ID>
+          The scratch's language, an id of the page's editor such as python or rust (`devtab scratch
+          languages` lists them); plain text without it
+
   -h, --help
           Print help (see a summary with '-h')
 
 Examples:
   $ devtab scratch new
+  $ devtab scratch new --language python
   $ devtab scratch new --no-open
 
-Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches; 4 the
-companion is not running.
+Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, or not a
+language id; 4 the companion is not running.

@@ -21,7 +21,8 @@ pub enum Link {
 
 /// A choice of the menu. The ones the supervisor does are sent to it as `devtab` would; the logs folder, the
 /// about panel and the settings window are the program's own. "Open File…" asks the system's window for a file and
-/// sends what the person chose as `devtab open` does; "New Scratch" sends what `devtab scratch new` sends.
+/// sends what the person chose as `devtab open` does; "New Scratch…" opens the program's window to choose the
+/// scratch's language and sends what `devtab scratch new --language` sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     OpenPage,
@@ -73,7 +74,7 @@ impl Action {
         match self {
             Action::OpenPage => "Open DevTab.Dev",
             Action::OpenFile => "Open File…",
-            Action::NewScratch => "New Scratch",
+            Action::NewScratch => "New Scratch…",
             Action::Pause => "Pause Writing",
             Action::Resume => "Resume Writing",
             Action::OpenLogs => "Open Logs Folder",

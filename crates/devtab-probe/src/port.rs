@@ -342,6 +342,7 @@ impl Port {
             extension: extension.to_owned(),
             api: api.to_vec(),
             install: install.map(str::to_owned),
+            languages: None,
         };
         if self.send(&frame).is_err() {
             return self.closed_hello(timeout);

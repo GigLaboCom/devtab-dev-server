@@ -634,7 +634,7 @@ pub fn api_markdown() -> String {
         (
             "hello",
             "extension →",
-            r#"`{"type":"hello","extension":"1.4.0","api":[1],"install"?:"…"}` — the first frame"#,
+            r#"`{"type":"hello","extension":"1.4.0","api":[1],"install"?:"…","languages"?:[…]}` — the first frame"#,
         ),
         (
             "welcome",
@@ -750,7 +750,18 @@ fn handshake_paragraph(s: &mut String) {
          `crypto.randomUUID()`), made once and kept in the extension's own `chrome.storage.local`, and the same in \
          every `hello` of that installation. The companion looks for it, as plain bytes, in the extension's own \
          settings folder of each browser profile to know which profile to start (see Open files); a malformed one is \
-         ignored, and `hello` is answered the same either way.\n\n",
+         ignored, and `hello` is answered the same either way. `languages` (optional; older pages omit it) is the \
+         list of the languages of the page's editor, the ones a scratch's language is chosen from (D34): each \
+         `{\"id\":\"python\",\"label\":\"Python\",\"extensions\":[\"py\",\"pyi\"]}` — the id a scratch keeps \
+         (`^[a-z][a-z0-9_-]{0,31}$`), the name as the page shows it in its current language (1 to \
+         `limits.maxScratchLanguageLabelChars` characters, no control, invisible or bidirectional character) and the \
+         file extensions without the dot, the first the one a file of it is saved with (`^[a-z0-9][a-z0-9_+-]{0,15}$`, \
+         at most `limits.maxScratchLanguageExtensions`); at most `limits.maxScratchLanguages` languages, each id once. \
+         The companion keeps the last list a page of a named origin sent, on disk, for the menu bar's New Scratch… \
+         (`devtab scratch languages` prints it); without one it offers its own built-in list. A list that breaks a \
+         rule is not kept (the list before stays) and `hello` is answered the same; a field of another shape makes the \
+         frame invalid, as any frame. Send it in every `hello`: the page's languages are the truth, and its names \
+         follow the page's language.\n\n",
     );
 }
 
@@ -1115,10 +1126,11 @@ fn scratch_section(s: &mut String) {
          **Pause and journal.** The three writes (`scratch.write`, `scratch.rename`, `scratch.delete`) answer \
          `paused` while writing is paused. The journal records making, renaming and deleting a scratch, by its id \
          — never its name or text; a write of a scratch's text alone leaves no line.\n\n\
-         **From the person.** `devtab scratch new` (and the menu bar's \"New Scratch\") makes an empty scratch in \
-         plain text, named as the page names a new one (`scratch`, `scratch_1`, …), and starts the page on it: the \
-         browser and profile an opening would start, at `#/projects/scratches/<id>`. `devtab scratch list` shows \
-         the scratches with their files.\n\n",
+         **From the person.** `devtab scratch new` makes an empty scratch in plain text, or in the language \
+         `--language` names; the menu bar's \"New Scratch…\" first lets the person choose the language in its own \
+         window, from the list the page named in `hello.languages`. It is named as the page names a new one \
+         (`scratch`, `scratch_1`, …), and the page starts on it: the browser and profile an opening would start, at \
+         `#/projects/scratches/<id>`. `devtab scratch list` shows the scratches with their files.\n\n",
     );
 }
 

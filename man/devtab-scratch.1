@@ -8,13 +8,15 @@ devtab\-scratch \- The scratches the page keeps on disk: make one and open the p
 .SH DESCRIPTION
 A scratch is a file of no project that the Projects page makes, edits and downloads. The companion keeps the page\*(Aqs scratches on disk, by default in its own folder (~/Library/Application Support/DevTab.Dev/scratches/; another one with `devtab scratch dir`): one file each, named by its id and its language\*(Aqs extension, private to you (0600 in a folder 0700). The page names a scratch only by that id, never by a path, and can reach nothing outside the folder; it never chooses or sees the folder.
 .PP
-  devtab scratch new     make an empty scratch in plain text and open the page on it (the menu bar\*(Aqs New Scratch)
+  devtab scratch new     make an empty scratch (plain text, or \-\-language) and open the page on it (the menu bar\*(Aqs
+                         New Scratch…)
   devtab scratch list    the scratches with their names, languages, sizes and files
+  devtab scratch languages  the languages a scratch can be made in, as the page named them
   devtab scratch open    open the page on a scratch
   devtab scratch path    print the folder, to open it in your own editor or Finder
   devtab scratch dir     keep them in another folder, or back in the default one
 .PP
-What changes on this machine: `new` writes a file in the scratches\*(Aq folder and starts the browser on the page; `open` starts the browser; `dir` with a folder writes config.toml and moves the scratches; `list` and `path` change nothing.
+What changes on this machine: `new` writes a file in the scratches\*(Aq folder and starts the browser on the page; `open` starts the browser; `dir` with a folder writes config.toml and moves the scratches; `list`, `languages` and `path` change nothing.
 .PP
 To undo: delete the scratch on the page (it is kept in the folder\*(Aqs .deleted/ for 30 days); `devtab scratch dir \-\-default` brings the folder back.
 .SH OPTIONS
@@ -24,10 +26,13 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 .SH SUBCOMMANDS
 .TP
 devtab\-scratch\-new(1)
-Make an empty scratch in plain text and open the page on it
+Make an empty scratch (plain text, or \-\-language) and open the page on it
 .TP
 devtab\-scratch\-list(1)
 List the scratches on disk with their files
+.TP
+devtab\-scratch\-languages(1)
+List the languages a scratch can be made in, as the page named them
 .TP
 devtab\-scratch\-open(1)
 Open the page on a scratch, by its id
@@ -43,9 +48,10 @@ Print this message or the help of the given subcommand(s)
 .SH EXTRA
 Examples:
   $ devtab scratch new
+  $ devtab scratch new \-\-language python
   $ devtab scratch list
   $ devtab scratch open s_abcdefgh23
   $ open "$(devtab scratch path)"
   $ devtab scratch dir ~/scratches
 
-Exit codes: 0 done; 1 no such scratch, or too many scratches; 3 a folder the rules refuse; 4 the companion is not running.
+Exit codes: 0 done; 1 no such scratch, too many scratches, or not a language id; 3 a folder the rules refuse; 4 the companion is not running.

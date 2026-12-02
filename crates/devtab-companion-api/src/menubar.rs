@@ -1,4 +1,5 @@
-//! The menu bar program's own settings (`menubar.toml` in the state folder, D57): its system-wide shortcuts. The
+//! The menu bar program's own settings (`menubar.toml` in the state folder, D57): its system-wide shortcuts, and the
+//! languages last chosen in its window of New Scratch… (D62), the recent ones it offers first. The
 //! program's settings window writes the file; `devtab menubar status` reads it. The supervisor never reads it: a
 //! shortcut is the menu bar's business, and what a shortcut does is a request `devtab` has too (`open`,
 //! `scratch-new`).
@@ -649,9 +650,16 @@ pub struct MenuBarSettings {
     /// "Open a file in DevTab.Dev": the system's window to choose a file, then the file on the page as
     /// `devtab open` opens it.
     pub open_file: Shortcut,
-    /// "New Scratch": an empty scratch on disk and the page on it, as `devtab scratch new` does.
+    /// "New Scratch…": a window to choose the scratch's language, then an empty scratch on disk and the page on it,
+    /// as `devtab scratch new --language` does.
     pub new_scratch: Shortcut,
+    /// The languages chosen last in the window of New Scratch…, the latest first, at most [`MAX_RECENT_LANGUAGES`]:
+    /// ids only (`[new-scratch] recent`).
+    pub recent_languages: Vec<String>,
 }
+
+/// How many recent languages the window of New Scratch… keeps and offers first.
+pub const MAX_RECENT_LANGUAGES: usize = 5;
 
 /// The menu bar program's actions that have a shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -684,7 +692,7 @@ impl ShortcutAction {
     pub fn label(self) -> &'static str {
         match self {
             ShortcutAction::OpenFile => "Open File in DevTab.Dev…",
-            ShortcutAction::NewScratch => "New Scratch",
+            ShortcutAction::NewScratch => "New Scratch…",
         }
     }
 }
@@ -693,6 +701,15 @@ impl ShortcutAction {
 struct FileShape {
     #[serde(default)]
     shortcuts: ShortcutsShape,
+    #[serde(default, rename = "new-scratch")]
+    new_scratch: NewScratchShape,
+}
+
+#[derive(Deserialize, Default)]
+struct NewScratchShape {
+    /// Anything but a list of strings is no list; a string that is not a language id is dropped.
+    #[serde(default)]
+    recent: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -717,10 +734,23 @@ impl MenuBarSettings {
     pub fn parse_on(system: System, text: &str) -> Result<Self, Unreadable> {
         let shape: FileShape =
             toml::from_str(text).map_err(|e| Unreadable(e.message().to_owned()))?;
+        let mut recent = Vec::new();
+        if let Some(toml::Value::Array(values)) = shape.new_scratch.recent {
+            for language in values.iter().filter_map(toml::Value::as_str) {
+                remember_in(&mut recent, language, false);
+            }
+        }
         Ok(Self {
             open_file: Shortcut::from_value(system, shape.shortcuts.open_file.as_deref()),
             new_scratch: Shortcut::from_value(system, shape.shortcuts.new_scratch.as_deref()),
+            recent_languages: recent,
         })
+    }
+
+    /// A language was chosen in the window of New Scratch…: first among the recent ones, once, the oldest beyond
+    /// [`MAX_RECENT_LANGUAGES`] dropped. A string that is not a language id is not kept.
+    pub fn remember_language(&mut self, language: &str) {
+        remember_in(&mut self.recent_languages, language, true);
     }
 
     /// The setting of one action.
@@ -794,6 +824,19 @@ impl MenuBarSettings {
             text.push_str(&escaped);
             text.push_str("\"\n");
         }
+        if !self.recent_languages.is_empty() {
+            // Language ids only (`scratch::valid_language`), so nothing in them needs escaping.
+            let list: Vec<String> = self
+                .recent_languages
+                .iter()
+                .map(|l| format!("\"{l}\""))
+                .collect();
+            text.push_str(
+                "\n# The languages chosen last in New Scratch…, the latest first.\n[new-scratch]\nrecent = [",
+            );
+            text.push_str(&list.join(", "));
+            text.push_str("]\n");
+        }
         text
     }
 
@@ -818,6 +861,21 @@ impl MenuBarSettings {
             let _ = std::fs::remove_file(&temporary);
         })
     }
+}
+
+/// Puts `language` among the recent ones: first when `front` (a new choice), else last (read from the file, in its
+/// order); never twice, never more than [`MAX_RECENT_LANGUAGES`], never a string that is not a language id.
+fn remember_in(recent: &mut Vec<String>, language: &str, front: bool) {
+    if !crate::scratch::valid_language(language) {
+        return;
+    }
+    if front {
+        recent.retain(|l| l != language);
+        recent.insert(0, language.to_owned());
+    } else if !recent.iter().any(|l| l == language) {
+        recent.push(language.to_owned());
+    }
+    recent.truncate(MAX_RECENT_LANGUAGES);
 }
 
 #[cfg(test)]
@@ -1224,6 +1282,7 @@ mod tests {
                 let settings = MenuBarSettings {
                     open_file: open_file.clone(),
                     new_scratch: new_scratch.clone(),
+                    recent_languages: Vec::new(),
                 };
                 assert_eq!(
                     MenuBarSettings::parse_on(system, &settings.to_text_on(system)),
@@ -1272,6 +1331,7 @@ mod tests {
             let settings = MenuBarSettings {
                 open_file: open_file.clone(),
                 new_scratch: new_scratch.clone(),
+                recent_languages: vec!["python".into(), "text".into()],
             };
             settings.write(&path).unwrap();
             assert_eq!(MenuBarSettings::read(&path).unwrap(), settings);
@@ -1279,5 +1339,43 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_recent_languages_are_the_latest_first_once_each_at_most_five_and_ids_only() {
+        let mut s = MenuBarSettings::default();
+        for l in [
+            "text", "python", "rust", "python", "Bad Id", "go", "sql", "json",
+        ] {
+            s.remember_language(l);
+        }
+        assert_eq!(s.recent_languages, ["json", "sql", "go", "python", "rust"]);
+        let text = s.to_text_on(System::MacOs);
+        assert!(
+            text.contains(
+                "[new-scratch]\nrecent = [\"json\", \"sql\", \"go\", \"python\", \"rust\"]"
+            ),
+            "{text}"
+        );
+        assert_eq!(MenuBarSettings::parse(&text).unwrap(), s);
+        // A file edited by hand: what is not a language id, a repeat and the sixth are dropped; a list of another
+        // kind is no list; the shortcuts are read all the same.
+        let read = MenuBarSettings::parse(
+            "[new-scratch]\nrecent = [\"go\", 3, \"Go Lang\", \"go\", \"a\", \"b\", \"c\", \"d\", \"e\"]\n",
+        )
+        .unwrap();
+        assert_eq!(read.recent_languages, ["go", "a", "b", "c", "d"]);
+        let read = MenuBarSettings::parse(
+            "[new-scratch]\nrecent = \"go\"\n[shortcuts]\nopen-file = \"\"\n",
+        )
+        .unwrap();
+        assert!(read.recent_languages.is_empty());
+        assert_eq!(read.open_file, Shortcut::Off);
+        // None chosen yet: no section.
+        assert!(
+            !MenuBarSettings::default()
+                .to_text()
+                .contains("new-scratch]")
+        );
     }
 }

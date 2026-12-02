@@ -297,17 +297,22 @@ pub fn handle(
         AdminRequest::BrowserDetect => ("browser-detect", ok(sup.browser_detect())),
         AdminRequest::BrowserShow => ("browser-show", ok(sup.browser_shown(false, Vec::new()))),
         AdminRequest::ScratchList => ("scratch-list", scratch_list(sup)),
-        AdminRequest::ScratchNew { open } => {
-            let answer = scratch_new(sup, *open);
+        AdminRequest::ScratchNew { open, language } => {
+            let answer = scratch_new(sup, *open, language.as_deref());
             if let AdminResponse::Ok { result } = &answer {
                 note = Some((
                     None,
                     None,
-                    json!({"scratch": result["scratch"]["scratch"]["id"], "opened": result["opened"]}),
+                    json!({"scratch": result["scratch"]["scratch"]["id"],
+                           "language": result["scratch"]["scratch"]["language"], "opened": result["opened"]}),
                 ));
             }
             ("scratch-new", answer)
         }
+        AdminRequest::ScratchLanguages => (
+            "scratch-languages",
+            ok(sup.scratch_languages.shown(&sup.limits)),
+        ),
         AdminRequest::ScratchOpen { scratch } => {
             let answer = scratch_open(sup, scratch);
             if let AdminResponse::Ok { result } = &answer {
@@ -646,11 +651,26 @@ fn scratch_opened(sup: &Supervisor, entry: crate::scratches::Entry, open: bool) 
     }
 }
 
-/// `devtab scratch new` and the menu bar's "New Scratch": an empty scratch in plain text, then the page on it. The
-/// person asked, so the pause of writing (which stops the page) does not stop it.
-fn scratch_new(sup: &Supervisor, open: bool) -> AdminResponse {
+/// `devtab scratch new` and the menu bar's "New Scratch…": an empty scratch in `language` (plain text without
+/// one), then the page on it. The person asked, so the pause of writing (which stops the page) does not stop it. A
+/// language is any id `scratch.write` takes (D34: the page's editor decides which it has), not only the ones of the
+/// list the companion keeps.
+fn scratch_new(sup: &Supervisor, open: bool, language: Option<&str>) -> AdminResponse {
+    let language = language.unwrap_or(devtab_companion_api::scratch::DEFAULT_LANGUAGE);
+    if !devtab_companion_api::scratch::valid_language(language) {
+        return error(
+            "invalid-params",
+            format!(
+                "`{}` is not a language id: a lowercase word such as `python` (`devtab scratch languages` lists them)",
+                language.escape_debug()
+            ),
+        );
+    }
     let limit = sup.limits.max_scratches;
-    match sup.scratches.create_default(limit, sup.clock.now_ms()) {
+    match sup
+        .scratches
+        .create_new(language, limit, sup.clock.now_ms())
+    {
         Ok(entry) => ok(scratch_opened(sup, entry, open)),
         Err(e) => scratch_refused(e, limit),
     }

@@ -16,12 +16,21 @@ pub enum ClientFrame {
     /// `chrome.storage.local`; the companion looks for it in the extension's own settings folder of each browser
     /// profile to tell which profile holds this installation. Optional: older pages omit it; a malformed one is
     /// ignored.
+    ///
+    /// `languages`: the languages of the page's editor (D34, D62) — each its id, its name as the page shows it and
+    /// its file extensions — the list a scratch's language is chosen from. The companion keeps the last list a page
+    /// sent (the menu bar's New Scratch… shows it, `devtab scratch languages` prints it). Optional: without it the
+    /// companion keeps the list it has (or its built-in one); a list that breaks a rule or a limit
+    /// (`limits.maxScratchLanguages`, `maxScratchLanguageLabelChars`, `maxScratchLanguageExtensions`) is not kept
+    /// and the connection goes on.
     Hello {
         extension: String,
         api: Vec<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(length(min = 16, max = 64), regex(pattern = r"^[A-Za-z0-9_-]+$"))]
         install: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        languages: Option<Vec<crate::scratch::ScratchLanguage>>,
     },
     /// A method call; `id` is chosen by the extension and echoed in the answer.
     Call {

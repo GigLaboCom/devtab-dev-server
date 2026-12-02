@@ -31,6 +31,7 @@ Every command's help, as `devtab <command> --help` prints it.
 - [`devtab scratch`](#devtab-scratch)
   - [`devtab scratch new`](#devtab-scratch-new)
   - [`devtab scratch list`](#devtab-scratch-list)
+  - [`devtab scratch languages`](#devtab-scratch-languages)
   - [`devtab scratch open`](#devtab-scratch-open)
   - [`devtab scratch path`](#devtab-scratch-path)
   - [`devtab scratch dir`](#devtab-scratch-dir)
@@ -1203,16 +1204,18 @@ id and its language's extension, private to you (0600 in a folder 0700). The pag
 only by that id, never by a path, and can reach nothing outside the folder; it never chooses or sees
 the folder.
 
-  devtab scratch new     make an empty scratch in plain text and open the page on it (the menu bar's
-  New Scratch)
+  devtab scratch new     make an empty scratch (plain text, or --language) and open the page on it
+  (the menu bar's
+                         New Scratch…)
   devtab scratch list    the scratches with their names, languages, sizes and files
+  devtab scratch languages  the languages a scratch can be made in, as the page named them
   devtab scratch open    open the page on a scratch
   devtab scratch path    print the folder, to open it in your own editor or Finder
   devtab scratch dir     keep them in another folder, or back in the default one
 
 What changes on this machine: `new` writes a file in the scratches' folder and starts the browser on
 the page; `open` starts the browser; `dir` with a folder writes config.toml and moves the scratches;
-`list` and `path` change nothing.
+`list`, `languages` and `path` change nothing.
 
 To undo: delete the scratch on the page (it is kept in the folder's .deleted/ for 30 days); `devtab
 scratch dir --default` brings the folder back.
@@ -1220,12 +1223,13 @@ scratch dir --default` brings the folder back.
 Usage: devtab scratch <COMMAND>
 
 Commands:
-  new   Make an empty scratch in plain text and open the page on it
-  list  List the scratches on disk with their files
-  open  Open the page on a scratch, by its id
-  path  Print the scratches' folder
-  dir   Keep the scratches in another folder, or back in the default one
-  help  Print this message or the help of the given subcommand(s)
+  new        Make an empty scratch (plain text, or --language) and open the page on it
+  list       List the scratches on disk with their files
+  languages  List the languages a scratch can be made in, as the page named them
+  open       Open the page on a scratch, by its id
+  path       Print the scratches' folder
+  dir        Keep the scratches in another folder, or back in the default one
+  help       Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -1233,23 +1237,26 @@ Options:
 
 Examples:
   $ devtab scratch new
+  $ devtab scratch new --language python
   $ devtab scratch list
   $ devtab scratch open s_abcdefgh23
   $ open "$(devtab scratch path)"
   $ devtab scratch dir ~/scratches
 
-Exit codes: 0 done; 1 no such scratch, or too many scratches; 3 a folder the rules refuse; 4 the
-companion is not running.
+Exit codes: 0 done; 1 no such scratch, too many scratches, or not a language id; 3 a folder the
+rules refuse; 4 the companion is not running.
 ```
 
 ### devtab scratch new
 
 ```text
-Makes an empty scratch in plain text, named as the page names a new one (scratch, scratch_1, …), and
-starts the page on it: the browser and profile an opening would start (`devtab browser detect`), at
-the scratch's address. The menu bar's New Scratch and its shortcut do the same. Writing paused
-(`devtab pause`) does not stop it: you asked. When the browser cannot be started, the scratch is
-made all the same and the message says why.
+Makes an empty scratch in plain text, or in the language --language names (an id of the page's
+editor: `devtab scratch languages` lists them; another lowercase word is kept too, its file .txt),
+named as the page names a new one (scratch, scratch_1, …), and starts the page on it: the browser
+and profile an opening would start (`devtab browser detect`), at the scratch's address. The menu
+bar's New Scratch… and its shortcut do the same after you chose the language in their window.
+Writing paused (`devtab pause`) does not stop it: you asked. When the browser cannot be started, the
+scratch is made all the same and the message says why.
 
 What changes on this machine: a file in the scratches' folder; the browser is started (a new tab of
 the page).
@@ -1262,15 +1269,20 @@ Options:
       --no-open
           Make the scratch only: do not start the page on it
 
+      --language <ID>
+          The scratch's language, an id of the page's editor such as python or rust (`devtab scratch
+          languages` lists them); plain text without it
+
   -h, --help
           Print help (see a summary with '-h')
 
 Examples:
   $ devtab scratch new
+  $ devtab scratch new --language python
   $ devtab scratch new --no-open
 
-Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches; 4 the
-companion is not running.
+Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, or not a
+language id; 4 the companion is not running.
 ```
 
 ### devtab scratch list
@@ -1287,6 +1299,26 @@ Options:
 
 Examples:
   $ devtab scratch list
+
+Exit codes: 0 done; 4 the companion is not running.
+```
+
+### devtab scratch languages
+
+```text
+Prints each language of the page's editor: its id (what `devtab scratch new --language` takes), its
+name as the page shows it, and its file extensions. The page names them when it connects to the
+companion, which keeps the last list on disk; until a page has connected, the companion's own list.
+The menu bar's New Scratch… offers the same. Changes nothing.
+
+Usage: devtab scratch languages
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab scratch languages
 
 Exit codes: 0 done; 4 the companion is not running.
 ```
@@ -2015,11 +2047,12 @@ menu bar. The icon is lit while the companion answers and dimmed when it does no
                        the system's window to choose a file, then the file in the page's
                        editor, as `devtab open <file>` opens it; also the system-wide
                        shortcut, ⌃⌥⌘O unless you choose another in Settings
-  New Scratch          an empty scratch on disk and the page on it, as `devtab scratch new`;
-                       also the system-wide shortcut, ⌃⌥⌘N unless you choose another
+  New Scratch…         a window to choose the scratch's language (the recent ones first), then
+                       an empty scratch on disk and the page on it, as `devtab scratch new
+                       --language`; also the system-wide shortcut, ⌃⌥⌘N unless you choose another
   Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
   Open Logs Folder     the companion's logs folder in Finder (`devtab log path`)
-  Settings…            the shortcuts of Open File and New Scratch, recorded by pressing them
+  Settings…            the shortcuts of Open File and New Scratch…, recorded by pressing them
                        (with ⌘ or ⌃); one that Chrome, macOS or the page uses is named
   About                versions and licences
   Quit                 stops the companion (`devtab stop`) and the menu bar program until the next
@@ -2031,8 +2064,9 @@ comes from an application, and the companion itself is not one. macOS asks once 
 may send them.
 
 It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same
-requests, and answers no confirmation. Its own settings (the shortcuts) are in ~/Library/Application
-Support/DevTab.Dev/menubar.toml, which its Settings window writes; the companion does not read it.
+requests, and answers no confirmation. Its own settings (the shortcuts, the recent languages of New
+Scratch…) are in ~/Library/Application Support/DevTab.Dev/menubar.toml, which its Settings window
+writes; the companion does not read it.
 
   devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does
   it)

@@ -1111,9 +1111,9 @@ fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bund
         set.contains("shortcut     ⇧⌘E (CmdOrCtrl+Shift+E)"),
         "{set}"
     );
-    // New Scratch: its own line, ⌃⌥⌘N by default.
+    // New Scratch…: its own line, ⌃⌥⌘N by default.
     assert!(
-        set.contains("shortcut     ⌃⌥⌘N (CmdOrCtrl+Ctrl+Alt+N), the default: New Scratch"),
+        set.contains("shortcut     ⌃⌥⌘N (CmdOrCtrl+Ctrl+Alt+N), the default: New Scratch…"),
         "{set}"
     );
     std::fs::write(&settings, "[shortcuts]\nopen-file = \"\"\n").unwrap();
@@ -1141,7 +1141,7 @@ fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bund
     .unwrap();
     let twice = text(&h.devtab(&["menubar", "status"], &h.home()));
     assert!(
-        twice.contains("New Scratch — not active: an action above has the same shortcut"),
+        twice.contains("New Scratch… — not active: an action above has the same shortcut"),
         "{twice}"
     );
     std::fs::remove_file(&settings).unwrap();

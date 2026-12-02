@@ -17,12 +17,14 @@ path = "src/main.rs"
 # `cargo build -p devtab-menubar --no-default-features --features appkit`. With both, `gpui` is the one that runs.
 [features]
 default = ["gpui"]
-gpui = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:global-hotkey", "dep:async-channel"]
+gpui = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:global-hotkey", "dep:async-channel", "dep:raw-window-handle"]
 appkit = []
 
 [dependencies]
 devtab-companion-api.workspace = true
 serde_json.workspace = true
+# The local time at the start of each line of the program's log.
+jiff.workspace = true
 
 # Only the macOS side: the status item and its menu, the application's event loop, the system's notifications; with
 # `gpui`, GPUI and its components, and the system-wide shortcut.
@@ -33,6 +35,8 @@ gpui-component = { workspace = true, optional = true }
 global-hotkey = { workspace = true, optional = true }
 # GPUI's own channel crate: the menu's clicks and the shortcut's presses into GPUI's loop.
 async-channel = { workspace = true, optional = true }
+# The `NSWindow` of a GPUI window, to float the window of New Scratch… over a full-screen application.
+raw-window-handle = { workspace = true, optional = true }
 tray-icon.workspace = true
 muda.workspace = true
 block2.workspace = true
@@ -41,6 +45,8 @@ objc2 = { workspace = true, features = ["exception"] }
 objc2-foundation = { workspace = true, features = [
   "NSArray",
   "NSBundle",
+  "NSDictionary",
+  "NSValue",
   "NSDate",
   "NSError",
   "NSNotification",
@@ -58,6 +64,9 @@ objc2-app-kit = { workspace = true, features = [
   "NSWindow",
   "block2",
   "NSControl",
+  "NSEvent",
+  "NSGraphics",
+  "NSScreen",
   "NSResponder",
   "NSRunningApplication",
   "NSStatusBarButton",

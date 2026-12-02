@@ -118,6 +118,8 @@ pub struct Supervisor {
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
     /// The install numbers pages named, and the profiles they were found in.
     pub browser_memory: crate::browser::BrowserMemory,
+    /// The languages of the page's editor the last page named in `hello` (D62), for the menu bar's New Scratch….
+    pub scratch_languages: crate::scratch_languages::ScratchLanguages,
     /// The helper executables `open.sock` accepts besides the ones `devtab integrate on` placed (S2): the
     /// `devtab-open` next to this `devtabd` and the ones inside the assembled bundles there.
     open_helpers: Mutex<Vec<PathBuf>>,
@@ -175,6 +177,9 @@ impl Supervisor {
                 home: layout.home.clone(),
             })),
             browser_memory: crate::browser::BrowserMemory::new(layout.browser()),
+            scratch_languages: crate::scratch_languages::ScratchLanguages::new(
+                layout.scratch_languages(),
+            ),
             open_helpers: Mutex::new(Vec::new()),
             server_git: Mutex::new(None),
             server_line_separator: Mutex::new(None),

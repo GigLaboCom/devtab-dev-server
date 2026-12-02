@@ -16,11 +16,12 @@ The menu bar program (DevTab.Dev Companion.app, `devtab\-menubar`) puts the comp
                        the system\*(Aqs window to choose a file, then the file in the page\*(Aqs
                        editor, as `devtab open <file>` opens it; also the system\-wide
                        shortcut, ⌃⌥⌘O unless you choose another in Settings
-  New Scratch          an empty scratch on disk and the page on it, as `devtab scratch new`;
-                       also the system\-wide shortcut, ⌃⌥⌘N unless you choose another
+  New Scratch…         a window to choose the scratch\*(Aqs language (the recent ones first), then
+                       an empty scratch on disk and the page on it, as `devtab scratch new
+                       \-\-language`; also the system\-wide shortcut, ⌃⌥⌘N unless you choose another
   Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
   Open Logs Folder     the companion\*(Aqs logs folder in Finder (`devtab log path`)
-  Settings…            the shortcuts of Open File and New Scratch, recorded by pressing them
+  Settings…            the shortcuts of Open File and New Scratch…, recorded by pressing them
                        (with ⌘ or ⌃); one that Chrome, macOS or the page uses is named
   About                versions and licences
   Quit                 stops the companion (`devtab stop`) and the menu bar program until the next login
@@ -28,7 +29,7 @@ The menu bar program (DevTab.Dev Companion.app, `devtab\-menubar`) puts the comp
 .PP
 It also shows the companion\*(Aqs notifications ("No DevTab.Dev page is open…"): on macOS a notification comes from an application, and the companion itself is not one. macOS asks once whether DevTab.Dev may send them.
 .PP
-It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same requests, and answers no confirmation. Its own settings (the shortcuts) are in ~/Library/Application Support/DevTab.Dev/menubar.toml, which its Settings window writes; the companion does not read it.
+It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same requests, and answers no confirmation. Its own settings (the shortcuts, the recent languages of New Scratch…) are in ~/Library/Application Support/DevTab.Dev/menubar.toml, which its Settings window writes; the companion does not read it.
 .PP
   devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does it)
   devtab menubar off      take it away

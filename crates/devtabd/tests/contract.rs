@@ -409,6 +409,35 @@ fn contract_vectors_of_every_method() {
             .or_default()
             .push(json!({"request": hello, "response": normalise(welcome)}));
     }
+    // A page that names the languages of its editor (optional, additive; D34, D62): the same welcome; the companion
+    // keeps the list for the menu bar's New Scratch….
+    {
+        let (tx, out) = mpsc::sync_channel(64);
+        let conn = Arc::new(Conn::new(3, tx, 900 * 1024));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        let hello = json!({"type": "hello", "extension": "1.6.0", "api": [1],
+        "install": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "languages": [
+            {"id": "text", "label": "Plain text", "extensions": ["txt", "text", "log"]},
+            {"id": "cpp", "label": "C++", "extensions": ["cpp", "cc", "cxx", "hpp", "hh", "hxx"]},
+            {"id": "python", "label": "Python", "extensions": ["py", "pyi"]},
+            {"id": "tsx", "label": "TSX / JSX", "extensions": ["tsx", "jsx"]}
+        ]});
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let welcome: Value = serde_json::from_slice(&out.recv().unwrap()).unwrap();
+        vectors
+            .entry("hello".into())
+            .or_default()
+            .push(json!({"request": hello, "response": normalise(welcome)}));
+        assert_eq!(
+            run.sup
+                .scratch_languages
+                .shown(&run.sup.limits)
+                .languages
+                .len(),
+            4
+        );
+    }
 
     let p = |path: &str| json!({"project": PROJECT, "path": path});
     let head = {

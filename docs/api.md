@@ -8,7 +8,7 @@ The extension talks to the companion over Native Messaging: Chrome starts the re
 
 | Frame | Direction | Shape |
 |---|---|---|
-| `hello` | extension → | `{"type":"hello","extension":"1.4.0","api":[1],"install"?:"…"}` — the first frame |
+| `hello` | extension → | `{"type":"hello","extension":"1.4.0","api":[1],"install"?:"…","languages"?:[…]}` — the first frame |
 | `welcome` | ← companion | `{"type":"welcome","companion","api","server","platform","methods":[…],"limits":{…}}` |
 | `call` | extension → | `{"type":"call","id":12,"method":"file.read","params":{…}}` |
 | `result` | ← companion | `{"type":"result","id":12,"result":…}` |
@@ -18,7 +18,7 @@ The extension talks to the companion over Native Messaging: Chrome starts the re
 | `event` | ← companion | `{"type":"event","name":"files.changed","project":"p_…","data":{…}}` |
 | `chunk` | ← companion | `{"type":"chunk","id":12,"seq":0,"last":false,"data":"…"}` — see Chunking |
 
-The first frame must be `hello`; anything else is answered with `invalid-params` and the connection closes. After `hello`, a frame that is not a valid message and a second `hello` are answered with `invalid-params` and a null `id`, and the connection stays open. An `error` with a null `id` is the last frame of a connection only when it is `unsupported-version`, `peer-not-allowed`, `too-many-connections`, `not-running`, or `invalid-params` for a frame above `limits.maxRequestBytes` (the companion cannot tell where the next frame would start): connect again. The project or the open file a call names is looked up before its other parameters: an unknown one is `not-found`, whatever else the call carries. `api` lists the versions the extension speaks; the companion picks the highest it shares or answers `unsupported-version` with `data.supported`. `install` (optional; older pages omit it) is the page's install number: a random string of 16 to 64 characters `A–Z a–z 0–9 - _` (for example `crypto.randomUUID()`), made once and kept in the extension's own `chrome.storage.local`, and the same in every `hello` of that installation. The companion looks for it, as plain bytes, in the extension's own settings folder of each browser profile to know which profile to start (see Open files); a malformed one is ignored, and `hello` is answered the same either way.
+The first frame must be `hello`; anything else is answered with `invalid-params` and the connection closes. After `hello`, a frame that is not a valid message and a second `hello` are answered with `invalid-params` and a null `id`, and the connection stays open. An `error` with a null `id` is the last frame of a connection only when it is `unsupported-version`, `peer-not-allowed`, `too-many-connections`, `not-running`, or `invalid-params` for a frame above `limits.maxRequestBytes` (the companion cannot tell where the next frame would start): connect again. The project or the open file a call names is looked up before its other parameters: an unknown one is `not-found`, whatever else the call carries. `api` lists the versions the extension speaks; the companion picks the highest it shares or answers `unsupported-version` with `data.supported`. `install` (optional; older pages omit it) is the page's install number: a random string of 16 to 64 characters `A–Z a–z 0–9 - _` (for example `crypto.randomUUID()`), made once and kept in the extension's own `chrome.storage.local`, and the same in every `hello` of that installation. The companion looks for it, as plain bytes, in the extension's own settings folder of each browser profile to know which profile to start (see Open files); a malformed one is ignored, and `hello` is answered the same either way. `languages` (optional; older pages omit it) is the list of the languages of the page's editor, the ones a scratch's language is chosen from (D34): each `{"id":"python","label":"Python","extensions":["py","pyi"]}` — the id a scratch keeps (`^[a-z][a-z0-9_-]{0,31}$`), the name as the page shows it in its current language (1 to `limits.maxScratchLanguageLabelChars` characters, no control, invisible or bidirectional character) and the file extensions without the dot, the first the one a file of it is saved with (`^[a-z0-9][a-z0-9_+-]{0,15}$`, at most `limits.maxScratchLanguageExtensions`); at most `limits.maxScratchLanguages` languages, each id once. The companion keeps the last list a page of a named origin sent, on disk, for the menu bar's New Scratch… (`devtab scratch languages` prints it); without one it offers its own built-in list. A list that breaks a rule is not kept (the list before stays) and `hello` is answered the same; a field of another shape makes the frame invalid, as any frame. Send it in every `hello`: the page's languages are the truth, and its names follow the page's language.
 
 ## Chunking
 
@@ -48,6 +48,9 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxPendingOpens` | 8 |
 | `maxRequestBytes` | 8388608 |
 | `maxScratchBytes` | 1048576 |
+| `maxScratchLanguageExtensions` | 16 |
+| `maxScratchLanguageLabelChars` | 64 |
+| `maxScratchLanguages` | 200 |
 | `maxScratchNameChars` | 100 |
 | `maxScratches` | 200 |
 | `maxSearchBytes` | 20971520 |
@@ -184,7 +187,7 @@ A scratch is a file of no project that the page makes, edits and deletes; the co
 
 **Pause and journal.** The three writes (`scratch.write`, `scratch.rename`, `scratch.delete`) answer `paused` while writing is paused. The journal records making, renaming and deleting a scratch, by its id — never its name or text; a write of a scratch's text alone leaves no line.
 
-**From the person.** `devtab scratch new` (and the menu bar's "New Scratch") makes an empty scratch in plain text, named as the page names a new one (`scratch`, `scratch_1`, …), and starts the page on it: the browser and profile an opening would start, at `#/projects/scratches/<id>`. `devtab scratch list` shows the scratches with their files.
+**From the person.** `devtab scratch new` makes an empty scratch in plain text, or in the language `--language` names; the menu bar's "New Scratch…" first lets the person choose the language in its own window, from the list the page named in `hello.languages`. It is named as the page names a new one (`scratch`, `scratch_1`, …), and the page starts on it: the browser and profile an opening would start, at `#/projects/scratches/<id>`. `devtab scratch list` shows the scratches with their files.
 
 ## Pausing writes
 

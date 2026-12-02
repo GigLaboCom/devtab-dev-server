@@ -31,6 +31,7 @@ pub mod pause;
 pub mod peer;
 pub mod policy;
 pub mod restarts;
+pub mod scratch_languages;
 pub mod scratches;
 pub mod server;
 pub mod server_git;

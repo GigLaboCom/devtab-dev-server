@@ -2,11 +2,11 @@
 .el .ds Aq '
 .TH devtab-scratch-new 1  "devtab-scratch-new " 
 .SH NAME
-devtab\-scratch\-new \- Make an empty scratch in plain text and open the page on it
+devtab\-scratch\-new \- Make an empty scratch (plain text, or \-\-language) and open the page on it
 .SH SYNOPSIS
-\fBdevtab scratch new\fR [\fB\-\-no\-open\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBdevtab scratch new\fR [\fB\-\-no\-open\fR] [\fB\-\-language\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Makes an empty scratch in plain text, named as the page names a new one (scratch, scratch_1, …), and starts the page on it: the browser and profile an opening would start (`devtab browser detect`), at the scratch\*(Aqs address. The menu bar\*(Aqs New Scratch and its shortcut do the same. Writing paused (`devtab pause`) does not stop it: you asked. When the browser cannot be started, the scratch is made all the same and the message says why.
+Makes an empty scratch in plain text, or in the language \-\-language names (an id of the page\*(Aqs editor: `devtab scratch languages` lists them; another lowercase word is kept too, its file .txt), named as the page names a new one (scratch, scratch_1, …), and starts the page on it: the browser and profile an opening would start (`devtab browser detect`), at the scratch\*(Aqs address. The menu bar\*(Aqs New Scratch… and its shortcut do the same after you chose the language in their window. Writing paused (`devtab pause`) does not stop it: you asked. When the browser cannot be started, the scratch is made all the same and the message says why.
 .PP
 What changes on this machine: a file in the scratches\*(Aq folder; the browser is started (a new tab of the page).
 .PP
@@ -16,11 +16,15 @@ To undo: delete the scratch on the page.
 \fB\-\-no\-open\fR
 Make the scratch only: do not start the page on it
 .TP
+\fB\-\-language\fR \fI<ID>\fR
+The scratch\*(Aqs language, an id of the page\*(Aqs editor such as python or rust (`devtab scratch languages` lists them); plain text without it
+.TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .SH EXTRA
 Examples:
   $ devtab scratch new
+  $ devtab scratch new \-\-language python
   $ devtab scratch new \-\-no\-open
 
-Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches; 4 the companion is not running.
+Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, or not a language id; 4 the companion is not running.

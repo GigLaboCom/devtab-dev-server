@@ -734,9 +734,36 @@ fn scratch(layout: &Layout, a: &ScratchArgs) -> Done {
         ScratchCommand::New(n) => {
             let o: ScratchOpened = parse(admin(
                 layout,
-                &AdminRequest::ScratchNew { open: !n.no_open },
+                &AdminRequest::ScratchNew {
+                    open: !n.no_open,
+                    language: n.language.clone(),
+                },
             )?)?;
             scratch_opened(&o, true)
+        }
+        ScratchCommand::Languages => {
+            use devtab_companion_api::scratch::{ScratchLanguagesShown, ScratchLanguagesSource};
+            let shown: ScratchLanguagesShown =
+                parse(admin(layout, &AdminRequest::ScratchLanguages)?)?;
+            for l in &shown.languages {
+                println!("{:<12}  {:<20}  {}", l.id, l.label, l.extensions.join(" "));
+            }
+            match shown.source {
+                ScratchLanguagesSource::Page => eprintln!(
+                    "(as the page named them{}{})",
+                    shown
+                        .extension
+                        .as_deref()
+                        .map_or_else(String::new, |v| format!(", extension {v}")),
+                    shown
+                        .received
+                        .map_or_else(String::new, |at| format!(", {}", ago(at)))
+                ),
+                ScratchLanguagesSource::BuiltIn => eprintln!(
+                    "(the companion's own list: no DevTab.Dev page has connected since it was installed)"
+                ),
+            }
+            Ok(())
         }
         ScratchCommand::Open(o) => {
             let opened: ScratchOpened = parse(admin(

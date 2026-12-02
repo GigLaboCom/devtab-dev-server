@@ -1,0 +1,18 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-scratch-languages 1  "devtab-scratch-languages " 
+.SH NAME
+devtab\-scratch\-languages \- List the languages a scratch can be made in, as the page named them
+.SH SYNOPSIS
+\fBdevtab scratch languages\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints each language of the page\*(Aqs editor: its id (what `devtab scratch new \-\-language` takes), its name as the page shows it, and its file extensions. The page names them when it connects to the companion, which keeps the last list on disk; until a page has connected, the companion\*(Aqs own list. The menu bar\*(Aqs New Scratch… offers the same. Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab scratch languages
+
+Exit codes: 0 done; 4 the companion is not running.
