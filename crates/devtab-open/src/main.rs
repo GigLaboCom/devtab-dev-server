@@ -1,6 +1,9 @@
 //! `devtab-open`: see the library's documentation.
 
 #![deny(unsafe_code)]
+// Explorer starts it for "Open With" and links: a program of the Windows subsystem shows no console window. From a
+// terminal it attaches to the terminal's console for its messages (`windows::attach_console`).
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use devtab_open::args::{self, Mode, USAGE};
 use devtab_open::send::{self, What};
@@ -25,6 +28,8 @@ fn hand_over(what: What<'_>) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    devtab_open::windows::attach_console();
     let given: Vec<OsString> = std::env::args_os().skip(1).collect();
     match args::parse(&given, args::in_bundle()) {
         Ok(Mode::Help) => {

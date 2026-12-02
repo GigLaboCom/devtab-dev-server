@@ -7,22 +7,27 @@
 //!
 //! - `devtab-open --file -- <path>` and `devtab-open --url -- <link>`: exactly one argument after `--`, taken as
 //!   data (a path or a `file://` address; a link `devtab://file/…`); nothing is executed, nothing else is read from
-//!   the command line. For tests, the systems that start a command per file or link (later: Windows registers
-//!   `"…\devtab-open.exe" --url -- "%1"`), and by hand.
+//!   the command line. For tests, the systems that start a command per file or link (Linux's desktop entries;
+//!   Windows registers `"…\devtab-open.exe" --file -- "%1"` and `--url -- "%1"`), and by hand. On Windows it is a
+//!   program of the Windows subsystem, so that Explorer shows no console window (`windows`).
 //! - Started by Launch Services inside one of its application bundles (`LSUIElement`: no window, no Dock icon)
 //!   without arguments: `DevTab.Dev Open.app` receives the "open documents" Apple events, `DevTab.Dev Link.app` the
 //!   "get URL" ones, until it has been idle for two seconds (`cocoa`). Which bundle it runs in is read from the
 //!   bundle's `Info.plist` (`args::bundle_entry`); each takes only its own entry.
 //!
-//! When the supervisor is not running it asks launchd to start it, as the relay does (`devtab_host::start`).
+//! When the supervisor is not running it asks the service manager to start it, as the relay does
+//! (`devtab_host::start`).
 
-// `unsafe` is denied here and allowed only in `cocoa`, the application's event loop (AppKit through `objc2`).
+// `unsafe` is denied here and allowed only in `cocoa`, the application's event loop (AppKit through `objc2`), and in
+// `windows`, the console on Windows (`windows-sys`).
 #![deny(unsafe_code)]
 
 pub mod args;
 #[cfg(target_os = "macos")]
 pub mod cocoa;
 pub mod send;
+#[cfg(windows)]
+pub mod windows;
 
 use devtab_companion_api::layout::Layout;
 

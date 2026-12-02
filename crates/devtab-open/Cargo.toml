@@ -35,5 +35,13 @@ objc2-app-kit = { workspace = true, features = [
   "NSResponder",
 ] }
 
+# Only the Windows side of the helper (src/windows.rs): attaching to a terminal's console (a program of the Windows
+# subsystem has none).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_Console",
+] }
+
 [lints]
 workspace = true
