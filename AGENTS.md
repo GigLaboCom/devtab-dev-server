@@ -86,6 +86,13 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 `cargo deny`; the tests that need the server always run. Heavy runs (the first build, the full tests) one at a time
 on a shared machine.
 
+**No test depends on the machine's speed.** A test checks what happened (the result, the count, the order), never
+that it happened in time: no sleep to let something happen, no time limit as the check, no "fast enough". Time goes
+through the supervisor's clock: a `ManualClock` in a supervisor built by a test, the test clock in a file
+(`DEVTAB_TEST_CLOCK`, debug builds only) for the real programs; the test moves it. A wait for what must come polls
+with a guard only against a hang (`PATIENCE`, 120 s), never a shorter one. Raising a limit to make a slow machine
+pass is not a fix. `docs/development.md` ("Tests") says how.
+
 ## Dependencies
 
 Only from public registries: crates.io for Rust, the public npm registry (`registry.npmjs.org`) for JavaScript. Never

@@ -28,7 +28,6 @@ use std::io::Write as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 const EXT: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
 
@@ -460,7 +459,7 @@ fn a_symlink_is_judged_by_its_target_and_its_name_and_a_swap_during_the_window_o
         .write_all(&frame(&json!({"entry": "url", "raw": raw})))
         .unwrap();
     client.shutdown(std::net::Shutdown::Write).unwrap();
-    assert!(confirmer.wait_until_waiting(Duration::from_secs(10)));
+    assert!(confirmer.wait_until_waiting(common::PATIENCE));
     std::fs::remove_file(&other).unwrap();
     std::os::unix::fs::symlink(&key, &other).unwrap();
     confirmer.release(Outcome::YES);
@@ -531,7 +530,7 @@ fn a_flood_of_links_is_limited_and_does_not_hold_up_a_person_s_openings() {
         .write_all(&frame(&json!({"entry": "url", "raw": raw_a})))
         .unwrap();
     client.shutdown(std::net::Shutdown::Write).unwrap();
-    assert!(confirmer.wait_until_waiting(Duration::from_secs(10)));
+    assert!(confirmer.wait_until_waiting(common::PATIENCE));
     let (code, _) = refusal(&link(&h, &to(&second)));
     assert_eq!(code, "confirmation-busy");
     confirmer.release(Outcome::No);

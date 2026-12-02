@@ -3,8 +3,9 @@
 //! - **Isolated** (the default): a temporary home folder of the tool's own with a host manifest for the tool's test
 //!   extension (written by `devtab install-host --dev`, as a developer would), its own `devtabd`, stand-ins for
 //!   `launchctl`, the login shell and the companion's confirmation window, an empty applications folder (no
-//!   browser is ever found or started), and throwaway projects inside. Nothing reaches the real system; everything
-//!   is removed afterwards.
+//!   browser is ever found or started), a clock of the tool's (`DEVTAB_TEST_CLOCK`: the system's until a scenario
+//!   stops it, [`Target::stop_clock`]) and throwaway projects inside. Nothing reaches the real system; everything is
+//!   removed afterwards.
 //! - **Installed** (`--installed`): the companion registered on this machine, reached through the relay its
 //!   installed manifest names, as the allowed extension. The tool configures nothing there: what a person must do
 //!   (trust a folder, add a project) it prints and waits for.
@@ -14,6 +15,7 @@
 
 use crate::port::{Launch, Port};
 use devtab_companion_api::layout::{HostConfig, Layout};
+use devtab_companion_api::test_clock;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -144,6 +146,36 @@ pub struct Target {
     sandbox: Option<Sandbox>,
     /// Whether the companion has its server (always, now that it runs inside `devtabd`).
     pub has_server: bool,
+    /// The file of the isolated companion's clock (`DEVTAB_TEST_CLOCK`): it follows the system clock until a
+    /// scenario stops it ([`Target::stop_clock`]).
+    clock: Option<PathBuf>,
+}
+
+/// The isolated companion's time, stopped by the tool: it moves only by [`StillClock::advance`]. Dropped, the time
+/// follows the system clock again from where it stood (ahead of it, never back).
+pub struct StillClock {
+    path: PathBuf,
+    at: u64,
+}
+
+impl StillClock {
+    /// The companion's time now, milliseconds since the Unix epoch.
+    pub fn now(&self) -> u64 {
+        self.at
+    }
+
+    /// Moves the time on by `ms`.
+    pub fn advance(&mut self, ms: u64) -> io::Result<()> {
+        self.at = self.at.saturating_add(ms);
+        test_clock::write(&self.path, &self.at.to_string())
+    }
+}
+
+impl Drop for StillClock {
+    fn drop(&mut self) {
+        let ahead = self.at.saturating_sub(test_clock::system_ms());
+        let _ = test_clock::write(&self.path, &format!("+{ahead}"));
+    }
 }
 
 struct Sandbox {
@@ -258,10 +290,13 @@ impl Target {
             "{}:/usr/bin:/bin:/usr/sbin:/sbin",
             stand_in.join("bin").display()
         ));
+        // The companion's clock: the system's until a scenario stops it.
+        let clock = root.join("clock");
         let env: Vec<(OsString, OsString)> = vec![
             ("HOME".into(), home.clone().into()),
             ("DEVTAB_LAUNCHCTL".into(), launchctl.into()),
             ("DEVTAB_APPLICATIONS".into(), applications.clone().into()),
+            (test_clock::VAR.into(), clock.clone().into()),
         ];
         // The host manifest, as a developer registers the unpacked extension: into a browser folder of the run's.
         let browser = root.join("browser-profile");
@@ -314,6 +349,7 @@ impl Target {
                 keep: opts.keep,
             }),
             has_server: true,
+            clock: Some(clock),
         };
         target.wait_ready()?;
         Ok(target)
@@ -321,7 +357,7 @@ impl Target {
 
     fn wait_ready(&self) -> Result<(), String> {
         let layout = Layout::for_home(&self.home);
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + crate::port::PATIENCE;
         let mut last = String::new();
         loop {
             if layout.browser_socket().exists() {
@@ -341,7 +377,8 @@ impl Target {
             }
             if Instant::now() > deadline {
                 return Err(format!(
-                    "the isolated companion did not get ready in 60 s; last status:\n{last}"
+                    "the isolated companion did not get ready in {} s; last status:\n{last}",
+                    crate::port::PATIENCE.as_secs()
                 ));
             }
             std::thread::sleep(Duration::from_millis(200));
@@ -404,6 +441,7 @@ impl Target {
             path: None,
             sandbox: None,
             has_server: true,
+            clock: None,
         })
     }
 
@@ -426,6 +464,7 @@ impl Target {
             path: None,
             sandbox: None,
             has_server: true,
+            clock: None,
         }
     }
 
@@ -449,6 +488,14 @@ impl Target {
 
     pub fn is_isolated(&self) -> bool {
         self.mode == Mode::Isolated
+    }
+
+    /// Stops the isolated companion's time where it is now; `None` for a companion whose clock is not the tool's
+    /// (the installed one).
+    pub fn stop_clock(&self) -> Option<io::Result<StillClock>> {
+        let path = self.clock.clone()?;
+        let at = test_clock::read(&path);
+        Some(test_clock::write(&path, &at.to_string()).map(|()| StillClock { path, at }))
     }
 
     fn command(&self, program: &Path, args: &[&str], cwd: &Path) -> Command {

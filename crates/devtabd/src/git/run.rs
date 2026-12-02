@@ -7,6 +7,7 @@
 //! (`sys::new_process_group`, `sys::new_session`), so a pipe or socket another thread is opening at that moment,
 //! not yet close-on-exec, does not get through either.
 
+use crate::clock::Clock;
 use crate::sys;
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -42,6 +43,8 @@ pub struct Spec<'a> {
     /// A session of its own, without a controlling terminal (a push: nothing may wait on `/dev/tty`), instead of
     /// a process group only.
     pub session: bool,
+    /// The clock `limit` is on (the supervisor's): a test moves it past the limit instead of waiting for it.
+    pub clock: &'a dyn Clock,
 }
 
 /// What a run gave.
@@ -104,7 +107,7 @@ pub fn run(
         sys::new_process_group(&mut command);
     }
     let started_wall = std::time::SystemTime::now();
-    let started = Instant::now();
+    let started = spec.clock.now_ms();
     let mut child = command.spawn()?;
     let group = i32::try_from(child.id()).unwrap_or(0);
     if let (Some(bytes), Some(mut stdin)) = (spec.stdin.clone(), child.stdin.take()) {
@@ -127,7 +130,8 @@ pub fn run(
         started: Some(started_wall),
         ..Output::default()
     };
-    let deadline = started + spec.limit;
+    let deadline =
+        started.saturating_add(u64::try_from(spec.limit.as_millis()).unwrap_or(u64::MAX));
     let mut exited: Option<(ExitStatus, Instant)> = None;
     let mut stop_at: Option<Instant> = None;
     let mut killed = false;
@@ -158,7 +162,7 @@ pub fn run(
         }
         if output.stopped.is_none() {
             let cancelled = spec.cancel.is_some_and(|c| c.load(Ordering::SeqCst));
-            if cancelled || now >= deadline {
+            if cancelled || spec.clock.now_ms() >= deadline {
                 output.stopped = Some(if cancelled {
                     Stopped::Cancelled
                 } else {
@@ -207,7 +211,7 @@ pub fn run(
         output.combined_cut |= keep_tail(&mut output.combined, spec.keep);
     }
     output.code = exited.and_then(|(s, _)| s.code());
-    output.ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    output.ms = spec.clock.now_ms().saturating_sub(started);
     Ok(output)
 }
 
@@ -262,6 +266,7 @@ mod tests {
             cancel: None,
             keep: 64 * 1024,
             session,
+            clock: &crate::clock::SystemClock,
         }
     }
 

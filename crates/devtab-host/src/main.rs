@@ -4,7 +4,7 @@ use devtab_companion_api::errors::ErrorCode;
 use devtab_companion_api::frames::write_frame;
 use devtab_companion_api::layout::{BROWSER_SOCKET, Layout};
 use devtab_companion_api::limits::Limits;
-use devtab_host::frames::{Ended, error_frame, pump_to_browser, pump_to_supervisor};
+use devtab_host::frames::{Ended, Fed, error_frame, pump_to_browser, pump_to_supervisor};
 use devtab_host::{origin, start};
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -68,11 +68,20 @@ fn main() -> ExitCode {
     let _ = std::thread::Builder::new()
         .name("to-supervisor".into())
         .spawn(move || {
-            pump_to_supervisor(&mut std::io::stdin().lock(), &mut to_socket, in_max);
-            // Chrome closed the port: the relay's work is done.
-            BROWSER_CLOSED.store(true, Ordering::SeqCst);
-            let _ = to_socket.shutdown(std::net::Shutdown::Both);
-            std::process::exit(0);
+            match pump_to_supervisor(&mut std::io::stdin().lock(), &mut to_socket, in_max) {
+                // Chrome closed the port: the relay's work is done.
+                Fed::BrowserClosed => {
+                    BROWSER_CLOSED.store(true, Ordering::SeqCst);
+                    let _ = to_socket.shutdown(std::net::Shutdown::Both);
+                    std::process::exit(0);
+                }
+                // The supervisor closed its end, perhaps right after its last frame (a request above its limit is
+                // refused that way while the relay still writes it): that frame must still reach Chrome, so the
+                // relay ends when the copy towards Chrome does, not here.
+                Fed::SupervisorGone => {
+                    let _ = to_socket.shutdown(std::net::Shutdown::Write);
+                }
+            }
         });
     let mut from_socket = socket;
     match pump_to_browser(&mut from_socket, &mut std::io::stdout().lock(), out_max) {

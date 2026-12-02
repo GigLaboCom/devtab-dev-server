@@ -218,10 +218,18 @@ mod tests {
     #[test]
     fn the_folder_keeps_to_its_budget_and_the_oldest_rotated_file_goes_first() {
         let dir = temp("budget");
-        // Another log's rotated files, older.
+        // Another log's rotated files, older: an hour ago, set rather than waited for.
         std::fs::write(dir.join("server.log.1"), vec![b'o'; 3000]).unwrap();
         std::fs::write(dir.join("server.log"), vec![b'o'; 500]).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for name in ["server.log.1", "server.log"] {
+            std::fs::File::options()
+                .write(true)
+                .open(dir.join(name))
+                .unwrap()
+                .set_modified(an_hour_ago)
+                .unwrap();
+        }
         let w = Rotating::new(
             dir.join("devtabd.log"),
             Limits {

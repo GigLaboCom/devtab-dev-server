@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use std::io::BufReader;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const PROJECT: &str = "p_abcdefgh23";
 
@@ -74,7 +74,7 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, out: &mpsc::Receiver<Vec<u8>>, 
     handle_frame(sup, conn, request.to_string().as_bytes());
     loop {
         let frame: Value =
-            serde_json::from_slice(&out.recv_timeout(Duration::from_secs(30)).unwrap()).unwrap();
+            serde_json::from_slice(&out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
         if frame["type"] == "result" || frame["type"] == "error" {
             return frame;
         }
@@ -90,7 +90,9 @@ fn a_command_over_the_limit_is_internal_and_a_server_that_answers_nothing_fails_
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let dead = Arc::new(AtomicBool::new(false));
     let manager = ServerManager::new(stand_in(dead.clone()), Arc::new(|_, _| {}));
-    manager.set_limits(Duration::from_millis(300), Duration::from_millis(500));
+    // `fs_read_dir` is never answered: its limit may be short. The check after it is answered while the stand-in
+    // lives: it waits as long as a test waits for what comes.
+    manager.set_limits(Duration::from_millis(300), common::PATIENCE);
     let (failed_tx, failed) = mpsc::channel();
     let failed_tx = Mutex::new(failed_tx);
     manager.set_on_failure(Box::new(move |f| {
@@ -115,13 +117,10 @@ fn a_command_over_the_limit_is_internal_and_a_server_that_answers_nothing_fails_
         }
     }));
     manager.start();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while sup.server.status().state != ServerRunState::Running
-        || sup.project_state(PROJECT) != ProjectRunState::Open
-    {
-        assert!(Instant::now() < deadline, "the stand-in did not start");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    common::wait_until("the stand-in did not start", || {
+        sup.server.status().state == ServerRunState::Running
+            && sup.project_state(PROJECT) == ProjectRunState::Open
+    });
     let (tx, out) = mpsc::sync_channel(4096);
     let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
     handle_frame(
@@ -131,25 +130,30 @@ fn a_command_over_the_limit_is_internal_and_a_server_that_answers_nothing_fails_
             .to_string()
             .as_bytes(),
     );
-    out.recv_timeout(Duration::from_secs(10)).unwrap();
+    out.recv_timeout(common::PATIENCE).unwrap();
 
-    // One command over the limit: `internal`, as before; the server still answers, so nothing fails.
+    // One command over the limit: `internal`, as before; the server still answers the check after it, so nothing
+    // fails.
     let frame = call(&sup, &conn, &out, 1);
     assert_eq!(frame["error"]["code"], "internal", "{frame}");
-    assert!(failed.recv_timeout(Duration::from_secs(2)).is_err());
+    common::wait_until("the check did not end", || !manager.watching());
+    assert!(failed.try_recv().is_err());
     assert_eq!(sup.server.status().state, ServerRunState::Running);
 
-    // Nothing answers any more: the same refusal, then one failure; calls after it wait for the new process.
+    // Nothing answers any more (the check may give up at once): the same refusal, then one failure; calls after it
+    // wait for the new process, refused before they reach the server, so nothing fails again.
     dead.store(true, Ordering::SeqCst);
+    manager.set_limits(Duration::from_millis(300), Duration::from_millis(300));
     let frame = call(&sup, &conn, &out, 2);
     assert_eq!(frame["error"]["code"], "internal", "{frame}");
     assert_eq!(
-        failed.recv_timeout(Duration::from_secs(5)),
+        failed.recv_timeout(common::PATIENCE),
         Ok(Failure::Unresponsive)
     );
     let frame = call(&sup, &conn, &out, 3);
     assert_eq!(frame["error"]["code"], "server-restarting", "{frame}");
-    assert!(failed.recv_timeout(Duration::from_secs(2)).is_err(), "once");
+    assert!(!manager.watching());
+    assert!(failed.try_recv().is_err(), "once");
 }
 
 #[test]
@@ -197,12 +201,12 @@ fn a_page_connected_before_the_server_is_ready_is_told_server_restarted_once() {
             .as_bytes(),
     );
     let welcome: Value =
-        serde_json::from_slice(&out.recv_timeout(Duration::from_secs(10)).unwrap()).unwrap();
+        serde_json::from_slice(&out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
     assert_eq!(welcome["type"], "welcome", "{welcome}");
     let projects = json!({"type": "call", "id": 1, "method": "projects.list", "params": {}});
     handle_frame(&sup, &conn, projects.to_string().as_bytes());
     let frame: Value =
-        serde_json::from_slice(&out.recv_timeout(Duration::from_secs(10)).unwrap()).unwrap();
+        serde_json::from_slice(&out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
     assert_eq!(
         frame["type"], "result",
         "projects.list needs no server: {frame}"
@@ -213,15 +217,13 @@ fn a_page_connected_before_the_server_is_ready_is_told_server_restarted_once() {
     // The pause ends: the server is ready, the projects open, the page is told once.
     go.send(()).unwrap();
     let event: Value =
-        serde_json::from_slice(&out.recv_timeout(Duration::from_secs(30)).unwrap()).unwrap();
+        serde_json::from_slice(&out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
     assert_eq!(
         event,
         json!({"type": "event", "name": "server.restarted", "project": null, "data": {}})
     );
     assert_eq!(sup.server.status().state, ServerRunState::Running);
     assert_eq!(sup.project_state(PROJECT), ProjectRunState::Open);
-    assert!(
-        out.recv_timeout(Duration::from_millis(300)).is_err(),
-        "nothing else, and only once"
-    );
+    // The event is the last thing `server_ready` does, and it runs once: nothing after it.
+    assert!(out.try_recv().is_err(), "nothing else, and only once");
 }

@@ -33,9 +33,11 @@ pub mod run;
 pub mod tempindex;
 pub mod undo;
 
+use crate::clock::Clock;
 use run::{Output, Spec};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -90,6 +92,8 @@ pub struct Git {
     pub env: Vec<(String, String)>,
     /// The guard's `-c` options for this repository.
     guard: Vec<OsString>,
+    /// The supervisor's clock: the time limits of the runs are on it.
+    clock: Arc<dyn Clock>,
 }
 
 /// A program path git cannot run: nothing exists below a regular file (the supervisor's own executable).
@@ -132,12 +136,13 @@ pub fn overrides_from(config: &[u8]) -> Vec<String> {
 }
 
 impl Git {
-    /// The git of `root` with the environment `env`; reads the repository's configuration (guarded, which runs
-    /// nothing) to empty its filters.
+    /// The git of `root` with the environment `env`, its time limits on `clock`; reads the repository's
+    /// configuration (guarded, which runs nothing) to empty its filters.
     pub fn new(
         program: PathBuf,
         root: PathBuf,
         env: Vec<(String, String)>,
+        clock: Arc<dyn Clock>,
     ) -> Result<Self, GitError> {
         let mut guard: Vec<OsString> = Vec::new();
         for g in GUARD {
@@ -161,6 +166,7 @@ impl Git {
             root,
             env,
             guard,
+            clock,
         };
         let config = git.guarded(&["config", "--null", "--list"], None, None)?;
         for o in overrides_from(&config) {
@@ -208,6 +214,7 @@ impl Git {
             cancel: None,
             keep: GUARDED_KEEP,
             session: false,
+            clock: self.clock.as_ref(),
         };
         run::run(&self.program, &spec, &mut |_| {}).map_err(|_| GitError::Start)
     }
@@ -271,6 +278,7 @@ impl Git {
             cancel,
             keep,
             session: false,
+            clock: self.clock.as_ref(),
         };
         run::run(&self.program, &spec, on_output).map_err(|_| GitError::Start)
     }
@@ -298,6 +306,7 @@ impl Git {
             cancel,
             keep,
             session: true,
+            clock: self.clock.as_ref(),
         };
         run::run(&self.program, &spec, on_output).map_err(|_| GitError::Start)
     }
@@ -337,6 +346,7 @@ impl Git {
             cancel: None,
             keep: 1 << 20,
             session: false,
+            clock: self.clock.as_ref(),
         };
         let out = run::run(&self.program, &spec, &mut |_| {}).map_err(|_| GitError::Start)?;
         match out.code {

@@ -754,11 +754,11 @@ fn at_most_twenty_files_and_thirty_days_without_opening() {
     let h = harness("open-twenty");
     let page = focused_page(&h);
     let mut ids = Vec::new();
+    // All in the same millisecond (the clock does not move): the order of the openings decides, not their times.
     for i in 0..21 {
         let path = file(&h, &format!("notes/{i}.txt"), b"x\n");
         ids.push(h.opened(&path)["id"].as_str().unwrap().to_owned());
         page.open_requested();
-        h.clock.advance(1000);
     }
     let list = page.result("openFile.list", json!({}));
     assert_eq!(list.as_array().unwrap().len(), 20);

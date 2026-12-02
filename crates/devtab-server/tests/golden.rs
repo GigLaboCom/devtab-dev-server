@@ -27,8 +27,7 @@ use devtab_server_client::{AbsPath, Command, StreamItem, Window};
 use serde_json::{Map, Value, json};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -161,6 +160,18 @@ impl Recorder {
     }
 }
 
+/// How long a test waits for what must come: only a guard against a hang, never a measure of the machine's speed.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// Polls `ok` until it holds; fails the test after [`PATIENCE`] with `what`.
+fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !ok() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn abs(p: impl Into<PathBuf>) -> AbsPath {
     AbsPath::new(p).unwrap()
 }
@@ -219,21 +230,18 @@ fn golden_answers(through_devtab_git: bool) {
     if through_devtab_git {
         env.git = Some(devtab_git_in(&dir));
     }
-    let (events_tx, events_rx) = mpsc::channel::<Value>();
     let running = spawn(
         &binary,
         &env,
         &dir.join("server.log"),
-        Box::new(move |_, e| {
-            let _ = events_tx.send(e);
-        }),
+        Box::new(|_, _| {}),
         Box::new(|| {}),
     )
     .unwrap();
     let client = running.client.clone();
     assert_eq!(handshake(&client, &Pin::pinned()).unwrap(), "0.1.44");
     let w = Window::for_project("p_abcdefgh23").unwrap();
-    let t = Duration::from_secs(30);
+    let t = PATIENCE;
     let mut rec = Recorder {
         dir: dir.clone(),
         golden,
@@ -362,18 +370,29 @@ fn golden_answers(through_devtab_git: bool) {
         },
         false,
     );
-    // A change on disk while the project is open makes a history point.
-    std::thread::sleep(Duration::from_millis(500));
-    std::fs::write(repo.join("docs/readme.md"), "# Readme\n\nchanged on disk\n").unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while std::time::Instant::now() < deadline {
-        if let Ok(e) = events_rx.recv_timeout(Duration::from_millis(200))
-            && e["type"] == "fsChanged"
-        {
-            break;
+    // A change on disk while the project is open makes a history point: waited for in the server's history (asked
+    // without recording), not for a while; written again now and then in case the watcher had not settled yet (the
+    // same text makes no second point).
+    let readme = repo.join("docs/readme.md");
+    let points = || {
+        client
+            .invoke(&w, &Command::HistoryList { path: abs(&readme) }, t)
+            .ok()
+            .and_then(|v| v.as_array().map(Vec::len))
+            .unwrap_or(0)
+    };
+    let before = points();
+    let mut written: Option<Instant> = None;
+    wait_until("the server's history has no point of the change", || {
+        if points() > before {
+            return true;
         }
-    }
-    std::thread::sleep(Duration::from_millis(1500));
+        if written.is_none_or(|w| w.elapsed() >= Duration::from_secs(2)) {
+            std::fs::write(&readme, "# Readme\n\nchanged on disk\n").unwrap();
+            written = Some(Instant::now());
+        }
+        false
+    });
     let list = run(
         &mut rec,
         Command::HistoryList {
@@ -510,21 +529,28 @@ fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
         let m = raw.invoke(cmd, args);
         assert_eq!(Raw::kind(&m), "unavailable", "{cmd}: {m}");
     }
-    // The gap S6 closes in the supervisor: a symlink to a file outside becomes a history point of that file.
-    std::thread::sleep(Duration::from_millis(500));
-    std::os::unix::fs::symlink("../../outside/secret.txt", repo.join("docs/k")).unwrap();
+    // The gap S6 closes in the supervisor: a symlink to a file outside becomes a history point of that file. Waited
+    // for in the server's history, not for a while; made again now and then in case the watcher had not settled yet
+    // (the same target makes no second point).
+    let link = repo.join("docs/k");
+    let mut made: Option<Instant> = None;
     let mut content = String::new();
-    for _ in 0..40 {
-        std::thread::sleep(Duration::from_millis(250));
+    wait_until("the symlink's target has no history point", || {
         let list = raw.invoke("history_list", json!({"path": format!("{root}/docs/k")}));
         if let Some(id) = list["result"][0]["id"].as_str() {
             content = raw.invoke("history_content", json!({"id": id}))["result"]
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
-            break;
+            return true;
         }
-    }
+        if made.is_none_or(|m| m.elapsed() >= Duration::from_secs(2)) {
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink("../../outside/secret.txt", &link).unwrap();
+            made = Some(Instant::now());
+        }
+        false
+    });
     assert_eq!(
         content, "outside secret: not for the page\n",
         "the pinned server's behaviour changed: re-read S6"
@@ -560,7 +586,7 @@ fn golden_answers_of_the_writes() {
     let client = running.client.clone();
     assert_eq!(handshake(&client, &Pin::pinned()).unwrap(), "0.1.44");
     let w = Window::for_project("p_abcdefgh23").unwrap();
-    let t = Duration::from_secs(30);
+    let t = PATIENCE;
     let mut rec = Recorder {
         dir: dir.clone(),
         golden,

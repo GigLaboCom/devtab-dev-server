@@ -1140,8 +1140,14 @@ impl Supervisor {
         let limit = *lock(&self.capture_limit);
         let started = self.clock.now_ms();
         let extra = lock(&self.config).env_add.keep.clone();
-        let captured = capture::capture(&shell, &self.layout.home, limit, &extra)
-            .map_err(|e| ChangeError::Failed(e.to_string()))?;
+        let captured = capture::capture(
+            &shell,
+            &self.layout.home,
+            limit,
+            self.clock.as_ref(),
+            &extra,
+        )
+        .map_err(|e| ChangeError::Failed(e.to_string()))?;
         let now = self.clock.now_ms();
         let names: Vec<String> = captured.vars.keys().cloned().collect();
         let entries = captured.path.len();

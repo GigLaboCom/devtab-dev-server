@@ -190,10 +190,7 @@ impl Run {
         handle_frame(&self.sup, &self.conn, request.to_string().as_bytes());
         let mut stream = Vec::new();
         loop {
-            let bytes = self
-                .out
-                .recv_timeout(Duration::from_secs(30))
-                .expect("an answer");
+            let bytes = self.out.recv_timeout(common::PATIENCE).expect("an answer");
             let frame: Value = serde_json::from_slice(&bytes).unwrap();
             match frame["type"].as_str() {
                 Some("stream") => stream.push(frame),
@@ -291,7 +288,7 @@ fn contract_vectors_of_every_method() {
     );
     let _welcome = early_out.recv().unwrap();
     manager.start();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + common::PATIENCE;
     while sup.server.status().state != ServerRunState::Running
         || sup.project_state(PROJECT) != devtab_companion_api::methods::ProjectRunState::Open
     {
@@ -299,13 +296,32 @@ fn contract_vectors_of_every_method() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let restarted: Value =
-        serde_json::from_slice(&early_out.recv_timeout(Duration::from_secs(30)).unwrap()).unwrap();
+        serde_json::from_slice(&early_out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
     assert_eq!(restarted["name"], "server.restarted", "{restarted}");
     drop(early);
-    // A change on disk, so that the server's history has a point.
-    std::thread::sleep(Duration::from_millis(500));
-    std::fs::write(root.join("docs/readme.md"), "# Readme\n\nchanged on disk\n").unwrap();
-    std::thread::sleep(Duration::from_millis(2500));
+    // A change on disk, so that the server's history has a point: waited for in the server's history itself, not
+    // for a while. Written again now and then, in case the server's watcher had not settled yet (the same text
+    // makes no second point).
+    let readme = root.join("docs/readme.md");
+    let has_point = || {
+        devtabd::snapshots::purge::server_history_dirs(&sup.layout.server_home(), &root)
+            .iter()
+            .any(|d| {
+                std::fs::read_to_string(d.join("index.jsonl"))
+                    .is_ok_and(|t| t.contains("readme.md"))
+            })
+    };
+    let mut written: Option<Instant> = None;
+    common::wait_until("the server's history has no point of the change", || {
+        if has_point() {
+            return true;
+        }
+        if written.is_none_or(|w| w.elapsed() >= Duration::from_secs(2)) {
+            std::fs::write(&readme, "# Readme\n\nchanged on disk\n").unwrap();
+            written = Some(Instant::now());
+        }
+        false
+    });
 
     let (tx, out) = mpsc::sync_channel(4096);
     let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
@@ -871,8 +887,7 @@ fn contract_vectors_of_every_method() {
     let event = |run: &mut Run| -> Value {
         loop {
             let frame: Value =
-                serde_json::from_slice(&run.out.recv_timeout(Duration::from_secs(30)).unwrap())
-                    .unwrap();
+                serde_json::from_slice(&run.out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
             if frame["name"] == "open.requested" {
                 return frame;
             }
@@ -969,8 +984,7 @@ fn contract_vectors_of_every_method() {
     handle_frame(&run.sup, &run.conn, pause.to_string().as_bytes());
     loop {
         let frame: Value =
-            serde_json::from_slice(&run.out.recv_timeout(Duration::from_secs(30)).unwrap())
-                .unwrap();
+            serde_json::from_slice(&run.out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
         if frame["type"] == "event" {
             assert_eq!(frame["name"], "companion.paused", "{frame}");
             vectors
@@ -1009,7 +1023,7 @@ fn contract_vectors_of_every_method() {
         "{resumed:?}"
     );
     let told: Value =
-        serde_json::from_slice(&run.out.recv_timeout(Duration::from_secs(30)).unwrap()).unwrap();
+        serde_json::from_slice(&run.out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
     assert_eq!(told["name"], "companion.resumed", "{told}");
     vectors
         .entry("companion.resumed".into())

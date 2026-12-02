@@ -22,6 +22,7 @@ mod common;
 use common::TempDir;
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::frames::{read_frame, write_frame};
+use devtab_companion_api::test_clock;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -97,6 +98,8 @@ impl Companion {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_devtabd"));
         cmd.env("HOME", &self.home)
             .env("DEVTAB_APPLICATIONS", self.dir.path().join("Applications"))
+            // The test's clock: the system's unless the test stops it (`Companion::stop_clock`).
+            .env(test_clock::VAR, self.clock())
             .env("SHELL", self.dir.path().join("shell/fake-shell"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -104,12 +107,23 @@ impl Companion {
         cmd
     }
 
+    fn clock(&self) -> PathBuf {
+        self.dir.path().join("clock")
+    }
+
+    /// Stops `devtabd`'s time where it is; the time it stands at.
+    fn stop_clock(&self) -> u64 {
+        let at = test_clock::system_ms();
+        test_clock::write(&self.clock(), &at.to_string()).unwrap();
+        at
+    }
+
     fn run_dir(&self) -> PathBuf {
         self.home.join("Library/Application Support/DevTab.Dev/run")
     }
 
     fn wait_for_socket(&self) {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + common::PATIENCE;
         while !self.run_dir().join("open.sock").exists() {
             assert!(Instant::now() < deadline, "devtabd did not bind open.sock");
             std::thread::sleep(Duration::from_millis(50));
@@ -323,13 +337,16 @@ fn with_no_page_the_scripted_browser_is_started_and_its_page_claims() {
     std::fs::create_dir_all(profile.join("Extensions").join(ID).join("1.0.0_0")).unwrap();
     std::fs::write(profile.join("Preferences"), "{}").unwrap();
     let file = c.note("notes/todo.md", "- one\n");
+    // `devtabd` waits five seconds of its clock for the page to claim before it starts the browser again: its time
+    // stands still until the page claimed, however long the machine takes to get there.
+    let at = c.stop_clock();
     let helper = c
         .helper(&["--file", "--", file.to_str().unwrap()])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + common::PATIENCE;
     let args = loop {
         let text = std::fs::read_to_string(&calls).unwrap_or_default();
         if text.lines().count() >= 2 {
@@ -350,6 +367,8 @@ fn with_no_page_the_scripted_browser_is_started_and_its_page_claims() {
     let mut page = Page::open(&c.home);
     let claimed = page.call("openFile.claim", json!({ "token": token }));
     assert_eq!(claimed["displayPath"], json!("~/notes/todo.md"));
+    // Its wait looks again a moment of its clock later, and finds the opening claimed.
+    test_clock::write(&c.clock(), &(at + 1000).to_string()).unwrap();
     let out = helper.wait_with_output().unwrap();
     assert!(
         out.status.success(),
@@ -454,13 +473,19 @@ fn a_companion_that_is_not_running_is_started_through_launchd_as_the_relay_does(
         .filter_map(|(k, v)| Some(format!("{}='{}'", k.to_str()?, v?.to_str()?)))
         .collect();
     let pid_file = c.dir.path().join("devtabd.pid");
+    // It returns once the supervisor listens (at most the tests' patience): the helper's own short wait for the
+    // socket then never races the start of a debug build on a busy machine.
+    let socket = c.run_dir().join("open.sock");
     write_exe(
         &c.dir.path().join("launchctl"),
         &format!(
-            "#!/bin/sh\n[ \"$1\" = kickstart ] || exit 1\n{} nohup '{}' >/dev/null 2>&1 &\necho $! > '{}'\n",
+            "#!/bin/sh\n[ \"$1\" = kickstart ] || exit 1\n{} nohup '{}' >/dev/null 2>&1 &\necho $! > '{}'\n\
+             i=0\nwhile [ ! -S '{}' ] && [ $i -lt {} ]; do sleep 0.1; i=$((i+1)); done\n",
             env.join(" "),
             env!("CARGO_BIN_EXE_devtabd"),
-            pid_file.display()
+            pid_file.display(),
+            socket.display(),
+            common::PATIENCE.as_secs() * 10
         ),
     );
     let file = c.note("notes/todo.md", "- one\n");

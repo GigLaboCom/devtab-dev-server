@@ -297,6 +297,7 @@ impl Supervisor {
             composed.git.clone(),
             project.root.clone(),
             composed.vars.clone(),
+            self.clock.clone(),
         )
         .map_err(|_| {
             tracing::warn!("git could not be started or could not read the repository");

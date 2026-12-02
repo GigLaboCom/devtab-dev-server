@@ -176,7 +176,7 @@ fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
         }
     }));
     manager.start();
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + common::PATIENCE;
     while sup.server.status().state != ServerRunState::Running
         || sup.project_state(PROJECT) != ProjectRunState::Open
     {
@@ -192,7 +192,7 @@ fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
             .to_string()
             .as_bytes(),
     );
-    out.recv_timeout(Duration::from_secs(30)).unwrap();
+    out.recv_timeout(common::PATIENCE).unwrap();
     let mut next = 1;
     let mut call = |method: &str, params: Value| -> Value {
         let id = next;
@@ -200,11 +200,9 @@ fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
         let request = json!({"type": "call", "id": id, "method": method, "params": params});
         handle_frame(&sup, &conn, request.to_string().as_bytes());
         loop {
-            let frame: Value = serde_json::from_slice(
-                &out.recv_timeout(Duration::from_secs(60))
-                    .expect("an answer"),
-            )
-            .unwrap();
+            let frame: Value =
+                serde_json::from_slice(&out.recv_timeout(common::PATIENCE).expect("an answer"))
+                    .unwrap();
             if frame["type"] == "result" || frame["type"] == "error" {
                 return frame;
             }

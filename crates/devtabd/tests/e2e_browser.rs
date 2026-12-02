@@ -18,6 +18,7 @@ use common::{TempDir, fixture};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::errors::ErrorCode;
 use devtab_companion_api::frames::{read_frame, write_frame};
+use devtab_companion_api::test_clock;
 use serde_json::{Value, json};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -52,7 +53,16 @@ impl Companion {
 
     /// With variables added to `devtabd`'s environment.
     fn start_with(label: &str, vars: &[(&str, &str)]) -> Self {
+        Self::start_at(label, vars, None)
+    }
+
+    /// The same, `devtabd`'s clock standing still at `still` (milliseconds since the Unix epoch) until the test
+    /// moves it ([`Companion::set_clock`]); without, it follows the system clock.
+    fn start_at(label: &str, vars: &[(&str, &str)], still: Option<u64>) -> Self {
         let dir = TempDir::new(label);
+        if let Some(at) = still {
+            test_clock::write(&dir.path().join("clock"), &at.to_string()).unwrap();
+        }
         let repo = fixture(dir.path());
         let home = dir.path().join("home");
         let state = home.join("Library/Application Support/DevTab.Dev");
@@ -70,10 +80,7 @@ impl Companion {
             repo,
             daemon,
         };
-        c.wait_for(
-            |s| s.contains("server     running"),
-            Duration::from_secs(60),
-        );
+        c.wait_for(|s| s.contains("server     running"), common::PATIENCE);
         c
     }
 
@@ -121,6 +128,11 @@ impl Companion {
         }
     }
 
+    /// Moves `devtabd`'s clock to `at` (never back).
+    fn set_clock(&self, at: u64) {
+        test_clock::write(&self.dir.path().join("clock"), &at.to_string()).unwrap();
+    }
+
     /// Another `devtabd` in the same home, as launchd or the relay start one after the last ended; not waited for.
     fn start_again(&mut self) {
         self.daemon = spawn_devtabd(self.dir.path(), &self.home, &[]);
@@ -138,7 +150,7 @@ impl Companion {
     fn halt(&mut self) {
         let (code, out) = self.devtab(&["stop"], &self.home.clone());
         assert_eq!(code, 0, "{out}");
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + common::PATIENCE;
         while self.daemon.try_wait().unwrap().is_none() {
             assert!(Instant::now() < deadline, "devtabd did not stop");
             std::thread::sleep(Duration::from_millis(100));
@@ -164,6 +176,8 @@ fn spawn_devtabd_at(program: &Path, dir: &Path, home: &Path, vars: &[(&str, &str
             "SHELL",
             common::fake_shell(&dir.join("shell"), "export LANG=en_US.UTF-8"),
         )
+        // The test's clock: the system's unless the test stops it (`Companion::start_at`).
+        .env(test_clock::VAR, dir.join("clock"))
         .envs(vars.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -612,18 +626,23 @@ fn open_files_end_to_end() {
 }
 
 /// A server that fails ends `devtabd` (D51): the server's library keeps state for the whole process, so only a new
-/// process has a clean server. A debug build's server panics on its thread when asked (`DEVTAB_TEST_PANIC_MS`):
-/// `devtabd` ends with its own exit code, its debug log and its journal say why, its sockets are gone, and a page
-/// connected through the relay is told that the companion stopped (launchd or the relay starts it again).
+/// process has a clean server. A debug build's server panics on its thread when asked (`DEVTAB_TEST_PANIC_MS`, on
+/// `devtabd`'s clock, which this test moves): `devtabd` ends with its own exit code, its debug log and its journal
+/// say why, its sockets are gone, and a page connected through the relay is told that the companion stopped
+/// (launchd or the relay starts it again).
 #[test]
 fn a_server_that_panics_ends_devtabd_and_the_page_is_told() {
     if bin("devtab-host").is_none() || bin("devtab").is_none() {
         return;
     }
-    let mut c = Companion::start_with("panic", &[("DEVTAB_TEST_PANIC_MS", "4000")]);
+    // `devtabd`'s time stands still: the panic comes when the test moves it on, after the page connected, however
+    // long the start took.
+    let start = 1_800_000_000_000_u64;
+    let mut c = Companion::start_at("panic", &[("DEVTAB_TEST_PANIC_MS", "4000")], Some(start));
     let mut port = Port::open(&c.home, ORIGIN);
     assert!(matches!(port.hello(), ServerFrame::Welcome(_)));
-    let deadline = Instant::now() + Duration::from_secs(60);
+    c.set_clock(start + 4000);
+    let deadline = Instant::now() + common::PATIENCE;
     let status = loop {
         if let Some(status) = c.daemon.try_wait().unwrap() {
             break status;
@@ -657,36 +676,31 @@ fn a_server_that_panics_ends_devtabd_and_the_page_is_told() {
     );
     assert!(!c.run_dir().join("browser.sock").exists());
 
-    // The failure is counted for the next process (`restarts`). As if it had been the fourth in a row just now, the
-    // next devtabd waits 8 s before it starts its server: its sockets answer, the server is restarting.
+    // The failure is counted for the next process (`restarts`), at the time of `devtabd`'s clock. As if it had been
+    // the fourth in a row, the next devtabd waits 8 s of its clock before it starts its server: its sockets answer,
+    // the server is restarting until the test moves the time on.
+    let failed_at = start + 4000;
     let failures = state.join("server-failures.json");
     let record = std::fs::read_to_string(&failures).unwrap();
-    assert!(record.starts_with(r#"{"failures":1,"lastMs":"#), "{record}");
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis();
-    std::fs::write(&failures, format!(r#"{{"failures":4,"lastMs":{now}}}"#)).unwrap();
-    let again = Instant::now();
+    assert_eq!(
+        record,
+        format!(r#"{{"failures":1,"lastMs":{failed_at}}}"#),
+        "{record}"
+    );
+    std::fs::write(
+        &failures,
+        format!(r#"{{"failures":4,"lastMs":{failed_at}}}"#),
+    )
+    .unwrap();
     c.start_again();
-    c.wait_for(
-        |s| s.contains("server     restarting"),
-        Duration::from_secs(5),
-    );
-    c.wait_for(
-        |s| s.contains("server     running"),
-        Duration::from_secs(60),
-    );
-    assert!(
-        again.elapsed() >= Duration::from_secs(7),
-        "{:?}",
-        again.elapsed()
-    );
+    c.wait_for(|s| s.contains("server     restarting"), common::PATIENCE);
     let log = std::fs::read_to_string(state.join("logs/devtabd.log")).unwrap();
     assert!(
-        log.contains("the server failed before (4 in a row): starting it in "),
+        log.contains("the server failed before (4 in a row): starting it in 8000 ms"),
         "{log}"
     );
+    c.set_clock(failed_at + 8000);
+    c.wait_for(|s| s.contains("server     running"), common::PATIENCE);
     c.stop();
 }
 
@@ -717,10 +731,7 @@ fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
         repo,
         daemon,
     };
-    c.wait_for(
-        |s| s.contains("server     refused"),
-        Duration::from_secs(60),
-    );
+    c.wait_for(|s| s.contains("server     refused"), common::PATIENCE);
     let here = c.home.clone();
     let (_, status) = c.devtab(&["status"], &here);
     assert!(
@@ -776,10 +787,7 @@ fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
     // After a restart: the server runs, git directly.
     c.halt();
     c.daemon = spawn_devtabd_at(&devtabd, c.dir.path(), &c.home, &[]);
-    c.wait_for(
-        |s| s.contains("server     running"),
-        Duration::from_secs(60),
-    );
+    c.wait_for(|s| s.contains("server     running"), common::PATIENCE);
     let (_, verbose) = c.devtab(&["status", "--verbose"], &here);
     assert!(verbose.contains("runs git directly"), "{verbose}");
     let (_, doctor) = c.devtab(&["doctor"], &here);
@@ -795,10 +803,7 @@ fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
     assert_eq!(code, 0, "{back}");
     c.halt();
     c.daemon = spawn_devtabd_at(&devtabd, c.dir.path(), &c.home, &[]);
-    c.wait_for(
-        |s| s.contains("server     running"),
-        Duration::from_secs(60),
-    );
+    c.wait_for(|s| s.contains("server     running"), common::PATIENCE);
     let (_, doctor) = c.devtab(&["doctor"], &here);
     assert!(
         doctor.contains("ok    server git: through ")

@@ -3,11 +3,10 @@
 //! projects and methods, parameters the contract does not have; and a trusted folder (`devtab trust`) adding at
 //! once.
 
-use crate::port::Hello;
+use crate::port::{Hello, PATIENCE};
 use crate::scenario::{Cx, Flow, Kind, Meta, OrFail, Scenario, shell_quote};
 use crate::target::OTHER_EXTENSION_ID;
 use serde_json::json;
-use std::time::Duration;
 
 pub struct Refusals;
 
@@ -30,14 +29,14 @@ impl Scenario for Refusals {
         // Another extension: the relay refuses before it connects.
         let other = devtab_companion_api::layout::extension_origin(OTHER_EXTENSION_ID);
         let mut port = cx.new_port_as(&other)?;
-        let hello = port.hello("probe", &[1], None, Duration::from_secs(10));
+        let hello = port.hello("probe", &[1], None, PATIENCE);
         cx.cover_hello(&hello);
         cx.check(
             "another extension's origin is peer-not-allowed",
             matches!(&hello, Hello::Error(e) if e.code.as_str() == "peer-not-allowed"),
             format!("{hello:?}").chars().take(160).collect::<String>(),
         );
-        let code = port.exit_code(Duration::from_secs(5));
+        let code = port.exit_code(PATIENCE);
         cx.check("the relay exits 3", code == Some(3), format!("{code:?}"));
         drop(port);
 

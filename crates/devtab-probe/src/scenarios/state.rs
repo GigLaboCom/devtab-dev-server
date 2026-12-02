@@ -1,10 +1,9 @@
 //! `state`: the handshake and what the companion says of itself; the handshake's refusals.
 
-use crate::port::{Hello, Next};
+use crate::port::{Hello, Next, PATIENCE};
 use crate::scenario::{Cx, Flow, Kind, Meta, Scenario};
 use devtab_companion_api::envelope::ServerFrame;
 use serde_json::{Value, json};
-use std::time::Duration;
 
 pub struct State;
 
@@ -65,7 +64,7 @@ impl Scenario for State {
 
         // A version the companion does not speak.
         let mut port = cx.new_port()?;
-        let hello = port.hello("probe", &[99], None, Duration::from_secs(10));
+        let hello = port.hello("probe", &[99], None, PATIENCE);
         cx.cover_hello(&hello);
         let (ok, detail) = match &hello {
             Hello::Error(e) => (
@@ -88,7 +87,7 @@ impl Scenario for State {
             ok,
             detail,
         );
-        let closed = matches!(port.next(Duration::from_secs(5)), Next::Closed);
+        let closed = matches!(port.next(PATIENCE), Next::Closed);
         cx.check("the connection closes after it", closed, "");
         drop(port);
 
@@ -98,7 +97,7 @@ impl Scenario for State {
             ("a malformed one", "bad install!"),
         ] {
             let mut port = cx.new_port()?;
-            let hello = port.hello("probe", &[1], Some(install), Duration::from_secs(10));
+            let hello = port.hello("probe", &[1], Some(install), PATIENCE);
             cx.cover_hello(&hello);
             cx.check(
                 format!("hello with {label} is welcomed"),
@@ -122,7 +121,7 @@ impl Scenario for State {
             ),
         ] {
             let _ = port.send_value(&frame);
-            let (ok, detail) = match port.next(Duration::from_secs(5)) {
+            let (ok, detail) = match port.next(PATIENCE) {
                 Next::Frame(r) => match &r.frame {
                     ServerFrame::Error { id: None, error } => {
                         cx.cover_error(error.code.as_str());
@@ -154,7 +153,7 @@ impl Scenario for State {
         let _ = port.send_value(
             &json!({"type": "call", "id": 1, "method": "companion.state", "params": {}}),
         );
-        let (ok, detail) = match port.next(Duration::from_secs(10)) {
+        let (ok, detail) = match port.next(PATIENCE) {
             Next::Frame(r) => match &r.frame {
                 ServerFrame::Error { error, .. } => (
                     error.code.as_str() == "invalid-params",
@@ -165,7 +164,7 @@ impl Scenario for State {
             other => (false, format!("{other:?}")),
         };
         cx.check("a call before hello is invalid-params", ok, detail);
-        let closed = matches!(port.next(Duration::from_secs(5)), Next::Closed);
+        let closed = matches!(port.next(PATIENCE), Next::Closed);
         cx.check("the connection closes after it", closed, "");
         Ok(())
     }

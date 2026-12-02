@@ -300,7 +300,7 @@ impl<'a> Cx<'a> {
     }
 
     fn timeout(&self) -> Duration {
-        self.opts.timeout.unwrap_or(Duration::from_secs(30))
+        self.opts.timeout.unwrap_or(crate::port::PATIENCE)
     }
 
     /// Records a step.
@@ -968,11 +968,15 @@ impl<'a> Cx<'a> {
 }
 
 /// Keeps to a rate the companion enforces (`opensPerTenSeconds`, links counted apart): waits before an action
-/// that would go over it.
+/// that would go over it. An action counts from when the next one is asked for — it had been answered by then, so
+/// the companion counted it no later — not from when it was sent: a slow answer cannot bring two actions closer
+/// than the window on the companion's side.
 pub struct Pacer {
     per: usize,
     window: Duration,
     times: std::collections::VecDeque<Instant>,
+    /// An action allowed by the last wait, not counted yet.
+    pending: bool,
 }
 
 impl Pacer {
@@ -981,23 +985,25 @@ impl Pacer {
             per: per.max(1),
             window,
             times: std::collections::VecDeque::new(),
+            pending: false,
         }
     }
 
-    /// Waits until one more action keeps within the rate, and counts it.
+    /// Waits until one more action keeps within the rate.
     pub fn wait(&mut self) {
+        if std::mem::take(&mut self.pending) {
+            self.times.push_back(Instant::now());
+        }
         while let Some(first) = self.times.front() {
             if first.elapsed() >= self.window {
                 self.times.pop_front();
             } else if self.times.len() >= self.per {
-                std::thread::sleep(
-                    self.window.saturating_sub(first.elapsed()) + Duration::from_millis(200),
-                );
+                std::thread::sleep(self.window.saturating_sub(first.elapsed()));
             } else {
                 break;
             }
         }
-        self.times.push_back(Instant::now());
+        self.pending = true;
     }
 }
 

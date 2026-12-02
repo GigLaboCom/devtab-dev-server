@@ -1376,8 +1376,9 @@ mod classes {
         h.result("events.subscribe", json!({"project": PROJECT}));
         let a = h.admin_no_tty(request_for(&h.root), Some(&h.root));
         assert_eq!(h.admin_code(&a), "ok");
+        // The events go out before the request's answer: all are there once it returned.
         let mut names = Vec::new();
-        while let Ok(bytes) = h.out.recv_timeout(std::time::Duration::from_millis(300)) {
+        while let Ok(bytes) = h.out.try_recv() {
             let frame: Value = serde_json::from_slice(&bytes).unwrap();
             names.push((
                 frame["name"].clone(),
