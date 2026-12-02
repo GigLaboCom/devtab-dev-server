@@ -54,6 +54,7 @@ impl Home {
         // starts devtabd, which never looks at the machine's browsers: an applications folder of its own; the menu
         // bar's starts nothing), `bootout` unloads the menu bar's, and `print` answers whether one is loaded.
         let devtabd = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd");
+        #[cfg(target_os = "macos")]
         let stand_in = format!(
             "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  print) case \"$2\" in *menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
             log = dir.join("launchctl.log").display(),
@@ -63,12 +64,23 @@ impl Home {
             apps = dir.join("Applications").display(),
             devtabd = devtabd.display(),
         );
-        std::fs::write(dir.join("bin/launchctl"), stand_in).unwrap();
-        std::fs::set_permissions(
-            dir.join("bin/launchctl"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        // On Linux the same stand-in as `systemctl --user`: `enable --now` loads (the companion's unit starts
+        // devtabd), `disable --now` unloads, `is-enabled` answers whether one is loaded.
+        #[cfg(target_os = "linux")]
+        let stand_in = format!(
+            "#!/bin/sh\necho \"$@\" >> '{log}'\n[ \"$1\" = --user ] && shift\ncase \"$1\" in\n  enable) case \"$3\" in *menubar*) touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 0; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  disable) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  is-enabled) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
+            log = dir.join("launchctl.log").display(),
+            loaded = dir.join("loaded").display(),
+            home = dir.join("home").display(),
+            shell = shell.display(),
+            apps = dir.join("Applications").display(),
+            devtabd = devtabd.display(),
+        );
+        let tool = dir
+            .join("bin")
+            .join(devtab_companion_api::platform::SERVICE_TOOL);
+        std::fs::write(&tool, stand_in).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         // The menu bar program, where an install puts it (never run: the menu bar's agent starts nothing here).
         let program = dir
             .join("home")
@@ -102,6 +114,22 @@ impl Home {
         std::fs::read_to_string(self.dir.join("launchctl.log")).unwrap_or_default()
     }
 
+    fn layout(&self) -> Layout {
+        Layout::for_home(&self.home())
+    }
+
+    /// The service manager's commands for `action` on the companion's agent, each as the stand-in logs it.
+    fn commands(&self, action: ServiceAction) -> Vec<String> {
+        let uid = std::fs::metadata(self.home())
+            .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+            .unwrap();
+        let file = self.layout().launch_agent_plist();
+        service_commands(action, "dev.devtab.companion", uid, &file.to_string_lossy())
+            .iter()
+            .map(|c| c.join(" "))
+            .collect()
+    }
+
     fn state(&self) -> PathBuf {
         self.home()
             .join(devtab_companion_api::platform::STATE_IN_HOME)
@@ -129,6 +157,34 @@ fn text(o: &Output) -> String {
 
 const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
 
+use devtab_companion_api::layout::Layout;
+use devtab_companion_api::platform::{ServiceAction, service_commands};
+
+/// The word of the stand-in's log for loading an agent, and how many agents `init` loads: the companion's and, on
+/// macOS, the menu bar program's.
+#[cfg(target_os = "macos")]
+const LOAD: &str = "bootstrap";
+#[cfg(target_os = "linux")]
+const LOAD: &str = "enable --now";
+#[cfg(target_os = "macos")]
+const AGENTS_AT_INIT: usize = 2;
+#[cfg(target_os = "linux")]
+const AGENTS_AT_INIT: usize = 1;
+/// A line of the agent file that says it starts at login.
+#[cfg(target_os = "macos")]
+const AT_LOGIN: &str = "<key>RunAtLoad</key>";
+#[cfg(target_os = "linux")]
+const AT_LOGIN: &str = "WantedBy=default.target";
+
+/// Chrome's profile folder of this system, relative to the home folder.
+fn chrome_dir() -> String {
+    let (_, dir) = devtab_companion_api::platform::BROWSERS[0];
+    format!(
+        "{}/{dir}",
+        devtab_companion_api::platform::BROWSER_PROFILES_IN_HOME
+    )
+}
+
 #[test]
 fn install_host_writes_validated_manifests_and_removes_them() {
     let h = Home::new("host");
@@ -142,7 +198,7 @@ fn install_host_writes_validated_manifests_and_removes_them() {
     let none_found = h.devtab(&["install-host", "--dev", "--extension-id", ID], &h.home());
     assert_eq!(none_found.status.code(), Some(1), "{}", text(&none_found));
 
-    let chrome = h.home().join("Library/Application Support/Google/Chrome");
+    let chrome = h.home().join(chrome_dir());
     std::fs::create_dir_all(&chrome).unwrap();
     let custom = h.dir.join("test-profile");
     let dry = h.devtab(
@@ -208,59 +264,57 @@ fn init_dry_run_writes_nothing_and_runs_nothing() {
     let out = h.devtab(&["init", "--extension-id", ID, "--dry-run"], &h.home());
     assert!(out.status.success(), "{}", text(&out));
     let t = text(&out);
+    let agent = h.layout().launch_agent_plist();
     assert!(
-        t.contains("would write ~/Library/LaunchAgents/dev.devtab.companion.plist")
-            && t.contains("<key>RunAtLoad</key>"),
+        t.contains(&format!("would write {}", h.layout().display(&agent))) && t.contains(AT_LOGIN),
         "{t}"
     );
-    assert!(!h.home().join("Library/LaunchAgents").exists());
+    assert!(!agent.parent().unwrap().exists());
     assert_eq!(h.launchctl_calls(), "");
 }
 
 #[test]
 fn init_registers_the_agent_through_launchctl_and_the_companion_answers() {
     let h = Home::new("init");
-    std::fs::create_dir_all(h.home().join("Library/Application Support/Google/Chrome")).unwrap();
+    std::fs::create_dir_all(h.home().join(chrome_dir())).unwrap();
     let out = h.devtab(&["init", "--extension-id", ID], &h.home());
     let t = text(&out);
     assert!(out.status.success(), "{t}");
-    let plist = std::fs::read_to_string(
-        h.home()
-            .join("Library/LaunchAgents/dev.devtab.companion.plist"),
-    )
-    .unwrap();
+    let agent = std::fs::read_to_string(h.layout().launch_agent_plist()).unwrap();
+    #[cfg(target_os = "macos")]
     assert!(
-        plist.contains("<string>dev.devtab.companion</string>")
-            && plist.contains("devtabd</string>"),
-        "{plist}"
+        agent.contains("<string>dev.devtab.companion</string>")
+            && agent.contains("devtabd</string>"),
+        "{agent}"
+    );
+    #[cfg(target_os = "linux")]
+    assert!(
+        agent.contains("ExecStart=\"") && agent.contains("devtabd\"\n"),
+        "{agent}"
     );
     let calls = h.launchctl_calls();
-    // The companion's agent, and the menu bar's.
-    assert_eq!(calls.matches("bootstrap").count(), 2, "{calls}");
-    let uid = std::fs::metadata(h.home())
-        .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
-        .unwrap();
-    assert!(
-        calls.contains(&format!("print gui/{uid}/dev.devtab.companion")),
-        "{calls}"
-    );
-    assert!(
-        calls.contains(&format!(
-            "bootstrap gui/{uid} {}",
-            h.home()
-                .join("Library/LaunchAgents/dev.devtab.companion.plist")
-                .display()
-        )),
-        "{calls}"
-    );
+    // The companion's agent, and on macOS the menu bar's.
+    assert_eq!(calls.matches(LOAD).count(), AGENTS_AT_INIT, "{calls}");
+    for command in h
+        .commands(ServiceAction::Loaded)
+        .into_iter()
+        .chain(h.commands(ServiceAction::Load))
+    {
+        assert!(calls.contains(&command), "{command}: {calls}");
+    }
     assert!(t.contains("the companion answers"), "{t}");
-    assert!(h.home().join("Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.devtab.companion.json").is_file());
+    assert!(
+        h.home()
+            .join(chrome_dir())
+            .join("NativeMessagingHosts/dev.devtab.companion.json")
+            .is_file()
+    );
     // Running it again changes nothing that is set up.
     let again = h.devtab(&["init", "--extension-id", ID], &h.home());
     assert!(again.status.success(), "{}", text(&again));
     assert_eq!(
-        h.launchctl_calls().matches("bootstrap").count(),
-        2,
+        h.launchctl_calls().matches(LOAD).count(),
+        AGENTS_AT_INIT,
         "a loaded agent is not loaded again"
     );
     let status = h.devtab(&["status"], &h.home());
@@ -306,7 +360,7 @@ fn init_yes_without_a_terminal_sets_up_captures_asks_nothing_and_is_idempotent()
     // Again: the agent is not loaded twice, nothing breaks, the same environment.
     let second = h.devtab(&["init", "--yes"], &project);
     assert!(second.status.success(), "{}", text(&second));
-    assert_eq!(h.launchctl_calls().matches("bootstrap").count(), 2);
+    assert_eq!(h.launchctl_calls().matches(LOAD).count(), AGENTS_AT_INIT);
     let again = std::fs::read_to_string(h.state().join("config.toml")).unwrap();
     let path_lines = |c: &str| c.lines().filter(|l| l.contains("/opt/fake/bin")).count();
     assert_eq!(path_lines(&config), path_lines(&again));
@@ -810,6 +864,27 @@ fn the_debug_log_is_set_by_logging_toml_while_the_companion_runs() {
     assert!(companion.contains("page logs  off"), "{companion}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn menubar_says_that_linux_has_no_menu_bar_program_and_writes_nothing() {
+    let h = Home::new("menubar-linux");
+    for args in [&["menubar", "on"][..], &["menubar", "off"]] {
+        let out = h.devtab(args, &h.home());
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", text(&out));
+        assert!(
+            text(&out).contains("no menu bar program on Linux"),
+            "{}",
+            text(&out)
+        );
+    }
+    let status = h.devtab(&["menubar", "status"], &h.home());
+    assert!(status.status.success(), "{}", text(&status));
+    assert!(text(&status).contains("no menu bar program on Linux"));
+    assert!(!h.layout().menu_bar_agent_plist().exists());
+    assert_eq!(h.launchctl_calls(), "");
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bundle() {
     let h = Home::new("menubar");
