@@ -100,6 +100,10 @@ pub const PATH_SEPARATOR: &str = ";";
 pub trait MetadataExt {
     fn mtime(&self) -> i64;
     fn mtime_nsec(&self) -> i64;
+    /// The time of the last change of the entry: the standard library's metadata of Windows carries no change time
+    /// (`FILE_BASIC_INFO.ChangeTime` needs the file's handle), so the last write time stands for it.
+    fn ctime(&self) -> i64;
+    fn ctime_nsec(&self) -> i64;
     fn size(&self) -> u64;
 }
 
@@ -108,6 +112,12 @@ impl MetadataExt for Metadata {
         mtime_parts(self).0
     }
     fn mtime_nsec(&self) -> i64 {
+        mtime_parts(self).1
+    }
+    fn ctime(&self) -> i64 {
+        mtime_parts(self).0
+    }
+    fn ctime_nsec(&self) -> i64 {
         mtime_parts(self).1
     }
     fn size(&self) -> u64 {
@@ -956,6 +966,50 @@ pub fn mtime_parts(meta: &Metadata) -> (i64, i64) {
                 n => (secs - 1, 1_000_000_000 - i64::from(n)),
             }
         }
+    }
+}
+
+/// The owner of the entry at `path` as the other systems' user id: 0 ([`uid`]) when it is this user, or the
+/// Administrators group (what an elevated process of this user makes its files' owner); `u32::MAX` for anyone else
+/// or when the owner cannot be read.
+pub fn owner_uid(path: &Path, _meta: &Metadata) -> u32 {
+    use windows_sys::Win32::Security::{OWNER_SECURITY_INFORMATION, PSID};
+    let Some(me) = my_facts().map(|f| f.user.as_str()) else {
+        return u32::MAX;
+    };
+    let name = wide(path.as_os_str());
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated; only the owner is asked for; `owner` points into `descriptor`, a
+    // `LocalAlloc`ed descriptor freed below.
+    let rc = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &raw mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return u32::MAX;
+    }
+    let descriptor = Local(descriptor);
+    let mut text: *mut u16 = std::ptr::null_mut();
+    // SAFETY: `owner` points into `descriptor`, alive here; `text` receives a `LocalAlloc`ed string.
+    if unsafe { ConvertSidToStringSidW(owner, &raw mut text) } == 0 {
+        return u32::MAX;
+    }
+    let text = Local(text.cast());
+    let owner = from_wide_ptr(text.0.cast());
+    drop(descriptor);
+    if owner == me || owner == "S-1-5-32-544" {
+        0
+    } else {
+        u32::MAX
     }
 }
 

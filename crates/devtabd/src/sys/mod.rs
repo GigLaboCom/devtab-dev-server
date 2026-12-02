@@ -64,8 +64,8 @@ pub use each::{
     DEFAULT_TEMP, MetadataExt, PATH_SEPARATOR, TEMP_VARIABLES, UnixListener, UnixStream,
     bind_socket, create_dir_with_mode, executable_name, file_id, file_id_of, is_executable,
     is_socket, keep_permissions, make_private_dir, make_private_file, mode_of, mtime_parts,
-    open_private, privacy_mode, random_bytes, runs_as_hook, set_mode, spawn, symlink_dir,
-    symlink_file, writable_by_me,
+    open_private, owner_uid, privacy_mode, random_bytes, runs_as_hook, set_mode, spawn,
+    symlink_dir, symlink_file, writable_by_me,
 };
 #[cfg(target_os = "macos")]
 use macos as imp;

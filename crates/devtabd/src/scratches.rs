@@ -23,13 +23,13 @@
 //! scratch file whose record is gone (the record deleted, the file taken back from `.deleted/` alone) is listed under
 //! its id, in the language of its extension.
 
+use crate::sys::MetadataExt as _;
 use devtab_companion_api::scratch::{
     DEFAULT_LANGUAGE, DEFAULT_NAME, ScratchDirSource, ScratchLeft, ScratchSummary, extension_of,
     language_of, valid_id,
 };
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -101,13 +101,14 @@ pub struct Scratches {
     turn: Mutex<()>,
 }
 
-/// What the system says of a file, as a version: 16 hexadecimal characters.
-fn version_of(meta: &std::fs::Metadata) -> String {
+/// What the system says of a file, as a version: 16 hexadecimal characters. `id` is the file's identity
+/// (`sys::file_id`).
+fn version_of(id: (u64, u64), meta: &std::fs::Metadata) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     for n in [
-        meta.dev(),
-        meta.ino(),
+        id.0,
+        id.1,
         meta.size(),
         meta.mtime().cast_unsigned(),
         meta.mtime_nsec().cast_unsigned(),
@@ -213,14 +214,13 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<std::fs::Met
 /// not made on the startup disk instead), its mode left as the person set it. Refused when it is a symlink, not a
 /// folder or another user's.
 fn open_folder(dir: &Path, chosen: bool) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
     if !chosen {
         return crate::dirs::ensure_private_dir(dir);
     }
     match std::fs::symlink_metadata(dir) {
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+            crate::sys::create_dir_with_mode(dir, 0o700)?;
         }
         Err(e) => return Err(e),
     }
@@ -231,7 +231,7 @@ fn open_folder(dir: &Path, chosen: bool) -> io::Result<()> {
             "not a folder (a symlink or a file)",
         ));
     }
-    if meta.uid() != crate::sys::uid() {
+    if crate::sys::owner_uid(dir, &meta) != crate::sys::uid() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "the folder belongs to another user",
@@ -323,7 +323,7 @@ impl DirRefusal {
 
 /// `path` with symlinks resolved as far as it exists: the canonical parent and the last name.
 fn resolved(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    devtab_companion_api::platform::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Whether `dir` may hold the scratches, and the form of it to keep (S6: nothing followed later). The rules: an
@@ -331,7 +331,6 @@ fn resolved(path: &Path) -> PathBuf {
 /// symlink, a file or another user's folder; not inside the state folder (but the default folder itself) or an
 /// added project. It need not exist: it is made 0700 at first use.
 pub fn check_dir(dir: &Path, rules: &DirRules<'_>) -> Result<CheckedDir, DirRefusal> {
-    use std::os::unix::fs::PermissionsExt;
     if !dir.is_absolute() {
         return Err(DirRefusal::NotAbsolute);
     }
@@ -344,7 +343,8 @@ pub fn check_dir(dir: &Path, rules: &DirRules<'_>) -> Result<CheckedDir, DirRefu
     let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
         return Err(DirRefusal::TooBroad);
     };
-    let parent = std::fs::canonicalize(parent).map_err(|_| DirRefusal::NoParent)?;
+    let parent =
+        devtab_companion_api::platform::canonicalize(parent).map_err(|_| DirRefusal::NoParent)?;
     if !parent.is_dir() {
         return Err(DirRefusal::NoParent);
     }
@@ -356,7 +356,9 @@ pub fn check_dir(dir: &Path, rules: &DirRules<'_>) -> Result<CheckedDir, DirRefu
     let meta = match std::fs::symlink_metadata(&canonical) {
         Ok(m) if m.file_type().is_symlink() => return Err(DirRefusal::Symlink),
         Ok(m) if !m.is_dir() => return Err(DirRefusal::NotAFolder),
-        Ok(m) if m.uid() != rules.uid => return Err(DirRefusal::NotYours),
+        Ok(m) if crate::sys::owner_uid(&canonical, &m) != rules.uid => {
+            return Err(DirRefusal::NotYours);
+        }
         Ok(m) => Some(m),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(DirRefusal::Unusable(e.to_string())),
@@ -404,12 +406,12 @@ pub fn check_dir(dir: &Path, rules: &DirRules<'_>) -> Result<CheckedDir, DirRefu
         ));
     }
     if let Some(m) = &meta
-        && m.permissions().mode() & 0o077 != 0
+        && crate::sys::privacy_mode(&canonical, m) & 0o077 != 0
     {
         warnings.push(format!(
             "other users of this computer can look into the folder (mode {:o}): each scratch is private (0600), but \
              their ids show; `chmod 700` the folder to close it",
-            m.permissions().mode() & 0o777
+            crate::sys::privacy_mode(&canonical, m)
         ));
     }
     Ok(CheckedDir {
@@ -611,6 +613,7 @@ impl Scratches {
                 ms(meta.mtime(), meta.mtime_nsec()),
             ),
         };
+        let path = dir.join(format!("{id}.{ext}"));
         Entry {
             summary: ScratchSummary {
                 id: id.to_owned(),
@@ -619,9 +622,9 @@ impl Scratches {
                 size: meta.size(),
                 created,
                 modified: ms(meta.mtime(), meta.mtime_nsec()),
-                version: version_of(meta),
+                version: version_of(crate::sys::file_id(&path, meta), meta),
             },
-            path: dir.join(format!("{id}.{ext}")),
+            path,
         }
     }
 
@@ -684,7 +687,7 @@ impl Scratches {
             return Err(Refused::NotFound);
         }
         entry.summary.size = meta.size();
-        entry.summary.version = version_of(&meta);
+        entry.summary.version = version_of(crate::sys::file_id_of(&file)?, &meta);
         entry.summary.modified = ms(meta.mtime(), meta.mtime_nsec());
         let mut bytes = Vec::new();
         file.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
@@ -781,10 +784,11 @@ impl Scratches {
             return Err(e.into());
         }
         let current = std::fs::symlink_metadata(&entry.path).ok();
-        if current.as_ref().map(version_of).as_deref() != Some(base) {
+        let version = |m: &std::fs::Metadata| version_of(crate::sys::file_id(&entry.path, m), m);
+        if current.as_ref().map(version).as_deref() != Some(base) {
             let _ = std::fs::remove_file(&tmp);
             return match current {
-                Some(m) if m.file_type().is_file() => Err(Refused::Conflict(version_of(&m))),
+                Some(m) if m.file_type().is_file() => Err(Refused::Conflict(version(&m))),
                 _ => Err(Refused::NotFound),
             };
         }
@@ -1004,7 +1008,16 @@ impl Scratches {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+
+    /// A symlink of the target's kind (Windows tells files and folders apart).
+    fn make_link(target: impl AsRef<Path>, at: impl AsRef<Path>) -> io::Result<()> {
+        let (target, at) = (target.as_ref(), at.as_ref());
+        if target.is_dir() {
+            crate::sys::symlink_dir(target, at)
+        } else {
+            crate::sys::symlink_file(target, at)
+        }
+    }
 
     struct Dir(PathBuf);
     impl Drop for Dir {
@@ -1018,12 +1031,10 @@ mod tests {
         Dir(d)
     }
 
+    /// The permission bits of `path`, as the system has them (`sys::privacy_mode`: on Windows 0700 or 0600 for a
+    /// private folder or file).
     fn mode(path: &Path) -> u32 {
-        std::fs::symlink_metadata(path)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o7777
+        crate::sys::privacy_mode(path, &std::fs::symlink_metadata(path).unwrap())
     }
 
     #[test]
@@ -1132,7 +1143,7 @@ mod tests {
         let made = s.create("a", "text", b"x", 200, 1).unwrap();
         let outside = d.0.join("outside.txt");
         std::fs::write(&outside, b"secret").unwrap();
-        std::os::unix::fs::symlink(&outside, s.dir().join("s_aaaaaaaaaa.txt")).unwrap();
+        make_link(&outside, s.dir().join("s_aaaaaaaaaa.txt")).unwrap();
         std::fs::write(s.dir().join("notes.txt"), b"mine").unwrap();
         std::fs::write(s.dir().join("s_bbbbbbbbbb.TXT"), b"odd").unwrap();
         std::fs::create_dir(s.dir().join("s_cccccccccc.txt")).unwrap();
@@ -1154,7 +1165,7 @@ mod tests {
         let d2 = dir("shape-link");
         std::fs::create_dir_all(&d2.0).unwrap();
         let link = d2.0.join("scratches");
-        std::os::unix::fs::symlink(s.dir(), &link).unwrap();
+        make_link(s.dir(), &link).unwrap();
         assert!(Scratches::new(link).list().is_err());
     }
 
@@ -1219,7 +1230,7 @@ mod tests {
         // A symlink, even to a good folder; a file.
         let real = h.root.join("real");
         std::fs::create_dir(&real).unwrap();
-        std::os::unix::fs::symlink(&real, h.root.join("link")).unwrap();
+        make_link(&real, h.root.join("link")).unwrap();
         assert_eq!(refused(&h.root.join("link")), DirRefusal::Symlink);
         std::fs::write(h.root.join("file"), b"x").unwrap();
         assert_eq!(refused(&h.root.join("file")), DirRefusal::NotAFolder);
@@ -1242,6 +1253,7 @@ mod tests {
             ..h.rules()
         };
         assert_eq!(check_dir(&real, &theirs).unwrap_err(), DirRefusal::NotYours);
+        #[cfg(unix)]
         if crate::sys::uid() != 0 {
             assert_eq!(refused(Path::new("/usr/share")), DirRefusal::NotYours);
         }
@@ -1258,7 +1270,6 @@ mod tests {
 
     #[test]
     fn a_chosen_folder_is_kept_without_symlinks_and_warned_about_where_the_system_guards_it() {
-        use std::os::unix::fs::PermissionsExt as _;
         let h = home("accepted");
         let rules = h.rules();
         // Not there yet: accepted, made at first use.
@@ -1268,7 +1279,7 @@ mod tests {
         // A symlink on the way is resolved: the folder kept is the real one.
         let real = h.root.join("notes");
         std::fs::create_dir(&real).unwrap();
-        std::os::unix::fs::symlink(&real, h.root.join("n")).unwrap();
+        make_link(&real, h.root.join("n")).unwrap();
         assert_eq!(
             check_dir(&h.root.join("n/scratches"), &rules).unwrap().dir,
             real.join("scratches")
@@ -1285,10 +1296,14 @@ mod tests {
         } else {
             assert!(guarded.warnings.is_empty(), "{guarded:?}");
         }
-        // A folder others can look into is accepted with a warning; its mode is the person's.
-        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let open = check_dir(&real, &rules).unwrap();
-        assert!(open.warnings[0].contains("mode 755"), "{open:?}");
+        // A folder others can look into is accepted with a warning; its mode is the person's (unix bits).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let open = check_dir(&real, &rules).unwrap();
+            assert!(open.warnings[0].contains("mode 755"), "{open:?}");
+        }
     }
 
     #[test]
@@ -1302,12 +1317,12 @@ mod tests {
         // An existing folder keeps its mode.
         let open = h.root.join("open");
         std::fs::create_dir(&open).unwrap();
-        std::fs::set_permissions(&open, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        crate::sys::set_mode(&open, 0o755).unwrap();
+        let before = mode(&open);
         Scratches::at(h.default.clone(), Some(open.clone()))
             .list()
             .unwrap();
-        assert_eq!(mode(&open), 0o755);
+        assert_eq!(mode(&open), before);
         // On a volume not mounted: nothing is made on the startup disk instead.
         let unmounted = h.root.join("Volume/scratches");
         assert!(
@@ -1318,7 +1333,7 @@ mod tests {
         assert!(!h.root.join("Volume").exists());
         // A symlink in its place: refused, nothing read through it.
         let link = h.root.join("link");
-        std::os::unix::fs::symlink(&chosen, &link).unwrap();
+        make_link(&chosen, &link).unwrap();
         assert!(Scratches::at(h.default.clone(), Some(link)).list().is_err());
     }
 
@@ -1405,7 +1420,7 @@ mod tests {
         // Never over a file there, never from a symlink.
         std::fs::write(&file, b"again").unwrap();
         assert!(move_file(&file, &to, "s_aaaaaaaaaa.txt").is_err());
-        std::os::unix::fs::symlink(&moved, from.join("s_bbbbbbbbbb.txt")).unwrap();
+        make_link(&moved, from.join("s_bbbbbbbbbb.txt")).unwrap();
         assert!(copy_across(&from.join("s_bbbbbbbbbb.txt"), &to, "s_bbbbbbbbbb.txt").is_err());
     }
 

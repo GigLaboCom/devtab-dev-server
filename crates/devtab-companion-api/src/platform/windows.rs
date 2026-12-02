@@ -157,6 +157,25 @@ pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 /// The menu bar program relative to the folder of the companion's binaries. Windows has no menu bar program yet
 /// (the tray icon is a later step): `devtab menubar` says so instead of starting anything.
 pub const MENU_BAR_IN_BIN: &str = "devtab-menubar.exe";
+/// Folders the system guards from a program in the background: none by default on Windows (Controlled folder
+/// access, when the person turns it on, guards Documents, Pictures and the Desktop from programs it does not know,
+/// and asks in its own notification, which the companion cannot tell beforehand).
+pub const SYSTEM_GUARDED_IN_HOME: &[(&str, &str)] = &[];
+/// Absolute folders the system guards the same way: none.
+pub const SYSTEM_GUARDED: &[(&str, &str)] = &[];
+
+/// What stands for a browser's application where macOS has a bundle identifier: Windows has none, so it is the
+/// executable's file name (what a helper lets bring a window forward).
+pub fn browser_bundle_id(kind: crate::admin::BrowserKind) -> &'static str {
+    use crate::admin::BrowserKind;
+    match kind {
+        BrowserKind::Chrome | BrowserKind::Chromium => "chrome.exe",
+        BrowserKind::Edge => "msedge.exe",
+        BrowserKind::Brave => "brave.exe",
+        BrowserKind::Vivaldi => "vivaldi.exe",
+    }
+}
+
 /// The file manager and its menu of "Open With", as the companion's sentences name them.
 pub const FILE_MANAGER: &str = "Explorer";
 pub const OPEN_WITH_MENU: &str = "Explorer's Open With";

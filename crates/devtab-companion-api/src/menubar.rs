@@ -800,18 +800,17 @@ impl MenuBarSettings {
     /// Writes the file at `path` (0600), through a temporary file in the same folder and a rename.
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
         use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
         let folder = path
             .parent()
             .ok_or_else(|| std::io::Error::other("the settings file has no folder"))?;
         std::fs::create_dir_all(folder)?;
         let temporary = folder.join(format!(".{MENU_BAR_SETTINGS}.{}", std::process::id()));
         let _ = std::fs::remove_file(&temporary);
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
+        let mut file = crate::platform::with_mode(
+            std::fs::OpenOptions::new().write(true).create_new(true),
+            0o600,
+        )
+        .open(&temporary)?;
         file.write_all(self.to_text().as_bytes())?;
         file.sync_all()?;
         drop(file);
@@ -1255,7 +1254,6 @@ mod tests {
 
     #[test]
     fn written_and_read_again_every_setting_is_the_same_and_the_file_is_private() {
-        use std::os::unix::fs::PermissionsExt as _;
         let folder =
             std::env::temp_dir().join(format!("dt-menubar-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -1277,7 +1275,7 @@ mod tests {
             };
             settings.write(&path).unwrap();
             assert_eq!(MenuBarSettings::read(&path).unwrap(), settings);
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            let mode = crate::platform::mode_bits(&std::fs::metadata(&path).unwrap());
             assert_eq!(mode, 0o600);
         }
         let _ = std::fs::remove_dir_all(&folder);

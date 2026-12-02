@@ -4484,7 +4484,6 @@ mod browser_log {
 /// name or text.
 mod scratches {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn make(h: &Harness, name: &str, text: &str) -> Value {
         h.result(
@@ -4493,12 +4492,10 @@ mod scratches {
         )
     }
 
+    /// The permission bits as the system has them (`sys::privacy_mode`: on Windows 0700 or 0600 for a private
+    /// folder or file).
     fn mode(path: &Path) -> u32 {
-        std::fs::symlink_metadata(path)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o7777
+        devtabd::sys::privacy_mode(path, &std::fs::symlink_metadata(path).unwrap())
     }
 
     #[test]
@@ -4561,7 +4558,7 @@ mod scratches {
         let outside = h.dir.path().join("secret.txt");
         std::fs::write(&outside, "secret").unwrap();
         // A symlink of a scratch's shape planted in the folder: not a scratch, never followed.
-        std::os::unix::fs::symlink(&outside, dir.join("s_aaaaaaaaaa.txt")).unwrap();
+        common::symlink(&outside, dir.join("s_aaaaaaaaaa.txt")).unwrap();
         for id in [
             "s_aaaaaaaaaa",
             "s_bbbbbbbbbb",
@@ -4808,7 +4805,7 @@ mod scratches {
         );
         assert_eq!(e.code, ErrorCode::Conflict);
         // With the version read, the write goes through, as UTF-8, and leaves no executable bit.
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::set_mode(&file, 0o755);
         let read = h.result("scratch.read", json!({"id": a["id"]}));
         h.result(
             "scratch.write",

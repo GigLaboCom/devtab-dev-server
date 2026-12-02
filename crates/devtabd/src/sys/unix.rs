@@ -57,6 +57,11 @@ pub fn mtime_parts(meta: &Metadata) -> (i64, i64) {
     (meta.mtime(), meta.mtime_nsec())
 }
 
+/// The user id of the owner of the entry `meta` (of `path`).
+pub fn owner_uid(_path: &Path, meta: &Metadata) -> u32 {
+    meta.uid()
+}
+
 /// Whether the person may write the file: their own, with the owner's write permission.
 pub fn writable_by_me(_path: &Path, meta: &Metadata) -> bool {
     meta.uid() == super::uid() && meta.mode() & 0o200 != 0
