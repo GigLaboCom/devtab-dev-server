@@ -381,3 +381,9 @@
 - Fixed: `packaging/install-dev.sh`, `script/check` and `script/golden` no longer stop at "cargo: command not found" in
   a shell without rustup's folder on `PATH` (one started without the profile): they take cargo from `PATH`, else from
   `$CARGO_HOME/bin`, else from `~/.cargo/bin` (`script/lib.sh`), and without cargo say how to get it.
+- Fixed: `packaging/install-dev.sh` and `packaging/install-dev.ps1` build with the toolchain `rust-toolchain.toml`
+  pins wherever they are started from: rustup takes the toolchain from the current folder, not from
+  `--manifest-path`, so they now run cargo from the repository's root (before, a run from elsewhere took the default
+  toolchain, and an older one refused to build). `--dry-run` / `-DryRun` names cargo's version.
+- Fixed: `packaging/install-dev.ps1` finds cargo outside `PATH` as `script/lib.sh` does: on `PATH`, else in
+  `$env:CARGO_HOME\bin`, else in `%USERPROFILE%\.cargo\bin`, and without cargo says how to get it (exit code 2).
