@@ -3,8 +3,8 @@
 The companion puts its icon in the menu bar: the product's mark as a template image, which macOS paints for the light
 and the dark menu bar. It is lit while the companion answers and dimmed when it does not (stopped, or starting). It
 is a program of its own, `DevTab.Dev Companion.app` (`devtab-menubar`), without a Dock icon; the companion itself
-(`devtabd`) draws nothing. Besides the menu it has a Settings window and one system-wide shortcut, "Open File in
-DevTab.Dev…" (⌃⌥⌘O unless you choose another).
+(`devtabd`) draws nothing. Besides the menu it has a Settings window and two system-wide shortcuts, "Open File in
+DevTab.Dev…" (⌃⌥⌘O) and "New Scratch" (⌃⌥⌘N), unless you choose others.
 
 ## The menu
 
@@ -13,10 +13,11 @@ DevTab.Dev…" (⌃⌥⌘O unless you choose another).
 | the state, greyed | whether the companion runs and its version, whether its server runs, how many DevTab.Dev pages are connected, whether writing is paused (by you or by the page, and for how long), how many problems `devtab doctor` has to show |
 | Open DevTab.Dev | opens the extension's page in your browser: the browser and profile `devtab open` would start, the same command line, the page itself (`devtab browser open`) |
 | Open File in DevTab.Dev… | the system's window to choose a file, then the file in the page's editor, as `devtab open <file>` opens it ([below](#open-a-file-from-anywhere)); the shortcut is shown beside it while it works |
+| New Scratch | an empty scratch on disk and the DevTab.Dev page on it, as `devtab scratch new` ([below](#a-new-scratch-from-anywhere)); the shortcut is shown beside it while it works |
 | Pause Writing | the same as `devtab pause`: the page keeps reading but writes nothing |
 | Resume Writing | shown instead while writing is paused: the same as `devtab resume` |
 | Open Logs Folder | the companion's logs folder in Finder, the one `devtab log path` prints ([logs.md](logs.md)) |
-| Settings… | the program's own settings: the shortcut ([below](#settings)) |
+| Settings… | the program's own settings: the shortcuts ([below](#settings)) |
 | About DevTab.Dev Companion | the version and the licences |
 | Quit DevTab.Dev Companion | stops the companion (`devtab stop`) and the menu bar program, until the next login or `devtab start` |
 
@@ -46,9 +47,19 @@ The shortcut belongs to the menu bar program only: the extension declares none, 
 While it is set, the application in front does not get those keys — which is why the default is in the ⌃⌥⌘ family,
 which neither Chrome nor the page uses.
 
+## A new scratch from anywhere
+
+Press ⌃⌥⌘N in any application — Chrome with the DevTab.Dev page too — or choose New Scratch in the menu: the companion
+makes an empty scratch in plain text on disk, named as the page names a new one (`scratch`, `scratch_1`, …), and
+starts the DevTab.Dev page on it, in the browser and profile an opening would start (a new tab of the page, at
+`#/projects/scratches/<id>`); the browser comes in front. The scratch is a file in the companion's folder of
+scratches ([scratches.md](scratches.md)); change its language and name on the page. When the companion is not
+running, a notification says so; when the scratch is made but the page does not open, a notification says so without
+a name or a path, and `devtab scratch new` in a terminal gives the whole reason.
+
 ## Settings
 
-Settings… opens a small window with the shortcut of Open File:
+Settings… opens a small window with the shortcuts of Open File and New Scratch, one field each:
 
 - click the field and press the keys; it needs ⌘ or ⌃ (⌥ or Shift alone are not enough — macOS 15 and later refuse
   them to a program like this one). Escape keeps the old one, Backspace leaves none; Escape and Tab themselves are
@@ -57,14 +68,16 @@ Settings… opens a small window with the shortcut of Open File:
   example) — never silence;
 - a shortcut that Chrome, macOS or the DevTab.Dev page already uses is accepted but named: while it is set, they do
   not get it;
-- Use the default puts ⌃⌥⌘O back.
+- the same keys for both: the first, Open File, gets them; the window says New Scratch does not;
+- Use the default puts ⌃⌥⌘O (or ⌃⌥⌘N) back.
 
-The setting is the program's own file, `~/Library/Application Support/DevTab.Dev/menubar.toml` (0600); the companion
-does not read it. `devtab menubar status` shows the shortcut it sets:
+The settings are the program's own file, `~/Library/Application Support/DevTab.Dev/menubar.toml` (0600); the
+companion does not read it. `devtab menubar status` shows the shortcuts it sets:
 
 ```toml
 [shortcuts]
-open-file = "CmdOrCtrl+Ctrl+Alt+O"   # "" for none; without the line, the default
+open-file = "CmdOrCtrl+Ctrl+Alt+O"     # "" for none; without the line, the default
+new-scratch = "CmdOrCtrl+Ctrl+Alt+N"   # the same
 ```
 
 ## Notifications
@@ -81,7 +94,7 @@ in `devtab journal`.
 ## On and off
 
 ```sh
-devtab menubar status   # whether it is on, where the program is, and its shortcut
+devtab menubar status   # whether it is on, where the program is, and its shortcuts
 devtab menubar off      # take the icon away; it does not come back at login
 devtab menubar on       # put it back, now and at every login
 ```
@@ -96,13 +109,14 @@ loads it; launchd starts it at every login and again if it fails, not after its 
 
 The menu bar program talks to the companion only through the command line's socket (`admin.sock`), with the
 requests `devtab` sends: the state (`menu-bar`, every three seconds, read-only and not journaled), `browser-open`,
-`pause`, `resume`, `stop`, and for Open File `browser-detect` (which browser to bring in front, read-only) and `open`. So it can do nothing `devtab` cannot: it adds no project, makes nothing writable,
+`pause`, `resume`, `stop`, for Open File `browser-detect` (which browser to bring in front, read-only) and `open`,
+and for New Scratch `browser-detect` and `scratch-new`. So it can do nothing `devtab` cannot: it adds no project, makes nothing writable,
 trusts no folder, allows no push, and answers no confirmation — anything that needs one is done in your terminal. A
 sandboxed program cannot reach the socket, as for `devtab`.
 
 ## Two implementations
 
 The program is built with GPUI (the menu inside GPUI's loop, the Settings window, the shortcut): the default. The
-first implementation — the same menu on Cocoa's own loop, without a window or a shortcut — is kept as an alternative
+first implementation — the same menu on Cocoa's own loop, without a window, a shortcut or New Scratch — is kept as an alternative
 that a build can choose (`cargo build -p devtab-menubar --no-default-features --features appkit`;
 [development.md](../development.md)).
