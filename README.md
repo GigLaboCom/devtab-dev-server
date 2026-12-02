@@ -38,13 +38,15 @@ Five programs, all installed for one user:
   `devtab integrate on open-with` — never the default application; and `DevTab.Dev Link.app`, which takes links
   `devtab://file/<path>[?line=N[&column=M]]` only after `devtab integrate on url`. It hands the file or the link to
   the supervisor and lets the browser come forward; it reads nothing itself.
-- **`devtab-menubar`, the menu bar program.** `DevTab.Dev Companion.app`, without a window or a Dock icon, started at
-  login by its launchd agent (`devtab init`, `devtab menubar on|off|status`): the companion's icon in the menu bar —
-  lit while the companion answers, dimmed when not — and its menu: the state in counts (never a project's name or a
-  path), Open DevTab.Dev (`devtab browser open`), Pause or Resume Writing, Open Logs Folder, About, Quit. It posts the
-  companion's notifications, which on macOS only an application may. It talks to the supervisor through
-  `admin.sock` with the requests `devtab` sends, so it can do nothing `devtab` cannot
-  ([docs/guide/menu-bar.md](docs/guide/menu-bar.md)).
+- **`devtab-menubar`, the menu bar program.** `DevTab.Dev Companion.app`, a GPUI application without a Dock icon,
+  started at login by its launchd agent (`devtab init`, `devtab menubar on|off|status`): the companion's icon in the
+  menu bar — lit while the companion answers, dimmed when not — and its menu: the state in counts (never a project's
+  name or a path), Open DevTab.Dev (`devtab browser open`), Open File in DevTab.Dev… (the system's window to choose a
+  file, then `devtab open`; also the system-wide shortcut ⌃⌥⌘O), Pause or Resume Writing, Open Logs Folder,
+  Settings… (the shortcut, kept in its own `menubar.toml`), About, Quit. It posts the companion's notifications,
+  which on macOS only an application may. It talks to the supervisor through `admin.sock` with the requests `devtab`
+  sends, so it can do nothing `devtab` cannot ([docs/guide/menu-bar.md](docs/guide/menu-bar.md)). Its first
+  implementation, on Cocoa's own loop, stays as a build-time alternative (feature `appkit`).
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
 state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in

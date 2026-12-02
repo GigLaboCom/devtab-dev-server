@@ -119,6 +119,10 @@ impl Layout {
     pub fn menu_bar_stderr_log(&self) -> PathBuf {
         self.logs().join(MENU_BAR_STDERR_LOG)
     }
+    /// `menubar.toml`: the menu bar program's own settings, its shortcuts (0600; `crate::menubar`).
+    pub fn menu_bar_settings(&self) -> PathBuf {
+        self.root.join(crate::menubar::MENU_BAR_SETTINGS)
+    }
     /// `bin/`: the installed binaries (development install).
     pub fn bin(&self) -> PathBuf {
         self.root.join("bin")

@@ -1,6 +1,7 @@
 //! What the menu shows, from what the supervisor answered: the lines of state (never a project's name or a path),
 //! whether the icon is lit, which of "Pause Writing" and "Resume Writing" is offered. Words only, no system calls,
-//! so that it is tested on its own.
+//! so that it is tested on its own. "Open File…" and "Settings…" are only in the menu of the GPUI implementation,
+//! the one with windows (D57); the alternative (`appkit`) one shows the menu it always had.
 
 use devtab_companion_api::admin::MenuBarState;
 
@@ -17,52 +18,62 @@ pub enum Link {
     Failed(String),
 }
 
-/// A choice of the menu. The ones the supervisor does are sent to it as `devtab` would; the logs folder and the
-/// about panel are the program's own.
+/// A choice of the menu. The ones the supervisor does are sent to it as `devtab` would; the logs folder, the
+/// about panel and the settings window are the program's own. "Open File…" asks the system's window for a file and
+/// sends what the person chose as `devtab open` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     OpenPage,
+    OpenFile,
     Pause,
     Resume,
     OpenLogs,
     About,
+    Settings,
     Quit,
 }
 
 impl Action {
+    /// Every choice.
+    pub const ALL: [Action; 8] = [
+        Action::OpenPage,
+        Action::OpenFile,
+        Action::Pause,
+        Action::Resume,
+        Action::OpenLogs,
+        Action::About,
+        Action::Settings,
+        Action::Quit,
+    ];
+
     /// The menu item's id.
     pub fn id(self) -> &'static str {
         match self {
             Action::OpenPage => "open-page",
+            Action::OpenFile => "open-file",
             Action::Pause => "pause",
             Action::Resume => "resume",
             Action::OpenLogs => "open-logs",
             Action::About => "about",
+            Action::Settings => "settings",
             Action::Quit => "quit",
         }
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        [
-            Action::OpenPage,
-            Action::Pause,
-            Action::Resume,
-            Action::OpenLogs,
-            Action::About,
-            Action::Quit,
-        ]
-        .into_iter()
-        .find(|a| a.id() == id)
+        Self::ALL.into_iter().find(|a| a.id() == id)
     }
 
     /// The menu item's words.
     pub fn label(self) -> &'static str {
         match self {
             Action::OpenPage => "Open DevTab.Dev",
+            Action::OpenFile => "Open File…",
             Action::Pause => "Pause Writing",
             Action::Resume => "Resume Writing",
             Action::OpenLogs => "Open Logs Folder",
             Action::About => "About DevTab.Dev Companion",
+            Action::Settings => "Settings…",
             Action::Quit => "Quit DevTab.Dev Companion",
         }
     }
@@ -99,8 +110,9 @@ fn ago(since_ms: u64, now_ms: u64) -> String {
     }
 }
 
-/// The menu for what the last asking found, at `now_ms` (milliseconds since the epoch).
-pub fn shown(link: &Link, now_ms: u64) -> Shown {
+/// The menu for what the last asking found, at `now_ms` (milliseconds since the epoch); `windows`: the
+/// implementation has windows, so "Open File…" and "Settings…" are offered.
+pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
     let mut lines = Vec::new();
     let mut paused = false;
     let connected = matches!(link, Link::Connected(_));
@@ -151,15 +163,23 @@ pub fn shown(link: &Link, now_ms: u64) -> Shown {
     Shown {
         lines,
         connected,
-        items: vec![
+        items: [
             None,
             Some((Action::OpenPage, connected)),
+            windows.then_some((Action::OpenFile, connected)),
             Some((pause, connected)),
             Some((Action::OpenLogs, true)),
             None,
+            windows.then_some((Action::Settings, true)),
             Some((Action::About, true)),
             Some((Action::Quit, true)),
-        ],
+        ]
+        .into_iter()
+        .enumerate()
+        // A choice this implementation does not offer leaves no gap; a separator (index 0 and 5) stays.
+        .filter(|(i, item)| item.is_some() || *i == 0 || *i == 5)
+        .map(|(_, item)| item)
+        .collect(),
         tooltip,
     }
 }
@@ -182,7 +202,7 @@ mod tests {
 
     #[test]
     fn running_the_lines_say_the_state_in_counts_and_every_choice_is_offered() {
-        let s = shown(&Link::Connected(state()), 0);
+        let s = shown(&Link::Connected(state()), 0, false);
         assert_eq!(
             s.lines,
             [
@@ -221,7 +241,7 @@ mod tests {
         st.problems = 2;
         st.browser_connections = 0;
         st.server_state = "refused".into();
-        let s = shown(&Link::Connected(st), 1_000 + 5 * 60_000);
+        let s = shown(&Link::Connected(st), 1_000 + 5 * 60_000, false);
         assert!(
             s.lines
                 .contains(&"Writing paused by the page, for 5 min".to_owned())
@@ -242,25 +262,51 @@ mod tests {
 
     #[test]
     fn not_running_dims_the_icon_and_offers_only_what_needs_no_supervisor() {
-        let s = shown(&Link::NotRunning, 0);
-        assert!(!s.connected);
-        assert_eq!(s.lines[1], "Start it with `devtab start`");
-        for (action, enabled) in s.items.iter().flatten() {
-            let local = matches!(action, Action::OpenLogs | Action::About | Action::Quit);
-            assert_eq!(*enabled, local, "{action:?}");
+        for windows in [false, true] {
+            let s = shown(&Link::NotRunning, 0, windows);
+            assert!(!s.connected);
+            assert_eq!(s.lines[1], "Start it with `devtab start`");
+            for (action, enabled) in s.items.iter().flatten() {
+                let local = matches!(
+                    action,
+                    Action::OpenLogs | Action::About | Action::Settings | Action::Quit
+                );
+                assert_eq!(*enabled, local, "{action:?}");
+            }
         }
     }
 
     #[test]
+    fn with_windows_open_file_follows_open_and_settings_comes_before_about() {
+        let s = shown(&Link::Connected(state()), 0, true);
+        assert_eq!(
+            s.items,
+            [
+                None,
+                Some((Action::OpenPage, true)),
+                Some((Action::OpenFile, true)),
+                Some((Action::Pause, true)),
+                Some((Action::OpenLogs, true)),
+                None,
+                Some((Action::Settings, true)),
+                Some((Action::About, true)),
+                Some((Action::Quit, true)),
+            ]
+        );
+        // Without windows, the menu the AppKit implementation always had.
+        let s = shown(&Link::Connected(state()), 0, false);
+        assert_eq!(s.items.len(), 7);
+        assert!(
+            !s.items
+                .iter()
+                .flatten()
+                .any(|i| matches!(i.0, Action::OpenFile | Action::Settings))
+        );
+    }
+
+    #[test]
     fn every_action_has_an_id_it_is_found_by() {
-        for a in [
-            Action::OpenPage,
-            Action::Pause,
-            Action::Resume,
-            Action::OpenLogs,
-            Action::About,
-            Action::Quit,
-        ] {
+        for a in Action::ALL {
             assert_eq!(Action::from_id(a.id()), Some(a));
             assert!(!a.label().is_empty());
         }

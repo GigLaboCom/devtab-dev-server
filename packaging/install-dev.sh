@@ -41,7 +41,9 @@ run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
 
 if [[ $build -eq 1 ]]; then
   run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtabd -p devtab-host -p devtab-cli \
-    -p devtab-open -p devtab-menubar
+    -p devtab-open
+  # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
+  run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtab-menubar
   run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release
 fi
 run mkdir -p "$bin" "$(dirname "$link")"

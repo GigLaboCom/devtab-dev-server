@@ -55,7 +55,7 @@ impl Home {
         // bar's starts nothing), `bootout` unloads the menu bar's, and `print` answers whether one is loaded.
         let devtabd = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd");
         let stand_in = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  print) case \"$2\" in *menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  print) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
             log = dir.join("launchctl.log").display(),
             loaded = dir.join("loaded").display(),
             home = dir.join("home").display(),
@@ -826,6 +826,31 @@ fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bund
     assert!(!h.launchctl_calls().contains("bootstrap"));
     let off = h.devtab(&["menubar", "status"], &h.home());
     assert!(text(&off).contains("not there"), "{}", text(&off));
+    // The shortcut of Open File, as the program's own settings file sets it.
+    assert!(
+        text(&off).contains("shortcut     ⌃⌥⌘O (CmdOrCtrl+Ctrl+Alt+O), the default"),
+        "{}",
+        text(&off)
+    );
+    let settings = h.state().join("menubar.toml");
+    std::fs::create_dir_all(h.state()).unwrap();
+    std::fs::write(
+        &settings,
+        "[shortcuts]\nopen-file = \"CmdOrCtrl+Shift+E\"\n",
+    )
+    .unwrap();
+    let set = text(&h.devtab(&["menubar", "status"], &h.home()));
+    assert!(
+        set.contains("shortcut     ⇧⌘E (CmdOrCtrl+Shift+E)"),
+        "{set}"
+    );
+    std::fs::write(&settings, "[shortcuts]\nopen-file = \"\"\n").unwrap();
+    let cleared = text(&h.devtab(&["menubar", "status"], &h.home()));
+    assert!(
+        cleared.contains("shortcut     none (cleared in Settings)"),
+        "{cleared}"
+    );
+    std::fs::remove_file(&settings).unwrap();
     // On: the agent names the program inside its bundle, in the graphical session; loaded once.
     let on = h.devtab(&["menubar", "on"], &h.home());
     assert!(on.status.success(), "{}", text(&on));

@@ -315,3 +315,11 @@
 - New: `devtab browser open` (request `browser-open`): the DevTab.Dev page itself in the browser and profile an opening
   would start, by the same command line with the page's own address; the menu bar's "Open DevTab.Dev". New admin
   request `menu-bar` (read-only, not journaled): the state for the menu bar and the messages to post.
+- The menu bar program is a GPUI application (D57; `gpui-pre` 0.3.12, `gpui-component` 0.10.0, `global-hotkey`
+  0.10.0, from crates.io): the same menu and requests, plus **Open File in DevTab.Dev…** — the system's window to
+  choose a file (also over a full-screen browser), then the file on the page as `devtab open <file>` opens it, the
+  browser brought in front; Cancel gives the keyboard back — and **Settings…**, a window with the system-wide shortcut
+  of Open File: ⌃⌥⌘O by default, recorded by pressing it (⌘ or ⌃ required; a shortcut of Chrome, macOS or the page is
+  named; whether the system registered it is said). The setting is the program's own
+  `~/Library/Application Support/DevTab.Dev/menubar.toml`; `devtab menubar status` shows it. The first implementation
+  stays as an alternative chosen when building (`--no-default-features --features appkit`).

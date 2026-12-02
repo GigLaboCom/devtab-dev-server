@@ -13,7 +13,7 @@
 | `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
 | `crates/devtab-log` | the logs, the same on every system: `logging.toml` (read leniently, written with its comments kept), filter directives, the record (JSON Lines or text), the cleaning of values, the rotating files with a budget, the one `tracing` subscriber of `devtabd` (reloadable), reading the logs for `devtab log`; the caller opens the files (0600 through `devtabd`'s `dirs`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
-| `crates/devtab-menubar` | the menu bar program: the menu's words from the state (`src/model.rs`), the requests on `admin.sock` (`src/client.rs`), the thread that asks and acts (`src/worker.rs`), and on macOS the status item, the event loop and the notifications (`src/cocoa.rs`, `tray-icon` and `muda`, AppKit and UserNotifications through `objc2`, the program's one module with `unsafe`); its template image is drawn at build time (`build.rs`) |
+| `crates/devtab-menubar` | the menu bar program: the menu's words from the state (`src/model.rs`), the requests on `admin.sock` (`src/client.rs`), the thread that asks and acts (`src/worker.rs`); on macOS the GPUI application, the default (`src/app/`: the status item inside GPUI's loop, the Settings window with gpui-component, the shortcut field `recorder.rs` and its keys `keys.rs`, the registration with `global-hotkey` `hotkey.rs`), and the Cocoa module (`src/cocoa.rs`: notifications, the about panel, the window to choose a file, the yields of activation, and the alternative implementation on Cocoa's own loop; AppKit and UserNotifications through `objc2`, the program's one module with `unsafe`); its template image is drawn at build time (`build.rs`); its settings file is `devtab-companion-api`'s `menubar.rs` |
 | `crates/devtab-probe` | a development tool, not in a release: talks to the companion through the relay exactly as the page does, runs scenarios (built-in ones and `scenarios/*.toml`) and writes reports ([probe.md](probe.md)); `devtab-probe-fake-relay` is a stand-in relay for its own tests |
 | `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-apps`: the three application bundles with their icon |
 
@@ -49,9 +49,11 @@ sits behind one boundary, with one implementation per system:
   types and no URL types for the same reason.
 - `crates/devtab-companion-api/src/platform/` — paths and names shared by the programs: the state folder, the
   launchd agents' folder and `launchctl`, the browsers' profile folders and their Native Messaging hosts folder, where
-  the menu bar program sits in its bundle.
-- `crates/devtab-menubar/src/cocoa.rs` — the menu bar program's macOS side: the status item (`tray-icon`, `muda`),
-  the event loop, the notifications (`UNUserNotificationCenter`). Its words and requests are shared; Linux
+  the menu bar program sits in its bundle, the browsers' bundle identifiers.
+- `crates/devtab-menubar/src/cocoa.rs` and `src/app/` — the menu bar program's macOS side: the status item
+  (`tray-icon`, `muda`), the event loop (GPUI's; or Cocoa's in the alternative), the notifications
+  (`UNUserNotificationCenter`), the window to choose a file (`NSOpenPanel`), the system-wide shortcut (`global-hotkey`,
+  Carbon's `RegisterEventHotKey`). Its words and requests are shared; Linux
   (StatusNotifierItem) and Windows (the notification area) get the same crates of the tray and a file of their own.
   The supervisor's `sys::notify` hands its messages to it on macOS (`menu-bar`), where only an application bundle may
   notify.
@@ -276,3 +278,37 @@ HOME=$PWD/.state/try/home target/debug/devtab status
 With a temporary `HOME`, put the allowed origin into its `Library/Application Support/DevTab.Dev/host.toml`
 (`devtab install-host --dev --extension-id <id> --browser-dir <folder>` writes it). Start `devtabd` with `SHELL` set to a stand-in script if you try `devtab env capture` or `devtab init`
 there, so that your own shell's startup files are not run.
+
+## The menu bar program's two implementations
+
+`devtab-menubar` is built one of two ways, chosen by a Cargo feature (D57):
+
+- **`gpui`, the default** — `src/app/`: a GPUI application (`gpui-pre`, `gpui-pre-platform` and `gpui-component` from
+  crates.io, pinned together: gpui-component 0.10.0 pins `gpui-pre =0.3.12`; raise the three together), the status
+  item inside GPUI's loop, a Settings window, the shortcut "Open File in DevTab.Dev…" (`global-hotkey`, whose
+  `keyboard-types` is `muda`'s). Its settings: `menubar.toml` in the state folder.
+- **`appkit`, the alternative** — `cocoa::run`: the first implementation, the same menu on Cocoa's own loop, no window
+  and no shortcut. Kept, not developed further, so that a build can fall back to it:
+
+  ```sh
+  cargo build -p devtab-menubar --no-default-features --features appkit
+  cargo clippy -p devtab-menubar --no-default-features --features appkit --all-targets -- -D warnings
+  ```
+
+  With both features the GPUI one runs. `xtask assemble-apps` and `packaging/install-dev.sh` package whichever
+  `target/<profile>/devtab-menubar` was built last.
+
+Both share `model.rs`, `client.rs`, `worker.rs` and the notifications, the about panel and the logs folder of
+`cocoa.rs`.
+
+**Built in a run of its own.** GPUI turns on features of crates the companion shares with it — serde_json's
+`preserve_order` above all — and Cargo unifies a package's features across everything one run builds. Built together,
+`devtabd`'s JSON (and its tests) would depend on the menu bar's dependencies. So the workspace's `default-members`
+leave `devtab-menubar` out (`cargo build` and `cargo test` without `-p` skip it), `script/check` tests it in a second
+run (`cargo test -p devtab-menubar`), and `packaging/install-dev.sh` builds it with a `cargo build` of its own. Do
+the same by hand: never `-p devtabd -p devtab-menubar` in one command when the result is used.
+
+**Looking at it without installing.** `HOME=$(mktemp -d) target/debug/devtab-menubar --settings` runs the built
+program against an empty home (no companion: the icon is dimmed) with its Settings window open; a bare binary prints
+notifications on its standard error instead of posting them. A second copy shows what a refused shortcut looks like
+(the first holds ⌃⌥⌘O).

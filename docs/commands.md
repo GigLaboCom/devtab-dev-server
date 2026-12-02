@@ -144,8 +144,8 @@ Commands:
                    it, show it
   integrate        How the companion meets your system: Finder's Open With, links devtab://, and
                    what happens when no DevTab.Dev page is open
-  menubar          The companion's icon in the menu bar: its state, Open DevTab.Dev, pause, the
-                   logs, notifications
+  menubar          The companion's icon in the menu bar: its state, Open DevTab.Dev, open a file,
+                   pause, the logs, settings, notifications
   server           The OpenIDEA server inside the companion: how it runs git
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
@@ -1796,8 +1796,14 @@ menu bar. The icon is lit while the companion answers and dimmed when it does no
                        only,
                        never a project's name or a path (screenshots, screen sharing)
   Open DevTab.Dev      the extension's page in your browser (`devtab browser open`)
+  Open File in DevTab.Dev…
+                       the system's window to choose a file, then the file in the page's
+                       editor, as `devtab open <file>` opens it; also the system-wide
+                       shortcut, ⌃⌥⌘O unless you choose another in Settings
   Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
   Open Logs Folder     the companion's logs folder in Finder (`devtab log path`)
+  Settings…            the shortcut of Open File, recorded by pressing it (with ⌘ or ⌃);
+                       one that Chrome, macOS or the page uses is named
   About                versions and licences
   Quit                 stops the companion (`devtab stop`) and the menu bar program until the next
   login
@@ -1808,7 +1814,8 @@ comes from an application, and the companion itself is not one. macOS asks once 
 may send them.
 
 It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same
-requests, and answers no confirmation.
+requests, and answers no confirmation. Its own settings (the shortcut) are in ~/Library/Application
+Support/DevTab.Dev/menubar.toml, which its Settings window writes; the companion does not read it.
 
   devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does
   it)
@@ -1816,9 +1823,9 @@ requests, and answers no confirmation.
   devtab menubar status   whether it is on
 
 What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist (`on` writes it, `off`
-removes it).
+removes it); menubar.toml when you change the shortcut in Settings.
 
-To undo: `devtab menubar off`.
+To undo: `devtab menubar off`; the shortcut: Settings → Use the default, or remove menubar.toml.
 
 Usage: devtab menubar <COMMAND>
 
@@ -1909,8 +1916,10 @@ Exit codes: 0 off; 1 launchd did not unload it, or the file could not be removed
 ### devtab menubar status
 
 ```text
-Prints whether the agent file is there, whether launchd has it loaded, and where the menu bar
-program is. Changes nothing.
+Prints whether the agent file is there, whether launchd has it loaded, where the menu bar program
+is, and its shortcut of Open File as menubar.toml sets it (the default, none, or the keys). Whether
+the system registered the shortcut only the program knows: its Settings window says. Changes
+nothing.
 
 Usage: devtab menubar status
 

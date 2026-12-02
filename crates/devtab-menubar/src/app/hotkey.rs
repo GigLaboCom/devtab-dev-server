@@ -1,0 +1,284 @@
+//! The system-wide shortcut: what a keystroke means while the settings window records one, and the registration
+//! with the system.
+//!
+//! The shortcut itself — its file spelling (`CmdOrCtrl+Ctrl+Alt+O`), its keys, the rule that it needs a modifier
+//! other than Shift — is `devtab_companion_api::menubar`, which `devtab menubar status` reads too. Here is what needs
+//! GPUI or the system: the keystroke the window hears (a *character*: GPUI reports ⇧7 as `&` with Shift folded in,
+//! and [`meaning`] folds it back out) and the registration (a key *position* plus modifier bits:
+//! `global-hotkey` on macOS is Carbon's `RegisterEventHotKey`, which needs no Accessibility permission and is matched
+//! on the physical key, so a person on another layout presses the key they recorded).
+//!
+//! A shortcut the system refused is said so in the settings window and in the menu, never silently dropped.
+//!
+//! Origin: adapted from the shortcut module of an earlier GPUI menu bar application by the same author (FSL-1.1-ALv2), carried
+//! here under this repository's licence.
+
+use devtab_companion_api::menubar::{Hotkey, Key, Named};
+use global_hotkey::hotkey::HotKey;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use gpui::{Keystroke, Modifiers};
+
+/// What a keystroke means to the recorder while it listens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Meaning {
+    /// A shortcut this build can register: record it.
+    Chord(Hotkey),
+    /// Escape with nothing held: stop listening, keep what was there.
+    Cancel,
+    /// Backspace or Delete with nothing held: no shortcut.
+    Clear,
+    /// A modifier on its own: wait for the key.
+    Modifier,
+    /// A key with no modifier, or with Shift only: wait, and say why.
+    NeedsModifier,
+    /// A key this build cannot name: wait, and say why.
+    Unrecordable,
+}
+
+/// The modifiers GPUI reports, as the file spells them: ⌘ is `platform` on macOS and Ctrl is `control` elsewhere,
+/// both `command` here.
+pub fn held(modifiers: &Modifiers) -> Hotkey {
+    let (command, control) = if cfg!(target_os = "macos") {
+        (modifiers.platform, modifiers.control)
+    } else {
+        (modifiers.control, false)
+    };
+    Hotkey {
+        command,
+        control,
+        alt: modifiers.alt,
+        shift: modifiers.shift,
+        key: Key::Named(Named::Space),
+    }
+}
+
+/// What one keystroke means to a recorder that listens.
+pub fn meaning(keystroke: &Keystroke) -> Meaning {
+    // A modifier pressed and let go on its own comes as a keystroke named after it.
+    if matches!(
+        keystroke.key.as_str(),
+        "shift" | "control" | "ctrl" | "alt" | "platform" | "cmd" | "function" | "fn"
+    ) {
+        return Meaning::Modifier;
+    }
+    let mut chord = held(&keystroke.modifiers);
+    let bare = !(chord.command || chord.control || chord.alt || chord.shift);
+    if bare {
+        match keystroke.key.as_str() {
+            "escape" => return Meaning::Cancel,
+            "backspace" | "delete" => return Meaning::Clear,
+            _ => {}
+        }
+    }
+    let Some((key, shifted)) = Key::from_keystroke_key(&keystroke.key) else {
+        return Meaning::Unrecordable;
+    };
+    chord.key = key;
+    chord.shift |= shifted;
+    if chord.usable() {
+        Meaning::Chord(chord)
+    } else {
+        Meaning::NeedsModifier
+    }
+}
+
+/// The shortcut as a GPUI keystroke: what the settings window paints (`keys`).
+pub fn keystroke(chord: Hotkey) -> Keystroke {
+    Keystroke {
+        modifiers: Modifiers {
+            control: if cfg!(target_os = "macos") {
+                chord.control
+            } else {
+                chord.command
+            },
+            alt: chord.alt,
+            shift: chord.shift,
+            platform: cfg!(target_os = "macos") && chord.command,
+            function: false,
+        },
+        key: chord.key.keystroke_key(),
+        key_char: None,
+    }
+}
+
+/// What the system said when it was asked for the shortcut.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Registration {
+    /// No shortcut is set: nothing was asked.
+    #[default]
+    Unset,
+    /// The system delivers it.
+    Registered,
+    /// The system refused, in its words (another application holds it, most often).
+    Refused(String),
+    /// Released while the settings window records a new one, so the keys reach the window.
+    Paused,
+    /// This process has no registrar: the system refused one.
+    Unavailable,
+}
+
+impl Registration {
+    /// The sentence under the field in the settings window.
+    pub fn sentence(&self) -> String {
+        match self {
+            Registration::Unset => "No shortcut: choose one in the field above.".into(),
+            Registration::Registered => "Active: works in every application.".into(),
+            Registration::Refused(why) => format!(
+                "Not registered: the system refused it ({why}). Another application may hold it: choose \
+                 another."
+            ),
+            Registration::Paused => "Not active while you record a new one.".into(),
+            Registration::Unavailable => {
+                "Not registered: this Mac gave the program no system-wide shortcuts. It is kept and tried at \
+                 the next start."
+                    .into()
+            }
+        }
+    }
+}
+
+/// The registration of the one shortcut, on the main thread: Carbon answers at once, and `global-hotkey`'s manager
+/// is not `Send`. A press comes back on the channel [`Registrar::install`] gave.
+pub struct Registrar {
+    manager: GlobalHotKeyManager,
+    live: Option<HotKey>,
+}
+
+impl Registrar {
+    /// Connects to the system's shortcuts; `None` when it refuses (said in the window, never a failed start). Call
+    /// once, on the main thread, inside GPUI's run: `global-hotkey` keeps one event handler for the process.
+    pub fn install(presses: async_channel::Sender<()>) -> Option<Self> {
+        let manager = match GlobalHotKeyManager::new() {
+            Ok(manager) => manager,
+            Err(e) => {
+                eprintln!("devtab-menubar: no system-wide shortcuts: {e}");
+                return None;
+            }
+        };
+        GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+            // A press and a release are two events; the shortcut is the press. One shortcut, so any id is it.
+            if event.state() == HotKeyState::Pressed {
+                let _ = presses.try_send(());
+            }
+        }));
+        Some(Self {
+            manager,
+            live: None,
+        })
+    }
+
+    /// Asks the system for `chord`, releasing the one held before (first, whatever the new one turns out to be: a
+    /// released field must not leave the old keys working).
+    pub fn assign(&mut self, chord: Option<Hotkey>) -> Registration {
+        if let Some(previous) = self.live.take()
+            && let Err(e) = self.manager.unregister(previous)
+        {
+            eprintln!("devtab-menubar: the previous shortcut was not released: {e}");
+        }
+        let Some(chord) = chord else {
+            return Registration::Unset;
+        };
+        let hotkey: HotKey = match chord.to_string().parse() {
+            Ok(hotkey) => hotkey,
+            // Unreachable while `every_key_is_one_the_registrar_parses` passes; said rather than panicked on.
+            Err(e) => return Registration::Refused(e.to_string()),
+        };
+        match self.manager.register(hotkey) {
+            Ok(()) => {
+                self.live = Some(hotkey);
+                Registration::Registered
+            }
+            Err(e) => Registration::Refused(e.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // test code
+mod tests {
+    use super::*;
+
+    fn stroke(text: &'static str) -> Keystroke {
+        Keystroke::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_press_with_a_modifier_is_a_chord_and_shift_folded_into_a_character_is_unfolded() {
+        let Meaning::Chord(chord) = meaning(&stroke("cmd-alt-o")) else {
+            panic!("not a chord");
+        };
+        assert_eq!(chord.to_string(), "CmdOrCtrl+Alt+O");
+        // ⇧⌘7 comes as `&` without Shift.
+        let Meaning::Chord(chord) = meaning(&Keystroke {
+            modifiers: Modifiers {
+                platform: true,
+                ..Modifiers::default()
+            },
+            key: "&".into(),
+            key_char: None,
+        }) else {
+            panic!("not a chord");
+        };
+        assert_eq!(chord.to_string(), "CmdOrCtrl+Shift+7");
+    }
+
+    #[test]
+    fn escape_cancels_backspace_clears_and_a_bare_or_shifted_key_needs_a_modifier() {
+        assert_eq!(meaning(&stroke("escape")), Meaning::Cancel);
+        assert_eq!(meaning(&stroke("backspace")), Meaning::Clear);
+        assert_eq!(meaning(&stroke("delete")), Meaning::Clear);
+        assert_eq!(meaning(&stroke("o")), Meaning::NeedsModifier);
+        assert_eq!(meaning(&stroke("shift-o")), Meaning::NeedsModifier);
+        // ⌥ alone is not enough: macOS 15 and later refuse it to a program like this one.
+        assert_eq!(meaning(&stroke("alt-shift-o")), Meaning::NeedsModifier);
+        assert_eq!(meaning(&stroke("shift")), Meaning::Modifier);
+        assert_eq!(
+            meaning(&Keystroke {
+                modifiers: Modifiers {
+                    platform: true,
+                    ..Modifiers::default()
+                },
+                key: "é".into(),
+                key_char: None,
+            }),
+            Meaning::Unrecordable
+        );
+    }
+
+    #[test]
+    fn a_chord_painted_as_a_keystroke_reads_back_as_the_same_chord() {
+        for text in [
+            "CmdOrCtrl+Ctrl+Alt+O",
+            "CmdOrCtrl+Shift+F5",
+            "Ctrl+Alt+Space",
+            "Ctrl+Backslash",
+        ] {
+            let chord = Hotkey::parse(text).unwrap();
+            assert_eq!(meaning(&keystroke(chord)), Meaning::Chord(chord), "{text}");
+        }
+    }
+
+    /// Every key the window can record is one the registrar and the menu's accelerator parse.
+    #[test]
+    fn every_key_is_one_the_registrar_parses() {
+        let mut keys: Vec<Key> = Named::ALL.into_iter().map(Key::Named).collect();
+        keys.extend(('a'..='z').map(Key::Letter));
+        keys.extend(('0'..='9').map(Key::Digit));
+        keys.extend((1..=24).map(Key::Function));
+        for key in keys {
+            let chord = Hotkey {
+                command: true,
+                control: true,
+                alt: true,
+                shift: true,
+                key,
+            };
+            let text = chord.to_string();
+            assert!(text.parse::<HotKey>().is_ok(), "global-hotkey: {text}");
+            assert!(
+                text.parse::<muda::accelerator::Accelerator>().is_ok(),
+                "muda: {text}"
+            );
+        }
+    }
+}

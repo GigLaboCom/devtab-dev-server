@@ -1453,7 +1453,7 @@ Examples:
 Exit codes: 0 the browser was started; 1 it was not (the message says why and what fixes it, as `devtab browser \
 detect` would); 4 the companion is not running.";
 
-pub const MENUBAR_ABOUT: &str = "The companion's icon in the menu bar: its state, Open DevTab.Dev, pause, the logs, notifications";
+pub const MENUBAR_ABOUT: &str = "The companion's icon in the menu bar: its state, Open DevTab.Dev, open a file, pause, the logs, settings, notifications";
 
 pub const MENUBAR_LONG: &str = "\
 The menu bar program (DevTab.Dev Companion.app, `devtab-menubar`) puts the companion's icon in the menu bar. The icon \
@@ -1463,8 +1463,14 @@ is lit while the companion answers and dimmed when it does not. Its menu:
                        writing is paused, whether `devtab doctor` has problems to show — counts only,
                        never a project's name or a path (screenshots, screen sharing)
   Open DevTab.Dev      the extension's page in your browser (`devtab browser open`)
+  Open File in DevTab.Dev…
+                       the system's window to choose a file, then the file in the page's
+                       editor, as `devtab open <file>` opens it; also the system-wide
+                       shortcut, ⌃⌥⌘O unless you choose another in Settings
   Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
   Open Logs Folder     the companion's logs folder in Finder (`devtab log path`)
+  Settings…            the shortcut of Open File, recorded by pressing it (with ⌘ or ⌃);
+                       one that Chrome, macOS or the page uses is named
   About                versions and licences
   Quit                 stops the companion (`devtab stop`) and the menu bar program until the next login
                        or `devtab start`
@@ -1473,15 +1479,17 @@ It also shows the companion's notifications (\"No DevTab.Dev page is open…\"):
 an application, and the companion itself is not one. macOS asks once whether DevTab.Dev may send them.
 
 It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same requests, and \
-answers no confirmation.
+answers no confirmation. Its own settings (the shortcut) are in ~/Library/Application Support/DevTab.Dev/menubar.toml, \
+which its Settings window writes; the companion does not read it.
 
   devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does it)
   devtab menubar off      take it away
   devtab menubar status   whether it is on
 
-What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist (`on` writes it, `off` removes it).
+What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist (`on` writes it, `off` removes it); \
+menubar.toml when you change the shortcut in Settings.
 
-To undo: `devtab menubar off`.";
+To undo: `devtab menubar off`; the shortcut: Settings → Use the default, or remove menubar.toml.";
 
 pub const MENUBAR_AFTER: &str = "\
 Examples:
@@ -1538,8 +1546,9 @@ Exit codes: 0 off; 1 launchd did not unload it, or the file could not be removed
 pub const MENUBAR_STATUS_ABOUT: &str = "Print whether the companion's icon is in the menu bar";
 
 pub const MENUBAR_STATUS_LONG: &str = "\
-Prints whether the agent file is there, whether launchd has it loaded, and where the menu bar program is. Changes \
-nothing.";
+Prints whether the agent file is there, whether launchd has it loaded, where the menu bar program is, and its \
+shortcut of Open File as menubar.toml sets it (the default, none, or the keys). Whether the system registered the \
+shortcut only the program knows: its Settings window says. Changes nothing.";
 
 pub const MENUBAR_STATUS_AFTER: &str = "\
 Examples:

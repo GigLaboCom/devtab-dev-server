@@ -2,8 +2,9 @@
 
 The companion puts its icon in the menu bar: the product's mark as a template image, which macOS paints for the light
 and the dark menu bar. It is lit while the companion answers and dimmed when it does not (stopped, or starting). It
-is a program of its own, `DevTab.Dev Companion.app` (`devtab-menubar`), without a window or a Dock icon; the
-companion itself (`devtabd`) draws nothing.
+is a program of its own, `DevTab.Dev Companion.app` (`devtab-menubar`), without a Dock icon; the companion itself
+(`devtabd`) draws nothing. Besides the menu it has a Settings window and one system-wide shortcut, "Open File in
+DevTab.Dev…" (⌃⌥⌘O unless you choose another).
 
 ## The menu
 
@@ -11,17 +12,60 @@ companion itself (`devtabd`) draws nothing.
 |---|---|
 | the state, greyed | whether the companion runs and its version, whether its server runs, how many DevTab.Dev pages are connected, whether writing is paused (by you or by the page, and for how long), how many problems `devtab doctor` has to show |
 | Open DevTab.Dev | opens the extension's page in your browser: the browser and profile `devtab open` would start, the same command line, the page itself (`devtab browser open`) |
+| Open File in DevTab.Dev… | the system's window to choose a file, then the file in the page's editor, as `devtab open <file>` opens it ([below](#open-a-file-from-anywhere)); the shortcut is shown beside it while it works |
 | Pause Writing | the same as `devtab pause`: the page keeps reading but writes nothing |
 | Resume Writing | shown instead while writing is paused: the same as `devtab resume` |
 | Open Logs Folder | the companion's logs folder in Finder, the one `devtab log path` prints ([logs.md](logs.md)) |
+| Settings… | the program's own settings: the shortcut ([below](#settings)) |
 | About DevTab.Dev Companion | the version and the licences |
 | Quit DevTab.Dev Companion | stops the companion (`devtab stop`) and the menu bar program, until the next login or `devtab start` |
 
-When the companion is not running, only Open Logs Folder, About and Quit can be chosen, and the state says how to
-start it.
+When the companion is not running, only Open Logs Folder, Settings, About and Quit can be chosen, and the state says
+how to start it.
 
 The menu shows counts and words only, never a project's name, a folder or a path: the menu bar is in every
 screenshot and every shared screen. `devtab status` and `devtab doctor` say more, in your terminal.
+
+## Open a file from anywhere
+
+Press ⌃⌥⌘O in any application — Chrome with the DevTab.Dev page too — or choose Open File in DevTab.Dev… in the
+menu:
+
+1. the system's window to choose a file comes in front (also over a browser in full screen); any file can be chosen;
+2. Cancel gives the keyboard back to the application you were in;
+3. a file chosen opens in the editor of the DevTab.Dev page exactly as `devtab open <file>` opens it: the same rules
+   of open files (a secret or a file that runs by itself opens read-only, [open-files.md](open-files.md)), the page
+   whose window had the focus last shows it, and when no page is open the companion does what
+   `devtab integrate --when-closed` says (start the browser, by default). The browser comes in front.
+
+Pressing the shortcut again while the window is open brings that window back; it never opens a second one. When the
+companion is not running, a notification says so instead of the window. If the file is not opened, a notification
+says so without its path; `devtab open <file>` in a terminal gives the whole reason.
+
+The shortcut belongs to the menu bar program only: the extension declares none, so a press is never handled twice.
+While it is set, the application in front does not get those keys — which is why the default is in the ⌃⌥⌘ family,
+which neither Chrome nor the page uses.
+
+## Settings
+
+Settings… opens a small window with the shortcut of Open File:
+
+- click the field and press the keys; it needs ⌘ or ⌃ (⌥ or Shift alone are not enough — macOS 15 and later refuse
+  them to a program like this one). Escape keeps the old one, Backspace leaves none; Escape and Tab themselves are
+  buttons under the field while it listens;
+- under the field: whether the system registered it ("Active"), or why not (another application holds it, for
+  example) — never silence;
+- a shortcut that Chrome, macOS or the DevTab.Dev page already uses is accepted but named: while it is set, they do
+  not get it;
+- Use the default puts ⌃⌥⌘O back.
+
+The setting is the program's own file, `~/Library/Application Support/DevTab.Dev/menubar.toml` (0600); the companion
+does not read it. `devtab menubar status` shows the shortcut it sets:
+
+```toml
+[shortcuts]
+open-file = "CmdOrCtrl+Ctrl+Alt+O"   # "" for none; without the line, the default
+```
 
 ## Notifications
 
@@ -37,7 +81,7 @@ in `devtab journal`.
 ## On and off
 
 ```sh
-devtab menubar status   # whether it is on, and where the program is
+devtab menubar status   # whether it is on, where the program is, and its shortcut
 devtab menubar off      # take the icon away; it does not come back at login
 devtab menubar on       # put it back, now and at every login
 ```
@@ -52,6 +96,13 @@ loads it; launchd starts it at every login and again if it fails, not after its 
 
 The menu bar program talks to the companion only through the command line's socket (`admin.sock`), with the
 requests `devtab` sends: the state (`menu-bar`, every three seconds, read-only and not journaled), `browser-open`,
-`pause`, `resume` and `stop`. So it can do nothing `devtab` cannot: it adds no project, makes nothing writable,
+`pause`, `resume`, `stop`, and for Open File `browser-detect` (which browser to bring in front, read-only) and `open`. So it can do nothing `devtab` cannot: it adds no project, makes nothing writable,
 trusts no folder, allows no push, and answers no confirmation — anything that needs one is done in your terminal. A
 sandboxed program cannot reach the socket, as for `devtab`.
+
+## Two implementations
+
+The program is built with GPUI (the menu inside GPUI's loop, the Settings window, the shortcut): the default. The
+first implementation — the same menu on Cocoa's own loop, without a window or a shortcut — is kept as an alternative
+that a build can choose (`cargo build -p devtab-menubar --no-default-features --features appkit`;
+[development.md](../development.md)).

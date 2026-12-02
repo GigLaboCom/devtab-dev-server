@@ -1,17 +1,30 @@
 //! The thread that talks to the supervisor, so that the menu never waits for it: every [`POLL`] it asks `menu-bar`
-//! (the state, and the messages to post), and it does the choices the main thread sends it. What it learns goes
-//! into [`Shared`], which the main thread looks at.
+//! (the state, and the messages to post), and it does the jobs the main thread sends it: a choice of the menu, or a
+//! file the person chose to open. What it learns goes into [`Shared`], which the main thread looks at.
 
 use crate::client::{self, Failure};
 use crate::model::{Action, Link};
-use devtab_companion_api::admin::{AdminRequest, MenuBarState, Notice};
+use devtab_companion_api::admin::{
+    AdminRequest, BrowserDetected, BrowserShown, MenuBarState, Notice,
+};
 use devtab_companion_api::layout::Layout;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// How often the supervisor is asked.
 pub const POLL: Duration = Duration::from_secs(3);
+
+/// What the main thread asks the worker to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+    /// A choice of the menu the supervisor carries out.
+    Act(Action),
+    /// Open this file (absolute, chosen by the person in the system's window) on the page, as `devtab open` does:
+    /// the same request, so the same rules of open files and the same "when no page is open".
+    Open(PathBuf),
+}
 
 /// What the worker found, for the main thread.
 #[derive(Debug)]
@@ -71,8 +84,8 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         Action::Pause => AdminRequest::Pause,
         Action::Resume => AdminRequest::Resume,
         Action::Quit => AdminRequest::Stop,
-        // The program's own; never sent here.
-        Action::OpenLogs | Action::About => return,
+        // The program's own (Open File… asks the system's window first and sends `Job::Open`); never sent here.
+        Action::OpenFile | Action::OpenLogs | Action::About | Action::Settings => return,
     };
     match client::ask(layout, &request) {
         Ok(_) => {}
@@ -91,18 +104,78 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
     }
 }
 
-/// The worker's loop: a choice as soon as it comes, the state after it and every [`POLL`]. Ends when the main
-/// thread drops its sender, or after Quit.
-pub fn run(layout: &Layout, choices: &Receiver<Action>, shared: &Arc<Mutex<Shared>>) {
+/// The bundle identifier of the browser an opening's page is expected in: the browser and profile an opening would
+/// start (`browser-detect`, as `devtab browser detect` asks), else the browser set (`browser-show`). Both requests
+/// only read.
+pub fn browser_bundle(layout: &Layout) -> Option<&'static str> {
+    let detected = client::ask(layout, &AdminRequest::BrowserDetect)
+        .ok()
+        .and_then(|v| serde_json::from_value::<BrowserDetected>(v).ok())
+        .and_then(|d| d.chosen.map(|c| c.kind));
+    let kind = detected.or_else(|| {
+        client::ask(layout, &AdminRequest::BrowserShow)
+            .ok()
+            .and_then(|v| serde_json::from_value::<BrowserShown>(v).ok())
+            .and_then(|s| s.kind)
+    })?;
+    Some(devtab_companion_api::platform::browser_bundle_id(kind))
+}
+
+/// Opens a file the person chose, with the request `devtab open <file>` sends. What the supervisor did about the
+/// page (told it, started the browser, a notification) is its own business, as for `devtab open`; what went wrong
+/// becomes a notification without the file's path (the menu bar shows no path: a notification is on the screen,
+/// in screenshots and screen sharing), and `devtab open` in a terminal says the whole sentence.
+///
+/// Before the request, `yield_to` gets the browser's bundle identifier: the menu bar program, active after its
+/// window, hands its activation on so that the page's `windows.update` can bring the browser in front (macOS 14 and
+/// later). It has to come first: the supervisor answers only after it told the page.
+pub fn open(
+    layout: &Layout,
+    shared: &Mutex<Shared>,
+    file: &std::path::Path,
+    yield_to: &dyn Fn(&str),
+) {
+    if let Some(bundle) = browser_bundle(layout) {
+        yield_to(bundle);
+    }
+    let request = AdminRequest::Open {
+        path: file.to_string_lossy().into_owned(),
+        line: None,
+        column: None,
+        read_only: false,
+    };
+    match client::ask(layout, &request) {
+        Ok(_) => {}
+        Err(Failure::NotRunning) => tell(
+            shared,
+            "The DevTab.Dev companion is not running: start it with `devtab start`, then open the file again."
+                .into(),
+        ),
+        Err(Failure::Said(_)) => tell(
+            shared,
+            "DevTab.Dev did not open the file: `devtab open` with the file, in a terminal, says why.".into(),
+        ),
+    }
+}
+
+/// The worker's loop: a job as soon as it comes, the state after it and every [`POLL`]. Ends when the main thread
+/// drops its sender, or after Quit.
+pub fn run(
+    layout: &Layout,
+    jobs: &Receiver<Job>,
+    shared: &Arc<Mutex<Shared>>,
+    yield_to: &dyn Fn(&str),
+) {
     loop {
         refresh(layout, shared);
-        match choices.recv_timeout(POLL) {
-            Ok(action) => {
+        match jobs.recv_timeout(POLL) {
+            Ok(Job::Act(action)) => {
                 act(layout, shared, action);
                 if lock(shared).quit {
                     return;
                 }
             }
+            Ok(Job::Open(file)) => open(layout, shared, &file, yield_to),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -129,5 +202,25 @@ mod tests {
         act(&layout, &shared, Action::Quit);
         assert!(lock(&shared).quit);
         assert!(lock(&shared).notices.is_empty());
+    }
+
+    #[test]
+    fn opening_without_a_supervisor_says_how_to_start_it_and_names_no_path() {
+        let home = std::env::temp_dir().join(format!("dtmb-open-{}", std::process::id()));
+        let layout = Layout::for_home(&home);
+        let shared = Mutex::new(Shared::default());
+        let yielded = std::cell::Cell::new(false);
+        open(
+            &layout,
+            &shared,
+            std::path::Path::new("/tmp/secret-project/notes.md"),
+            &|_| yielded.set(true),
+        );
+        // No supervisor, no browser to hand the activation to.
+        assert!(!yielded.get());
+        let notices = std::mem::take(&mut lock(&shared).notices);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].body.contains("`devtab start`"));
+        assert!(!notices[0].body.contains("secret-project"));
     }
 }

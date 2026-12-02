@@ -2181,6 +2181,33 @@ fn menubar_status(layout: &Layout) {
             |p| layout.display(&p)
         )
     );
+    println!("shortcut     {}", menu_bar_shortcut(layout));
+}
+
+/// The menu bar program's shortcut of Open File as its settings file sets it, in words.
+fn menu_bar_shortcut(layout: &Layout) -> String {
+    use devtab_companion_api::menubar::{DEFAULT_OPEN_FILE, MenuBarSettings, Shortcut};
+    match MenuBarSettings::read(&layout.menu_bar_settings()) {
+        Ok(settings) => match settings.open_file {
+            Shortcut::Default => format!(
+                "{} ({DEFAULT_OPEN_FILE}), the default: Open File in DevTab.Dev…",
+                DEFAULT_OPEN_FILE.symbols()
+            ),
+            Shortcut::Set(chord) => {
+                format!("{} ({chord}): Open File in DevTab.Dev…", chord.symbols())
+            }
+            Shortcut::Off => "none (cleared in Settings)".to_owned(),
+            Shortcut::Unreadable(raw) => format!(
+                "none: {raw:?} in {} is not a shortcut (Settings records one)",
+                layout.display(&layout.menu_bar_settings())
+            ),
+        },
+        Err(e) => format!(
+            "the default, because {} cannot be read: {}",
+            layout.display(&layout.menu_bar_settings()),
+            e.0
+        ),
+    }
 }
 
 #[allow(clippy::unnecessary_wraps)] // every command returns `Done`
