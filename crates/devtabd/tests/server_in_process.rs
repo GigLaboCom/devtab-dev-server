@@ -147,7 +147,11 @@ fn main() {
 
     // Inside: the server as `devtabd` starts it.
     let manager = ServerManager::new(
-        devtabd::server::in_process(layout.server_home(), Arc::new(devtabd::clock::SystemClock)),
+        devtabd::server::in_process(
+            layout.server_home(),
+            devtab_server_client::setup::NewLineEnds::Lf,
+            Arc::new(devtabd::clock::SystemClock),
+        ),
         Arc::new(|_, _| {}),
     );
     manager.start();

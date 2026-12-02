@@ -5,6 +5,12 @@
 //! project, so a project whose layer changes any of these is not opened (and not reopened) until the person removes
 //! the keys; the reason is in `companion.state.problems` and `devtab doctor`. `.openidea/workspace.json` (a
 //! workspace with other roots) is refused the same way.
+//!
+//! The line ends of new files are the exception (D60): a project's own `editor.codeStyle.lineSeparator` is stronger
+//! than the companion's `[server] line_separator`, as a project's settings are in an editor, so the layer may name
+//! any of the companion's values (`lf`, `crlf`, `system` — the server takes `system` as CRLF on Windows only, as the
+//! companion does). It touches only files the server creates or finds empty, never the line ends of a file with
+//! text. Any other value (`cr`, a typo the server would read as `system`) is refused.
 
 use std::path::Path;
 use toml::Value;
@@ -56,9 +62,10 @@ const WATCHED: &[Watched] = &[
         path: &["editor", "codeStyle", "editorconfig"],
         default: Some(|v| v.as_bool() == Some(false)),
     },
+    // Not a default but every value the companion's own setting has: the project's choice is stronger (D60).
     Watched {
         path: &["editor", "codeStyle", "lineSeparator"],
-        default: Some(|v| matches!(v.as_str(), Some("system" | "lf"))),
+        default: Some(|v| matches!(v.as_str(), Some("lf" | "crlf" | "system"))),
     },
     Watched {
         path: &["editor", "encodings"],
@@ -115,6 +122,28 @@ pub fn check(root: &Path) -> Result<(), LayerRefused> {
     keys_changed(&text)
 }
 
+/// The line ends of new files the layer of the project at `root` names (`editor.codeStyle.lineSeparator`: `lf`,
+/// `crlf` or `system`); `None` when it names none, or the layer is missing or cannot be read — a layer that
+/// [`check`] refuses keeps the project from being opened anyway.
+pub fn line_separator(root: &Path) -> Option<devtab_companion_api::admin::LineSeparator> {
+    use devtab_companion_api::admin::LineSeparator;
+    let file = root.join(".openidea/settings.toml");
+    let meta = std::fs::symlink_metadata(&file).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_LAYER_BYTES {
+        return None;
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut crate::sys::open_read_nofollow(&file).ok()?, &mut text)
+        .ok()?;
+    let table = text.parse::<toml::Table>().ok()?;
+    let value = table
+        .get("editor")?
+        .get("codeStyle")?
+        .get("lineSeparator")?
+        .as_str()?;
+    LineSeparator::ALL.into_iter().find(|l| l.as_str() == value)
+}
+
 /// The watched keys a layer's text changes; refused when the text does not parse (the server might read it).
 pub fn keys_changed(text: &str) -> Result<(), LayerRefused> {
     let Ok(table) = text.parse::<toml::Table>() else {
@@ -155,6 +184,16 @@ mod tests {
             keys_changed("[editor.codeStyle]\neditorconfig = false\nlineSeparator = \"lf\"\n")
                 .is_ok()
         );
+        // The line ends of new files: the project's choice among the companion's values is stronger (D60).
+        for value in ["lf", "crlf", "system"] {
+            assert!(
+                keys_changed(&format!(
+                    "[editor.codeStyle]\nlineSeparator = \"{value}\"\n"
+                ))
+                .is_ok(),
+                "{value}"
+            );
+        }
         for (text, key) in [
             (
                 "[files]\nlocalHistoryMaxMb = 1\n",
@@ -171,7 +210,15 @@ mod tests {
                 "editor.codeStyle.editorconfig",
             ),
             (
-                "[editor.codeStyle]\nlineSeparator = \"crlf\"\n",
+                "[editor.codeStyle]\nlineSeparator = \"cr\"\n",
+                "editor.codeStyle.lineSeparator",
+            ),
+            (
+                "[editor.codeStyle]\nlineSeparator = \"CRLF\"\n",
+                "editor.codeStyle.lineSeparator",
+            ),
+            (
+                "editor.codeStyle.lineSeparator = true\n",
                 "editor.codeStyle.lineSeparator",
             ),
             (
@@ -183,5 +230,35 @@ mod tests {
             assert!(why.contains(key), "{text:?}: {why}");
         }
         assert!(keys_changed("not toml [").is_err());
+    }
+
+    #[test]
+    fn the_layer_s_line_ends_are_read_when_it_names_one_of_the_companion_s() {
+        use devtab_companion_api::admin::LineSeparator;
+        let root = std::env::temp_dir().join(format!("devtabd-layer-eol-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".openidea")).unwrap();
+        assert_eq!(line_separator(&root), None);
+        for (text, want) in [
+            (
+                "[editor.codeStyle]\nlineSeparator = \"crlf\"\n",
+                Some(LineSeparator::Crlf),
+            ),
+            (
+                "editor.codeStyle.lineSeparator = \"system\"\n",
+                Some(LineSeparator::System),
+            ),
+            (
+                "[editor.codeStyle]\nlineSeparator = \"lf\"\n",
+                Some(LineSeparator::Lf),
+            ),
+            ("[editor.codeStyle]\nlineSeparator = \"cr\"\n", None),
+            ("[editor.codeStyle]\neditorconfig = false\n", None),
+            ("not toml [", None),
+        ] {
+            std::fs::write(root.join(".openidea/settings.toml"), text).unwrap();
+            assert_eq!(line_separator(&root), want, "{text}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

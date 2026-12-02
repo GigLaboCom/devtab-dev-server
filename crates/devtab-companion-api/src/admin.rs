@@ -157,6 +157,12 @@ pub enum AdminRequest {
         #[serde(default)]
         git: Option<ServerGit>,
     },
+    /// Show the line ends the server gives new files, or set them from the next start (`devtab server
+    /// line-separator`).
+    ServerLineSeparator {
+        #[serde(default)]
+        line_separator: Option<LineSeparator>,
+    },
     /// Find the browsers, their profiles holding the extension and the profile an opening would start
     /// (`devtab browser detect`). Reads only what `docs/security.md` "Starting the browser" names.
     BrowserDetect,
@@ -804,6 +810,65 @@ pub struct ServerGitShown {
     /// Why this `devtabd` did not start its server (`devtab-git` asked for and missing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    pub changed: bool,
+}
+
+/// The line ends of the files the server creates (`[server] line_separator`, `devtab server line-separator`, D60):
+/// written into the server's settings when `devtabd` starts it, so a change takes effect at the next start. Only new
+/// files: a file that exists keeps its own line ends through every save. The project's `.editorconfig`,
+/// `.gitattributes` and settings layer (`.openidea/settings.toml`, `editor.codeStyle.lineSeparator`) are stronger, in
+/// this order (`devtabd::line_ends`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LineSeparator {
+    /// LF on every system, as the page sends text. The default.
+    #[default]
+    Lf,
+    /// CRLF on every system.
+    Crlf,
+    /// The system's own: LF on macOS and Linux, CRLF on Windows.
+    System,
+}
+
+impl LineSeparator {
+    /// Every value, in the order of the help.
+    pub const ALL: [LineSeparator; 3] = [
+        LineSeparator::Lf,
+        LineSeparator::Crlf,
+        LineSeparator::System,
+    ];
+
+    /// The value in `config.toml` and on the command line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LineSeparator::Lf => "lf",
+            LineSeparator::Crlf => "crlf",
+            LineSeparator::System => "system",
+        }
+    }
+
+    /// Whether a new file gets CRLF on a system (`windows`: whether it is Windows; `cfg!(windows)` for this one).
+    /// The tests ask for the other system too.
+    pub fn crlf_on(self, windows: bool) -> bool {
+        match self {
+            LineSeparator::Lf => false,
+            LineSeparator::Crlf => true,
+            LineSeparator::System => windows,
+        }
+    }
+}
+
+/// `server-line-separator`: what `config.toml` says (from the next start), what this `devtabd` gave its server when
+/// it started it, and whether the request changed the setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineSeparatorShown {
+    pub setting: LineSeparator,
+    /// What `config.toml` said before the request (the same as `setting` when nothing changed).
+    pub before: LineSeparator,
+    /// Absent when the supervisor was not started as `devtabd` (the tests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<LineSeparator>,
     pub changed: bool,
 }
 

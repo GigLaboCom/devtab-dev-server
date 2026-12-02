@@ -9,6 +9,33 @@ use std::path::{Path, PathBuf};
 /// The fixed `PATH` of the server.
 pub const SERVER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
+/// The line ends of the files the server creates, as the companion names them in the server's settings
+/// (`lineSeparator`). The companion's setting `[server] line_separator` decides it, `system` resolved by the companion
+/// itself (`LineSeparator::crlf_on` in `devtab-companion-api`): the server is never left to pick the system's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NewLineEnds {
+    /// LF, as the page sends text. The default.
+    #[default]
+    Lf,
+    /// CRLF.
+    Crlf,
+}
+
+impl NewLineEnds {
+    /// `crlf` or not.
+    pub fn crlf(crlf: bool) -> Self {
+        if crlf { Self::Crlf } else { Self::Lf }
+    }
+
+    /// The value of `lineSeparator` in the server's settings.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "lf",
+            Self::Crlf => "crlf",
+        }
+    }
+}
+
 /// The server's own settings (`<server home>/config/settings.toml`), written before every start; the companion owns
 /// that folder, and a change made there by hand is overwritten.
 ///
@@ -17,15 +44,27 @@ pub const SERVER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 /// file under `end_of_line = lf` reads as `lf` and is written back with LF, a file in a project below a folder
 /// whose `.editorconfig` says `crlf` gets CRLF, and new files get the `charset` BOM (`tests/editorconfig.rs` shows
 /// it). A save must keep the file's own line ends and encoding, so the server keeps what it finds in the file; new
-/// files are UTF-8 without a byte order mark, with LF.
-pub const SERVER_SETTINGS: &str = "\
+/// files are UTF-8 without a byte order mark.
+///
+/// The line ends of new files are always named (`line_ends`): the server's own default is the system's, CRLF on
+/// Windows. The server takes them only for a file it creates or finds empty; a file with text keeps its own. A
+/// project's settings layer (`.openidea/settings.toml`) naming `lineSeparator` is stronger, as the server merges it
+/// over these; the supervisor decides each new file's line ends itself (`.editorconfig` and `.gitattributes` first,
+/// `devtabd::line_ends`) and tells the server when they differ.
+pub fn server_settings(line_ends: NewLineEnds) -> String {
+    format!(
+        "\
 # Written by the DevTab.Dev companion before it starts the server; changes here are overwritten.
 [editor.codeStyle]
 editorconfig = false
-";
+lineSeparator = \"{}\"
+",
+        line_ends.as_str()
+    )
+}
 
-/// Writes [`SERVER_SETTINGS`] into the server's state folder (created as needed).
-pub fn prepare_home(server_home: &Path) -> std::io::Result<()> {
+/// Writes [`server_settings`] with `line_ends` into the server's state folder (created as needed).
+pub fn prepare_home(server_home: &Path, line_ends: NewLineEnds) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt;
     let config = server_home.join("config");
@@ -39,7 +78,7 @@ pub fn prepare_home(server_home: &Path) -> std::io::Result<()> {
             .truncate(true)
             .mode(0o600)
             .open(&tmp)?;
-        f.write_all(SERVER_SETTINGS.as_bytes())?;
+        f.write_all(server_settings(line_ends).as_bytes())?;
     }
     std::fs::rename(tmp, file)
 }
@@ -88,17 +127,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_server_s_settings_turn_editorconfig_off_and_are_rewritten() {
+    fn the_server_s_settings_turn_editorconfig_off_name_the_line_ends_and_are_rewritten() {
         let dir = std::env::temp_dir().join(format!("devtab-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        prepare_home(&dir).unwrap();
         let file = dir.join("config/settings.toml");
-        std::fs::write(&file, "[editor.codeStyle]\neditorconfig = true\n").unwrap();
-        prepare_home(&dir).unwrap();
-        let table: toml::Table = toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let read =
+            || -> toml::Table { toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap() };
+        prepare_home(&dir, NewLineEnds::Lf).unwrap();
+        std::fs::write(
+            &file,
+            "[editor.codeStyle]\neditorconfig = true\nlineSeparator = \"system\"\n",
+        )
+        .unwrap();
+        for (ends, value) in [(NewLineEnds::Crlf, "crlf"), (NewLineEnds::Lf, "lf")] {
+            prepare_home(&dir, ends).unwrap();
+            let table = read();
+            assert_eq!(
+                table["editor"]["codeStyle"]["editorconfig"],
+                toml::Value::Boolean(false)
+            );
+            assert_eq!(
+                table["editor"]["codeStyle"]["lineSeparator"],
+                toml::Value::String(value.into())
+            );
+        }
+        assert_eq!(NewLineEnds::default(), NewLineEnds::Lf);
         assert_eq!(
-            table["editor"]["codeStyle"]["editorconfig"],
-            toml::Value::Boolean(false)
+            (NewLineEnds::crlf(true), NewLineEnds::crlf(false)),
+            (NewLineEnds::Crlf, NewLineEnds::Lf)
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

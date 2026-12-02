@@ -6,7 +6,8 @@
 //! as running code — never a path or a content.
 //!
 //! The server writes (`doc_save` keeps the file's encoding, byte order mark and line ends — the companion turns
-//! `EditorConfig` off for it, see `setup::SERVER_SETTINGS`); the supervisor never writes into a project itself. It
+//! `EditorConfig` off for it, see `setup::server_settings`; a new or empty file gets the line ends
+//! `crate::line_ends` decides, D60); the supervisor never writes into a project itself. It
 //! does not delete through the server either: `file.delete` goes to the Trash through `policy::delete`, or nowhere.
 
 use super::files::{binary, read_bytes, too_large};
@@ -22,6 +23,7 @@ use devtab_companion_api::methods::{
     CreateParams, Created, DeleteParams, Deleted, PathParams, RenameParams, SaveParams, SaveReason,
     Saved, Written,
 };
+use devtab_server_client::commands::LineEnding;
 use devtab_server_client::types::{DocumentInfo, Probe};
 use devtab_server_client::{AbsPath, Command, ServerError};
 use serde_json::{Value, json};
@@ -192,6 +194,22 @@ impl<'a> OpenDoc<'a> {
     }
 }
 
+impl OpenDoc<'_> {
+    /// Tells the server the line ends the save of this new or empty document writes (`crate::line_ends`, D60), when
+    /// they are not the ones it opened it with.
+    fn set_line_ends(&self, ends: LineEnding) -> Result<(), ErrorBody> {
+        if LineEnding::from_server(&self.info.line_ending) == Some(ends) {
+            return Ok(());
+        }
+        self.call
+            .invoke(&Command::DocSetLineEnding {
+                doc: self.info.id,
+                line_ending: ends,
+            })
+            .map(drop)
+    }
+}
+
 impl Drop for OpenDoc<'_> {
     fn drop(&mut self) {
         let _ = self.call.invoke(&Command::DocClose { doc: self.info.id });
@@ -277,6 +295,7 @@ fn text_bytes(call: &Call, abs: &AbsPath) -> Result<Vec<u8>, ErrorBody> {
 }
 
 /// `file.save`: the text of a file, if the file on disk is still the version `baseHash` names.
+#[allow(clippy::too_many_lines)] // the save's checks, in their order
 pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: SaveParams = params(raw)?;
     check_hash("baseHash", &p.base_hash)?;
@@ -346,6 +365,10 @@ pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             )
             .map_err(|_| store_failed(call))?;
     }
+    // An empty file has no line ends of its own: it gets those of a new file (D60).
+    let new_ends = before
+        .is_empty()
+        .then(|| crate::line_ends::for_new_file(sup, project, target.abs.as_path(), &target.rel).0);
     doc.replace_and_save(&text, || {
         // The last look before the server writes: the file is still what was compared and copied, still a plain
         // file. What changes after this look and before the server's rename is the remaining race (§10.3, п. 6).
@@ -353,7 +376,7 @@ pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         let same_file = std::fs::symlink_metadata(target.abs.as_path())
             .is_ok_and(|m| m.file_type().is_file() && (m.dev(), m.ino()) == target.id);
         if last == before && same_file {
-            Ok(())
+            new_ends.map_or(Ok(()), |ends| doc.set_line_ends(ends))
         } else {
             Err(conflict(&current))
         }
@@ -416,11 +439,13 @@ pub fn create(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         return Err(written_outside(call));
     }
     if !text.is_empty() {
+        let (ends, _) =
+            crate::line_ends::for_new_file(sup, project, target.abs.as_path(), &target.rel);
         let doc = OpenDoc::open(call, &target.abs)?;
         if !doc.info.text.is_empty() {
             return Err(conflict(&text_hash(&doc.info.text)));
         }
-        doc.replace_and_save(&text, || Ok(()))?;
+        doc.replace_and_save(&text, || doc.set_line_ends(ends))?;
         drop(doc);
         if !written_inside(&project.root, &target.abs, Kind::File) {
             return Err(written_outside(call));
@@ -541,8 +566,8 @@ pub fn restore_over(
     Ok((new_hash, before_point))
 }
 
-/// `history.restore` of a file that is gone: created again with its folders (UTF-8, LF, as `file.create`), then
-/// given the version's text. Returns the new text's hash.
+/// `history.restore` of a file that is gone: created again with its folders (UTF-8, the line ends of new files, as
+/// `file.create`), then given the version's text. Returns the new text's hash.
 pub fn restore_new(
     call: &Call,
     project: &ProjectCtx,
@@ -563,11 +588,13 @@ pub fn restore_new(
         return Err(written_outside(call));
     }
     if !text.is_empty() {
+        let (ends, _) =
+            crate::line_ends::for_new_file(sup, project, target.abs.as_path(), &target.rel);
         let doc = OpenDoc::open(call, &target.abs)?;
         if !doc.info.text.is_empty() {
             return Err(conflict(&text_hash(&doc.info.text)));
         }
-        doc.replace_and_save(&text, || Ok(()))?;
+        doc.replace_and_save(&text, || doc.set_line_ends(ends))?;
         drop(doc);
         if !written_inside(&project.root, &target.abs, Kind::File) {
             return Err(written_outside(call));

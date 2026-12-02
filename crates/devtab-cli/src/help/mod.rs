@@ -39,7 +39,8 @@ Commands by group:
   Scratches:        scratch new, scratch list, scratch open, scratch path, scratch dir
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, browser open, integrate
-  Running:          start, stop, status, pause, resume, resume-requests, server git
+  Running:          start, stop, status, pause, resume, resume-requests, server git,
+                    server line-separator
   Menu bar:         menubar on, menubar off, menubar status
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
@@ -564,22 +565,27 @@ Examples:
 
 Exit codes: 0 running; 4 not running.";
 
-pub const SERVER_ABOUT: &str = "The OpenIDEA server inside the companion: how it runs git";
+pub const SERVER_ABOUT: &str =
+    "The OpenIDEA server inside the companion: how it runs git, the line ends of new files";
 
 pub const SERVER_LONG: &str = "\
 The companion runs the pinned OpenIDEA server inside devtabd, in its restricted mode (`devtab status --verbose` shows \
-its version and commit). This command sets how that server runs git.
+its version and commit). These commands set how that server runs git and the line ends of the files it creates.
 
-  devtab server git   whether the server runs git through devtab-git (the default) or directly
+  devtab server git              whether the server runs git through devtab-git (the default) or directly
+  devtab server line-separator   the line ends of new files: lf (the default), crlf or system
 
-What changes on this machine: `git --use` writes `[server] git` in config.toml.
+What changes on this machine: `git --use` writes `[server] git` in config.toml, `line-separator --use` writes \
+`[server] line_separator`. Both take effect when the companion starts again.
 
-To undo: `devtab server git --use devtab-git` (the default), then restart the companion.";
+To undo: `devtab server git --use devtab-git`, `devtab server line-separator --use lf` (the defaults), then restart \
+the companion.";
 
 pub const SERVER_AFTER: &str = "\
 Examples:
   $ devtab server git
   $ devtab server git --use direct
+  $ devtab server line-separator --use crlf
 
 Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.";
 
@@ -618,6 +624,56 @@ Examples:
 
 Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.";
 
+pub const SERVER_LINE_SEPARATOR_ABOUT: &str =
+    "Choose the line ends of the files the page creates: LF, CRLF or the system's";
+
+pub const SERVER_LINE_SEPARATOR_LONG: &str = "\
+The page sends text with LF line ends. A file that exists keeps its own line ends through every save, whatever this \
+setting says; the setting decides the line ends of a file the server creates — `file.create` from the page, a file \
+restored from history after it was deleted — and of an empty file the page writes text into.
+
+  lf       LF on every system (the default)
+  crlf     CRLF on every system
+  system   the system's own: LF on macOS and Linux, CRLF on Windows
+
+The project's own settings are stronger, in this order — the first that has a say decides:
+
+  1. .editorconfig       `end_of_line` of the sections that match the file (in its folder and the folders above, \
+up to `root = true`)
+  2. .gitattributes      `eol=crlf` or `eol=lf` for the file's path; `text` or `text=auto` without `eol` is the \
+system's line ends (git's own answer, `git check-attr`)
+  3. the project layer   `editor.codeStyle.lineSeparator` in the project's .openidea/settings.toml: lf, crlf or system
+  4. this setting
+
+Different line ends by kind of file (`*.bat` with CRLF, `*.sh` with LF) come only from .editorconfig or \
+.gitattributes, which match paths. Your own git settings `core.autocrlf` and `core.eol` are not read: git applies them \
+when you commit or check out, not to the file the page makes.
+
+The companion writes the setting into its server's settings when it starts the server: a change takes effect after \
+`devtab stop` and `devtab start`, and the command says so. Without --use it prints the setting and what the running \
+companion gives new files. `devtab doctor` shows it too.
+
+What changes on this machine: `[server] line_separator` in config.toml.
+
+To undo: run it again with the value it had (the command prints it), then restart the companion.";
+
+pub const SERVER_LINE_SEPARATOR_AFTER: &str = "\
+Examples:
+  New files with CRLF, from the next start:
+  $ devtab server line-separator --use crlf
+  $ devtab stop && devtab start
+
+  The system's line ends (CRLF on Windows only):
+  $ devtab server line-separator --use system
+
+  LF again (the default):
+  $ devtab server line-separator --use lf
+
+  Print the setting:
+  $ devtab server line-separator
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.";
+
 pub const DOCTOR_ABOUT: &str =
     "Check the installation and the running companion, and say what to fix";
 
@@ -628,7 +684,8 @@ Checks, and prints one line per check (ok, warn or fail):
 warning);
   - the relay and the supervisor binaries;
   - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the server's state, \
-version and commit, that the server trusts nothing, whether sandboxed processes can be recognised, that this version \
+version and commit, the line ends of new files (`devtab server line-separator`), that the server trusts nothing, \
+whether sandboxed processes can be recognised, that this version \
 has no confirmation window, whether writing is paused (and by whom), whether the page's requests are off, the captured environment, trusted folders that \
 moved, each project's state, class and volume.
 

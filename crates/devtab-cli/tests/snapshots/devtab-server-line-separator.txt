@@ -1,0 +1,61 @@
+The page sends text with LF line ends. A file that exists keeps its own line ends through every
+save, whatever this setting says; the setting decides the line ends of a file the server creates —
+`file.create` from the page, a file restored from history after it was deleted — and of an empty
+file the page writes text into.
+
+  lf       LF on every system (the default)
+  crlf     CRLF on every system
+  system   the system's own: LF on macOS and Linux, CRLF on Windows
+
+The project's own settings are stronger, in this order — the first that has a say decides:
+
+  1. .editorconfig       `end_of_line` of the sections that match the file (in its folder and the
+  folders above, up to `root = true`)
+  2. .gitattributes      `eol=crlf` or `eol=lf` for the file's path; `text` or `text=auto` without
+  `eol` is the system's line ends (git's own answer, `git check-attr`)
+  3. the project layer   `editor.codeStyle.lineSeparator` in the project's .openidea/settings.toml:
+  lf, crlf or system
+  4. this setting
+
+Different line ends by kind of file (`*.bat` with CRLF, `*.sh` with LF) come only from .editorconfig
+or .gitattributes, which match paths. Your own git settings `core.autocrlf` and `core.eol` are not
+read: git applies them when you commit or check out, not to the file the page makes.
+
+The companion writes the setting into its server's settings when it starts the server: a change
+takes effect after `devtab stop` and `devtab start`, and the command says so. Without --use it
+prints the setting and what the running companion gives new files. `devtab doctor` shows it too.
+
+What changes on this machine: `[server] line_separator` in config.toml.
+
+To undo: run it again with the value it had (the command prints it), then restart the companion.
+
+Usage: devtab server line-separator [OPTIONS]
+
+Options:
+      --use <ENDS>
+          The line ends of the files the page creates, from the companion's next start: `lf`, `crlf`
+          or `system`; without it, print the setting
+
+          Possible values:
+          - lf:     LF on every system, as the page sends text (the default)
+          - crlf:   CRLF on every system
+          - system: The system's own: LF on macOS and Linux, CRLF on Windows
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  New files with CRLF, from the next start:
+  $ devtab server line-separator --use crlf
+  $ devtab stop && devtab start
+
+  The system's line ends (CRLF on Windows only):
+  $ devtab server line-separator --use system
+
+  LF again (the default):
+  $ devtab server line-separator --use lf
+
+  Print the setting:
+  $ devtab server line-separator
+
+Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.

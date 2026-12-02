@@ -2112,6 +2112,7 @@ dependencies = [
  "devtab-server",
  "devtab-server-client",
  "gix",
+ "ide-workspace",
  "libc",
  "ruzstd",
  "serde",

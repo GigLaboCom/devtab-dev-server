@@ -4,7 +4,7 @@
 //! [`ServerEnv`] and nothing else, `/` as its folder, and only file descriptors 0–2.
 
 use crate::rpc::Client;
-use crate::setup::{ServerEnv, prepare_home};
+use crate::setup::{NewLineEnds, ServerEnv, prepare_home};
 use serde_json::Value;
 use std::fs::File;
 use std::path::Path;
@@ -16,7 +16,8 @@ pub struct Running {
     pub client: Client,
 }
 
-/// Writes the server's settings into its state folder, then starts `<program> --stdio` with stderr to `stderr_log`.
+/// Writes the server's settings into its state folder (new files with the default line ends, LF), then starts
+/// `<program> --stdio` with stderr to `stderr_log`.
 pub fn spawn(
     program: &Path,
     env: &ServerEnv,
@@ -25,7 +26,7 @@ pub fn spawn(
     on_close: Box<dyn FnOnce() + Send>,
 ) -> std::io::Result<Running> {
     std::fs::create_dir_all(&env.server_home)?;
-    prepare_home(&env.server_home)?;
+    prepare_home(&env.server_home, NewLineEnds::default())?;
     let stderr = open_log(stderr_log)?;
     let mut command = child_command(program, &env.vars(), stderr);
     command.arg("--stdio");

@@ -758,6 +758,15 @@ direct\:"The server runs git itself\: a descriptor the companion is opening at t
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(line-separator)
+_arguments "${_arguments_options[@]}" : \
+'--use=[The line ends of the files the page creates, from the companion'\''s next start\: \`lf\`, \`crlf\` or \`system\`; without it, print the setting]:ENDS:((lf\:"LF on every system, as the page sends text (the default)"
+crlf\:"CRLF on every system"
+system\:"The system'\''s own\: LF on macOS and Linux, CRLF on Windows"))' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_devtab__subcmd__server__subcmd__help_commands" \
@@ -771,6 +780,10 @@ _arguments "${_arguments_options[@]}" : \
         curcontext="${curcontext%:*:*}:devtab-server-help-command-$line[1]:"
         case $line[1] in
             (git)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(line-separator)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1293,6 +1306,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(line-separator)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
         esac
     ;;
 esac
@@ -1419,7 +1436,7 @@ _devtab_commands() {
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
 'menubar:The companion'\''s icon in the menu bar\: its state, Open DevTab.Dev, open a file, pause, the logs, settings, notifications' \
-'server:The OpenIDEA server inside the companion\: how it runs git' \
+'server:The OpenIDEA server inside the companion\: how it runs git, the line ends of new files' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -1666,7 +1683,7 @@ _devtab__subcmd__help_commands() {
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
 'menubar:The companion'\''s icon in the menu bar\: its state, Open DevTab.Dev, open a file, pause, the logs, settings, notifications' \
-'server:The OpenIDEA server inside the companion\: how it runs git' \
+'server:The OpenIDEA server inside the companion\: how it runs git, the line ends of new files' \
 'status:Show whether the companion and its server run, and how many projects it has' \
 'doctor:Check the installation and the running companion, and say what to fix' \
 'journal:Print the companion'\''s action journal (no paths, no contents)' \
@@ -2036,6 +2053,7 @@ _devtab__subcmd__help__subcmd__secrets__subcmd__list_commands() {
 _devtab__subcmd__help__subcmd__server_commands() {
     local commands; commands=(
 'git:Choose whether the server runs git through devtab-git or directly' \
+'line-separator:Choose the line ends of the files the page creates\: LF, CRLF or the system'\''s' \
     )
     _describe -t commands 'devtab help server commands' commands "$@"
 }
@@ -2043,6 +2061,11 @@ _devtab__subcmd__help__subcmd__server_commands() {
 _devtab__subcmd__help__subcmd__server__subcmd__git_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help server git commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__server__subcmd__line-separator_commands] )) ||
+_devtab__subcmd__help__subcmd__server__subcmd__line-separator_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help server line-separator commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__start_commands] )) ||
 _devtab__subcmd__help__subcmd__start_commands() {
@@ -2535,6 +2558,7 @@ _devtab__subcmd__secrets__subcmd__list_commands() {
 _devtab__subcmd__server_commands() {
     local commands; commands=(
 'git:Choose whether the server runs git through devtab-git or directly' \
+'line-separator:Choose the line ends of the files the page creates\: LF, CRLF or the system'\''s' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab server commands' commands "$@"
@@ -2548,6 +2572,7 @@ _devtab__subcmd__server__subcmd__git_commands() {
 _devtab__subcmd__server__subcmd__help_commands() {
     local commands; commands=(
 'git:Choose whether the server runs git through devtab-git or directly' \
+'line-separator:Choose the line ends of the files the page creates\: LF, CRLF or the system'\''s' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab server help commands' commands "$@"
@@ -2561,6 +2586,16 @@ _devtab__subcmd__server__subcmd__help__subcmd__git_commands() {
 _devtab__subcmd__server__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'devtab server help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__server__subcmd__help__subcmd__line-separator_commands] )) ||
+_devtab__subcmd__server__subcmd__help__subcmd__line-separator_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab server help line-separator commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__server__subcmd__line-separator_commands] )) ||
+_devtab__subcmd__server__subcmd__line-separator_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab server line-separator commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__start_commands] )) ||
 _devtab__subcmd__start_commands() {

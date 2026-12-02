@@ -2,17 +2,18 @@
 .el .ds Aq '
 .TH devtab-server 1  "devtab-server " 
 .SH NAME
-devtab\-server \- The OpenIDEA server inside the companion: how it runs git
+devtab\-server \- The OpenIDEA server inside the companion: how it runs git, the line ends of new files
 .SH SYNOPSIS
 \fBdevtab server\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
-The companion runs the pinned OpenIDEA server inside devtabd, in its restricted mode (`devtab status \-\-verbose` shows its version and commit). This command sets how that server runs git.
+The companion runs the pinned OpenIDEA server inside devtabd, in its restricted mode (`devtab status \-\-verbose` shows its version and commit). These commands set how that server runs git and the line ends of the files it creates.
 .PP
-  devtab server git   whether the server runs git through devtab\-git (the default) or directly
+  devtab server git              whether the server runs git through devtab\-git (the default) or directly
+  devtab server line\-separator   the line ends of new files: lf (the default), crlf or system
 .PP
-What changes on this machine: `git \-\-use` writes `[server] git` in config.toml.
+What changes on this machine: `git \-\-use` writes `[server] git` in config.toml, `line\-separator \-\-use` writes `[server] line_separator`. Both take effect when the companion starts again.
 .PP
-To undo: `devtab server git \-\-use devtab\-git` (the default), then restart the companion.
+To undo: `devtab server git \-\-use devtab\-git`, `devtab server line\-separator \-\-use lf` (the defaults), then restart the companion.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -22,11 +23,15 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 devtab\-server\-git(1)
 Choose whether the server runs git through devtab\-git or directly
 .TP
+devtab\-server\-line\-separator(1)
+Choose the line ends of the files the page creates: LF, CRLF or the system\*(Aqs
+.TP
 devtab\-server\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH EXTRA
 Examples:
   $ devtab server git
   $ devtab server git \-\-use direct
+  $ devtab server line\-separator \-\-use crlf
 
 Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.

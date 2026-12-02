@@ -23,6 +23,7 @@ pub mod env;
 pub mod git;
 pub mod integration;
 pub mod journal;
+pub mod line_ends;
 pub mod links;
 pub mod logging;
 pub mod open_files;
@@ -45,7 +46,7 @@ use crate::server::{EXIT_SERVER_FAILED, Failure, ServerApi, ServerManager};
 use crate::server_git::ServerGitStart;
 use crate::state::Supervisor;
 use devtab_companion_api::layout::Layout;
-use devtab_server_client::setup::ServerEnv;
+use devtab_server_client::setup::{NewLineEnds, ServerEnv};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -80,6 +81,36 @@ impl Startup {
     }
 }
 
+/// The line ends the server gives new files on this system for the setting `[server] line_separator` (D60): `system`
+/// is resolved here, never by the server.
+pub fn new_line_ends(setting: devtab_companion_api::admin::LineSeparator) -> NewLineEnds {
+    new_line_ends_on(setting, cfg!(windows))
+}
+
+/// [`new_line_ends`] on Windows (`windows`) or on macOS and Linux: the tests ask for the other system too.
+pub fn new_line_ends_on(
+    setting: devtab_companion_api::admin::LineSeparator,
+    windows: bool,
+) -> NewLineEnds {
+    NewLineEnds::crlf(setting.crlf_on(windows))
+}
+
+/// The server inside this process, given the line ends of new files of `[server] line_separator` as `devtabd`
+/// started (said in the debug log).
+fn in_process_server(
+    layout: &Layout,
+    line_separator: devtab_companion_api::admin::LineSeparator,
+    clock: Arc<dyn Clock>,
+) -> server::Starter {
+    let ends = new_line_ends(line_separator);
+    tracing::info!(
+        "the server gives new files {} line ends ([server] line_separator = \"{}\")",
+        ends.as_str().to_ascii_uppercase(),
+        line_separator.as_str()
+    );
+    server::in_process(layout.server_home(), ends, clock)
+}
+
 /// Keeps the environment `devtabd` was started with (`env::inherited`) and replaces the process's own with the
 /// server's ([`server_env`], with `git` as `OPENIDEA_GIT`): the server inside the process reads it and passes it on
 /// to every program it starts, which so see what a separate server process saw. First thing in `main`, while the
@@ -108,8 +139,9 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     let sockets = sockets::bind(layout).map_err(|e| format!("cannot bind the sockets: {e}"))?;
     let slot: Arc<OnceLock<Weak<Supervisor>>> = Arc::new(OnceLock::new());
     let events_slot = slot.clone();
+    let line_separator = config.server.line_separator;
     let manager = ServerManager::new(
-        server::in_process(layout.server_home(), clock.clone()),
+        in_process_server(layout, line_separator, clock.clone()),
         Arc::new(move |window, event| {
             if let Some(sup) = events_slot.get().and_then(Weak::upgrade) {
                 api::events::on_server_event(&sup, window.as_deref(), &event);
@@ -137,6 +169,7 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     }
     sup.set_open_helpers(peer::helpers_next_to_me());
     sup.set_server_git(server_git.clone());
+    sup.set_server_line_separator(line_separator);
     sup.set_login_shell(env::capture::login_shell());
     if let Some(problem) = config_problem {
         tracing::warn!("config.toml was not used; starting without projects");

@@ -20,8 +20,9 @@ use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    LogShown, MenuBarState, Notice, OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom,
-    SecretPattern, SecretsShown, ServerGit, ServerGitShown, Status,
+    LineSeparator, LineSeparatorShown, LogShown, MenuBarState, Notice, OpenFileLine, PauseShown,
+    PausedLine, ProjectLine, SecretFrom, SecretPattern, SecretsShown, ServerGit, ServerGitShown,
+    Status,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use devtab_companion_api::scratch::{
@@ -285,6 +286,13 @@ pub fn handle(
                 note = Some((None, None, result.clone()));
             }
             ("server-git", answer)
+        }
+        AdminRequest::ServerLineSeparator { line_separator } => {
+            let answer = server_line_separator(sup, *line_separator);
+            if let AdminResponse::Ok { result } = &answer {
+                note = Some((None, None, result.clone()));
+            }
+            ("server-line-separator", answer)
         }
         AdminRequest::BrowserDetect => ("browser-detect", ok(sup.browser_detect())),
         AdminRequest::BrowserShow => ("browser-show", ok(sup.browser_shown(false, Vec::new()))),
@@ -918,6 +926,37 @@ fn server_git(sup: &Supervisor, git: Option<ServerGit>) -> AdminResponse {
     })
 }
 
+/// `devtab server line-separator [--use lf|crlf|system]`: writes `[server] line_separator`; the running server keeps
+/// the line ends it was started with (its settings are written once, when it starts).
+fn server_line_separator(sup: &Supervisor, value: Option<LineSeparator>) -> AdminResponse {
+    let mut config = lock(&sup.config);
+    let before = config.server.line_separator;
+    let after = value.unwrap_or(before);
+    if after != before {
+        let mut next = config.clone();
+        next.server.line_separator = after;
+        if let Err(e) = next.save(&sup.layout) {
+            return error("failed", format!("config.toml cannot be written: {e}"));
+        }
+        *config = next;
+    }
+    ok(LineSeparatorShown {
+        setting: after,
+        before,
+        running: sup.server_line_separator(),
+        changed: after != before,
+    })
+}
+
+/// The line ends a setting gives new files here, in words: `LF`, `CRLF`, or either with `system` named.
+fn line_ends_words(setting: LineSeparator) -> String {
+    let ends = crate::new_line_ends(setting).as_str().to_ascii_uppercase();
+    match setting {
+        LineSeparator::System => format!("{ends} (the system's)"),
+        _ => ends,
+    }
+}
+
 /// `devtab doctor --commit`: runs the project's `pre-commit` hook the way a commit would — the composed
 /// environment, a temporary index holding HEAD in `GIT_INDEX_FILE`, its own process group, the commit's time limit —
 /// and reports what it printed and, when it could not find a program, which. Only in a writable project: in a
@@ -1425,6 +1464,42 @@ fn server_git_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
     }
 }
 
+/// The line ends of new files (D60): what the server was started with and where it comes from (ok), and a setting
+/// changed since the start (warn).
+fn line_separator_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
+    let setting = lock(&sup.config).server.line_separator;
+    let running = sup.server_line_separator().unwrap_or(setting);
+    checks.push(check(
+        "ok",
+        "line ends of new files",
+        format!(
+            "{} ([server] line_separator = \"{}\"{}); a file that exists keeps its own; the project's \
+             .editorconfig, .gitattributes and .openidea/settings.toml are stronger, in this order; `devtab \
+             server line-separator` changes it",
+            line_ends_words(running),
+            running.as_str(),
+            if running == LineSeparator::default() {
+                ", the default"
+            } else {
+                ""
+            }
+        ),
+    ));
+    if setting != running {
+        checks.push(check(
+            "warn",
+            "line ends setting",
+            format!(
+                "config.toml says {}, this companion started with {}: it takes effect when the companion starts \
+                 again ({})",
+                setting.as_str(),
+                running.as_str(),
+                crate::server_git::RESTART
+            ),
+        ));
+    }
+}
+
 /// The secret names: the built-in list and the person's additions (ok), and a warning for each exception of the
 /// person's that takes names from a built-in pattern (an exception `.env` makes `.env` writable from the page).
 fn secrets_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
@@ -1483,6 +1558,7 @@ fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
         "server settings",
         "EditorConfig is off for the server: a save keeps each file's own line ends and encoding",
     ));
+    line_separator_checks(sup, checks);
     checks.push(check(
         if sup.trash().is_some() { "ok" } else { "warn" },
         "deletions",

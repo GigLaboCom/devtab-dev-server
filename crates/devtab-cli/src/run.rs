@@ -4,10 +4,10 @@ use crate::cli::{
     AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
-    JournalArgs, LogArgs, MenubarArgs, MenubarCommand, OpenArgs, PushAllowArgs, PushForgetArgs,
-    ReadOnlyArgs, RemoveArgs, ScratchArgs, ScratchCommand, ScratchDirArgs, SecretsArgs,
-    SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs, TrustArgs,
-    UntrustArgs, WhenClosedChoice,
+    JournalArgs, LineSeparatorMode, LogArgs, MenubarArgs, MenubarCommand, OpenArgs, PushAllowArgs,
+    PushForgetArgs, ReadOnlyArgs, RemoveArgs, ScratchArgs, ScratchCommand, ScratchDirArgs,
+    SecretsArgs, SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs,
+    TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -1044,8 +1044,83 @@ fn server(layout: &Layout, a: &ServerArgs) -> Done {
                 println!("{line}");
             }
         }
+        ServerCommand::LineSeparator(l) => {
+            use devtab_companion_api::admin::{LineSeparator, LineSeparatorShown};
+            let line_separator = l.line_separator.map(|m| match m {
+                LineSeparatorMode::Lf => LineSeparator::Lf,
+                LineSeparatorMode::Crlf => LineSeparator::Crlf,
+                LineSeparatorMode::System => LineSeparator::System,
+            });
+            let shown: LineSeparatorShown = parse(admin(
+                layout,
+                &AdminRequest::ServerLineSeparator { line_separator },
+            )?)?;
+            for line in line_separator_lines(&shown, cfg!(windows)) {
+                println!("{line}");
+            }
+        }
     }
     Ok(())
+}
+
+/// What `devtab server line-separator` prints: the setting and what it means on this system (`windows`), what the
+/// running companion gave its server, and when a change takes effect.
+pub fn line_separator_lines(
+    s: &devtab_companion_api::admin::LineSeparatorShown,
+    windows: bool,
+) -> Vec<String> {
+    use devtab_companion_api::admin::LineSeparator;
+    const RESTART: &str = "restart it with `devtab stop`, then `devtab start`";
+    let ends = |l: LineSeparator| {
+        let ends = if l.crlf_on(windows) { "CRLF" } else { "LF" };
+        match l {
+            LineSeparator::System => format!("{ends}, the system's"),
+            _ => ends.to_owned(),
+        }
+    };
+    let setting = s.setting;
+    let value = setting.as_str();
+    let mut out = Vec::new();
+    if s.changed {
+        out.push(format!(
+            "From the companion's next start, new files get {} line ends ([server] line_separator = \"{value}\").",
+            ends(setting)
+        ));
+        match s.running {
+            Some(r) if r == setting => {
+                out.push("The running companion does so already: nothing to restart.".into());
+            }
+            Some(r) => out.push(format!(
+                "The companion is running and gives new files {}: {RESTART}.",
+                ends(r)
+            )),
+            None => {}
+        }
+    } else {
+        match s.running {
+            Some(r) if r == setting => out.push(format!(
+                "New files get {} line ends ([server] line_separator = \"{value}\").",
+                ends(r)
+            )),
+            Some(r) => out.push(format!(
+                "New files get {}; config.toml says \"{value}\" from the companion's next start: {RESTART}.",
+                ends(r)
+            )),
+            None => out.push(format!("[server] line_separator = \"{value}\" in config.toml.")),
+        }
+    }
+    out.push(
+        "A file that exists keeps its own line ends. The project's .editorconfig, .gitattributes and \
+         .openidea/settings.toml are stronger, in this order (`devtab help server line-separator`)."
+            .into(),
+    );
+    if s.changed {
+        out.push(format!(
+            "To undo: devtab server line-separator --use {}",
+            s.before.as_str()
+        ));
+    }
+    out
 }
 
 /// What `devtab server git` prints: the setting, what the running companion does, and when a change takes effect.

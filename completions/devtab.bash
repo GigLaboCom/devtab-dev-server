@@ -400,6 +400,9 @@ _devtab() {
             devtab__subcmd__help__subcmd__server,git)
                 cmd="devtab__subcmd__help__subcmd__server__subcmd__git"
                 ;;
+            devtab__subcmd__help__subcmd__server,line-separator)
+                cmd="devtab__subcmd__help__subcmd__server__subcmd__line__subcmd__separator"
+                ;;
             devtab__subcmd__history,exclude)
                 cmd="devtab__subcmd__history__subcmd__exclude"
                 ;;
@@ -586,11 +589,17 @@ _devtab() {
             devtab__subcmd__server,help)
                 cmd="devtab__subcmd__server__subcmd__help"
                 ;;
+            devtab__subcmd__server,line-separator)
+                cmd="devtab__subcmd__server__subcmd__line__subcmd__separator"
+                ;;
             devtab__subcmd__server__subcmd__help,git)
                 cmd="devtab__subcmd__server__subcmd__help__subcmd__git"
                 ;;
             devtab__subcmd__server__subcmd__help,help)
                 cmd="devtab__subcmd__server__subcmd__help__subcmd__help"
+                ;;
+            devtab__subcmd__server__subcmd__help,line-separator)
+                cmd="devtab__subcmd__server__subcmd__help__subcmd__line__subcmd__separator"
                 ;;
             *)
                 ;;
@@ -2003,7 +2012,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__server)
-            opts="git"
+            opts="git line-separator"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2017,6 +2026,20 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__server__subcmd__git)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__server__subcmd__line__subcmd__separator)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -3261,7 +3284,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__server)
-            opts="-h --help git help"
+            opts="-h --help git line-separator help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3293,7 +3316,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__server__subcmd__help)
-            opts="git help"
+            opts="git line-separator help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3327,6 +3350,38 @@ _devtab() {
                 return 0
             fi
             case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__server__subcmd__help__subcmd__line__subcmd__separator)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__server__subcmd__line__subcmd__separator)
+            opts="-h --use --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --use)
+                    COMPREPLY=($(compgen -W "lf crlf system" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;

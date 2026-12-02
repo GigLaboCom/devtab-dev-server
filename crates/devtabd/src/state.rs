@@ -124,6 +124,12 @@ pub struct Supervisor {
     /// How the server inside this process runs git, decided when `devtabd` started (`crate::server_git`); `None` in a
     /// supervisor built otherwise (tests).
     server_git: Mutex<Option<crate::server_git::ServerGitStart>>,
+    /// The line ends of new files this process gave its server (`[server] line_separator` when `devtabd` started,
+    /// D60); `None` in a supervisor built otherwise (tests).
+    server_line_separator: Mutex<Option<devtab_companion_api::admin::LineSeparator>>,
+    /// Whether `system` line ends (of the setting, the project's layer, `text=auto`) are CRLF: this system's
+    /// (`cfg!(windows)`), or the other's in a test (`crate::line_ends`).
+    line_ends_windows: std::sync::atomic::AtomicBool,
     /// Where the integration part looks and its registrar (scripted in tests).
     pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
 }
@@ -171,6 +177,8 @@ impl Supervisor {
             browser_memory: crate::browser::BrowserMemory::new(layout.browser()),
             open_helpers: Mutex::new(Vec::new()),
             server_git: Mutex::new(None),
+            server_line_separator: Mutex::new(None),
+            line_ends_windows: std::sync::atomic::AtomicBool::new(cfg!(windows)),
             integration_system: Mutex::new(Arc::new(crate::integration::RealIntegration {
                 home: layout.home.clone(),
             })),
@@ -245,6 +253,29 @@ impl Supervisor {
     /// How the server inside this process runs git, when `devtabd` started it.
     pub fn server_git(&self) -> Option<crate::server_git::ServerGitStart> {
         lock(&self.server_git).clone()
+    }
+
+    /// Records the line ends of new files the server inside this process was started with (`devtabd`'s start;
+    /// tests).
+    pub fn set_server_line_separator(&self, start: devtab_companion_api::admin::LineSeparator) {
+        *lock(&self.server_line_separator) = Some(start);
+    }
+
+    /// The line ends of new files the server inside this process was started with.
+    pub fn server_line_separator(&self) -> Option<devtab_companion_api::admin::LineSeparator> {
+        *lock(&self.server_line_separator)
+    }
+
+    /// Whether `system` line ends are CRLF for this supervisor (`crate::line_ends`).
+    pub fn line_ends_windows(&self) -> bool {
+        self.line_ends_windows
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Makes `system` line ends those of Windows (`true`) or of macOS and Linux: the tests check the other system.
+    pub fn set_line_ends_windows(&self, windows: bool) {
+        self.line_ends_windows
+            .store(windows, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Every helper executable `open.sock` accepts now.

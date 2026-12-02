@@ -272,6 +272,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "menubar off",
             "menubar status",
             "server git",
+            "server line-separator",
             "log status",
             "log level",
             "log tail",

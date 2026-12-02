@@ -1,17 +1,23 @@
 The companion runs the pinned OpenIDEA server inside devtabd, in its restricted mode (`devtab status
---verbose` shows its version and commit). This command sets how that server runs git.
+--verbose` shows its version and commit). These commands set how that server runs git and the line
+ends of the files it creates.
 
-  devtab server git   whether the server runs git through devtab-git (the default) or directly
+  devtab server git              whether the server runs git through devtab-git (the default) or
+  directly
+  devtab server line-separator   the line ends of new files: lf (the default), crlf or system
 
-What changes on this machine: `git --use` writes `[server] git` in config.toml.
+What changes on this machine: `git --use` writes `[server] git` in config.toml, `line-separator
+--use` writes `[server] line_separator`. Both take effect when the companion starts again.
 
-To undo: `devtab server git --use devtab-git` (the default), then restart the companion.
+To undo: `devtab server git --use devtab-git`, `devtab server line-separator --use lf` (the
+defaults), then restart the companion.
 
 Usage: devtab server <COMMAND>
 
 Commands:
-  git   Choose whether the server runs git through devtab-git or directly
-  help  Print this message or the help of the given subcommand(s)
+  git             Choose whether the server runs git through devtab-git or directly
+  line-separator  Choose the line ends of the files the page creates: LF, CRLF or the system's
+  help            Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -20,5 +26,6 @@ Options:
 Examples:
   $ devtab server git
   $ devtab server git --use direct
+  $ devtab server line-separator --use crlf
 
 Exit codes: 0 done; 1 config.toml could not be written; 4 the companion is not running.

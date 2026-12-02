@@ -2,7 +2,7 @@
 //! 0.1.44 resolves `.editorconfig` files on every `doc_open` — in the project and in the folders above it — and
 //! takes `end_of_line` as the document's line ends, so `doc_save` rewrites a CRLF file as LF, gives an LF file CRLF
 //! when a folder above the project says so, and `fs_create_file` writes the `charset` BOM. The settings the
-//! companion writes for its server (`setup::SERVER_SETTINGS`) switch that off: line ends, the byte order mark and
+//! companion writes for its server (`setup::server_settings`) switch that off: line ends, the byte order mark and
 //! trailing spaces stay as they are in the file. A project's own `.openidea/settings.toml` can switch it on again;
 //! that is why the supervisor does not open a project whose settings layer names it (S8). Each probe runs the
 //! companion's start-up of the server in a process of its own (`devtab-server-stdio`).
@@ -15,7 +15,7 @@
 )] // test code
 
 use devtab_server_client::rpc::{read_message, write_message};
-use devtab_server_client::setup::{ServerEnv, prepare_home};
+use devtab_server_client::setup::{NewLineEnds, ServerEnv, prepare_home};
 use devtab_server_client::stdio::child_command;
 use serde_json::{Value, json};
 use std::io::BufReader;
@@ -145,7 +145,7 @@ fn probe(dir: &Path, binary: &Path, companion_settings: bool, project_layer: Opt
         std::fs::write(proj.join(".openidea/settings.toml"), layer).unwrap();
     }
     if companion_settings {
-        prepare_home(&dir.join("server-home")).unwrap();
+        prepare_home(&dir.join("server-home"), NewLineEnds::Lf).unwrap();
     }
     let mut raw = Raw::start(dir, binary);
     raw.invoke("open_project", json!({"path": proj}));
@@ -184,7 +184,7 @@ fn editorconfig_changes_line_ends_unless_the_companion_turns_it_off() {
             md_after: b"one\r\ntwo\r\nadded\r\n".to_vec(),
             created: vec![0xEF, 0xBB, 0xBF],
         },
-        "the pinned server's EditorConfig behaviour changed: re-read setup::SERVER_SETTINGS"
+        "the pinned server's EditorConfig behaviour changed: re-read setup::server_settings"
     );
 
     // The companion's settings: the file's own line ends are kept, trailing spaces too; new files are empty UTF-8.

@@ -215,6 +215,7 @@ pub const METHODS: &[MethodRule] = &[
             "doc_set_encoding",
             "doc_edit",
             "doc_save",
+            "doc_set_line_ending",
             "doc_close",
         ],
         history::restore,
@@ -270,6 +271,7 @@ pub const METHODS: &[MethodRule] = &[
             "doc_set_encoding",
             "doc_edit",
             "doc_save",
+            "doc_set_line_ending",
             "doc_close",
         ],
         files_write::save,
@@ -283,6 +285,7 @@ pub const METHODS: &[MethodRule] = &[
             "doc_set_encoding",
             "doc_edit",
             "doc_save",
+            "doc_set_line_ending",
             "doc_close",
         ],
         files_write::create,
@@ -485,7 +488,13 @@ mod tests {
                 .commands
                 .iter()
                 .filter(|c| Command::WRITES.contains(c))
-                .all(|c| ["fs_create_file", "doc_edit", "doc_save"].contains(c))
+                .all(|c| [
+                    "fs_create_file",
+                    "doc_edit",
+                    "doc_save",
+                    "doc_set_line_ending"
+                ]
+                .contains(c))
         );
         for name in [
             "git.commit",

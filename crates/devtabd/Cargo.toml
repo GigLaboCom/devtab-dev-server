@@ -27,6 +27,7 @@ unicode-normalization.workspace = true
 libc.workspace = true
 ruzstd.workspace = true
 gix.workspace = true
+ide-workspace.workspace = true
 
 # One server inside the test's own process, started as `devtabd` starts it: its own `main`, no other thread.
 [[test]]

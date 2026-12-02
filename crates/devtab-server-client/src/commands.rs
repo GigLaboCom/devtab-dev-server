@@ -8,7 +8,10 @@
 //! `fs_set_writable`, `doc_save_all`, every write of git (`vcs_stage*`, `vcs_commit`, …) and of history
 //! (`history_restore`, `history_put_label`). The writes of files it may send are five: `fs_create_file`,
 //! `fs_create_dir`, `fs_rename`, `doc_edit` (one replacement of the whole text) and `doc_save` — each only after the
-//! supervisor's write policy checked the paths. `doc_set_encoding` is in it only as [`Command::DocReloadAs`]:
+//! supervisor's write policy checked the paths — and, with them, `doc_set_line_ending`
+//! ([`Command::DocSetLineEnding`], D60): the line ends the next `doc_save` writes, sent only for a document the
+//! supervisor just created or found empty, so that a new file gets the line ends the project's settings decide; it
+//! writes nothing itself. `doc_set_encoding` is in it only as [`Command::DocReloadAs`]:
 //! the open document read again from disk in a given encoding (`reload: true`), which writes nothing; its other
 //! form, which changes the encoding a later save writes, is not.
 //!
@@ -255,6 +258,38 @@ pub enum Command {
     DocSave {
         doc: u64,
     },
+    /// The line ends the next `doc_save` writes (the document becomes modified; nothing is written): only for a
+    /// document the supervisor just created or found empty (D60), never to change a file's own line ends.
+    DocSetLineEnding {
+        doc: u64,
+        line_ending: LineEnding,
+    },
+}
+
+/// Line ends as the server names them (`ide_text::LineEnding`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+    Cr,
+}
+
+impl LineEnding {
+    /// The value of `lineEnding` in the server's commands and answers (`doc_open` says it so too).
+    pub fn as_server(self) -> &'static str {
+        match self {
+            LineEnding::Lf => "lf",
+            LineEnding::Crlf => "crLf",
+            LineEnding::Cr => "cr",
+        }
+    }
+
+    /// The line ends a server's answer names, compared without case (`crLf`, `crlf`).
+    pub fn from_server(name: &str) -> Option<Self> {
+        [LineEnding::Lf, LineEnding::Crlf, LineEnding::Cr]
+            .into_iter()
+            .find(|l| l.as_server().eq_ignore_ascii_case(name))
+    }
 }
 
 impl Command {
@@ -287,6 +322,7 @@ impl Command {
         "fs_rename",
         "doc_edit",
         "doc_save",
+        "doc_set_line_ending",
     ];
 
     /// The commands that write files (each sent only after the write policy).
@@ -296,6 +332,7 @@ impl Command {
         "fs_rename",
         "doc_edit",
         "doc_save",
+        "doc_set_line_ending",
     ];
 
     pub fn name(&self) -> &'static str {
@@ -327,6 +364,7 @@ impl Command {
             Command::FsRename { .. } => "fs_rename",
             Command::DocEdit { .. } => "doc_edit",
             Command::DocSave { .. } => "doc_save",
+            Command::DocSetLineEnding { .. } => "doc_set_line_ending",
         }
     }
 
@@ -397,6 +435,9 @@ impl Command {
                 },
             }),
             Command::HistoryContent { id } => json!({ "id": id }),
+            Command::DocSetLineEnding { doc, line_ending } => {
+                json!({ "doc": doc, "lineEnding": line_ending.as_server() })
+            }
         }
     }
 
@@ -483,6 +524,10 @@ mod tests {
                 text: String::new(),
             },
             Command::DocSave { doc: 1 },
+            Command::DocSetLineEnding {
+                doc: 1,
+                line_ending: LineEnding::Crlf,
+            },
         ];
         let names: Vec<_> = samples.iter().map(Command::name).collect();
         assert_eq!(names, Command::ALL);
@@ -501,15 +546,41 @@ mod tests {
     }
 
     #[test]
+    fn the_line_ends_of_a_document_are_named_as_the_server_names_them() {
+        for (line_ending, name) in [
+            (LineEnding::Lf, "lf"),
+            (LineEnding::Crlf, "crLf"),
+            (LineEnding::Cr, "cr"),
+        ] {
+            assert_eq!(
+                Command::DocSetLineEnding {
+                    doc: 3,
+                    line_ending
+                }
+                .args(None),
+                json!({"doc": 3, "lineEnding": name})
+            );
+            assert_eq!(LineEnding::from_server(name), Some(line_ending));
+            assert_eq!(
+                LineEnding::from_server(&name.to_ascii_uppercase()),
+                Some(line_ending)
+            );
+        }
+        assert_eq!(LineEnding::from_server("system"), None);
+    }
+
+    #[test]
     fn nothing_that_trusts_executes_or_writes_is_in_the_enum() {
-        // Stage 5 added the writes of files, exactly these five; everything else that writes stays out.
+        // Stage 5 added the writes of files, exactly these five, and D60 the line ends a save of a new file writes;
+        // everything else that writes stays out.
         assert_eq!(
             Command::ALL
                 .iter()
                 .filter(|n| n.starts_with("fs_create")
                     || n.starts_with("fs_rename")
                     || n.starts_with("doc_edit")
-                    || n.starts_with("doc_save"))
+                    || n.starts_with("doc_save")
+                    || n.starts_with("doc_set_line_ending"))
                 .copied()
                 .collect::<Vec<_>>(),
             Command::WRITES

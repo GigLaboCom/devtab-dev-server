@@ -480,6 +480,30 @@ pub struct ServerArgs {
 pub enum ServerCommand {
     #[command(about = h::SERVER_GIT_ABOUT, long_about = h::SERVER_GIT_LONG, after_long_help = h::SERVER_GIT_AFTER)]
     Git(ServerGitArgs),
+    #[command(
+        about = h::SERVER_LINE_SEPARATOR_ABOUT,
+        long_about = h::SERVER_LINE_SEPARATOR_LONG,
+        after_long_help = h::SERVER_LINE_SEPARATOR_AFTER
+    )]
+    LineSeparator(ServerLineSeparatorArgs),
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum LineSeparatorMode {
+    /// LF on every system, as the page sends text (the default)
+    Lf,
+    /// CRLF on every system
+    Crlf,
+    /// The system's own: LF on macOS and Linux, CRLF on Windows
+    System,
+}
+
+#[derive(Debug, Args)]
+pub struct ServerLineSeparatorArgs {
+    /// The line ends of the files the page creates, from the companion's next start: `lf`, `crlf` or `system`;
+    /// without it, print the setting
+    #[arg(long = "use", value_enum, value_name = "ENDS")]
+    pub line_separator: Option<LineSeparatorMode>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

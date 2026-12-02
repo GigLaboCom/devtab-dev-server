@@ -835,3 +835,110 @@ fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
     );
     c.stop();
 }
+
+/// D60: `[server] line_separator` reaches the server inside `devtabd` — its settings file names the line ends of new
+/// files when it starts — and `devtab server line-separator` changes it from the next start: written to
+/// `config.toml`, said to wait for a restart, shown by `devtab doctor` (a warning until the restart); after one the
+/// server's settings name the new line ends (`system`: LF on macOS and Linux).
+#[test]
+fn the_line_ends_of_new_files_reach_the_server_and_change_from_the_next_start() {
+    if bin("devtab-host").is_none() || bin("devtab").is_none() {
+        return;
+    }
+    let mut c = Companion::start("e2e-line-separator");
+    let here = c.home.clone();
+    let state = c.home.join(devtab_companion_api::platform::STATE_IN_HOME);
+    let server_settings = devtab_companion_api::layout::Layout::for_home(&c.home)
+        .server_home()
+        .join("config/settings.toml");
+    let settings = || {
+        let text = std::fs::read_to_string(&server_settings).unwrap();
+        let table: toml::Table = text.parse().unwrap();
+        table["editor"]["codeStyle"]["lineSeparator"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(settings(), "lf");
+    let (code, shown) = c.devtab(&["server", "line-separator"], &here);
+    assert_eq!(code, 0, "{shown}");
+    assert!(
+        shown.contains("New files get LF line ends ([server] line_separator = \"lf\").")
+            && shown.contains("A file that exists keeps its own line ends."),
+        "{shown}"
+    );
+    let (_, doctor) = c.devtab(&["doctor"], &here);
+    assert!(
+        doctor.contains(
+            "ok    line ends of new files: LF ([server] line_separator = \"lf\", the default)"
+        ),
+        "{doctor}"
+    );
+
+    // The change: written, and said to wait for a restart.
+    let (code, switched) = c.devtab(&["server", "line-separator", "--use", "crlf"], &here);
+    assert_eq!(code, 0, "{switched}");
+    assert!(
+        switched.contains(
+            "From the companion's next start, new files get CRLF line ends ([server] line_separator = \"crlf\")."
+        ) && switched.contains(
+            "The companion is running and gives new files LF: restart it with `devtab stop`, then `devtab start`."
+        ) && switched.contains("To undo: devtab server line-separator --use lf"),
+        "{switched}"
+    );
+    let config = std::fs::read_to_string(state.join("config.toml")).unwrap();
+    assert!(
+        config.contains("[server]\nline_separator = \"crlf\""),
+        "{config}"
+    );
+    assert_eq!(
+        settings(),
+        "lf",
+        "the running server keeps what it started with"
+    );
+    let (_, doctor) = c.devtab(&["doctor"], &here);
+    assert!(
+        doctor.contains(
+            "warn  line ends setting: config.toml says crlf, this companion started with lf: it takes effect \
+             when the companion starts again (`devtab stop`, then `devtab start`)"
+        ),
+        "{doctor}"
+    );
+
+    // After a restart: the server's settings name CRLF.
+    c.halt();
+    c.start_again();
+    c.wait_for(|s| s.contains("server     running"), common::PATIENCE);
+    assert_eq!(settings(), "crlf");
+    let (_, doctor) = c.devtab(&["doctor"], &here);
+    assert!(
+        doctor.contains("ok    line ends of new files: CRLF ([server] line_separator = \"crlf\")")
+            && !doctor.contains("line ends setting"),
+        "{doctor}"
+    );
+
+    // `system`: resolved by the companion, never left to the server.
+    let (code, _) = c.devtab(&["server", "line-separator", "--use", "system"], &here);
+    assert_eq!(code, 0);
+    c.halt();
+    c.start_again();
+    c.wait_for(|s| s.contains("server     running"), common::PATIENCE);
+    assert_eq!(settings(), if cfg!(windows) { "crlf" } else { "lf" });
+    let (_, shown) = c.devtab(&["server", "line-separator"], &here);
+    let system = if cfg!(windows) { "CRLF" } else { "LF" };
+    assert!(
+        shown.contains(&format!(
+            "New files get {system}, the system's line ends ([server] line_separator = \"system\")."
+        )),
+        "{shown}"
+    );
+    let (code, _) = c.devtab(&["server", "line-separator", "--use", "lf"], &here);
+    assert_eq!(code, 0);
+    assert!(
+        !std::fs::read_to_string(state.join("config.toml"))
+            .unwrap()
+            .contains("line_separator"),
+        "the default is not written"
+    );
+    c.stop();
+}

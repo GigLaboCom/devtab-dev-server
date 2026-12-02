@@ -17,7 +17,7 @@ use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{ProjectClass, Via};
-use devtab_server_client::setup::{ServerEnv, prepare_home};
+use devtab_server_client::setup::{NewLineEnds, ServerEnv, prepare_home};
 use devtab_server_client::stdio::child_command;
 use devtab_server_client::{Command, ServerError, StreamItem, Window};
 use devtabd::api::conn::Conn;
@@ -127,11 +127,22 @@ pub fn devtab_git() -> PathBuf {
 
 /// How a supervisor built inside a test starts its server: `program` (`test_server`) over its stdio, with the
 /// environment `env` and nothing else, its stderr appended to `log`; its end reported as `devtabd`'s server reports
-/// it.
+/// it. New files get the default line ends (LF).
 pub fn stdio_server(program: &Path, env: ServerEnv, log: PathBuf) -> Starter {
+    stdio_server_with(program, env, log, NewLineEnds::default())
+}
+
+/// [`stdio_server`] whose server gives new files `line_ends`, as `devtabd` gives its own server those of `[server]
+/// line_separator` (`devtabd::new_line_ends`).
+pub fn stdio_server_with(
+    program: &Path,
+    env: ServerEnv,
+    log: PathBuf,
+    line_ends: NewLineEnds,
+) -> Starter {
     let program = program.to_path_buf();
     Box::new(move |on_end| {
-        prepare_home(&env.server_home)?;
+        prepare_home(&env.server_home, line_ends)?;
         let stderr = std::fs::OpenOptions::new()
             .create(true)
             .append(true)

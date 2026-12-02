@@ -72,6 +72,8 @@ ide-language = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019
 ide-tools = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
 ide-dap = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
 ide-sdk = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
+# The server's own reader of `.editorconfig` files, for the line ends of new files (crates/devtabd/src/line_ends.rs).
+ide-workspace = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
 # What the server's start-up uses besides it, at the versions of the server's Cargo.lock.
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "io-util", "io-std"] }
 tokio-util = { version = "=0.7.20", features = ["io-util", "rt"] }

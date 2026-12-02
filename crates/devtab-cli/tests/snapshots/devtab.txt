@@ -36,7 +36,8 @@ Commands by group:
   Scratches:        scratch new, scratch list, scratch open, scratch path, scratch dir
   Secrets:          secrets list, secrets add, secrets except
   Browser:          browser detect, browser set, browser show, browser open, integrate
-  Running:          start, stop, status, pause, resume, resume-requests, server git
+  Running:          start, stop, status, pause, resume, resume-requests, server git,
+                    server line-separator
   Menu bar:         menubar on, menubar off, menubar status
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
@@ -77,7 +78,8 @@ Commands:
                    what happens when no DevTab.Dev page is open
   menubar          The companion's icon in the menu bar: its state, Open DevTab.Dev, open a file,
                    pause, the logs, settings, notifications
-  server           The OpenIDEA server inside the companion: how it runs git
+  server           The OpenIDEA server inside the companion: how it runs git, the line ends of new
+                   files
   status           Show whether the companion and its server run, and how many projects it has
   doctor           Check the installation and the running companion, and say what to fix
   journal          Print the companion's action journal (no paths, no contents)

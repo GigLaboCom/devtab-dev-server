@@ -1,13 +1,14 @@
 //! `config.toml` (0600): the projects with their canonical roots and classes, the ids of removed projects (a
 //! project added again gets its id back), the trusted folders, the environment captured from the login shell and
 //! what the person added to it (`devtab env path-add`, `devtab env keep`, also per project), the server binary (no
-//! longer used) and how the server runs git (`[server] git`), the deletion policy, the permissions to push
+//! longer used), how the server runs git (`[server] git`) and the line ends of new files (`[server] line_separator`),
+//! the deletion policy, the permissions to push
 //! (`[push_allowed]`), the setting of open files (`[files]`), the person's own secret names and exceptions
 //! (`[secrets]`), the scratches' folder (`[scratches]`). Versioned. The open files themselves are kept apart, in
 //! `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::admin::{
-    BrowserKind, ExtensionChannel, LinkOutside, ServerGit, WhenClosed,
+    BrowserKind, ExtensionChannel, LineSeparator, LinkOutside, ServerGit, WhenClosed,
 };
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
@@ -242,11 +243,21 @@ pub struct ServerSection {
     /// takes effect at the next start. Not written while it is the default.
     #[serde(default, skip_serializing_if = "is_default_git")]
     pub git: ServerGit,
+    /// The line ends of the files the server creates (`devtab server line-separator`, D60): `lf` (the default),
+    /// `crlf` or `system`. Written into the server's settings when `devtabd` starts it (`crate::server::in_process`);
+    /// a change takes effect at the next start. Not written while it is the default.
+    #[serde(default, skip_serializing_if = "is_default_line_separator")]
+    pub line_separator: LineSeparator,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
 fn is_default_git(git: &ServerGit) -> bool {
     *git == ServerGit::default()
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_default_line_separator(line_separator: &LineSeparator) -> bool {
+    *line_separator == LineSeparator::default()
 }
 
 /// A project as stored. `class` and `via` are what was granted to the project itself: `mine` with `terminal` or
@@ -781,6 +792,74 @@ mod tests {
             "version = 1\n[server]\ngit = true\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_line_ends_of_new_files_are_lf_by_default_and_checked() {
+        assert_eq!(
+            Config::parse("version = 1\n")
+                .unwrap()
+                .server
+                .line_separator,
+            LineSeparator::Lf
+        );
+        assert!(
+            !toml::to_string_pretty(&Config::default())
+                .unwrap()
+                .contains("line_separator")
+        );
+        for value in LineSeparator::ALL {
+            let mut c = Config::default();
+            c.server.line_separator = value;
+            let text = toml::to_string_pretty(&c).unwrap();
+            if value != LineSeparator::Lf {
+                assert!(
+                    text.contains(&format!(
+                        "[server]\nline_separator = \"{}\"",
+                        value.as_str()
+                    )),
+                    "{text}"
+                );
+            }
+            assert_eq!(Config::parse(&text).unwrap(), c);
+            let named = format!(
+                "version = 1\n[server]\nline_separator = \"{}\"\n",
+                value.as_str()
+            );
+            assert_eq!(Config::parse(&named).unwrap().server.line_separator, value);
+        }
+        // `git` beside it, in the same section.
+        let both =
+            Config::parse("version = 1\n[server]\ngit = \"direct\"\nline_separator = \"crlf\"\n")
+                .unwrap();
+        assert_eq!(
+            (both.server.git, both.server.line_separator),
+            (ServerGit::Direct, LineSeparator::Crlf)
+        );
+        for bad in [
+            "version = 1\n[server]\nline_separator = \"cr\"\n",
+            "version = 1\n[server]\nline_separator = \"CRLF\"\n",
+            "version = 1\n[server]\nline_separator = \"\\r\\n\"\n",
+            "version = 1\n[server]\nline_separator = true\n",
+            "version = 1\n[server]\nlineSeparator = \"crlf\"\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn system_is_crlf_on_windows_only() {
+        for (value, mac_linux, windows) in [
+            (LineSeparator::Lf, false, false),
+            (LineSeparator::Crlf, true, true),
+            (LineSeparator::System, false, true),
+        ] {
+            assert_eq!(
+                (value.crlf_on(false), value.crlf_on(true)),
+                (mac_linux, windows),
+                "{value:?}"
+            );
         }
     }
 
