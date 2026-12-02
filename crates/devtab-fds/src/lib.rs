@@ -6,16 +6,20 @@
 //!   "devtab-git"`), before it execs the real git: whatever the server's process was opening on another thread when
 //!   it started `devtab-git` ends there and never reaches git.
 //!
-//! What depends on the system is behind this crate's own boundary, one file per system: `macos.rs` today, the only
-//! module here with `unsafe`. On a system where every descriptor is made close-on-exec at once (`pipe2`,
-//! `accept4`, `SOCK_CLOEXEC`), the sweep may have nothing to do.
+//! What depends on the system is behind this crate's own boundary, one file per system: `macos.rs` and `linux.rs`,
+//! the only modules here with `unsafe`. Linux marks every descriptor at once (`close_range` with
+//! `CLOSE_RANGE_CLOEXEC`); macOS has no such call and goes through the list of the process's descriptors.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 compile_error!(
-    "the sweep of descriptors exists for macOS only: add it in crates/devtab-fds/src/ for this system"
+    "the sweep of descriptors exists for macOS and Linux only: add it in crates/devtab-fds/src/ for this system"
 );
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+pub use linux::{mark_all_above_stderr_close_on_exec, mark_close_on_exec};
 #[cfg(target_os = "macos")]
 pub use macos::{mark_all_above_stderr_close_on_exec, mark_close_on_exec};
