@@ -857,8 +857,8 @@ fn status(sup: &Supervisor) -> Status {
     Status {
         companion: COMPANION_VERSION.to_owned(),
         pid: std::process::id(),
-        started_by: if std::os::unix::process::parent_id() == 1 {
-            "launchd".into()
+        started_by: if started_by_service_manager() {
+            devtab_companion_api::platform::SERVICE_MANAGER_NAME.into()
         } else {
             "terminal".into()
         },
@@ -1346,4 +1346,21 @@ fn projects_and_folders(sup: &Supervisor, checks: &mut Vec<Check>) {
     for problem in sup.all_problems() {
         checks.push(check("warn", "problem", problem));
     }
+}
+
+/// Whether the service manager started this supervisor: on macOS launchd is its parent (pid 1); on Linux the
+/// person's `systemd --user` is, a process of its own named `systemd` (its `/proc/<pid>/exe` is not readable: the user
+/// manager is not dumpable; the name is enough for a word of `devtab status`).
+#[cfg(not(target_os = "linux"))]
+fn started_by_service_manager() -> bool {
+    std::os::unix::process::parent_id() == 1
+}
+
+#[cfg(target_os = "linux")]
+fn started_by_service_manager() -> bool {
+    std::fs::read_to_string(format!(
+        "/proc/{}/comm",
+        std::os::unix::process::parent_id()
+    ))
+    .is_ok_and(|name| name.trim_end() == "systemd")
 }
