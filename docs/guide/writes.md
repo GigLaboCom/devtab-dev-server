@@ -29,7 +29,37 @@ What a save keeps:
   would read `.editorconfig` files in the project and in every folder above it, and a CRLF file under
   `end_of_line = lf` would be saved with LF. Spaces at the ends of lines and the final newline are left as the page
   sends them.
-- **New files** are UTF-8 without a byte order mark, with LF line ends.
+- **New files** are UTF-8 without a byte order mark, with the line ends of "Line ends of new files" below — LF
+  unless you or the project chose otherwise.
+
+## Line ends of new files
+
+The page sends text with LF line ends. A file that exists keeps its own line ends through every save; a file the
+companion creates — `file.create`, a file restored from history after it was deleted — or an empty file the page
+writes text into gets the line ends that the first of these decides:
+
+1. **`.editorconfig`** — `end_of_line` (`lf`, `crlf`, `cr`) of the sections that match the file, in its folder and the
+   folders above it up to one that says `root = true`, as editors read it. Only for new files: a save of a file that
+   exists still ignores `.editorconfig` (see above).
+2. **`.gitattributes`** — what git says for the file's path (`git check-attr eol text`): `eol=crlf` or `eol=lf`;
+   `text` or `text=auto` without `eol` means the system's line ends (git's default, `core.eol=native`); `-text` or
+   `binary` says nothing. The companion asks git only when a `.gitattributes` file lies on the way from the file's
+   folder to the repository's top, with its guarded git (nothing the repository names runs); your own attributes file
+   (`core.attributesFile`) and the system's are not read.
+3. **The project's settings layer** — `editor.codeStyle.lineSeparator` in the project's `.openidea/settings.toml`:
+   `lf`, `crlf` or `system`.
+4. **The companion's setting** — `[server] line_separator` in `config.toml`: `lf` (the default), `crlf`, or `system`
+   (LF on macOS and Linux, CRLF on Windows). `devtab server line-separator` shows and changes it, `devtab doctor`
+   shows it. It is written into the server's settings when the companion starts the server, so a change takes effect
+   after `devtab stop` and `devtab start`; the project's files (1–3) are read again for every new file.
+
+Different line ends by kind of file — `*.bat` and `*.cmd` with CRLF, `*.sh` with LF — come only from `.editorconfig`
+or `.gitattributes`, which match paths: the project's layer and the companion's setting are one value for a whole
+project or for every project.
+
+**Your git's `core.autocrlf` and `core.eol` are not read.** They tell git how to convert line ends when you commit or
+check out; they do not decide the file the page makes, and the companion does not look at them. A repository that
+wants CRLF in the working tree says so in `.gitattributes` (`* text eol=crlf`), which the companion follows.
 
 Writes go through the server's document layer, so the server's local history gets its usual "Saved" point too.
 
@@ -62,7 +92,8 @@ by the same rules — and the journal records each such write with the rule's na
 it — what a hook runs is up to the hook.
 
 One more rule protects the server's own settings: if a project's `.openidea/settings.toml` changes how much local
-history the server keeps, what it leaves out, extra folders, EditorConfig, line ends or encodings of new files — or
+history the server keeps, what it leaves out, extra folders, EditorConfig or the encodings of new files — or names
+line ends of new files other than `lf`, `crlf` or `system` — or
 there is a `.openidea/workspace.json` — the companion does not open (or reopen) the project, and `devtab doctor` and
 the page's problems list say which keys. Remove them and the project opens again within a minute.
 

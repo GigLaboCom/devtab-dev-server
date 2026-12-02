@@ -218,6 +218,12 @@ it happened within some time, and it moves a clock instead of waiting for time t
   against `history.content` and `history.restore` (a commit that deleted a file included).
 - `crates/devtabd/tests/files_write.rs` — saving with the pinned server: CRLF, a byte order mark and `windows-1252`
   kept byte for byte, `not-encodable`, `conflict`, `.editorconfig` ignored, create, folders, rename.
+- `crates/devtabd/tests/line_separator.rs` — the line ends of new files with the pinned server (D60): each value of
+  `[server] line_separator` on each system (`system` resolved by the companion, so the Windows branch runs on macOS
+  and Linux too: `devtabd::new_line_ends_on`, `Supervisor::set_line_ends_windows`), files that exist keeping theirs,
+  an empty file, and the order `.editorconfig` > `.gitattributes` (`* text eol=…`, by path, `text=auto`) > the
+  project's layer > the setting. That the setting reaches the server's settings and changes from the next start
+  (`devtab server line-separator`, `devtab doctor`): `crates/devtabd/tests/e2e_browser.rs`.
 - `crates/devtabd/tests/locations.rs` — every rule of the trusted folders' guard, symlinks, names, removing a folder.
 - `crates/devtabd/tests/confirm.rs` — confirmations on `ScriptedConfirmer`: answers, limits, cancel, what is shown.
 - `crates/devtabd/tests/env.rs` — capturing the environment with a stand-in login shell; `devtab env keep` and
@@ -275,6 +281,10 @@ it happened within some time, and it moves a clock instead of waiting for time t
   findings about the companion; the report holds no file content, no whole token, no home path.
   `crates/devtab-probe/tests/fake.rs` — against `devtab-probe-fake-relay`: a method missing from `welcome` skips a
   scenario, scenarios that ask run with answers from a file, the report's two files.
+
+**The contract vectors and the server's golden answers are a check of macOS and Linux** (D60): they are taken on
+the fixture with neutral paths (`script/golden`) and compared on those systems only. On Windows the tests that compare
+them are skipped with the reason said; there is no second set for Windows.
 
 Throwaway folders go to `.state/test-tmp/` (ignored by git) and are removed by the tests. git in the tests runs only
 in repositories made there, never with the machine's configuration, identity, hooks, helpers or keys. No test uses

@@ -366,3 +366,13 @@
   (`CmdOrCtrl` with `Ctrl` on Linux and Windows, with `Super` on macOS) is kept but not used, and the Settings window
   and `devtab menubar status` say why. Which shortcuts Chrome, GNOME, KDE Plasma, Windows and the page already use is
   named per system.
+- The line ends of new files are a setting on every system (D60): `[server] line_separator` in `config.toml` —
+  `lf` (the default, as the page sends text), `crlf`, `system` (CRLF on Windows only); new command
+  `devtab server line-separator [--use lf|crlf|system]`, a line in `devtab doctor`; written into the server's settings
+  when the companion starts it, so a change takes effect at the next start. Only new files (and an empty file the page
+  writes into): a file that exists keeps its own line ends. The project is stronger, in this order: `.editorconfig`
+  (`end_of_line`), `.gitattributes` (`eol`, `text=auto`, by path; git's `check-attr`), the project's
+  `.openidea/settings.toml` (`editor.codeStyle.lineSeparator`), then the setting. `core.autocrlf` is not read.
+- Changed: a project's `.openidea/settings.toml` may name `editor.codeStyle.lineSeparator` = `lf`, `crlf` or `system`
+  (before, only the default was accepted); another value still keeps the project from being opened.
+- Server commands: `doc_set_line_ending`, the line ends a save of a new or empty document writes.

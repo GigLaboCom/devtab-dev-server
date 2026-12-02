@@ -129,16 +129,25 @@ rename — goes through the write policy (`crates/devtabd/src/policy/write.rs`),
 once more just before the server writes, and writes nothing if they changed (`conflict`). A text the file's encoding
 cannot hold is refused (`not-encodable`). The server is told the canonical path only after the checks, and only five
 writing commands exist in its enum: `fs_create_file`, `fs_create_dir`, `fs_rename`, `doc_edit` (the whole text),
-`doc_save`. `fs_delete` is not among them: it deletes for good when the Trash fails. Deleting goes through the
+`doc_save` — and with them `doc_set_line_ending`, the line ends the next save writes, sent only for a document the
+supervisor has just created or found empty (D60: the line ends of new files), never to change a file's own.
+`fs_delete` is not among them: it deletes for good when the Trash fails. Deleting goes through the
 deletion policy (`delete = "trash"`, one value, not changeable) to the Trash or not at all; this version has no
 Trash, so every deletion is refused (`trash-unavailable`) and `file.delete` is not announced.
 
 **EditorConfig is off for the server** (its settings file in its state folder, written at every start): with it on,
 `.editorconfig` files in the project or in any folder above it would decide the line ends of a save. A project's
 `.openidea/settings.toml` that turns it on again — or changes the server's local history (`files.localHistoryDays`,
-`files.localHistoryMaxMb`), exclusions, content roots, line ends or encodings of new files — or a
+`files.localHistoryMaxMb`), exclusions, content roots or encodings of new files — or a
 `.openidea/workspace.json`, keeps the project from being opened or reopened, with the reason in
 `companion.state.problems` and `devtab doctor`; the page may write that file, so the check runs before every opening.
+The line ends of new files are the exception (D60): the project's choice (`lf`, `crlf`, `system`) is stronger than the
+companion's setting, as are the project's `.editorconfig` and `.gitattributes` before it — they decide only the line
+ends of a file the server creates or finds empty, never those of a file with text, so the page that writes them gains
+nothing it could not write itself. For them the supervisor reads `.editorconfig` files (the file's folder and the
+folders above, the server's own reader) and asks its guarded git `check-attr` (only when a `.gitattributes` lies on
+the way to the repository's top; no attributes file of the person or the system); another value of the layer
+(`cr`, a typo the server would read as `system`) is still refused.
 
 **A copy before each write** (`snapshots/<project id>/`, 0700/0600, compressed, by SHA-256): one per editing session
 of a file — the supervisor's session, ten minutes without a write, whatever the page sends — and one whenever the file

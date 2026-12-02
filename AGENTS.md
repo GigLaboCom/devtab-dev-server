@@ -32,7 +32,8 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 - **The server never trusts.** `openidea-server` always runs in its restricted mode; `project_trust_set` and every
   command that grants trust or runs code are not in the command enum, nor any write but the five file writes the
   write policy guards (`fs_create_file`, `fs_create_dir`, `fs_rename`, `doc_edit`, `doc_save`; never `fs_delete`)
-  (`crates/devtab-server-client/src/commands.rs`), so they cannot be sent. The supervisor checks at start that the
+  and `doc_set_line_ending`, sent only for a document just created or found empty (the line ends of new files,
+  `crates/devtabd/src/line_ends.rs`) (`crates/devtab-server-client/src/commands.rs`), so they cannot be sent. The supervisor checks at start that the
   server's trust list is empty.
 - **The companion's own git** (`crates/devtabd/src/git/`) commits, rolls back and undoes in "mine" projects only.
   Only `add` into the temporary index, the commit itself and `git hook run` use the person's whole configuration;
