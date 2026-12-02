@@ -803,6 +803,86 @@ fn the_page_itself_opens_in_the_profile_an_opening_would_start_with_exactly_this
 }
 
 #[test]
+fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
+    let h = harness("browser-scratch");
+    // No browser to start: the scratch is made all the same, and the answer says why the page did not open.
+    let answer = ok(h.admin_no_tty(AdminRequest::ScratchNew { open: true }, None));
+    assert_eq!(answer["opened"], json!(false));
+    assert!(
+        answer["problem"]
+            .as_str()
+            .unwrap()
+            .starts_with("No supported browser"),
+        "{answer}"
+    );
+    let first = answer["scratch"]["scratch"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(answer["scratch"]["scratch"]["name"], json!("scratch"));
+    assert_eq!(answer["scratch"]["scratch"]["language"], json!("text"));
+    assert!(
+        answer["scratch"]["displayPath"]
+            .as_str()
+            .unwrap()
+            .starts_with("~/Library/Application Support/DevTab.Dev/scratches/s_"),
+        "{answer}"
+    );
+    profile(&h, CHROME_DATA, "Profile 1", Some(true));
+    let exe = chrome(&h);
+    let answer = ok(h.admin_no_tty(AdminRequest::ScratchNew { open: true }, None));
+    assert_eq!(answer["opened"], json!(true), "{answer}");
+    assert_eq!(answer["scratch"]["scratch"]["name"], json!("scratch_1"));
+    let id = answer["scratch"]["scratch"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let launches = h.browser.launches();
+    assert_eq!(launches.len(), 1);
+    assert_eq!(launches[0].0, exe);
+    assert_eq!(
+        launches[0].1,
+        vec![
+            "--profile-directory=Profile 1".to_owned(),
+            format!("chrome-extension://{ID}/src/app/index.html#/projects/scratches/{id}"),
+        ]
+    );
+    // Without `open`, nothing is started; `open` by id starts the page on that scratch.
+    ok(h.admin_no_tty(AdminRequest::ScratchNew { open: false }, None));
+    assert_eq!(h.browser.launches().len(), 1);
+    let opened = ok(h.admin_no_tty(
+        AdminRequest::ScratchOpen {
+            scratch: first.clone(),
+        },
+        None,
+    ));
+    assert_eq!(opened["opened"], json!(true));
+    assert!(h.browser.launches()[1].1[1].ends_with(&first));
+    let (code, _) = refused(h.admin_no_tty(
+        AdminRequest::ScratchOpen {
+            scratch: "s_aaaaaaaaaa".into(),
+        },
+        None,
+    ));
+    assert_eq!(code, "not-found");
+    let listed = ok(h.admin_no_tty(AdminRequest::ScratchList, None));
+    assert_eq!(listed.as_array().unwrap().len(), 3);
+    // The page sees the same scratches, by id and without a path.
+    let page = h.result("scratch.list", json!({}));
+    assert_eq!(page.as_array().unwrap().len(), 3);
+    assert!(!page.to_string().contains("Library"), "{page}");
+    // Writing paused stops the page, not the person.
+    ok(h.admin_no_tty(AdminRequest::Pause, None));
+    ok(h.admin_no_tty(AdminRequest::ScratchNew { open: false }, None));
+    let journal = h.journal().join("\n");
+    assert!(
+        journal.contains("\"method\":\"scratch-new\"") && journal.contains("\"why\":\"scratch\""),
+        "{journal}"
+    );
+    journal_is_clean(&h, &["Profile 1"]);
+}
+
+#[test]
 fn the_menu_bar_gets_counts_and_the_messages_for_the_person_once_and_is_not_journaled() {
     let h = harness("browser-menu-bar");
     let before = h.journal().len();

@@ -63,7 +63,7 @@
     {
       "code": "too-large",
       "data": "{size, limit}",
-      "description": "The text is above `limits.maxTextBytes`.",
+      "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`).",
       "since": "read"
     },
     {
@@ -74,8 +74,8 @@
     },
     {
       "code": "conflict",
-      "data": "{currentHash}",
-      "description": "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now.",
+      "data": "{currentHash} or {currentVersion}",
+      "description": "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. For a scratch (`scratch.write`): its text changed since `baseVersion`, and `currentVersion` is its version now.",
       "since": "files"
     },
     {
@@ -287,6 +287,12 @@
       "data": "{limit}",
       "description": "The supervisor already has as many browser connections as it allows.",
       "since": "read"
+    },
+    {
+      "code": "too-many-scratches",
+      "data": "{limit}",
+      "description": "A new scratch while the companion keeps `limits.maxScratches` already; nothing was made.",
+      "since": "scratch"
     },
     {
       "code": "internal",

@@ -4,7 +4,8 @@
 //! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
 //! except), the browser an opening starts (detect, set,
 //! show, open the page), what it does without a page and the system's
-//! entries "Open With" and links (integrate: status, on, off), what the menu bar program shows, stop. A raise for another folder than the caller's current one — which the system reports, not
+//! entries "Open With" and links (integrate: status, on, off), the scratches on disk (list, new, open), what the
+//! menu bar program shows, stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
 //! so is a purge of a project's history, unless `--yes` says the person decided. `open` needs no confirmation: the
 //! person chose the file (a sandboxed caller never reaches this socket).
@@ -23,6 +24,7 @@ use devtab_companion_api::admin::{
     SecretPattern, SecretsShown, ServerGit, ServerGitShown, Status,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
+use devtab_companion_api::scratch::{ScratchListed, ScratchOpened};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -284,8 +286,31 @@ pub fn handle(
         }
         AdminRequest::BrowserDetect => ("browser-detect", ok(sup.browser_detect())),
         AdminRequest::BrowserShow => ("browser-show", ok(sup.browser_shown(false, Vec::new()))),
+        AdminRequest::ScratchList => ("scratch-list", scratch_list(sup)),
+        AdminRequest::ScratchNew { open } => {
+            let answer = scratch_new(sup, *open);
+            if let AdminResponse::Ok { result } = &answer {
+                note = Some((
+                    None,
+                    None,
+                    json!({"scratch": result["scratch"]["scratch"]["id"], "opened": result["opened"]}),
+                ));
+            }
+            ("scratch-new", answer)
+        }
+        AdminRequest::ScratchOpen { scratch } => {
+            let answer = scratch_open(sup, scratch);
+            if let AdminResponse::Ok { result } = &answer {
+                note = Some((
+                    None,
+                    None,
+                    json!({"scratch": result["scratch"]["scratch"]["id"], "opened": result["opened"]}),
+                ));
+            }
+            ("scratch-open", answer)
+        }
         AdminRequest::BrowserOpen => {
-            let answer = match sup.open_page() {
+            let answer = match sup.open_page(None) {
                 Ok(started) => ok(started),
                 Err(problem) => error("not-started", problem.sentence()),
             };
@@ -391,6 +416,104 @@ pub fn handle(
         None => sup.journal.record("devtab", name, None, &outcome, ms),
     }
     answer
+}
+
+/// `devtab doctor`'s line about the scratches on disk: how many, their bytes, where.
+fn scratch_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
+    let limits = &sup.limits;
+    let at = sup.display(sup.scratches.dir());
+    match sup.scratches.usage() {
+        Ok((n, bytes)) => {
+            let level = if n as u64 >= limits.max_scratches {
+                "warn"
+            } else {
+                "ok"
+            };
+            checks.push(check(
+                level,
+                "scratches",
+                format!(
+                    "{n} of at most {} on disk, {bytes} bytes, in {at} (deleted ones in its .deleted folder)",
+                    limits.max_scratches
+                ),
+            ));
+        }
+        Err(e) => checks.push(check(
+            "fail",
+            "scratches",
+            format!(
+                "{at} cannot be used ({e}): the page keeps its scratches in the browser instead"
+            ),
+        )),
+    }
+}
+
+fn scratch_listed(sup: &Supervisor, entry: crate::scratches::Entry) -> ScratchListed {
+    ScratchListed {
+        display_path: sup.display(&entry.path),
+        scratch: entry.summary,
+    }
+}
+
+fn scratch_refused(e: crate::scratches::Refused, limit: u64) -> AdminResponse {
+    use crate::scratches::Refused;
+    match e {
+        Refused::NotFound => error(
+            "not-found",
+            "no such scratch: `devtab scratch list` shows their ids",
+        ),
+        Refused::TooMany => error(
+            "too-many-scratches",
+            format!("the companion keeps {limit} scratches at most: delete one on the page first"),
+        ),
+        Refused::Conflict(_) => error("conflict", "the scratch changed meanwhile; try again"),
+        Refused::Io(e) => error(
+            "internal",
+            format!("the scratches' folder could not be used: {e}"),
+        ),
+    }
+}
+
+/// `devtab scratch list`.
+fn scratch_list(sup: &Supervisor) -> AdminResponse {
+    match sup.scratches.list() {
+        Ok(all) => ok(all
+            .into_iter()
+            .map(|e| scratch_listed(sup, e))
+            .collect::<Vec<_>>()),
+        Err(e) => scratch_refused(e.into(), sup.limits.max_scratches),
+    }
+}
+
+/// Starts the page on a scratch when asked; the scratch stays whatever the browser does.
+fn scratch_opened(sup: &Supervisor, entry: crate::scratches::Entry, open: bool) -> ScratchOpened {
+    let started = open.then(|| sup.open_page(Some(&entry.summary.id)));
+    ScratchOpened {
+        scratch: scratch_listed(sup, entry),
+        opened: matches!(started, Some(Ok(_))),
+        problem: match started {
+            Some(Err(problem)) => Some(problem.sentence()),
+            _ => None,
+        },
+    }
+}
+
+/// `devtab scratch new` and the menu bar's "New Scratch": an empty scratch in plain text, then the page on it. The
+/// person asked, so the pause of writing (which stops the page) does not stop it.
+fn scratch_new(sup: &Supervisor, open: bool) -> AdminResponse {
+    let limit = sup.limits.max_scratches;
+    match sup.scratches.create_default(limit, sup.clock.now_ms()) {
+        Ok(entry) => ok(scratch_opened(sup, entry, open)),
+        Err(e) => scratch_refused(e, limit),
+    }
+}
+
+/// `devtab scratch open <id>`.
+fn scratch_open(sup: &Supervisor, id: &str) -> AdminResponse {
+    match sup.scratches.find(id) {
+        Ok(entry) => ok(scratch_opened(sup, entry, true)),
+        Err(e) => scratch_refused(e, sup.limits.max_scratches),
+    }
 }
 
 /// "by the page 5 min ago", for `devtab doctor`.
@@ -1031,6 +1154,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         ("browser socket", layout.browser_socket(), 0o600),
         ("command-line socket", layout.admin_socket(), 0o600),
         ("open-with socket", layout.open_socket(), 0o600),
+        ("scratches folder", layout.scratches(), 0o700),
     ] {
         match mode(&path) {
             Some(m) if m == want => checks.push(check("ok", name, format!("{m:o}"))),
@@ -1106,6 +1230,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         ),
     ));
     projects_and_folders(sup, &mut checks);
+    scratch_checks(sup, &mut checks);
     log_checks(sup, &mut checks);
     sup.browser_checks(&mut checks);
     sup.integration_checks(&mut checks);

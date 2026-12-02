@@ -502,6 +502,11 @@ pub fn new_file_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("f_", taken)
 }
 
+/// A new scratch id: `s_` and 10 base32 characters.
+pub fn new_scratch_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("s_", taken)
+}
+
 fn new_id(prefix: &str, taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     use std::io::Read as _;
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";

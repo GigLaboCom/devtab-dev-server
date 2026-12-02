@@ -31,6 +31,7 @@ pub fn prepare(layout: &Layout) -> io::Result<()> {
         layout.server_home(),
         layout.snapshots(),
         layout.messages(),
+        layout.scratches(),
         layout.git_run(),
         layout.journal(),
         layout.logs(),

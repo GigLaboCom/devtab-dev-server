@@ -19,6 +19,7 @@ pub mod history;
 pub mod log;
 pub mod open_files;
 pub mod projects;
+pub mod scratch;
 pub mod search;
 pub mod tree;
 

@@ -27,6 +27,7 @@ pub mod methods;
 pub mod open;
 pub mod platform;
 pub mod schema;
+pub mod scratch;
 
 /// The API version this companion speaks (`hello.api` lists what the extension speaks).
 pub const API_VERSION: u32 = 1;
@@ -53,3 +54,7 @@ pub const EXTENSION_PAGE: &str = "src/app/index.html";
 
 /// The route of the main page that claims an opening: `#/projects/open/<token>`.
 pub const OPEN_ROUTE: &str = "#/projects/open/";
+
+/// The route of the main page that shows a scratch: `#/projects/scratches/<id>` (`devtab scratch new`, the menu
+/// bar's "New Scratch").
+pub const SCRATCH_ROUTE: &str = "#/projects/scratches/";

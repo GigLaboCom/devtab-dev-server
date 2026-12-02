@@ -1,0 +1,71 @@
+{
+  "method": "scratch.read",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Parameters naming a scratch.",
+    "properties": {
+      "id": {
+        "pattern": "^s_[a-z2-7]{10}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "title": "ScratchParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`scratch.read`: a scratch and its text.",
+    "properties": {
+      "created": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "id": {
+        "type": "string"
+      },
+      "language": {
+        "type": "string"
+      },
+      "modified": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "name": {
+        "type": "string"
+      },
+      "size": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "text": {
+        "description": "The whole text. A file changed outside the page into one that is not UTF-8 is read as `windows-1252`; the\nnext write makes it UTF-8.",
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "language",
+      "size",
+      "created",
+      "modified",
+      "version",
+      "text"
+    ],
+    "title": "ScratchText",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "One scratch and its text, by the id the companion gave it."
+}

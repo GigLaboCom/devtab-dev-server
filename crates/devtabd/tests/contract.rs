@@ -26,6 +26,7 @@ use devtab_companion_api::methods::{
     ProjectClass, ProjectStateResult, ProjectSummary, Pushed, RequestAdded, Restored, RolledBack,
     Saved, SearchDone, SearchFile, ServerRunState, TreeList, UndoneCommit, Via, Written,
 };
+use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
 use devtab_server_client::setup::ServerEnv;
 use devtabd::api::conn::Conn;
 use devtabd::api::handle_frame;
@@ -68,6 +69,14 @@ fn normalise(v: Value) -> Value {
                             json!("f_<ID>")
                         }
                         ("openedAt", Value::Number(_)) => json!(0),
+                        // Scratches: ids given by the run, versions and times of the run's files.
+                        ("id", Value::String(s)) if devtab_companion_api::scratch::valid_id(&s) => {
+                            json!("s_<ID>")
+                        }
+                        ("version" | "baseVersion" | "currentVersion", Value::String(_)) => {
+                            json!("<VERSION>")
+                        }
+                        ("created" | "modified", Value::Number(_)) => json!(0),
                         (_, other) => normalise(other),
                     };
                     (k, v)
@@ -146,6 +155,12 @@ fn check_type(method: &str, frame: &Value) {
         "history.requestPurge" => serde_json::from_value::<Empty>(result).is_ok(),
         "page.activity" | "openFile.forget" => serde_json::from_value::<Empty>(result).is_ok(),
         "log.write" => serde_json::from_value::<LogWriteResult>(result).is_ok(),
+        "scratch.list" => serde_json::from_value::<Vec<ScratchSummary>>(result).is_ok(),
+        "scratch.read" => serde_json::from_value::<ScratchText>(result).is_ok(),
+        "scratch.write" | "scratch.rename" => {
+            serde_json::from_value::<ScratchSummary>(result).is_ok()
+        }
+        "scratch.delete" => serde_json::from_value::<Empty>(result).is_ok(),
         "openFile.pending" => serde_json::from_value::<PendingOpens>(result).is_ok(),
         "openFile.claim" => serde_json::from_value::<Claimed>(result).is_ok(),
         "openFile.list" => serde_json::from_value::<Vec<OpenFileSummary>>(result).is_ok(),
@@ -1060,6 +1075,45 @@ fn contract_vectors_of_every_method() {
     );
     let written = std::fs::read_to_string(sup.browser_log.path()).unwrap();
     assert_eq!(written.lines().count(), 4, "{written}");
+    // Scratches on disk: made, listed, read, written with its version and against a stale one, renamed with a new
+    // language, a name against the rules, deleted, then no more.
+    record(&mut vectors, &mut run, "scratch.list", json!({}));
+    let made = record(
+        &mut vectors,
+        &mut run,
+        "scratch.write",
+        json!({"name": "scratch", "language": "python", "text": "print(\"hi\")\n"}),
+    );
+    let id = made["result"]["id"].as_str().unwrap().to_owned();
+    let first = made["result"]["version"].clone();
+    record(&mut vectors, &mut run, "scratch.list", json!({}));
+    record(&mut vectors, &mut run, "scratch.read", json!({"id": id}));
+    record(
+        &mut vectors,
+        &mut run,
+        "scratch.write",
+        json!({"id": id, "baseVersion": first, "text": "print(\"hello\")\n"}),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "scratch.write",
+        json!({"id": id, "baseVersion": first, "text": "lost\n"}),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "scratch.write",
+        json!({"name": "a/b", "language": "text", "text": ""}),
+    );
+    record(
+        &mut vectors,
+        &mut run,
+        "scratch.rename",
+        json!({"id": id, "name": "notes", "language": "markdown"}),
+    );
+    record(&mut vectors, &mut run, "scratch.delete", json!({"id": id}));
+    record(&mut vectors, &mut run, "scratch.read", json!({"id": id}));
     sup.server.stop();
 
     let dir_out = workspace().join("contract/companion-api-v1/vectors");

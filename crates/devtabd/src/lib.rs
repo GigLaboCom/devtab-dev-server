@@ -4,7 +4,7 @@
 //! and of the command line, and its journal. It writes to a project only in a writable project: the browser's file
 //! methods, through its write policy after keeping a copy of what was there, and commits, rollbacks and undone commits
 //! with the person's own git (`git`). Outside the projects it writes only a file a person opened (`open_files`),
-//! itself; when no page is connected to show such an opening, it starts the browser on the extension's page
+//! itself, and the page's scratches in its own folder (`scratches`); when no page is connected to show such an opening, it starts the browser on the extension's page
 //! (`browser`).
 //! The system's "Open With" and links of its scheme (`links`, only requests) reach it through the helper
 //! `devtab-open` on `open.sock`; `devtab integrate` puts the helper's bundles into the system and takes them out
@@ -30,6 +30,7 @@ pub mod pause;
 pub mod peer;
 pub mod policy;
 pub mod restarts;
+pub mod scratches;
 pub mod server;
 pub mod server_git;
 pub mod snapshots;

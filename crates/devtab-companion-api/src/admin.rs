@@ -181,6 +181,17 @@ pub enum AdminRequest {
     /// bar's "Open DevTab.Dev"): the same known executable and `--profile-directory`, the page's address without
     /// an opening.
     BrowserOpen,
+    /// The scratches on disk, with their files (`devtab scratch list`).
+    ScratchList,
+    /// Make an empty scratch in plain text, named as the page names a new one, and with `open` start the page on it
+    /// (`devtab scratch new`, the menu bar's "New Scratch"): the browser and profile an opening would start, at
+    /// `#/projects/scratches/<id>`. Writing paused does not stop it: the person asked.
+    ScratchNew {
+        #[serde(default)]
+        open: bool,
+    },
+    /// Start the page on a scratch, by its id (`devtab scratch open`).
+    ScratchOpen { scratch: String },
     /// Show what an opening does when no page is connected, or set it (`devtab integrate --when-closed`).
     Integrate {
         #[serde(default)]

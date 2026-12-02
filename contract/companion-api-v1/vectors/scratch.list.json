@@ -1,0 +1,38 @@
+[
+  {
+    "request": {
+      "id": 123,
+      "method": "scratch.list",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 123,
+      "result": [],
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 125,
+      "method": "scratch.list",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 125,
+      "result": [
+        {
+          "created": 0,
+          "id": "s_<ID>",
+          "language": "python",
+          "modified": 0,
+          "name": "scratch",
+          "size": 12,
+          "version": "<VERSION>"
+        }
+      ],
+      "type": "result"
+    }
+  }
+]

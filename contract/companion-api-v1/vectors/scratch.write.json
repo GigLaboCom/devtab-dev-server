@@ -1,0 +1,98 @@
+[
+  {
+    "request": {
+      "id": 124,
+      "method": "scratch.write",
+      "params": {
+        "language": "python",
+        "name": "scratch",
+        "text": "print(\"hi\")\n"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 124,
+      "result": {
+        "created": 0,
+        "id": "s_<ID>",
+        "language": "python",
+        "modified": 0,
+        "name": "scratch",
+        "size": 12,
+        "version": "<VERSION>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 127,
+      "method": "scratch.write",
+      "params": {
+        "baseVersion": "<VERSION>",
+        "id": "s_<ID>",
+        "text": "print(\"hello\")\n"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 127,
+      "result": {
+        "created": 0,
+        "id": "s_<ID>",
+        "language": "python",
+        "modified": 0,
+        "name": "scratch",
+        "size": 15,
+        "version": "<VERSION>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 128,
+      "method": "scratch.write",
+      "params": {
+        "baseVersion": "<VERSION>",
+        "id": "s_<ID>",
+        "text": "lost\n"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "conflict",
+        "data": {
+          "currentVersion": "<VERSION>"
+        },
+        "message": "the scratch changed since that version; nothing was written"
+      },
+      "id": 128,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 129,
+      "method": "scratch.write",
+      "params": {
+        "language": "text",
+        "name": "a/b",
+        "text": ""
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "name"
+        },
+        "message": "a scratch's name holds no control, invisible or bidirectional character and none of / \\ : * ? \" < > |"
+      },
+      "id": 129,
+      "type": "error"
+    }
+  }
+]

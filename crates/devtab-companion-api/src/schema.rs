@@ -18,6 +18,9 @@ use crate::methods::{
     Restored, RollbackParams, RolledBack, SaveParams, Saved, SearchDone, SearchFile, SearchParams,
     TreeList, UndoParams, UndoneCommit, Written,
 };
+use crate::scratch::{
+    ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
+};
 use schemars::{Schema, schema_for};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -474,6 +477,49 @@ pub const METHODS: &[MethodInfo] = &[
         result: || schema_for!(Empty),
         stream: None,
     },
+    MethodInfo {
+        name: "scratch.list",
+        scope: Scope::Companion,
+        summary: "The scratches the companion keeps on disk, by name; each with its id and the version of its text.",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(Vec<ScratchSummary>),
+        stream: None,
+    },
+    MethodInfo {
+        name: "scratch.read",
+        scope: Scope::Companion,
+        summary: "One scratch and its text, by the id the companion gave it.",
+        params: || schema_for!(ScratchParams),
+        result: || schema_for!(ScratchText),
+        stream: None,
+    },
+    MethodInfo {
+        name: "scratch.write",
+        scope: Scope::Companion,
+        summary: "Without `id`, makes a scratch (`name`, `language`, `text`); with `id`, writes its new text if it is \
+                  still the version `baseVersion` names (else `conflict`), and a `name` or `language` given. \
+                  Atomic; the answer is the scratch as `scratch.list` gives it.",
+        params: || schema_for!(ScratchWriteParams),
+        result: || schema_for!(ScratchSummary),
+        stream: None,
+    },
+    MethodInfo {
+        name: "scratch.rename",
+        scope: Scope::Companion,
+        summary: "Gives a scratch a new name, and a new language when one is given; its text and version stay.",
+        params: || schema_for!(ScratchRenameParams),
+        result: || schema_for!(ScratchSummary),
+        stream: None,
+    },
+    MethodInfo {
+        name: "scratch.delete",
+        scope: Scope::Companion,
+        summary: "Deletes a scratch: it leaves the list at once, and its file is kept in the companion's folder \
+                  of deleted scratches for a while (see Scratches).",
+        params: || schema_for!(ScratchParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
 ];
 
 /// The methods that write files to a project. Every one needs a writable ("mine") project.
@@ -497,6 +543,10 @@ pub const HISTORY_WRITE_METHODS: &[&str] = &["history.restore"];
 /// The methods that write an open file. Each needs an open file in mode `edit`; the supervisor writes, never the
 /// server.
 pub const FILE_WRITE_METHODS: &[&str] = &["openFile.save", "openFile.restore"];
+
+/// The methods that write scratches on disk. None needs a project or an open file: the supervisor writes only in
+/// its own folder of scratches, never the server; each stops while writing is paused.
+pub const SCRATCH_WRITE_METHODS: &[&str] = &["scratch.write", "scratch.rename", "scratch.delete"];
 
 /// The names of every method, as `welcome.methods` lists them.
 pub fn method_names() -> Vec<String> {
@@ -664,6 +714,7 @@ pub fn api_markdown() -> String {
     push_section(&mut s);
     history_section(&mut s);
     open_files_section(&mut s);
+    scratch_section(&mut s);
     pause_section(&mut s);
     log_section(&mut s);
     reference_tables(&mut s);
@@ -1025,14 +1076,49 @@ fn pause_section(s: &mut String) {
         "One switch turns writing off everywhere: `devtab pause` in a terminal, or `companion.pause` from the page. \
          While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, \
          `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, \
-         `history.restore`, `openFile.save`, `openFile.restore` — checked after the project or the open file is \
-         found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads \
+         `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, \
+         `scratch.delete` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads \
          work as before; so do the requests to the person, making a project read-only and removing one, which only \
          take rights away or ask. A write that had already started when the pause came finishes. \
          `companion.state.paused` says whether writing is paused; `companion.paused` and `companion.resumed` tell \
          every connection when it changes. The pause is kept across restarts of the companion. Only a person at \
          the terminal turns writing on again (`devtab resume`); the page has no method for it. The journal records \
          who paused (channel `browser` or `devtab`) and each resume, with who had paused and for how long.\n\n",
+    );
+}
+
+/// The section of `docs/api.md` about scratches on disk (`scratch.*`).
+fn scratch_section(s: &mut String) {
+    s.push_str("## Scratches\n\n");
+    s.push_str(
+        "A scratch is a file of no project that the page makes, edits and deletes; the companion keeps it on disk in \
+         its own folder (`scratches/` in its state folder, 0700, each file 0600, never executable). The page names a \
+         scratch only by the id the companion gave it (`s_` and 10 base32 characters), never by a path, and no \
+         answer carries a path. A scratch is a `name` (without its extension, as the page shows it), a `language` \
+         of the page's editor (a lowercase word, `[a-z][a-z0-9_-]{0,31}`; one the companion does not know is kept, \
+         its file written with `.txt`) and a UTF-8 `text`. A name is 1 to `limits.maxScratchNameChars` characters, \
+         holds no control, invisible or bidirectional character and none of `/ \\ : * ? \" < > |`, and starts and \
+         ends with neither a space nor a dot; anything else is `invalid-params` with `field: name`. Names may repeat.\n\n\
+         **Versions.** `version` is an opaque string, compared only for equality. Every change of the text gives a \
+         new one — a write from the page, or an edit of the file outside the page (the person's own editor): \
+         `scratch.write` with `id` needs the `baseVersion` it started from and answers `conflict` with \
+         `data.currentVersion` when the text changed since; nothing is written then. A rename keeps the version.\n\n\
+         **Limits.** At most `limits.maxScratches` scratches (`too-many-scratches` for one more) of at most \
+         `limits.maxScratchBytes` bytes of UTF-8 each (`too-large`); a write needs `limits.diskFloorBytes` free on \
+         the volume of the companion's state (`disk-low`, with `usedBytes` the scratches' bytes and `budgetBytes` \
+         their most) and counts against `limits.writesPerSecond`. A write goes to a temporary file in the same \
+         folder, then is renamed over the scratch: a scratch is either its old text or its new one.\n\n\
+         **Deleting.** `scratch.delete` takes the scratch out of the list at once and moves its file and record \
+         to `scratches/.deleted/`, where the person can take it back by hand; the companion empties that folder of \
+         what was deleted more than 30 days ago, and keeps at most 200 deleted scratches. It never deletes a \
+         scratch for good at the page's request.\n\n\
+         **Pause and journal.** The three writes (`scratch.write`, `scratch.rename`, `scratch.delete`) answer \
+         `paused` while writing is paused. The journal records making, renaming and deleting a scratch, by its id \
+         — never its name or text; a write of a scratch's text alone leaves no line.\n\n\
+         **From the person.** `devtab scratch new` (and the menu bar's \"New Scratch\") makes an empty scratch in \
+         plain text, named as the page names a new one (`scratch`, `scratch_1`, …), and starts the page on it: the \
+         browser and profile an opening would start, at `#/projects/scratches/<id>`. `devtab scratch list` shows \
+         the scratches with their files.\n\n",
     );
 }
 
@@ -1142,6 +1228,20 @@ mod tests {
             if m.name.starts_with("openFile.") || m.name == "page.activity" {
                 assert!(
                     matches!(m.scope, Scope::Companion | Scope::File | Scope::EditFile),
+                    "{}",
+                    m.name
+                );
+                continue;
+            }
+            // Scratches: the companion's own folder, no project; their writes are listed apart.
+            if m.name.starts_with("scratch.") {
+                assert_eq!(m.scope, Scope::Companion, "{}", m.name);
+                let writes = ["write", "rename", "delete"]
+                    .iter()
+                    .any(|w| m.name.ends_with(w));
+                assert_eq!(
+                    writes,
+                    SCRATCH_WRITE_METHODS.contains(&m.name),
                     "{}",
                     m.name
                 );
@@ -1279,6 +1379,10 @@ mod tests {
             properties(&params, &mut names);
             for name in &names {
                 let folded = name.to_ascii_lowercase();
+                // A scratch's `name` is its label in the companion's own folder, not a folder's.
+                if m.name.starts_with("scratch.") && name == "name" {
+                    continue;
+                }
                 for word in ["location", "trust", "mode", "name", "folder", "writable"] {
                     assert!(
                         !folded.contains(word),
@@ -1325,6 +1429,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_page_never_names_a_scratch_by_a_path() {
+        // The page names a scratch only by the id the companion gave it; the companion builds every path.
+        let scratch: Vec<&MethodInfo> = METHODS
+            .iter()
+            .filter(|m| m.name.starts_with("scratch."))
+            .collect();
+        assert_eq!(scratch.len(), 5);
+        for m in scratch {
+            let params = serde_json::to_value((m.params)()).unwrap();
+            let mut names = Vec::new();
+            properties(&params, &mut names);
+            for name in &names {
+                assert!(
+                    ["id", "name", "language", "text", "baseVersion"].contains(&name.as_str()),
+                    "{} takes `{name}`",
+                    m.name
+                );
+            }
+        }
+        assert_eq!(
+            SCRATCH_WRITE_METHODS,
+            ["scratch.write", "scratch.rename", "scratch.delete"]
+        );
     }
 
     /// Every `summary` and `description` anywhere in a JSON value, with where it is.
