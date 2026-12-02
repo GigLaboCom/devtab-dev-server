@@ -4,7 +4,9 @@ use super::Chosen;
 use crate::cocoa;
 use crate::{TEMPLATE, TEMPLATE_SIDE};
 use devtab_companion_api::admin::Notice;
+use devtab_companion_api::menubar::Hotkey;
 use gpui::{App, WindowingRequest};
+use muda::accelerator::Accelerator;
 use objc2::rc::Retained;
 use objc2_app_kit::NSRunningApplication;
 use std::cell::Cell;
@@ -86,6 +88,14 @@ pub fn yield_to(bundle: &str) {
 /// No reason against a registrar: Carbon's shortcuts need no permission.
 pub fn shortcuts_unavailable(_cx: &App) -> Option<String> {
     None
+}
+
+/// A menu item's words and the shortcut beside it: the menu's own accelerator (⌃⌥⌘O at the right).
+pub fn menu_item(label: &str, hint: Option<Hotkey>) -> (String, Option<Accelerator>) {
+    (
+        label.to_owned(),
+        hint.and_then(|h| h.to_string().parse::<Accelerator>().ok()),
+    )
 }
 
 /// The system's window to choose one file (or one folder), while it is open.

@@ -13,6 +13,7 @@
 //! | the application in front, given back after Cancel | `NSWorkspace` | the window manager's | the system's (the dialog's owner) |
 //! | the browser allowed in front | yield of activation | the window manager's | `AllowSetForegroundWindow` (`win32`) |
 //! | the system-wide shortcuts | Carbon (`global-hotkey`) | an X11 key grab; none on Wayland | `RegisterHotKey` |
+//! | a shortcut beside its menu item | the menu's accelerator | none (the item's menu carries none) | after a tab, as Windows' menus show one |
 //!
 //! Linux and Windows share what GPUI does for both (`portable.rs`).
 

@@ -6,7 +6,9 @@
 //! program then runs without an icon, its shortcuts still work, and `devtab menubar status` says the icon cannot
 //! show.
 
+use devtab_companion_api::menubar::Hotkey;
 use gpui::App;
+use muda::accelerator::Accelerator;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// The program, in a sentence of the settings window, and what the person's machine is called there.
@@ -68,4 +70,9 @@ pub fn shortcuts_unavailable(cx: &App) -> Option<String> {
         ),
         other => Some(format!("the program has no X11 display ({other})")),
     }
+}
+
+/// A menu item's words, without a shortcut: the `StatusNotifierItem`'s menu carries none from `tray-icon`.
+pub fn menu_item(label: &str, _hint: Option<Hotkey>) -> (String, Option<Accelerator>) {
+    (label.to_owned(), None)
 }

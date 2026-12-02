@@ -3,7 +3,9 @@
 //! dispatches; the few calls neither makes are `win32`'s.
 
 use crate::win32;
+use devtab_companion_api::menubar::Hotkey;
 use gpui::App;
+use muda::accelerator::Accelerator;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// The program, in a sentence of the settings window, and what the person's machine is called there.
@@ -88,9 +90,29 @@ pub fn shortcuts_unavailable(_cx: &App) -> Option<String> {
     None
 }
 
+/// A menu item's words with the shortcut after a tab, which Windows' menus show at the right as they show an
+/// accelerator: `muda` takes no accelerator with the Win key (every default has it), and the shortcut is the
+/// system's anyway, not the menu's.
+pub fn menu_item(label: &str, hint: Option<Hotkey>) -> (String, Option<Accelerator>) {
+    match hint {
+        Some(h) => (format!("{label}\t{}", h.symbols()), None),
+        None => (label.to_owned(), None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortcut_is_shown_after_a_tab_in_windows_words_and_never_as_an_accelerator() {
+        let chord = devtab_companion_api::menubar::DEFAULT_OPEN_FILE;
+        assert_eq!(
+            menu_item("Open File…", Some(chord)),
+            ("Open File…\tCtrl+Alt+Win+O".to_owned(), None)
+        );
+        assert_eq!(menu_item("About", None), ("About".to_owned(), None));
+    }
 
     #[test]
     fn the_icon_is_the_smallest_drawing_at_least_as_large_as_the_system_asks() {

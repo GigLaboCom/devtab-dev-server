@@ -38,7 +38,6 @@ use devtab_companion_api::layout::Layout;
 use devtab_companion_api::menubar::{Hotkey, MenuBarSettings, Shortcut, ShortcutAction};
 use gpui::{App, AppContext as _, Entity, Global, QuitMode};
 use hotkey::{Registrar, Registration};
-use muda::accelerator::Accelerator;
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -174,7 +173,7 @@ fn missing(cx: &App) -> String {
 /// What the main thread keeps between looks.
 struct Bar {
     tray: Option<TrayIcon>,
-    drawn: Option<(Shown, Vec<(Action, String)>)>,
+    drawn: Option<(Shown, Vec<(Action, Hotkey)>)>,
     notifier: Option<Notifier>,
 }
 
@@ -354,7 +353,7 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
     }
     let shown = model::shown(&link, crate::now_ms(), true);
     // The shortcuts beside "Open File…" and "New Scratch", while the system delivers them.
-    let hints: Vec<(Action, String)> = {
+    let hints: Vec<(Action, Hotkey)> = {
         let s = shortcuts.read(cx);
         [
             (Action::OpenFile, ShortcutAction::OpenFile),
@@ -362,7 +361,7 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
         ]
         .into_iter()
         .filter(|(_, a)| s.registration(*a) == Registration::Registered)
-        .filter_map(|(item, a)| s.chord(a).map(|c| (item, c.to_string())))
+        .filter_map(|(item, a)| s.chord(a).map(|c| (item, c)))
         .collect()
     };
     let drawn = (shown, hints);
@@ -375,7 +374,7 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
 
 /// Puts the menu, the tooltip and the icon's look in the menu bar or the tray (the status item is made the first
 /// time, with the system's image).
-fn draw(bar: &mut Bar, shown: &Shown, hints: &[(Action, String)]) {
+fn draw(bar: &mut Bar, shown: &Shown, hints: &[(Action, Hotkey)]) {
     let menu = menu(shown, hints);
     if let Some(tray) = bar.tray.as_ref() {
         tray.set_menu(Some(Box::new(menu)));
@@ -400,28 +399,28 @@ fn draw(bar: &mut Bar, shown: &Shown, hints: &[(Action, String)]) {
     }
 }
 
-/// The menu: the lines of state greyed, then the choices; the shortcuts shown beside "Open File…" and "New Scratch".
-fn menu(shown: &Shown, hints: &[(Action, String)]) -> Menu {
+/// The menu: the lines of state greyed, then the choices; the shortcuts shown beside "Open File…" and "New Scratch"
+/// as the system's menus show them ([`system::menu_item`]).
+fn menu(shown: &Shown, hints: &[(Action, Hotkey)]) -> Menu {
     let menu = Menu::new();
     for line in &shown.lines {
         let _ = menu.append(&MenuItem::new(line, false, None));
     }
     for item in &shown.items {
-        let _ = match item {
-            None => menu.append(&PredefinedMenuItem::separator()),
-            Some((action, enabled)) => {
-                let accelerator = hints
-                    .iter()
-                    .find(|(a, _)| a == action)
-                    .and_then(|(_, h)| h.parse::<Accelerator>().ok());
-                menu.append(&MenuItem::with_id(
-                    action.id(),
-                    action.label(),
-                    *enabled,
-                    accelerator,
-                ))
+        match item {
+            None => {
+                let _ = menu.append(&PredefinedMenuItem::separator());
             }
-        };
+            Some((action, enabled)) => {
+                let hint = hints.iter().find(|(a, _)| a == action).map(|(_, h)| *h);
+                let (label, accelerator) = system::menu_item(action.label(), hint);
+                let with = MenuItem::with_id(action.id(), &label, *enabled, accelerator);
+                // A shortcut the system's menu cannot show never costs the item.
+                if menu.append(&with).is_err() {
+                    let _ = menu.append(&MenuItem::with_id(action.id(), &label, *enabled, None));
+                }
+            }
+        }
     }
     menu
 }
