@@ -314,12 +314,15 @@ fn a_secret_is_not_found_without_a_window_whether_or_not_it_exists() {
         note(&h, ".aws/credentials", "[default]\n"),
         note(&h, "notes/.env", "TOKEN=1\n"),
         note(&h, "notes/server.pem", "PEM\n"),
+        note(&h, &common::chrome_file("Preferences"), "{}"),
         note(
             &h,
-            "Library/Application Support/Google/Chrome/Default/Preferences",
+            &format!(
+                "{}/notes.txt",
+                devtab_companion_api::platform::STATE_IN_HOME
+            ),
             "{}",
         ),
-        note(&h, "Library/Application Support/DevTab.Dev/notes.txt", "{}"),
     ];
     let in_project = h.root.join(".env");
     std::fs::write(&in_project, "SECRET=1\n").unwrap();
@@ -396,11 +399,7 @@ fn a_file_that_runs_by_itself_is_refused() {
         note(&h, ".zshrc", "export A=1\n"),
         note(&h, ".gitconfig", "[user]\n"),
         note(&h, ".config/fish/config.fish", "set -x A 1\n"),
-        note(
-            &h,
-            "Library/LaunchAgents/com.example.agent.plist",
-            "<plist/>",
-        ),
+        note(&h, common::AGENT_FILE, "<plist/>"),
         note(&h, "elsewhere/repo/.git/hooks/pre-commit", "#!/bin/sh\n"),
         in_repo.canonicalize().unwrap(),
     ] {

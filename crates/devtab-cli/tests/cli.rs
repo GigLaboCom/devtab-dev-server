@@ -71,7 +71,9 @@ impl Home {
         .unwrap();
         // The menu bar program, where an install puts it (never run: the menu bar's agent starts nothing here).
         let program = dir
-            .join("home/Library/Application Support/DevTab.Dev/bin")
+            .join("home")
+            .join(devtab_companion_api::platform::STATE_IN_HOME)
+            .join("bin")
             .join(devtab_companion_api::platform::MENU_BAR_IN_BIN);
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
@@ -101,7 +103,8 @@ impl Home {
     }
 
     fn state(&self) -> PathBuf {
-        self.home().join("Library/Application Support/DevTab.Dev")
+        self.home()
+            .join(devtab_companion_api::platform::STATE_IN_HOME)
     }
 }
 
@@ -632,8 +635,10 @@ fn about_and_completions() {
         "the companion's own licence"
     );
     assert!(
-        l.contains("THIRD_PARTY_LICENSES.md in ~/Library/Application Support/DevTab.Dev/bin/licenses/openidea-server")
-            && !l.contains("Project Lombok"),
+        l.contains(&format!(
+            "THIRD_PARTY_LICENSES.md in ~/{}/bin/licenses/openidea-server",
+            devtab_companion_api::platform::STATE_IN_HOME
+        )) && !l.contains("Project Lombok"),
         "the server's third-party notices are named, not printed: {l}"
     );
     let zsh = h.devtab(&["completions", "zsh"], &h.home());

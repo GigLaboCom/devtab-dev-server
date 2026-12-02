@@ -30,7 +30,10 @@ const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
 const EXT: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
 const OTHER: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/";
 const INSTALL: &str = "3f2a9c1e-77b4-4c1d-9e0f-5a6b7c8d9e0f";
-const CHROME_DATA: &str = "Library/Application Support/Google/Chrome";
+/// Chrome's data folder, relative to the home folder, where this system keeps it.
+fn chrome_data() -> &'static str {
+    devtabd::sys::browsers::data_in_home(BrowserKind::Chrome)
+}
 
 /// A harness whose development extension is `ID` (`host.toml`) and whose limits of openings do not get in the way.
 fn harness(label: &str) -> Harness {
@@ -81,7 +84,10 @@ fn executable(h: &Harness, rel: &str) -> PathBuf {
 }
 
 fn chrome(h: &Harness) -> PathBuf {
-    executable(h, "Google Chrome.app/Contents/MacOS/Google Chrome")
+    executable(
+        h,
+        devtabd::sys::browsers::executable_in_apps(BrowserKind::Chrome),
+    )
 }
 
 fn note(h: &Harness, rel: &str) -> PathBuf {
@@ -164,7 +170,7 @@ fn journal_is_clean(h: &Harness, words: &[&str]) {
     let home = h.home().to_string_lossy().into_owned();
     for line in h.journal() {
         assert!(
-            !line.contains(&home) && !line.contains(CHROME_DATA),
+            !line.contains(&home) && !line.contains(chrome_data()),
             "{line}"
         );
         for w in words {
@@ -176,8 +182,8 @@ fn journal_is_clean(h: &Harness, words: &[&str]) {
 #[test]
 fn one_profile_with_the_extension_is_started_with_exactly_this_command_line_and_the_page_claims() {
     let h = harness("browser-one");
-    profile(&h, CHROME_DATA, "Default", None);
-    profile(&h, CHROME_DATA, "Profile 1", Some(true));
+    profile(&h, chrome_data(), "Default", None);
+    profile(&h, chrome_data(), "Profile 1", Some(true));
     let exe = chrome(&h);
     let claimed = claims_on_launch(&h, EXT, hello(None));
     let file = note(&h, "notes/todo.md");
@@ -215,7 +221,7 @@ fn one_profile_with_the_extension_is_started_with_exactly_this_command_line_and_
 #[test]
 fn not_claimed_in_five_seconds_the_same_command_line_runs_once_more_then_the_person_is_told() {
     let h = harness("browser-retry");
-    profile(&h, CHROME_DATA, "Default", Some(true));
+    profile(&h, chrome_data(), "Default", Some(true));
     chrome(&h);
     let file = note(&h, "notes/todo.md");
     let answer = open(&h, &file);
@@ -252,7 +258,7 @@ fn not_claimed_in_five_seconds_the_same_command_line_runs_once_more_then_the_per
 #[test]
 fn a_page_claiming_after_the_repeat_ends_the_wait() {
     let h = harness("browser-second");
-    profile(&h, CHROME_DATA, "Default", Some(true));
+    profile(&h, chrome_data(), "Default", Some(true));
     chrome(&h);
     let page: Mutex<Page> = Mutex::new(h.page(9, Some(EXT)));
     h.browser.on_launch(move |n, args| {
@@ -271,7 +277,7 @@ fn a_page_claiming_after_the_repeat_ends_the_wait() {
 #[test]
 fn a_page_that_connected_meanwhile_is_told_instead_of_a_second_start() {
     let h = harness("browser-meanwhile");
-    profile(&h, CHROME_DATA, "Default", Some(true));
+    profile(&h, chrome_data(), "Default", Some(true));
     chrome(&h);
     let page = Arc::new(Mutex::new(None::<Page>));
     let slot = page.clone();
@@ -296,8 +302,8 @@ fn a_page_that_connected_meanwhile_is_told_instead_of_a_second_start() {
 #[test]
 fn two_profiles_are_told_apart_by_the_install_number_and_the_answer_is_remembered() {
     let h = harness("browser-install");
-    let work = profile(&h, CHROME_DATA, "Default", Some(false));
-    let home = profile(&h, CHROME_DATA, "Profile 2", Some(false));
+    let work = profile(&h, chrome_data(), "Default", Some(false));
+    let home = profile(&h, chrome_data(), "Profile 2", Some(false));
     settings_log(
         &work,
         b"\x01\x02companionInstall\"other-install-number-0000\"",
@@ -366,11 +372,11 @@ fn no_profile_with_the_extension_no_browser_and_no_executable_each_say_what_fixe
         a["browser"]["message"].as_str().unwrap().to_owned()
     };
     assert!(message(&h).starts_with("No supported browser"));
-    profile(&h, CHROME_DATA, "Default", None);
+    profile(&h, chrome_data(), "Default", None);
     assert!(
         message(&h).starts_with("The DevTab.Dev extension was not found in any browser profile")
     );
-    profile(&h, CHROME_DATA, "Profile 1", Some(true));
+    profile(&h, chrome_data(), "Profile 1", Some(true));
     let m = message(&h);
     assert!(
         m.starts_with("Google Chrome was not found") && m.contains("--browser chrome --path"),
@@ -387,7 +393,7 @@ fn no_profile_with_the_extension_no_browser_and_no_executable_each_say_what_fixe
 #[test]
 fn the_unpacked_extension_alone_makes_a_candidate() {
     let h = harness("browser-unpacked");
-    profile(&h, CHROME_DATA, "Default", Some(false));
+    profile(&h, chrome_data(), "Default", Some(false));
     chrome(&h);
     let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
     assert_eq!(
@@ -400,7 +406,7 @@ fn the_unpacked_extension_alone_makes_a_candidate() {
 #[test]
 fn a_profile_folder_gone_between_detect_and_start_is_not_started() {
     let h = harness("browser-gone");
-    let dir = profile(&h, CHROME_DATA, "Profile 1", Some(true));
+    let dir = profile(&h, chrome_data(), "Profile 1", Some(true));
     chrome(&h);
     assert_eq!(
         ok(set(&h, Some(BrowserKind::Chrome), None, Some("Profile 1")))["profile"],
@@ -420,7 +426,7 @@ fn a_profile_folder_gone_between_detect_and_start_is_not_started() {
     );
     // Gone after the first start: the repeat looks again and does not start.
     let h = harness("browser-gone-later");
-    let dir = profile(&h, CHROME_DATA, "Default", Some(true));
+    let dir = profile(&h, chrome_data(), "Default", Some(true));
     chrome(&h);
     h.browser.on_launch(move |_, _| {
         let _ = std::fs::remove_dir_all(&dir);
@@ -431,7 +437,7 @@ fn a_profile_folder_gone_between_detect_and_start_is_not_started() {
     assert_eq!(answer["browser"]["attempts"], json!(1));
     // The extension removed from the profile set: the same.
     let h = harness("browser-no-extension");
-    let dir = profile(&h, CHROME_DATA, "Default", Some(true));
+    let dir = profile(&h, chrome_data(), "Default", Some(true));
     chrome(&h);
     ok(set(&h, Some(BrowserKind::Chrome), None, Some("Default")));
     std::fs::remove_dir_all(dir.join("Extensions")).unwrap();
@@ -455,7 +461,7 @@ fn the_opening_is_bound_to_the_extension_whose_page_was_started() {
         format!("allowed_origins = [\"{EXT}\", \"{OTHER}\"]\nmanifests = []\n"),
     )
     .unwrap();
-    profile(&h, CHROME_DATA, "Default", Some(true));
+    profile(&h, chrome_data(), "Default", Some(true));
     chrome(&h);
     let other = h.page(5, Some(OTHER));
     let result = Arc::new(Mutex::new(String::new()));
@@ -476,7 +482,7 @@ fn the_opening_is_bound_to_the_extension_whose_page_was_started() {
 #[test]
 fn when_closed_notify_starts_nothing_and_tells() {
     let h = harness("browser-notify");
-    profile(&h, CHROME_DATA, "Default", Some(true));
+    profile(&h, chrome_data(), "Default", Some(true));
     chrome(&h);
     let shown = ok(h.admin_no_tty(
         AdminRequest::Integrate {
@@ -512,8 +518,11 @@ fn when_closed_notify_starts_nothing_and_tells() {
 #[test]
 fn the_settings_round_trip_and_their_refusals() {
     let h = harness("browser-settings");
-    profile(&h, CHROME_DATA, "Profile 1", None);
-    let brave = executable(&h, "Brave Browser.app/Contents/MacOS/Brave Browser");
+    profile(&h, chrome_data(), "Profile 1", None);
+    let brave = executable(
+        &h,
+        devtabd::sys::browsers::executable_in_apps(BrowserKind::Brave),
+    );
     let not_executable = h.dir.path().join("plain-file");
     std::fs::write(&not_executable, "x").unwrap();
     // Refusals change nothing.
@@ -619,7 +628,7 @@ fn the_executable_set_is_the_one_started() {
     let h = harness("browser-path");
     profile(
         &h,
-        "Library/Application Support/BraveSoftware/Brave-Browser",
+        devtabd::sys::browsers::data_in_home(BrowserKind::Brave),
         "Default",
         Some(true),
     );
@@ -637,7 +646,7 @@ fn the_executable_set_is_the_one_started() {
 #[test]
 fn a_launch_that_fails_is_reported_and_not_repeated() {
     let h = harness("browser-fails");
-    profile(&h, CHROME_DATA, "Default", Some(true));
+    profile(&h, chrome_data(), "Default", Some(true));
     chrome(&h);
     h.browser
         .fail
@@ -651,8 +660,8 @@ fn a_launch_that_fails_is_reported_and_not_repeated() {
 #[test]
 fn local_state_gives_only_cleaned_names_to_detect() {
     let h = harness("browser-labels");
-    profile(&h, CHROME_DATA, "Default", Some(true));
-    profile(&h, CHROME_DATA, "Profile 1", None);
+    profile(&h, chrome_data(), "Default", Some(true));
+    profile(&h, chrome_data(), "Profile 1", None);
     let local_state = json!({
         "profile": {"info_cache": {
             "Default": {"name": "Work\u{1b}[2J\nrm -rf ~ \u{202E}gpj.exe", "user_name": "someone@example.com",
@@ -663,7 +672,7 @@ fn local_state_gives_only_cleaned_names_to_detect() {
         "account_info": [{"email": "someone@example.com"}]
     });
     std::fs::write(
-        h.home().join(CHROME_DATA).join("Local State"),
+        h.home().join(chrome_data()).join("Local State"),
         local_state.to_string(),
     )
     .unwrap();
@@ -685,7 +694,11 @@ fn local_state_gives_only_cleaned_names_to_detect() {
     assert!(!stored.contains("Work"));
     journal_is_clean(&h, &["Work", "someone@example.com"]);
     // A Local State that is not JSON, or huge, gives no names and no error.
-    std::fs::write(h.home().join(CHROME_DATA).join("Local State"), "{not json").unwrap();
+    std::fs::write(
+        h.home().join(chrome_data()).join("Local State"),
+        "{not json",
+    )
+    .unwrap();
     let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
     assert_eq!(detected["browsers"][0]["profiles"][0]["label"], Value::Null);
 }
@@ -704,7 +717,7 @@ fn doctor_says_whether_the_browser_the_profile_and_the_extension_are_there() {
             .unwrap_or(Value::Null)
     };
     assert_eq!(line(&h, "browser")["level"], json!("warn"));
-    profile(&h, CHROME_DATA, "Default", Some(true));
+    profile(&h, chrome_data(), "Default", Some(true));
     let exe = chrome(&h);
     assert_eq!(line(&h, "browser")["level"], json!("ok"));
     assert!(
@@ -723,7 +736,7 @@ fn doctor_says_whether_the_browser_the_profile_and_the_extension_are_there() {
     );
     std::fs::remove_file(exe).unwrap();
     assert_eq!(line(&h, "browser")["level"], json!("warn"));
-    profile(&h, CHROME_DATA, "Profile 1", Some(true));
+    profile(&h, chrome_data(), "Profile 1", Some(true));
     chrome(&h);
     let unknown = line(&h, "browser profile");
     assert_eq!(unknown["level"], json!("warn"));
@@ -740,7 +753,7 @@ fn doctor_says_whether_the_browser_the_profile_and_the_extension_are_there() {
 #[test]
 fn a_page_of_the_extension_set_takes_the_opening_before_any_start() {
     let h = harness("browser-connected");
-    profile(&h, CHROME_DATA, "Default", Some(true));
+    profile(&h, chrome_data(), "Default", Some(true));
     chrome(&h);
     // A page of an extension the settings do not name is not chosen: the browser is started instead.
     let stranger = h.page(5, Some(OTHER));
@@ -762,8 +775,8 @@ fn the_page_itself_opens_in_the_profile_an_opening_would_start_with_exactly_this
     let (code, message) = refused(h.admin_no_tty(AdminRequest::BrowserOpen, None));
     assert_eq!(code, "not-started");
     assert!(message.starts_with("No supported browser"), "{message}");
-    profile(&h, CHROME_DATA, "Default", None);
-    profile(&h, CHROME_DATA, "Profile 1", Some(true));
+    profile(&h, chrome_data(), "Default", None);
+    profile(&h, chrome_data(), "Profile 1", Some(true));
     let exe = chrome(&h);
     let answer = ok(h.admin_no_tty(AdminRequest::BrowserOpen, None));
     assert_eq!(

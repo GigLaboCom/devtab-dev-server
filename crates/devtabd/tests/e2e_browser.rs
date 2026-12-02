@@ -55,7 +55,7 @@ impl Companion {
         let dir = TempDir::new(label);
         let repo = fixture(dir.path());
         let home = dir.path().join("home");
-        let state = home.join("Library/Application Support/DevTab.Dev");
+        let state = home.join(devtab_companion_api::platform::STATE_IN_HOME);
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(state.join("config.toml"), "version = 1\n").unwrap();
         std::fs::write(
@@ -127,7 +127,9 @@ impl Companion {
     }
 
     fn run_dir(&self) -> PathBuf {
-        self.home.join("Library/Application Support/DevTab.Dev/run")
+        self.home
+            .join(devtab_companion_api::platform::STATE_IN_HOME)
+            .join("run")
     }
 
     fn stop(mut self) {
@@ -535,7 +537,8 @@ fn open_files_end_to_end() {
     let c = Companion::start("e2e-open");
     std::fs::write(
         c.home
-            .join("Library/Application Support/DevTab.Dev/host.toml"),
+            .join(devtab_companion_api::platform::STATE_IN_HOME)
+            .join("host.toml"),
         format!("allowed_origins = [\"{ORIGIN}\", \"{OTHER}\"]\nmanifests = []\n"),
     )
     .unwrap();
@@ -641,7 +644,7 @@ fn a_server_that_panics_ends_devtabd_and_the_page_is_told() {
         "{frame:?}"
     );
     assert_eq!(port.close(), 1);
-    let state = c.home.join("Library/Application Support/DevTab.Dev");
+    let state = c.home.join(devtab_companion_api::platform::STATE_IN_HOME);
     let log = std::fs::read_to_string(state.join("logs/devtabd.log")).unwrap();
     assert!(
         log.contains(
@@ -702,13 +705,20 @@ fn without_devtab_git_the_server_is_refused_and_the_way_out_is_named() {
     let dir = TempDir::new("e2e-server-git");
     let repo = fixture(dir.path());
     let home = dir.path().join("home");
-    let state = home.join("Library/Application Support/DevTab.Dev");
+    let state = home.join(devtab_companion_api::platform::STATE_IN_HOME);
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(state.join("config.toml"), "version = 1\n").unwrap();
     // devtabd started by a link in a folder of its own: it looks for devtab-git there, by the path it was started by.
+    // On Linux the running program's path is `/proc/self/exe`, which resolves a symlink to the build's folder (where
+    // devtab-git is): a hard link keeps the path it was started by.
     let alone = dir.path().join("alone");
     std::fs::create_dir_all(&alone).unwrap();
     let devtabd = alone.join("devtabd");
+    #[cfg(target_os = "linux")]
+    std::fs::hard_link(env!("CARGO_BIN_EXE_devtabd"), &devtabd)
+        .or_else(|_| std::fs::copy(env!("CARGO_BIN_EXE_devtabd"), &devtabd).map(drop))
+        .unwrap();
+    #[cfg(not(target_os = "linux"))]
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_devtabd"), &devtabd).unwrap();
     let daemon = spawn_devtabd_at(&devtabd, dir.path(), &home, &[]);
     let mut c = Companion {

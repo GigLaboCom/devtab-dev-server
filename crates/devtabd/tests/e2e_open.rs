@@ -61,7 +61,7 @@ impl Companion {
     fn new(label: &str, started: bool) -> Self {
         let dir = TempDir::new(label);
         let home = dir.path().join("home");
-        let state = home.join("Library/Application Support/DevTab.Dev");
+        let state = home.join(devtab_companion_api::platform::STATE_IN_HOME);
         std::fs::create_dir_all(&state).unwrap();
         // No server: the supervisor runs without one, and opening a file needs none.
         std::fs::write(
@@ -105,7 +105,9 @@ impl Companion {
     }
 
     fn run_dir(&self) -> PathBuf {
-        self.home.join("Library/Application Support/DevTab.Dev/run")
+        self.home
+            .join(devtab_companion_api::platform::STATE_IN_HOME)
+            .join("run")
     }
 
     fn wait_for_socket(&self) {
@@ -157,7 +159,8 @@ impl Companion {
     fn journal(&self) -> String {
         std::fs::read_to_string(
             self.home
-                .join("Library/Application Support/DevTab.Dev/journal/actions.jsonl"),
+                .join(devtab_companion_api::platform::STATE_IN_HOME)
+                .join("journal/actions.jsonl"),
         )
         .unwrap_or_default()
     }
@@ -501,7 +504,8 @@ fn a_link_handed_over_by_the_helper_opens_a_project_s_file_and_the_rest_is_refus
     let project = project.canonicalize().unwrap();
     let config = c
         .home
-        .join("Library/Application Support/DevTab.Dev/config.toml");
+        .join(devtab_companion_api::platform::STATE_IN_HOME)
+        .join("config.toml");
     let text = format!(
         "{}\n[[projects]]\nid = \"p_abcdefgh23\"\nroot = \"{}\"\nclass = \"view\"\nvia = \"terminal\"\nadded_ms = 0\n\n\
          [integration.url]\non = true\n",

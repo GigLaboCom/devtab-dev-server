@@ -656,7 +656,7 @@ fn scripted(h: &Harness, with_source: bool) -> Arc<Recorder> {
 /// Every file and folder under `root` (relative path → mode and contents), leaving out the companion's state.
 fn tree(root: &Path) -> BTreeMap<String, (u32, Vec<u8>)> {
     let mut out = BTreeMap::new();
-    let state = root.join("Library/Application Support/DevTab.Dev");
+    let state = root.join(devtab_companion_api::platform::STATE_IN_HOME);
     fn walk(root: &Path, dir: &Path, state: &Path, out: &mut BTreeMap<String, (u32, Vec<u8>)>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
