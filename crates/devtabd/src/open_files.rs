@@ -219,10 +219,12 @@ impl OpenFiles {
         self.with(|s| s.files.iter().find(|f| f.path == path).cloned())
     }
 
-    /// Every open file, the most recently opened first.
+    /// Every open file, the most recently opened first (of two opened at the same moment, the later one: the list
+    /// keeps the order of the openings).
     pub fn list(&self) -> Vec<FileEntry> {
         let mut files = self.with(|s| s.files.clone());
-        files.sort_by(|a, b| b.opened_ms.cmp(&a.opened_ms).then(a.id.cmp(&b.id)));
+        files.sort_by_key(|f| f.opened_ms);
+        files.reverse();
         files
     }
 
@@ -847,15 +849,17 @@ impl Supervisor {
         if let Some(id) = existing {
             entry.id = id;
         } else {
+            // By the time of the opening, and of two at the same moment the earlier one: the list keeps the
+            // order of the openings (a stable sort keeps it among equal times).
             let full: Vec<String> = self.open_files.with(|s| {
-                let mut by_age: Vec<(u64, String)> = s
-                    .files
-                    .iter()
-                    .map(|f| (f.opened_ms, f.id.clone()))
-                    .collect();
-                by_age.sort();
+                let mut by_age: Vec<&FileEntry> = s.files.iter().collect();
+                by_age.sort_by_key(|f| f.opened_ms);
                 let over = (s.files.len() + 1).saturating_sub(max);
-                by_age.into_iter().take(over).map(|(_, id)| id).collect()
+                by_age
+                    .into_iter()
+                    .take(over)
+                    .map(|f| f.id.clone())
+                    .collect()
             });
             if !full.is_empty() {
                 self.forget_open_files("devtab", "full", |f| full.contains(&f.id));
@@ -869,12 +873,10 @@ impl Supervisor {
             .map_err(|_| crate::api::internal())?;
         }
         let kept = entry.clone();
+        // Renewed or new, it goes last: the list keeps the order of the openings.
         self.open_files.with(|s| {
-            if let Some(slot) = s.files.iter_mut().find(|f| f.id == entry.id) {
-                *slot = entry;
-            } else {
-                s.files.push(entry);
-            }
+            s.files.retain(|f| f.id != entry.id);
+            s.files.push(entry);
             self.open_files.persist(&s.files);
         });
         Ok(kept)
