@@ -666,9 +666,10 @@ fn a_server_that_panics_ends_devtabd_and_the_page_is_told() {
     let state = c.home.join(devtab_companion_api::platform::STATE_IN_HOME);
     let log = std::fs::read_to_string(state.join("logs/devtabd.log")).unwrap();
     assert!(
-        log.contains(
-            "stopping: the server's thread panicked; launchd or the relay starts the companion again"
-        ),
+        log.contains(&format!(
+            "stopping: the server's thread panicked; {} or the relay starts the companion again",
+            devtab_companion_api::platform::SERVICE_MANAGER_NAME
+        )),
         "{log}"
     );
     let journal = std::fs::read_to_string(state.join("journal/actions.jsonl")).unwrap();
