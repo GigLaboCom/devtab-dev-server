@@ -163,7 +163,8 @@ pub fn claim(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                     crate::policy::classes::effective(entry, &config.locations).class,
                 )
             };
-            let abs = root.join(&rel);
+            // Joined part by part: `rel` is written with `/`, the path with the system's separator.
+            let abs = rel.split('/').fold(root, |p, s| p.join(s));
             call.journal_detail(json!({"target": "project", "project": id}));
             Claimed::Project(ClaimedProjectFile {
                 project: id,

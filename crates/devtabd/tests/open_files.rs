@@ -794,7 +794,8 @@ fn at_most_twenty_files_and_thirty_days_without_opening() {
 fn a_file_inside_an_added_project_opens_as_the_project_s_file() {
     let h = harness("open-project");
     let page = focused_page(&h);
-    let opened = h.opened(&h.root.join("src/app.txt"));
+    let app = h.root.join("src").join("app.txt");
+    let opened = h.opened(&app);
     assert_eq!(opened["target"], "project");
     assert_eq!(opened["id"], PROJECT);
     assert_eq!(opened["mode"], "view");
@@ -803,7 +804,7 @@ fn a_file_inside_an_added_project_opens_as_the_project_s_file() {
     assert_eq!(
         claimed,
         json!({"kind": "project", "project": PROJECT, "path": "src/app.txt", "name": "app.txt",
-               "displayPath": h.sup.display(&h.root.join("src/app.txt")), "class": "view",
+               "displayPath": h.sup.display(&app), "class": "view",
                "line": null, "column": null})
     );
     // Not an open file of its own.

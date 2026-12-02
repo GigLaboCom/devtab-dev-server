@@ -828,17 +828,18 @@ impl Supervisor {
         let Some((id, root)) = found else {
             return Ok(None);
         };
-        let rel = canonical.strip_prefix(&root).ok().and_then(Path::to_str);
+        let inner = canonical.strip_prefix(&root).ok();
+        let rel = inner.and_then(crate::policy::paths::rel_text);
         let Some(rel) = rel.filter(|r| !r.is_empty()) else {
             return Err(refused(ErrorCode::NotFound, "no such file"));
         };
-        if crate::policy::paths::has_git_segment(Path::new(rel)) {
+        if crate::policy::paths::has_git_segment(Path::new(&rel)) {
             return Err(refused(
                 ErrorCode::ProtectedPath,
                 "files under .git are never opened",
             ));
         }
-        Ok(Some((id, rel.to_owned())))
+        Ok(Some((id, rel)))
     }
 
     /// Adds an open file, or renews the one at the same path (a person's opening gives it the mode the rules give it
