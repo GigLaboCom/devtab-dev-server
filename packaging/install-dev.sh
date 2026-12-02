@@ -17,6 +17,11 @@
 #   ~/Library/Application Support/DevTab.Dev/bin/licenses/openidea-server/{LICENSE,NOTICE,THIRD_PARTY_LICENSES.md}
 #     (the licence and notices of the server inside devtabd)
 #   ~/.local/bin/devtab -> the devtab above
+#
+# On Linux the state folder is ~/.local/share/devtab, the helpers are bin/helpers/dev.devtab.open and
+# bin/helpers/dev.devtab.link (each a folder with its desktop entry, the helper and its icon; nothing reads them
+# there before `devtab integrate on`), and there is no menu bar program yet. `devtab init` writes the systemd user
+# unit.
 # Undo: packaging/uninstall-dev.sh
 
 set -euo pipefail
@@ -34,7 +39,11 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "${HOME:-}" && "$HOME" == /* ]] || { echo "install-dev: HOME must be an absolute path" >&2; exit 2; }
 
-state="$HOME/Library/Application Support/DevTab.Dev"
+case "$(uname -s)" in
+  Darwin) system=macos; state="$HOME/Library/Application Support/DevTab.Dev" ;;
+  Linux) system=linux; state="$HOME/.local/share/devtab" ;;
+  *) echo "install-dev: the companion is built for macOS and Linux" >&2; exit 2 ;;
+esac
 bin="$state/bin"
 link="$HOME/.local/bin/devtab"
 run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
@@ -42,8 +51,10 @@ run() { if [[ $dry -eq 1 ]]; then echo "would run: $*"; else "$@"; fi; }
 if [[ $build -eq 1 ]]; then
   run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtabd -p devtab-host -p devtab-cli \
     -p devtab-open
-  # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
-  run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtab-menubar
+  if [[ $system == macos ]]; then
+    # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
+    run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtab-menubar
+  fi
   run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release
 fi
 run mkdir -p "$bin" "$(dirname "$link")"
@@ -53,11 +64,18 @@ for name in devtabd devtab-host devtab devtab-open; do
 done
 # The server's git goes through devtab, started by this name (relative: it stays right if the folder moves).
 run ln -sfn devtab "$bin/devtab-git"
-run rm -rf "$bin/helpers.noindex"
-run mkdir -p "$bin/helpers.noindex"
-run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Open.app" "$bin/helpers.noindex/"
-run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Link.app" "$bin/helpers.noindex/"
-run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Companion.app" "$bin/helpers.noindex/"
+if [[ $system == macos ]]; then
+  run rm -rf "$bin/helpers.noindex"
+  run mkdir -p "$bin/helpers.noindex"
+  run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Open.app" "$bin/helpers.noindex/"
+  run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Link.app" "$bin/helpers.noindex/"
+  run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Companion.app" "$bin/helpers.noindex/"
+else
+  run rm -rf "$bin/helpers"
+  run mkdir -p "$bin/helpers"
+  run cp -R "$root/target/release/helpers/dev.devtab.open" "$bin/helpers/"
+  run cp -R "$root/target/release/helpers/dev.devtab.link" "$bin/helpers/"
+fi
 run mkdir -p "$bin/licenses/openidea-server"
 for name in LICENSE NOTICE THIRD_PARTY_LICENSES.md; do
   run install -m 0644 "$root/licenses/openidea-server/$name" "$bin/licenses/openidea-server/$name"
@@ -70,6 +88,12 @@ echo
 echo "Installed into $bin (and $link)."
 echo "Next, once: devtab init --extension-id <id of the development extension, from chrome://extensions>"
 echo "(If ~/.local/bin is not on your PATH, run $link instead of devtab.)"
-echo "Finder's Open With, when you want it: devtab integrate on open-with"
+if [[ $system == macos ]]; then
+  echo "Finder's Open With, when you want it: devtab integrate on open-with"
+else
+  echo "The file manager's Open With, when you want it: devtab integrate on open-with"
+fi
 echo "Links devtab://file/…, when you want them: devtab integrate on url"
-echo "The menu bar's icon is a step of devtab init; after an update, devtab menubar on starts the new one."
+if [[ $system == macos ]]; then
+  echo "The menu bar's icon is a step of devtab init; after an update, devtab menubar on starts the new one."
+fi

@@ -73,8 +73,9 @@ fn add(h: &Harness, root: &Path, write: bool) -> Value {
 fn folders_too_broad_are_refused_one_rule_at_a_time() {
     let h = Harness::new("guard");
     let home = h.home();
+    let private_x = format!("{}/x", common::private_folder());
     for sub in [
-        "Library/x",
+        private_x.as_str(),
         "Desktop",
         "Documents/code",
         "Downloads",
@@ -104,8 +105,8 @@ fn folders_too_broad_are_refused_one_rule_at_a_time() {
         PathBuf::from("/Library"),
         PathBuf::from("/Applications"),
         PathBuf::from("/etc"),
-        home.join("Library"),
-        home.join("Library/x"),
+        home.join(common::private_folder()),
+        home.join(common::private_folder()).join("x"),
         home.join("Desktop"),
         home.join("Documents"),
         home.join("Downloads"),

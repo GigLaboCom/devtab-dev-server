@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=DevTab.Dev link
+Comment=Open devtab: links in DevTab.Dev in the browser
+Exec=devtab-open --url -- %u
+MimeType=x-scheme-handler/devtab;
+Icon=icon.png
+NoDisplay=true
+Terminal=false
+X-DevTab-Id=dev.devtab.link

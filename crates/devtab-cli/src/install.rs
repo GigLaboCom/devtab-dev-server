@@ -1,10 +1,15 @@
-//! What `devtab init` and `devtab install-host` write: the launchd agent's property list and the Native Messaging
-//! host manifests, every path derived from `HOME`.
+//! What `devtab init` and `devtab install-host` write: the supervisor's agent file (macOS: the launchd agent's
+//! property list; Linux: the `systemd --user` unit) and the Native Messaging host manifests, every path derived from
+//! `HOME`.
 
 use devtab_companion_api::NATIVE_HOST_NAME;
 use devtab_companion_api::layout::{HostConfig, Layout, extension_origin, valid_extension_id};
 use std::path::{Path, PathBuf};
 
+/// The `systemd --user` unit with autostart on (Linux).
+#[cfg(target_os = "linux")]
+pub const UNIT_TEMPLATE: &str =
+    include_str!("../../../packaging/systemd/dev.devtab.companion.service.in");
 /// The agent with autostart on.
 pub const PLIST_TEMPLATE: &str =
     include_str!("../../../packaging/launchd/dev.devtab.companion.plist.in");
@@ -25,10 +30,33 @@ fn xml_escape(s: &str) -> String {
 }
 
 /// The agent's property list for `devtabd` at `devtabd`.
+#[cfg(not(target_os = "linux"))]
 pub fn plist(layout: &Layout, devtabd: &Path) -> String {
     PLIST_TEMPLATE
         .replace("@DEVTABD@", &xml_escape(&devtabd.to_string_lossy()))
         .replace("@LOGS@", &xml_escape(&layout.logs().to_string_lossy()))
+}
+
+/// A path in a unit's command line: in double quotes, its backslashes and quotes escaped, `%` (a specifier) doubled.
+#[cfg(target_os = "linux")]
+fn unit_quoted(path: &Path) -> String {
+    let p = path.to_string_lossy();
+    format!(
+        "\"{}\"",
+        p.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('%', "%%")
+    )
+}
+
+/// The agent's file for `devtabd` at `devtabd`: on Linux the `systemd --user` unit (the name `plist` is the
+/// command line's for every system).
+#[cfg(target_os = "linux")]
+pub fn plist(layout: &Layout, devtabd: &Path) -> String {
+    let log = layout.stderr_log().to_string_lossy().replace('%', "%%");
+    UNIT_TEMPLATE
+        .replace("@DEVTABD@", &unit_quoted(devtabd))
+        .replace("@STDERR_LOG@", &log)
 }
 
 /// The menu bar program's agent's property list for the program at `program` (inside its bundle).
@@ -173,6 +201,24 @@ mod tests {
         assert_eq!(v["allowed_origins"].as_array().unwrap().len(), 1);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_unit_starts_the_supervisor_at_login_and_quotes_its_path() {
+        let layout = Layout::for_home(Path::new("/h/a b"));
+        let u = plist(&layout, Path::new("/h/a b/100%/\"x\"/devtabd"));
+        assert!(
+            u.contains("ExecStart=\"/h/a b/100%%/\\\"x\\\"/devtabd\"\n"),
+            "{u}"
+        );
+        assert!(u.contains("Restart=on-failure\n"));
+        assert!(u.contains("WantedBy=default.target\n"));
+        assert!(
+            u.contains("StandardError=append:/h/a b/.local/share/devtab/logs/devtabd.stderr.log\n")
+        );
+        assert!(!u.contains('@'));
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_plist_names_the_supervisor_and_escapes_it() {
         let layout = Layout::for_home(Path::new("/h/a&b"));
@@ -182,6 +228,7 @@ mod tests {
         assert!(!p.contains('@'));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_menu_bar_plist_names_the_program_in_its_bundle_runs_in_the_graphical_session_and_escapes_it()
      {

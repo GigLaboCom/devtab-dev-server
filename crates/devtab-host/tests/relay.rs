@@ -21,7 +21,9 @@ fn scratch(label: &str) -> PathBuf {
         .join("../../.state/test-tmp")
         .join(format!("relay-{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let state = dir.join("home/Library/Application Support/DevTab.Dev");
+    let state = dir
+        .join("home")
+        .join(devtab_companion_api::platform::STATE_IN_HOME);
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(
         state.join("host.toml"),
@@ -74,10 +76,13 @@ fn without_a_supervisor_the_relay_asks_launchd_and_then_says_not_running() {
     );
     let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
     let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(dir.join("home")).unwrap());
-    assert_eq!(
-        calls.trim(),
-        format!("kickstart gui/{uid}/dev.devtab.companion")
+    let command = devtab_companion_api::platform::service_commands(
+        devtab_companion_api::platform::ServiceAction::Start,
+        "dev.devtab.companion",
+        uid,
+        "",
     );
+    assert_eq!(calls.trim(), command[0].join(" "));
     // A second port within 10 seconds does not ask again; one 10 seconds later does.
     let calls = || {
         std::fs::read_to_string(dir.join("calls"))

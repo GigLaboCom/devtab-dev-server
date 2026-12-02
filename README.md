@@ -113,8 +113,10 @@ pushing and local history, for people: [docs/guide/writes.md](docs/guide/writes.
 
 ## Install (development)
 
-Platform: **macOS** (Apple silicon), Chrome or another Chromium browser. Linux and Windows are planned: what depends on
-the system is kept behind one boundary in the code (see [docs/development.md](docs/development.md)).
+Platform: **macOS** (Apple silicon) and **Linux** (x86_64, arm64; `systemd --user`), Chrome or another Chromium
+browser. Windows is planned: what depends on the system is kept behind one boundary in the code (see
+[docs/development.md](docs/development.md)). What differs on Linux, and what is not supported there:
+[docs/linux.md](docs/linux.md).
 
 ```sh
 packaging/install-dev.sh
@@ -123,7 +125,7 @@ cd ~/code/your-project && devtab add            # read-only; `devtab add --write
 devtab trust ~/work --name Work                 # optional: projects added in ~/work are writable
 ```
 
-`devtab init` registers the launchd agent and the browser host, captures the environment for git hooks from your
+`devtab init` registers the launchd agent (Linux: the systemd user unit) and the browser host, captures the environment for git hooks from your
 login shell and offers to trust a folder; `devtab help init` says exactly what it writes.
 Remove everything with `packaging/uninstall-dev.sh` (add `--purge` to remove the state too). The guide:
 [docs/guide/](docs/guide/README.md); every command: [docs/commands.md](docs/commands.md).

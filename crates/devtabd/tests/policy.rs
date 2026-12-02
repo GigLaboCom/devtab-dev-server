@@ -672,9 +672,9 @@ fn project_roots_follow_the_rules() {
     let dir = TempDir::new("roots");
     let repo = fixture(dir.path());
     let home = dir.path().join("home");
-    std::fs::create_dir_all(home.join("Library/x/.git")).unwrap();
+    std::fs::create_dir_all(home.join(common::private_folder()).join("x/.git")).unwrap();
     std::fs::create_dir_all(home.join(".ssh/r/.git")).unwrap();
-    let state = home.join("Library/Application Support/DevTab.Dev");
+    let state = home.join(devtab_companion_api::platform::STATE_IN_HOME);
     std::fs::create_dir_all(state.join("p/.git")).unwrap();
     let plain = dir.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
@@ -689,7 +689,9 @@ fn project_roots_follow_the_rules() {
     assert!(refused(Path::new("/")).contains("home folder"));
     assert!(refused(&home).contains("home folder"));
     assert!(refused(dir.path()).contains("home folder"));
-    assert!(refused(&home.join("Library/x")).contains("Library"));
+    assert!(
+        refused(&home.join(common::private_folder()).join("x")).contains(common::private_folder())
+    );
     assert!(refused(&home.join(".ssh/r")).contains(".ssh"));
     assert!(refused(&plain).contains("not a git repository"));
     assert!(refused(Path::new("/usr")).contains("system"));
@@ -1189,7 +1191,7 @@ mod classes {
             },
             Some(&work),
         );
-        let home_lib = h.home().join("Library");
+        let home_lib = h.home().join(common::private_folder());
         std::fs::create_dir_all(home_lib.join("x/.git")).unwrap();
         let w = work.to_string_lossy();
         // Inside the trusted folder: no such folder, not a repository, a file, a refused folder — one answer.
@@ -1676,8 +1678,16 @@ mod writes {
             ("file.delete", params("keys")),
             ("file.delete", params("keys/id_rsa")),
         ];
+        // On a case-sensitive volume (Linux) `.ENV` is another file than `.env`, and it is not there: saving it is
+        // refused as not found, before anything is written; on macOS it is `.env` and refused as a secret.
+        let case_sensitive = devtabd::sys::case_sensitive(&h.root) == Some(true);
         for (method, p) in cases {
-            assert_eq!(h.code(method, p.clone()), "secret-file", "{method} {p}");
+            let expected = if case_sensitive && p["path"] == ".ENV" {
+                "not-found"
+            } else {
+                "secret-file"
+            };
+            assert_eq!(h.code(method, p.clone()), expected, "{method} {p}");
         }
         assert!(writes_sent(&h.server).is_empty(), "{:?}", h.server.calls());
         assert_eq!(std::fs::read(h.root.join(".env")).unwrap(), env);
@@ -1980,7 +1990,8 @@ mod writes {
         // Kept private, in the state folder.
         let store = h
             .home()
-            .join("Library/Application Support/DevTab.Dev/snapshots")
+            .join(devtab_companion_api::platform::STATE_IN_HOME)
+            .join("snapshots")
             .join(PROJECT);
         assert_eq!(devtabd::dirs::mode(&store), Some(0o700));
         assert_eq!(
@@ -3065,7 +3076,8 @@ mod history {
         use std::os::unix::fs::PermissionsExt;
         let store = h
             .home()
-            .join("Library/Application Support/DevTab.Dev/snapshots")
+            .join(devtab_companion_api::platform::STATE_IN_HOME)
+            .join("snapshots")
             .join(PROJECT);
         let mut stack = vec![store];
         while let Some(dir) = stack.pop() {

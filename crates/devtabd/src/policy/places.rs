@@ -168,7 +168,35 @@ mod tests {
     use super::*;
 
     const HOME: &str = "/h/someone";
+    #[cfg(target_os = "macos")]
     const STATE: &str = "/h/someone/Library/Application Support/DevTab.Dev";
+    #[cfg(target_os = "linux")]
+    const STATE: &str = "/h/someone/.local/share/devtab";
+    /// Secret places that only this system has.
+    #[cfg(target_os = "macos")]
+    const SYSTEM_SECRETS: &[&str] = &[
+        "/h/someone/Library/Keychains/login.keychain-db",
+        "/h/someone/Library/Application Support/Google/Chrome/Default/Preferences",
+        "/h/someone/Library/Application Support/DevTab.Dev/config.toml",
+    ];
+    #[cfg(target_os = "linux")]
+    const SYSTEM_SECRETS: &[&str] = &[
+        "/h/someone/.local/share/keyrings/login.keyring",
+        "/h/someone/.config/google-chrome/Default/Preferences",
+        "/h/someone/.local/share/devtab/config.toml",
+        "/h/someone/.git-credentials",
+    ];
+    /// A file that runs by itself and the folder holding it (itself plain), on this system.
+    #[cfg(target_os = "macos")]
+    const SYSTEM_EXECUTES: (&str, &str) = (
+        "/h/someone/Library/LaunchAgents/com.example.plist",
+        "/h/someone/Library/LaunchAgents",
+    );
+    #[cfg(target_os = "linux")]
+    const SYSTEM_EXECUTES: (&str, &str) = (
+        "/h/someone/.config/environment.d/50-x.conf",
+        "/h/someone/.config/environment.d",
+    );
 
     fn at(path: &str) -> Place {
         place(
@@ -199,16 +227,16 @@ mod tests {
             "/h/someone/.kube/config",
             "/h/someone/.docker/config.json",
             "/h/someone/.config/gh/hosts.yml",
-            "/h/someone/Library/Keychains/login.keychain-db",
-            "/h/someone/Library/Application Support/Google/Chrome/Default/Preferences",
-            "/h/someone/Library/Application Support/DevTab.Dev/config.toml",
             "/h/someone/notes/.env",
             "/h/someone/notes/.ENV.local",
             "/h/someone/notes/server.pem",
             "/h/someone/notes/ID_RSA.pub",
             "/tmp/elsewhere/.netrc",
             "/h/someone/.s\u{200b}sh/id",
-        ] {
+        ]
+        .into_iter()
+        .chain(SYSTEM_SECRETS.iter().copied())
+        {
             assert_eq!(at(path), Place::Secret, "{path}");
         }
     }
@@ -224,7 +252,7 @@ mod tests {
             "/h/someone/.config/git/config",
             "/h/someone/.config/fish/config.fish",
             "/h/someone/.config/fish/conf.d/x.fish",
-            "/h/someone/Library/LaunchAgents/com.example.plist",
+            SYSTEM_EXECUTES.0,
             "/h/someone/.config/autostart/x.desktop",
             "/h/someone/.config/systemd/user/x.service",
             "/elsewhere/repo/.git/config",
@@ -235,7 +263,7 @@ mod tests {
         for path in [
             "/h/someone/notes/.zshrc.bak",
             "/h/someone/notes/todo.md",
-            "/h/someone/Library/LaunchAgents",
+            SYSTEM_EXECUTES.1,
             "/elsewhere/.zshrc",
             "/h/someone/project/.gitconfig",
         ] {

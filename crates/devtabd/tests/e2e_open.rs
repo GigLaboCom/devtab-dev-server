@@ -62,7 +62,7 @@ impl Companion {
     fn new(label: &str, started: bool) -> Self {
         let dir = TempDir::new(label);
         let home = dir.path().join("home");
-        let state = home.join("Library/Application Support/DevTab.Dev");
+        let state = home.join(devtab_companion_api::platform::STATE_IN_HOME);
         std::fs::create_dir_all(&state).unwrap();
         // No server: the supervisor runs without one, and opening a file needs none.
         std::fs::write(
@@ -119,7 +119,9 @@ impl Companion {
     }
 
     fn run_dir(&self) -> PathBuf {
-        self.home.join("Library/Application Support/DevTab.Dev/run")
+        self.home
+            .join(devtab_companion_api::platform::STATE_IN_HOME)
+            .join("run")
     }
 
     fn wait_for_socket(&self) {
@@ -171,7 +173,8 @@ impl Companion {
     fn journal(&self) -> String {
         std::fs::read_to_string(
             self.home
-                .join("Library/Application Support/DevTab.Dev/journal/actions.jsonl"),
+                .join(devtab_companion_api::platform::STATE_IN_HOME)
+                .join("journal/actions.jsonl"),
         )
         .unwrap_or_default()
     }
@@ -325,7 +328,10 @@ fn with_no_page_the_scripted_browser_is_started_and_its_page_claims() {
     write_exe(
         &c.dir
             .path()
-            .join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            .join("Applications")
+            .join(devtabd::sys::browsers::executable_in_apps(
+                devtab_companion_api::admin::BrowserKind::Chrome,
+            )),
         &format!(
             "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '{}'\n",
             calls.display()
@@ -333,7 +339,10 @@ fn with_no_page_the_scripted_browser_is_started_and_its_page_claims() {
     );
     let profile = c
         .home
-        .join("Library/Application Support/Google/Chrome/Default");
+        .join(devtabd::sys::browsers::data_in_home(
+            devtab_companion_api::admin::BrowserKind::Chrome,
+        ))
+        .join("Default");
     std::fs::create_dir_all(profile.join("Extensions").join(ID).join("1.0.0_0")).unwrap();
     std::fs::write(profile.join("Preferences"), "{}").unwrap();
     let file = c.note("notes/todo.md", "- one\n");
@@ -405,6 +414,7 @@ fn refusals_a_type_not_accepted_a_sandboxed_helper_and_a_process_that_is_not_the
     );
     // The same helper inside a sandbox.
     let note = c.note("notes/a.md", "a\n");
+    #[cfg(target_os = "macos")]
     let out = Command::new("/usr/bin/sandbox-exec")
         .args(["-p", "(version 1)(allow default)"])
         .arg(bin("devtab-open").unwrap())
@@ -414,6 +424,17 @@ fn refusals_a_type_not_accepted_a_sandboxed_helper_and_a_process_that_is_not_the
         .env("DEVTAB_LAUNCHCTL", "/usr/bin/false")
         .output()
         .unwrap();
+    #[cfg(target_os = "linux")]
+    let out = {
+        let mut helper = Command::new(bin("devtab-open").unwrap());
+        helper
+            .args(["--file", "--", note.to_str().unwrap()])
+            .env_clear()
+            .env("HOME", &c.home)
+            .env("DEVTAB_LAUNCHCTL", "/usr/bin/false");
+        under_a_seccomp_filter(&mut helper);
+        helper.output().unwrap()
+    };
     let err = String::from_utf8_lossy(&out.stderr);
     if err.contains("sandbox_apply") {
         eprintln!("SKIPPED the sandboxed helper: sandbox-exec cannot apply a profile here ({err})");
@@ -434,18 +455,36 @@ fn refusals_a_type_not_accepted_a_sandboxed_helper_and_a_process_that_is_not_the
         1 << 20,
     )
     .unwrap();
-    let mut nc = Command::new("/usr/bin/nc")
-        .args(["-U", "open.sock"])
-        .current_dir(c.run_dir())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    std::io::Write::write_all(nc.stdin.as_mut().unwrap(), &request).unwrap();
-    let mut stdout = nc.stdout.take().unwrap();
-    let answer = read_frame(&mut stdout, 1 << 20).unwrap().unwrap();
-    let _ = nc.kill();
-    let _ = nc.wait();
+    #[cfg(target_os = "macos")]
+    let answer = {
+        let mut nc = Command::new("/usr/bin/nc")
+            .args(["-U", "open.sock"])
+            .current_dir(c.run_dir())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(nc.stdin.as_mut().unwrap(), &request).unwrap();
+        let mut stdout = nc.stdout.take().unwrap();
+        let answer = read_frame(&mut stdout, 1 << 20).unwrap().unwrap();
+        let _ = nc.kill();
+        let _ = nc.wait();
+        answer
+    };
+    // On Linux the refusal comes at once and the connection closes; nc may end at the closed socket before it reads
+    // the answer. This test process is another program too: it speaks the frame itself.
+    #[cfg(target_os = "linux")]
+    let answer = {
+        // sun_path holds 108 bytes and the test's state folder is deeper: a short link in /tmp names the socket.
+        let short = PathBuf::from(format!("/tmp/devtab-e2e-open-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&short);
+        std::os::unix::fs::symlink(c.run_dir().join("open.sock"), &short).unwrap();
+        let connected = std::os::unix::net::UnixStream::connect(&short);
+        let _ = std::fs::remove_file(&short);
+        let mut other = connected.unwrap();
+        let _ = std::io::Write::write_all(&mut other, &request);
+        read_frame(&mut other, 1 << 20).unwrap().unwrap()
+    };
     let answer: Value = serde_json::from_slice(&answer).unwrap();
     assert_eq!(answer["type"], json!("refused"));
     assert_eq!(answer["code"], json!("peer-not-allowed"));
@@ -479,8 +518,9 @@ fn a_companion_that_is_not_running_is_started_through_launchd_as_the_relay_does(
     write_exe(
         &c.dir.path().join("launchctl"),
         &format!(
-            "#!/bin/sh\n[ \"$1\" = kickstart ] || exit 1\n{} nohup '{}' >/dev/null 2>&1 &\necho $! > '{}'\n\
+            "#!/bin/sh\n{}\n{} nohup '{}' >/dev/null 2>&1 &\necho $! > '{}'\n\
              i=0\nwhile [ ! -S '{}' ] && [ $i -lt {} ]; do sleep 0.1; i=$((i+1)); done\n",
+            START_GUARD,
             env.join(" "),
             env!("CARGO_BIN_EXE_devtabd"),
             pid_file.display(),
@@ -526,7 +566,8 @@ fn a_link_handed_over_by_the_helper_opens_a_project_s_file_and_the_rest_is_refus
     let project = project.canonicalize().unwrap();
     let config = c
         .home
-        .join("Library/Application Support/DevTab.Dev/config.toml");
+        .join(devtab_companion_api::platform::STATE_IN_HOME)
+        .join("config.toml");
     let text = format!(
         "{}\n[[projects]]\nid = \"p_abcdefgh23\"\nroot = \"{}\"\nclass = \"view\"\nvia = \"terminal\"\nadded_ms = 0\n\n\
          [integration.url]\non = true\n",
@@ -593,4 +634,47 @@ fn a_link_handed_over_by_the_helper_opens_a_project_s_file_and_the_rest_is_refus
         !journal.contains("main.rs") && !journal.contains("todo.md") && !journal.contains(".ssh"),
         "{journal}"
     );
+}
+
+/// The first line of a stand-in service manager that starts devtabd only when asked to start the agent:
+/// `launchctl kickstart …` on macOS, `systemctl --user start …` on Linux.
+#[cfg(target_os = "macos")]
+const START_GUARD: &str = "[ \"$1\" = kickstart ] || exit 1";
+#[cfg(target_os = "linux")]
+const START_GUARD: &str = "[ \"$1\" = --user ] && [ \"$2\" = start ] || exit 1";
+
+/// Linux: starts the child of `command` under a seccomp filter that allows every system call — the mark a sandbox
+/// leaves in `/proc/<pid>/status` (`Seccomp: 2`) — which needs no privilege once `no_new_privs` is set. This machine's
+/// kernel may refuse the user namespaces bubblewrap needs (Ubuntu 24.04 restricts them), a filter it never refuses.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn under_a_seccomp_filter(command: &mut Command) {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure runs in the child between fork and exec and makes only `prctl` calls, which are
+    // async-signal-safe; the one-instruction program (BPF_RET | BPF_K, SECCOMP_RET_ALLOW) lives on the child's stack
+    // for the duration of the call, and the kernel copies it.
+    unsafe {
+        command.pre_exec(|| {
+            let allow = [libc::sock_filter {
+                code: 0x06,
+                jt: 0,
+                jf: 0,
+                k: 0x7fff_0000,
+            }];
+            let program = libc::sock_fprog {
+                len: 1,
+                filter: allow.as_ptr().cast_mut(),
+            };
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+                || libc::prctl(
+                    libc::PR_SET_SECCOMP,
+                    libc::SECCOMP_MODE_FILTER,
+                    &raw const program,
+                ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
 }

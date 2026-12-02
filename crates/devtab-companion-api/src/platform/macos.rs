@@ -56,3 +56,36 @@ pub fn browser_bundle_id(kind: crate::admin::BrowserKind) -> &'static str {
         BrowserKind::Chromium => "org.chromium.Chromium",
     }
 }
+
+/// The service manager as the person reads it, and its program's name.
+pub const SERVICE_MANAGER_NAME: &str = "launchd";
+pub const SERVICE_TOOL: &str = "launchctl";
+/// What the service manager calls the supervisor's registration.
+pub const AGENT_KIND: &str = "launchd agent";
+/// The file name of an agent `label`, inside [`AGENT_DIR_IN_HOME`].
+pub fn agent_file_name(label: &str) -> String {
+    format!("{label}.plist")
+}
+
+/// The commands (arguments of [`SERVICE_MANAGER`]) for `action` on the agent `label` of the user `uid` whose agent
+/// file is `file`, in order.
+pub fn service_commands(
+    action: super::ServiceAction,
+    label: &str,
+    uid: u32,
+    file: &str,
+) -> Vec<Vec<String>> {
+    use super::ServiceAction as A;
+    let target = format!("gui/{uid}/{label}");
+    vec![match action {
+        A::Loaded => vec!["print".into(), target],
+        A::Load => vec!["bootstrap".into(), format!("gui/{uid}"), file.into()],
+        A::Start => vec!["kickstart".into(), target],
+        A::Restart => vec!["kickstart".into(), "-k".into(), target],
+        A::Unload => vec!["bootout".into(), target],
+    }]
+}
+
+/// The file manager and its menu of "Open With", as the companion's sentences name them.
+pub const FILE_MANAGER: &str = "Finder";
+pub const OPEN_WITH_MENU: &str = "Finder's Open With";

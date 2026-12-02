@@ -130,10 +130,11 @@ fn a_hook_sees_only_the_listed_environment_descriptors_0_to_2_and_the_temporary_
         "pre-commit",
         &format!(
             "env > '{o}/env'\n/bin/sh -c 'for n in {fds} 255; do if [ -e /dev/fd/$n ]; then echo $n; fi; done' > '{o}/fds'\n\
-             stat -f '%Lp' \"$GIT_INDEX_FILE\" > '{o}/mode'\nprintf '%s' \"$GIT_INDEX_FILE\" > '{o}/index'\n\
+             {stat} \"$GIT_INDEX_FILE\" > '{o}/mode'\nprintf '%s' \"$GIT_INDEX_FILE\" > '{o}/index'\n\
              test -t 0 && echo tty > '{o}/stdin' || echo none > '{o}/stdin'
 wc -c < /dev/stdin | tr -d ' ' > '{o}/stdin-bytes'",
-            o = out.display()
+            o = out.display(),
+            stat = common::STAT_MODE
         ),
     );
     let r = h.result(

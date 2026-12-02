@@ -1,0 +1,1197 @@
+//! The Linux implementation of the system boundary (`sys/mod.rs` names the interface), and with `macos.rs` the only
+//! module of the companion with `unsafe` code: thin calls into the C library that the standard library does not
+//! offer. Each function checks its arguments and the call's result; nothing here keeps raw pointers past the call.
+//!
+//! - peer credentials of a unix socket: `getsockopt(SOL_SOCKET, SO_PEERCRED)` (`struct ucred`: pid, uid, gid). Linux
+//!   has no audit token: [`AuditToken`] is the peer's pid with the time it started (`/proc/<pid>/stat`, field 22),
+//!   so that a check made a moment later notices a pid that another process took meanwhile;
+//! - whether the peer is sandboxed, from what `/proc` shows about it ([`sandboxed`]): namespaces other than the
+//!   supervisor's (bubblewrap, Flatpak, firejail, containers), a seccomp filter, an `AppArmor` profile in enforce mode,
+//!   Flatpak's `.flatpak-info`, a Snap's cgroup. A sandbox that leaves none of these marks (Landlock alone) cannot be
+//!   told apart: a residual risk, named in `docs/linux.md`;
+//! - a process's executable, current folder and terminal: `/proc/<pid>/exe`, `/proc/<pid>/cwd`, `/proc/<pid>/stat`;
+//! - the person's login shell from the user database: `getpwuid_r`;
+//! - process groups of the children it starts: a new group at spawn (`setpgid` through the standard library),
+//!   `kill(-pgid, SIGTERM | SIGKILL)`, `kill(-pgid, 0)` to see whether one is gone;
+//! - whether a volume is local and case-sensitive, and its free space: `statfs` (the file system's type) and the
+//!   `FS_IOC_GETFLAGS` casefold flag, `statvfs`;
+//! - the process's file creation mask: `umask`;
+//! - close-on-exec for descriptors the process inherited, and for every descriptor above 2 in a child it starts,
+//!   between fork and exec (`pre_exec`): `close_range(CLOSE_RANGE_CLOEXEC)` in the crate `devtab-fds`;
+//! - the process's environment, replaced once at start while it has one thread (`/proc/self/status`, `Threads:`).
+//!
+//! Without `unsafe`: where the Chromium browsers keep their data and executables (`browsers`), starting a browser
+//! (`launch`), the system's entries of "Open With" and links (`integration`: `.desktop` files and the desktop
+//! database) and telling the person (`notify`: kept for a taker, as on macOS; Linux has no menu bar program yet).
+
+#![allow(unsafe_code)]
+
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+
+/// Linux has no audit token. What stands for it: the peer's pid and the time it started, in clock ticks since boot
+/// (`/proc/<pid>/stat`, field 22); a pid reused by another process has another start time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AuditToken {
+    pub pid: i32,
+    /// `None` when `/proc` did not say.
+    pub start_time: Option<u64>,
+}
+
+/// What the kernel says about the other end of a unix socket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerCred {
+    pub uid: u32,
+    pub pid: i32,
+    pub token: AuditToken,
+}
+
+/// The peer's user id and pid (`SO_PEERCRED`: as they were when it connected), and its start time.
+pub fn peer_cred(stream: &UnixStream) -> io::Result<PeerCred> {
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
+    let mut len = libc::socklen_t::try_from(size_of::<libc::ucred>())
+        .map_err(|_| io::Error::other("option too large"))?;
+    // SAFETY: `cred` is a valid, writable `ucred` of `len` bytes for the duration of the call; the kernel writes at
+    // most `len` bytes and reports how many in `len`, which is checked below.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast::<c_void>(),
+            &raw mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if len as usize != size_of::<libc::ucred>() || cred.pid <= 0 {
+        return Err(io::Error::other("no peer credentials"));
+    }
+    Ok(PeerCred {
+        uid: cred.uid,
+        pid: cred.pid,
+        token: AuditToken {
+            pid: cred.pid,
+            start_time: start_time(cred.pid),
+        },
+    })
+}
+
+/// The fields of `/proc/<pid>/stat` after the command name (which may hold spaces and parentheses): the first one is
+/// the state (field 3).
+fn stat_fields(pid: i32) -> Option<Vec<String>> {
+    if pid <= 0 {
+        return None;
+    }
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after = &text[text.rfind(')')? + 1..];
+    Some(after.split_whitespace().map(str::to_owned).collect())
+}
+
+/// When a process started, in clock ticks since boot (field 22 of `/proc/<pid>/stat`).
+fn start_time(pid: i32) -> Option<u64> {
+    stat_fields(pid)?.get(22 - 3)?.parse().ok()
+}
+
+/// A namespace of a process (`/proc/<pid>/ns/<name>`, e.g. `mnt:[4026531841]`); `None` when it cannot be read.
+fn namespace(pid: &str, name: &str) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/ns/{name}")).ok()
+}
+
+/// One line of `/proc/<pid>/status`, its value trimmed.
+fn status_field(pid: &str, field: &str) -> Option<String> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix(field)?.strip_prefix(':'))
+        .map(|v| v.trim().to_owned())
+}
+
+/// The namespaces a sandbox makes for what it runs: another user, mount or pid namespace than the supervisor's own
+/// means the peer runs inside one (bubblewrap, Flatpak, firejail, a container).
+const SANDBOX_NAMESPACES: &[&str] = &["user", "mnt", "pid"];
+
+/// Facts about a process that tell whether it runs in a sandbox, gathered from `/proc` (kept apart from the
+/// decision so that the decision is tested on its own).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SandboxFacts {
+    /// Namespaces that differ from the supervisor's; `None` when one of them could not be read.
+    pub other_namespaces: Option<Vec<&'static str>>,
+    /// `Seccomp:` of `/proc/<pid>/status`: 0 none, 1 strict, 2 a filter.
+    pub seccomp: Option<u8>,
+    /// How many pids `NSpid:` lists: one per pid namespace the process is in, seen from `/proc`'s.
+    pub pid_depth: Option<usize>,
+    /// The `AppArmor` label (`/proc/<pid>/attr/current`), e.g. `unconfined` or `snap.code.code (enforce)`.
+    pub apparmor: Option<String>,
+    /// `/proc/<pid>/root/.flatpak-info` is there.
+    pub flatpak: Option<bool>,
+    /// A cgroup of the process names a Snap (`snap.<name>.`).
+    pub snap: Option<bool>,
+}
+
+impl SandboxFacts {
+    fn of(pid: i32) -> Self {
+        let p = pid.to_string();
+        let other_namespaces = SANDBOX_NAMESPACES
+            .iter()
+            .map(|ns| {
+                let mine = namespace("self", ns)?;
+                let theirs = namespace(&p, ns)?;
+                Some((mine != theirs).then_some(*ns))
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|v| v.into_iter().flatten().collect());
+        let seccomp = status_field(&p, "Seccomp").and_then(|v| v.parse().ok());
+        let pid_depth = status_field(&p, "NSpid").map(|v| v.split_whitespace().count());
+        let apparmor = std::fs::read_to_string(format!("/proc/{p}/attr/apparmor/current"))
+            .or_else(|_| std::fs::read_to_string(format!("/proc/{p}/attr/current")))
+            .ok()
+            .map(|s| s.trim_end_matches(['\0', '\n']).trim().to_owned());
+        let flatpak = match std::fs::symlink_metadata(format!("/proc/{p}/root/.flatpak-info")) {
+            Ok(_) => Some(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(false),
+            Err(_) => None,
+        };
+        let snap = std::fs::read_to_string(format!("/proc/{p}/cgroup"))
+            .ok()
+            .map(|c| c.lines().any(|l| l.contains("/snap.")));
+        Self {
+            other_namespaces,
+            seccomp,
+            pid_depth,
+            apparmor,
+            flatpak,
+            snap,
+        }
+    }
+
+    /// Sandboxed when any fact says so against the supervisor's own (`own`): a mark the supervisor has itself — it
+    /// runs in a container, under a seccomp filter, in the same Flatpak — tells nothing about the peer. Not
+    /// sandboxed only when the namespaces and the seccomp mode could be read and none of the facts says so;
+    /// otherwise the state "cannot tell".
+    pub fn decide(&self, own: &SandboxFacts) -> Option<bool> {
+        let enforced = |label: Option<&str>| label.is_some_and(|l| l.ends_with("(enforce)"));
+        let confined_by_apparmor =
+            enforced(self.apparmor.as_deref()) && self.apparmor != own.apparmor;
+        let gained =
+            |theirs: Option<bool>, mine: Option<bool>| theirs == Some(true) && mine == Some(false);
+        let marked = self
+            .other_namespaces
+            .as_ref()
+            .is_some_and(|v| !v.is_empty())
+            || (self.seccomp.is_some_and(|m| m > 0) && own.seccomp == Some(0))
+            || self
+                .pid_depth
+                .zip(own.pid_depth)
+                .is_some_and(|(t, m)| t > m)
+            || confined_by_apparmor
+            || gained(self.flatpak, own.flatpak)
+            || gained(self.snap, own.snap);
+        if marked {
+            Some(true)
+        } else if self.other_namespaces.is_some() && self.seccomp.is_some() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+/// Whether the process behind `token` runs in a sandbox, from what `/proc` shows about it ([`SandboxFacts`]).
+/// `None` when it cannot tell — `/proc` hides the process, or the pid now belongs to another process than the one
+/// that connected (its start time changed).
+pub fn sandboxed(token: AuditToken) -> Option<bool> {
+    let facts = SandboxFacts::of(token.pid);
+    let same = token.start_time.is_some() && start_time(token.pid) == token.start_time;
+    if !same {
+        return None;
+    }
+    facts.decide(own_facts())
+}
+
+/// The supervisor's own facts, read once: they do not change while it runs.
+fn own_facts() -> &'static SandboxFacts {
+    static OWN: std::sync::OnceLock<SandboxFacts> = std::sync::OnceLock::new();
+    OWN.get_or_init(|| SandboxFacts::of(i32::try_from(std::process::id()).unwrap_or(0)))
+}
+
+/// Whether sandbox detection is available on this system: `/proc` shows this process's namespaces and status.
+pub fn sandbox_detection_available() -> bool {
+    namespace("self", "mnt").is_some() && status_field("self", "Seccomp").is_some()
+}
+
+/// The executable of a running process (`/proc/<pid>/exe`). A deleted or replaced executable reads with
+/// ` (deleted)` after its path, which then matches no file.
+pub fn process_path(pid: i32) -> Option<PathBuf> {
+    if pid <= 0 {
+        return None;
+    }
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+fn c_path(path: &Path) -> io::Result<CString> {
+    CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"))
+}
+
+/// The type of the file system of `path` (`statfs`, `f_type`).
+fn fs_type(path: &Path) -> io::Result<i64> {
+    let c = c_path(path)?;
+    // SAFETY: `statfs` is plain data; zeroed is a valid value that the call overwrites.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is NUL-terminated and `st` is writable.
+    let rc = unsafe { libc::statfs(c.as_ptr(), &raw mut st) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
+    // the type of `f_type` differs by architecture
+    Ok(st.f_type as i64)
+}
+
+/// File systems that reach another machine, where file events (inotify) do not see changes made elsewhere: NFS, SMB
+/// and CIFS, AFS, Coda, NCP, 9P, Ceph, Lustre, `OrangeFS`, `GlusterFS` and every FUSE file system (sshfs and rclone among
+/// them; a local one such as ntfs-3g is counted with them, the cautious side).
+const NETWORK_FS: &[i64] = &[
+    0x6969,      // NFS
+    0x517B,      // SMB
+    0xFE53_4D42, // SMB2
+    0xFF53_4D42, // CIFS
+    0x5346_414F, // AFS
+    0x6B41_4653, // kAFS
+    0x7375_7245, // Coda
+    0x564C,      // NCP
+    0x0102_1997, // 9P
+    0x00C3_6400, // Ceph
+    0x0BD0_0BD0, // Lustre
+    0x2011_1018, // OrangeFS
+    0x6573_5546, // FUSE (GlusterFS too)
+];
+
+/// Whether `path` is on a local volume: file events, and so history, need one. Linux has no flag for it: the file
+/// system's type decides ([`NETWORK_FS`]).
+pub fn is_local_volume(path: &Path) -> io::Result<bool> {
+    let t = fs_type(path)?;
+    Ok(!NETWORK_FS.contains(&(t & 0xFFFF_FFFF)))
+}
+
+/// The bytes free for this user on the volume of `path` (`f_bavail × f_frsize` of `statvfs`).
+pub fn free_bytes(path: &Path) -> io::Result<u64> {
+    let c = c_path(path)?;
+    // SAFETY: `statvfs` is plain data; zeroed is a valid value that the call overwrites.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is NUL-terminated and `st` is writable.
+    let rc = unsafe { libc::statvfs(c.as_ptr(), &raw mut st) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    #[allow(clippy::useless_conversion)]
+    // `c_ulong` and `fsblkcnt_t` are `u64` on 64-bit Linux, `u32` elsewhere
+    Ok(u64::from(st.f_bavail).saturating_mul(u64::from(st.f_frsize)))
+}
+
+/// Opens a file for reading without following a symlink in its last component (`O_NOFOLLOW`): a symlink there is
+/// an error, never its target.
+pub fn open_read_nofollow(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// Creates a new file for writing, never over anything that exists and never through a symlink in its last
+/// component (`O_CREAT | O_EXCL | O_NOFOLLOW`), with the given permission bits (the process's umask still applies).
+pub fn create_new_nofollow(path: &Path, mode: u32) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// File systems whose names are not case-sensitive: FAT, exFAT, NTFS (both drivers), HFS+.
+const CASE_INSENSITIVE_FS: &[i64] = &[
+    0x4D44,      // FAT
+    0x2011_BAB0, // exFAT
+    0x5346_544E, // NTFS (ntfs-3g reports FUSE)
+    0x7366_746E, // ntfs3
+    0x482B,      // HFS+
+];
+/// File systems where the server decides (SMB and CIFS): the answer is "cannot tell".
+const CASE_UNKNOWN_FS: &[i64] = &[0x517B, 0xFE53_4D42, 0xFF53_4D42];
+/// `FS_CASEFOLD_FL` of `FS_IOC_GETFLAGS`: a folder of ext4 or F2FS whose names are folded.
+const FS_CASEFOLD_FL: c_int = 0x4000_0000;
+
+/// Whether names on the volume of `path` are case-sensitive; `None` when the system cannot tell. Linux has no query
+/// for it: the file system's type, and for a folder the casefold flag ext4 and F2FS can set on it.
+pub fn case_sensitive(path: &Path) -> Option<bool> {
+    let t = fs_type(path).ok()? & 0xFFFF_FFFF;
+    if CASE_INSENSITIVE_FS.contains(&t) {
+        return Some(false);
+    }
+    if CASE_UNKNOWN_FS.contains(&t) {
+        return None;
+    }
+    if let Ok(file) = open_read_nofollow(path) {
+        let mut flags: c_int = 0;
+        // SAFETY: `FS_IOC_GETFLAGS` writes one `int` into `flags`, which is writable; the descriptor is open.
+        let rc = unsafe { libc::ioctl(file.as_raw_fd(), libc::FS_IOC_GETFLAGS, &raw mut flags) };
+        if rc == 0 && flags & FS_CASEFOLD_FL != 0 {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// Sets the file creation mask of the process (inherited by the server) and returns the previous one.
+pub fn set_umask(mask: u16) -> u16 {
+    // SAFETY: `umask` cannot fail.
+    let previous = unsafe { libc::umask(libc::mode_t::from(mask)) };
+    u16::try_from(previous & 0o7777).unwrap_or(0o7777)
+}
+
+/// Marks every descriptor above 2 close-on-exec: whatever the process inherited (from `systemd --user`, a terminal,
+/// a test runner) is not passed on to the server or any other child. Called first thing at start.
+pub fn close_inherited_on_exec() {
+    devtab_fds::mark_all_above_stderr_close_on_exec();
+}
+
+/// Makes the child of `command` get only descriptors 0–2 (S19): in the child, after fork and before exec, every
+/// descriptor above 2 is marked close-on-exec, so exec closes it.
+///
+/// On Linux the standard library makes its pipes, sockets and accepted connections close-on-exec at once (`pipe2`,
+/// `SOCK_CLOEXEC`, `accept4`), so the race macOS has does not arise from them; the sweep still covers a descriptor
+/// any other code made without the flag. It is one system call (`close_range`), in the crate `devtab_fds`, the same
+/// sweep `devtab-git` makes before it execs the server's git.
+pub fn pass_only_standard_descriptors(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure runs in the child between fork and exec, where the process has one thread and only
+    // async-signal-safe calls may be made: `syscall(SYS_close_range)`, and on an old kernel `getdtablesize` and
+    // `fcntl`.
+    unsafe {
+        command.pre_exec(|| {
+            devtab_fds::mark_all_above_stderr_close_on_exec();
+            Ok(())
+        });
+    }
+}
+
+/// The number of threads of this process (`Threads:` of `/proc/self/status`).
+pub fn thread_count() -> Option<u32> {
+    status_field("self", "Threads")?.parse().ok()
+}
+
+/// The variables the system sets in every process for itself and that [`replace_environment`] keeps: none on Linux.
+pub const SYSTEM_VARIABLES: &[&str] = &[];
+
+/// Replaces this process's environment with `vars` and the system's own variables ([`SYSTEM_VARIABLES`]), nothing
+/// else; returns `false` and changes nothing when the process has more than one thread (or the count is unknown).
+/// `devtabd` calls it first thing in `main`: the server inside it reads the process's environment and passes it on to
+/// every program it starts (D51).
+pub fn replace_environment(vars: &[(&str, String)]) -> bool {
+    if thread_count() != Some(1) {
+        return false;
+    }
+    let names: Vec<std::ffi::OsString> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| !SYSTEM_VARIABLES.iter().any(|s| name.as_os_str() == *s))
+        .collect();
+    for name in names {
+        // SAFETY: the process has one thread (checked above), so nothing else reads the environment meanwhile.
+        unsafe { std::env::remove_var(name) };
+    }
+    for (name, value) in vars {
+        // SAFETY: as above.
+        unsafe { std::env::set_var(name, value) };
+    }
+    true
+}
+
+/// The real user id of this process.
+pub fn uid() -> u32 {
+    // SAFETY: `getuid` cannot fail.
+    unsafe { libc::getuid() }
+}
+
+/// The current folder of a running process of this user (`/proc/<pid>/cwd`).
+pub fn process_cwd(pid: i32) -> Option<PathBuf> {
+    if pid <= 0 {
+        return None;
+    }
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+/// Whether a running process of this user has a controlling terminal (`tty_nr`, field 7 of `/proc/<pid>/stat`).
+pub fn has_controlling_tty(pid: i32) -> Option<bool> {
+    let tty: i64 = stat_fields(pid)?.get(7 - 3)?.parse().ok()?;
+    Some(tty != 0)
+}
+
+/// The login shell of this user in the user database.
+pub fn user_shell() -> Option<PathBuf> {
+    // SAFETY: `passwd` is plain data (pointers included); zeroed is a valid value that the call overwrites.
+    let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0 as c_char; 16 * 1024];
+    // SAFETY: `pwd`, `buf` (of the given length) and `result` are writable for the call; on success `result`
+    // points to `pwd`, whose string pointers point into `buf`, which outlives their use below.
+    let rc = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &raw mut pwd,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &raw mut result,
+        )
+    };
+    if rc != 0 || result.is_null() || pwd.pw_shell.is_null() {
+        return None;
+    }
+    // SAFETY: `pw_shell` is a NUL-terminated string inside `buf`, alive here.
+    let shell = unsafe { std::ffi::CStr::from_ptr(pwd.pw_shell) };
+    let path = PathBuf::from(std::ffi::OsStr::from_bytes(shell.to_bytes()));
+    path.is_absolute().then_some(path)
+}
+
+/// Starts the child of `command` in a new process group of its own (its pid is the group's id), so that the
+/// supervisor can stop it with everything it started; it gets only descriptors 0–2
+/// ([`pass_only_standard_descriptors`]).
+pub fn new_process_group(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt as _;
+    command.process_group(0);
+    pass_only_standard_descriptors(command);
+}
+
+/// Starts the child of `command` in a new session of its own (`setsid`): its pid is the session's and the process
+/// group's id, as with [`new_process_group`], and it has no controlling terminal — nothing it starts (ssh, a
+/// credential helper) can open `/dev/tty` and wait there for an answer nobody gives. It gets only descriptors 0–2
+/// ([`pass_only_standard_descriptors`]).
+pub fn new_session(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure runs in the child between fork and exec and calls only `setsid`, which is
+    // async-signal-safe, and reads `errno` on failure.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    pass_only_standard_descriptors(command);
+}
+
+/// Sends SIGKILL to a process group (one the supervisor started with its own group); `pgid` must be positive.
+pub fn kill_group(pgid: i32) {
+    if pgid > 1 {
+        // SAFETY: `kill` with a negative pid signals the group; it only returns an error when there is none.
+        unsafe { libc::kill(-pgid, libc::SIGKILL) };
+    }
+}
+
+/// Sends SIGTERM to a process group the supervisor started: git removes its lock files when it gets it.
+pub fn term_group(pgid: i32) {
+    if pgid > 1 {
+        // SAFETY: as in `kill_group`.
+        unsafe { libc::kill(-pgid, libc::SIGTERM) };
+    }
+}
+
+/// Whether any process of the group is still there (zombies of this process included until they are reaped).
+pub fn group_alive(pgid: i32) -> bool {
+    if pgid <= 1 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks whether the group exists and may be signalled.
+    let rc = unsafe { libc::kill(-pgid, 0) };
+    rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// The system's name in `welcome.platform`.
+pub const PLATFORM: &str = "linux";
+
+/// The Trash: none in this version, as on macOS (see `sys::trash`): `file.delete` answers `trash-unavailable`.
+pub fn trash() -> Option<std::sync::Arc<dyn super::Trash>> {
+    None
+}
+
+/// The system's folders that never hold a project or a trusted folder (§5.2, §3.7). The rules that use them are in
+/// `policy::roots` and `policy::locations`.
+pub mod folders {
+    /// Folders under the home folder that never hold a project, nor are trusted, nor anything inside them: the
+    /// configuration, the applications' data and caches (Linux's `Library`), and the secret folders.
+    pub const PRIVATE_IN_HOME: &[&str] = &[
+        ".config",
+        ".local/share",
+        ".local/state",
+        ".cache",
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        ".pki",
+        ".password-store",
+        ".mozilla",
+    ];
+    /// Folders under the home folder that are never trusted themselves (they are synced, downloads land in them);
+    /// a folder inside them can be. The English names of the XDG user folders: a desktop in another language names
+    /// them in it (`~/.config/user-dirs.dirs`), and those are not known here.
+    pub const SYNCED_IN_HOME: &[&str] = &["Desktop", "Documents", "Downloads"];
+    /// System folders that never hold a project.
+    pub const SYSTEM_WITHOUT_PROJECTS: &[&str] = &[
+        "/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/boot", "/dev",
+        "/proc", "/sys", "/run", "/snap",
+    ];
+    /// System folders that are never trusted, nor anything inside them (unless the home folder itself is inside
+    /// one).
+    pub const SYSTEM_NEVER_TRUSTED: &[&str] = &[
+        "/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/boot", "/dev",
+        "/proc", "/sys", "/run", "/snap", "/var", "/tmp", "/opt", "/srv", "/root",
+    ];
+    /// The folder of all the accounts' home folders.
+    pub const HOMES: &str = "/home";
+    /// The folder where other volumes are mounted for the person (udisks2 on Debian and Ubuntu; Fedora and Arch use
+    /// `/run/media`, which is under `/run`, never trusted).
+    pub const VOLUMES: &str = "/media";
+    /// The `PATH` of the companion's git and the hooks it runs when no environment was captured (§6.3).
+    pub const DEFAULT_TOOL_PATH: &[&str] = &[
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/usr/local/sbin",
+        "/usr/sbin",
+        "/sbin",
+    ];
+    /// The git the companion runs when the captured `PATH` holds none.
+    pub const DEFAULT_GIT: &str = "/usr/bin/git";
+    /// Secret places under the home folder (§4.2 of the opening of files): an open file inside one, or one of them,
+    /// is read-only. Folders and files alike.
+    pub const SECRET_IN_HOME: &[&str] = &[
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        ".azure",
+        ".docker/config.json",
+        ".config/gh",
+        ".config/gcloud",
+        ".local/share/keyrings",
+        ".password-store",
+        ".pki",
+        ".netrc",
+        ".git-credentials",
+        // The browsers' data folders.
+        ".config/google-chrome",
+        ".config/google-chrome-beta",
+        ".config/google-chrome-unstable",
+        ".config/chromium",
+        ".config/BraveSoftware",
+        ".config/microsoft-edge",
+        ".config/vivaldi",
+        ".mozilla",
+        // Flatpak's and Snap's applications keep their data (browsers' profiles among it) here.
+        ".var/app",
+        "snap",
+    ];
+    /// Files under the home folder that run by themselves (a shell's start-up files, a graphical session's, git's
+    /// configuration): an open file that is one of them is marked `executes`.
+    pub const EXECUTES_IN_HOME: &[&str] = &[
+        ".zshrc",
+        ".zshenv",
+        ".zprofile",
+        ".zlogin",
+        ".zlogout",
+        ".bashrc",
+        ".bash_profile",
+        ".bash_login",
+        ".bash_logout",
+        ".bash_aliases",
+        ".profile",
+        ".xprofile",
+        ".xsessionrc",
+        ".xinitrc",
+        ".gitconfig",
+        ".config/git/config",
+    ];
+    /// Folders under the home folder whose files run by themselves (autostart entries, user units, the session's
+    /// environment, desktop entries, the fish configuration): an open file inside one is marked `executes`.
+    pub const EXECUTES_FOLDERS_IN_HOME: &[&str] = &[
+        ".config/autostart",
+        ".config/systemd/user",
+        ".config/environment.d",
+        ".config/fish",
+        ".config/plasma-workspace/env",
+        ".local/share/applications",
+    ];
+}
+
+/// Where the Chromium browsers keep their data folders and executables. Every answer is built from the roots it is
+/// given, so tests use fake trees; nothing here looks at the system by itself.
+pub mod browsers {
+    use devtab_companion_api::admin::BrowserKind;
+    use std::path::{Path, PathBuf};
+
+    /// A browser's data folder (the one holding `Local State` and the profile folders), relative to the home folder.
+    pub fn data_in_home(kind: BrowserKind) -> &'static str {
+        match kind {
+            BrowserKind::Chrome => ".config/google-chrome",
+            BrowserKind::Edge => ".config/microsoft-edge",
+            BrowserKind::Brave => ".config/BraveSoftware/Brave-Browser",
+            BrowserKind::Vivaldi => ".config/vivaldi",
+            BrowserKind::Chromium => ".config/chromium",
+        }
+    }
+
+    /// The browser's start command, relative to a folder of executables: the name the vendors' packages (deb,
+    /// rpm) install. Chromium is `chromium` in Debian, Ubuntu's own package is a Snap (not supported) and Fedora
+    /// names it `chromium-browser`, which is not looked for.
+    pub fn executable_in_apps(kind: BrowserKind) -> &'static str {
+        match kind {
+            BrowserKind::Chrome => "google-chrome-stable",
+            BrowserKind::Edge => "microsoft-edge-stable",
+            BrowserKind::Brave => "brave-browser",
+            BrowserKind::Vivaldi => "vivaldi-stable",
+            BrowserKind::Chromium => "chromium",
+        }
+    }
+
+    /// The browser's desktop entry (its desktop file id): what stands on Linux for the bundle identifier the helper
+    /// of "Open With" yields its activation to.
+    pub fn bundle_id(kind: BrowserKind) -> &'static str {
+        match kind {
+            BrowserKind::Chrome => "google-chrome.desktop",
+            BrowserKind::Edge => "microsoft-edge.desktop",
+            BrowserKind::Brave => "brave-browser.desktop",
+            BrowserKind::Vivaldi => "vivaldi-stable.desktop",
+            BrowserKind::Chromium => "chromium.desktop",
+        }
+    }
+
+    /// The folders searched for a browser's start command: `/usr/bin`, `/usr/local/bin`. A debug build (the tests,
+    /// the development passes) takes them from `DEVTAB_APPLICATIONS` (folders separated by `:`) when it is set, so
+    /// that it never looks at the machine's own.
+    pub fn applications(_home: &Path) -> Vec<PathBuf> {
+        if cfg!(debug_assertions)
+            && let Some(list) = crate::env::inherited::var_os("DEVTAB_APPLICATIONS")
+        {
+            return std::env::split_paths(&list)
+                .filter(|p| p.is_absolute())
+                .collect();
+        }
+        vec![PathBuf::from("/usr/bin"), PathBuf::from("/usr/local/bin")]
+    }
+}
+
+/// Starts a browser executable with `args`, each one argument (no shell), in a process group of its own, with no
+/// stdin, stdout or stderr and `/` as its folder; the supervisor does not wait for it (a thread reaps it). A browser
+/// already running takes the command line over and the started process exits at once. The browser needs the
+/// graphical session's `DISPLAY` or `WAYLAND_DISPLAY`, which the supervisor has when `systemd --user` was given
+/// them (the desktop does it at log-in) or when it was started from a terminal of the session.
+pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
+    let mut command = std::process::Command::new(exe);
+    new_process_group(&mut command);
+    let mut child = crate::env::inherited::restore(&mut command)
+        .args(args)
+        .current_dir("/")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    let pid = child.id();
+    let _ = std::thread::Builder::new()
+        .name("browser-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(pid)
+}
+
+/// The system's entries "Open With" and links: on Linux a folder of the companion's under the person's applications
+/// folder (`~/.local/share/applications`), holding the desktop entry and the helper `devtab-open`, and the desktop
+/// database (`update-desktop-database`) that tells the desktops which entries open which types and schemes. Every
+/// path is built from the roots given; nothing here looks at the system by itself but [`DesktopDatabase`], which
+/// tests never use.
+pub mod integration {
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    /// The folder of "Open With" (it becomes the prefix of its desktop file id, `dev.devtab.open-…`), its identifier
+    /// (the desktop entry's `X-DevTab-Id`) and the helper inside it.
+    pub const OPEN_WITH_ITEM: &str = "dev.devtab.open";
+    pub const OPEN_WITH_ID: &str = "dev.devtab.open";
+    pub const HELPER_IN_ITEM: &str = "devtab-open";
+    /// The folder of links: the same helper, its desktop entry declaring only the scheme `devtab`.
+    pub const LINK_ITEM: &str = "dev.devtab.link";
+    pub const LINK_ID: &str = "dev.devtab.link";
+    /// Where `on` puts them, relative to the home folder: the person's applications folder, which every desktop
+    /// reads (XDG desktop entries; a folder inside it is read too).
+    pub const PLACE_IN_HOME: &str = ".local/share/applications";
+    /// The folder next to `devtabd` that holds the assembled helpers. Desktops read only the applications folders,
+    /// so nothing finds them there before `devtab integrate on`.
+    pub const ASSEMBLED_IN: &str = "helpers";
+    /// The desktop entry's file name inside an item's folder.
+    pub const ENTRY_IN_ITEM: &str = "devtab.desktop";
+
+    /// The identifier an item declares (`X-DevTab-Id=` of its desktop entry), read without following a symlink;
+    /// `None` when there is none or the folder or the entry is a symlink.
+    pub fn item_id(item: &Path) -> Option<String> {
+        if !std::fs::symlink_metadata(item).is_ok_and(|m| m.file_type().is_dir()) {
+            return None;
+        }
+        let entry = item.join(ENTRY_IN_ITEM);
+        if !std::fs::symlink_metadata(&entry)
+            .is_ok_and(|m| m.file_type().is_file() && m.len() < 1 << 20)
+        {
+            return None;
+        }
+        let text = std::fs::read_to_string(entry).ok()?;
+        text.lines()
+            .find_map(|l| l.strip_prefix("X-DevTab-Id="))
+            .map(|v| v.trim().to_owned())
+    }
+
+    /// The desktop database: `update-desktop-database <applications folder>` after an entry is placed or removed
+    /// (it rewrites `mimeinfo.cache`, which "Open With" menus read), and that cache to see whether the system knows
+    /// an entry. Only a release build uses it (`crate::integration::RealIntegration`); no test, and no development
+    /// pass, ever does.
+    pub struct DesktopDatabase;
+
+    impl DesktopDatabase {
+        fn update(applications: &Path) -> io::Result<()> {
+            let mut command = std::process::Command::new("update-desktop-database");
+            super::pass_only_standard_descriptors(&mut command);
+            let status = crate::env::inherited::restore(&mut command)
+                .arg(applications)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map_err(|e| {
+                    io::Error::other(format!(
+                        "update-desktop-database cannot be run ({e}): the package desktop-file-utils has it"
+                    ))
+                })?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "update-desktop-database ended with {status}"
+                )))
+            }
+        }
+
+        /// The applications folder an item's folder is in.
+        fn applications_of(item: &Path) -> io::Result<&Path> {
+            item.parent()
+                .ok_or_else(|| io::Error::other("the item has no folder"))
+        }
+
+        /// The desktop file id of an item's entry: its path below the applications folder, `/` made `-`.
+        fn file_id(item: &Path) -> Option<String> {
+            let name = item.file_name()?.to_str()?;
+            Some(format!("{name}-{ENTRY_IN_ITEM}"))
+        }
+    }
+
+    impl super::super::Registrar for DesktopDatabase {
+        fn register(&self, item: &Path) -> io::Result<()> {
+            Self::update(Self::applications_of(item)?)
+        }
+
+        fn unregister(&self, item: &Path) -> io::Result<()> {
+            Self::update(Self::applications_of(item)?)
+        }
+
+        fn known(&self, item: &Path) -> Option<bool> {
+            let id = Self::file_id(item)?;
+            let cache =
+                std::fs::read_to_string(Self::applications_of(item).ok()?.join("mimeinfo.cache"))
+                    .ok()?;
+            Some(cache.lines().any(|l| {
+                l.split_once('=')
+                    .is_some_and(|(_, ids)| ids.split(';').any(|e| e == id))
+            }))
+        }
+
+        fn scheme_handlers(&self, scheme: &str) -> Option<Vec<String>> {
+            let output = std::process::Command::new("xdg-mime")
+                .args(["query", "default", &format!("x-scheme-handler/{scheme}")])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            let text = String::from_utf8(output.stdout).ok()?;
+            Some(
+                text.split(';')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            )
+        }
+    }
+
+    /// The system's registrar.
+    pub fn registrar() -> std::sync::Arc<dyn super::super::Registrar> {
+        std::sync::Arc::new(DesktopDatabase)
+    }
+
+    /// The executable of the item `item`.
+    pub fn helper_in(item: &Path) -> PathBuf {
+        item.join(HELPER_IN_ITEM)
+    }
+
+    /// Makes the desktop entry of the copy `copy` of an item start the helper where the item will be, `placed`: its
+    /// `Exec=` lines name the helper by its absolute path, and an `Icon=` of a file inside the item names that file
+    /// by its absolute path (a desktop entry cannot name a path relative to itself). Called on the copy before it
+    /// takes the item's place, and before it is registered.
+    pub fn finish_placed(copy: &Path, placed: &Path) -> io::Result<()> {
+        let entry = copy.join(ENTRY_IN_ITEM);
+        let text = std::fs::read_to_string(&entry)?;
+        let helper = helper_in(placed);
+        let helper = helper
+            .to_str()
+            .ok_or_else(|| io::Error::other("the helper's path is not UTF-8"))?;
+        if helper.contains(|c: char| c.is_whitespace() || "\"'\\$`%".contains(c)) {
+            return Err(io::Error::other(
+                "the helper's path holds a space or a character a desktop entry would have to quote",
+            ));
+        }
+        let fixed: String = text
+            .lines()
+            .map(|l| {
+                if let Some(rest) = l.strip_prefix("Exec=") {
+                    let args = rest.split_once(' ').map_or("", |(_, a)| a);
+                    format!("Exec={helper} {args}\n")
+                } else if let Some(icon) = l.strip_prefix("Icon=").filter(|i| !i.contains('/')) {
+                    format!("Icon={}\n", placed.join(icon).display())
+                } else {
+                    format!("{l}\n")
+                }
+            })
+            .collect();
+        std::fs::write(&entry, fixed)
+    }
+}
+
+/// The messages for the person nobody has taken yet, and when they were last asked for.
+struct Mailbox {
+    waiting: Vec<(std::time::Instant, String, String)>,
+    asked: Option<std::time::Instant>,
+}
+
+static MAILBOX: std::sync::Mutex<Mailbox> = std::sync::Mutex::new(Mailbox {
+    waiting: Vec::new(),
+    asked: None,
+});
+
+/// A taker counts as there when it asked this recently.
+const LISTENING: std::time::Duration = std::time::Duration::from_secs(10);
+/// A message not taken in this long is dropped: told late, it would be about something long over.
+const KEPT: std::time::Duration = std::time::Duration::from_secs(120);
+/// At most this many messages wait.
+const MAX_WAITING: usize = 20;
+
+fn mailbox() -> std::sync::MutexGuard<'static, Mailbox> {
+    MAILBOX
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Tells the person something outside the terminal. As on macOS, the message waits here for the companion's menu
+/// bar program, which takes it with the request `menu-bar`; Linux has no menu bar program yet (the tray is D56 part
+/// И5), so nothing takes it and the answer is `false`: not shown. The message still waits two minutes (the last
+/// 20), and `devtab doctor` and the debug log show it.
+pub fn notify(title: &str, body: &str) -> bool {
+    let now = std::time::Instant::now();
+    let mut m = mailbox();
+    m.waiting.push((now, title.to_owned(), body.to_owned()));
+    let over = m.waiting.len().saturating_sub(MAX_WAITING);
+    m.waiting.drain(..over);
+    m.asked
+        .is_some_and(|asked| now.saturating_duration_since(asked) <= LISTENING)
+}
+
+/// The messages waiting for a taker, oldest first, taken: each is given once. Notes that a taker asked.
+pub fn take_notifications() -> Vec<(String, String)> {
+    let now = std::time::Instant::now();
+    let mut m = mailbox();
+    m.asked = Some(now);
+    std::mem::take(&mut m.waiting)
+        .into_iter()
+        .filter(|(at, _, _)| now.saturating_duration_since(*at) <= KEPT)
+        .map(|(_, title, body)| (title, body))
+        .collect()
+}
+
+/// The messages waiting for a taker, oldest first, left in place.
+pub fn recorded_notifications() -> Vec<(String, String)> {
+    mailbox()
+        .waiting
+        .iter()
+        .map(|(_, title, body)| (title.clone(), body.clone()))
+        .collect()
+}
+
+/// A pipe neither end of which is close-on-exec: what the tests of [`pass_only_standard_descriptors`] hold while
+/// they start a child.
+#[cfg(test)]
+pub fn inheritable_pipe() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
+    use std::os::fd::FromRawFd as _;
+    let mut fds: [c_int; 2] = [-1; 2];
+    // SAFETY: `fds` is two writable ints; `pipe` fills both on success.
+    let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
+    assert_eq!(rc, 0, "pipe: {}", io::Error::last_os_error());
+    // SAFETY: both are open descriptors just made, owned by nothing else.
+    unsafe {
+        (
+            std::os::fd::OwnedFd::from_raw_fd(fds[0]),
+            std::os::fd::OwnedFd::from_raw_fd(fds[1]),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browsers_are_found_only_under_the_roots_given() {
+        use devtab_companion_api::admin::BrowserKind;
+        let home = Path::new("/h/someone");
+        assert_eq!(
+            home.join(browsers::data_in_home(BrowserKind::Chrome)),
+            Path::new("/h/someone/.config/google-chrome")
+        );
+        for kind in BrowserKind::ALL {
+            assert!(browsers::data_in_home(kind).starts_with(".config/"));
+            assert!(
+                !browsers::executable_in_apps(kind).contains('/'),
+                "{kind:?}"
+            );
+            assert!(devtab_companion_api::open::valid_bundle_id(
+                browsers::bundle_id(kind)
+            ));
+        }
+    }
+
+    #[test]
+    fn an_item_s_identifier_is_read_from_its_desktop_entry_never_through_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("devtabd-item-{}", std::process::id()));
+        let item = dir.join(integration::OPEN_WITH_ITEM);
+        std::fs::create_dir_all(&item).unwrap();
+        std::fs::write(
+            item.join(integration::ENTRY_IN_ITEM),
+            "[Desktop Entry]\nType=Application\nExec=devtab-open --file -- %f\nIcon=icon.png\nX-DevTab-Id=dev.devtab.open\n",
+        )
+        .unwrap();
+        assert_eq!(
+            integration::item_id(&item).as_deref(),
+            Some(integration::OPEN_WITH_ID)
+        );
+        std::os::unix::fs::symlink(&item, dir.join("link")).unwrap();
+        assert_eq!(integration::item_id(&dir.join("link")), None);
+        assert_eq!(integration::item_id(&dir.join("missing")), None);
+        assert!(integration::helper_in(&item).ends_with("dev.devtab.open/devtab-open"));
+        integration::finish_placed(&item, &item).unwrap();
+        let entry = std::fs::read_to_string(item.join(integration::ENTRY_IN_ITEM)).unwrap();
+        assert!(entry.contains(&format!(
+            "Exec={} --file -- %f\n",
+            integration::helper_in(&item).display()
+        )));
+        assert!(entry.contains("X-DevTab-Id=dev.devtab.open\n"));
+        assert!(entry.contains(&format!("Icon={}\n", item.join("icon.png").display())));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // One test for the whole mailbox: it belongs to the process, and tests run on threads of one process.
+    #[test]
+    fn notify_waits_for_a_taker_which_takes_each_message_once() {
+        let _ = take_notifications();
+        mailbox().asked = None;
+        assert!(!notify("DevTab.Dev", "a test message"));
+        assert!(
+            recorded_notifications()
+                .iter()
+                .any(|(_, b)| b == "a test message")
+        );
+        let taken = take_notifications();
+        assert!(
+            taken
+                .iter()
+                .any(|(t, b)| t == "DevTab.Dev" && b == "a test message")
+        );
+        assert!(take_notifications().is_empty());
+        assert!(notify("DevTab.Dev", "a second message"));
+        mailbox().waiting[0].0 = std::time::Instant::now()
+            .checked_sub(KEPT + std::time::Duration::from_secs(1))
+            .unwrap();
+        assert!(take_notifications().is_empty());
+        for n in 0..MAX_WAITING + 5 {
+            notify("DevTab.Dev", &format!("message {n}"));
+        }
+        let kept = take_notifications();
+        assert_eq!(kept.len(), MAX_WAITING);
+        assert_eq!(kept[0].1, "message 5");
+    }
+
+    #[test]
+    fn free_space_and_reading_without_following_a_symlink() {
+        assert!(free_bytes(&std::env::temp_dir()).unwrap() > 0);
+        let dir = std::env::temp_dir().join(format!("devtabd-sys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f"), b"x").unwrap();
+        std::os::unix::fs::symlink(dir.join("f"), dir.join("l")).unwrap();
+        assert!(open_read_nofollow(&dir.join("f")).is_ok());
+        assert!(open_read_nofollow(&dir.join("l")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_socket_pair_reports_this_process() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        let cred = peer_cred(&a).unwrap();
+        assert_eq!(cred.uid, uid());
+        assert_eq!(cred.pid, i32::try_from(std::process::id()).unwrap());
+        assert_eq!(cred.token.pid, cred.pid);
+        assert!(cred.token.start_time.is_some());
+        let exe = process_path(cred.pid).unwrap();
+        assert_eq!(
+            exe.canonicalize().unwrap(),
+            std::env::current_exe().unwrap().canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn this_process_is_not_sandboxed_and_another_start_time_cannot_tell() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        let cred = peer_cred(&a).unwrap();
+        assert!(sandbox_detection_available());
+        // The tests may run inside a sandbox of their own (a CI container): then the answer is "sandboxed", never
+        // an error; outside one it is "not sandboxed", because the peer is this very process.
+        assert!(sandboxed(cred.token).is_some());
+        let stale = AuditToken {
+            start_time: cred.token.start_time.map(|t| t + 1),
+            ..cred.token
+        };
+        assert_eq!(sandboxed(stale), None);
+        assert_eq!(
+            sandboxed(AuditToken {
+                pid: cred.pid,
+                start_time: None
+            }),
+            None
+        );
+    }
+
+    #[test]
+    fn the_sandbox_decision_from_facts_against_the_supervisor_s_own() {
+        let free = SandboxFacts {
+            other_namespaces: Some(vec![]),
+            seccomp: Some(0),
+            pid_depth: Some(1),
+            apparmor: Some("unconfined".into()),
+            flatpak: Some(false),
+            snap: Some(false),
+        };
+        let own = SandboxFacts {
+            other_namespaces: Some(vec![]),
+            ..free.clone()
+        };
+        assert_eq!(free.decide(&own), Some(false));
+        // Ubuntu gives many applications a profile in unconfined mode: not a sandbox.
+        let profiled = SandboxFacts {
+            apparmor: Some("chrome (unconfined)".into()),
+            ..free.clone()
+        };
+        assert_eq!(profiled.decide(&own), Some(false));
+        for marked in [
+            SandboxFacts {
+                other_namespaces: Some(vec!["mnt"]),
+                ..free.clone()
+            },
+            SandboxFacts {
+                seccomp: Some(2),
+                ..free.clone()
+            },
+            SandboxFacts {
+                pid_depth: Some(2),
+                ..free.clone()
+            },
+            SandboxFacts {
+                apparmor: Some("snap.code.code (enforce)".into()),
+                ..free.clone()
+            },
+            SandboxFacts {
+                flatpak: Some(true),
+                ..free.clone()
+            },
+            SandboxFacts {
+                snap: Some(true),
+                ..free.clone()
+            },
+        ] {
+            assert_eq!(marked.decide(&own), Some(true), "{marked:?}");
+        }
+        // The supervisor itself under a seccomp filter, in a nested pid namespace, in the same Flatpak: a peer with
+        // the same marks is not told apart by them.
+        let filtered_own = SandboxFacts {
+            seccomp: Some(2),
+            pid_depth: Some(2),
+            flatpak: Some(true),
+            apparmor: Some("ci (enforce)".into()),
+            ..own.clone()
+        };
+        let same_as_own = SandboxFacts {
+            other_namespaces: Some(vec![]),
+            ..filtered_own.clone()
+        };
+        assert_eq!(same_as_own.decide(&filtered_own), Some(false));
+        // Namespaces unreadable and nothing else marked: cannot tell.
+        let hidden = SandboxFacts {
+            other_namespaces: None,
+            ..free.clone()
+        };
+        assert_eq!(hidden.decide(&own), None);
+        // Unreadable namespaces do not hide a mark that is readable.
+        let hidden_but_filtered = SandboxFacts {
+            other_namespaces: None,
+            seccomp: Some(2),
+            ..free
+        };
+        assert_eq!(hidden_but_filtered.decide(&own), Some(true));
+    }
+
+    #[test]
+    fn the_current_folder_and_the_terminal_of_a_process() {
+        let me = i32::try_from(std::process::id()).unwrap();
+        let cwd = process_cwd(me).unwrap();
+        assert_eq!(
+            cwd.canonicalize().unwrap(),
+            std::env::current_dir().unwrap().canonicalize().unwrap()
+        );
+        assert!(has_controlling_tty(me).is_some());
+        assert!(process_cwd(-5).is_none());
+        assert!(has_controlling_tty(-5).is_none());
+        assert!(user_shell().is_none_or(|s| s.is_absolute()));
+        assert!(thread_count().is_some_and(|n| n >= 1));
+    }
+
+    #[test]
+    fn volume_queries_answer_for_the_temporary_directory() {
+        assert!(is_local_volume(&std::env::temp_dir()).is_ok());
+        assert!(case_sensitive(&std::env::temp_dir()).is_some());
+        assert!(is_local_volume(Path::new("/nonexistent/devtab")).is_err());
+    }
+}

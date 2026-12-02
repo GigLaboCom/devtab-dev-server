@@ -69,14 +69,9 @@ fn scenarios_that_ask_run_with_answers_from_a_file() {
     let selected = registry.select(&["Н6".into()], false).unwrap();
     assert_eq!(selected.len(), 1, "a scenario is found by its probe");
     let mut lines = String::from("[answers]\n");
-    for b in [
-        "google-chrome",
-        "google-chrome-beta",
-        "google-chrome-canary",
-        "chromium",
-        "brave",
-        "microsoft-edge",
-    ] {
+    // One question per browser this system knows (`platform::BROWSERS`), by the key the scenario makes of its name.
+    for (name, _) in devtab_companion_api::platform::BROWSERS {
+        let b = name.to_ascii_lowercase().replace(' ', "-");
         let _ = writeln!(lines, "\"browser-detect/{b}\" = \"yes\"");
     }
     lines.push_str("\"browser-detect/show\" = \"yes: same profile\"\n");
@@ -95,7 +90,10 @@ fn scenarios_that_ask_run_with_answers_from_a_file() {
         "{:?}",
         report.scenarios[0].reason
     );
-    assert_eq!(asker.asked.len(), 7);
+    assert_eq!(
+        asker.asked.len(),
+        devtab_companion_api::platform::BROWSERS.len() + 1
+    );
     let note = report.scenarios[0]
         .steps
         .iter()

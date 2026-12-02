@@ -44,48 +44,72 @@ const PROJECT: &str = "p_abcdefgh23";
 
 fn normalise(v: Value) -> Value {
     match v {
-        Value::Object(m) => Value::Object(
-            m.into_iter()
-                .map(|(k, v)| {
-                    let v = match (k.as_str(), v) {
-                        ("mtimeMs", Value::Number(_)) => json!(0),
-                        ("timeMs", Value::Number(n))
-                            if n.as_u64().is_some_and(|t| t > 1_790_000_000_000) =>
-                        {
-                            json!(0)
-                        }
-                        ("point" | "restored" | "before", Value::String(s)) => {
-                            json!(normalise_point(&s))
-                        }
-                        ("next", Value::String(_)) => json!("<CURSOR>"),
-                        // Open files: random tokens and ids, times of the run.
-                        ("token", Value::String(s)) if devtabd::open_files::valid_token(&s) => {
-                            json!("<TOKEN>")
-                        }
-                        ("tokens", Value::Array(a)) => {
-                            Value::Array(a.iter().map(|_| json!("<TOKEN>")).collect())
-                        }
-                        ("file", Value::String(s)) if devtabd::open_files::valid_id(&s) => {
-                            json!("f_<ID>")
-                        }
-                        ("openedAt", Value::Number(_)) => json!(0),
-                        // Scratches: ids given by the run, versions and times of the run's files.
-                        ("id", Value::String(s)) if devtab_companion_api::scratch::valid_id(&s) => {
-                            json!("s_<ID>")
-                        }
-                        ("version" | "baseVersion" | "currentVersion", Value::String(_)) => {
-                            json!("<VERSION>")
-                        }
-                        ("created" | "modified", Value::Number(_)) => json!(0),
-                        (_, other) => normalise(other),
-                    };
-                    (k, v)
-                })
-                .collect(),
-        ),
+        // The fixture's `link-git` is a symlink to `.git/config`, whose size depends on the system: macOS's `git init`
+        // adds `core.ignorecase` and `core.precomposeunicode`. Written as 0, as times are.
+        Value::Object(mut m) => {
+            if m.get("path").and_then(Value::as_str) == Some("link-git")
+                && m.get("size").is_some_and(Value::is_number)
+            {
+                m.insert("size".into(), json!(0));
+            }
+            normalise_object(m)
+        }
         Value::Array(a) => Value::Array(a.into_iter().map(normalise).collect()),
         other => other,
     }
+}
+
+fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
+    Value::Object(
+        m.into_iter()
+            .map(|(k, v)| {
+                let v = match (k.as_str(), v) {
+                    ("mtimeMs", Value::Number(_)) => json!(0),
+                    ("timeMs", Value::Number(n))
+                        if n.as_u64().is_some_and(|t| t > 1_790_000_000_000) =>
+                    {
+                        json!(0)
+                    }
+                    ("point" | "restored" | "before", Value::String(s)) => {
+                        json!(normalise_point(&s))
+                    }
+                    ("next", Value::String(_)) => json!("<CURSOR>"),
+                    // Open files: random tokens and ids, times of the run.
+                    ("token", Value::String(s)) if devtabd::open_files::valid_token(&s) => {
+                        json!("<TOKEN>")
+                    }
+                    ("tokens", Value::Array(a)) => {
+                        Value::Array(a.iter().map(|_| json!("<TOKEN>")).collect())
+                    }
+                    ("file", Value::String(s)) if devtabd::open_files::valid_id(&s) => {
+                        json!("f_<ID>")
+                    }
+                    ("openedAt", Value::Number(_)) => json!(0),
+                    // Scratches: ids given by the run, versions and times of the run's files.
+                    ("id", Value::String(s)) if devtab_companion_api::scratch::valid_id(&s) => {
+                        json!("s_<ID>")
+                    }
+                    ("version" | "baseVersion" | "currentVersion", Value::String(_)) => {
+                        json!("<VERSION>")
+                    }
+                    ("created" | "modified", Value::Number(_)) => json!(0),
+                    // The vectors were taken on macOS: a sentence that names the system's file manager names
+                    // Finder there.
+                    ("message", Value::String(s)) => json!(
+                        s.replace(
+                            devtab_companion_api::platform::OPEN_WITH_MENU,
+                            "Finder's Open With"
+                        )
+                        .replace(devtab_companion_api::platform::FILE_MANAGER, "Finder")
+                    ),
+                    // The vectors were taken on macOS; `welcome.platform` names the system the companion runs on.
+                    ("platform", Value::String(s)) if s == devtabd::sys::PLATFORM => json!("macos"),
+                    (_, other) => normalise(other),
+                };
+                (k, v)
+            })
+            .collect(),
+    )
 }
 
 /// Server points carry content ids and times of the run: `s:<ID>@0:<path>`; the companion's copies their content's
@@ -346,7 +370,7 @@ fn contract_vectors_of_every_method() {
     vectors
         .entry("hello".into())
         .or_default()
-        .push(json!({"request": hello, "response": welcome}));
+        .push(json!({"request": hello, "response": normalise(welcome)}));
     // A page that names its install number (optional, additive): the same welcome.
     {
         let (tx, out) = mpsc::sync_channel(64);
@@ -359,7 +383,7 @@ fn contract_vectors_of_every_method() {
         vectors
             .entry("hello".into())
             .or_default()
-            .push(json!({"request": hello, "response": welcome}));
+            .push(json!({"request": hello, "response": normalise(welcome)}));
     }
 
     let p = |path: &str| json!({"project": PROJECT, "path": path});

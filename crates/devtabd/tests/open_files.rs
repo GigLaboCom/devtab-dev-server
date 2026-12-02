@@ -366,15 +366,12 @@ fn secrets_and_symlinks_to_secrets_are_read_only() {
     let env = file(&h, "notes/.env", b"X=1\n");
     let state = h
         .home()
-        .join("Library/Application Support/DevTab.Dev/notes.txt");
+        .join(devtab_companion_api::platform::STATE_IN_HOME)
+        .join("notes.txt");
     std::fs::write(&state, b"state\n").unwrap();
     let link = h.home().join("notes/innocent.txt");
     std::os::unix::fs::symlink(&key, &link).unwrap();
-    let browser = file(
-        &h,
-        "Library/Application Support/Google/Chrome/Default/Bookmarks",
-        b"{}\n",
-    );
+    let browser = file(&h, &common::chrome_file("Bookmarks"), b"{}\n");
     for path in [&key, &env, &state, &link, &browser] {
         let claimed = open_and_claim(&h, &page, path);
         assert_eq!(claimed["mode"], "read", "{}", path.display());
@@ -483,11 +480,7 @@ fn files_that_run_by_themselves_are_writable_with_a_mark_or_read_only_by_the_set
     let h = harness("open-executes");
     let page = focused_page(&h);
     let zshrc = file(&h, ".zshrc", b"export A=1\n");
-    let agent = file(
-        &h,
-        "Library/LaunchAgents/com.example.test.plist",
-        b"<plist/>\n",
-    );
+    let agent = file(&h, common::AGENT_FILE, b"<plist/>\n");
     let claimed = open_and_claim(&h, &page, &zshrc);
     assert_eq!(claimed["mode"], "edit");
     assert_eq!(claimed["executes"], true);

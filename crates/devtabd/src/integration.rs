@@ -21,6 +21,7 @@ use devtab_companion_api::admin::{
     Check, IntegrationEntry, IntegrationShown, LinkOutside, OpenWithShown, UrlShown,
 };
 use devtab_companion_api::open::LINK_SCHEME;
+use devtab_companion_api::platform::OPEN_WITH_MENU;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io;
@@ -771,6 +772,9 @@ impl Supervisor {
             }
         }
         let copied = copy_tree(&source, &fresh).and_then(|()| {
+            // A desktop entry names its helper by an absolute path: the copy's names the helper's place.
+            #[cfg(target_os = "linux")]
+            item::finish_placed(&fresh, &placed)?;
             let replaced = std::fs::symlink_metadata(&placed).is_ok();
             if replaced {
                 std::fs::rename(&placed, &old)?;
@@ -810,9 +814,10 @@ impl Supervisor {
              rules of links allow; the system's default applications do not change."
                 .into()
         } else {
-            "Registered it with the system: Finder's Open With lists DevTab.Dev for text and source files; the \
-             system's default applications do not change."
-                .into()
+            format!(
+                "Registered it with the system: {OPEN_WITH_MENU} lists DevTab.Dev for text and source files; the \
+                 system's default applications do not change."
+            )
         });
         record.version = RECORD_VERSION;
         *record.slot(bundle) = Some(Placed {
@@ -860,6 +865,7 @@ impl Supervisor {
         });
         let mut done = Vec::new();
         let mut kept_folders = Vec::new();
+        let no_longer = format!("{OPEN_WITH_MENU} no longer lists DevTab.Dev");
         let ours = item::item_id(&placed.item).as_deref() == Some(bundle.id);
         if ours || recorded.is_some() {
             if placed.registered {
@@ -870,7 +876,7 @@ impl Supervisor {
                         if bundle == LINK {
                             "links devtab://file/… no longer come to the companion"
                         } else {
-                            "Finder's Open With no longer lists DevTab.Dev"
+                            no_longer.as_str()
                         }
                     )),
                     Err(e) => done.push(format!(
@@ -1001,7 +1007,7 @@ impl Supervisor {
             (false, false, _) => check(
                 "ok",
                 "open with",
-                "off: Finder's Open With does not list DevTab.Dev (`devtab integrate on open-with`)".into(),
+                format!("off: {OPEN_WITH_MENU} does not list DevTab.Dev (`devtab integrate on open-with`)"),
             ),
             (false, true, _) => check(
                 "warn",

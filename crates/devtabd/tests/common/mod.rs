@@ -1024,3 +1024,35 @@ impl Page {
         );
     }
 }
+
+/// The home folder's private folder on this system, which never holds a project (`Library` on macOS, `.config` on
+/// Linux: the first of `sys::folders::PRIVATE_IN_HOME`).
+#[allow(dead_code)] // not every test file uses every helper
+pub fn private_folder() -> &'static str {
+    devtabd::sys::folders::PRIVATE_IN_HOME[0]
+}
+
+/// A file under the home folder that runs by itself, inside a folder of such files, on this system.
+#[allow(dead_code)]
+#[cfg(target_os = "macos")]
+pub const AGENT_FILE: &str = "Library/LaunchAgents/com.example.test.plist";
+#[allow(dead_code)]
+#[cfg(target_os = "linux")]
+pub const AGENT_FILE: &str = ".config/autostart/com.example.test.desktop";
+
+/// A file of Chrome's default profile, relative to the home folder, where this system keeps it.
+#[allow(dead_code)]
+pub fn chrome_file(name: &str) -> String {
+    format!(
+        "{}/Default/{name}",
+        devtabd::sys::browsers::data_in_home(devtab_companion_api::admin::BrowserKind::Chrome)
+    )
+}
+
+/// The mode bits of a file, from a shell script (`stat`: BSD on macOS, GNU on Linux).
+#[allow(dead_code)]
+#[cfg(target_os = "macos")]
+pub const STAT_MODE: &str = "stat -f '%Lp'";
+#[allow(dead_code)]
+#[cfg(target_os = "linux")]
+pub const STAT_MODE: &str = "stat -c '%a'";

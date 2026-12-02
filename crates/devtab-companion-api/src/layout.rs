@@ -132,17 +132,19 @@ impl Layout {
     pub fn bin(&self) -> PathBuf {
         self.root.join("bin")
     }
-    /// The launchd agent's property list.
+    /// The supervisor's agent file: the launchd agent's property list on macOS, the `systemd --user` unit on Linux.
     pub fn launch_agent_plist(&self) -> PathBuf {
         self.home
             .join(crate::platform::AGENT_DIR_IN_HOME)
-            .join(format!("{}.plist", crate::LAUNCHD_LABEL))
+            .join(crate::platform::agent_file_name(crate::LAUNCHD_LABEL))
     }
-    /// The menu bar program's launchd agent's property list (`devtab menubar on`).
+    /// The menu bar program's agent file (`devtab menubar on`).
     pub fn menu_bar_agent_plist(&self) -> PathBuf {
         self.home
             .join(crate::platform::AGENT_DIR_IN_HOME)
-            .join(format!("{}.plist", crate::MENU_BAR_LAUNCHD_LABEL))
+            .join(crate::platform::agent_file_name(
+                crate::MENU_BAR_LAUNCHD_LABEL,
+            ))
     }
 
     /// `path` with `~/` for the home directory (paths outside it unchanged).
@@ -200,9 +202,15 @@ mod tests {
     #[test]
     fn everything_lives_under_the_home() {
         let l = Layout::for_home(Path::new("/h/someone"));
+        #[cfg(target_os = "macos")]
         assert_eq!(
             l.browser_socket(),
             Path::new("/h/someone/Library/Application Support/DevTab.Dev/run/browser.sock")
+        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            l.browser_socket(),
+            Path::new("/h/someone/.local/share/devtab/run/browser.sock")
         );
         assert_eq!(l.display(Path::new("/h/someone/work/app")), "~/work/app");
         assert_eq!(l.display(Path::new("/opt/x")), "/opt/x");

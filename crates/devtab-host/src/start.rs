@@ -1,7 +1,8 @@
 //! When the supervisor is not running (S15): the relay never starts `devtabd` itself — that process would inherit
-//! Chrome's environment and, likely, its privacy attribution. It asks launchd to start the registered agent
-//! (`launchctl kickstart gui/<uid>/dev.devtab.companion`), at most once in 10 seconds (of the test clock in a debug
-//! build that is given one), and waits for the socket.
+//! Chrome's environment and, likely, its privacy attribution. It asks the service manager to start the registered
+//! agent (macOS: `launchctl kickstart gui/<uid>/dev.devtab.companion`; Linux: `systemctl --user start
+//! dev.devtab.companion.service`), at most once in 10 seconds (of the test clock in a debug build that is given
+//! one), and waits for the socket.
 //! The helper of "Open With" (`devtab-open`) reaches the supervisor the same way, with [`connect`].
 
 use devtab_companion_api::LAUNCHD_LABEL;
@@ -15,8 +16,8 @@ use std::time::{Duration, Instant};
 /// Asks at most once in this many seconds.
 pub const KICKSTART_EVERY_S: u64 = 10;
 
-/// The launchctl to run: `/bin/launchctl` (`platform::SERVICE_MANAGER`); debug builds (tests) may name another with
-/// `DEVTAB_LAUNCHCTL`.
+/// The service manager's program to run: `/bin/launchctl` or `/usr/bin/systemctl` (`platform::SERVICE_MANAGER`);
+/// debug builds (tests) may name another with `DEVTAB_LAUNCHCTL`.
 pub fn launchctl() -> PathBuf {
     if cfg!(debug_assertions)
         && let Some(p) = std::env::var_os("DEVTAB_LAUNCHCTL")
@@ -39,7 +40,7 @@ pub fn may_kickstart(last_s: Option<u64>, now_s: u64) -> bool {
     last_s.is_none_or(|last| now_s.saturating_sub(last) >= KICKSTART_EVERY_S)
 }
 
-/// Asks launchd to start the agent (if the rate allows); true when launchctl was run.
+/// Asks the service manager to start the agent (if the rate allows); true when its program was run.
 pub fn kickstart(layout: &Layout) -> bool {
     let stamp = layout.kickstart_stamp();
     let last = std::fs::read_to_string(&stamp)
@@ -56,20 +57,45 @@ pub fn kickstart(layout: &Layout) -> bool {
     let Ok(uid) = std::fs::metadata(&layout.home).map(|m| m.uid()) else {
         return false;
     };
-    std::process::Command::new(launchctl())
-        .arg("kickstart")
-        .arg(format!("gui/{uid}/{LAUNCHD_LABEL}"))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok()
+    let commands = devtab_companion_api::platform::service_commands(
+        devtab_companion_api::platform::ServiceAction::Start,
+        LAUNCHD_LABEL,
+        uid,
+        "",
+    );
+    commands.iter().all(|args| {
+        let mut command = std::process::Command::new(launchctl());
+        command
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        user_manager_reachable(&mut command, uid);
+        command.status().is_ok()
+    })
 }
+
+/// `systemctl --user` finds the person's service manager through `XDG_RUNTIME_DIR`, which a browser started outside
+/// the session (rare) may not pass on: then the session's usual folder, `/run/user/<uid>`, is given.
+#[cfg(target_os = "linux")]
+fn user_manager_reachable(command: &mut std::process::Command, uid: u32) {
+    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+        let dir = PathBuf::from(format!("/run/user/{uid}"));
+        if dir.is_dir() {
+            command.env("XDG_RUNTIME_DIR", dir);
+        }
+    }
+}
+
+/// launchd needs nothing more.
+#[cfg(not(target_os = "linux"))]
+fn user_manager_reachable(_command: &mut std::process::Command, _uid: u32) {}
 
 /// How long to wait for the socket after a kickstart.
 pub const WAIT: Duration = Duration::from_secs(5);
 
-/// Connects to the supervisor's socket `name` in `run/`; when it is not there, asks launchd to start the supervisor
+/// Connects to the supervisor's socket `name` in `run/`; when it is not there, asks the service manager to start the
+/// supervisor
 /// ([`kickstart`]) and waits up to [`WAIT`] for it. Changes the working directory (`layout::connect_in`): for
 /// single-threaded processes.
 pub fn connect(layout: &Layout, name: &str) -> Option<UnixStream> {
