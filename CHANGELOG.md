@@ -376,3 +376,5 @@
 - Changed: a project's `.openidea/settings.toml` may name `editor.codeStyle.lineSeparator` = `lf`, `crlf` or `system`
   (before, only the default was accepted); another value still keeps the project from being opened.
 - Server commands: `doc_set_line_ending`, the line ends a save of a new or empty document writes.
+- Changed: the workspace declares `rust-version` 1.100, the toolchain `rust-toolchain.toml` pins (D61; it was 1.96):
+  the companion is a program and declares what it is built with.

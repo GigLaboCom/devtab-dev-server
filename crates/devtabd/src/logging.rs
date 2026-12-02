@@ -221,8 +221,7 @@ fn install_panic_hook() {
             .to_owned();
         let location = info
             .location()
-            .map(|l| format!("{}:{}", l.file(), l.line()))
-            .unwrap_or_default();
+            .map_or_default(|l| format!("{}:{}", l.file(), l.line()));
         tracing::error!(target: "devtabd::panic", thread = %thread, location = %location, "panicked: {message}");
         previous(info);
     }));

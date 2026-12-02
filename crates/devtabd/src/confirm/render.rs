@@ -321,9 +321,7 @@ pub fn git_facts(root: &Path) -> Option<GitFacts> {
         )
     });
     let hooks = crate::api::projects::hooks_present(root);
-    let programs = small(&dot_git.join("config"))
-        .map(|text| config_programs(&text))
-        .unwrap_or_default();
+    let programs = small(&dot_git.join("config")).map_or_default(|text| config_programs(&text));
     Some(GitFacts {
         branch,
         worktree: false,

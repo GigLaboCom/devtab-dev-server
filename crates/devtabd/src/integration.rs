@@ -658,8 +658,7 @@ impl Supervisor {
                         roots
                             .source
                             .as_ref()
-                            .map(|s| format!(" ({})", self.display(s)))
-                            .unwrap_or_default()
+                            .map_or_default(|s| format!(" ({})", self.display(s)))
                     ),
                 ));
             }
@@ -739,10 +738,7 @@ impl Supervisor {
             ));
         }
         let mut record = Record::load(&self.layout.integration());
-        let mut created = record
-            .get(bundle)
-            .map(|p| p.created.clone())
-            .unwrap_or_default();
+        let mut created = record.get(bundle).map_or_default(|p| p.created.clone());
         let mut done = Vec::new();
         let failed =
             |e: io::Error| Refused("failed", format!("the helper could not be copied: {e}"));

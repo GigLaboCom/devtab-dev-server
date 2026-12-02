@@ -35,10 +35,7 @@ pub(crate) fn next_token(cx: &mut Cx) -> Flow<Option<String>> {
     cx.check(
         "open.requested came to the focused page",
         token.is_some(),
-        token
-            .as_deref()
-            .map(crate::redact::short_token)
-            .unwrap_or_default(),
+        token.as_deref().map_or_default(crate::redact::short_token),
     );
     Ok(token)
 }

@@ -164,7 +164,9 @@ With a companion release, in this order:
    `seed-lock` leaves a package out where the workspace has a version of it that Cargo can keep only one of (the
    workspace's exact versions win). Then compare `Cargo.lock` with upstream's (every third-party package at
    upstream's version but those) and check that no version is younger than two weeks.
-3. The toolchain: `rust-version` (the highest any package of the tree declares) and `rust-toolchain.toml`.
+3. The toolchain: `rust-toolchain.toml` no older than the highest `rust-version` any package of the tree declares,
+   and the workspace's `rust-version` the same as `rust-toolchain.toml` (D61: the companion is a program, it declares
+   what it is built with).
 4. `cargo deny check`: new licences or advisories are the owner's decision. The advisories ignored in `deny.toml`
    are looked at again with every raise of the commit and when a fix turns two weeks old; `cargo deny` itself warns
    about an ignored advisory that no longer matches anything.

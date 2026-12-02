@@ -32,11 +32,7 @@ pub fn companion_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             let config = lock(&call.sup.config);
             EnvState {
                 captured_at: config.env.as_ref().map(|e| e.captured_ms),
-                path: config
-                    .env
-                    .as_ref()
-                    .map(|e| e.path.clone())
-                    .unwrap_or_default(),
+                path: config.env.as_ref().map_or_default(|e| e.path.clone()),
             }
         },
         paused: call.sup.writes_paused(),
@@ -109,8 +105,7 @@ pub fn projects_list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 name: e
                     .root
                     .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|n| n.to_string_lossy().into_owned()),
                 display_path: call.sup.display(&e.root),
                 class,
                 via,

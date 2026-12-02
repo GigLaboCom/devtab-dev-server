@@ -311,11 +311,7 @@ impl<'a> Cx<'a> {
             StepStatus::Info => "    ",
             StepStatus::Answer => "ans ",
         };
-        let detail = step
-            .detail
-            .as_deref()
-            .map(|d| format!(" — {d}"))
-            .unwrap_or_default();
+        let detail = step.detail.as_deref().map_or_default(|d| format!(" — {d}"));
         println!("    {mark} {}{detail}", step.title);
         if step.status == StepStatus::Fail {
             self.soft_failures += 1;

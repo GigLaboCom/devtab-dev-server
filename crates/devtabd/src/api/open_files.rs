@@ -169,8 +169,7 @@ pub fn claim(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 project: id,
                 name: abs
                     .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|n| n.to_string_lossy().into_owned()),
                 display_path: sup.display(&abs),
                 path: rel,
                 class,

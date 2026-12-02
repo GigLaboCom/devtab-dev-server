@@ -196,9 +196,7 @@ fn browser(layout: &Layout, a: &LogBrowserArgs) -> Result<(), Fail> {
     )
     .map_err(|e| fail(EXIT_FAILED, e))?;
     let shown = write_and_reload(layout, &new)?;
-    let level = config::parse(&new)
-        .map(|p| p.config.browser.level)
-        .unwrap_or_default();
+    let level = config::parse(&new).map_or_default(|p| p.config.browser.level);
     if on {
         println!(
             "records from the extension: on, from {level}; untrusted input, written to {} only",

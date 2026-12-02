@@ -406,14 +406,13 @@ impl FakeServer {
             Command::HistoryListDir { .. } => json!({"entries": [], "deleted": []}),
             // Every commit holds every file, unless a test answers otherwise.
             Command::VcsRevisionChildren { directory, .. } => {
-                let names: Vec<Value> = std::fs::read_dir(directory.as_path())
-                    .map(|entries| {
+                let names: Vec<Value> =
+                    std::fs::read_dir(directory.as_path()).map_or_default(|entries| {
                         entries
                             .flatten()
                             .map(|e| Value::String(e.file_name().to_string_lossy().into_owned()))
                             .collect()
-                    })
-                    .unwrap_or_default();
+                    });
                 Value::Array(names)
             }
             _ => Value::Null,
