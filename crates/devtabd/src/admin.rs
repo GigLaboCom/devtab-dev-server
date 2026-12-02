@@ -24,7 +24,9 @@ use devtab_companion_api::admin::{
     SecretPattern, SecretsShown, ServerGit, ServerGitShown, Status,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
-use devtab_companion_api::scratch::{ScratchListed, ScratchOpened};
+use devtab_companion_api::scratch::{
+    ScratchDirShown, ScratchDirSource, ScratchListed, ScratchOpened,
+};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -309,6 +311,20 @@ pub fn handle(
             }
             ("scratch-open", answer)
         }
+        AdminRequest::ScratchDir { dir, reset } => {
+            let answer = scratch_dir(sup, dir.as_deref(), *reset);
+            // The journal says what changed, never the folder.
+            if let AdminResponse::Ok { result } = &answer {
+                note = Some((
+                    None,
+                    None,
+                    json!({"source": result["source"], "changed": result["changed"], "moved": result["moved"],
+                           "movedDeleted": result["movedDeleted"],
+                           "left": result["left"].as_array().map_or(0, Vec::len)}),
+                ));
+            }
+            ("scratch-dir", answer)
+        }
         AdminRequest::BrowserOpen => {
             let answer = match sup.open_page(None) {
                 Ok(started) => ok(started),
@@ -418,11 +434,135 @@ pub fn handle(
     answer
 }
 
-/// `devtab doctor`'s line about the scratches on disk: how many, their bytes, where.
+/// The rules a chosen scratches' folder is held to, with the projects added now.
+fn scratch_dir_rules(sup: &Supervisor) -> crate::scratches::DirRules<'_> {
+    crate::scratches::DirRules {
+        home: &sup.layout.home,
+        state: &sup.layout.root,
+        default: sup.scratches.default_dir(),
+        projects: lock(&sup.config)
+            .projects
+            .iter()
+            .map(|p| p.root.clone())
+            .collect(),
+        uid: sys::uid(),
+    }
+}
+
+/// What the person should know about the folder in effect: for a chosen one, the warnings of
+/// `scratches::check_dir`, or why it would be refused now (a project added around it since).
+fn scratch_dir_warnings(sup: &Supervisor) -> Vec<String> {
+    if sup.scratches.source() == ScratchDirSource::Default {
+        return Vec::new();
+    }
+    match crate::scratches::check_dir(&sup.scratches.dir(), &scratch_dir_rules(sup)) {
+        Ok(checked) => checked.warnings,
+        Err(refusal) => vec![format!(
+            "{}; choose another with `devtab scratch dir`",
+            refusal.sentence()
+        )],
+    }
+}
+
+/// `devtab scratch dir [<folder> | --default]` and the menu bar's settings window: the folder in effect, or a
+/// change of it. A chosen folder passes `scratches::check_dir`; the folder is made (0700) before `config.toml` is
+/// written, and the scratches move after it, so a failure leaves the setting and the scratches together.
+fn scratch_dir(sup: &Supervisor, dir: Option<&str>, reset: bool) -> AdminResponse {
+    use crate::scratches::{Moved, check_dir};
+    if dir.is_some() && reset {
+        return error("invalid-params", "a folder or --default, not both");
+    }
+    let default = sup.scratches.default_dir().to_path_buf();
+    let wanted = if reset {
+        Some((default.clone(), false, Vec::new()))
+    } else if let Some(dir) = dir {
+        match check_dir(Path::new(dir), &scratch_dir_rules(sup)) {
+            Ok(c) if c.is_default => Some((default.clone(), false, c.warnings)),
+            Ok(c) => Some((c.dir, true, c.warnings)),
+            Err(refusal) => return error("invalid-folder", refusal.sentence()),
+        }
+    } else {
+        None
+    };
+    let mut config = lock(&sup.config);
+    let before = sup.scratches.dir();
+    let mut moved = Moved::default();
+    let mut changed = false;
+    let warnings = match wanted {
+        None => {
+            drop(config);
+            scratch_dir_warnings(sup)
+        }
+        Some((to, chosen, warnings)) => {
+            let was_chosen = sup.scratches.source() == ScratchDirSource::Setting;
+            if to != before || chosen != was_chosen {
+                if let Err(e) = crate::scratches::Scratches::prepare(&to, chosen) {
+                    return error("invalid-folder", format!("the folder cannot be used: {e}"));
+                }
+                let mut next = config.clone();
+                next.scratches.dir = chosen.then(|| to.clone());
+                if let Err(e) = next.save(&sup.layout) {
+                    return error("failed", format!("config.toml cannot be written: {e}"));
+                }
+                match sup.scratches.switch(to, chosen) {
+                    Ok(m) => moved = m,
+                    Err(e) => {
+                        let _ = config.save(&sup.layout);
+                        return error("invalid-folder", format!("the folder cannot be used: {e}"));
+                    }
+                }
+                *config = next;
+                changed = true;
+            }
+            warnings
+        }
+    };
+    let now = sup.scratches.dir();
+    ok(ScratchDirShown {
+        path: now.to_string_lossy().into_owned(),
+        display_path: sup.display(&now),
+        source: sup.scratches.source(),
+        default_display_path: sup.display(&default),
+        changed,
+        moved: moved.moved,
+        moved_deleted: moved.moved_deleted,
+        left_in: (!moved.left.is_empty()).then(|| sup.display(&before)),
+        left: moved.left,
+        warnings,
+    })
+}
+
+/// `devtab doctor`'s lines about the scratches on disk: the folder (where it comes from, its mode, what to know about
+/// it), then how many, their bytes, where.
 fn scratch_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
     let limits = &sup.limits;
-    let at = sup.display(sup.scratches.dir());
-    match sup.scratches.usage() {
+    let dir = sup.scratches.dir();
+    let at = sup.display(&dir);
+    let source = sup.scratches.source();
+    // The count first: it makes the folder if it is not there.
+    let usage = sup.scratches.usage();
+    let from = format!("{}: {at}", source.words());
+    match (mode(&dir), source) {
+        (Some(0o700), _) => checks.push(check("ok", "scratches folder", format!("700, {from}"))),
+        (Some(m), ScratchDirSource::Default) => checks.push(check(
+            "fail",
+            "scratches folder",
+            format!("mode {m:o}, expected 700, {from}"),
+        )),
+        // A chosen folder's mode is the person's; its warning comes from the rules below.
+        (Some(m), ScratchDirSource::Setting) => {
+            checks.push(check("ok", "scratches folder", format!("{m:o}, {from}")));
+        }
+        (None, _) => checks.push(check(
+            "fail",
+            "scratches folder",
+            format!("missing, {from}"),
+        )),
+    }
+    for warning in scratch_dir_warnings(sup) {
+        checks.push(check("warn", "scratches folder", warning));
+    }
+    match usage {
         Ok((n, bytes)) => {
             let level = if n as u64 >= limits.max_scratches {
                 "warn"
@@ -1154,7 +1294,6 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         ("browser socket", layout.browser_socket(), 0o600),
         ("command-line socket", layout.admin_socket(), 0o600),
         ("open-with socket", layout.open_socket(), 0o600),
-        ("scratches folder", layout.scratches(), 0o700),
     ] {
         match mode(&path) {
             Some(m) if m == want => checks.push(check("ok", name, format!("{m:o}"))),

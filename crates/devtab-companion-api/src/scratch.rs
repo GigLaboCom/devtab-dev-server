@@ -217,6 +217,88 @@ pub struct ScratchOpened {
     pub problem: Option<String>,
 }
 
+/// Where the scratches' folder comes from: the companion's default (`scratches/` in its state folder, as desktop IDEs
+/// keep theirs in their own folder of `~/Library/Application Support`) or the person's setting (`[scratches] dir`
+/// in `config.toml`, set only by `devtab scratch dir` or the menu bar's settings window).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScratchDirSource {
+    Default,
+    Setting,
+}
+
+impl ScratchDirSource {
+    /// How `devtab scratch path`, `devtab scratch dir` and `devtab doctor` name it.
+    pub fn words(self) -> &'static str {
+        match self {
+            ScratchDirSource::Default => "the default",
+            ScratchDirSource::Setting => "set in config.toml, [scratches] dir",
+        }
+    }
+}
+
+/// A scratch a change of folder left where it was, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScratchLeft {
+    pub id: String,
+    /// `deleted`: one of `.deleted/`.
+    #[serde(default)]
+    pub deleted: bool,
+    pub reason: String,
+}
+
+/// `scratch-dir` (`devtab scratch dir`, the menu bar's settings window): the folder in effect and, after a change,
+/// what moved there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScratchDirShown {
+    /// The folder, absolute.
+    pub path: String,
+    /// The folder, `~/…`.
+    pub display_path: String,
+    pub source: ScratchDirSource,
+    /// The default folder, `~/…`.
+    pub default_display_path: String,
+    /// The setting changed now.
+    #[serde(default)]
+    pub changed: bool,
+    /// Scratches moved from the folder before, and deleted ones (`.deleted/`).
+    #[serde(default)]
+    pub moved: u64,
+    #[serde(default)]
+    pub moved_deleted: u64,
+    /// What stayed in the folder before, and that folder (`~/…`) when anything did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<ScratchLeft>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_in: Option<String>,
+    /// What the person should know about this folder: the system's own guard of the folders of documents
+    /// (`platform::SYSTEM_GUARDED_IN_HOME`), others able to read it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// The scratches' folder `config.toml` names, read without the companion (`devtab scratch path`): `[scratches]
+/// dir` when it is there and absolute, else the default ([`Layout::scratches`](crate::layout::Layout::scratches)).
+/// A file that cannot be read or understood gives the default: the companion refuses to start with it anyway.
+pub fn configured_dir(layout: &crate::layout::Layout) -> (std::path::PathBuf, ScratchDirSource) {
+    let set = std::fs::read_to_string(layout.config())
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|t| {
+            t.get("scratches")?
+                .get("dir")?
+                .as_str()
+                .map(std::path::PathBuf::from)
+        })
+        .filter(|p| p.is_absolute());
+    match set {
+        Some(dir) => (dir, ScratchDirSource::Setting),
+        None => (layout.scratches(), ScratchDirSource::Default),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

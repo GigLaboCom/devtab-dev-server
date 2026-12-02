@@ -3,7 +3,8 @@
 //! what the person added to it (`devtab env path-add`, `devtab env keep`, also per project), the server binary (no
 //! longer used) and how the server runs git (`[server] git`), the deletion policy, the permissions to push
 //! (`[push_allowed]`), the setting of open files (`[files]`), the person's own secret names and exceptions
-//! (`[secrets]`). Versioned. The open files themselves are kept apart, in `open-files.json` (`crate::open_files`).
+//! (`[secrets]`), the scratches' folder (`[scratches]`). Versioned. The open files themselves are kept apart, in
+//! `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::admin::{
     BrowserKind, ExtensionChannel, LinkOutside, ServerGit, WhenClosed,
@@ -64,6 +65,24 @@ pub struct Config {
     /// How the companion meets the system: what an opening does when no page is connected (`devtab integrate`).
     #[serde(default, skip_serializing_if = "IntegrationSection::is_default")]
     pub integration: IntegrationSection,
+    /// Where the page's scratches are kept on disk (`devtab scratch dir`); unset: `scratches/` in the state folder.
+    #[serde(default, skip_serializing_if = "ScratchesSection::is_default")]
+    pub scratches: ScratchesSection,
+}
+
+/// `[scratches]`: `dir`, the scratches' folder the person chose (absolute; `crate::scratches::check_dir` decided
+/// it may be used), set only by `devtab scratch dir` and the menu bar's settings window; unset: the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScratchesSection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+}
+
+impl ScratchesSection {
+    pub fn is_default(&self) -> bool {
+        self.dir.is_none()
+    }
 }
 
 fn default_delete() -> String {
@@ -347,6 +366,7 @@ impl Default for Config {
             secrets: SecretsSection::default(),
             browser: BrowserSection::default(),
             integration: IntegrationSection::default(),
+            scratches: ScratchesSection::default(),
         }
     }
 }
@@ -682,6 +702,7 @@ mod tests {
         // Turned off with the default types, nothing of it is written.
         let off = Config {
             integration: IntegrationSection::default(),
+            scratches: ScratchesSection::default(),
             ..Config::default()
         };
         assert!(!toml::to_string_pretty(&off).unwrap().contains("open_with"));

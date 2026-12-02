@@ -159,7 +159,11 @@ impl Supervisor {
         let (pause, pause_problem) = crate::pause::Pause::load(layout.pause());
         Arc::new(Self {
             open_files,
-            scratches: crate::scratches::Scratches::new(layout.scratches()),
+            scratches: crate::scratches::Scratches::at(
+                layout.scratches(),
+                // Only an absolute folder: a hand-edited relative one is not taken (the default is used).
+                config.scratches.dir.clone().filter(|d| d.is_absolute()),
+            ),
             pause,
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),

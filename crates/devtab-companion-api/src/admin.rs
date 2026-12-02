@@ -192,6 +192,16 @@ pub enum AdminRequest {
     },
     /// Start the page on a scratch, by its id (`devtab scratch open`).
     ScratchOpen { scratch: String },
+    /// Show the scratches' folder in effect and where it comes from, or set it (`dir`, absolute) or go back to the
+    /// default (`reset`) (`devtab scratch dir`, the menu bar's settings window). A change moves the scratches,
+    /// deleted ones too, from the folder before, one file at a time; what cannot move stays there and is named.
+    /// The page has no such method: it never chooses or sees the folder.
+    ScratchDir {
+        #[serde(default)]
+        dir: Option<String>,
+        #[serde(default)]
+        reset: bool,
+    },
     /// Show what an opening does when no page is connected, or set it (`devtab integrate --when-closed`).
     Integrate {
         #[serde(default)]

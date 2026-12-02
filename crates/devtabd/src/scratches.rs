@@ -10,13 +10,22 @@
 //! change of its content): a write gives a new inode, an edit outside the page a new time, a rename neither. No
 //! content is hashed to list.
 //!
+//! The folder is the default, `scratches/` in the state folder (as IDEs keep theirs in their own folder of
+//! `~/Library/Application Support`), or the one the person chose (`[scratches] dir`, `devtab scratch dir`, the menu
+//! bar's settings window; never the page). A chosen folder passes [`check_dir`] first: absolute, this user's, not a
+//! symlink, not the root, the home folder or one holding it, not inside the state folder or an added project. A
+//! change of folder ([`Scratches::switch`]) moves every scratch and deleted scratch there, one file at a time (a
+//! rename on one volume; across volumes a copy flushed and renamed into place before the original goes); what cannot
+//! move stays in the folder before and is named.
+//!
 //! One operation at a time (`Scratches::turn`): the check of a version and the rename that follows are not
 //! interleaved with another write. A file the person moves into the folder under another name is not a scratch; a
 //! scratch file whose record is gone (the record deleted, the file taken back from `.deleted/` alone) is listed under
 //! its id, in the language of its extension.
 
 use devtab_companion_api::scratch::{
-    DEFAULT_LANGUAGE, DEFAULT_NAME, ScratchSummary, extension_of, language_of, valid_id,
+    DEFAULT_LANGUAGE, DEFAULT_NAME, ScratchDirSource, ScratchLeft, ScratchSummary, extension_of,
+    language_of, valid_id,
 };
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read as _, Write as _};
@@ -77,9 +86,18 @@ impl From<io::Error> for Refused {
     }
 }
 
+/// The folder in effect, and whether the person chose it.
+#[derive(Debug, Clone)]
+struct Place {
+    dir: PathBuf,
+    chosen: bool,
+}
+
 /// The scratches' folder and its one operation at a time.
 pub struct Scratches {
-    dir: PathBuf,
+    /// The default folder (`Layout::scratches`).
+    default: PathBuf,
+    place: Mutex<Place>,
     turn: Mutex<()>,
 }
 
@@ -190,27 +208,378 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<std::fs::Met
     std::fs::symlink_metadata(&target)
 }
 
+/// Makes the scratches' folder usable: the default made 0700 with its parents if it is not there (and tightened to
+/// 0700); a chosen one made 0700 if it is not there, its parent never made (a folder on a volume not mounted is
+/// not made on the startup disk instead), its mode left as the person set it. Refused when it is a symlink, not a
+/// folder or another user's.
+fn open_folder(dir: &Path, chosen: bool) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    if !chosen {
+        return crate::dirs::ensure_private_dir(dir);
+    }
+    match std::fs::symlink_metadata(dir) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+        }
+        Err(e) => return Err(e),
+    }
+    let meta = std::fs::symlink_metadata(dir)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            "not a folder (a symlink or a file)",
+        ));
+    }
+    if meta.uid() != crate::sys::uid() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the folder belongs to another user",
+        ));
+    }
+    Ok(())
+}
+
+/// What [`check_dir`] needs besides the folder.
+pub struct DirRules<'a> {
+    /// The home folder, as the companion knows it (`Layout::home`).
+    pub home: &'a Path,
+    /// The state folder (`Layout::root`).
+    pub state: &'a Path,
+    /// The default scratches' folder (`Layout::scratches`).
+    pub default: &'a Path,
+    /// The added projects' roots (canonical, as `config.toml` keeps them).
+    pub projects: Vec<PathBuf>,
+    /// This user.
+    pub uid: u32,
+}
+
+/// A folder [`check_dir`] accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedDir {
+    /// The folder to keep and use: its parent with every symlink resolved (below the home folder, under the home
+    /// folder's own name), then its own name.
+    pub dir: PathBuf,
+    /// It is the default folder: the setting goes away.
+    pub is_default: bool,
+    /// What the person should know: the system's guard of the folders of documents, others able to read it.
+    pub warnings: Vec<String>,
+}
+
+/// Why a folder cannot hold the scratches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DirRefusal {
+    NotAbsolute,
+    /// A `..` in it.
+    Dotted,
+    /// The root, the home folder or a folder holding it.
+    TooBroad,
+    /// Its parent is not there (or not a folder).
+    NoParent,
+    Symlink,
+    NotAFolder,
+    /// Another user's.
+    NotYours,
+    /// Inside the companion's state folder (the default folder itself is the default).
+    InsideState,
+    /// Inside an added project: the project's root, `~/…`.
+    InsideProject(String),
+    /// The system refused to say what it is.
+    Unusable(String),
+}
+
+impl DirRefusal {
+    /// The sentence `devtab scratch dir` and the settings window show.
+    pub fn sentence(&self) -> String {
+        match self {
+            DirRefusal::NotAbsolute => "the folder must be an absolute path".into(),
+            DirRefusal::Dotted => "the folder must not contain `..`: name it plainly".into(),
+            DirRefusal::TooBroad => {
+                "not the root, your home folder or a folder holding it: choose a folder of its own, such as \
+                 ~/scratches"
+                    .into()
+            }
+            DirRefusal::NoParent => {
+                "the folder that would hold it is not there: make it first (only the last folder is made)".into()
+            }
+            DirRefusal::Symlink => {
+                "the folder is a symlink: choose the folder it points to (nothing here follows a symlink)".into()
+            }
+            DirRefusal::NotAFolder => "that is a file, not a folder".into(),
+            DirRefusal::NotYours => "the folder belongs to another user of this Mac".into(),
+            DirRefusal::InsideState => {
+                "not inside the companion's own folder: choose the default (`devtab scratch dir --default`) or a \
+                 folder elsewhere"
+                    .into()
+            }
+            DirRefusal::InsideProject(root) => format!(
+                "the folder is inside the added project {root}: scratches are files of no project, so they live \
+                 outside every project"
+            ),
+            DirRefusal::Unusable(e) => format!("the folder cannot be used: {e}"),
+        }
+    }
+}
+
+/// `path` with symlinks resolved as far as it exists: the canonical parent and the last name.
+fn resolved(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Whether `dir` may hold the scratches, and the form of it to keep (S6: nothing followed later). The rules: an
+/// absolute path without `..`; not the root, the home folder or a folder holding it; its parent there; not a
+/// symlink, a file or another user's folder; not inside the state folder (but the default folder itself) or an
+/// added project. It need not exist: it is made 0700 at first use.
+pub fn check_dir(dir: &Path, rules: &DirRules<'_>) -> Result<CheckedDir, DirRefusal> {
+    use std::os::unix::fs::PermissionsExt;
+    if !dir.is_absolute() {
+        return Err(DirRefusal::NotAbsolute);
+    }
+    if dir
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(DirRefusal::Dotted);
+    }
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
+        return Err(DirRefusal::TooBroad);
+    };
+    let parent = std::fs::canonicalize(parent).map_err(|_| DirRefusal::NoParent)?;
+    if !parent.is_dir() {
+        return Err(DirRefusal::NoParent);
+    }
+    let canonical = parent.join(name);
+    let home = resolved(rules.home);
+    if home.starts_with(&canonical) {
+        return Err(DirRefusal::TooBroad);
+    }
+    let meta = match std::fs::symlink_metadata(&canonical) {
+        Ok(m) if m.file_type().is_symlink() => return Err(DirRefusal::Symlink),
+        Ok(m) if !m.is_dir() => return Err(DirRefusal::NotAFolder),
+        Ok(m) if m.uid() != rules.uid => return Err(DirRefusal::NotYours),
+        Ok(m) => Some(m),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(DirRefusal::Unusable(e.to_string())),
+    };
+    let state = resolved(rules.state);
+    let default = rules
+        .default
+        .file_name()
+        .map_or_else(|| resolved(rules.default), |n| state.join(n));
+    let is_default = canonical == default;
+    if !is_default && canonical.starts_with(&state) {
+        return Err(DirRefusal::InsideState);
+    }
+    // Below the home folder, kept under the home folder's own name (`~/…` in what the person reads).
+    let kept = canonical
+        .strip_prefix(&home)
+        .map_or_else(|_| canonical.clone(), |rest| rules.home.join(rest));
+    if let Some(root) = rules
+        .projects
+        .iter()
+        .find(|root| canonical.starts_with(root))
+    {
+        let shown = root.strip_prefix(&home).map_or_else(
+            |_| root.display().to_string(),
+            |r| format!("~/{}", r.display()),
+        );
+        return Err(DirRefusal::InsideProject(shown));
+    }
+    let mut warnings = Vec::new();
+    let guarded = devtab_companion_api::platform::SYSTEM_GUARDED_IN_HOME
+        .iter()
+        .map(|(rel, words)| (home.join(rel), *words))
+        .chain(
+            devtab_companion_api::platform::SYSTEM_GUARDED
+                .iter()
+                .map(|(abs, words)| (PathBuf::from(abs), *words)),
+        )
+        .find(|(at, _)| canonical.starts_with(at));
+    if let Some((_, words)) = guarded {
+        warnings.push(format!(
+            "the folder is in {words}, which macOS guards from programs in the background: the companion (a \
+             launchd agent) may be asked about it, or refused, until you allow it in System Settings, Privacy & \
+             Security, Files and Folders (or Full Disk Access); meanwhile the page keeps its scratches in the \
+             browser. A folder elsewhere, such as ~/scratches, needs nothing."
+        ));
+    }
+    if let Some(m) = &meta
+        && m.permissions().mode() & 0o077 != 0
+    {
+        warnings.push(format!(
+            "other users of this Mac can look into the folder (mode {:o}): each scratch is private (0600), but \
+             their ids show; `chmod 700` the folder to close it",
+            m.permissions().mode() & 0o777
+        ));
+    }
+    Ok(CheckedDir {
+        dir: if is_default {
+            rules.default.to_path_buf()
+        } else {
+            kept
+        },
+        is_default,
+        warnings,
+    })
+}
+
+/// What a change of folder did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Moved {
+    /// Scratches moved, and deleted ones (`.deleted/`).
+    pub moved: u64,
+    pub moved_deleted: u64,
+    /// What stayed in the folder before, and why.
+    pub left: Vec<ScratchLeft>,
+}
+
+/// Moves the file `from` into `to_dir` under `name`, never over a file there: a rename on the same volume (atomic);
+/// across volumes [`copy_across`].
+fn move_file(from: &Path, to_dir: &Path, name: &str) -> io::Result<()> {
+    let target = to_dir.join(name);
+    match std::fs::symlink_metadata(&target) {
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "a file of that name is already there",
+            ));
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    match std::fs::rename(from, &target) {
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_across(from, to_dir, name),
+        other => other,
+    }
+}
+
+/// The move of a file to another volume: its bytes into a new temporary file beside the target (never through a
+/// symlink), 0600, with its time of change kept, flushed and renamed into place; then the original removed. Until
+/// the rename the target is not there; after it, at worst the original is there too.
+fn copy_across(from: &Path, to_dir: &Path, name: &str) -> io::Result<()> {
+    let mut source = crate::sys::open_read_nofollow(from)?;
+    let meta = source.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let suffix = crate::open_files::random_hex(8)?;
+    let tmp = to_dir.join(format!(".{name}.{suffix}.tmp"));
+    let copied = (|| -> io::Result<()> {
+        let mut f = crate::sys::create_new_nofollow(&tmp, 0o600)?;
+        io::copy(&mut source, &mut f)?;
+        f.set_modified(meta.modified()?)?;
+        f.sync_all()
+    })();
+    let placed = copied.and_then(|()| std::fs::rename(&tmp, to_dir.join(name)));
+    if let Err(e) = placed {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::remove_file(from)
+}
+
+/// Moves a scratch's file and its record (`record` in `from_records`, named `record_name` in `to_records`): the
+/// record copied first, the file moved, then the record before removed; a file that cannot move takes its copied
+/// record back. `Err` names why the scratch stayed.
+fn move_scratch(
+    file: &Path,
+    to: &Path,
+    record: &Path,
+    to_records: &Path,
+    record_name: &str,
+) -> Result<(), String> {
+    let name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "its file has no name".to_owned())?
+        .to_owned();
+    let copied = match read_small(record, META_MAX) {
+        Some(bytes) => {
+            crate::dirs::ensure_private_dir(to_records).map_err(|e| e.to_string())?;
+            write_atomic(to_records, record_name, &bytes).map_err(|e| e.to_string())?;
+            true
+        }
+        None => false,
+    };
+    if let Err(e) = move_file(file, to, &name) {
+        if copied {
+            let _ = std::fs::remove_file(to_records.join(record_name));
+        }
+        return Err(e.to_string());
+    }
+    if copied {
+        let _ = std::fs::remove_file(record);
+    }
+    Ok(())
+}
+
 impl Scratches {
-    pub fn new(dir: PathBuf) -> Self {
+    /// The scratches in the default folder.
+    pub fn new(default: PathBuf) -> Self {
+        Self::at(default, None)
+    }
+
+    /// The scratches in the folder the person chose (`[scratches] dir`), else in the default one.
+    pub fn at(default: PathBuf, chosen: Option<PathBuf>) -> Self {
+        let place = match chosen {
+            Some(dir) => Place { dir, chosen: true },
+            None => Place {
+                dir: default.clone(),
+                chosen: false,
+            },
+        };
         Self {
-            dir,
+            default,
+            place: Mutex::new(place),
             turn: Mutex::new(()),
         }
     }
 
-    /// The folder (`devtab scratch path`, `devtab doctor`).
-    pub fn dir(&self) -> &Path {
-        &self.dir
+    fn place(&self) -> Place {
+        self.place
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The folder in effect (`devtab scratch path`, `devtab doctor`).
+    pub fn dir(&self) -> PathBuf {
+        self.place().dir
+    }
+
+    /// Where the folder comes from.
+    pub fn source(&self) -> ScratchDirSource {
+        if self.place().chosen {
+            ScratchDirSource::Setting
+        } else {
+            ScratchDirSource::Default
+        }
+    }
+
+    /// The default folder.
+    pub fn default_dir(&self) -> &Path {
+        &self.default
+    }
+
+    /// Makes `dir` usable as the folder (`chosen`: the person's) without changing anything else: what
+    /// `devtab scratch dir` does before it writes the setting.
+    pub fn prepare(dir: &Path, chosen: bool) -> io::Result<()> {
+        open_folder(dir, chosen)
     }
 
     fn turn(&self) -> MutexGuard<'_, ()> {
         self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The folder, made 0700 if it is not there; refused when it is a symlink or not a folder.
-    fn folder(&self) -> io::Result<&Path> {
-        crate::dirs::ensure_private_dir(&self.dir)?;
-        Ok(&self.dir)
+    /// The folder: the default made 0700 if it is not there; a chosen one made 0700 if it is not there (its parent
+    /// must be). Refused when it is a symlink, not a folder or another user's.
+    fn folder(&self) -> io::Result<PathBuf> {
+        let place = self.place();
+        open_folder(&place.dir, place.chosen)?;
+        Ok(place.dir)
     }
 
     fn sub(&self, name: &str) -> io::Result<PathBuf> {
@@ -230,9 +599,9 @@ impl Scratches {
         write_atomic(&dir, &format!("{id}.json"), &bytes).map(|_| ())
     }
 
-    /// The scratch a file of the folder is, with what the system says of it.
-    fn entry(&self, id: &str, ext: &str, meta: &std::fs::Metadata) -> Entry {
-        let record = Self::read_meta(&self.dir.join(META).join(format!("{id}.json")));
+    /// The scratch a file of the folder `dir` is, with what the system says of it.
+    fn entry(dir: &Path, id: &str, ext: &str, meta: &std::fs::Metadata) -> Entry {
+        let record = Self::read_meta(&dir.join(META).join(format!("{id}.json")));
         let (name, language, created) = match record {
             Some(m) => (m.name, m.language, m.created),
             // The record is gone: the scratch under its id, in its extension's language.
@@ -252,14 +621,19 @@ impl Scratches {
                 modified: ms(meta.mtime(), meta.mtime_nsec()),
                 version: version_of(meta),
             },
-            path: self.dir.join(format!("{id}.{ext}")),
+            path: dir.join(format!("{id}.{ext}")),
         }
     }
 
     /// Every scratch, by file name (then by when it was made).
     pub fn list(&self) -> io::Result<Vec<Entry>> {
+        Self::list_in(&self.folder()?)
+    }
+
+    /// Every scratch of the folder `folder`.
+    fn list_in(folder: &Path) -> io::Result<Vec<Entry>> {
         let mut out: Vec<Entry> = Vec::new();
-        let dir = match std::fs::read_dir(self.folder()?) {
+        let dir = match std::fs::read_dir(folder) {
             Ok(d) => d,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
             Err(e) => return Err(e),
@@ -276,7 +650,7 @@ impl Scratches {
             if !meta.file_type().is_file() || out.iter().any(|e| e.summary.id == id) {
                 continue;
             }
-            out.push(self.entry(id, ext, &meta));
+            out.push(Self::entry(folder, id, ext, &meta));
         }
         out.sort_by(|a, b| {
             compare_names(
@@ -356,7 +730,7 @@ impl Scratches {
         }
         let id = crate::config::new_scratch_id(&|id| all.iter().any(|e| e.summary.id == id))?;
         let ext = extension_of(language);
-        write_atomic(self.folder()?, &format!("{id}.{ext}"), text)?;
+        write_atomic(&self.folder()?, &format!("{id}.{ext}"), text)?;
         self.write_meta(
             &id,
             &Meta {
@@ -477,7 +851,7 @@ impl Scratches {
         let bytes = serde_json::to_vec(&meta).map_err(io::Error::other)?;
         write_atomic(&deleted, &format!("{id}{DELETED_RECORD}"), &bytes)?;
         std::fs::rename(&entry.path, deleted.join(file))?;
-        let _ = std::fs::remove_file(self.dir.join(META).join(format!("{id}.json")));
+        let _ = std::fs::remove_file(self.dir().join(META).join(format!("{id}.json")));
         Self::prune_deleted(&deleted, now);
         Ok(())
     }
@@ -512,6 +886,110 @@ impl Scratches {
             if i >= DELETED_KEPT || now.saturating_sub(*when) > DELETED_KEPT_MS {
                 let _ = std::fs::remove_file(path);
                 let _ = std::fs::remove_file(deleted.join(format!("{id}{DELETED_RECORD}")));
+            }
+        }
+    }
+
+    /// Makes `to` the folder (`chosen`: the person's, else the default), moving every scratch and deleted scratch of
+    /// the folder before into it, each with its record, one file at a time ([`move_file`]). A scratch whose id is
+    /// already there, or whose file cannot move, stays where it was and is named in [`Moved::left`]; the folder
+    /// before stays (its emptied `.meta/` and `.deleted/` removed). Nothing moves when `to` cannot be used.
+    pub fn switch(&self, to: PathBuf, chosen: bool) -> io::Result<Moved> {
+        let _turn = self.turn();
+        let from = self.dir();
+        let mut moved = Moved::default();
+        if from != to {
+            open_folder(&to, chosen)?;
+            let usable = std::fs::symlink_metadata(&from)
+                .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
+            if usable {
+                Self::move_live(&from, &to, &mut moved);
+                Self::move_deleted(&from, &to, &mut moved);
+                let _ = std::fs::remove_dir(from.join(META));
+                let _ = std::fs::remove_dir(from.join(DELETED));
+            }
+        }
+        *self.place.lock().unwrap_or_else(PoisonError::into_inner) = Place { dir: to, chosen };
+        Ok(moved)
+    }
+
+    /// The scratches of `from` into `to`.
+    fn move_live(from: &Path, to: &Path, moved: &mut Moved) {
+        let Ok(old) = Self::list_in(from) else {
+            return;
+        };
+        let there: std::collections::HashSet<String> = Self::list_in(to)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.summary.id)
+            .collect();
+        for entry in old {
+            let id = entry.summary.id;
+            let outcome = if there.contains(&id) {
+                Err("a scratch with the same id is already in the new folder".to_owned())
+            } else {
+                move_scratch(
+                    &entry.path,
+                    to,
+                    &from.join(META).join(format!("{id}.json")),
+                    &to.join(META),
+                    &format!("{id}.json"),
+                )
+            };
+            match outcome {
+                Ok(()) => moved.moved += 1,
+                Err(reason) => moved.left.push(ScratchLeft {
+                    id,
+                    deleted: false,
+                    reason,
+                }),
+            }
+        }
+    }
+
+    /// The deleted scratches of `from` (`.deleted/`) into `to`'s.
+    fn move_deleted(from: &Path, to: &Path, moved: &mut Moved) {
+        let (old, new) = (from.join(DELETED), to.join(DELETED));
+        let Ok(items) = std::fs::read_dir(&old) else {
+            return;
+        };
+        let mut files: Vec<(String, PathBuf)> = Vec::new();
+        for item in items.flatten() {
+            let file = item.file_name();
+            let Some((id, _)) = file.to_str().and_then(split_name) else {
+                continue;
+            };
+            if std::fs::symlink_metadata(item.path()).is_ok_and(|m| m.file_type().is_file()) {
+                files.push((id.to_owned(), item.path()));
+            }
+        }
+        files.sort();
+        for (id, path) in files {
+            let taken = std::fs::read_dir(&new).is_ok_and(|items| {
+                items.flatten().any(|i| {
+                    i.file_name()
+                        .to_str()
+                        .and_then(split_name)
+                        .is_some_and(|(other, _)| other == id)
+                })
+            });
+            let outcome = if taken {
+                Err("a deleted scratch with the same id is already in the new folder".to_owned())
+            } else {
+                crate::dirs::ensure_private_dir(&new)
+                    .map_err(|e| e.to_string())
+                    .and_then(|()| {
+                        let record = format!("{id}{DELETED_RECORD}");
+                        move_scratch(&path, &new, &old.join(&record), &new, &record)
+                    })
+            };
+            match outcome {
+                Ok(()) => moved.moved_deleted += 1,
+                Err(reason) => moved.left.push(ScratchLeft {
+                    id,
+                    deleted: true,
+                    reason,
+                }),
             }
         }
     }
@@ -559,9 +1037,9 @@ mod tests {
         assert_eq!(made.summary.name, "notes");
         assert_eq!(made.summary.size, 9);
         assert_eq!(made.path.extension().unwrap(), "py");
-        assert_eq!(mode(&s.dir), 0o700);
+        assert_eq!(mode(&s.dir()), 0o700);
         assert_eq!(mode(&made.path), 0o600);
-        assert_eq!(mode(&s.dir.join(META)), 0o700);
+        assert_eq!(mode(&s.dir().join(META)), 0o700);
         // A write needs the version it started from.
         let id = made.summary.id.clone();
         let v1 = made.summary.version.clone();
@@ -597,22 +1075,22 @@ mod tests {
         // Deleting keeps the file in `.deleted/` with its record.
         s.delete(&id, 5000).unwrap();
         assert!(matches!(s.find(&id), Err(Refused::NotFound)));
-        let kept = s.dir.join(DELETED).join(format!("{id}.rs"));
+        let kept = s.dir().join(DELETED).join(format!("{id}.rs"));
         assert_eq!(std::fs::read(&kept).unwrap(), b"outside\n");
         let record: Meta = serde_json::from_slice(
-            &std::fs::read(s.dir.join(DELETED).join(format!("{id}{DELETED_RECORD}"))).unwrap(),
+            &std::fs::read(s.dir().join(DELETED).join(format!("{id}{DELETED_RECORD}"))).unwrap(),
         )
         .unwrap();
         assert_eq!(record.deleted, Some(5000));
         assert_eq!(record.name, "renamed");
-        assert_eq!(mode(&s.dir.join(DELETED)), 0o700);
+        assert_eq!(mode(&s.dir().join(DELETED)), 0o700);
         // Older than the time kept, it goes at the next delete.
         let other = s.create("b", "text", b"", 200, 1).unwrap();
         s.delete(&other.summary.id, 5000 + DELETED_KEPT_MS + 1)
             .unwrap();
         assert!(!kept.exists());
         assert!(
-            s.dir
+            s.dir()
                 .join(DELETED)
                 .join(format!("{}.txt", other.summary.id))
                 .exists()
@@ -648,10 +1126,10 @@ mod tests {
         let made = s.create("a", "text", b"x", 200, 1).unwrap();
         let outside = d.0.join("outside.txt");
         std::fs::write(&outside, b"secret").unwrap();
-        std::os::unix::fs::symlink(&outside, s.dir.join("s_aaaaaaaaaa.txt")).unwrap();
-        std::fs::write(s.dir.join("notes.txt"), b"mine").unwrap();
-        std::fs::write(s.dir.join("s_bbbbbbbbbb.TXT"), b"odd").unwrap();
-        std::fs::create_dir(s.dir.join("s_cccccccccc.txt")).unwrap();
+        std::os::unix::fs::symlink(&outside, s.dir().join("s_aaaaaaaaaa.txt")).unwrap();
+        std::fs::write(s.dir().join("notes.txt"), b"mine").unwrap();
+        std::fs::write(s.dir().join("s_bbbbbbbbbb.TXT"), b"odd").unwrap();
+        std::fs::create_dir(s.dir().join("s_cccccccccc.txt")).unwrap();
         let ids: Vec<String> = s
             .list()
             .unwrap()
@@ -662,7 +1140,7 @@ mod tests {
         assert!(matches!(s.find("s_aaaaaaaaaa"), Err(Refused::NotFound)));
         assert!(matches!(s.find("../outside"), Err(Refused::NotFound)));
         // The record gone: listed under its id, in its extension's language.
-        std::fs::remove_file(s.dir.join(META).join(format!("{}.json", made.summary.id))).unwrap();
+        std::fs::remove_file(s.dir().join(META).join(format!("{}.json", made.summary.id))).unwrap();
         let e = s.find(&made.summary.id).unwrap();
         assert_eq!(e.summary.name, made.summary.id);
         assert_eq!(e.summary.language, "text");
@@ -670,8 +1148,255 @@ mod tests {
         let d2 = dir("shape-link");
         std::fs::create_dir_all(&d2.0).unwrap();
         let link = d2.0.join("scratches");
-        std::os::unix::fs::symlink(&s.dir, &link).unwrap();
+        std::os::unix::fs::symlink(s.dir(), &link).unwrap();
         assert!(Scratches::new(link).list().is_err());
+    }
+
+    /// A home folder with the companion's state folder and an added project in it, in a canonical temporary folder.
+    struct Home {
+        _dir: Dir,
+        /// The home folder itself.
+        root: PathBuf,
+        state: PathBuf,
+        default: PathBuf,
+        project: PathBuf,
+    }
+
+    fn home(name: &str) -> Home {
+        let d = dir(name);
+        std::fs::create_dir_all(&d.0).unwrap();
+        let home = std::fs::canonicalize(&d.0).unwrap().join("home");
+        let state = home.join("Library/Application Support/DevTab.Dev");
+        let project = home.join("code/project");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        Home {
+            _dir: d,
+            default: state.join("scratches"),
+            root: home,
+            state,
+            project,
+        }
+    }
+
+    impl Home {
+        fn rules(&self) -> DirRules<'_> {
+            DirRules {
+                home: &self.root,
+                state: &self.state,
+                default: &self.default,
+                projects: vec![self.project.clone()],
+                uid: crate::sys::uid(),
+            }
+        }
+    }
+
+    #[test]
+    fn a_chosen_folder_is_refused_as_a_symlink_inside_a_project_another_user_s_or_too_broad() {
+        let h = home("rules");
+        let rules = h.rules();
+        let refused = |p: &Path| check_dir(p, &rules).unwrap_err();
+        assert_eq!(refused(Path::new("notes")), DirRefusal::NotAbsolute);
+        assert_eq!(
+            refused(&h.root.join("code/../scratches")),
+            DirRefusal::Dotted
+        );
+        // The root, the home folder and a folder holding it.
+        assert_eq!(refused(Path::new("/")), DirRefusal::TooBroad);
+        assert_eq!(refused(&h.root), DirRefusal::TooBroad);
+        assert_eq!(refused(h.root.parent().unwrap()), DirRefusal::TooBroad);
+        // Only the last folder is made.
+        assert_eq!(
+            refused(&h.root.join("missing/scratches")),
+            DirRefusal::NoParent
+        );
+        // A symlink, even to a good folder; a file.
+        let real = h.root.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, h.root.join("link")).unwrap();
+        assert_eq!(refused(&h.root.join("link")), DirRefusal::Symlink);
+        std::fs::write(h.root.join("file"), b"x").unwrap();
+        assert_eq!(refused(&h.root.join("file")), DirRefusal::NotAFolder);
+        // Inside an added project, or the project itself.
+        assert_eq!(
+            refused(&h.project.join("scratches")),
+            DirRefusal::InsideProject("~/code/project".into())
+        );
+        assert_eq!(
+            refused(&h.project),
+            DirRefusal::InsideProject("~/code/project".into())
+        );
+        // Inside the companion's own folder, but its default folder.
+        assert_eq!(refused(&h.state.join("snapshots")), DirRefusal::InsideState);
+        let default = check_dir(&h.default, &rules).unwrap();
+        assert!(default.is_default);
+        // Another user's folder.
+        let theirs = DirRules {
+            uid: crate::sys::uid() + 1,
+            ..h.rules()
+        };
+        assert_eq!(check_dir(&real, &theirs).unwrap_err(), DirRefusal::NotYours);
+        if crate::sys::uid() != 0 {
+            assert_eq!(refused(Path::new("/usr/share")), DirRefusal::NotYours);
+        }
+        // Every refusal says what to do in a sentence.
+        for r in [
+            DirRefusal::NotAbsolute,
+            DirRefusal::TooBroad,
+            DirRefusal::Symlink,
+            DirRefusal::InsideProject("~/p".into()),
+        ] {
+            assert!(r.sentence().len() > 20, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn a_chosen_folder_is_kept_without_symlinks_and_warned_about_where_the_system_guards_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let h = home("accepted");
+        let rules = h.rules();
+        // Not there yet: accepted, made at first use.
+        let fresh = check_dir(&h.root.join("scratches"), &rules).unwrap();
+        assert_eq!(fresh.dir, h.root.join("scratches"));
+        assert!(!fresh.is_default && fresh.warnings.is_empty());
+        // A symlink on the way is resolved: the folder kept is the real one.
+        let real = h.root.join("notes");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, h.root.join("n")).unwrap();
+        assert_eq!(
+            check_dir(&h.root.join("n/scratches"), &rules).unwrap().dir,
+            real.join("scratches")
+        );
+        // Documents: macOS asks a program in the background first.
+        std::fs::create_dir(h.root.join("Documents")).unwrap();
+        let guarded = check_dir(&h.root.join("Documents/scratches"), &rules).unwrap();
+        assert_eq!(guarded.warnings.len(), 1);
+        assert!(
+            guarded.warnings[0].contains("the Documents folder"),
+            "{guarded:?}"
+        );
+        // A folder others can look into is accepted with a warning; its mode is the person's.
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let open = check_dir(&real, &rules).unwrap();
+        assert!(open.warnings[0].contains("mode 755"), "{open:?}");
+    }
+
+    #[test]
+    fn a_chosen_folder_is_made_0700_without_its_parent_and_never_through_a_symlink() {
+        let h = home("made");
+        let chosen = h.root.join("scratches");
+        let s = Scratches::at(h.default.clone(), Some(chosen.clone()));
+        assert_eq!(s.source(), ScratchDirSource::Setting);
+        s.create("a", "text", b"x", 200, 1).unwrap();
+        assert_eq!(mode(&chosen), 0o700);
+        // An existing folder keeps its mode.
+        let open = h.root.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        Scratches::at(h.default.clone(), Some(open.clone()))
+            .list()
+            .unwrap();
+        assert_eq!(mode(&open), 0o755);
+        // On a volume not mounted: nothing is made on the startup disk instead.
+        let unmounted = h.root.join("Volume/scratches");
+        assert!(
+            Scratches::at(h.default.clone(), Some(unmounted))
+                .list()
+                .is_err()
+        );
+        assert!(!h.root.join("Volume").exists());
+        // A symlink in its place: refused, nothing read through it.
+        let link = h.root.join("link");
+        std::os::unix::fs::symlink(&chosen, &link).unwrap();
+        assert!(Scratches::at(h.default.clone(), Some(link)).list().is_err());
+    }
+
+    #[test]
+    fn a_change_of_folder_moves_every_scratch_with_its_record_and_leaves_what_cannot_move() {
+        let h = home("move");
+        let s = Scratches::new(h.default.clone());
+        let kept = s.create("notes", "python", b"print(1)\n", 200, 1).unwrap();
+        let gone = s.create("old", "text", b"bye", 200, 2).unwrap();
+        s.delete(&gone.summary.id, 3).unwrap();
+        let to = h.root.join("scratches");
+        let moved = s.switch(to.clone(), true).unwrap();
+        assert_eq!(
+            moved,
+            Moved {
+                moved: 1,
+                moved_deleted: 1,
+                left: Vec::new()
+            }
+        );
+        assert_eq!(s.dir(), to);
+        assert_eq!(s.source(), ScratchDirSource::Setting);
+        // The same scratch: its name, its text, its version (a rename on one volume keeps the file).
+        let now = s.find(&kept.summary.id).unwrap();
+        assert_eq!(now.summary.name, "notes");
+        assert_eq!(now.summary.version, kept.summary.version);
+        assert_eq!(now.path, to.join(format!("{}.py", kept.summary.id)));
+        assert!(
+            to.join(DELETED)
+                .join(format!("{}{DELETED_RECORD}", gone.summary.id))
+                .is_file()
+        );
+        // Nothing of it left in the folder before.
+        assert!(Scratches::list_in(&h.default).unwrap().is_empty());
+        assert!(!h.default.join(META).exists() && !h.default.join(DELETED).exists());
+        // Back to the default, with a scratch of the same id already there: it stays, named; the other moves.
+        let other = s.create("other", "text", b"2", 200, 4).unwrap();
+        std::fs::write(
+            h.default.join(format!("{}.py", kept.summary.id)),
+            b"older\n",
+        )
+        .unwrap();
+        let back = s.switch(h.default.clone(), false).unwrap();
+        assert_eq!(back.moved, 1);
+        assert_eq!(back.moved_deleted, 1);
+        assert_eq!(back.left.len(), 1);
+        assert_eq!(back.left[0].id, kept.summary.id);
+        assert!(!back.left[0].deleted);
+        assert_eq!(s.source(), ScratchDirSource::Default);
+        assert_eq!(
+            std::fs::read(to.join(format!("{}.py", kept.summary.id))).unwrap(),
+            b"print(1)\n"
+        );
+        assert_eq!(s.find(&other.summary.id).unwrap().summary.name, "other");
+        // The folder the scratches go to cannot be made: nothing moves, the folder stays.
+        let before = s.list().unwrap().len();
+        assert!(s.switch(h.root.join("missing/x"), true).is_err());
+        assert_eq!(s.dir(), h.default);
+        assert_eq!(s.list().unwrap().len(), before);
+    }
+
+    #[test]
+    fn across_volumes_a_scratch_is_copied_flushed_and_renamed_with_its_time_then_the_original_goes()
+    {
+        let h = home("across");
+        let (from, to) = (h.root.join("a"), h.root.join("b"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        let file = from.join("s_aaaaaaaaaa.txt");
+        std::fs::write(&file, b"text").unwrap();
+        let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+        copy_across(&file, &to, "s_aaaaaaaaaa.txt").unwrap();
+        let moved = to.join("s_aaaaaaaaaa.txt");
+        assert_eq!(std::fs::read(&moved).unwrap(), b"text");
+        assert_eq!(mode(&moved), 0o600);
+        assert_eq!(std::fs::metadata(&moved).unwrap().modified().unwrap(), when);
+        assert!(!file.exists());
+        // Never over a file there, never from a symlink.
+        std::fs::write(&file, b"again").unwrap();
+        assert!(move_file(&file, &to, "s_aaaaaaaaaa.txt").is_err());
+        std::os::unix::fs::symlink(&moved, from.join("s_bbbbbbbbbb.txt")).unwrap();
+        assert!(copy_across(&from.join("s_bbbbbbbbbb.txt"), &to, "s_bbbbbbbbbb.txt").is_err());
     }
 
     #[test]

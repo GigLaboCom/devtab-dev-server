@@ -23,7 +23,8 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Every directory of the state, 0700.
+/// Every directory of the state, 0700. The default scratches' folder too, also when the person chose another: a
+/// chosen one is made by its store at first use (`crate::scratches`).
 pub fn prepare(layout: &Layout) -> io::Result<()> {
     for dir in [
         layout.root.clone(),

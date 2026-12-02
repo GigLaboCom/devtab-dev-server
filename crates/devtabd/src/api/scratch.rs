@@ -74,7 +74,7 @@ fn check_scratch_name(call: &Call, name: &str) -> Result<(), ErrorBody> {
 /// Room to write: free space on the state's volume above `limits.diskFloorBytes`.
 fn check_room(call: &Call) -> Result<(), ErrorBody> {
     let sup = &call.sup;
-    let free = crate::sys::free_bytes(sup.scratches.dir())
+    let free = crate::sys::free_bytes(&sup.scratches.dir())
         .or_else(|_| crate::sys::free_bytes(&sup.layout.root))
         .unwrap_or(0);
     if free < sup.limits.disk_floor_bytes {
