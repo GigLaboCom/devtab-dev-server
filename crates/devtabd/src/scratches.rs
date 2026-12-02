@@ -381,9 +381,17 @@ pub fn check_dir(dir: &Path, rules: &DirRules<'_>) -> Result<CheckedDir, DirRefu
         .iter()
         .find(|root| canonical.starts_with(root))
     {
+        // `~/` and the rest with `/`, as the page's `displayPath` (on Windows too).
         let shown = root.strip_prefix(&home).map_or_else(
             |_| root.display().to_string(),
-            |r| format!("~/{}", r.display()),
+            |r| {
+                format!(
+                    "~/{}",
+                    r.display()
+                        .to_string()
+                        .replace(std::path::MAIN_SEPARATOR, "/")
+                )
+            },
         );
         return Err(DirRefusal::InsideProject(shown));
     }
@@ -1182,7 +1190,9 @@ mod tests {
     fn home(name: &str) -> Home {
         let d = dir(name);
         std::fs::create_dir_all(&d.0).unwrap();
-        let home = std::fs::canonicalize(&d.0).unwrap().join("home");
+        let home = devtab_companion_api::platform::canonicalize(&d.0)
+            .unwrap()
+            .join("home");
         let state = home.join(devtab_companion_api::platform::STATE_IN_HOME);
         let project = home.join("code/project");
         std::fs::create_dir_all(&state).unwrap();
@@ -1218,8 +1228,10 @@ mod tests {
             refused(&h.root.join("code/../scratches")),
             DirRefusal::Dotted
         );
-        // The root, the home folder and a folder holding it.
-        assert_eq!(refused(Path::new("/")), DirRefusal::TooBroad);
+        // The root (of the home folder's file system: a drive's on Windows), the home folder and a folder holding
+        // it.
+        let root = h.root.ancestors().last().unwrap();
+        assert_eq!(refused(root), DirRefusal::TooBroad);
         assert_eq!(refused(&h.root), DirRefusal::TooBroad);
         assert_eq!(refused(h.root.parent().unwrap()), DirRefusal::TooBroad);
         // Only the last folder is made.

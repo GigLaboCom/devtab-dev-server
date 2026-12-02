@@ -55,10 +55,11 @@ use windows_sys::Win32::Security::Authorization::{
     SE_FILE_OBJECT, SetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
-    DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSidSubAuthority,
-    GetSidSubAuthorityCount, GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER, TokenIntegrityLevel,
-    TokenIsAppContainer, TokenUser,
+    ACL, ACL_REVISION, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSidSubAuthority,
+    GetSidSubAuthorityCount, GetTokenInformation, InitializeAcl,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+    TOKEN_USER, TokenIntegrityLevel, TokenIsAppContainer, TokenUser,
+    UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -920,13 +921,18 @@ pub fn open_read_nofollow(path: &Path) -> io::Result<File> {
 }
 
 /// Creates a new file for writing, never over anything that exists and never through a symlink in its last
-/// component. `mode` has no meaning on Windows: the file takes the access list of its folder.
-pub fn create_new_nofollow(path: &Path, _mode: u32) -> io::Result<File> {
-    OpenOptions::new()
+/// component. Windows has no permission bits: the file takes the access list of its folder, and a `mode` only its
+/// owner may open (`0o600`) makes it private (only this user and the system) when the folder's list does not.
+pub fn create_new_nofollow(path: &Path, mode: u32) -> io::Result<File> {
+    let file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
+        .open(path)?;
+    if mode & 0o077 == 0 && !is_private(path) {
+        set_private(path, false)?;
+    }
+    Ok(file)
 }
 
 /// A file's identity: its volume's serial number and its index there (`GetFileInformationByHandle` of `path`
@@ -1051,11 +1057,16 @@ pub fn keep_permissions(file: &File, meta: &Metadata) -> io::Result<()> {
     file.set_permissions(meta.permissions())
 }
 
-/// Gives the file at `path` the permission bits `mode`: on Windows only "read-only" (no write bit for the owner).
+/// Gives the file at `path` the permission bits `mode`: on Windows "read-only" (no write bit for the owner), and a
+/// private file (see [`create_new_nofollow`]) given bits for others takes its folder's access list again.
 pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     let mut permissions = std::fs::metadata(path)?.permissions();
     permissions.set_readonly(mode & 0o200 == 0);
-    std::fs::set_permissions(path, permissions)
+    std::fs::set_permissions(path, permissions)?;
+    if mode & 0o077 != 0 && is_private(path) {
+        set_inherited(path)?;
+    }
+    Ok(())
 }
 
 /// The permission bits of a file, as far as Windows has them: 0o444 for a read-only one, else 0o644.
@@ -1224,6 +1235,37 @@ fn set_private(path: &Path, container: bool) -> io::Result<()> {
     }
 }
 
+/// Gives `path` back the access list of its folder: no entries of its own, the inherited ones not blocked.
+fn set_inherited(path: &Path) -> io::Result<()> {
+    // An empty list: the header alone (`ACL` is 8 bytes), aligned for it.
+    let mut empty = [0u32; 2];
+    let acl: *mut ACL = empty.as_mut_ptr().cast();
+    // SAFETY: `acl` points to 8 writable bytes, enough for an empty list of this revision.
+    if unsafe { InitializeAcl(acl, 8, ACL_REVISION) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let name = wide(path.as_os_str());
+    // SAFETY: `name` is NUL-terminated; `acl` is the list made above, alive here.
+    let rc = unsafe {
+        SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            acl,
+            std::ptr::null(),
+        )
+    };
+    if rc == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(
+            i32::try_from(rc).unwrap_or(i32::MAX),
+        ))
+    }
+}
+
 /// Makes `dir` (a folder that exists, not a symlink) private: only this user and the system may open it or anything
 /// inside, which inherits the list. Left as it is when it already is.
 pub fn make_private_dir(dir: &Path, _meta: &Metadata) -> io::Result<()> {
@@ -1258,9 +1300,14 @@ pub fn open_private(options: &mut OpenOptions, path: &Path) -> io::Result<File> 
     options.open(path)
 }
 
-/// Creates a folder; `mode` has no meaning on Windows (it takes the access list of its parent).
-pub fn create_dir_with_mode(dir: &Path, _mode: u32) -> io::Result<()> {
-    std::fs::create_dir(dir)
+/// Creates a folder: it takes the access list of its parent, and a `mode` only its owner may open (`0o700`) makes it
+/// private (only this user and the system, and what is made inside).
+pub fn create_dir_with_mode(dir: &Path, mode: u32) -> io::Result<()> {
+    std::fs::create_dir(dir)?;
+    if mode & 0o077 == 0 {
+        set_private(dir, true)?;
+    }
+    Ok(())
 }
 
 /// Makes a symlink at `link` to the file `target` (tests and fixtures; Windows asks for the right to make symlinks:
