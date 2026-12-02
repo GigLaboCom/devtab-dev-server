@@ -186,6 +186,18 @@ fn main() {
     // A separate server process with the same environment, as the companion ran it before.
     clear(&marks);
     let stderr = std::fs::File::create(dir.path().join("outside.log")).unwrap();
+    // Windows: the system's own variables (`sys::SYSTEM_VARIABLES`) are what every process of the account starts
+    // with, and the supervisor keeps them; the separate process gets them as Windows would give them.
+    #[cfg(windows)]
+    let vars: Vec<(&str, String)> = vars
+        .iter()
+        .cloned()
+        .chain(
+            devtabd::sys::SYSTEM_VARIABLES
+                .iter()
+                .filter_map(|name| std::env::var(name).ok().map(|v| (*name, v))),
+        )
+        .collect();
     let mut child = child_command(&common::test_server(), &vars, stderr)
         .arg("--stdio")
         .spawn()
