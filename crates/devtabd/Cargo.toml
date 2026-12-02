@@ -24,12 +24,38 @@ serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
 unicode-normalization.workspace = true
-libc.workspace = true
 ruzstd.workspace = true
 gix.workspace = true
 ide-workspace.workspace = true
 
 # One server inside the test's own process, started as `devtabd` starts it: its own `main`, no other thread.
+
+# The Windows side of `sys` (`sys/windows.rs`): the API the standard library does not wrap.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Wdk_System_Threading",
+  "Win32_Foundation",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_IO",
+  "Win32_System_JobObjects",
+  "Win32_System_Kernel",
+  "Win32_System_Pipes",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
+  "Win32_UI_Shell",
+] }
 [[test]]
 name = "server_in_process"
 harness = false

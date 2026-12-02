@@ -7,7 +7,12 @@
 use std::path::{Path, PathBuf};
 
 /// The fixed `PATH` of the server.
+#[cfg(unix)]
 pub const SERVER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+/// The fixed `PATH` of the server on Windows: Git for Windows's `git` in its default place first (the server and
+/// `devtab-git` look for `git` on it), then the system's own folders.
+#[cfg(windows)]
+pub const SERVER_PATH: &str = r"C:\Program Files\Git\cmd;C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0";
 
 /// The line ends of the files the server creates, as the companion names them in the server's settings
 /// (`lineSeparator`). The companion's setting `[server] line_separator` decides it, `system` resolved by the companion
@@ -66,18 +71,18 @@ lineSeparator = \"{}\"
 /// Writes [`server_settings`] with `line_ends` into the server's state folder (created as needed).
 pub fn prepare_home(server_home: &Path, line_ends: NewLineEnds) -> std::io::Result<()> {
     use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt;
     let config = server_home.join("config");
     std::fs::create_dir_all(&config)?;
     let file = config.join("settings.toml");
     let tmp = config.join("settings.toml.devtab-tmp");
     {
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut f = crate::stdio::private(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true),
+        )
+        .open(&tmp)?;
         f.write_all(server_settings(line_ends).as_bytes())?;
     }
     std::fs::rename(tmp, file)

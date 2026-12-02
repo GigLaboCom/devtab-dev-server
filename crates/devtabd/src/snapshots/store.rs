@@ -405,7 +405,6 @@ mod tests {
 
     #[test]
     fn points_and_contents_are_kept_private() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("devtabd-store-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::new(dir.join("snapshots"));
@@ -440,7 +439,7 @@ mod tests {
         );
         assert_eq!(points[1].kind, "none");
         assert!(store.used_bytes() > 0);
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let mode = |p: &Path| crate::sys::privacy_mode(p, &std::fs::metadata(p).unwrap());
         assert_eq!(mode(&dir.join("snapshots").join(P)), 0o700);
         assert_eq!(
             mode(&dir.join("snapshots").join(P).join("points.jsonl")),

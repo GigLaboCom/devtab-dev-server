@@ -10,8 +10,8 @@
 //!   inside a bundle `devtab integrate on` placed — of "Open With" or of links). In a signed build both checks
 //!   become a code-signature requirement.
 
+use crate::sys::UnixStream;
 use crate::sys::{self, PeerCred};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 /// Which socket the peer came in on.
@@ -68,7 +68,9 @@ pub fn decide(
     if sandboxed == Some(true) {
         return Err(Refusal::Sandboxed);
     }
-    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canonical = |p: &Path| {
+        devtab_companion_api::platform::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    };
     let one_of = || exe.is_some_and(|e| allowed.iter().any(|a| canonical(e) == canonical(a)));
     match role {
         Role::Browser if !one_of() => Err(Refusal::NotTheRelay),
@@ -95,8 +97,8 @@ pub fn check(stream: &UnixStream, role: Role, allowed: &[PathBuf]) -> Result<Pee
 /// The relay `browser.sock` accepts: `devtab-host` in the folder of the running `devtabd`.
 pub fn relay_next_to_me() -> Option<PathBuf> {
     let me = std::env::current_exe().ok()?;
-    let relay = me.parent()?.join("devtab-host");
-    std::fs::canonicalize(relay).ok()
+    let relay = me.parent()?.join(&*sys::executable_name("devtab-host"));
+    devtab_companion_api::platform::canonicalize(relay).ok()
 }
 
 /// The helpers `open.sock` accepts in the folder of the running `devtabd`: `devtab-open`, and the ones inside the
@@ -110,12 +112,12 @@ pub fn helpers_next_to_me() -> Vec<PathBuf> {
     };
     let assembled = dir.join(sys::integration::ASSEMBLED_IN);
     [
-        dir.join("devtab-open"),
+        dir.join(&*sys::executable_name("devtab-open")),
         sys::integration::helper_in(&assembled.join(sys::integration::OPEN_WITH_ITEM)),
         sys::integration::helper_in(&assembled.join(sys::integration::LINK_ITEM)),
     ]
     .into_iter()
-    .filter_map(|p| std::fs::canonicalize(p).ok())
+    .filter_map(|p| devtab_companion_api::platform::canonicalize(p).ok())
     .collect()
 }
 

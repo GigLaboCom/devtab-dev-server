@@ -188,7 +188,6 @@ mod tests {
 
     #[test]
     fn the_state_is_kept_private_and_bounded() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("devtabd-known-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = KnownStore::new(dir.clone());
@@ -211,7 +210,8 @@ mod tests {
         assert_eq!(k.seen_ms, Some(7));
         assert_eq!(k.gaps.len(), MAX_GAPS);
         assert_eq!(k.gaps[0].from, 5);
-        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let mode =
+            |p: &std::path::Path| crate::sys::privacy_mode(p, &std::fs::metadata(p).unwrap());
         assert_eq!(mode(&dir.join(p).join("known.json")), 0o600);
         assert_eq!(mode(&dir.join(p)), 0o700);
         assert!(store.update("../x", |_| ()).is_err());

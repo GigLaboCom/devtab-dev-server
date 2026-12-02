@@ -106,15 +106,14 @@ fn may_pass(name: &str, value: &str) -> bool {
 }
 
 fn executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    p.is_absolute()
-        && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    p.is_absolute() && std::fs::metadata(p).is_ok_and(|m| crate::sys::is_executable(p, &m))
 }
 
 /// Whether `entry` lies inside one of `roots` (canonical roots of added projects).
 pub fn inside_a_project(entry: &str, roots: &[PathBuf]) -> bool {
     let path = Path::new(entry);
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical =
+        devtab_companion_api::platform::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     roots
         .iter()
         .any(|r| canonical.starts_with(r) || path.starts_with(r))

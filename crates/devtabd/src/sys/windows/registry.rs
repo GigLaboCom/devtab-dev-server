@@ -1,0 +1,429 @@
+//! The person's classes in the registry (`HKEY_CURRENT_USER\Software\Classes`, never `HKEY_LOCAL_MACHINE`, never
+//! a default: `UserChoice` is the person's own): what `devtab integrate on` writes for "Open With" and for links,
+//! and what `off` removes — exactly that.
+//!
+//! - "Open With": the companion's ProgID `DevTab.Dev.Open` (`shell\open\command` = `"…\devtab-open.exe" --file --
+//!   "%1"`), the application's own entry `Applications\devtab-open.exe` (its name, the types it opens), and, for
+//!   each type the item lists, a value `DevTab.Dev.Open` under `.<type>\OpenWithProgids`;
+//! - links: the scheme's key `devtab` (`URL Protocol`, `shell\open\command` = `"…\devtab-open.exe" --url -- "%1"`).
+//!
+//! The keys a registration had to create (a type nobody had registered yet) are written to the item's
+//! `devtab-registry.txt`; `off` removes the companion's own trees and values, then each of those keys left empty.
+//! Then `SHChangeNotify(SHCNE_ASSOCCHANGED)` tells Explorer. Only a release build uses it; no test, and no
+//! development pass, writes the real registry.
+
+use super::integration::{DESCRIPTION, LINK_ID, OPEN_WITH_ID, described, helper_in, item_id};
+use super::wide;
+use std::ffi::OsStr;
+use std::io;
+use std::path::Path;
+use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_CREATED_NEW_KEY,
+    REG_NONE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW,
+    RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW,
+    RegSetValueExW,
+};
+use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+
+/// The registrar of the person's classes.
+pub struct Classes;
+
+const CLASSES: &str = r"Software\Classes";
+/// The companion's ProgID for "Open With".
+pub const PROG_ID: &str = "DevTab.Dev.Open";
+/// The application's own entry.
+const APPLICATION: &str = r"Applications\devtab-open.exe";
+/// The keys a registration created, inside the item.
+const CREATED: &str = "devtab-registry.txt";
+/// The name shown for the companion's entries.
+const SHOWN: &str = "DevTab.Dev";
+
+/// An open key, closed when dropped.
+struct Key(HKEY);
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        // SAFETY: a key this module opened or created, closed once.
+        unsafe { RegCloseKey(self.0) };
+    }
+}
+
+fn check(rc: u32) -> io::Result<()> {
+    if rc == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(
+            i32::try_from(rc).unwrap_or(i32::MAX),
+        ))
+    }
+}
+
+/// Opens or creates `path` under the person's hive; whether it was created.
+fn create(path: &str) -> io::Result<(Key, bool)> {
+    let name = wide(OsStr::new(path));
+    let mut key: HKEY = std::ptr::null_mut();
+    let mut disposition = 0u32;
+    // SAFETY: `name` is NUL-terminated; `key` and `disposition` are writable.
+    check(unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            name.as_ptr(),
+            0,
+            std::ptr::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_READ | KEY_WRITE,
+            std::ptr::null(),
+            &raw mut key,
+            &raw mut disposition,
+        )
+    })?;
+    Ok((Key(key), disposition == REG_CREATED_NEW_KEY))
+}
+
+fn open(root: HKEY, path: &str) -> Option<Key> {
+    let name = wide(OsStr::new(path));
+    let mut key: HKEY = std::ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated; `key` is writable.
+    (unsafe { RegOpenKeyExW(root, name.as_ptr(), 0, KEY_READ, &raw mut key) } == ERROR_SUCCESS)
+        .then_some(Key(key))
+}
+
+/// Sets a string value (`None`: the key's default value).
+fn set_string(key: &Key, name: Option<&str>, value: &str) -> io::Result<()> {
+    let name = name.map(|n| wide(OsStr::new(n)));
+    let data = wide(OsStr::new(value));
+    let bytes = u32::try_from(data.len() * 2).map_err(|_| io::Error::other("value too long"))?;
+    // SAFETY: an open key; `name` (or null) is NUL-terminated; `data` is readable for `bytes` bytes.
+    check(unsafe {
+        RegSetValueExW(
+            key.0,
+            name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
+            0,
+            REG_SZ,
+            data.as_ptr().cast(),
+            bytes,
+        )
+    })
+}
+
+/// Sets an empty value of no type (how `OpenWithProgids` lists a ProgID).
+fn set_none(key: &Key, name: &str) -> io::Result<()> {
+    let name = wide(OsStr::new(name));
+    // SAFETY: an open key; `name` is NUL-terminated; no data.
+    check(unsafe { RegSetValueExW(key.0, name.as_ptr(), 0, REG_NONE, std::ptr::null(), 0) })
+}
+
+/// The default value of `path` as text, when it is a string.
+fn default_of(root: HKEY, path: &str) -> Option<String> {
+    let key = open(root, path)?;
+    let mut buf = vec![0u16; 4096];
+    let mut bytes = u32::try_from(buf.len() * 2).ok()?;
+    let mut kind = 0u32;
+    // SAFETY: an open key; `buf` is writable for `bytes` bytes; the call writes the size back.
+    let rc = unsafe {
+        RegQueryValueExW(
+            key.0,
+            std::ptr::null(),
+            std::ptr::null(),
+            &raw mut kind,
+            buf.as_mut_ptr().cast(),
+            &raw mut bytes,
+        )
+    };
+    if rc != ERROR_SUCCESS || kind != REG_SZ {
+        return None;
+    }
+    buf.truncate((bytes as usize / 2).min(buf.len()));
+    while buf.last() == Some(&0) {
+        buf.pop();
+    }
+    Some(String::from_utf16_lossy(&buf))
+}
+
+/// Whether the key `path` has neither subkeys nor values.
+fn is_empty(path: &str) -> bool {
+    let Some(key) = open(HKEY_CURRENT_USER, path) else {
+        return false;
+    };
+    let (mut subkeys, mut values) = (0u32, 0u32);
+    // SAFETY: an open key; only the two counts are asked for.
+    let rc = unsafe {
+        RegQueryInfoKeyW(
+            key.0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            &raw mut subkeys,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &raw mut values,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    rc == ERROR_SUCCESS && subkeys == 0 && values == 0
+}
+
+fn delete_tree(path: &str) -> io::Result<()> {
+    let name = wide(OsStr::new(path));
+    // SAFETY: `name` is NUL-terminated.
+    match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, name.as_ptr()) } {
+        2 => Ok(()), // ERROR_FILE_NOT_FOUND: nothing there.
+        rc => check(rc),
+    }
+}
+
+fn delete_key(path: &str) {
+    let name = wide(OsStr::new(path));
+    // SAFETY: `name` is NUL-terminated; fails (and does nothing) when the key has subkeys.
+    unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, name.as_ptr()) };
+}
+
+fn delete_value(path: &str, value: &str) {
+    if let Some(key) = open_writable(path) {
+        let name = wide(OsStr::new(value));
+        // SAFETY: an open key; `name` is NUL-terminated.
+        unsafe { RegDeleteValueW(key.0, name.as_ptr()) };
+    }
+}
+
+fn open_writable(path: &str) -> Option<Key> {
+    let name = wide(OsStr::new(path));
+    let mut key: HKEY = std::ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated; `key` is writable.
+    (unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            name.as_ptr(),
+            0,
+            KEY_READ | KEY_WRITE,
+            &raw mut key,
+        )
+    } == ERROR_SUCCESS)
+        .then_some(Key(key))
+}
+
+/// Tells Explorer that associations changed.
+fn tell_explorer() {
+    // SAFETY: an event without items.
+    unsafe {
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED as i32,
+            SHCNF_IDLIST,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+}
+
+/// The types an item lists: extensions with their dot, letters, digits, `_`, `+`, `-` only.
+fn types_of(item: &Path) -> io::Result<Vec<String>> {
+    let types: Vec<String> = described(item, "types")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let valid = |t: &String| {
+        t.len() > 1
+            && t.len() <= 32
+            && t.starts_with('.')
+            && t[1..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b))
+    };
+    if types.iter().all(valid) {
+        Ok(types)
+    } else {
+        Err(io::Error::other(format!(
+            "{DESCRIPTION} lists a type that is not an extension"
+        )))
+    }
+}
+
+/// `"…\devtab-open.exe" <flag> -- "%1"`: the helper takes exactly one argument after `--`.
+fn command_line(exe: &Path, flag: &str) -> io::Result<String> {
+    let exe = exe
+        .to_str()
+        .ok_or_else(|| io::Error::other("the helper's path is not text"))?;
+    if exe.contains('"') {
+        return Err(io::Error::other("the helper's path holds a quote"));
+    }
+    Ok(format!("\"{exe}\" {flag} -- \"%1\""))
+}
+
+/// Whether a command line of the registry starts the helper `exe`.
+fn names(command: Option<String>, exe: &Path) -> bool {
+    let quoted = format!("\"{}\"", exe.display()).to_lowercase();
+    command.is_some_and(|c| c.to_lowercase().starts_with(&quoted))
+}
+
+fn scheme_key() -> String {
+    format!(r"{CLASSES}\{}", devtab_companion_api::open::LINK_SCHEME)
+}
+
+impl crate::sys::Registrar for Classes {
+    fn register(&self, item: &Path) -> io::Result<()> {
+        let exe = helper_in(item);
+        if !exe.is_absolute() || !std::fs::symlink_metadata(&exe).is_ok_and(|m| m.is_file()) {
+            return Err(io::Error::other("the item holds no helper"));
+        }
+        let mut created: Vec<String> = Vec::new();
+        let mut make = |path: String| -> io::Result<Key> {
+            let (key, new) = create(&path)?;
+            if new {
+                created.push(path);
+            }
+            Ok(key)
+        };
+        match item_id(item).as_deref() {
+            Some(LINK_ID) => {
+                let base = scheme_key();
+                let key = make(base.clone())?;
+                set_string(&key, None, &format!("URL:{SHOWN} link"))?;
+                set_string(&key, Some("URL Protocol"), "")?;
+                set_string(
+                    &make(format!(r"{base}\DefaultIcon"))?,
+                    None,
+                    &format!("\"{}\",0", exe.display()),
+                )?;
+                make(format!(r"{base}\shell"))?;
+                make(format!(r"{base}\shell\open"))?;
+                set_string(
+                    &make(format!(r"{base}\shell\open\command"))?,
+                    None,
+                    &command_line(&exe, "--url")?,
+                )?;
+            }
+            Some(OPEN_WITH_ID) => {
+                let types = types_of(item)?;
+                let command = command_line(&exe, "--file")?;
+                let prog = format!(r"{CLASSES}\{PROG_ID}");
+                set_string(&make(prog.clone())?, None, SHOWN)?;
+                set_string(
+                    &make(format!(r"{prog}\DefaultIcon"))?,
+                    None,
+                    &format!("\"{}\",0", exe.display()),
+                )?;
+                make(format!(r"{prog}\shell"))?;
+                make(format!(r"{prog}\shell\open"))?;
+                set_string(
+                    &make(format!(r"{prog}\shell\open\command"))?,
+                    None,
+                    &command,
+                )?;
+                let app = format!(r"{CLASSES}\{APPLICATION}");
+                set_string(&make(app.clone())?, Some("FriendlyAppName"), SHOWN)?;
+                make(format!(r"{app}\shell"))?;
+                make(format!(r"{app}\shell\open"))?;
+                set_string(&make(format!(r"{app}\shell\open\command"))?, None, &command)?;
+                let supported = make(format!(r"{app}\SupportedTypes"))?;
+                for t in &types {
+                    set_string(&supported, Some(t), "")?;
+                    make(format!(r"{CLASSES}\{t}"))?;
+                    set_none(&make(format!(r"{CLASSES}\{t}\OpenWithProgids"))?, PROG_ID)?;
+                }
+            }
+            _ => return Err(io::Error::other("the item is not one of the companion's")),
+        }
+        std::fs::write(item.join(CREATED), created.join("\n"))?;
+        tell_explorer();
+        Ok(())
+    }
+
+    fn unregister(&self, item: &Path) -> io::Result<()> {
+        let exe = helper_in(item);
+        match item_id(item).as_deref() {
+            Some(LINK_ID) => {
+                let base = scheme_key();
+                if names(
+                    default_of(HKEY_CURRENT_USER, &format!(r"{base}\shell\open\command")),
+                    &exe,
+                ) {
+                    delete_tree(&base)?;
+                }
+            }
+            Some(OPEN_WITH_ID) => {
+                let prog = format!(r"{CLASSES}\{PROG_ID}");
+                if names(
+                    default_of(HKEY_CURRENT_USER, &format!(r"{prog}\shell\open\command")),
+                    &exe,
+                ) {
+                    delete_tree(&prog)?;
+                }
+                let app = format!(r"{CLASSES}\{APPLICATION}");
+                if names(
+                    default_of(HKEY_CURRENT_USER, &format!(r"{app}\shell\open\command")),
+                    &exe,
+                ) {
+                    delete_tree(&app)?;
+                }
+                for t in types_of(item)? {
+                    delete_value(&format!(r"{CLASSES}\{t}\OpenWithProgids"), PROG_ID);
+                }
+            }
+            _ => return Err(io::Error::other("the item is not one of the companion's")),
+        }
+        let created = std::fs::read_to_string(item.join(CREATED)).unwrap_or_default();
+        for path in created.lines().rev().filter(|l| l.starts_with(CLASSES)) {
+            if is_empty(path) {
+                delete_key(path);
+            }
+        }
+        let _ = std::fs::remove_file(item.join(CREATED));
+        tell_explorer();
+        Ok(())
+    }
+
+    fn known(&self, item: &Path) -> Option<bool> {
+        let exe = helper_in(item);
+        let command = match item_id(item).as_deref()? {
+            LINK_ID => format!(r"{}\shell\open\command", scheme_key()),
+            OPEN_WITH_ID => format!(r"{CLASSES}\{PROG_ID}\shell\open\command"),
+            _ => return None,
+        };
+        Some(names(default_of(HKEY_CURRENT_USER, &command), &exe))
+    }
+
+    /// The command lines that claim the scheme, the person's and the machine's (Windows keeps one each).
+    fn scheme_handlers(&self, scheme: &str) -> Option<Vec<String>> {
+        if !scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+        {
+            return None;
+        }
+        let path = format!(r"{CLASSES}\{scheme}\shell\open\command");
+        Some(
+            [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+                .into_iter()
+                .filter_map(|root| default_of(root, &path))
+                .collect(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_lines_take_exactly_one_argument_after_the_double_dash() {
+        let exe = Path::new(
+            r"C:\h\a b\AppData\Local\Programs\DevTab.Dev\DevTab.Dev Open\devtab-open.exe",
+        );
+        let line = command_line(exe, "--file").unwrap();
+        assert_eq!(
+            line,
+            r#""C:\h\a b\AppData\Local\Programs\DevTab.Dev\DevTab.Dev Open\devtab-open.exe" --file -- "%1""#
+        );
+        assert!(names(Some(line.to_uppercase()), exe));
+        assert!(!names(
+            Some(r#""C:\other\devtab-open.exe" --file -- "%1""#.into()),
+            exe
+        ));
+        assert!(command_line(Path::new(r#"C:\a"b\devtab-open.exe"#), "--url").is_err());
+    }
+}

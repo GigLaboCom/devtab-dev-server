@@ -69,7 +69,6 @@ mod tests {
 
     #[test]
     fn only_the_server_s_folder_of_this_root_is_removed() {
-        use std::os::unix::fs::symlink;
         let dir = std::env::temp_dir().join(format!("devtabd-purge-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("server-home");
@@ -85,7 +84,7 @@ mod tests {
         std::fs::write(other.join("project-root"), "/w/app2").unwrap();
         std::fs::write(odd.join("project-root"), "/w/app").unwrap();
         std::fs::write(outside.join("project-root"), "/w/app").unwrap();
-        symlink(&outside, base.join("aaaaaaaaaaaaaaaa")).unwrap();
+        crate::sys::symlink_dir(&outside, &base.join("aaaaaaaaaaaaaaaa")).unwrap();
         assert_eq!(
             server_history_dirs(&home, Path::new("/w/app")),
             std::slice::from_ref(&mine)

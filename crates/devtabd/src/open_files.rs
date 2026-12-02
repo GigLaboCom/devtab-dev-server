@@ -21,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -112,9 +111,9 @@ impl FileEntry {
     /// Whether the file at the path is still the one opened: a regular file with the same volume and inode, at a
     /// path that is still canonical (no folder on the way became a symlink, nothing moved).
     pub fn still_there(&self) -> bool {
-        std::fs::symlink_metadata(&self.path)
-            .is_ok_and(|m| m.file_type().is_file() && (m.dev(), m.ino()) == (self.dev, self.ino))
-            && std::fs::canonicalize(&self.path).is_ok_and(|c| c == self.path)
+        std::fs::symlink_metadata(&self.path).is_ok_and(|m| {
+            m.file_type().is_file() && crate::sys::file_id(&self.path, &m) == (self.dev, self.ino)
+        }) && devtab_companion_api::platform::canonicalize(&self.path).is_ok_and(|c| c == self.path)
     }
 }
 
@@ -327,9 +326,10 @@ pub fn read_text_bytes(path: &Path, max: u64, sniff: u64) -> Result<Vec<u8>, Err
     Ok(bytes)
 }
 
-/// Whether the person may write the file: their own, with the owner's write permission.
-pub fn writable(meta: &std::fs::Metadata) -> bool {
-    meta.uid() == crate::sys::uid() && meta.mode() & 0o200 != 0
+/// Whether the person may write the file at `path`: their own, with the owner's write permission
+/// (`sys::writable_by_me`).
+pub fn writable(path: &Path, meta: &std::fs::Metadata) -> bool {
+    crate::sys::writable_by_me(path, meta)
 }
 
 /// Writes `bytes` over the open file at `path` the way a text editor saves: into a new temporary file beside it
@@ -346,7 +346,7 @@ pub fn replace(
     let same = || {
         std::fs::symlink_metadata(path)
             .ok()
-            .filter(|m| m.file_type().is_file() && (m.dev(), m.ino()) == id)
+            .filter(|m| m.file_type().is_file() && crate::sys::file_id(path, m) == id)
     };
     let meta = same().ok_or(NotReplaced::Replaced)?;
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
@@ -357,7 +357,7 @@ pub fn replace(
     let written = (|| -> io::Result<()> {
         let mut f = crate::sys::create_new_nofollow(&tmp, 0o600)?;
         f.write_all(bytes)?;
-        f.set_permissions(std::fs::Permissions::from_mode(meta.mode() & 0o7777))?;
+        crate::sys::keep_permissions(&f, &meta)?;
         f.sync_all()
     })();
     if let Err(e) = written {
@@ -379,7 +379,7 @@ pub fn replace(
         return Err(NotReplaced::Io(e));
     }
     let after = std::fs::symlink_metadata(path).map_err(NotReplaced::Io)?;
-    Ok((after.dev(), after.ino()))
+    Ok(crate::sys::file_id(path, &after))
 }
 
 /// An opening a person made, and what it needs: the path as given, a line and column to show, whether they asked
@@ -549,7 +549,7 @@ impl Supervisor {
         let refused = |code: &str, message: &str| (code.to_owned(), message.to_owned());
         devtab_companion_api::open::check_path(raw).map_err(|m| refused("invalid-params", m))?;
         let given = Path::new(raw);
-        if let Ok(canonical) = std::fs::canonicalize(given)
+        if let Ok(canonical) = devtab_companion_api::platform::canonicalize(given)
             && std::fs::metadata(&canonical).is_ok_and(|m| m.is_file())
             && let Err(why) = crate::integration::accepts(
                 &self.open_with_types(),
@@ -610,7 +610,8 @@ impl Supervisor {
             return Err(no_file());
         }
         std::fs::symlink_metadata(given).map_err(|_| no_file())?;
-        let canonical = std::fs::canonicalize(given).map_err(|_| no_file())?;
+        let canonical =
+            devtab_companion_api::platform::canonicalize(given).map_err(|_| no_file())?;
         let meta = std::fs::symlink_metadata(&canonical).map_err(|_| no_file())?;
         if !meta.file_type().is_file() {
             return Err(refused(
@@ -643,8 +644,10 @@ impl Supervisor {
             .with_data(e.data.unwrap_or(Value::Null)),
             _ => no_file(),
         })?;
-        let home = std::fs::canonicalize(&self.layout.home).unwrap_or(self.layout.home.clone());
-        let state = std::fs::canonicalize(&self.layout.root).unwrap_or(self.layout.root.clone());
+        let home = devtab_companion_api::platform::canonicalize(&self.layout.home)
+            .unwrap_or(self.layout.home.clone());
+        let state = devtab_companion_api::platform::canonicalize(&self.layout.root)
+            .unwrap_or(self.layout.root.clone());
         let place = places::place_of(
             &canonical,
             given,
@@ -657,7 +660,7 @@ impl Supervisor {
         let facts = Facts {
             local: crate::sys::is_local_volume(&canonical).unwrap_or(false),
             utf8: text_of(&bytes).1,
-            writable: writable(&meta),
+            writable: writable(&canonical, &meta),
             requested_read: read_only,
         };
         // What the opening grants; the setting for files that run by themselves applies whenever the mode is looked
@@ -670,11 +673,12 @@ impl Supervisor {
         else {
             return Err(refused(ErrorCode::NotFound, "no such file"));
         };
+        let (dev, ino) = crate::sys::file_id(&canonical, &meta);
         let entry = self.keep_open_file(FileEntry {
             id: String::new(),
             path: canonical,
-            dev: meta.dev(),
-            ino: meta.ino(),
+            dev,
+            ino,
             mode,
             reason,
             secret: place == places::Place::Secret,

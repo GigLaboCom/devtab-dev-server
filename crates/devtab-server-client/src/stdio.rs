@@ -55,13 +55,22 @@ pub fn child_command(program: &Path, vars: &[(&'static str, String)], stderr: Fi
 }
 
 fn open_log(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)
+    private(std::fs::OpenOptions::new().create(true).append(true)).open(path)
+}
+
+/// `options` that create a file only its owner may open: 0600 on unix. On Windows a file takes the access list of
+/// the folder it is created in, and the companion's state folder lets only its user in (`devtabd`'s `sys`).
+pub(crate) fn private(options: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600)
+    }
+    #[cfg(windows)]
+    {
+        options
+    }
 }

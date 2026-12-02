@@ -65,6 +65,7 @@ impl Confirmer for CommandConfirmer {
 mod tests {
     use super::*;
     use crate::confirm::{Asked, Origin, Prompt};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
 
     fn request() -> Request {
@@ -80,6 +81,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // its stand-in is a shell script
     fn the_stand_in_answers_by_its_exit_code_and_reads_the_lines() {
         let dir = std::env::temp_dir().join(format!("devtab-confirm-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

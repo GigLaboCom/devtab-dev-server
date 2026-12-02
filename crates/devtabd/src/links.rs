@@ -29,7 +29,6 @@ use devtab_companion_api::methods::{FileMode, OpenedVia};
 use devtab_companion_api::open::parse_link;
 use devtab_companion_api::platform::OPEN_WITH_MENU;
 use serde_json::json;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -99,8 +98,10 @@ impl Supervisor {
         self.prune_open_files();
         self.room_for_an_opening(now, true)
             .map_err(|e| refused(e.code.as_str(), e.message, "flow"))?;
-        let home = std::fs::canonicalize(&self.layout.home).unwrap_or(self.layout.home.clone());
-        let state = std::fs::canonicalize(&self.layout.root).unwrap_or(self.layout.root.clone());
+        let home = devtab_companion_api::platform::canonicalize(&self.layout.home)
+            .unwrap_or(self.layout.home.clone());
+        let state = devtab_companion_api::platform::canonicalize(&self.layout.root)
+            .unwrap_or(self.layout.root.clone());
         let secrets = self.secret_names();
         let rules = PlaceRules {
             home: &home,
@@ -113,11 +114,13 @@ impl Supervisor {
         if places::place(given, &rules) != Place::Plain {
             return Err(not_found("place"));
         }
-        let canonical = std::fs::canonicalize(given).map_err(|_| not_found("missing"))?;
+        let canonical = devtab_companion_api::platform::canonicalize(given)
+            .map_err(|_| not_found("missing"))?;
         let meta = std::fs::symlink_metadata(&canonical)
             .ok()
             .filter(|m| m.file_type().is_file())
             .ok_or_else(|| not_found("missing"))?;
+        let id = crate::sys::file_id(&canonical, &meta);
         let place = places::place_of(&canonical, given, &rules);
         let any = Facts {
             local: true,
@@ -251,9 +254,10 @@ impl Supervisor {
             }
         }
         // What the person confirmed must still be what opens: the same canonical path, the same file.
-        let same = std::fs::canonicalize(given).is_ok_and(|c| c == canonical)
+        let same = devtab_companion_api::platform::canonicalize(given)
+            .is_ok_and(|c| c == canonical)
             && std::fs::symlink_metadata(&canonical).is_ok_and(|m| {
-                m.file_type().is_file() && (m.dev(), m.ino()) == (meta.dev(), meta.ino())
+                m.file_type().is_file() && crate::sys::file_id(&canonical, &m) == id
             });
         if !same {
             return Err(refused(
@@ -276,8 +280,8 @@ impl Supervisor {
             .keep_open_file(FileEntry {
                 id: String::new(),
                 path: canonical,
-                dev: meta.dev(),
-                ino: meta.ino(),
+                dev: id.0,
+                ino: id.1,
                 mode,
                 reason: None,
                 secret: false,

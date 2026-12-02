@@ -37,12 +37,12 @@ pub mod topup;
 pub mod worker;
 
 use crate::state::Supervisor;
+use crate::sys::MetadataExt as _;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::limits::Limits;
 use serde_json::json;
 use std::collections::HashMap;
 use std::io::{self, Read as _};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// Most files one baseline, reconciliation or batch of the top-up looks at.
@@ -242,7 +242,10 @@ pub fn read_for_copy(root: &Path, rel: &str, limits: &Limits) -> OnDisk {
     }
     let path = root.join(rel);
     if let Some(parent) = path.parent()
-        && std::fs::canonicalize(parent).ok().as_deref() != Some(parent)
+        && devtab_companion_api::platform::canonicalize(parent)
+            .ok()
+            .as_deref()
+            != Some(parent)
     {
         return if parent.exists() {
             OnDisk::Other
@@ -267,9 +270,8 @@ pub fn read_for_copy(root: &Path, rel: &str, limits: &Limits) -> OnDisk {
     let Ok(file) = crate::sys::open_read_nofollow(&path) else {
         return OnDisk::Other;
     };
-    let same = file
-        .metadata()
-        .is_ok_and(|m| m.is_file() && (m.dev(), m.ino()) == (meta.dev(), meta.ino()));
+    let same = file.metadata().is_ok_and(|m| m.is_file())
+        && crate::sys::file_id_of(&file).ok() == Some(crate::sys::file_id(&path, &meta));
     if !same {
         return OnDisk::Other;
     }
@@ -402,7 +404,6 @@ mod tests {
 
     #[test]
     fn a_copy_never_follows_a_symlink_on_the_way_or_at_the_end() {
-        use std::os::unix::fs::symlink;
         let dir = std::env::temp_dir().join(format!("devtabd-read-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("root");
@@ -413,8 +414,8 @@ mod tests {
         std::fs::write(outside.join("secret.txt"), "outside\n").unwrap();
         std::fs::write(root.join("src/a.txt"), "inside\n").unwrap();
         std::fs::write(root.join("bin.dat"), b"a\0b").unwrap();
-        symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
-        symlink(&outside, root.join("out")).unwrap();
+        crate::sys::symlink_file(&outside.join("secret.txt"), &root.join("link.txt")).unwrap();
+        crate::sys::symlink_dir(&outside, &root.join("out")).unwrap();
         let limits = Limits::default();
         assert!(matches!(
             read_for_copy(&root, "src/a.txt", &limits),

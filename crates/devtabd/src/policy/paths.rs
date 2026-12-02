@@ -127,7 +127,8 @@ pub fn resolve(root: &Path, rel: &RelPath) -> Result<Resolved, ErrorBody> {
         .segments()
         .iter()
         .fold(root.to_path_buf(), |p, s| p.join(s));
-    let canonical = std::fs::canonicalize(&joined).map_err(|_| not_found())?;
+    let canonical =
+        devtab_companion_api::platform::canonicalize(&joined).map_err(|_| not_found())?;
     contained(root, &canonical)
 }
 
@@ -182,7 +183,7 @@ pub fn regular_file_for_history(root: &Path, rel: &RelPath) -> Result<Resolved, 
 
 /// Where a symlink in the project leads: inside (to an entry that is not under `.git`) or not.
 pub fn link_stays_inside(root: &Path, link: &Path) -> bool {
-    std::fs::canonicalize(link)
+    devtab_companion_api::platform::canonicalize(link)
         .ok()
         .and_then(|target| {
             target

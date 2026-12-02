@@ -58,8 +58,10 @@ use std::time::Duration;
 pub fn server_env(layout: &Layout, git: Option<&std::path::Path>) -> ServerEnv {
     ServerEnv {
         home: layout.home.clone(),
-        tmpdir: env::inherited::var_os("TMPDIR")
-            .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from),
+        tmpdir: sys::TEMP_VARIABLES
+            .iter()
+            .find_map(|name| env::inherited::var_os(name))
+            .map_or_else(|| PathBuf::from(sys::DEFAULT_TEMP), PathBuf::from),
         server_home: layout.server_home(),
         git: git.map(std::path::Path::to_path_buf),
     }

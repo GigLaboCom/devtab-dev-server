@@ -729,7 +729,7 @@ fn files_list(sup: &Supervisor) -> Vec<OpenFileLine> {
 
 /// `devtab files forget <path or id> | --all`: the answer and the journal's detail.
 fn files_forget(sup: &Supervisor, key: Option<&str>, all: bool) -> (AdminResponse, Value) {
-    let canonical = key.and_then(|k| std::fs::canonicalize(k).ok());
+    let canonical = key.and_then(|k| devtab_companion_api::platform::canonicalize(k).ok());
     let matches = |f: &FileEntry| {
         all || key.is_some_and(|k| {
             f.id == k || f.path == Path::new(k) || canonical.as_ref().is_some_and(|c| *c == f.path)
@@ -971,7 +971,7 @@ fn project_here(
     let cwd = caller
         .cwd
         .as_deref()
-        .and_then(|c| std::fs::canonicalize(c).ok());
+        .and_then(|c| devtab_companion_api::platform::canonicalize(c).ok());
     let id = cwd.and_then(|cwd| {
         lock(&sup.config)
             .projects
@@ -1691,9 +1691,15 @@ fn projects_and_folders(sup: &Supervisor, checks: &mut Vec<Check>) {
 /// Whether the service manager started this supervisor: on macOS launchd is its parent (pid 1); on Linux the
 /// person's `systemd --user` is, a process of its own named `systemd` (its `/proc/<pid>/exe` is not readable: the user
 /// manager is not dumpable; the name is enough for a word of `devtab status`).
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn started_by_service_manager() -> bool {
     std::os::unix::process::parent_id() == 1
+}
+
+/// Windows: its parent is the Task Scheduler's service host (`sys::started_by_service_manager`).
+#[cfg(target_os = "windows")]
+fn started_by_service_manager() -> bool {
+    sys::started_by_service_manager()
 }
 
 #[cfg(target_os = "linux")]

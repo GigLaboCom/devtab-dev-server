@@ -172,12 +172,21 @@ mod tests {
     const STATE: &str = "/h/someone/Library/Application Support/DevTab.Dev";
     #[cfg(target_os = "linux")]
     const STATE: &str = "/h/someone/.local/share/devtab";
+    #[cfg(target_os = "windows")]
+    const STATE: &str = "/h/someone/AppData/Local/DevTab.Dev";
     /// Secret places that only this system has.
     #[cfg(target_os = "macos")]
     const SYSTEM_SECRETS: &[&str] = &[
         "/h/someone/Library/Keychains/login.keychain-db",
         "/h/someone/Library/Application Support/Google/Chrome/Default/Preferences",
         "/h/someone/Library/Application Support/DevTab.Dev/config.toml",
+    ];
+    #[cfg(target_os = "windows")]
+    const SYSTEM_SECRETS: &[&str] = &[
+        "/h/someone/AppData/Roaming/Microsoft/Credentials/ABCDEF",
+        "/h/someone/AppData/Local/Google/Chrome/User Data/Default/Preferences",
+        "/h/someone/AppData/Local/DevTab.Dev/config.toml",
+        "/h/someone/.git-credentials",
     ];
     #[cfg(target_os = "linux")]
     const SYSTEM_SECRETS: &[&str] = &[
@@ -191,6 +200,11 @@ mod tests {
     const SYSTEM_EXECUTES: (&str, &str) = (
         "/h/someone/Library/LaunchAgents/com.example.plist",
         "/h/someone/Library/LaunchAgents",
+    );
+    #[cfg(target_os = "windows")]
+    const SYSTEM_EXECUTES: (&str, &str) = (
+        "/h/someone/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.cmd",
+        "/h/someone/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
     );
     #[cfg(target_os = "linux")]
     const SYSTEM_EXECUTES: (&str, &str) = (

@@ -20,11 +20,11 @@ use super::errors::{Failure, SKIPPED_BY_NO_VERIFY, index_locked};
 use super::run::{Output, Stopped};
 use super::tempindex::TempIndex;
 use super::{Git, GitError, records};
+use crate::sys::MetadataExt as _;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
@@ -113,19 +113,33 @@ fn disk_state(git: &Git) -> BTreeMap<String, Option<(u64, i64, i64, u64)>> {
         .filter_map(|r| {
             let text = std::str::from_utf8(r).ok()?;
             let path = text.get(3..)?.to_owned();
-            let meta = std::fs::symlink_metadata(git.root.join(&path)).ok();
+            let file = git.root.join(&path);
+            let meta = std::fs::symlink_metadata(&file).ok();
             Some((
                 path,
-                meta.map(|m| (m.len(), m.mtime(), m.mtime_nsec(), m.ino())),
+                meta.map(|m| {
+                    (
+                        m.len(),
+                        m.mtime(),
+                        m.mtime_nsec(),
+                        crate::sys::file_id(&file, &m).1,
+                    )
+                }),
             ))
         })
         .collect()
 }
 
 fn signature(root: &Path, path: &str) -> Option<(u64, i64, i64, u64)> {
-    std::fs::symlink_metadata(root.join(path))
-        .ok()
-        .map(|m| (m.len(), m.mtime(), m.mtime_nsec(), m.ino()))
+    let file = root.join(path);
+    std::fs::symlink_metadata(&file).ok().map(|m| {
+        (
+            m.len(),
+            m.mtime(),
+            m.mtime_nsec(),
+            crate::sys::file_id(&file, &m).1,
+        )
+    })
 }
 
 fn message_file_state(git_dir: &Path) -> Option<(SystemTime, u64)> {

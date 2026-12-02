@@ -720,7 +720,7 @@ impl Supervisor {
     ) -> ProjectRunState {
         let now = self.clock.now_ms();
         let state = match (
-            std::fs::canonicalize(&entry.root),
+            devtab_companion_api::platform::canonicalize(&entry.root),
             Window::for_project(&entry.id),
             AbsPath::new(entry.root.clone()),
         ) {

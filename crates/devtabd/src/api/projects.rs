@@ -178,7 +178,6 @@ pub fn hooks_path_in_project(root: &Path) -> Option<String> {
 /// run). The pinned server's `vcs_has_hook` answers false for every hook in restricted mode, so the supervisor
 /// looks.
 pub fn hooks_present(root: &Path) -> Vec<String> {
-    use std::os::unix::fs::PermissionsExt;
     let dir = match hooks_path_value(root).filter(|v| !v.is_empty()) {
         Some(v) if Path::new(&v).is_absolute() => std::path::PathBuf::from(v),
         Some(v) => root.join(v),
@@ -187,8 +186,9 @@ pub fn hooks_present(root: &Path) -> Vec<String> {
     HOOK_NAMES
         .iter()
         .filter(|name| {
-            std::fs::symlink_metadata(dir.join(name))
-                .is_ok_and(|m| m.file_type().is_file() && m.permissions().mode() & 0o111 != 0)
+            let hook = dir.join(name);
+            std::fs::symlink_metadata(&hook)
+                .is_ok_and(|m| m.file_type().is_file() && crate::sys::runs_as_hook(&hook, &m))
         })
         .map(|name| (*name).to_owned())
         .collect()
