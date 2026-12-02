@@ -929,7 +929,7 @@ pub fn create_new_nofollow(path: &Path, mode: u32) -> io::Result<File> {
         .create_new(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
-    if mode & 0o077 == 0 && !is_private(path) {
+    if owner_only(mode) && !is_private(path) {
         set_private(path, false)?;
     }
     Ok(file)
@@ -1063,7 +1063,7 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     let mut permissions = std::fs::metadata(path)?.permissions();
     permissions.set_readonly(mode & 0o200 == 0);
     std::fs::set_permissions(path, permissions)?;
-    if mode & 0o077 != 0 && is_private(path) {
+    if !owner_only(mode) && is_private(path) {
         set_inherited(path)?;
     }
     Ok(())
@@ -1235,6 +1235,12 @@ fn set_private(path: &Path, container: bool) -> io::Result<()> {
     }
 }
 
+/// Whether permission bits `mode` let only the owner in (no bit for the group or others).
+#[allow(clippy::verbose_bit_mask)] // reads as the permission bits it tests
+fn owner_only(mode: u32) -> bool {
+    mode & 0o077 == 0
+}
+
 /// Gives `path` back the access list of its folder: no entries of its own, the inherited ones not blocked.
 fn set_inherited(path: &Path) -> io::Result<()> {
     // An empty list: the header alone (`ACL` is 8 bytes), aligned for it.
@@ -1304,7 +1310,7 @@ pub fn open_private(options: &mut OpenOptions, path: &Path) -> io::Result<File> 
 /// private (only this user and the system, and what is made inside).
 pub fn create_dir_with_mode(dir: &Path, mode: u32) -> io::Result<()> {
     std::fs::create_dir(dir)?;
-    if mode & 0o077 == 0 {
+    if owner_only(mode) {
         set_private(dir, true)?;
     }
     Ok(())
