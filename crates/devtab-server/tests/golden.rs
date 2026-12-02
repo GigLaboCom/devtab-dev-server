@@ -132,8 +132,29 @@ fn normalise(v: Value, dir: &Path) -> Value {
         (_, Value::String(s)) => Value::String(replace(&s)),
         (_, other) => other,
     });
-    match v {
+    let v = match v {
         Value::String(s) => Value::String(replace(&s)),
+        other => other,
+    };
+    system_neutral(v)
+}
+
+/// The fixture's `link-git` is a symlink to `.git/config`, and an entry of it carries that file's size, which
+/// depends on the system git runs on: macOS's `git init` adds `core.ignorecase` and `core.precomposeunicode`
+/// (45 bytes) that Linux's does not. The size of that one entry is written as 0, as times are.
+fn system_neutral(v: Value) -> Value {
+    match v {
+        Value::Object(mut m) => {
+            let is_link_git = m
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p == "<ROOT>/link-git");
+            if is_link_git && m.get("size").is_some_and(Value::is_number) {
+                m.insert("size".into(), json!(0));
+            }
+            Value::Object(m.into_iter().map(|(k, v)| (k, system_neutral(v))).collect())
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(system_neutral).collect()),
         other => other,
     }
 }
