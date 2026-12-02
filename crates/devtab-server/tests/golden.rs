@@ -191,6 +191,26 @@ fn system_neutral(v: Value) -> Value {
     }
 }
 
+/// `v` with the keys of every object in alphabetical order, as the golden files are written and compared:
+/// `serde_json` keeps the order the server put them in when another crate of the same build turns on its
+/// `preserve_order` (GPUI does, in `cargo test --workspace`), and sorts them otherwise.
+fn sorted_keys(v: Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let mut entries: Vec<(String, Value)> = m.into_iter().collect();
+            entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k, sorted_keys(v)))
+                    .collect(),
+            )
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(sorted_keys).collect()),
+        other => other,
+    }
+}
+
 struct Recorder {
     dir: PathBuf,
     golden: PathBuf,
@@ -204,7 +224,10 @@ impl Recorder {
         self.n += 1;
         let doc = json!({"command": name, "args": normalise(args, &self.dir), "answer": normalise(answer, &self.dir)});
         let file = self.golden.join(format!("{:02}-{name}.json", self.n));
-        let text = format!("{}\n", serde_json::to_string_pretty(&doc).unwrap());
+        let text = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&sorted_keys(doc)).unwrap()
+        );
         if self.update {
             std::fs::write(&file, text).unwrap();
         } else if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
@@ -231,11 +254,14 @@ fn abs(p: impl Into<PathBuf>) -> AbsPath {
 }
 
 /// The settings blob of `open_project` changes with every server version and holds nothing the supervisor reads:
-/// only its keys are kept.
+/// only its keys are kept, sorted (a map keeps the server's order in a build with `preserve_order`, see
+/// [`sorted_keys`]).
 fn trim_project(v: Value) -> Value {
     let Value::Object(mut m) = v else { return v };
     if let Some(Value::Object(settings)) = m.remove("settings") {
-        let keys: Vec<Value> = settings.keys().map(|k| json!(k)).collect();
+        let mut keys: Vec<&String> = settings.keys().collect();
+        keys.sort_unstable();
+        let keys: Vec<Value> = keys.into_iter().map(|k| json!(k)).collect();
         m.insert("settingsKeys".into(), Value::Array(keys));
     }
     Value::Object(m)

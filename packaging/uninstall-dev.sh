@@ -2,7 +2,7 @@
 #
 # Removes a development install: takes DevTab.Dev out of Finder's Open With and stops links devtab://
 # (`devtab integrate off all`), takes the icon out of the menu bar (`devtab menubar off`), stops the companion,
-# removes the browser host manifests, unloads and removes the launchd agents (Linux: the systemd user unit), the
+# removes the browser host manifests, unloads and removes the launchd agents (Linux: the systemd user units), the
 # binaries and the devtab link. The state — projects, the server's local history, the journal and logs — stays unless
 # --purge.
 #
@@ -23,7 +23,12 @@ done
 [[ -n "${HOME:-}" && "$HOME" == /* ]] || { echo "uninstall-dev: HOME must be an absolute path" >&2; exit 2; }
 
 case "$(uname -s)" in
-  Linux) system=linux; state="$HOME/.local/share/devtab"; unit="$HOME/.config/systemd/user/dev.devtab.companion.service" ;;
+  Linux)
+    system=linux
+    state="$HOME/.local/share/devtab"
+    unit="$HOME/.config/systemd/user/dev.devtab.companion.service"
+    menubar_unit="$HOME/.config/systemd/user/dev.devtab.menubar.service"
+    ;;
   *) system=macos; state="$HOME/Library/Application Support/DevTab.Dev" ;;
 esac
 bin="$state/bin"
@@ -40,13 +45,15 @@ if [[ -x "$bin/devtab" ]]; then
   run "$bin/devtab" stop || true
   run "$bin/devtab" install-host --remove || true
 fi
-# Also without devtab (an older install, a half-removed one): on Linux the companion's unit.
+# Also without devtab (an older install, a half-removed one): on Linux the menu bar's unit, then the companion's.
 if [[ $system == linux ]]; then
-  if systemctl --user is-enabled --quiet dev.devtab.companion.service 2>/dev/null; then
-    run systemctl --user disable --now dev.devtab.companion.service || true
-  fi
-  if [[ -f "$unit" ]]; then
-    run rm -f "$unit"
+  for name in dev.devtab.menubar dev.devtab.companion; do
+    if systemctl --user is-enabled --quiet "$name.service" 2>/dev/null; then
+      run systemctl --user disable --now "$name.service" || true
+    fi
+  done
+  if [[ -f "$unit" || -f "$menubar_unit" ]]; then
+    run rm -f "$unit" "$menubar_unit"
     run systemctl --user daemon-reload || true
   fi
 # On macOS the menu bar's agent, then the companion's.

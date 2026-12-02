@@ -1,0 +1,20 @@
+# The menu bar program's systemd user unit (Linux): its tray icon starts with the graphical session, stops with it,
+# and starts again if it fails — not after its own Quit (a clean exit) — as the launchd agent of packaging/launchd/
+# does on macOS. Written by `devtab menubar on` (a step of `devtab init`), removed by `devtab menubar off`.
+# graphical-session.target is the desktop's (GNOME, KDE Plasma): the session's display and D-Bus are in the user
+# manager's environment by then; outside a graphical session the unit does not start.
+[Unit]
+Description=DevTab.Dev companion's tray icon (devtab-menubar)
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=@MENUBAR@
+Restart=on-failure
+RestartSec=2
+StandardError=append:@STDERR_LOG@
+
+[Install]
+WantedBy=graphical-session.target

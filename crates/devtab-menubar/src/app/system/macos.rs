@@ -1,0 +1,130 @@
+//! macOS: the services `cocoa` gives both implementations, under the names the GPUI application uses.
+
+use super::Chosen;
+use crate::cocoa;
+use crate::{TEMPLATE, TEMPLATE_SIDE};
+use devtab_companion_api::admin::Notice;
+use devtab_companion_api::menubar::Hotkey;
+use gpui::{App, WindowingRequest};
+use muda::accelerator::Accelerator;
+use objc2::rc::Retained;
+use objc2_app_kit::NSRunningApplication;
+use std::cell::Cell;
+use std::path::Path;
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+/// The program, in a sentence of the settings window, and what the person's machine is called there.
+pub const PROGRAM: &str = "the menu bar program";
+pub const MACHINE: &str = "Mac";
+/// Why there are no system-wide shortcuts when the system gave the program no registrar.
+pub const NO_REGISTRAR: &str = "this Mac gave the program no system-wide shortcuts";
+
+/// GPUI's application: no Dock icon and no menu of its own, also run bare — the `Accessory` policy, before the loop
+/// starts (windows are still drawn).
+pub fn application() -> gpui::Application {
+    gpui_platform::application().with_windowing(WindowingRequest::Headless)
+}
+
+/// Once the loop runs: nothing on macOS, where the bundle names the program.
+pub fn started(_cx: &mut App) {}
+
+/// The system's notifications, from the application bundle (`None` run bare: they are printed then).
+pub struct Notifier(cocoa::Notifier);
+
+impl Notifier {
+    pub fn new(_cx: &mut App) -> Option<Self> {
+        cocoa::Notifier::new().map(Self)
+    }
+
+    pub fn post(&self, notice: &Notice, _cx: &App) {
+        self.0.post(notice);
+    }
+}
+
+/// The standard about panel, from the bundle's `Info.plist` and icon.
+pub fn about(_cx: &mut App) {
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        cocoa::about(mtm);
+    }
+}
+
+/// The logs folder in Finder; `false` when there is none yet.
+pub fn open_folder(path: &Path, _cx: &App) -> bool {
+    cocoa::open_folder(path)
+}
+
+/// The status item, with the template image: macOS paints it for the light and the dark menu bar.
+pub fn new_tray(builder: TrayIconBuilder) -> Result<TrayIcon, String> {
+    let icon = Icon::from_rgba(TEMPLATE.to_vec(), TEMPLATE_SIDE, TEMPLATE_SIDE)
+        .map_err(|e| format!("the menu bar's image cannot be used: {e}"))?;
+    builder
+        .with_icon_templated(icon)
+        .build()
+        .map_err(|e| format!("the status item cannot be made: {e}"))
+}
+
+/// Dimmed while the supervisor does not answer: the same template, as the system draws a disabled one.
+pub fn dim(tray: &TrayIcon, dimmed: bool) {
+    cocoa::dim(tray, dimmed);
+}
+
+/// The application in front before the program asked for the keyboard.
+pub type Frontmost = Retained<NSRunningApplication>;
+
+pub fn frontmost() -> Option<Frontmost> {
+    cocoa::frontmost()
+}
+
+/// Gives the keyboard back after a cancelled window (cooperative activation, macOS 14 and later).
+pub fn give_back(previous: &Frontmost) {
+    cocoa::give_back(previous);
+}
+
+/// Lets the browser of `bundle` make itself active once the page asks.
+pub fn yield_to(bundle: &str) {
+    cocoa::yield_to(bundle);
+}
+
+/// No reason against a registrar: Carbon's shortcuts need no permission.
+pub fn shortcuts_unavailable(_cx: &App) -> Option<String> {
+    None
+}
+
+/// A menu item's words and the shortcut beside it: the menu's own accelerator (⌃⌥⌘O at the right).
+pub fn menu_item(label: &str, hint: Option<Hotkey>) -> (String, Option<Accelerator>) {
+    (
+        label.to_owned(),
+        hint.and_then(|h| h.to_string().parse::<Accelerator>().ok()),
+    )
+}
+
+/// The system's window to choose one file (or one folder), while it is open.
+pub struct FilePanel(cocoa::FilePanel);
+
+impl FilePanel {
+    /// Shows `NSOpenPanel` over the space in front, a full-screen browser's too; `done` gets the answer once.
+    pub fn show(
+        prompt: &str,
+        folders: bool,
+        _cx: &mut App,
+        done: impl FnOnce(Chosen) + 'static,
+    ) -> Option<Self> {
+        let done = Cell::new(Some(done));
+        let answer = move |file| {
+            if let Some(done) = done.take() {
+                done(Ok(file));
+            }
+        };
+        if folders {
+            cocoa::FilePanel::show_folder(prompt, answer)
+        } else {
+            cocoa::FilePanel::show(prompt, answer)
+        }
+        .map(Self)
+    }
+
+    /// In front again (a second press while it is open).
+    pub fn front(&self) {
+        self.0.front();
+    }
+}

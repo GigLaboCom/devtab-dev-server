@@ -28,9 +28,11 @@ pub const BROWSERS: &[(&str, &str)] = &[
 ];
 /// The folder inside a browser's configuration folder that holds host manifests.
 pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
-/// The menu bar program, relative to the folder of the companion's binaries. On Linux there is none yet (the tray
-/// is later, D56 part И5): the name is where it will be.
+/// The menu bar program, relative to the folder of the companion's binaries: on Linux its icon is in the desktop's
+/// tray (a `StatusNotifierItem`), and the program is started by its own `systemd --user` unit.
 pub const MENU_BAR_IN_BIN: &str = "devtab-menubar";
+/// Where the menu bar program's icon is, as the person reads it.
+pub const MENU_BAR_PLACE: &str = "tray";
 
 /// The service manager as the person reads it, and its program's name.
 pub const SERVICE_MANAGER_NAME: &str = "systemd --user";

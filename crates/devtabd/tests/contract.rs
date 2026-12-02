@@ -1185,7 +1185,7 @@ fn contract_vectors_of_every_method() {
         let file = dir_out.join(format!("{method}.json"));
         let text = format!(
             "{}\n",
-            serde_json::to_string_pretty(&Value::Array(list.clone())).unwrap()
+            serde_json::to_string_pretty(&common::sorted_keys(Value::Array(list.clone()))).unwrap()
         )
         .replace(&home, "<HOME>");
         assert!(

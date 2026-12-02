@@ -1411,8 +1411,8 @@ mod classes {
         );
         let journal = h.journal().join("\n");
         assert!(
-            journal.contains(
-                r#""detail":{"by":"terminal-cwd","class":["view","mine"],"via":"terminal"}"#
+            h.journal_details().contains(
+                &json!({"by": "terminal-cwd", "class": ["view", "mine"], "via": "terminal"})
             ),
             "{journal}"
         );

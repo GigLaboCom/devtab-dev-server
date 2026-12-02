@@ -5,7 +5,10 @@
 # anything with launchd, the browsers or Finder — `devtab init` (with the menu bar program: `devtab menubar on`) and
 # `devtab integrate on open-with|url` do that, when you run them.
 #
-#   packaging/install-dev.sh [--no-build] [--dry-run]
+#   packaging/install-dev.sh [--no-build] [--no-menubar] [--dry-run]
+#
+# --no-menubar leaves the menu bar program out (on Linux its build needs the desktop's development packages:
+# docs/linux.md).
 #
 # cargo is taken from PATH, else from $CARGO_HOME/bin, else from ~/.cargo/bin.
 #
@@ -22,20 +25,22 @@
 #
 # On Linux the state folder is ~/.local/share/devtab, the helpers are bin/helpers/dev.devtab.open and
 # bin/helpers/dev.devtab.link (each a folder with its desktop entry, the helper and its icon; nothing reads them
-# there before `devtab integrate on`), and there is no menu bar program yet. `devtab init` writes the systemd user
-# unit.
+# there before `devtab integrate on`), and the menu bar program is bin/devtab-menubar (its tray icon, started by its
+# systemd user unit after `devtab menubar on`). `devtab init` writes the systemd user units.
 # Undo: packaging/uninstall-dev.sh
 
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 build=1
+menubar=1
 dry=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-build) build=0; shift ;;
+    --no-menubar) menubar=0; shift ;;
     --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "install-dev: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -58,7 +63,7 @@ if [[ $build -eq 1 ]]; then
   [[ $dry -eq 1 ]] && echo "would use cargo: $cargo"
   run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtabd -p devtab-host -p devtab-cli \
     -p devtab-open
-  if [[ $system == macos ]]; then
+  if [[ $menubar -eq 1 ]]; then
     # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
     run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtab-menubar
   fi
@@ -69,6 +74,10 @@ run chmod 700 "$state"
 for name in devtabd devtab-host devtab devtab-open; do
   run install -m 0755 "$root/target/release/$name" "$bin/$name"
 done
+# On Linux the menu bar program is a bare program (on macOS it is in its bundle, below).
+if [[ $system == linux && $menubar -eq 1 ]]; then
+  run install -m 0755 "$root/target/release/devtab-menubar" "$bin/devtab-menubar"
+fi
 # The server's git goes through devtab, started by this name (relative: it stays right if the folder moves).
 run ln -sfn devtab "$bin/devtab-git"
 if [[ $system == macos ]]; then
@@ -76,7 +85,7 @@ if [[ $system == macos ]]; then
   run mkdir -p "$bin/helpers.noindex"
   run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Open.app" "$bin/helpers.noindex/"
   run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Link.app" "$bin/helpers.noindex/"
-  run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Companion.app" "$bin/helpers.noindex/"
+  [[ $menubar -eq 1 ]] && run cp -R "$root/target/release/helpers.noindex/DevTab.Dev Companion.app" "$bin/helpers.noindex/"
 else
   run rm -rf "$bin/helpers"
   run mkdir -p "$bin/helpers"
@@ -101,6 +110,7 @@ else
   echo "The file manager's Open With, when you want it: devtab integrate on open-with"
 fi
 echo "Links devtab://file/…, when you want them: devtab integrate on url"
-if [[ $system == macos ]]; then
-  echo "The menu bar's icon is a step of devtab init; after an update, devtab menubar on starts the new one."
+if [[ $menubar -eq 1 ]]; then
+  echo "The menu bar's icon (on Linux: the tray's) is a step of devtab init; after an update, devtab menubar on starts"
+  echo "the new one."
 fi

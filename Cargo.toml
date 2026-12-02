@@ -98,9 +98,10 @@ jiff = "=0.2.38"
 objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std"] }
-# The menu bar program only (crates/devtab-menubar, macOS): the status item and its menu (tray-icon and muda, MIT or
-# Apache-2.0, the tray of Tauri; the same crates do Linux's StatusNotifierItem and Windows' notification area later),
-# the system's notifications (UserNotifications) and the blocks their answers come in.
+# The menu bar program only (crates/devtab-menubar): the status item and its menu (tray-icon and muda, MIT or
+# Apache-2.0, the tray of Tauri: macOS's status item, Linux's StatusNotifierItem — tray-icon's feature `ksni`, the
+# pure-Rust item over D-Bus, no GTK — and Windows' notification area), and on macOS the system's notifications
+# (UserNotifications) and the blocks their answers come in.
 tray-icon = { version = "=0.26.1", default-features = false }
 muda = { version = "=0.21.2", default-features = false }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std"] }
@@ -116,7 +117,8 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", default-fe
 ] }
 gpui-component = { version = "=0.10.0", default-features = false }
 # System-wide shortcuts (the sibling of tray-icon and muda): Carbon's RegisterEventHotKey on macOS, no Accessibility
-# permission. The version whose keyboard-types is muda's.
+# permission; RegisterHotKey on Windows; a key grab on X11 (Wayland has none for a program). The version whose
+# keyboard-types is muda's.
 global-hotkey = { version = "=0.10.0", default-features = false }
 # The channel GPUI itself uses (already in the tree through it): clicks and presses into GPUI's loop.
 async-channel = "=2.5.0"
@@ -127,8 +129,9 @@ resvg = { version = "=0.50.0", default-features = false }
 [workspace.lints.rust]
 # Forbidden in every crate but devtabd, which allows it in one audited module (src/sys/macos.rs, the macOS side of
 # its system boundary), devtab-open and devtab-menubar, which allow it in their Cocoa modules (src/cocoa.rs;
-# devtab-open also in src/windows.rs, its console and foreground on Windows), and devtab-fds, the sweep of
-# descriptors devtabd and devtab-git share (src/macos.rs); each other crate root forbids it again.
+# devtab-open also in src/windows.rs, its console and foreground on Windows; the menu bar program also in its Win32
+# module, src/win32.rs), and devtab-fds, the sweep of descriptors devtabd and devtab-git share (src/macos.rs); each
+# other crate root forbids it again.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

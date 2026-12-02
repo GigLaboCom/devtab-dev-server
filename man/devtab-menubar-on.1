@@ -2,15 +2,19 @@
 .el .ds Aq '
 .TH devtab-menubar-on 1  "devtab-menubar-on " 
 .SH NAME
-devtab\-menubar\-on \- Put the companion\*(Aqs icon in the menu bar, now and at every login
+devtab\-menubar\-on \- Put the companion\*(Aqs icon in the menu bar (or the tray), now and at every login
 .SH SYNOPSIS
 \fBdevtab menubar on\fR [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Writes the launchd agent dev.devtab.menubar for DevTab.Dev Companion.app (in the state folder\*(Aqs bin/helpers.noindex/, where the install put it) and loads it: launchd starts the menu bar program now, at every login, and again if it fails — not after its own Quit. When it is loaded already, it is started again, so that a newly installed one takes over. `devtab init` does this as its second step.
+Writes the agent dev.devtab.menubar for the menu bar program (in the state folder\*(Aqs bin/, where the install put it; on macOS inside DevTab.Dev Companion.app in bin/helpers.noindex/) and has the system\*(Aqs service manager start it now, at every login, and again if it fails — not after its own Quit. When it is there already, it is started again, so that a newly installed one takes over. `devtab init` does this as its second step.
 .PP
 What changes on this machine:
-  ~/Library/LaunchAgents/dev.devtab.menubar.plist   the agent (loaded into launchd with `launchctl bootstrap`)
-  ~/Library/Application Support/DevTab.Dev/logs/devtab\-menubar.stderr.log   the program\*(Aqs stderr (0600)
+  macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl bootstrap`)
+  Linux     ~/.config/systemd/user/dev.devtab.menubar.service, enabled (`systemctl \-\-user enable \-\-now`); it runs
+            with the graphical session (graphical\-session.target)
+  Windows   the task \\DevTab.Dev\\dev.devtab.menubar of the Task Scheduler (`schtasks /create`), at sign\-in; its
+            definition in the state folder\*(Aqs agent\\
+  and logs/devtab\-menubar.stderr.log in the state folder, the program\*(Aqs stderr (0600)
 .PP
 To undo: `devtab menubar off`.
 .SH OPTIONS
@@ -27,4 +31,4 @@ Examples:
   See what would be written, without writing anything:
   $ devtab menubar on \-\-dry\-run
 
-Exit codes: 0 on; 1 the program is not installed, or launchd did not load it (a session without a desktop).
+Exit codes: 0 on; 1 the program is not installed, or the service manager did not start it (a session without a desktop).

@@ -1647,11 +1647,13 @@ Examples:
 Exit codes: 0 the browser was started; 1 it was not (the message says why and what fixes it, as `devtab browser \
 detect` would); 4 the companion is not running.";
 
-pub const MENUBAR_ABOUT: &str = "The companion's icon in the menu bar: its state, Open DevTab.Dev, open a file, pause, the logs, settings, notifications";
+pub const MENUBAR_ABOUT: &str = "The companion's icon in the menu bar (the tray on Linux and Windows): its state, Open DevTab.Dev, open a file, pause, the logs, settings, notifications";
 
 pub const MENUBAR_LONG: &str = "\
-The menu bar program (DevTab.Dev Companion.app, `devtab-menubar`) puts the companion's icon in the menu bar. The icon \
-is lit while the companion answers and dimmed when it does not. Its menu:
+The menu bar program (DevTab.Dev Companion.app, `devtab-menubar`) puts the companion's icon in the menu bar — on \
+Linux in the desktop's tray (a StatusNotifierItem: KDE Plasma, GNOME with the AppIndicator extension; plain GNOME \
+shows none), on Windows in the notification area. The icon is lit while the companion answers and dimmed when it \
+does not. Its menu:
 
   the state            whether the companion and its server run, how many pages are connected, whether
                        writing is paused, whether `devtab doctor` has problems to show — counts only,
@@ -1660,30 +1662,37 @@ is lit while the companion answers and dimmed when it does not. Its menu:
   Open File in DevTab.Dev…
                        the system's window to choose a file, then the file in the page's
                        editor, as `devtab open <file>` opens it; also the system-wide
-                       shortcut, ⌃⌥⌘O unless you choose another in Settings
+                       shortcut, ⌃⌥⌘O (Ctrl+Alt+Super+O, Ctrl+Alt+Win+O) unless you choose another
+                       in Settings; Wayland gives a program none
   New Scratch          an empty scratch on disk and the page on it, as `devtab scratch new`;
-                       also the system-wide shortcut, ⌃⌥⌘N unless you choose another
+                       also the system-wide shortcut, ⌃⌥⌘N (Ctrl+Alt+Super+N, Ctrl+Alt+Win+N)
   Pause Writing        the same as `devtab pause`; Resume Writing, the same as `devtab resume`
-  Open Logs Folder     the companion's logs folder in Finder (`devtab log path`)
+  Open Logs Folder     the companion's logs folder in Finder, the file manager or Explorer
+                       (`devtab log path`)
   Settings…            the shortcuts of Open File and New Scratch, recorded by pressing them
-                       (with ⌘ or ⌃); one that Chrome, macOS or the page uses is named
+                       (with ⌘ or ⌃, Ctrl or Super); one that Chrome, the system or the page uses
+                       is named
   About                versions and licences
   Quit                 stops the companion (`devtab stop`) and the menu bar program until the next login
                        or `devtab start`
 
 It also shows the companion's notifications (\"No DevTab.Dev page is open…\"): on macOS a notification comes from \
-an application, and the companion itself is not one. macOS asks once whether DevTab.Dev may send them.
+an application, and the companion itself is not one. macOS asks once whether DevTab.Dev may send them. On Linux they \
+are the desktop's notifications; on Windows toasts under the name DevTab.Dev (Windows keeps that name in \
+HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar, which `off` removes).
 
 It can do nothing `devtab` cannot: it talks to the companion through the same socket, with the same requests, and \
-answers no confirmation. Its own settings (the shortcuts) are in ~/Library/Application Support/DevTab.Dev/menubar.toml, \
+answers no confirmation. Its own settings (the shortcuts) are menubar.toml in the state folder (macOS: \
+~/Library/Application Support/DevTab.Dev/, Linux: ~/.local/share/devtab/, Windows: %LOCALAPPDATA%\\DevTab.Dev\\), \
 which its Settings window writes; the companion does not read it.
 
   devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does it)
   devtab menubar off      take it away
   devtab menubar status   whether it is on
 
-What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist (`on` writes it, `off` removes it); \
-menubar.toml when you change the shortcut in Settings.
+What changes on this machine: the agent that starts it at login (`on` writes it, `off` removes it) — macOS: \
+~/Library/LaunchAgents/dev.devtab.menubar.plist; Linux: ~/.config/systemd/user/dev.devtab.menubar.service; Windows: \
+the task \\DevTab.Dev\\dev.devtab.menubar; menubar.toml when you change the shortcut in Settings.
 
 To undo: `devtab menubar off`; the shortcut: Settings → Use the default, or remove menubar.toml.";
 
@@ -1696,17 +1705,21 @@ Examples:
 Exit codes: 0 done; 1 failed (the message says why); 2 wrong usage.";
 
 pub const MENUBAR_ON_ABOUT: &str =
-    "Put the companion's icon in the menu bar, now and at every login";
+    "Put the companion's icon in the menu bar (or the tray), now and at every login";
 
 pub const MENUBAR_ON_LONG: &str = "\
-Writes the launchd agent dev.devtab.menubar for DevTab.Dev Companion.app (in the state folder's \
-bin/helpers.noindex/, where the install put it) and loads it: launchd starts the menu bar program now, at every \
-login, and again if it fails — not after its own Quit. When it is loaded already, it is started again, so that a \
-newly installed one takes over. `devtab init` does this as its second step.
+Writes the agent dev.devtab.menubar for the menu bar program (in the state folder's bin/, where the install put it; \
+on macOS inside DevTab.Dev Companion.app in bin/helpers.noindex/) and has the system's service manager start it now, \
+at every login, and again if it fails — not after its own Quit. When it is there already, it is started again, so \
+that a newly installed one takes over. `devtab init` does this as its second step.
 
 What changes on this machine:
-  ~/Library/LaunchAgents/dev.devtab.menubar.plist   the agent (loaded into launchd with `launchctl bootstrap`)
-  ~/Library/Application Support/DevTab.Dev/logs/devtab-menubar.stderr.log   the program's stderr (0600)
+  macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl bootstrap`)
+  Linux     ~/.config/systemd/user/dev.devtab.menubar.service, enabled (`systemctl --user enable --now`); it runs
+            with the graphical session (graphical-session.target)
+  Windows   the task \\DevTab.Dev\\dev.devtab.menubar of the Task Scheduler (`schtasks /create`), at sign-in; its
+            definition in the state folder's agent\\
+  and logs/devtab-menubar.stderr.log in the state folder, the program's stderr (0600)
 
 To undo: `devtab menubar off`.";
 
@@ -1717,16 +1730,20 @@ Examples:
   See what would be written, without writing anything:
   $ devtab menubar on --dry-run
 
-Exit codes: 0 on; 1 the program is not installed, or launchd did not load it (a session without a desktop).";
+Exit codes: 0 on; 1 the program is not installed, or the service manager did not start it (a session without a \
+desktop).";
 
-pub const MENUBAR_OFF_ABOUT: &str = "Take the companion's icon out of the menu bar";
+pub const MENUBAR_OFF_ABOUT: &str = "Take the companion's icon out of the menu bar (or the tray)";
 
 pub const MENUBAR_OFF_LONG: &str = "\
-Unloads the launchd agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it does not \
-start at the next login. The companion itself keeps running; its notifications then wait unshown (`devtab journal` \
+Unloads the agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it does not start at \
+the next login: launchd's agent on macOS, the systemd user unit on Linux, the Task Scheduler's task on Windows (and \
+there the name its notifications came under). The companion itself keeps running; its notifications then wait unshown (`devtab journal` \
 lists them as browser.notify). Running `devtab init` again turns the icon back on unless you pass --no-menubar.
 
-What changes on this machine: ~/Library/LaunchAgents/dev.devtab.menubar.plist is removed.
+What changes on this machine: the agent's file is removed (macOS: ~/Library/LaunchAgents/dev.devtab.menubar.plist; \
+Linux: ~/.config/systemd/user/dev.devtab.menubar.service; Windows: the task and its definition, and \
+HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar).
 
 To undo: `devtab menubar on`.";
 
@@ -1737,14 +1754,18 @@ Examples:
   See what would be removed, without removing anything:
   $ devtab menubar off --dry-run
 
-Exit codes: 0 off; 1 launchd did not unload it, or the file could not be removed.";
+Exit codes: 0 off; 1 the service manager did not unload it, or the file could not be removed.";
 
-pub const MENUBAR_STATUS_ABOUT: &str = "Print whether the companion's icon is in the menu bar";
+pub const MENUBAR_STATUS_ABOUT: &str =
+    "Print whether the companion's icon is in the menu bar (or the tray)";
 
 pub const MENUBAR_STATUS_LONG: &str = "\
-Prints whether the agent file is there, whether launchd has it loaded, where the menu bar program is, and its \
-shortcuts of Open File and New Scratch as menubar.toml sets them (the default, none, or the keys). Whether the \
-system registered a shortcut only the program knows: its Settings window says. Changes nothing.";
+Prints whether the agent file is there, whether the service manager has it (launchd: loaded; systemd: enabled; the \
+Task Scheduler: registered), where the menu bar program is, and its shortcuts of Open File and New Scratch as \
+menubar.toml sets them (the default, none, or the keys). On Linux also whether the desktop shows the icon (a \
+StatusNotifierItem host on the session's bus: plain GNOME has none) and whether the session is Wayland, where a \
+program gets no system-wide shortcut. Whether the system registered a shortcut only the program knows: its Settings \
+window says. Changes nothing.";
 
 pub const MENUBAR_STATUS_AFTER: &str = "\
 Examples:

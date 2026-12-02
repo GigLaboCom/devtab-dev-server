@@ -381,3 +381,16 @@
 - Fixed: `packaging/install-dev.sh`, `script/check` and `script/golden` no longer stop at "cargo: command not found" in
   a shell without rustup's folder on `PATH` (one started without the profile): they take cargo from `PATH`, else from
   `$CARGO_HOME/bin`, else from `~/.cargo/bin` (`script/lib.sh`), and without cargo say how to get it.
+- **The menu bar program on Linux and Windows**: the same GPUI program `devtab-menubar`, its icon in the desktop's tray
+  on Linux (a StatusNotifierItem over D-Bus — KDE Plasma, GNOME with the AppIndicator extension; plain GNOME shows
+  none, which `devtab menubar status` says) and in the notification area on Windows, with the same menu, Settings
+  window and shortcuts (Ctrl+Alt+Super+O and +N on X11; Ctrl+Alt+Win+O and +N on Windows; on Wayland the Settings
+  window says they are not registered, and why). Lit and grey colour icons drawn from `companion-tray.svg` and
+  `companion-tray-offline.svg`; the desktop's notifications and Windows toasts (as "DevTab.Dev"); the desktop's window
+  to choose a file (xdg-desktop-portal, `IFileOpenDialog`); its own About window; the logs folder in the file manager
+  or Explorer. `devtab menubar on|off|status` and `devtab init`'s second step work there: a `systemd --user` unit
+  `dev.devtab.menubar.service` with the graphical session on Linux (`packaging/systemd/`), a task
+  `\DevTab.Dev\dev.devtab.menubar` of the Task Scheduler at sign-in on Windows (`packaging/taskscheduler/`); on
+  Windows `off` also removes `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`, the name of its toasts.
+  `packaging/install-dev.sh` builds and installs it on Linux (`--no-menubar` leaves it out); its build needs the
+  desktop's development packages there (`docs/linux.md`).

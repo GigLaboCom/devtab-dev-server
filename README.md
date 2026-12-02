@@ -46,7 +46,9 @@ Five programs, all installed for one user:
   Settings… (the shortcut, kept in its own `menubar.toml`), About, Quit. It posts the companion's notifications,
   which on macOS only an application may. It talks to the supervisor through `admin.sock` with the requests `devtab`
   sends, so it can do nothing `devtab` cannot ([docs/guide/menu-bar.md](docs/guide/menu-bar.md)). Its first
-  implementation, on Cocoa's own loop, stays as a build-time alternative (feature `appkit`).
+  implementation, on Cocoa's own loop, stays as a build-time alternative (feature `appkit`). On Linux and Windows the
+  same program is the companion's tray icon (the desktop's tray, the notification area), started by its systemd user
+  unit or its task of the Task Scheduler.
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
 state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in

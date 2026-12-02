@@ -11,28 +11,54 @@ publish.workspace = true
 name = "devtab-menubar"
 path = "src/main.rs"
 
-# Two implementations of the same program, chosen when it is built (D57). `gpui`, the default: the application is
-# GPUI's, with the tray inside its loop, a settings window and the system-wide shortcut "open a file". `appkit`, the
-# alternative kept as it was before: the menu on Cocoa's own loop (src/cocoa.rs), no window, no shortcut —
-# `cargo build -p devtab-menubar --no-default-features --features appkit`. With both, `gpui` is the one that runs.
+# Two implementations of the same program, chosen when it is built (D57). `gpui`, the default and the only one on Linux
+# and Windows: the application is GPUI's, with the tray inside its loop, a settings window and the system-wide
+# shortcuts. `appkit`, the macOS alternative kept as it was before: the menu on Cocoa's own loop (src/cocoa.rs), no
+# window, no shortcut — `cargo build -p devtab-menubar --no-default-features --features appkit`. With both, `gpui` is
+# the one that runs; `appkit` alone on Linux or Windows builds a program that says it has nothing to run.
 [features]
 default = ["gpui"]
-gpui = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:global-hotkey", "dep:async-channel"]
+gpui = [
+  "dep:gpui",
+  "dep:gpui_platform",
+  "dep:gpui-component",
+  "dep:global-hotkey",
+  "dep:async-channel",
+  "dep:tray-icon",
+  "dep:muda",
+]
 appkit = []
 
 [dependencies]
 devtab-companion-api.workspace = true
 serde_json.workspace = true
-
-# Only the macOS side: the status item and its menu, the application's event loop, the system's notifications; with
-# `gpui`, GPUI and its components, and the system-wide shortcut.
-[target.'cfg(target_os = "macos")'.dependencies]
+# With `gpui`, on every system: GPUI and its components, the status item (tray icon) and its menu, the system-wide
+# shortcut, and GPUI's own channel crate (the menu's clicks and the shortcut's presses into GPUI's loop).
 gpui = { workspace = true, optional = true }
 gpui_platform = { workspace = true, optional = true }
 gpui-component = { workspace = true, optional = true }
 global-hotkey = { workspace = true, optional = true }
-# GPUI's own channel crate: the menu's clicks and the shortcut's presses into GPUI's loop.
 async-channel = { workspace = true, optional = true }
+
+# Linux: GPUI on X11 and on Wayland; the tray as a StatusNotifierItem over D-Bus (tray-icon's `ksni`: no GTK, so no
+# GTK main loop beside GPUI's — the item runs on threads of its own and hands clicks to muda's channel).
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, optional = true, features = ["x11", "wayland"] }
+tray-icon = { workspace = true, optional = true, features = ["ksni"] }
+muda = { workspace = true, optional = true }
+
+# Windows: the tray in the notification area.
+[target.'cfg(target_os = "windows")'.dependencies]
+tray-icon = { workspace = true, optional = true }
+muda = { workspace = true, optional = true }
+
+# Windows: letting the browser take the foreground after the window to choose a file, the size of the notification
+# area's icons, and the program's stderr into its log when the Task Scheduler starts it without a console
+# (src/win32.rs, the program's one module with `unsafe` there).
+# macOS: the application's event loop of the alternative, the system's notifications, the window to choose a file and
+# the yields of activation (src/cocoa.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+# The status item and its menu, for both implementations.
 tray-icon.workspace = true
 muda.workspace = true
 block2.workspace = true

@@ -361,15 +361,21 @@ fn untrust_lowers_exactly_the_projects_writable_only_through_the_folder() {
     assert_eq!(h.class_of(&id(&other)), ("mine".into(), "terminal".into()));
     let journal = h.journal().join("\n");
     assert!(
-        journal.contains(&format!(
-            r#""by":"location-removed:{location_id}","class":["mine","view"]"#
-        )),
+        h.journal_has_detail(
+            &json!({"by": format!("location-removed:{location_id}"), "class": ["mine", "view"]})
+        ),
         "{journal}"
     );
-    assert!(journal.contains(&format!(r#""action":"removed","location":"{location_id}""#)));
-    assert!(journal.contains(&format!(
-        r#""by":"location:{location_id}","class":[null,"mine"]"#
-    )));
+    assert!(
+        h.journal_has_detail(&json!({"action": "removed", "location": location_id})),
+        "{journal}"
+    );
+    assert!(
+        h.journal_has_detail(
+            &json!({"by": format!("location:{location_id}"), "class": [null, "mine"]})
+        ),
+        "{journal}"
+    );
     assert!(
         !journal.contains(work.to_str().unwrap()),
         "a path in the journal"

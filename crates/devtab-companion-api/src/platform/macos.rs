@@ -24,6 +24,8 @@ pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 /// state folder's `bin/`, or the build's `target/<profile>/`): the bundle gives its notifications a name and an icon.
 pub const MENU_BAR_IN_BIN: &str =
     "helpers.noindex/DevTab.Dev Companion.app/Contents/MacOS/devtab-menubar";
+/// Where the menu bar program's icon is, as the person reads it.
+pub const MENU_BAR_PLACE: &str = "menu bar";
 
 /// Folders the system guards from a program in the background (macOS's privacy controls, TCC): the first use of a
 /// file inside them by the supervisor, a launchd agent, asks the person to allow it, or is refused until allowed in

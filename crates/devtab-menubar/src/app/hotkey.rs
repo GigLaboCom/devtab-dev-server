@@ -6,7 +6,8 @@
 //! what needs GPUI or the system: the keystroke the window hears (a *character*: GPUI reports ⇧7 as `&` with Shift
 //! folded in, and [`meaning`] folds it back out) and the registration (a key *position* plus modifier bits:
 //! `global-hotkey` on macOS is Carbon's `RegisterEventHotKey`, which needs no Accessibility permission and is matched
-//! on the physical key, so a person on another layout presses the key they recorded).
+//! on the physical key, so a person on another layout presses the key they recorded; on Windows `RegisterHotKey`; on
+//! Linux a grab of the key on X11's root window — Wayland gives a program none, and the window says so).
 //!
 //! A shortcut the system refused is said so in the settings window and in the menu, never silently dropped.
 //!
@@ -104,8 +105,8 @@ pub enum Registration {
     Refused(String),
     /// Released while the settings window records a new one, so the keys reach the window.
     Paused,
-    /// This process has no registrar: the system refused one.
-    Unavailable,
+    /// This process has no registrar: the system refused one, or the desktop gives a program none (Wayland); why.
+    Unavailable(String),
 }
 
 impl Registration {
@@ -119,17 +120,16 @@ impl Registration {
                  another."
             ),
             Registration::Paused => "Not active while you record a new one.".into(),
-            Registration::Unavailable => {
-                "Not registered: this Mac gave the program no system-wide shortcuts. It is kept and tried at \
-                 the next start."
-                    .into()
+            Registration::Unavailable(why) => {
+                format!("Not registered: {why}. It is kept and tried at the next start.")
             }
         }
     }
 }
 
-/// The registration of the shortcuts, on the main thread: Carbon answers at once, and `global-hotkey`'s manager is
-/// not `Send`. A press comes back on the channel [`Registrar::install`] gave, as the action whose shortcut it was.
+/// The registration of the shortcuts, on the main thread: Carbon and `RegisterHotKey` answer at once (X11's grab
+/// within its thread's next turn), and `global-hotkey`'s manager is not `Send`. A press comes back on the channel
+/// [`Registrar::install`] gave, as the action whose shortcut it was.
 pub struct Registrar {
     manager: GlobalHotKeyManager,
     live: Vec<(ShortcutAction, HotKey)>,
@@ -223,10 +223,13 @@ mod tests {
 
     #[test]
     fn a_press_with_a_modifier_is_a_chord_and_shift_folded_into_a_character_is_unfolded() {
+        // GPUI's `cmd` is the system key on every system (⌘, Super, Win); spelled here as macOS writes it, so the
+        // test reads the same everywhere.
         let Meaning::Chord(chord) = meaning(&stroke("cmd-alt-o")) else {
             panic!("not a chord");
         };
-        assert_eq!(chord.to_string(), "CmdOrCtrl+Alt+O");
+        assert_eq!(chord.spelled_on(System::MacOs), "CmdOrCtrl+Alt+O");
+        assert_eq!(chord.spelled_on(System::Linux), "Alt+Super+O");
         // ⇧⌘7 comes as `&` without Shift.
         let Meaning::Chord(chord) = meaning(&Keystroke {
             modifiers: Modifiers {
@@ -238,7 +241,7 @@ mod tests {
         }) else {
             panic!("not a chord");
         };
-        assert_eq!(chord.to_string(), "CmdOrCtrl+Shift+7");
+        assert_eq!(chord.spelled_on(System::MacOs), "CmdOrCtrl+Shift+7");
     }
 
     #[test]
@@ -272,7 +275,8 @@ mod tests {
             "Ctrl+Alt+Space",
             "Ctrl+Backslash",
         ] {
-            let chord = Hotkey::parse(text).unwrap();
+            // Read as macOS words them: `CmdOrCtrl` with `Ctrl` names one key twice elsewhere.
+            let chord = Hotkey::read(System::MacOs, text).unwrap();
             assert_eq!(meaning(&keystroke(chord)), Meaning::Chord(chord), "{text}");
         }
     }
