@@ -37,9 +37,15 @@ fn xml_escape(s: &str) -> String {
 /// it when this person signs in (`USERDOMAIN\\USERNAME`), in the state folder.
 #[cfg(target_os = "windows")]
 pub fn plist(layout: &Layout, devtabd: &Path) -> String {
-    let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
-        (Ok(domain), Ok(name)) if !domain.is_empty() => format!("{domain}\\{name}"),
-        (_, Ok(name)) => name,
+    // A local account's domain is the computer's name; some sessions (OpenSSH's) report `WORKGROUP` instead, which
+    // the Task Scheduler cannot map to an account.
+    let domain = std::env::var("USERDOMAIN")
+        .ok()
+        .filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case("WORKGROUP"))
+        .or_else(|| std::env::var("COMPUTERNAME").ok());
+    let user = match (domain, std::env::var("USERNAME")) {
+        (Some(domain), Ok(name)) => format!("{domain}\\{name}"),
+        (None, Ok(name)) => name,
         _ => String::new(),
     };
     TASK_TEMPLATE

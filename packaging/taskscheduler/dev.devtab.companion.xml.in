@@ -1,7 +1,7 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <!-- The companion's task in the Task Scheduler (Windows), autostart on: devtabd starts when the person signs in and
      again if it fails, as the launchd agent of packaging/launchd/ does on macOS. Written by `devtab init` and
-     registered with `schtasks /create /xml`; removed by packaging/uninstall-dev.ps1. -->
+     registered with `schtasks /create /xml`; removed by packaging/uninstall-dev.ps1. No XML declaration: schtasks
+     reads a file without one as UTF-8, and refuses one that declares UTF-8. -->
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>DevTab.Dev companion (devtabd)</Description>

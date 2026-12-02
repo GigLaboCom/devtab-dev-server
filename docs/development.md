@@ -19,7 +19,7 @@
 
 ### What depends on the system
 
-The companion is built for macOS today and meant for Linux and Windows later. Everything that depends on the system
+The companion is built for macOS today, and for Linux and Windows on their branches. Everything that depends on the system
 sits behind one boundary, with one implementation per system:
 
 - `crates/devtabd/src/sys/` — the supervisor's calls into the system: `mod.rs` names the interface (peer
@@ -62,6 +62,38 @@ sits behind one boundary, with one implementation per system:
   `accept4`, `SOCK_CLOEXEC`) it may have nothing to do; `[server] git` and `devtab-git` stay as they are.
 A new system is a new file in each of these folders; nothing else should name a system. The server is built from
 source for every system the companion is built for.
+
+#### Windows
+
+Windows 10 22H2 and Windows 11, x64, with the MSVC tools (Visual Studio Build Tools: the "Desktop development with
+C++" workload) and Git for Windows. The same implementation files as above, each with its Windows twin:
+`sys/windows.rs` (and `sys/windows/registry.rs`), `platform/windows.rs`, `devtab-fds/src/windows.rs`; what every unix
+answers alike is in `sys/unix.rs` and `platform/unix.rs`.
+
+- Build and test in a Developer PowerShell or any shell where `cargo` finds the MSVC linker: `cargo build --locked`,
+  `cargo test --locked --workspace`. The tests need Git for Windows's `bash` on `PATH` for the fixture
+  (`$env:PATH = "C:\Program Files\Git\bin;C:\Program Files\Git\usr\bin;$env:PATH"`), and symlinks need the
+  right to make them (an administrator's shell, or developer mode). Tests whose stand-in programs are shell scripts
+  (a browser, a login shell, the service manager) are marked `#[cfg(unix)]`.
+- Development install: `powershell -ExecutionPolicy Bypass -File packaging\install-dev.ps1`, then
+  `devtab init --extension-id <id>`; undo with `packaging\uninstall-dev.ps1`. The state is in
+  `%LOCALAPPDATA%\DevTab.Dev` (`AppData\Local` under the home folder), private by its access list (this user and the
+  system, inherited by everything inside) instead of 0700/0600; `devtab-git.exe` is a hard link to `devtab.exe`.
+- The three sockets are unix sockets (`AF_UNIX`, Windows 10 1803 and later) in `run\`, as on the other systems; the
+  peer is known by its process (`SIO_AF_UNIX_GETPEERPID`) and that process's token: another user is refused, and so
+  is a process below the medium integrity level or in an app container (`peer-not-allowed`).
+- Autostart is a task of the Task Scheduler (`\DevTab.Dev\dev.devtab.companion`, at sign-in, from
+  `packaging/taskscheduler/`), registered by `devtab init` with `schtasks`; the relay and `devtab start` ask
+  `schtasks /run` to start it. The Native Messaging host is one manifest in the state folder, named in each browser's
+  key under `HKCU\Software\…\NativeMessagingHosts`.
+- "Open With" and links: `devtab integrate on open-with|url` writes the person's classes
+  (`HKCU\Software\Classes`: the ProgID `DevTab.Dev.Open`, `Applications\devtab-open.exe`, `OpenWithProgids` of each
+  type, the scheme `devtab`) and `off` removes exactly that; defaults (`UserChoice`) are never touched. The items
+  are folders assembled by `xtask assemble-apps` (`devtab-open.exe` and `devtab-item.txt`).
+- Not on Windows yet: the menu bar program (a tray icon comes later), the Recycle Bin (`file.delete` answers
+  `trash-unavailable`, as on macOS), capturing the environment from a login shell (Windows has none; `SHELL`, when
+  set, still names one), a gentle stop of a child (a job ends at once: no SIGTERM), Authenticode signing and an
+  installer.
 
 Generated, never edited by hand: `docs/commands.md`, `docs/api.md`, `man/`, `completions/`,
 `contract/companion-api-v1/` (`cargo run -p xtask -- gen-docs`; the vectors come from `script/golden`).
