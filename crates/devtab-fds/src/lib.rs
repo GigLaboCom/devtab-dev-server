@@ -28,4 +28,6 @@ pub use macos::{mark_all_above_stderr_close_on_exec, mark_close_on_exec};
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub use windows::{mark_all_above_stderr_close_on_exec, mark_not_inherited};
+pub use windows::{
+    Inheritable, inheritable_handles, mark_all_above_stderr_close_on_exec, mark_not_inherited,
+};
