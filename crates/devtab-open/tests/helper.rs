@@ -165,8 +165,17 @@ fn a_companion_that_is_not_running_is_asked_to_start_as_the_relay_does_then_name
         "{err}"
     );
     let asked = std::fs::read_to_string(dir.0.join("launchctl.log")).unwrap();
+    let start = devtab_companion_api::platform::service_commands(
+        devtab_companion_api::platform::ServiceAction::Start,
+        "dev.devtab.companion",
+        0,
+        "",
+    );
+    // The user id is the home folder's owner: compare what does not depend on it.
+    let want = start[0].join(" ");
+    let (head, tail) = want.split_once("gui/0/").unwrap_or((want.as_str(), ""));
     assert!(
-        asked.starts_with("kickstart gui/") && asked.trim_end().ends_with("/dev.devtab.companion"),
+        asked.starts_with(head) && asked.trim_end().ends_with(tail),
         "{asked}"
     );
 }
