@@ -689,6 +689,10 @@ fn scratch_opened(o: &devtab_companion_api::scratch::ScratchOpened, made: bool) 
         );
     }
     match (&o.problem, o.opened) {
+        (_, true) if o.claimed => {
+            println!("The open DevTab.Dev page shows it.");
+            Ok(())
+        }
         (_, true) => {
             println!("The DevTab.Dev page is opening on it.");
             Ok(())

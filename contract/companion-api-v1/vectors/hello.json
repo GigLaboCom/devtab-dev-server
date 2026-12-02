@@ -10,6 +10,18 @@
     "response": {
       "api": 1,
       "companion": "0.1.0",
+      "events": [
+        "files.changed",
+        "git.changed",
+        "server.restarted",
+        "project.changed",
+        "history.gap",
+        "projects.changed",
+        "open.requested",
+        "companion.paused",
+        "companion.resumed",
+        "scratch.changed"
+      ],
       "limits": {
         "binarySniffBytes": 8192,
         "commitTimeoutMs": 300000,
@@ -121,6 +133,18 @@
     "response": {
       "api": 1,
       "companion": "0.1.0",
+      "events": [
+        "files.changed",
+        "git.changed",
+        "server.restarted",
+        "project.changed",
+        "history.gap",
+        "projects.changed",
+        "open.requested",
+        "companion.paused",
+        "companion.resumed",
+        "scratch.changed"
+      ],
       "limits": {
         "binarySniffBytes": 8192,
         "commitTimeoutMs": 300000,
@@ -271,6 +295,18 @@
     "response": {
       "api": 1,
       "companion": "0.1.0",
+      "events": [
+        "files.changed",
+        "git.changed",
+        "server.restarted",
+        "project.changed",
+        "history.gap",
+        "projects.changed",
+        "open.requested",
+        "companion.paused",
+        "companion.resumed",
+        "scratch.changed"
+      ],
       "limits": {
         "binarySniffBytes": 8192,
         "commitTimeoutMs": 300000,

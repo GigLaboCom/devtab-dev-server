@@ -367,8 +367,12 @@ pub struct ScratchListed {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScratchOpened {
     pub scratch: ScratchListed,
-    /// The page was started on the scratch (`false`: not asked, or it could not be: `problem` says why).
+    /// The page shows the scratch: a connected page claimed it, or the browser was started on it (`false`: not
+    /// asked, or it could not be: `problem` says why).
     pub opened: bool,
+    /// A connected page claimed it (`openFile.claim`, `kind: scratch`): no browser was started.
+    #[serde(default)]
+    pub claimed: bool,
     /// Why the page was not started, when it was asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,

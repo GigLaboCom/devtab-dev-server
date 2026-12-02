@@ -6,7 +6,8 @@
 //! companion's shape is `not-found`; a name or a language against the rules is `invalid-params`); the text's size
 //! (`too-large`); the write rate; free space on the state's volume (`disk-low`); then the folder, one operation at a
 //! time: the scratch is there (`not-found`), the count (`too-many-scratches`), the version (`conflict`). The journal
-//! names the scratch by its id, never its name or text; a write of the text alone leaves no line.
+//! names the scratch by its id, never its name or text; a write of the text alone leaves no line. Each change is
+//! told to every page after the answer (`scratch.changed`, `crate::scratch_events`).
 
 use super::{Call, internal, invalid_field, params, to_value};
 use crate::scratches::{Entry, Refused};
@@ -95,6 +96,13 @@ fn check_room(call: &Call) -> Result<(), ErrorBody> {
 
 fn summary(entry: Entry) -> ScratchSummary {
     entry.summary
+}
+
+/// Tells every page of the scratch (`scratch.changed`) once this call's answer is queued.
+fn tell_after(call: &Call, summary: &ScratchSummary) {
+    let sup = call.sup.clone();
+    let summary = summary.clone();
+    call.after_reply(move || sup.scratch_saw(&summary));
 }
 
 pub fn list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
@@ -212,6 +220,7 @@ pub fn write(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             entry
         }
     };
+    tell_after(call, &made.summary);
     to_value(&summary(made))
 }
 
@@ -229,6 +238,7 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .rename(&p.id, &p.name, p.language.as_deref())
         .map_err(|e| refused(call, e))?;
     call.journal_detail(json!({"scratch": p.id}));
+    tell_after(call, &entry.summary);
     to_value(&summary(entry))
 }
 
@@ -241,5 +251,7 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .delete(&p.id, call.sup.clock.now_ms())
         .map_err(|e| refused(call, e))?;
     call.journal_detail(json!({"scratch": p.id}));
+    let sup = call.sup.clone();
+    call.after_reply(move || sup.scratch_gone(&p.id));
     to_value(&Empty {})
 }

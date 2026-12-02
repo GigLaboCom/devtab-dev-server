@@ -49,6 +49,7 @@ pub fn handle(sup: &Arc<Supervisor>, conn: &Arc<Conn>, frame: ClientFrame) -> Fl
         server,
         platform: crate::sys::PLATFORM.to_owned(),
         methods: sup.offered_methods(),
+        events: devtab_companion_api::events::event_names(),
         limits: sup.limits.announced(),
     }));
     conn.greeted.store(true, Ordering::SeqCst);

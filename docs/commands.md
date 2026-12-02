@@ -1252,14 +1252,15 @@ rules refuse; 4 the companion is not running.
 ```text
 Makes an empty scratch in plain text, or in the language --language names (an id of the page's
 editor: `devtab scratch languages` lists them; another lowercase word is kept too, its file .txt),
-named as the page names a new one (scratch, scratch_1, …), and starts the page on it: the browser
-and profile an opening would start (`devtab browser detect`), at the scratch's address. The menu
-bar's New Scratch… and its shortcut do the same after you chose the language in their window.
-Writing paused (`devtab pause`) does not stop it: you asked. When the browser cannot be started, the
-scratch is made all the same and the message says why.
+named as the page names a new one (scratch, scratch_1, …), and shows it: in the open DevTab.Dev
+page, when one is connected that takes scratches (it has five seconds to take it), else in the page
+started on it — the browser and profile an opening would start (`devtab browser detect`), at the
+scratch's address. The menu bar's New Scratch… and its shortcut do the same after you chose the
+language in their window. Writing paused (`devtab pause`) does not stop it: you asked. When the
+browser cannot be started, the scratch is made all the same and the message says why.
 
-What changes on this machine: a file in the scratches' folder; the browser is started (a new tab of
-the page).
+What changes on this machine: a file in the scratches' folder; the open page shows it, or the
+browser is started (a new tab of the page).
 
 To undo: delete the scratch on the page.
 
@@ -1326,10 +1327,12 @@ Exit codes: 0 done; 4 the companion is not running.
 ### devtab scratch open
 
 ```text
-Starts the page on a scratch (its id from `devtab scratch list`), in the browser and profile an
+Shows a scratch (its id from `devtab scratch list`): in the open DevTab.Dev page, when one is
+connected that takes scratches, else in the page started on it, in the browser and profile an
 opening would start.
 
-What changes on this machine: the browser is started (a new tab of the page); no file changes.
+What changes on this machine: the open page shows it, or the browser is started (a new tab of the
+page); no file changes.
 
 To undo: close the tab.
 

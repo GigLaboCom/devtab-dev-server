@@ -304,7 +304,8 @@ pub fn handle(
                     None,
                     None,
                     json!({"scratch": result["scratch"]["scratch"]["id"],
-                           "language": result["scratch"]["scratch"]["language"], "opened": result["opened"]}),
+                           "language": result["scratch"]["scratch"]["language"], "opened": result["opened"],
+                           "claimed": result["claimed"]}),
                 ));
             }
             ("scratch-new", answer)
@@ -319,7 +320,8 @@ pub fn handle(
                 note = Some((
                     None,
                     None,
-                    json!({"scratch": result["scratch"]["scratch"]["id"], "opened": result["opened"]}),
+                    json!({"scratch": result["scratch"]["scratch"]["id"], "opened": result["opened"],
+                           "claimed": result["claimed"]}),
                 ));
             }
             ("scratch-open", answer)
@@ -530,6 +532,11 @@ fn scratch_dir(sup: &Supervisor, dir: Option<&str>, reset: bool) -> AdminRespons
             warnings
         }
     };
+    if changed {
+        // What moved is told to the pages (a copy across volumes is a new version); the watch follows the folder.
+        sup.rescan_scratches();
+        sup.scratch_events.poke();
+    }
     let now = sup.scratches.dir();
     ok(ScratchDirShown {
         path: now.to_string_lossy().into_owned(),
@@ -638,16 +645,22 @@ fn scratch_list(sup: &Supervisor) -> AdminResponse {
     }
 }
 
-/// Starts the page on a scratch when asked; the scratch stays whatever the browser does.
+/// Shows the scratch when asked: in a connected page that claims scratches, else in the browser started on it
+/// (`Supervisor::show_scratch`); the scratch stays whatever the page or the browser does.
 fn scratch_opened(sup: &Supervisor, entry: crate::scratches::Entry, open: bool) -> ScratchOpened {
-    let started = open.then(|| sup.open_page(Some(&entry.summary.id)));
+    use crate::open_files::ScratchShown;
+    let shown = open.then(|| sup.show_scratch(&entry.summary.id));
+    let (opened, claimed, problem) = match shown {
+        None => (false, false, None),
+        Some(ScratchShown::Claimed) => (true, true, None),
+        Some(ScratchShown::Started(Ok(_))) => (true, false, None),
+        Some(ScratchShown::Started(Err(problem))) => (false, false, Some(problem.sentence())),
+    };
     ScratchOpened {
         scratch: scratch_listed(sup, entry),
-        opened: matches!(started, Some(Ok(_))),
-        problem: match started {
-            Some(Err(problem)) => Some(problem.sentence()),
-            _ => None,
-        },
+        opened,
+        claimed,
+        problem,
     }
 }
 
@@ -671,7 +684,11 @@ fn scratch_new(sup: &Supervisor, open: bool, language: Option<&str>) -> AdminRes
         .scratches
         .create_new(language, limit, sup.clock.now_ms())
     {
-        Ok(entry) => ok(scratch_opened(sup, entry, open)),
+        Ok(entry) => {
+            // Told before the page is asked to show it: the page's copy knows the scratch when the opening comes.
+            sup.scratch_saw(&entry.summary);
+            ok(scratch_opened(sup, entry, open))
+        }
         Err(e) => scratch_refused(e, limit),
     }
 }

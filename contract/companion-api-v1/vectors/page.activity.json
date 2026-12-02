@@ -14,5 +14,24 @@
       "result": {},
       "type": "result"
     }
+  },
+  {
+    "request": {
+      "id": 123,
+      "method": "page.activity",
+      "params": {
+        "focusedAt": 1767225600000,
+        "opens": [
+          "scratch"
+        ],
+        "visible": true
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 123,
+      "result": {},
+      "type": "result"
+    }
   }
 ]

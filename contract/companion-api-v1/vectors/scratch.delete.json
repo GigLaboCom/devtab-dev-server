@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 131,
+      "id": 132,
       "method": "scratch.delete",
       "params": {
         "id": "s_<ID>"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 131,
+      "id": 132,
       "result": {},
       "type": "result"
     }

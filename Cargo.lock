@@ -2119,6 +2119,7 @@ dependencies = [
  "gix",
  "ide-workspace",
  "libc",
+ "notify",
  "ruzstd",
  "serde",
  "serde_json",

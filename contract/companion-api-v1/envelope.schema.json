@@ -712,6 +712,13 @@
             "description": "The companion's version.",
             "type": "string"
           },
+          "events": {
+            "description": "The events this companion sends (`scratch.changed` among them: the page need not ask `scratch.list` on a\ntimer). A companion older than this field sent none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "limits": {
             "$ref": "#/$defs/AnnouncedLimits",
             "description": "Every limit, with the value this companion enforces."
@@ -743,6 +750,7 @@
           "server",
           "platform",
           "methods",
+          "events",
           "limits"
         ],
         "type": "object"

@@ -62,5 +62,31 @@
       "id": 100,
       "type": "error"
     }
+  },
+  {
+    "request": {
+      "id": 134,
+      "method": "openFile.claim",
+      "params": {
+        "token": "<TOKEN>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 134,
+      "result": {
+        "kind": "scratch",
+        "scratch": {
+          "created": 0,
+          "id": "s_<ID>",
+          "language": "rust",
+          "modified": 0,
+          "name": "scratch",
+          "size": 0,
+          "version": "<VERSION>"
+        }
+      },
+      "type": "result"
+    }
   }
 ]

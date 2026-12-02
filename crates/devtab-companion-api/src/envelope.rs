@@ -94,6 +94,9 @@ pub struct Welcome {
     pub platform: String,
     /// The methods this companion offers; the extension hides what is missing.
     pub methods: Vec<String>,
+    /// The events this companion sends (`scratch.changed` among them: the page need not ask `scratch.list` on a
+    /// timer). A companion older than this field sent none.
+    pub events: Vec<String>,
     /// Every limit, with the value this companion enforces.
     pub limits: Box<AnnouncedLimits>,
 }

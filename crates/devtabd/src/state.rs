@@ -111,6 +111,8 @@ pub struct Supervisor {
     pub open_files: crate::open_files::OpenFiles,
     /// The page's scratches on disk (`scratch.*`, `devtab scratch`).
     pub scratches: crate::scratches::Scratches,
+    /// What the pages were last told of the scratches (`scratch.changed`) and the thread watching their folder.
+    pub scratch_events: crate::scratch_events::ScratchEvents,
     /// The pause of writing (`devtab pause`, `companion.pause`; `crate::pause`): the one switch every write looks
     /// at — the dispatcher for the methods of `PAUSED_WRITES`, any other write path through `writes_paused`.
     pause: crate::pause::Pause,
@@ -172,6 +174,7 @@ impl Supervisor {
                 // Only an absolute folder: a hand-edited relative one is not taken (the default is used).
                 config.scratches.dir.clone().filter(|d| d.is_absolute()),
             ),
+            scratch_events: crate::scratch_events::ScratchEvents::default(),
             pause,
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),

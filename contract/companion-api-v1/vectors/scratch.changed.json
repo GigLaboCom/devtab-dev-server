@@ -1,0 +1,72 @@
+[
+  {
+    "event": {
+      "data": {
+        "deleted": false,
+        "id": "s_<ID>",
+        "language": "python",
+        "name": "scratch",
+        "version": "<VERSION>"
+      },
+      "name": "scratch.changed",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "deleted": false,
+        "id": "s_<ID>",
+        "language": "python",
+        "name": "scratch",
+        "version": "<VERSION>"
+      },
+      "name": "scratch.changed",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "deleted": false,
+        "id": "s_<ID>",
+        "language": "markdown",
+        "name": "notes",
+        "version": "<VERSION>"
+      },
+      "name": "scratch.changed",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "deleted": true,
+        "id": "s_<ID>",
+        "language": null,
+        "name": null,
+        "version": null
+      },
+      "name": "scratch.changed",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "deleted": false,
+        "id": "s_<ID>",
+        "language": "rust",
+        "name": "scratch",
+        "version": "<VERSION>"
+      },
+      "name": "scratch.changed",
+      "project": null,
+      "type": "event"
+    }
+  }
+]
