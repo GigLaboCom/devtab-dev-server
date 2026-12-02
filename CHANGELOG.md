@@ -338,3 +338,14 @@
 - New: the menu bar's **New Scratch** (GPUI implementation), from the menu and a second system-wide shortcut,
   ⌃⌥⌘N by default (`new-scratch` in `menubar.toml`), recorded in the Settings window like Open File's; the same
   chord for both works for Open File only, and the window and `devtab menubar status` say so.
+- New: the scratches' folder can be changed (`[scratches] dir` in `config.toml`; the default stays `scratches/` in
+  the state folder): `devtab scratch dir <folder>` and `devtab scratch dir --default` (admin request `scratch-dir`),
+  and **Scratches folder** in the menu bar's Settings window (Choose…, Use the default). Only the person changes it;
+  the page never chooses or sees it. Refused (exit code 3, error `invalid-folder`): a relative path or one with `..`,
+  a missing parent, a symlink, a file, another user's folder, the root, the home folder or a folder holding it, a
+  folder inside the state folder or an added project. Made 0700 when missing; an existing folder keeps its mode. The
+  scratches, their records and the deleted ones move one file at a time (a rename, or across volumes a flushed copy
+  renamed into place before the original goes); what cannot move stays and is named. A folder macOS guards from a
+  program in the background (Desktop, Documents, Downloads, iCloud Drive, cloud storage, `/Volumes`) is accepted with
+  a warning. `devtab scratch path` reads the setting (where it comes from on stderr); `devtab doctor` shows the folder,
+  where it comes from and its warnings.

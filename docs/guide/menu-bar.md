@@ -71,6 +71,14 @@ Settings… opens a small window with the shortcuts of Open File and New Scratch
 - the same keys for both: the first, Open File, gets them; the window says New Scratch does not;
 - Use the default puts ⌃⌥⌘O (or ⌃⌥⌘N) back.
 
+Under the shortcuts, **Scratches folder** — the one setting of the companion's in this window — shows the folder the
+companion keeps the page's scratches in (`~/…`) and whether it is the default or chosen. **Choose…** opens the
+system's window to choose or make a folder; the companion checks it, moves the scratches there and the window says
+how many moved, what stayed where it was, and what to know about the folder (macOS guards Documents, Desktop,
+Downloads and iCloud Drive from a program in the background). **Use the default** goes back. It is `devtab scratch
+dir` with the same request and the same rules ([scratches.md](scratches.md#another-folder)); the setting is the
+companion's `config.toml`, not `menubar.toml`.
+
 The settings are the program's own file, `~/Library/Application Support/DevTab.Dev/menubar.toml` (0600); the
 companion does not read it. `devtab menubar status` shows the shortcuts it sets:
 
@@ -110,7 +118,8 @@ loads it; launchd starts it at every login and again if it fails, not after its 
 The menu bar program talks to the companion only through the command line's socket (`admin.sock`), with the
 requests `devtab` sends: the state (`menu-bar`, every three seconds, read-only and not journaled), `browser-open`,
 `pause`, `resume`, `stop`, for Open File `browser-detect` (which browser to bring in front, read-only) and `open`,
-and for New Scratch `browser-detect` and `scratch-new`. So it can do nothing `devtab` cannot: it adds no project, makes nothing writable,
+for New Scratch `browser-detect` and `scratch-new`, and in the Settings window `scratch-dir` (the scratches'
+folder, shown and changed as `devtab scratch dir` does). So it can do nothing `devtab` cannot: it adds no project, makes nothing writable,
 trusts no folder, allows no push, and answers no confirmation — anything that needs one is done in your terminal. A
 sandboxed program cannot reach the socket, as for `devtab`.
 

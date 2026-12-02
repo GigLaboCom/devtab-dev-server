@@ -29,8 +29,8 @@
 14. [The debug log](logs.md) — what it holds and never holds, reading it (`devtab log tail`), its levels and
     `logging.toml`, `DEVTAB_LOG`, its space, undoing.
 
-15. [Scratches on disk](scratches.md) — where the page keeps its scratches, `devtab scratch new|list|open|path`, the
-    menu bar's New Scratch, editing one in another editor, deleting and taking one back, the limits.
+15. [Scratches on disk](scratches.md) — where the page keeps its scratches, another folder (`devtab scratch dir`),
+    `devtab scratch new|list|open|path`, the menu bar's New Scratch, editing one in another editor, deleting and taking one back, the limits.
 
 16. [The menu bar](menu-bar.md) — the companion's icon, what its menu shows and does, the notifications, turning it
     on and off (`devtab menubar`), what it can never do.

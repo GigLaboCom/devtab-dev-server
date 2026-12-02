@@ -317,6 +317,19 @@ writing is paused; at most 200 scratches of 1 MiB, the general write rate, nothi
 moves the scratch to `scratches/.deleted/` (30 days, at most 200), never deletes it for good at once. Scratches are
 the person's own files: the companion does not look for secrets in them. The journal names a scratch by its id only.
 
+The folder is the default `scratches/` or one the person chose (`[scratches] dir`): only `devtab scratch dir` and
+the menu bar's settings window (the same request on `admin.sock`) change it; the page has no method for it and never
+learns the path. A chosen folder is refused unless it is absolute without `..`, its parent exists (only the last
+folder is made, 0700), it is not a symlink, a file or another user's folder, not the root, the home folder or a
+folder holding it, and not inside the state folder or an added project; it is kept with its parent's symlinks
+resolved, and checked again (a folder, not a symlink, this user's) at every use. Its mode is the person's; the
+files in it are 0600. A change moves each scratch, record and deleted scratch one file at a time — a rename on one
+volume, else a copy into a new temporary file (`O_EXCL`, `O_NOFOLLOW`), flushed and renamed into place before the
+original is removed — never over a file already there; what cannot move stays and is named. The journal records the
+change (where the folder comes from, how many moved), never the folder. A folder macOS guards from a program in the
+background (Desktop, Documents, Downloads, iCloud Drive, cloud storage, other volumes) is accepted with a warning:
+the supervisor may be refused there until the person allows it, and the page then keeps its scratches in the browser.
+
 ## Finder's Open With
 
 "Open With → DevTab.Dev" on a file is the person's own act, like `devtab open`: the file opens editable unless the
@@ -548,13 +561,14 @@ as before.
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
 captured environment and what the person added to it, the permissions to push — a remote's name and a hash of its
 address, the browser settings, whether Open With is on and its file
-types, whether links are on and what they do outside the projects), `integration.json` (what `devtab integrate on`
+types, whether links are on and what they do outside the projects, the scratches' folder when the person chose
+one), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
 stopped links), `pause.json` (only while writing is paused: since when, and whether the terminal or the page paused),
 `server-failures.json` (only once the server failed: how many times in a row, and when last),
 `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and
-languages, and deleted ones for 30 days), `browser.json` (install numbers pages named, and the browser
+languages, and deleted ones for 30 days; in the folder the person chose instead, when there is one), `browser.json` (install numbers pages named, and the browser
 profile folder each was found in), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
 included), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
 and `known.json`: when the companion last watched a project, the gaps, the paths it saw as regular files or as
