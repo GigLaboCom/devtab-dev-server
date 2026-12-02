@@ -38,7 +38,7 @@ pub mod state;
 pub mod sys;
 pub mod upstream;
 
-use crate::clock::{Clock, SystemClock};
+use crate::clock::Clock;
 use crate::config::{Config, ConfigError};
 use crate::server::{EXIT_SERVER_FAILED, Failure, ServerApi, ServerManager};
 use crate::server_git::ServerGitStart;
@@ -97,7 +97,7 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     dirs::prepare(layout).map_err(|e| format!("cannot prepare the state folder: {e}"))?;
     let _lock = dirs::lock(layout).map_err(|e| e.to_string())?;
     let logging = start_logging(layout, echo);
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let clock: Arc<dyn Clock> = clock::for_process();
     let Startup { config, server_git } = startup;
     let (config, config_problem) = match config {
         Ok(c) => (c, None),
@@ -108,7 +108,7 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     let slot: Arc<OnceLock<Weak<Supervisor>>> = Arc::new(OnceLock::new());
     let events_slot = slot.clone();
     let manager = ServerManager::new(
-        server::in_process(layout.server_home()),
+        server::in_process(layout.server_home(), clock.clone()),
         Arc::new(move |window, event| {
             if let Some(sup) = events_slot.get().and_then(Weak::upgrade) {
                 api::events::on_server_event(&sup, window.as_deref(), &event);

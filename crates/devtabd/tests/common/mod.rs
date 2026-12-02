@@ -32,6 +32,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
+/// How long a test waits for what must come — a frame, a process, a file a hook writes: only a guard against a
+/// hang, never a measure of the machine's speed (a test checks what came, and moves a clock instead of waiting
+/// for time to pass).
+pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Polls `ok` until it holds; fails the test after [`PATIENCE`] with `what`.
+pub fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while !ok() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 pub fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -632,10 +646,7 @@ impl Harness {
     }
 
     pub fn recv(&self) -> ServerFrame {
-        let bytes = self
-            .out
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("a frame");
+        let bytes = self.out.recv_timeout(PATIENCE).expect("a frame");
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -946,10 +957,7 @@ impl Page {
     }
 
     pub fn recv(&self) -> ServerFrame {
-        let bytes = self
-            .out
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("a frame");
+        let bytes = self.out.recv_timeout(PATIENCE).expect("a frame");
         serde_json::from_slice(&bytes).unwrap()
     }
 

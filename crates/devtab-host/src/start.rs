@@ -1,14 +1,16 @@
 //! When the supervisor is not running (S15): the relay never starts `devtabd` itself — that process would inherit
 //! Chrome's environment and, likely, its privacy attribution. It asks launchd to start the registered agent
-//! (`launchctl kickstart gui/<uid>/dev.devtab.companion`), at most once in 10 seconds, and waits for the socket.
+//! (`launchctl kickstart gui/<uid>/dev.devtab.companion`), at most once in 10 seconds (of the test clock in a debug
+//! build that is given one), and waits for the socket.
 //! The helper of "Open With" (`devtab-open`) reaches the supervisor the same way, with [`connect`].
 
 use devtab_companion_api::LAUNCHD_LABEL;
 use devtab_companion_api::layout::{Layout, connect_in};
+use devtab_companion_api::test_clock;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// Asks at most once in this many seconds.
 pub const KICKSTART_EVERY_S: u64 = 10;
@@ -24,10 +26,12 @@ pub fn launchctl() -> PathBuf {
     PathBuf::from(devtab_companion_api::platform::SERVICE_MANAGER)
 }
 
+/// The time in seconds: the system clock's, or in a debug build the test clock's that `DEVTAB_TEST_CLOCK` names
+/// (`devtab_companion_api::test_clock`).
 fn now_s() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    test_clock::file_of(std::env::var_os(test_clock::VAR))
+        .map_or_else(test_clock::system_ms, |path| test_clock::read(&path))
+        / 1000
 }
 
 /// Whether a kickstart is allowed now, given the time of the last one.

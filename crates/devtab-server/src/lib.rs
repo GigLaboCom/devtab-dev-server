@@ -180,19 +180,20 @@ pub fn start(
     start_inner(server_home, None, on_end)
 }
 
-/// [`start`], and the server's thread panics `after` it started — for the tests of what the companion does then.
+/// [`start`], and the server's thread panics when `asked` gets a message (never, when its sender is dropped) — for
+/// the tests of what the companion does then.
 #[doc(hidden)]
-pub fn start_panicking_after(
+pub fn start_panicking_when(
     server_home: PathBuf,
-    after: Duration,
+    asked: std::sync::mpsc::Receiver<()>,
     on_end: Box<dyn FnOnce(Ended) + Send>,
 ) -> std::io::Result<Channel> {
-    start_inner(server_home, Some(after), on_end)
+    start_inner(server_home, Some(asked), on_end)
 }
 
 fn start_inner(
     server_home: PathBuf,
-    panic_after: Option<Duration>,
+    panic_when: Option<std::sync::mpsc::Receiver<()>>,
     on_end: Box<dyn FnOnce(Ended) + Send>,
 ) -> std::io::Result<Channel> {
     set_globals(&server_home);
@@ -210,14 +211,24 @@ fn start_inner(
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 runtime.block_on(async move {
                     let served = serve(server_home, reader, writer);
-                    match panic_after {
+                    match panic_when {
                         None => served.await,
-                        Some(after) => tokio::select! {
-                            code = served => code,
-                            () = tokio::time::sleep(after) => {
-                                panic!("a panic of the server's thread asked for by a test")
+                        Some(asked) => {
+                            let asked = async move {
+                                if !matches!(
+                                    tokio::task::spawn_blocking(move || asked.recv()).await,
+                                    Ok(Ok(()))
+                                ) {
+                                    std::future::pending::<()>().await;
+                                }
+                            };
+                            tokio::select! {
+                                code = served => code,
+                                () = asked => {
+                                    panic!("a panic of the server's thread asked for by a test")
+                                }
                             }
-                        },
+                        }
                     }
                 })
             }));

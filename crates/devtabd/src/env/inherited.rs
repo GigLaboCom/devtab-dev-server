@@ -5,9 +5,9 @@
 //!
 //! The supervisor itself reads only from here: `SHELL`, `USER`, `LOGNAME`, `TMPDIR` and `SSH_AUTH_SOCK` for its own
 //! git and the login shell (`env::capture`, `env::compose`), the stand-ins of a debug build (`DEVTAB_CONFIRMER`,
-//! `DEVTAB_REGISTRAR`, `DEVTAB_APPLICATIONS`, `DEVTAB_TEST_PANIC_MS`); and the programs it starts without composing
-//! their environment (a browser, the registrar of a debug build, the confirmer, `lsregister`) get this environment
-//! back ([`restore`]). A supervisor built inside a test, where nothing was kept, reads the process's environment.
+//! `DEVTAB_REGISTRAR`, `DEVTAB_APPLICATIONS`, `DEVTAB_TEST_PANIC_MS`, `DEVTAB_TEST_CLOCK`); and the programs it starts
+//! without composing their environment (a browser, the registrar of a debug build, the confirmer, `lsregister`) get
+//! this environment back ([`restore`]). A supervisor built inside a test, where nothing was kept, reads the process's environment.
 
 use std::ffi::OsString;
 use std::process::Command;

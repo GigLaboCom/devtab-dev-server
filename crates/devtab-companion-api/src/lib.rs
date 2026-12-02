@@ -26,6 +26,7 @@ pub mod methods;
 pub mod open;
 pub mod platform;
 pub mod schema;
+pub mod test_clock;
 
 /// The API version this companion speaks (`hello.api` lists what the extension speaks).
 pub const API_VERSION: u32 = 1;

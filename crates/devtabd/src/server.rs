@@ -6,6 +6,7 @@
 //! ([`ServerManager::set_on_failure`]) and `devtabd` ends with [`EXIT_SERVER_FAILED`], to be started again by
 //! launchd or the relay. Projects are reopened once a day when idle; the server is stopped by closing its input.
 
+use crate::clock::Clock;
 use devtab_companion_api::methods::ServerRunState;
 use devtab_server_client::handshake::{HandshakeError, handshake};
 use devtab_server_client::pin::Pin;
@@ -118,8 +119,8 @@ pub type OnEnd = Box<dyn FnOnce(Failure) + Send>;
 pub type Starter = Box<dyn Fn(OnEnd) -> std::io::Result<Transport> + Send + Sync>;
 
 /// The server inside this process, in the state folder `server_home` (its settings written first). Once per process:
-/// a second start is refused.
-pub fn in_process(server_home: PathBuf) -> Starter {
+/// a second start is refused. `clock` times the panic a debug build's test asks for (`DEVTAB_TEST_PANIC_MS`).
+pub fn in_process(server_home: PathBuf, clock: Arc<dyn Clock>) -> Starter {
     static STARTED: AtomicBool = AtomicBool::new(false);
     Box::new(move |on_end: OnEnd| {
         if STARTED.swap(true, Ordering::SeqCst) {
@@ -136,7 +137,15 @@ pub fn in_process(server_home: PathBuf) -> Starter {
         });
         let channel = match test_panic_after() {
             Some(after) => {
-                devtab_server::start_panicking_after(server_home.clone(), after, on_end)?
+                let (ask, asked) = std::sync::mpsc::channel();
+                let clock = clock.clone();
+                std::thread::Builder::new()
+                    .name("server-test-panic".into())
+                    .spawn(move || {
+                        clock.sleep_ms(after);
+                        let _ = ask.send(());
+                    })?;
+                devtab_server::start_panicking_when(server_home.clone(), asked, on_end)?
             }
             None => devtab_server::start(server_home.clone(), on_end)?,
         };
@@ -148,16 +157,16 @@ pub fn in_process(server_home: PathBuf) -> Starter {
     })
 }
 
-/// A debug build's server panics on its thread this many milliseconds after it started when `DEVTAB_TEST_PANIC_MS`
-/// was in `devtabd`'s environment: for the tests of a failed server.
-fn test_panic_after() -> Option<Duration> {
+/// A debug build's server panics on its thread this many milliseconds of the supervisor's clock after it started
+/// when `DEVTAB_TEST_PANIC_MS` was in `devtabd`'s environment: for the tests of a failed server (with
+/// `DEVTAB_TEST_CLOCK`, when the test moves the time).
+fn test_panic_after() -> Option<u64> {
     if !cfg!(debug_assertions) {
         return None;
     }
     crate::env::inherited::var("DEVTAB_TEST_PANIC_MS")?
         .parse()
         .ok()
-        .map(Duration::from_millis)
 }
 
 type EventFn = Arc<dyn Fn(Option<String>, Value) + Send + Sync>;
@@ -217,6 +226,12 @@ impl ServerManager {
     /// Other limits than [`COMMAND_TIMEOUT`] and [`ANSWER_LIMIT`] (the tests of a server that hangs).
     pub fn set_limits(&self, command: Duration, answer: Duration) {
         *lock(&self.limits) = (command, answer);
+    }
+
+    /// Whether the check after a command that timed out still waits for the server's answer: a test waits for it to
+    /// end before it says that nothing failed.
+    pub fn watching(&self) -> bool {
+        self.watching.load(Ordering::SeqCst)
     }
 
     fn set_status(&self, state: ServerRunState, version: Option<String>, problem: Option<String>) {
@@ -499,23 +514,28 @@ mod tests {
     ) {
         let ended = Arc::new(Mutex::new(None));
         let manager = ServerManager::new(stand_in(then, ended.clone()), Arc::new(|_, _| {}));
-        manager.set_limits(Duration::from_millis(200), Duration::from_millis(500));
+        // A command the stand-in never answers times out at once; the check after it waits as long as a test
+        // allows for an answer that comes (a server that answers nothing is given a short one by its test).
+        manager.set_limits(Duration::from_millis(200), PATIENCE);
         let (tx, failures) = mpsc::channel();
         let tx = Mutex::new(tx);
         manager.set_on_failure(Box::new(move |f| {
             let _ = tx.lock().unwrap().send(f);
         }));
         manager.start();
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while manager.status().state != ServerRunState::Running {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{:?}",
-                manager.status()
-            );
+        wait_until(|| manager.status().state == ServerRunState::Running);
+        (manager, ended, failures)
+    }
+
+    /// A guard against a hang only, never a measure of speed.
+    const PATIENCE: Duration = Duration::from_secs(120);
+
+    fn wait_until(ok: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + PATIENCE;
+        while !ok() {
+            assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
         }
-        (manager, ended, failures)
     }
 
     #[test]
@@ -524,19 +544,18 @@ mod tests {
         let manager =
             ServerManager::new(stand_in(Then::HangOnCommands, ended), Arc::new(|_, _| {}));
         let (release, pause) = mpsc::channel::<()>();
+        let (in_pause, pausing) = mpsc::channel::<()>();
         manager.start_after(move || {
+            let _ = in_pause.send(());
             let _ = pause.recv();
         });
-        std::thread::sleep(Duration::from_millis(300));
+        // Inside the pause, however long the thread took to get there.
+        pausing.recv().unwrap();
         assert_eq!(manager.status().state, ServerRunState::Restarting);
         let w = Window::for_project("p_abcdefgh23").unwrap();
         assert_eq!(manager.invoke(&w, &a_command()), Err(ServerError::Closed));
         release.send(()).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while manager.status().state != ServerRunState::Running {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_until(|| manager.status().state == ServerRunState::Running);
         manager.stop();
     }
 
@@ -549,7 +568,9 @@ mod tests {
         let (manager, _ended, failures) = manager(Then::HangOnCommands);
         let w = Window::for_project("p_abcdefgh23").unwrap();
         assert_eq!(manager.invoke(&w, &a_command()), Err(ServerError::Timeout));
-        assert!(failures.recv_timeout(Duration::from_secs(2)).is_err());
+        // The check that followed got its answer: nothing failed.
+        wait_until(|| !manager.watching());
+        assert!(failures.try_recv().is_err());
         assert_eq!(manager.status().state, ServerRunState::Running);
         manager.stop();
     }
@@ -557,17 +578,15 @@ mod tests {
     #[test]
     fn a_server_that_stops_answering_fails_once() {
         let (manager, _ended, failures) = manager(Then::HangOnEverything);
+        // Nothing will answer the check: it may give up at once.
+        manager.set_limits(Duration::from_millis(200), Duration::from_millis(200));
         let w = Window::for_project("p_abcdefgh23").unwrap();
         assert_eq!(manager.invoke(&w, &a_command()), Err(ServerError::Timeout));
-        assert_eq!(
-            failures.recv_timeout(Duration::from_secs(5)),
-            Ok(Failure::Unresponsive)
-        );
+        assert_eq!(failures.recv_timeout(PATIENCE), Ok(Failure::Unresponsive));
+        // Refused before it reaches the server, so no second check, no second failure.
         assert_eq!(manager.invoke(&w, &a_command()), Err(ServerError::Closed));
-        assert!(
-            failures.recv_timeout(Duration::from_secs(2)).is_err(),
-            "once"
-        );
+        assert!(!manager.watching());
+        assert!(failures.try_recv().is_err(), "once");
         let status = manager.status();
         assert_eq!(status.state, ServerRunState::Restarting);
         assert_eq!(
@@ -581,13 +600,12 @@ mod tests {
         let (_first, ended, failures) = manager(Then::HangOnCommands);
         let on_end = ended.lock().unwrap().take().unwrap();
         on_end(Failure::Panicked);
-        assert_eq!(
-            failures.recv_timeout(Duration::from_secs(5)),
-            Ok(Failure::Panicked)
-        );
-        let (manager, _ended, failures) = self::manager(Then::HangOnCommands);
+        assert_eq!(failures.try_recv(), Ok(Failure::Panicked));
+        let (manager, ended, failures) = self::manager(Then::HangOnCommands);
         manager.stop();
-        assert!(failures.recv_timeout(Duration::from_secs(2)).is_err());
+        // Once the stand-in told its end: not a failure.
+        wait_until(|| ended.lock().unwrap().is_none());
+        assert!(failures.try_recv().is_err());
         drop(manager);
         assert_eq!(Failure::Panicked.code(), "server-panicked");
         assert_eq!(

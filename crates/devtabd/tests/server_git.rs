@@ -163,11 +163,11 @@ fn child(way: &str, dir: &Path, time: bool) {
     }
 
     let manager = ServerManager::new(
-        devtabd::server::in_process(layout.server_home()),
+        devtabd::server::in_process(layout.server_home(), Arc::new(devtabd::clock::SystemClock)),
         Arc::new(|_, _| {}),
     );
     manager.start();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + common::PATIENCE;
     while manager.status().state != ServerRunState::Running {
         assert!(Instant::now() < deadline, "{:?}", manager.status());
         std::thread::sleep(Duration::from_millis(20));
