@@ -84,6 +84,15 @@ fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
                         json!("f_<ID>")
                     }
                     ("openedAt", Value::Number(_)) => json!(0),
+                    // The vectors were taken on macOS: a sentence that names the system's file manager names
+                    // Finder there.
+                    ("message", Value::String(s)) => json!(
+                        s.replace(
+                            devtab_companion_api::platform::OPEN_WITH_MENU,
+                            "Finder's Open With"
+                        )
+                        .replace(devtab_companion_api::platform::FILE_MANAGER, "Finder")
+                    ),
                     // The vectors were taken on macOS; `welcome.platform` names the system the companion runs on.
                     ("platform", Value::String(s)) if s == devtabd::sys::PLATFORM => json!("macos"),
                     (_, other) => normalise(other),

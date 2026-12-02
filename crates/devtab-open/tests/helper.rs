@@ -10,7 +10,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(target_os = "macos")]
 const PLIST: &str = include_str!("../../../packaging/app/open/Info.plist.in");
+#[cfg(target_os = "macos")]
 const LINK_PLIST: &str = include_str!("../../../packaging/app/link/Info.plist.in");
 
 /// A folder under the repository's ignored `.state/test-tmp/`, removed when dropped.
@@ -200,6 +202,7 @@ fn a_link_is_handed_over_like_a_file_and_named_when_the_companion_is_down() {
 }
 
 /// The bundle's `Info.plist` as `plutil` reads it.
+#[cfg(target_os = "macos")]
 fn plist(dir: &TempDir, text: &str) -> serde_json::Value {
     let file = dir.0.join("Info.plist");
     std::fs::write(&file, text.replace("@VERSION@", env!("CARGO_PKG_VERSION"))).unwrap();
@@ -216,6 +219,7 @@ fn plist(dir: &TempDir, text: &str) -> serde_json::Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn the_bundle_of_links_declares_only_the_scheme_and_no_dock_icon() {
     assert!(
@@ -242,6 +246,7 @@ fn the_bundle_of_links_declares_only_the_scheme_and_no_dock_icon() {
     );
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn the_bundle_declares_text_and_source_files_with_the_rank_alternate_and_no_dock_icon() {
     assert!(
@@ -290,4 +295,62 @@ fn the_bundle_declares_text_and_source_files_with_the_rank_alternate_and_no_dock
     ] {
         assert!(!utis.contains(&broad), "{broad}");
     }
+}
+
+/// Linux: the keys of a desktop entry's group `[Desktop Entry]`.
+#[cfg(target_os = "linux")]
+fn entry(text: &str) -> std::collections::BTreeMap<String, String> {
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("[Desktop Entry]"));
+    lines
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let (k, v) = l.split_once('=').unwrap();
+            (k.to_owned(), v.to_owned())
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_entry_of_links_declares_only_the_scheme_and_shows_in_no_menu() {
+    let e = entry(include_str!("../../../packaging/desktop/link.desktop.in"));
+    assert_eq!(e["X-DevTab-Id"], "dev.devtab.link");
+    assert_eq!(e["Type"], "Application");
+    // One URL, one argument, after `--`.
+    assert_eq!(e["Exec"], "devtab-open --url -- %u");
+    // The scheme only: no file type, so it is never in the file manager's Open With.
+    assert_eq!(e["MimeType"], "x-scheme-handler/devtab;");
+    assert_eq!(e["NoDisplay"], "true");
+    assert_eq!(e["Terminal"], "false");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_entry_of_open_with_declares_text_and_source_files_and_no_scheme() {
+    let e = entry(include_str!("../../../packaging/desktop/open.desktop.in"));
+    assert_eq!(e["X-DevTab-Id"], "dev.devtab.open");
+    // One file, one argument, after `--`.
+    assert_eq!(e["Exec"], "devtab-open --file -- %f");
+    let types: Vec<&str> = e["MimeType"].split(';').filter(|t| !t.is_empty()).collect();
+    for t in [
+        "text/plain",
+        "text/markdown",
+        "application/json",
+        "text/x-rust",
+        "text/x-python",
+    ] {
+        assert!(types.contains(&t), "{t}");
+    }
+    // Documents only: no scheme here (links are an entry of their own), and nothing that is not text or source.
+    assert!(
+        types.iter().all(|t| !t.starts_with("x-scheme-handler/")),
+        "{types:?}"
+    );
+    assert!(
+        types
+            .iter()
+            .all(|t| t.starts_with("text/") || t.starts_with("application/"))
+    );
+    assert_eq!(e["NoDisplay"], "true");
 }
