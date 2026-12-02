@@ -1,6 +1,6 @@
 //! Everything the supervisor needs from the operating system, behind one boundary. The companion is built for macOS
-//! today and is meant for Linux and Windows later: the rest of the supervisor uses only the names this module
-//! exports, and each system has one implementation file — `macos.rs` now. The implementation is the supervisor's only
+//! and Linux and is meant for Windows later: the rest of the supervisor uses only the names this module exports, and
+//! each system has one implementation file — `macos.rs` and `linux.rs`. The implementation is the supervisor's only
 //! module with `unsafe` code; the sweep of descriptors it makes in a child before exec is the crate `devtab-fds`'s,
 //! which `devtab-git` (the server's git) shares.
 //!
@@ -25,13 +25,17 @@
 //! | `launch`, `notify`, `take_notifications`, `recorded_notifications` | starting a browser; telling the person (on macOS through the menu bar program's bundle, which takes the messages with `menu-bar`) |
 //! | `integration`, [`Registrar`] | the system's entries ("Open With", links): the helpers' items, where `devtab integrate on` puts them, the registrar that tells the system about them and lists who else claims the companion's scheme |
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 compile_error!(
-    "the companion has a system implementation for macOS only: add one in crates/devtabd/src/sys/ for this system"
+    "the companion has a system implementation for macOS and Linux only: add one in crates/devtabd/src/sys/ for this system"
 );
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+use linux as imp;
 #[cfg(target_os = "macos")]
 use macos as imp;
 
