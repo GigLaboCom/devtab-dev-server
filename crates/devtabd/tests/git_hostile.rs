@@ -122,6 +122,10 @@ fn hostile(dir: &Path, root: &Path, marks: &Path) {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "Git for Windows does not run a script named in core.fsmonitor, so the control run proves nothing"
+)]
 fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
     let binary = common::test_server();
     let dir = TempDir::new("hostile");

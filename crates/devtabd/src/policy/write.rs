@@ -238,7 +238,7 @@ impl WriteRules<'_> {
         if !base.is_dir() {
             return Err(invalid_name("a folder on the way is a file"));
         }
-        let base_rel = inner.to_str().ok_or_else(not_found)?.to_owned();
+        let base_rel = super::paths::rel_text(inner).ok_or_else(not_found)?;
         let rest = &segments[existing_depth..];
         let abs = rest.iter().fold(base.clone(), |p, s| p.join(s));
         let rel_new = rest.iter().fold(base_rel, |p, s| join(&p, s));

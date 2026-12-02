@@ -105,9 +105,10 @@ pub fn escape_all(text: &str) -> String {
 #[allow(clippy::too_many_lines)]
 pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt, NotShown> {
     let path = show_path(&subject.display_path)?;
+    // On Windows a path outside the home folder is shown with `\`.
     let last = subject
         .display_path
-        .rsplit('/')
+        .rsplit(|c| c == '/' || (cfg!(windows) && c == '\\'))
         .next()
         .unwrap_or_default()
         .to_owned();

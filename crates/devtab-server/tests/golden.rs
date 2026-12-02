@@ -250,6 +250,10 @@ fn result_or_error(r: Result<Value, devtab_server_client::ServerError>) -> Value
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the golden answers were taken on macOS; Windows needs its own (script/golden)"
+)]
 fn golden_answers_of_the_pinned_server() {
     golden_answers(false);
 }
@@ -257,6 +261,10 @@ fn golden_answers_of_the_pinned_server() {
 /// The same answers, byte for byte, when the server runs git through `devtab-git` (`[server] git`'s default, D52):
 /// what git prints reaches the server unchanged. Never writes the answers.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the golden answers were taken on macOS; Windows needs its own (script/golden)"
+)]
 fn golden_answers_of_the_pinned_server_with_git_through_devtab_git() {
     if std::env::var_os("DEVTAB_UPDATE_GOLDEN").is_some() {
         eprintln!("SKIPPED while the answers are taken again: compared after");
@@ -621,6 +629,10 @@ fn the_restricted_server_refuses_git_writes_and_snapshots_symlink_targets() {
 /// `doc_edit`, `doc_save`) with the settings the companion gives its server, in `tests/golden/<version>-writes/`.
 /// Also: a save keeps CRLF, and a character the encoding cannot hold is refused with nothing written.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the golden answers were taken on macOS; Windows needs its own (script/golden)"
+)]
 fn golden_answers_of_the_writes() {
     let binary = server();
     let (_keep, dir, repo) = scratch("golden-writes");

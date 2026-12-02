@@ -124,6 +124,14 @@ pub struct Resolved {
     pub canonical_rel: String,
 }
 
+/// A relative path inside a project as the page's API writes it: segments separated by `/` (on Windows too).
+pub fn rel_text(inner: &Path) -> Option<String> {
+    #[cfg(windows)]
+    return inner.to_str().map(|s| s.replace('\\', "/"));
+    #[cfg(not(windows))]
+    inner.to_str().map(ToOwned::to_owned)
+}
+
 /// Whether any segment of a relative path folds to `.git`.
 pub fn has_git_segment(rel: &Path) -> bool {
     rel.components()
@@ -149,7 +157,7 @@ fn contained(root: &Path, canonical: &Path) -> Result<Resolved, ErrorBody> {
     if has_git_segment(inner) {
         return Err(protected_git());
     }
-    let canonical_rel = inner.to_str().ok_or_else(not_found)?.to_owned();
+    let canonical_rel = rel_text(inner).ok_or_else(not_found)?;
     let abs = AbsPath::new(canonical.to_path_buf()).ok_or_else(not_found)?;
     Ok(Resolved { abs, canonical_rel })
 }
