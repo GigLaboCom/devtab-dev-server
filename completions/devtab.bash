@@ -373,6 +373,9 @@ _devtab() {
             devtab__subcmd__help__subcmd__menubar,status)
                 cmd="devtab__subcmd__help__subcmd__menubar__subcmd__status"
                 ;;
+            devtab__subcmd__help__subcmd__scratch,dir)
+                cmd="devtab__subcmd__help__subcmd__scratch__subcmd__dir"
+                ;;
             devtab__subcmd__help__subcmd__scratch,list)
                 cmd="devtab__subcmd__help__subcmd__scratch__subcmd__list"
                 ;;
@@ -517,6 +520,9 @@ _devtab() {
             devtab__subcmd__menubar__subcmd__help,status)
                 cmd="devtab__subcmd__menubar__subcmd__help__subcmd__status"
                 ;;
+            devtab__subcmd__scratch,dir)
+                cmd="devtab__subcmd__scratch__subcmd__dir"
+                ;;
             devtab__subcmd__scratch,help)
                 cmd="devtab__subcmd__scratch__subcmd__help"
                 ;;
@@ -531,6 +537,9 @@ _devtab() {
                 ;;
             devtab__subcmd__scratch,path)
                 cmd="devtab__subcmd__scratch__subcmd__path"
+                ;;
+            devtab__subcmd__scratch__subcmd__help,dir)
+                cmd="devtab__subcmd__scratch__subcmd__help__subcmd__dir"
                 ;;
             devtab__subcmd__scratch__subcmd__help,help)
                 cmd="devtab__subcmd__scratch__subcmd__help__subcmd__help"
@@ -1854,8 +1863,22 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__scratch)
-            opts="new list open path"
+            opts="new list open path dir"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__scratch__subcmd__dir)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -2930,7 +2953,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__scratch)
-            opts="-h --help new list open path help"
+            opts="-h --help new list open path dir help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2943,9 +2966,37 @@ _devtab() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
-        devtab__subcmd__scratch__subcmd__help)
-            opts="new list open path help"
+        devtab__subcmd__scratch__subcmd__dir)
+            opts="-h --default --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__scratch__subcmd__help)
+            opts="new list open path dir help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__scratch__subcmd__help__subcmd__dir)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi

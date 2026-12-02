@@ -386,6 +386,19 @@ pub enum ScratchCommand {
     Open(ScratchOpenArgs),
     #[command(about = h::SCRATCH_PATH_ABOUT, long_about = h::SCRATCH_PATH_LONG, after_long_help = h::SCRATCH_PATH_AFTER)]
     Path,
+    #[command(about = h::SCRATCH_DIR_ABOUT, long_about = h::SCRATCH_DIR_LONG, after_long_help = h::SCRATCH_DIR_AFTER)]
+    Dir(ScratchDirArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ScratchDirArgs {
+    /// The folder to keep the scratches in (made 0700 if it is not there; its parent must be); without it and
+    /// without --default, print the folder in effect
+    #[arg(value_name = "FOLDER", conflicts_with = "default")]
+    pub folder: Option<PathBuf>,
+    /// Go back to the default folder, in the companion's state folder
+    #[arg(long)]
+    pub default: bool,
 }
 
 #[derive(Debug, Args)]

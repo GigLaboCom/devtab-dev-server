@@ -635,8 +635,132 @@ fn scratches_from_the_command_line() {
     let doctor = text(&h.devtab(&["doctor"], &h.home()));
     assert!(doctor.contains("ok    scratches folder: 700"), "{doctor}");
     assert!(
+        doctor.contains("ok    scratches folder: 700, the default: ~/Library/Application Support/DevTab.Dev/scratches"),
+        "{doctor}"
+    );
+    assert!(
         doctor.contains("ok    scratches: 2 of at most 200 on disk"),
         "{doctor}"
+    );
+}
+
+#[test]
+fn the_scratches_folder_is_changed_only_by_the_person_and_the_scratches_move_with_it() {
+    let h = Home::new("scratch-dir");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    for _ in 0..2 {
+        assert!(
+            h.devtab(&["scratch", "new", "--no-open"], &h.home())
+                .status
+                .success()
+        );
+    }
+    let shown = text(&h.devtab(&["scratch", "dir"], &h.home()));
+    assert!(
+        shown.contains(
+            "Scratches folder: ~/Library/Application Support/DevTab.Dev/scratches (the default)."
+        ),
+        "{shown}"
+    );
+    // Refused: a symlink, inside an added project, another user's folder, the home folder; nothing changes.
+    let project = h.home().join("code/p");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    assert!(
+        h.devtab(&["add", project.to_str().unwrap()], &h.home())
+            .status
+            .success()
+    );
+    let real = h.home().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, h.home().join("link")).unwrap();
+    for (folder, says) in [
+        ("link", "is a symlink"),
+        ("code/p/scratches", "inside the added project ~/code/p"),
+        (".", "not the root, your home folder"),
+        ("missing/scratches", "is not there: make it first"),
+    ] {
+        let refused = h.devtab(&["scratch", "dir", folder], &h.home());
+        assert_eq!(
+            refused.status.code(),
+            Some(3),
+            "{folder}: {}",
+            text(&refused)
+        );
+        assert!(
+            text(&refused).contains(says),
+            "{folder}: {}",
+            text(&refused)
+        );
+    }
+    let theirs = h.devtab(&["scratch", "dir", "/usr/share"], &h.home());
+    assert_eq!(theirs.status.code(), Some(3), "{}", text(&theirs));
+    assert!(text(&theirs).contains("another user"), "{}", text(&theirs));
+    assert!(!h.home().join("missing").exists());
+    // A folder of its own, relative to the current folder: made 0700, the scratches moved there.
+    let changed = h.devtab(&["scratch", "dir", "scratches"], &h.home());
+    assert!(changed.status.success(), "{}", text(&changed));
+    let changed = text(&changed);
+    assert!(
+        changed.contains("Scratches folder: ~/scratches (set in config.toml, [scratches] dir).")
+            && changed.contains("Moved 2 scratches there."),
+        "{changed}"
+    );
+    let chosen = h.home().join("scratches");
+    assert_eq!(
+        std::fs::symlink_metadata(&chosen)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    let path = h.devtab(&["scratch", "path"], &h.home());
+    assert_eq!(
+        String::from_utf8_lossy(&path.stdout).trim(),
+        chosen.to_str().unwrap()
+    );
+    assert!(
+        String::from_utf8_lossy(&path.stderr).contains("set in config.toml, [scratches] dir"),
+        "{}",
+        text(&path)
+    );
+    let list = text(&h.devtab(&["scratch", "list"], &h.home()));
+    assert_eq!(list.matches("~/scratches/s_").count(), 2, "{list}");
+    let doctor = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(
+        doctor.contains(
+            "ok    scratches folder: 700, set in config.toml, [scratches] dir: ~/scratches"
+        ) && doctor.contains("ok    scratches: 2 of at most 200 on disk"),
+        "{doctor}"
+    );
+    // Documents: accepted, with the system's guard said.
+    std::fs::create_dir_all(h.home().join("Documents")).unwrap();
+    let guarded = h.devtab(&["scratch", "dir", "Documents/scratches"], &h.home());
+    assert!(guarded.status.success(), "{}", text(&guarded));
+    assert!(
+        String::from_utf8_lossy(&guarded.stderr)
+            .contains("warning: the folder is in the Documents folder"),
+        "{}",
+        text(&guarded)
+    );
+    // Back to the default: they move back, the setting goes.
+    let back = text(&h.devtab(&["scratch", "dir", "--default"], &h.home()));
+    assert!(
+        back.contains("(the default).") && back.contains("Moved 2 scratches there."),
+        "{back}"
+    );
+    let path = h.devtab(&["scratch", "path"], &h.home());
+    assert_eq!(
+        String::from_utf8_lossy(&path.stdout).trim(),
+        h.state().join("scratches").to_str().unwrap()
+    );
+    let config = std::fs::read_to_string(h.state().join("config.toml")).unwrap();
+    assert!(!config.contains("[scratches]"), "{config}");
+    // The journal says what changed, never the folder.
+    let journal = text(&h.devtab(&["journal"], &h.home()));
+    assert!(
+        journal.contains("scratch-dir") && !journal.contains("Documents"),
+        "{journal}"
     );
 }
 

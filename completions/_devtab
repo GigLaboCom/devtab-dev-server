@@ -378,6 +378,14 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(dir)
+_arguments "${_arguments_options[@]}" : \
+'--default[Go back to the default folder, in the companion'\''s state folder]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::folder -- The folder to keep the scratches in (made 0700 if it is not there; its parent must be); without it and without --default, print the folder in effect:_files' \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_devtab__subcmd__scratch__subcmd__help_commands" \
@@ -403,6 +411,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (path)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(dir)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1141,6 +1153,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(dir)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
         esac
     ;;
 esac
@@ -1398,7 +1414,7 @@ _devtab_commands() {
 'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
-'scratch:The scratches the page keeps on disk\: make one and open the page on it, list them, find their folder' \
+'scratch:The scratches the page keeps on disk\: make one and open the page on it, list them, find or change their folder' \
 'secrets:Which file names are secrets\: the built-in list, your own patterns, and names that are not secrets' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
@@ -1645,7 +1661,7 @@ _devtab__subcmd__help_commands() {
 'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
-'scratch:The scratches the page keeps on disk\: make one and open the page on it, list them, find their folder' \
+'scratch:The scratches the page keeps on disk\: make one and open the page on it, list them, find or change their folder' \
 'secrets:Which file names are secrets\: the built-in list, your own patterns, and names that are not secrets' \
 'browser:The browser \`devtab open\` starts when no DevTab.Dev page is open\: find it, set it, show it' \
 'integrate:How the companion meets your system\: Finder'\''s Open With, links devtab\://, and what happens when no DevTab.Dev page is open' \
@@ -1963,8 +1979,14 @@ _devtab__subcmd__help__subcmd__scratch_commands() {
 'list:List the scratches on disk with their files' \
 'open:Open the page on a scratch, by its id' \
 'path:Print the scratches'\'' folder' \
+'dir:Keep the scratches in another folder, or back in the default one' \
     )
     _describe -t commands 'devtab help scratch commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__scratch__subcmd__dir_commands] )) ||
+_devtab__subcmd__help__subcmd__scratch__subcmd__dir_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help scratch dir commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__scratch__subcmd__list_commands] )) ||
 _devtab__subcmd__help__subcmd__scratch__subcmd__list_commands() {
@@ -2382,9 +2404,15 @@ _devtab__subcmd__scratch_commands() {
 'list:List the scratches on disk with their files' \
 'open:Open the page on a scratch, by its id' \
 'path:Print the scratches'\'' folder' \
+'dir:Keep the scratches in another folder, or back in the default one' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab scratch commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__scratch__subcmd__dir_commands] )) ||
+_devtab__subcmd__scratch__subcmd__dir_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab scratch dir commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__scratch__subcmd__help_commands] )) ||
 _devtab__subcmd__scratch__subcmd__help_commands() {
@@ -2393,9 +2421,15 @@ _devtab__subcmd__scratch__subcmd__help_commands() {
 'list:List the scratches on disk with their files' \
 'open:Open the page on a scratch, by its id' \
 'path:Print the scratches'\'' folder' \
+'dir:Keep the scratches in another folder, or back in the default one' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab scratch help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__scratch__subcmd__help__subcmd__dir_commands] )) ||
+_devtab__subcmd__scratch__subcmd__help__subcmd__dir_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab scratch help dir commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__scratch__subcmd__help__subcmd__help_commands] )) ||
 _devtab__subcmd__scratch__subcmd__help__subcmd__help_commands() {

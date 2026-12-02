@@ -1,6 +1,7 @@
-Prints the folder the companion keeps the page's scratches in, without asking the companion. A
-scratch edited there in another editor gets a new version: the page sees the change and does not
-write over it. Changes nothing.
+Prints the folder the companion keeps the page's scratches in, without asking the companion: the one
+config.toml names ([scratches] dir, set by `devtab scratch dir`), else the default. Where it comes
+from goes to stderr, so the folder alone is what a script reads. A scratch edited there in another
+editor gets a new version: the page sees the change and does not write over it. Changes nothing.
 
 Usage: devtab scratch path
 

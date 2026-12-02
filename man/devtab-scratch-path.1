@@ -6,7 +6,7 @@ devtab\-scratch\-path \- Print the scratches\*(Aq folder
 .SH SYNOPSIS
 \fBdevtab scratch path\fR [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Prints the folder the companion keeps the page\*(Aqs scratches in, without asking the companion. A scratch edited there in another editor gets a new version: the page sees the change and does not write over it. Changes nothing.
+Prints the folder the companion keeps the page\*(Aqs scratches in, without asking the companion: the one config.toml names ([scratches] dir, set by `devtab scratch dir`), else the default. Where it comes from goes to stderr, so the folder alone is what a script reads. A scratch edited there in another editor gets a new version: the page sees the change and does not write over it. Changes nothing.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR

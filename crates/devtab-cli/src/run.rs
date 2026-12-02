@@ -5,8 +5,9 @@ use crate::cli::{
     DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
     HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
     JournalArgs, LogArgs, MenubarArgs, MenubarCommand, OpenArgs, PushAllowArgs, PushForgetArgs,
-    ReadOnlyArgs, RemoveArgs, ScratchArgs, ScratchCommand, SecretsArgs, SecretsCommand, ServerArgs,
-    ServerCommand, ServerGitMode, Shell, StatusArgs, TrustArgs, UntrustArgs, WhenClosedChoice,
+    ReadOnlyArgs, RemoveArgs, ScratchArgs, ScratchCommand, ScratchDirArgs, SecretsArgs,
+    SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs, TrustArgs,
+    UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -96,6 +97,7 @@ pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
                         | "confirmation-busy"
                         | "rate-limited"
                         | "protected-path"
+                        | "invalid-folder"
                 ) {
                     EXIT_REFUSED
                 } else {
@@ -701,9 +703,13 @@ fn scratch(layout: &Layout, a: &ScratchArgs) -> Done {
     use devtab_companion_api::scratch::{ScratchListed, ScratchOpened};
     match &a.command {
         ScratchCommand::Path => {
-            println!("{}", layout.scratches().display());
+            // What config.toml names: the companion takes the same at its start and writes it at each change.
+            let (dir, source) = devtab_companion_api::scratch::configured_dir(layout);
+            println!("{}", dir.display());
+            eprintln!("({}; `devtab scratch dir` changes it)", source.words());
             Ok(())
         }
+        ScratchCommand::Dir(d) => scratch_dir(layout, d),
         ScratchCommand::List => {
             let list: Vec<ScratchListed> = parse(admin(layout, &AdminRequest::ScratchList)?)?;
             if list.is_empty() {
@@ -740,6 +746,74 @@ fn scratch(layout: &Layout, a: &ScratchArgs) -> Done {
             scratch_opened(&opened, false)
         }
     }
+}
+
+/// `path` absolute from the current folder, with `.` and `..` taken out by the names alone (no symlink is followed
+/// here: the companion checks what it gets).
+fn plain_absolute(path: &Path) -> Result<PathBuf, Fail> {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in absolute(path)?.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
+/// `devtab scratch dir [<folder> | --default]`.
+fn scratch_dir(layout: &Layout, a: &ScratchDirArgs) -> Done {
+    use devtab_companion_api::scratch::ScratchDirShown;
+    let dir = match &a.folder {
+        Some(folder) => Some(plain_absolute(folder)?.to_string_lossy().into_owned()),
+        None => None,
+    };
+    let shown: ScratchDirShown = parse(admin(
+        layout,
+        &AdminRequest::ScratchDir {
+            dir,
+            reset: a.default,
+        },
+    )?)?;
+    println!(
+        "Scratches folder: {} ({}).",
+        shown.display_path,
+        shown.source.words()
+    );
+    if shown.changed {
+        let deleted = match shown.moved_deleted {
+            0 => String::new(),
+            1 => " and 1 deleted one".into(),
+            n => format!(" and {n} deleted ones"),
+        };
+        let what = if shown.moved == 1 {
+            "scratch"
+        } else {
+            "scratches"
+        };
+        println!("Moved {} {what}{deleted} there.", shown.moved);
+    } else if a.folder.is_some() || a.default {
+        println!("Unchanged: it already was.");
+    }
+    if let Some(left_in) = &shown.left_in {
+        println!("Left in {left_in}, as they were:");
+        for l in &shown.left {
+            let kind = if l.deleted { " (deleted)" } else { "" };
+            println!("  {}{kind}: {}", l.id, l.reason);
+        }
+        println!("Move them by hand, or set the folder back: their files are untouched.");
+    }
+    for w in &shown.warnings {
+        eprintln!("warning: {w}");
+    }
+    if shown.source == devtab_companion_api::scratch::ScratchDirSource::Setting && !a.default {
+        println!("Back to the default: devtab scratch dir --default");
+    }
+    Ok(())
 }
 
 fn files(layout: &Layout, a: &FilesArgs) -> Done {
