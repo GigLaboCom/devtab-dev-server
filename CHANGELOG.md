@@ -525,6 +525,10 @@
 - Linux: `devtab init` copies again each helper of `devtab integrate` that is on and is not the build next to
   `devtabd`, and registers it again (`update-desktop-database`), as on Windows and macOS; it never places one that is
   off. The placed desktop entry names the helper's place, so the build's entry is compared as placing writes it.
+- Fixed (Linux): after an install over a running companion (`packaging/install-dev.sh` replaces `devtabd` under the
+  running program), the companion found no assembled helpers next to itself until it was started again: `devtab
+  integrate status` said "none next to devtabd", `devtab integrate on` had nothing to copy and `devtab init` copied no
+  helper again. The system names such a program `<path> (deleted)`; the companion now looks in that path's folder.
 - Windows: `devtab-open.exe` is linked reproducibly (`/Brepro`): the linker wrote the time of the link into the
   program, so every build of it was another file, and `devtab init` copied the placed helpers again after any build,
   even when their code had not changed.

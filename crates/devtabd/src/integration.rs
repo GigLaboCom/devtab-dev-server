@@ -273,6 +273,19 @@ pub trait IntegrationSystem: Send + Sync {
     fn registrar(&self) -> Arc<dyn Registrar>;
 }
 
+/// The folder of the running `devtabd` `exe`, links resolved: where the assembled helpers are. On Linux the system
+/// names an executable that was replaced while it ran (an install over a running companion) `<path> (deleted)`; that
+/// file is gone, its folder is not, and the new build's helpers are there.
+fn folder_of(exe: &Path) -> Option<PathBuf> {
+    devtab_companion_api::platform::canonicalize(exe)
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .or_else(|| {
+            exe.parent()
+                .and_then(|folder| devtab_companion_api::platform::canonicalize(folder).ok())
+        })
+}
+
 /// The system's own: the person's home folder, the folder of the running `devtabd`, Launch Services in a release
 /// build.
 pub struct RealIntegration {
@@ -283,10 +296,7 @@ impl IntegrationSystem for RealIntegration {
     fn roots(&self) -> IntegrationRoots {
         IntegrationRoots {
             home: self.home.clone(),
-            source: std::env::current_exe()
-                .ok()
-                .and_then(|e| devtab_companion_api::platform::canonicalize(e).ok())
-                .and_then(|e| e.parent().map(Path::to_path_buf)),
+            source: std::env::current_exe().ok().and_then(|e| folder_of(&e)),
         }
     }
 
@@ -1252,6 +1262,22 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_of_devtabd_is_found_also_when_its_program_was_replaced_while_it_runs() {
+        let dir = std::env::temp_dir().join(format!("devtabd-folder-of-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = devtab_companion_api::platform::canonicalize(&dir).unwrap();
+        let exe = dir.join("devtabd");
+        std::fs::write(&exe, "build 1").unwrap();
+        assert_eq!(folder_of(&exe), Some(folder.clone()));
+        // Linux's name of a program replaced under the running process: the file is gone, the folder is the same.
+        std::fs::remove_file(&exe).unwrap();
+        assert_eq!(folder_of(&dir.join("devtabd (deleted)")), Some(folder));
+        assert_eq!(folder_of(&dir.join("gone").join("devtabd")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_placed_helper_is_the_build_when_it_has_every_file_of_the_assembled_one_byte_for_byte() {
