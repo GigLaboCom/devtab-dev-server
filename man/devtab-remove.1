@@ -6,9 +6,9 @@ devtab\-remove \- Remove a project from the companion (nothing in the project is
 .SH SYNOPSIS
 \fBdevtab remove\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH|ID\fR] 
 .SH DESCRIPTION
-Removes a project: the browser page no longer sees it. The project\*(Aqs folder is not touched. Its local history stays in the companion\*(Aqs state folder, and adding the same folder again gives the project its old id back.
+Removes a project: the browser page no longer sees it. The project\*(Aqs folder is not touched. Its local history stays in the companion\*(Aqs state folder, and adding the same folder again gives the project its old id back. The companion\*(Aqs server closes the project and its index of the project\*(Aqs names (for completion and navigation by name) is deleted; the server builds it anew if the project is added again.
 .PP
-What changes on this machine: the entry leaves config.toml (its id is remembered for that folder).
+What changes on this machine: the entry leaves config.toml (its id is remembered for that folder); server\-home/data/index/<key>/ of the project is deleted.
 .PP
 To undo: `devtab add` in the project\*(Aqs folder.
 .SH OPTIONS

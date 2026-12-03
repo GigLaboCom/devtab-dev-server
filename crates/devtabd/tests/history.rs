@@ -329,6 +329,48 @@ fn k3_again_with_a_stop_in_between_nothing_is_lost() {
     live.stop();
 }
 
+/// The server's index of a project is where the companion computes it (`server_index::key`, the pinned server's
+/// own way), and removing the project deletes it once the server closed the project; the history stays.
+#[test]
+fn removing_a_project_deletes_the_index_the_pinned_server_built() {
+    let binary = common::test_server();
+    let dir = TempDir::new("index-remove");
+    let root = common::fixture(&dir.path().join("fx"));
+    let live = Live::start(&binary, dir.path(), &root);
+    live.wait_idle();
+    let server_home = Layout::for_home(dir.path()).server_home();
+    let index = devtabd::server_index::dir(&server_home, &root);
+    // The server opens its database while it opens the project, before it answers.
+    assert!(
+        index.join("index.redb").is_file(),
+        "no index at {}: {:?}",
+        index.display(),
+        std::fs::read_dir(devtabd::server_index::root(&server_home))
+            .map(|d| d.flatten().map(|e| e.file_name()).collect::<Vec<_>>())
+    );
+    let answer = devtabd::admin::handle(
+        &live.sup,
+        &AdminRequest::Remove {
+            project: PROJECT.into(),
+        },
+        &devtabd::admin::AdminCaller::default(),
+        &devtabd::confirm::UnavailableConfirmer,
+    );
+    assert!(
+        matches!(
+            answer,
+            devtab_companion_api::admin::AdminResponse::Ok { .. }
+        ),
+        "{answer:?}"
+    );
+    assert!(!index.exists(), "the server's index is still there");
+    assert!(
+        !devtabd::snapshots::purge::server_history_dirs(&server_home, &root).is_empty(),
+        "the server's history went with the project"
+    );
+    live.stop();
+}
+
 #[test]
 fn a_batch_of_more_than_400_paths_is_topped_up_and_a_purge_empties_the_history() {
     let binary = common::test_server();

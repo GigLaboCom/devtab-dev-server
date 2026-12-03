@@ -574,3 +574,10 @@
   outside the root, under `.git` or in a file with a secret's name. New server command in the enum: `doc_outline`.
   New limits: `maxSymbolItems` (200), `maxSymbolNameChars` (256), `maxOutlineItems` (5000). The contract vectors run
   with `readsPerSecond` out of the way, as the writes already did.
+- **The server's index goes with the project.** `devtab remove` and `project.remove` delete the server's index of the
+  project (`server-home/data/index/<key>/index.redb`, 0.06–4 MB a project) once the server closed it; until now it
+  stayed on disk for good. `devtab history purge` deletes it too (the server builds it anew when it opens the project
+  again), also a removed project's left over from an earlier version. Only that folder is removed: its name is
+  computed from the project's root as the pinned server computes it, and it and `data/index/` must be folders, not
+  symlinks. The project is removed even when its index cannot be deleted (a warning in the debug log). The answer of
+  `history-purge` adds `serverIndex` (whether there was one to delete), and its journal line too.

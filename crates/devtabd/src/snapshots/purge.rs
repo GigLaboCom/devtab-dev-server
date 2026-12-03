@@ -5,7 +5,8 @@
 //! What is removed, and nothing else: inside the server's state folder of the companion,
 //! `data/history/<key>/` — a folder (not a symlink) whose name is 16 lowercase hexadecimal characters and whose
 //! `project-root` file holds exactly the project's canonical root (the server keys the folder by a hash of the root
-//! and writes the root into it); and `snapshots/<project id>/` of the companion's own state folder.
+//! and writes the root into it); and `snapshots/<project id>/` of the companion's own state folder. The server's
+//! index of the project goes too, by the rules of `crate::server_index`.
 
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};

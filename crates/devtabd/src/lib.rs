@@ -36,6 +36,7 @@ pub mod scratch_languages;
 pub mod scratches;
 pub mod server;
 pub mod server_git;
+pub mod server_index;
 pub mod snapshots;
 pub mod sockets;
 pub mod state;

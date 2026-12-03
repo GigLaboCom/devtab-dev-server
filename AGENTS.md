@@ -46,8 +46,8 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   files only through `snapshots::read_for_copy` (`O_NOFOLLOW` through `sys`, every folder on the way checked), never
   copies a secret, `.git`, an ignored or binary file, and is bounded by the hard budget of the store (a copy is
   skipped, never an older one dropped). A history point is served or restored only under S6 (`api/history.rs`). A
-  purge removes only the project's folder in `snapshots/` and the server's history folder whose `project-root` names
-  the project. Its background work runs on its own thread; tests run it with `Supervisor::run_history_jobs`.
+  purge removes only the project's folder in `snapshots/`, the server's history folder whose `project-root` names
+  the project and the server's index folder of the project (`server_index`, also removed with the project). Its background work runs on its own thread; tests run it with `Supervisor::run_history_jobs`.
 - **No pass-through.** The browser never names a server command, a server window or an absolute path; the
   supervisor builds every command from its own types after the policy checked the arguments.
 - **Golden answers only on neutral paths** (`<ROOT>`, `<HOME>`), taken again by `script/golden` on the fixture
