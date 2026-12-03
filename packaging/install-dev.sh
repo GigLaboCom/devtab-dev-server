@@ -73,7 +73,12 @@ if [[ $build -eq 1 ]]; then
     # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
     run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtab-menubar
   fi
-  run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release
+  # Without the menu bar program its bundle is not assembled either (`devtab-menubar` is not built).
+  if [[ $menubar -eq 1 ]]; then
+    run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release
+  else
+    run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release --no-menubar
+  fi
 fi
 # The companion that runs is started again on the new build after the copy, as an installer does with its service and
 # packaging/install-dev.ps1 does on Windows: else the old build goes on running until `devtab stop`. One that was
