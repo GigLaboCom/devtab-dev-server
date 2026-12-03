@@ -290,6 +290,45 @@ fn init_dry_run_writes_nothing_and_runs_nothing() {
 }
 
 #[test]
+fn init_without_the_menu_bar_program_says_how_to_leave_the_step_out() {
+    let h = Home::new("no-menubar-program");
+    // No menu bar program in bin/, and devtab with devtabd in a folder of their own: none next to it (a build's target/
+    // may have one).
+    std::fs::remove_file(
+        h.layout()
+            .bin()
+            .join(devtab_companion_api::platform::MENU_BAR_IN_BIN),
+    )
+    .unwrap();
+    let solo = h.dir.join("solo");
+    std::fs::create_dir_all(&solo).unwrap();
+    let built = Path::new(env!("CARGO_BIN_EXE_devtab"));
+    for name in ["devtab", "devtabd"] {
+        if std::fs::hard_link(built.with_file_name(name), solo.join(name)).is_err() {
+            std::fs::copy(built.with_file_name(name), solo.join(name)).unwrap();
+        }
+    }
+    let devtab = solo.join("devtab");
+    let out = Command::new(&devtab)
+        .args(["init", "--dry-run"])
+        .env("HOME", h.home())
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", h.dir.join("bin").display()),
+        )
+        .current_dir(h.home())
+        .output()
+        .unwrap();
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert!(
+        t.contains("2. Menu bar\n   not on: ")
+            && t.contains("\n   to leave it out: devtab init --no-menubar\n3. Browser host"),
+        "{t}"
+    );
+}
+
+#[test]
 fn init_registers_the_agent_through_launchctl_and_the_companion_answers() {
     let h = Home::new("init");
     std::fs::create_dir_all(h.home().join(chrome_dir())).unwrap();

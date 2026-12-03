@@ -2094,6 +2094,10 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         println!("   skipped (--no-menubar); later: devtab menubar on");
     } else if let Err(Fail(_, m)) = menubar_on(layout, a.dry_run) {
         println!("   not on: {m}");
+        // An install without the program (install-dev's --no-menubar, a build without it): this step can be left out.
+        if menu_bar_program(layout).is_none() {
+            println!("   to leave it out: devtab init --no-menubar");
+        }
     }
     println!("3. Browser host");
     match origin {
