@@ -741,7 +741,6 @@ pub fn api_markdown() -> String {
     writes_section(&mut s);
     git_section(&mut s);
     push_section(&mut s);
-    fetch_section(&mut s);
     history_section(&mut s);
     open_files_section(&mut s);
     scratch_section(&mut s);
@@ -931,7 +930,7 @@ fn git_section(s: &mut String) {
     );
 }
 
-/// The section of `docs/api.md` about pushing.
+/// The section of `docs/api.md` about pushing, then the one about fetching and pulling.
 fn push_section(s: &mut String) {
     s.push_str("## Pushing\n\n");
     s.push_str(
@@ -983,6 +982,7 @@ fn push_section(s: &mut String) {
          journal records the branch, the remote's name, the number of commits and the outcome — never an address \
          or an output.\n\n",
     );
+    fetch_section(s);
 }
 
 /// The section of `docs/api.md` about fetching and pulling (D65: only when the page asks, only a fast-forward).
