@@ -43,11 +43,13 @@ It is started at login by {started}. `devtab menubar off` takes it away.
 
 fn main() -> ExitCode {
     let layout = devtab_menubar::layout();
-    // Windows: the terminal's console when started from one, else stderr into the program's log.
+    // Windows: the terminal's console when started from one, else stderr into the program's log (not for `--quit`,
+    // which asks another program and writes nothing).
     #[cfg(windows)]
     devtab_menubar::win32::stderr_to_console_or(
         layout
             .as_ref()
+            .filter(|_| !std::env::args_os().any(|a| a == "--quit"))
             .map(devtab_companion_api::layout::Layout::menu_bar_stderr_log)
             .as_deref(),
     );
