@@ -8,6 +8,10 @@
 
 use std::process::ExitCode;
 
+/// How long `--quit` waits for the program it asked to quit (Windows): it quits at its next look, every half second.
+#[cfg(windows)]
+const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// What `--help` prints: how the program is started on this system.
 fn usage() -> String {
     let started = if cfg!(target_os = "macos") {
@@ -18,27 +22,40 @@ fn usage() -> String {
         "its systemd user unit dev.devtab.menubar.service, with the graphical session (`devtab menubar on`, a step \
          of `devtab init`)"
     };
+    let windows = if cfg!(windows) {
+        "
+  --from-task  how its task starts it: then it ends at once while its Quit holds (until the next sign-in, \
+`devtab menubar on` or `devtab start`), or while another one runs
+  --quit       ask the running one to quit, as its Quit does but without stopping the companion (`devtab menubar \
+off`), and wait for it up to 5 seconds: exit code 0 it quit, 1 none was running, 3 it still runs"
+    } else {
+        ""
+    };
     format!(
         "\
 devtab-menubar: the DevTab.Dev companion's menu bar program (its tray icon on Linux and Windows).
 
 It is started at login by {started}. `devtab menubar off` takes it away.
 
-  --settings   open the Settings window at start (development: to look at it without the menu)"
+  --settings   open the Settings window at start (development: to look at it without the menu){windows}"
     )
 }
 
 fn main() -> ExitCode {
     let layout = devtab_menubar::layout();
-    // Windows: the terminal's console when started from one, else stderr into the program's log.
+    // Windows: the terminal's console when started from one, else stderr into the program's log (not for `--quit`,
+    // which asks another program and writes nothing).
     #[cfg(windows)]
     devtab_menubar::win32::stderr_to_console_or(
         layout
             .as_ref()
+            .filter(|_| !std::env::args_os().any(|a| a == "--quit"))
             .map(devtab_companion_api::layout::Layout::menu_bar_stderr_log)
             .as_deref(),
     );
     let mut settings = false;
+    #[cfg(windows)]
+    let (mut from_task, mut quit) = (false, false);
     // Older systems pass a process serial number (`-psn_…`) to a program Launch Services starts.
     for arg in std::env::args_os()
         .skip(1)
@@ -48,6 +65,16 @@ fn main() -> ExitCode {
             settings = true;
             continue;
         }
+        #[cfg(windows)]
+        if arg == "--from-task" {
+            from_task = true;
+            continue;
+        }
+        #[cfg(windows)]
+        if arg == "--quit" {
+            quit = true;
+            continue;
+        }
         if arg == "-h" || arg == "--help" {
             println!("{}", usage());
             return ExitCode::SUCCESS;
@@ -55,9 +82,35 @@ fn main() -> ExitCode {
         eprintln!("{}", usage());
         return ExitCode::from(2);
     }
+    #[cfg(windows)]
+    if quit {
+        use devtab_menubar::win32::{Asked, ask_to_quit};
+        return match ask_to_quit(QUIT_WAIT) {
+            Asked::Quit => ExitCode::SUCCESS,
+            Asked::NoneRunning => ExitCode::from(1),
+            Asked::StillRunning => ExitCode::from(3),
+        };
+    }
     let Some(layout) = layout else {
         eprintln!("devtab-menubar: HOME is not set to an absolute path");
         return ExitCode::from(1);
+    };
+    // Windows: before anything is drawn, whether this start goes on (`startup`); the lock is held until the end.
+    #[cfg(windows)]
+    let _running = {
+        use devtab_menubar::startup::{Start, start};
+        match start(&layout, from_task) {
+            Start::Run(lock) => lock,
+            Start::StaysQuit => return ExitCode::SUCCESS,
+            Start::Running => {
+                if !from_task {
+                    devtab_menubar::say!(
+                        "devtab-menubar: it runs already (its icon is in the notification area)"
+                    );
+                }
+                return ExitCode::SUCCESS;
+            }
+        }
     };
     // The GPUI implementation, unless the program was built with the macOS alternative alone (D57).
     #[cfg(feature = "gpui")]

@@ -154,6 +154,9 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         Err(Failure::Said(message)) => tell(shared, message),
     }
     if action == Action::Quit {
+        // Windows: the task's repetition leaves the program off for the rest of this sign-in.
+        #[cfg(windows)]
+        crate::startup::note_quit(layout);
         lock(shared).quit = true;
     }
 }

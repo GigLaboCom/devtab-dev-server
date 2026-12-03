@@ -386,7 +386,7 @@ fn assemble_apps(release: bool) -> Result<(), String> {
 /// Windows: the helper's two items, each a folder holding `devtab-open.exe` and its description (from
 /// `packaging/app/<name>/devtab-item.txt.in`): `target/<profile>/helpers.noindex/DevTab.Dev Open` and `…/DevTab.Dev
 /// Link`, next to `devtabd`, where `devtab integrate on` looks for them. Assembles only; nothing is written to the
-/// registry. Windows has no menu bar program yet.
+/// registry. The tray program is a bare program in `bin\` (`packaging\install-dev.ps1`), not assembled here.
 #[cfg(windows)]
 fn assemble_apps(release: bool) -> Result<(), String> {
     let profile = root()

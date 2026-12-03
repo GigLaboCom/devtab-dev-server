@@ -6,7 +6,7 @@ devtab\-menubar\-off \- Take the companion\*(Aqs icon out of the menu bar (or th
 .SH SYNOPSIS
 \fBdevtab menubar off\fR [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Unloads the agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it does not start at the next login: launchd\*(Aqs agent on macOS, the systemd user unit on Linux, the Task Scheduler\*(Aqs task on Windows (and there the name its notifications came under). The companion itself keeps running; its notifications then wait unshown (`devtab journal` lists them as browser.notify). Running `devtab init` again turns the icon back on unless you pass \-\-no\-menubar.
+Unloads the agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it does not start at the next login: launchd\*(Aqs agent on macOS, the systemd user unit on Linux, the Task Scheduler\*(Aqs task on Windows (and there the name its notifications came under). On Windows the program is asked to quit first (`devtab\-menubar \-\-quit`), so that its icon goes with it; the task is ended when it has not quit within 5 seconds. The companion itself keeps running; its notifications then wait unshown (`devtab journal` lists them as browser.notify). Running `devtab init` again turns the icon back on unless you pass \-\-no\-menubar.
 .PP
 What changes on this machine: the agent\*(Aqs file is removed (macOS: ~/Library/LaunchAgents/dev.devtab.menubar.plist; Linux: ~/.config/systemd/user/dev.devtab.menubar.service; Windows: the task and its definition, and HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar, with AppUserModelId itself when the program made it and it is left empty).
 .PP

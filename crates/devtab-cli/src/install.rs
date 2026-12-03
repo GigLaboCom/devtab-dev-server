@@ -363,7 +363,8 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn the_menu_bar_task_starts_the_program_at_sign_in_once_without_a_time_limit_and_escapes_it() {
+    fn the_menu_bar_task_starts_the_program_at_sign_in_and_every_minute_it_is_not_running_and_escapes_it()
+     {
         let layout = Layout::for_home(Path::new(r"C:\Users\a&b"));
         let program = layout
             .bin()
@@ -377,6 +378,11 @@ mod tests {
         );
         assert!(t.contains(r"<URI>\DevTab.Dev\dev.devtab.menubar</URI>"));
         assert!(t.contains("<LogonTrigger>"));
+        // The keep-alive: a start every minute, dropped while one runs; the program knows the task's starts, which
+        // end at once after its Quit.
+        assert!(t.contains("<TimeTrigger>"));
+        assert!(t.contains("<Interval>PT1M</Interval>"));
+        assert!(t.contains("<Arguments>--from-task</Arguments>"));
         assert!(t.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
         assert!(t.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
         assert!(t.contains("<LogonType>InteractiveToken</LogonType>"));

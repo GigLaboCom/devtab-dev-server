@@ -13,7 +13,7 @@
 | `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
 | `crates/devtab-log` | the logs, the same on every system: `logging.toml` (read leniently, written with its comments kept), filter directives, the record (JSON Lines or text), the cleaning of values, the rotating files with a budget, the one `tracing` subscriber of `devtabd` (reloadable), reading the logs for `devtab log`; the caller opens the files (0600 through `devtabd`'s `dirs`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
-| `crates/devtab-menubar` | the menu bar program (the tray icon on Linux and Windows): the menu's words from the state (`src/model.rs`), the requests on `admin.sock` (`src/client.rs`), the thread that asks and acts (`src/worker.rs`); the GPUI application, the default and on Linux and Windows the only one (`src/app/`: the status item inside GPUI's loop, the Settings window with gpui-component, the shortcut field `recorder.rs` and its keys `keys.rs`, the registration with `global-hotkey` `hotkey.rs`, the about window of Linux and Windows `about.rs`, and what each system gives beyond GPUI `system/`); on macOS the Cocoa module (`src/cocoa.rs`: notifications, the about panel, the window to choose a file, the yields of activation, and the alternative implementation on Cocoa's own loop; AppKit and UserNotifications through `objc2`, the program's one module with `unsafe` there), on Windows `src/win32.rs` (the foreground handed to the browser, the icons' size, stderr into its log; its one module with `unsafe` there); its status item's images are drawn at build time (`build.rs`: the macOS template, the colour icons of Linux and Windows); its settings file is `devtab-companion-api`'s `menubar.rs` |
+| `crates/devtab-menubar` | the menu bar program (the tray icon on Linux and Windows): the menu's words from the state (`src/model.rs`), the requests on `admin.sock` (`src/client.rs`), the thread that asks and acts (`src/worker.rs`); the GPUI application, the default and on Linux and Windows the only one (`src/app/`: the status item inside GPUI's loop, the Settings window with gpui-component, the shortcut field `recorder.rs` and its keys `keys.rs`, the registration with `global-hotkey` `hotkey.rs`, the about window of Linux and Windows `about.rs`, and what each system gives beyond GPUI `system/`); on macOS the Cocoa module (`src/cocoa.rs`: notifications, the about panel, the window to choose a file, the yields of activation, and the alternative implementation on Cocoa's own loop; AppKit and UserNotifications through `objc2`, the program's one module with `unsafe` there), on Windows `src/win32.rs` (the foreground handed to the browser, the icons' size, stderr into its log, the sign-in its Quit names, the window `devtab menubar off` asks it to quit through; its one module with `unsafe` there) and `src/startup.rs` (whether a start by its task goes on after its Quit, and its lock); its status item's images are drawn at build time (`build.rs`: the macOS template, the colour icons of Linux and Windows); its settings file is `devtab-companion-api`'s `menubar.rs` |
 | `crates/devtab-probe` | a development tool, not in a release: talks to the companion through the relay exactly as the page does, runs scenarios (built-in ones and `scenarios/*.toml`) and writes reports ([probe.md](probe.md)); `devtab-probe-fake-relay` is a stand-in relay for its own tests |
 | `xtask` | `gen-docs`: commands reference, man pages, completions, API reference, contract schemas; `assemble-apps`: the three application bundles with their icon |
 
@@ -84,7 +84,7 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   `devtab init --extension-id <id>`; undo with `packaging\uninstall-dev.ps1` (it also takes the tray icon off and
   deletes the Task Scheduler's folder `\DevTab.Dev` once no task is left in it, through the scheduler's COM object:
   `schtasks` cannot delete a folder). A running program cannot be replaced on Windows: `devtab stop` before
-  `install-dev.ps1` copies a new build, `devtab start` after. The state is in
+  `install-dev.ps1` copies a new build, `devtab start` after (the script itself asks the tray program to quit). The state is in
   `%LOCALAPPDATA%\DevTab.Dev` (`AppData\Local` under the home folder), private by its access list (this user and the
   system, inherited by everything inside) instead of 0700/0600; `devtab-git.exe` is a hard link to `devtab.exe`.
 - The three sockets are unix sockets (`AF_UNIX`, Windows 10 1803 and later) in `run\`, as on the other systems; the
@@ -116,9 +116,29 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   sign-in (its logon session and the system's start), and a start by the task in that sign-in ends at once, until
   `devtab start`, `devtab init` or the relay removes the file, or the person signs in again. A start by the task
   while a supervisor started otherwise runs (`devtabd --foreground` in a terminal) ends at once too, saying nothing.
-  So does a `schtasks /run` by hand after `devtab stop`: `devtab start` is the way back. `devtab init` keeps a
-  task it finds registered: after a change to the task's definition, `packaging\uninstall-dev.ps1` (or `schtasks
-  /delete /tn \DevTab.Dev\dev.devtab.companion /f`) and `devtab init` again.
+  So does a `schtasks /run` by hand after `devtab stop`: `devtab start` is the way back.
+- The tray's task (`\DevTab.Dev\dev.devtab.menubar`) has the same second trigger, and its program the argument
+  `--from-task`: after a crash the icon is back within a minute. Its Quit holds by a marker of its own,
+  `run\menubar-stopped` (the same text as `run\stopped`), not the supervisor's: `devtab stop` leaves the tray running
+  (its menu starts the companion again), the relay's start must not bring back a tray the person quit, and a Quit
+  while the companion is not running writes no `stopped`. A start with `--from-task` in that sign-in ends before
+  GPUI, a window or an icon; `devtab menubar on` (and so `devtab init`), `devtab start` and a start by hand remove the
+  marker. `run\menubar.lock` (held while the program runs) keeps the repetition from starting a second program
+  beside one started by hand.
+- `devtab menubar off` and `devtab menubar on` ask the running tray program to quit before they end its task:
+  `devtab-menubar --quit` closes the program's message-only window (class `dev.devtab.menubar.quit`, on a thread of
+  its own) and waits for the process (`WaitForSingleObject`, 5 seconds at most). The program takes its icon away and
+  quits as after its Quit, without stopping the companion or marking a Quit; `schtasks /end` stays the fallback, and
+  `on` only ends the task when the program did not quit. A process ended from outside leaves its icon in the
+  notification area until the pointer passes over it. Not through `admin.sock`: the tray is a client of the
+  supervisor, which may not be running, and would hear of it only at its next look; a window of its own answers at
+  once, whatever the supervisor does, and only the person's own programs on the person's desktop find it.
+- `devtab init` and `devtab menubar on` register a task again (`schtasks /create /f`) when the Task Scheduler's copy
+  is another build's, and leave it alone when it is this build's: an older install gets the new definition without
+  removing anything. The copy (`schtasks /query /xml`) is never the same text — its elements in another order, those
+  at their default left out, the principal's account a SID, the console's code page — so the two are compared by what
+  they set (`crates/devtab-cli/src/task_definition.rs`). A running program keeps running through it: the Task
+  Scheduler keeps it as the task's instance (`IgnoreNew` still drops a start, `/end` still ends it).
 - "Open With" and links: `devtab integrate on open-with|url` writes the person's classes
   (`HKCU\Software\Classes`: the ProgID `DevTab.Dev.Open`, `Applications\devtab-open.exe`, `OpenWithProgids` of each
   type, the scheme `devtab`) and `off` removes exactly that, then each key the registration had to create (a type's
@@ -127,6 +147,13 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   Windows names who claims the scheme by command lines (the person's and the machine's): `devtab integrate status`
   and `devtab doctor` count the companion's own registration by the helper its command starts (the path compared
   without regard to case, `/` as `\`), so only another program's is "another application".
+- `devtab init` asks the supervisor (`integrate-refresh`) to copy again each helper that is on, recorded, still at its
+  place and not the build in `bin\helpers.noindex` — compared file by file, since every build calls itself 0.1.0 and
+  the helper has no version of its own — and to register it again; the note of created keys (`devtab-registry.txt`)
+  goes into the new copy, and a registration adds to it rather than writing it anew. A helper that is off is never
+  placed, links stopped by cancels stay stopped. Only on Windows (`COPIED_AGAIN_BY_INIT`): on Linux the placed
+  desktop entry is rewritten (its `Exec=`), and on macOS the bundle is Launch Services'; there `devtab integrate on`
+  copies it again by hand.
 - `devtab-open.exe` is a program of the Windows subsystem, so Explorer starts it without a console window. From a
   terminal it attaches to the terminal's console for its messages. A batch file and `start /wait devtab-open …`
   wait for it and give its exit code; an interactive `cmd` and PowerShell's `&` do not wait, and `cmd`'s `>`, `2>`
@@ -146,8 +173,11 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   (`devtab menubar on`, from `packaging/taskscheduler/`). Its toasts come under the name GPUI registers once in
   `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`; `devtab menubar off` removes it. The window of New
   Scratch… is a tool window above the others (GPUI's `PopUp`).
-  `packaging/install-dev.ps1` does not build or copy it yet: `devtab menubar on` finds it next to `devtab.exe` in a
-  build's `target\<profile>\`.
+  `packaging/install-dev.ps1` builds it (a run of its own) and copies it into `bin\` unless `-NoMenubar`; a tray
+  program that runs is asked to quit first (`devtab-menubar --quit`, the new build's), else its task is ended, since
+  its file is in use. `packaging\uninstall-dev.ps1` takes it off (`devtab menubar off`), asks one still running to
+  quit (started by hand), and removes it with `bin\`. Without an install, `devtab menubar on` finds it next to
+  `devtab.exe` in a build's `target\<profile>\`.
 - Not on Windows yet: capturing the environment from a login shell (Windows has none; `SHELL`, when set, still names
   one), a gentle stop of a child (a job ends at once: no SIGTERM), Authenticode signing and an installer.
 

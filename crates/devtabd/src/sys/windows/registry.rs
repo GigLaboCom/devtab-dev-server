@@ -8,12 +8,16 @@
 //! - links: the scheme's key `devtab` (`URL Protocol`, `shell\open\command` = `"…\devtab-open.exe" --url -- "%1"`).
 //!
 //! The keys a registration had to create (a type nobody had registered yet, `Applications` when no program had an
-//! entry there) are written to the item's `devtab-registry.txt`; `off` removes the companion's own trees and values,
-//! then each of those keys left empty — never a key it did not create, never one that holds anything.
+//! entry there) are written to the item's `devtab-registry.txt`, added to what it held (a registration again — the
+//! helper copied again, `on` again — finds those keys there and creates none, and the item copied again keeps the
+//! note); `off` removes the companion's own trees and values, then each of those keys left empty — never a key it did
+//! not create, never one that holds anything.
 //! Then `SHChangeNotify(SHCNE_ASSOCCHANGED)` tells Explorer. Only a release build uses it; no test, and no
 //! development pass, writes the real registry.
 
-use super::integration::{DESCRIPTION, LINK_ID, OPEN_WITH_ID, described, helper_in, item_id};
+use super::integration::{
+    DESCRIPTION, LINK_ID, OPEN_WITH_ID, REGISTRY_NOTE, described, helper_in, item_id,
+};
 use super::wide;
 use devtab_companion_api::platform::canonicalize;
 use std::ffi::OsStr;
@@ -38,7 +42,7 @@ pub const PROG_ID: &str = "DevTab.Dev.Open";
 const APPLICATIONS: &str = "Applications";
 const APPLICATION: &str = r"Applications\devtab-open.exe";
 /// The keys a registration created, inside the item.
-const CREATED: &str = "devtab-registry.txt";
+const CREATED: &str = REGISTRY_NOTE;
 /// The name shown for the companion's entries.
 const SHOWN: &str = "DevTab.Dev";
 
@@ -291,6 +295,18 @@ fn scheme_key() -> String {
     format!(r"{CLASSES}\{}", devtab_companion_api::open::LINK_SCHEME)
 }
 
+/// The note of created keys after a registration: those it held, then those this one created that it did not hold, in
+/// the order they were created (`off` removes them in the reverse order, a key before the one it is in).
+fn noted(before: &str, created: &[String]) -> String {
+    let mut all: Vec<&str> = before.lines().filter(|l| !l.is_empty()).collect();
+    for path in created {
+        if !all.contains(&path.as_str()) {
+            all.push(path);
+        }
+    }
+    all.join("\n")
+}
+
 impl crate::sys::Registrar for Classes {
     fn register(&self, item: &Path) -> io::Result<()> {
         let exe = helper_in(item);
@@ -357,7 +373,9 @@ impl crate::sys::Registrar for Classes {
             }
             _ => return Err(io::Error::other("the item is not one of the companion's")),
         }
-        std::fs::write(item.join(CREATED), created.join("\n"))?;
+        let note = item.join(CREATED);
+        let before = std::fs::read_to_string(&note).unwrap_or_default();
+        std::fs::write(&note, noted(&before, &created))?;
         tell_explorer();
         Ok(())
     }
@@ -465,6 +483,33 @@ mod tests {
             exe
         ));
         assert!(command_line(Path::new(r#"C:\a"b\devtab-open.exe"#), "--url").is_err());
+    }
+
+    #[test]
+    fn a_registration_again_keeps_the_keys_the_first_one_created_in_its_note() {
+        let first = [r"Software\Classes\Applications", r"Software\Classes\.a"].map(String::from);
+        let note = noted("", &first);
+        assert_eq!(
+            note,
+            "Software\\Classes\\Applications\nSoftware\\Classes\\.a"
+        );
+        // Again: the keys are there, none created; a type added since: its keys after the others.
+        assert_eq!(noted(&note, &[]), note);
+        let more = [
+            r"Software\Classes\.b",
+            r"Software\Classes\.b\OpenWithProgids",
+        ]
+        .map(String::from);
+        assert_eq!(
+            noted(&note, &more).lines().collect::<Vec<_>>(),
+            [
+                r"Software\Classes\Applications",
+                r"Software\Classes\.a",
+                r"Software\Classes\.b",
+                r"Software\Classes\.b\OpenWithProgids"
+            ]
+        );
+        assert_eq!(noted(&note, &first), note);
     }
 
     #[test]

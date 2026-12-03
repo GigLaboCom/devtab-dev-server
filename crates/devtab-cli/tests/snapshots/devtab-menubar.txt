@@ -26,8 +26,8 @@ lit while the companion answers and dimmed when it does not. Its menu:
                        is named
   About                versions and licences
   Quit                 stops the companion (`devtab stop`) and the menu bar program until the next
-  login
-                       or `devtab start`
+  login,
+                       `devtab start` or `devtab menubar on`
 
 It also shows the companion's notifications ("No DevTab.Dev page is open…"): on macOS a notification
 comes from an application, and the companion itself is not one. macOS asks once whether DevTab.Dev

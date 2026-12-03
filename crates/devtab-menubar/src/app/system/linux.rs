@@ -38,6 +38,12 @@ pub fn started(cx: &mut App) {
     cx.set_app_identity("dev.devtab.menubar", "DevTab.Dev");
 }
 
+/// Whether something outside asked the program to quit: never here (`devtab menubar off` stops its systemd unit,
+/// whose signal ends the program).
+pub fn asked_to_quit() -> bool {
+    false
+}
+
 fn icon(lit: bool) -> Result<Icon, String> {
     Icon::from_rgba(if lit { LIT } else { DIM }.to_vec(), SIDE, SIDE)
         .map_err(|e| format!("the tray's image cannot be used: {e}"))

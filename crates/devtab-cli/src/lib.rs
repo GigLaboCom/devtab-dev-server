@@ -12,6 +12,8 @@ pub mod install;
 pub mod log;
 pub mod run;
 pub mod server_git;
+#[cfg(any(windows, test))]
+pub mod task_definition;
 #[cfg(windows)]
 pub mod windows;
 

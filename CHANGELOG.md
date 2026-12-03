@@ -480,8 +480,7 @@
   start that failed, so the task `\DevTab.Dev\dev.devtab.companion` also starts every minute (dropped while
   `devtabd` runs): killed, crashed or ended by a failed server, it is back within a minute, as launchd's `KeepAlive`
   and systemd's `Restart=on-failure` bring it back. `devtab stop` and the tray's Quit still hold until `devtab start`,
-  the relay or the next sign-in (the supervisor writes `run\stopped`). A task registered before keeps its old
-  definition until it is removed and `devtab init` runs again.
+  the relay or the next sign-in (the supervisor writes `run\stopped`).
 - Fixed (Windows): `devtab integrate status` and `devtab doctor` called the companion's own `devtab://` registration
   "another application": Windows names a scheme's handlers by command lines, which are now compared by the helper they
   start (case and separators aside), not with the identifier macOS uses.
@@ -497,6 +496,29 @@
   area (and `devtab-menubar.exe` in use, so the uninstall could not delete it): the task's program is ended first.
   It also removes `HKCU\Software\Classes\AppUserModelId` when the program made it for its notifications' name (no
   program had one there when `devtab menubar on` ran) and it is left empty.
+- **Windows: `devtab init` brings an older install's tasks up to date.** It registers the companion's task again
+  when the Task Scheduler's copy is another build's (`devtab menubar on`, a step of `init`, does the same for the
+  tray's), and leaves it alone when it is this build's; the two are compared by what they set, not by their text. A
+  running `devtabd` keeps running through it, and one stopped before the update (`devtab stop`) is started at once, as
+  the help of `init` says, not at the task's next minute. It also copies again each helper of `devtab integrate` that
+  is on and is not the build next to `devtabd` (compared file by file), and registers it again; it never places one
+  that is off (admin request `integrate-refresh`).
+- **Windows: the tray icon comes back when its program ends unasked**, as the companion does: its task
+  `\DevTab.Dev\dev.devtab.menubar` also starts every minute (dropped while the program runs). Its Quit still holds
+  until the next sign-in, `devtab menubar on` or `devtab start`: the program writes `run\menubar-stopped`, and a start
+  by the task (`devtab-menubar --from-task`) in that sign-in ends at once, before it draws anything. A program started
+  by hand holds `run\menubar.lock`, and the task's start beside it ends at once too.
+- Fixed (Windows): `devtab menubar off` (and `devtab menubar on`, which starts the program again) ended the tray's
+  task, which left its icon in the notification area until the pointer passed over it. The program is now asked to
+  quit first (`devtab-menubar --quit`, through a window of its own, without the companion) and takes its icon away;
+  the task is ended only when it has not quit within 5 seconds.
+- Windows: `packaging\install-dev.ps1` builds and installs the tray program `devtab-menubar.exe` (`-NoMenubar` leaves
+  it out, as `install-dev.sh --no-menubar` does); a tray program that runs is asked to quit before its file is
+  replaced. `packaging\uninstall-dev.ps1` also asks a tray program started by hand to quit, and ends each task before
+  it deletes it.
+- Fixed (Windows): `devtab integrate on` run again (and the copy `init` makes) forgot the keys the first
+  registration created, so `off` left them behind: the note `devtab-registry.txt` is carried into the new copy, and a
+  registration adds to it.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.

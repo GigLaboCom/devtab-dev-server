@@ -2006,6 +2006,22 @@ const MENU_BAR_LOADED: (&str, &str, &str) = ("systemd", "is enabled", "is not en
 #[cfg(target_os = "windows")]
 const MENU_BAR_LOADED: (&str, &str, &str) = ("scheduler", "is registered", "is not registered");
 
+/// Whether the registered agent `label` is the one `text` defines (the file `init` or `menubar on` just wrote). On
+/// Windows the Task Scheduler's copy of the task is compared (`windows::task_is`): a task of another build is
+/// registered again, so an older install gets what this build's task does. launchd and systemd are not asked: an
+/// agent loaded there stays as it is.
+fn agent_is(label: &str, text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        crate::windows::task_is(label, text)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (label, text);
+        true
+    }
+}
+
 fn wait_for_companion(layout: &Layout, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
@@ -2044,26 +2060,21 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
             "   would run: {}",
             service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)
         );
+        #[cfg(windows)]
+        println!(
+            "   would copy again each helper of `devtab integrate` that is on and another build's"
+        );
     } else {
         write_file(&plist_path, &plist_text, 0o644)
             .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
         println!("   wrote {}", layout.display(&plist_path));
         // launchd would create the file of the supervisor's stderr world-readable.
         let _ = prepare_stderr_log(layout);
-        let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path);
         end_stop(layout);
-        if launchctl_status(layout) == Some(true) {
-            println!("   already loaded in {SERVICE_MANAGER_NAME}");
-        } else if run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)? {
-            println!("   loaded: {}", loaded_words(&load));
-        } else {
-            println!(
-                "   {} failed; `devtab doctor` will say more",
-                loaded_words(&load)
-            );
-        }
+        load_companion(layout, uid, &plist_path, &plist_text)?;
         if wait_for_companion(layout, Duration::from_secs(10)) {
             println!("   the companion answers");
+            refresh_helpers(layout);
         } else {
             println!("   the companion does not answer yet; check with `devtab doctor`");
         }
@@ -2101,6 +2112,55 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         "Next: in a project's folder run `devtab add`; then open Projects in the extension and connect."
     );
     Ok(())
+}
+
+/// `init`'s first step once the agent file `path` (`text`) is written: the agent loaded, or, loaded already, registered
+/// again when the service manager's copy is another build's (`agent_is`). Says what it did.
+fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
+    let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, path);
+    let loaded = launchctl_status(layout) == Some(true);
+    if loaded && agent_is(LAUNCHD_LABEL, text) {
+        // Windows: a companion stopped before an update (`devtab stop`, which install-dev.ps1 needs) or by the tray's
+        // Quit is started now, as step 1 says, not at the task's next minute: the helpers are compared only once it
+        // answers.
+        #[cfg(windows)]
+        let started = admin(layout, &AdminRequest::Status).is_err()
+            && run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))?;
+        #[cfg(not(windows))]
+        let started = false;
+        let started = if started { ": started" } else { "" };
+        println!("   already loaded in {SERVICE_MANAGER_NAME}{started}");
+    } else if !run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, path)? {
+        println!(
+            "   {} failed; `devtab doctor` will say more",
+            loaded_words(&load)
+        );
+    } else if loaded {
+        // A running supervisor keeps running: the task registered again keeps its instance.
+        println!(
+            "   registered again, its definition was another build's: {}",
+            loaded_words(&load)
+        );
+    } else {
+        println!("   loaded: {}", loaded_words(&load));
+    }
+    Ok(())
+}
+
+/// A step of `init` once the companion answers: the helpers of `devtab integrate` that are on and another build's
+/// are copied again (`integrate-refresh`; only where the supervisor compares them, Windows). Says only what it did:
+/// nothing when every helper is this build's or none is on.
+fn refresh_helpers(layout: &Layout) {
+    match admin(layout, &AdminRequest::IntegrateRefresh)
+        .and_then(parse::<devtab_companion_api::admin::IntegrationShown>)
+    {
+        Ok(shown) => {
+            for line in &shown.done {
+                println!("   {line}");
+            }
+        }
+        Err(Fail(_, m)) => println!("   the helpers of `devtab integrate` were not compared: {m}"),
+    }
 }
 
 /// Steps 4–6 of `init`: the environment, then — only with a terminal and without `--yes` — the questions.
@@ -2346,6 +2406,7 @@ fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
 /// is off.
 fn start_menu_bar(layout: &Layout, uid: u32) {
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
+        end_menu_bar_quit(layout);
         let _ = run_service(
             uid,
             ServiceAction::Start,
@@ -2353,6 +2414,13 @@ fn start_menu_bar(layout: &Layout, uid: u32) {
             Path::new(""),
         );
     }
+}
+
+/// Before the service manager is asked to start the menu bar program on purpose (`devtab menubar on`, `devtab
+/// start`), and when it is taken off: the person's Quit is over. On Windows its file (`Layout::menu_bar_stop_marker`)
+/// keeps the task's repetition from starting the program again for the rest of the sign-in.
+fn end_menu_bar_quit(layout: &Layout) {
+    let _ = std::fs::remove_file(layout.menu_bar_stop_marker());
 }
 
 /// Before the service manager is asked to start the supervisor on purpose: a stop the person asked for is over. The
@@ -2445,6 +2513,7 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     write_file(&path, &text, 0o644)
         .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
     println!("   wrote {}", layout.display(&path));
+    end_menu_bar_quit(layout);
     // launchd would create the file of the program's stderr world-readable; `devtab doctor` names such a log.
     let _ = prepare_menu_bar_stderr_log(layout);
     // Before the program runs: it makes the key of its notifications' name, and the one above it when no program
@@ -2452,8 +2521,32 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     #[cfg(windows)]
     crate::windows::note_app_user_model_ids(&crate::windows::app_user_model_ids_note(layout));
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
-        run_service(uid, ServiceAction::Restart, MENU_BAR_LAUNCHD_LABEL, &path)?;
-        println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
+        let again = !agent_is(MENU_BAR_LAUNCHD_LABEL, &text);
+        // Windows: the running program quits first, its icon with it, and the task only starts it; the task is ended
+        // and started when it did not quit (an older build has nothing to ask).
+        #[cfg(windows)]
+        let quit = crate::windows::quit_menu_bar(&program) == crate::windows::MenuBarQuit::Quit;
+        #[cfg(not(windows))]
+        let quit = false;
+        let action = if quit {
+            ServiceAction::Start
+        } else {
+            ServiceAction::Restart
+        };
+        run_service(uid, action, MENU_BAR_LAUNCHD_LABEL, &path)?;
+        // A task of another build is registered again: the program just started stays its instance (its start then
+        // is dropped).
+        if again && !run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
+            return Err(fail(EXIT_FAILED, format!("{} failed", loaded_words(&load))));
+        }
+        if again {
+            println!(
+                "   already loaded in {SERVICE_MANAGER_NAME}, registered again (its definition was another \
+                 build's): started again"
+            );
+        } else {
+            println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
+        }
     } else if run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
         println!(
             "   loaded: {}; the icon is in the {MENU_BAR_PLACE}",
@@ -2496,6 +2589,10 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
         return Ok(());
     }
     if dry_run {
+        #[cfg(windows)]
+        if let Some(program) = menu_bar_program(layout) {
+            println!("would run: {} --quit", layout.display(&program));
+        }
         if loaded {
             println!("would run: {target}");
         }
@@ -2504,6 +2601,15 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
         }
         return Ok(());
     }
+    // Windows: the program quits first, its icon with it (`/end` would leave the icon until the pointer passes over
+    // it); ending the task stays the fallback.
+    #[cfg(windows)]
+    if let Some(program) = menu_bar_program(layout)
+        && crate::windows::quit_menu_bar(&program) == crate::windows::MenuBarQuit::StillRunning
+    {
+        println!("The menu bar program did not quit within 5 seconds: it is ended.");
+    }
+    end_menu_bar_quit(layout);
     if loaded && !run_service(uid, ServiceAction::Unload, MENU_BAR_LAUNCHD_LABEL, &path)? {
         return Err(fail(EXIT_FAILED, format!("{target} failed")));
     }

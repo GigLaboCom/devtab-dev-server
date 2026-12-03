@@ -236,6 +236,9 @@ pub enum AdminRequest {
     },
     /// Turn an entry off (`devtab integrate off`): unregister the helper and remove what `on` put there.
     IntegrateOff { entry: IntegrationEntry },
+    /// Copy again each helper that is on and not the build next to `devtabd`, and register it again (`devtab init`,
+    /// on the systems that compare them); turns nothing on or off. `done` says what was copied.
+    IntegrateRefresh,
     /// What `devtab doctor` checks inside the supervisor.
     Doctor,
     /// The last `lines` lines of the action journal.
@@ -1028,7 +1031,7 @@ pub enum IntegrationEntry {
     All,
 }
 
-/// `integrate-status`, `integrate-on` and `integrate-off`.
+/// `integrate-status`, `integrate-on`, `integrate-off` and `integrate-refresh`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IntegrationShown {

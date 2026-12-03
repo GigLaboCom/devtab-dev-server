@@ -1,15 +1,23 @@
 <#
 Development install of the companion on Windows for the current user: builds the release binaries (the server is
 inside devtabd, built from its pinned source) and copies them into the companion's state folder. It registers
-nothing with the Task Scheduler, the browsers or Explorer: `devtab init` and `devtab integrate on open-with|url` do
-that, when you run them. No administrator, nothing under HKEY_LOCAL_MACHINE.
+nothing with the Task Scheduler, the browsers or Explorer: `devtab init` (with the tray icon: `devtab menubar on`)
+and `devtab integrate on open-with|url` do that, when you run them. No administrator, nothing under
+HKEY_LOCAL_MACHINE.
 
-  powershell -ExecutionPolicy Bypass -File packaging\install-dev.ps1 [-NoBuild] [-DryRun]
+  powershell -ExecutionPolicy Bypass -File packaging\install-dev.ps1 [-NoBuild] [-NoMenubar] [-DryRun]
+
+-NoMenubar leaves the tray program out. A tray program that runs is asked to quit before its program is replaced
+(`devtab-menubar --quit`: its icon goes with it), else its task is ended; the task starts the new one within a
+minute, `devtab menubar on` (or `devtab init`) at once. The companion itself must be stopped first (`devtab stop`):
+a running program cannot be replaced on Windows.
 
 cargo is taken from PATH, else from $env:CARGO_HOME\bin, else from %USERPROFILE%\.cargo\bin.
 
 Writes (all under %USERPROFILE%):
   AppData\Local\DevTab.Dev\bin\{devtabd,devtab-host,devtab,devtab-open}.exe
+  AppData\Local\DevTab.Dev\bin\devtab-menubar.exe (the tray program, started by its task after `devtab menubar on`),
+    unless -NoMenubar
   AppData\Local\DevTab.Dev\bin\devtab-git.exe, a hard link to devtab.exe (its second name: the git of the server
     inside devtabd, `[server] git`, `devtab server git`)
   AppData\Local\DevTab.Dev\bin\helpers.noindex\DevTab.Dev Open and DevTab.Dev Link (the helper's items of "Open With"
@@ -17,7 +25,7 @@ Writes (all under %USERPROFILE%):
   AppData\Local\DevTab.Dev\bin\licenses\openidea-server\{LICENSE,NOTICE,THIRD_PARTY_LICENSES.md}
 Undo: packaging\uninstall-dev.ps1
 #>
-param([switch]$NoBuild, [switch]$DryRun)
+param([switch]$NoBuild, [switch]$NoMenubar, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -25,6 +33,7 @@ if (-not $env:USERPROFILE) { [Console]::Error.WriteLine('install-dev: USERPROFIL
 $state = Join-Path $env:USERPROFILE 'AppData\Local\DevTab.Dev'
 $bin = Join-Path $state 'bin'
 $release = Join-Path $root 'target\release'
+$menubarTask = '\DevTab.Dev\dev.devtab.menubar'
 
 function Run([string]$what, [scriptblock]$action) {
   if ($DryRun) { Write-Output "would run: $what" } else { & $action }
@@ -70,6 +79,13 @@ if (-not $NoBuild) {
       & $cargo build --locked --release --manifest-path (Join-Path $root 'Cargo.toml') -p devtabd -p devtab-host -p devtab-cli -p devtab-open
       if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
     }
+    if (-not $NoMenubar) {
+      # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
+      Run 'cargo build --locked --release -p devtab-menubar' {
+        & $cargo build --locked --release --manifest-path (Join-Path $root 'Cargo.toml') -p devtab-menubar
+        if ($LASTEXITCODE -ne 0) { throw 'cargo build of devtab-menubar failed' }
+      }
+    }
     Run 'cargo run -p xtask -- assemble-apps --release' {
       & $cargo run --locked --quiet --manifest-path (Join-Path $root 'Cargo.toml') -p xtask -- assemble-apps --release
       if ($LASTEXITCODE -ne 0) { throw 'xtask assemble-apps failed' }
@@ -81,6 +97,34 @@ if (-not $NoBuild) {
 Run "mkdir $bin" { New-Item -ItemType Directory -Force -Path $bin | Out-Null }
 foreach ($name in 'devtabd', 'devtab-host', 'devtab', 'devtab-open') {
   Run "copy $name.exe" { Copy-Item -Force (Join-Path $release "$name.exe") (Join-Path $bin "$name.exe") }
+}
+if (-not $NoMenubar) {
+  $menubar = Join-Path $bin 'devtab-menubar.exe'
+  # The tray program that runs keeps its file in use. Asked to quit, it takes its icon away (the new build finds the
+  # program's window; an older build has none: its task is ended, or the program itself when started by hand, and its
+  # icon stays until the pointer passes over it).
+  function Stop-Tray {
+    # schtasks writes to stderr when the task is not there: no error of this script's.
+    $ErrorActionPreference = 'Continue'
+    $running = @(Get-Process -Name 'devtab-menubar' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $menubar })
+    if ($running.Count -eq 0) { return }
+    $quit = Start-Process -FilePath (Join-Path $release 'devtab-menubar.exe') -ArgumentList '--quit' -Wait -PassThru
+    if ($quit.ExitCode -eq 0) { return }
+    & schtasks.exe /query /tn $menubarTask *> $null
+    if ($LASTEXITCODE -eq 0) { & schtasks.exe /end /tn $menubarTask | Out-Null }
+    Get-Process -Name 'devtab-menubar' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $menubar } |
+      ForEach-Object { try { $_.Kill(); $_.WaitForExit(5000) | Out-Null } catch { } }
+  }
+  Run 'devtab-menubar --quit, if the tray program runs (its icon goes with it); copy devtab-menubar.exe' {
+    Stop-Tray
+    try {
+      Copy-Item -Force (Join-Path $release 'devtab-menubar.exe') $menubar -ErrorAction Stop
+    } catch {
+      # The task's start of every minute came in between and started the old one again: once more.
+      Stop-Tray
+      Copy-Item -Force (Join-Path $release 'devtab-menubar.exe') $menubar
+    }
+  }
 }
 # The server's git goes through devtab, started by this name: a hard link (a symlink needs a right a person does not
 # have by default).
@@ -111,3 +155,7 @@ Write-Output "Next, once: $bin\devtab.exe init --extension-id <id of the develop
 Write-Output "(Add $bin to your PATH to type devtab instead.)"
 Write-Output "Explorer's Open With, when you want it: devtab integrate on open-with"
 Write-Output "Links devtab://file/..., when you want them: devtab integrate on url"
+if (-not $NoMenubar) {
+  Write-Output 'The tray icon is a step of devtab init. After an update its task starts the new one within a minute,'
+  Write-Output 'devtab menubar on at once.'
+}
