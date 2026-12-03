@@ -2060,9 +2060,9 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
             "   would run: {}",
             service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)
         );
-        #[cfg(any(windows, target_os = "macos"))]
         println!(
-            "   would copy again each helper of `devtab integrate` that is on and another build's"
+            "   would ask the companion to copy again each helper of `devtab integrate` that is on and another \
+             build's"
         );
     } else {
         write_file(&plist_path, &plist_text, 0o644)
@@ -2120,14 +2120,11 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
     let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, path);
     let loaded = launchctl_status(layout) == Some(true);
     if loaded && agent_is(LAUNCHD_LABEL, text) {
-        // Windows, macOS: a companion stopped before an update (`devtab stop`, which install-dev.ps1 needs) or by the
-        // menu bar's Quit is started now, as step 1 says (on Windows not at the task's next minute; launchd starts
-        // one that stopped on purpose only when asked): the helpers are compared only once it answers.
-        #[cfg(any(windows, target_os = "macos"))]
+        // A companion stopped (`devtab stop`, the menu bar's Quit) is started now, as step 1 says, and not left to the
+        // service manager (Windows: the task's next minute; macOS: launchd starts one that stopped on purpose only when
+        // asked; Linux: the next login): the helpers are compared only once it answers.
         let started = admin(layout, &AdminRequest::Status).is_err()
             && run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))?;
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let started = false;
         let started = if started { ": started" } else { "" };
         println!("   already loaded in {SERVICE_MANAGER_NAME}{started}");
     } else if !run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, path)? {

@@ -519,6 +519,9 @@
 - Fixed (Windows): `devtab integrate on` run again (and the copy `init` makes) forgot the keys the first
   registration created, so `off` left them behind: the note `devtab-registry.txt` is carried into the new copy, and a
   registration adds to it.
+- Fixed (Linux): `devtab init` left a companion that was stopped (`devtab stop`, the tray's Quit) stopped when its
+  `systemd --user` unit was enabled already, said that it did not answer, and the companion ran again only at the
+  next login. It is started now (`systemctl --user start`), as the help of `init` says and as on Windows and macOS.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.
