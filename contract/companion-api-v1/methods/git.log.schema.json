@@ -1,0 +1,192 @@
+{
+  "method": "git.log",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.log` parameters.",
+    "properties": {
+      "author": {
+        "default": null,
+        "description": "Only commits whose author's name or address holds this text (without case; 1 to 200 characters).",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "cursor": {
+        "default": null,
+        "description": "`next` of the page before, with the same other parameters.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "limit": {
+        "default": null,
+        "description": "1 to `limits.maxLogPage`; 50 when absent.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "path": {
+        "default": null,
+        "description": "A file or folder of the project (it may be gone from disk); absent: the whole project. A file's log follows\nits renames.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "project": {
+        "type": "string"
+      },
+      "ref": {
+        "default": null,
+        "description": "The commit the log starts from, `\"HEAD\"` or an id; absent: HEAD and every branch.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "text": {
+        "default": null,
+        "description": "Only commits whose message holds this text (without case; 1 to 200 characters).",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "project"
+    ],
+    "title": "GitLogParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "CommitInfo": {
+        "additionalProperties": false,
+        "description": "A commit as the log lists it.",
+        "properties": {
+          "author": {
+            "description": "The author's name.",
+            "type": "string"
+          },
+          "mine": {
+            "description": "The author's address is the repository's `user.email`, as `git.status.head.mine`.",
+            "type": "boolean"
+          },
+          "parents": {
+            "description": "The parents' ids, the first parent first; none for the first commit.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "refs": {
+            "description": "The branches, tags and `HEAD` on this commit.",
+            "items": {
+              "$ref": "#/$defs/CommitRef"
+            },
+            "type": "array"
+          },
+          "sha": {
+            "description": "The whole id (40 hexadecimal characters, 64 in a SHA-256 repository).",
+            "type": "string"
+          },
+          "short": {
+            "description": "The abbreviated id, as git abbreviates it in this repository.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The first line of the message.",
+            "type": "string"
+          },
+          "timeMs": {
+            "description": "The author's time.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha",
+          "short",
+          "summary",
+          "author",
+          "mine",
+          "timeMs",
+          "parents",
+          "refs"
+        ],
+        "type": "object"
+      },
+      "CommitRef": {
+        "additionalProperties": false,
+        "description": "A name on a commit.",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/RefKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "RefKind": {
+        "description": "What a name on a commit is.",
+        "oneOf": [
+          {
+            "const": "head",
+            "description": "`HEAD`: the commit checked out.",
+            "type": "string"
+          },
+          {
+            "const": "branch",
+            "description": "A local branch (`main`) or a remote one (`origin/main`).",
+            "type": "string"
+          },
+          {
+            "const": "tag",
+            "description": "A tag, named without `tag: `.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.log`.",
+    "properties": {
+      "commits": {
+        "description": "Newest first, a child always before its parents.",
+        "items": {
+          "$ref": "#/$defs/CommitInfo"
+        },
+        "type": "array"
+      },
+      "next": {
+        "description": "The cursor of the next page; null on the last one. Pages are counted by position: commits made between two\npages can repeat one already listed (the page drops repeats by `sha`).",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "commits"
+    ],
+    "title": "GitLog",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "The commits of the project, a folder or a file, newest first, page by page; from one commit or from HEAD and every branch; by text of the message and by author."
+}

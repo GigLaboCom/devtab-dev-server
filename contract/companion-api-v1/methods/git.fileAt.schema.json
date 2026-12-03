@@ -1,0 +1,72 @@
+{
+  "method": "git.fileAt",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.fileAt` parameters.",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "rev": {
+        "description": "`\"HEAD\"` or a commit's id.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "rev",
+      "path"
+    ],
+    "title": "GitFileAtParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.fileAt`.",
+    "properties": {
+      "binary": {
+        "type": "boolean"
+      },
+      "exists": {
+        "description": "False: no such file in that commit (a folder there is no file).",
+        "type": "boolean"
+      },
+      "hash": {
+        "description": "SHA-256 (hex) of the text, as `file.read.hash`; null without a text.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "secret": {
+        "type": "boolean"
+      },
+      "sha": {
+        "description": "The commit's whole id.",
+        "type": "string"
+      },
+      "text": {
+        "description": "Null when the file does not exist there or is binary.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "sha",
+      "exists",
+      "binary",
+      "secret"
+    ],
+    "title": "GitFileAt",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "The text of one file in a commit."
+}

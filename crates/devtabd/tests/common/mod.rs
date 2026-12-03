@@ -448,6 +448,8 @@ impl FakeServer {
             | Command::FindFiles { .. }
             | Command::VcsLog { .. } => json!([]),
             Command::HistoryListDir { .. } => json!({"entries": [], "deleted": []}),
+            // No repository, unless a test answers otherwise.
+            Command::VcsRoots => json!([]),
             // An index that is built and knows nothing, unless a test answers otherwise.
             Command::FindSymbols { .. } => json!([]),
             Command::IndexStatus => json!({"indexing": false, "files": 0, "symbols": 0}),

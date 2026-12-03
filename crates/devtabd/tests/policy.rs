@@ -3014,9 +3014,11 @@ mod history {
             }
             Command::HistoryListDir { .. } => Some(json!({"entries": in_dir, "deleted": []})),
             Command::HistoryContent { .. } => Some(json!("old\n")),
-            Command::VcsLog { path, .. } => {
+            Command::VcsLog { query, .. } => {
                 // The page's form of the path: `/` between its parts on every system.
-                let rel = path
+                let rel = query
+                    .path
+                    .as_ref()?
                     .as_path()
                     .strip_prefix(&base)
                     .ok()?
@@ -6044,5 +6046,901 @@ mod symbols {
             assert_eq!(h.code(name, find("a")), "unknown-method", "{name}");
         }
         assert!(h.server.calls().is_empty());
+    }
+}
+
+/// The git history (D71): `git.refs`, `git.log`, `git.show`, `git.changes`, `git.diff`, `git.fileAt`, `git.blame`,
+/// `git.blockHistory`. Reads in any project (the harness's is "view") and while writing is paused; a revision is
+/// HEAD or a commit's id, never a name or an option; paths follow the rules of paths, and what is read from disk
+/// the rules of history; what the server answers about files outside the project is counted, never named.
+mod git_history {
+    use super::*;
+    use devtab_server_client::commands::Rev;
+    use devtab_server_client::{Command, ServerError};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    const PARENT: &str = "2222222222222222222222222222222222222222";
+    const MAIN: &str = "3333333333333333333333333333333333333333";
+
+    fn commit(id: &str, parents: &[&str], email: &str, refs: &[&str]) -> Value {
+        json!({
+            "id": id, "shortId": &id[..7], "parents": parents, "author": "Ann", "email": email,
+            "timeMs": 1_767_225_600_000.0, "summary": format!("Commit {}", &id[..1]),
+            "message": format!("Commit {}\n\nThe body.\n", &id[..1]), "refs": refs,
+        })
+    }
+
+    fn rev_text(rev: &Rev) -> String {
+        match rev {
+            Rev::Head => "HEAD".into(),
+            Rev::Index => ":0".into(),
+            Rev::Commit(id) => id.clone(),
+        }
+    }
+
+    /// A repository the test scripts: its root (the project's, unless a test says another), two commits on HEAD and a
+    /// `main`, the person's address, and what `extra` answers first. Every command is recorded.
+    struct Repo {
+        commands: Arc<Mutex<Vec<Command>>>,
+    }
+
+    fn scripted(
+        h: &Harness,
+        root: PathBuf,
+        extra: impl Fn(&Command) -> Option<Value> + Send + Sync + 'static,
+    ) -> Repo {
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let seen = commands.clone();
+        let project_root = h.root.clone();
+        let server = h.server.clone();
+        h.server.set_answer(move |c| {
+            seen.lock().unwrap().push(c.clone());
+            if let Some(v) = extra(c) {
+                return Ok(v);
+            }
+            // The documents of the files on disk, as the fake server keeps them.
+            if let Some(answer) = server.write_answer(c) {
+                return answer;
+            }
+            Ok(match c {
+                // Every commit holds the files on disk and those the tests name, gone or renamed since.
+                Command::VcsRevisionChildren { directory, .. } => {
+                    let mut names: Vec<Value> = std::fs::read_dir(directory.as_path())
+                        .map_or_default(|entries| {
+                            entries
+                                .flatten()
+                                .map(|e| json!(e.file_name().to_string_lossy()))
+                                .collect()
+                        });
+                    names.extend(["gone.txt", "old.md", "new.md"].map(|n| json!(n)));
+                    Value::Array(names)
+                }
+                Command::VcsRoots => json!([{"root": root, "head": "feature", "headCommit": HEAD}]),
+                Command::VcsConfigGet { key, .. } => match key.as_str() {
+                    "user.email" => json!("me@example.invalid"),
+                    "user.name" => json!("Ann"),
+                    _ => Value::Null,
+                },
+                Command::VcsLog { query, .. } => match query.start.as_ref().map(rev_text).as_deref() {
+                    None | Some("HEAD" | "1111111") => json!([
+                        commit(HEAD, &[PARENT], "ME@example.invalid ", &["HEAD", "feature", "tag: v1"]),
+                        commit(PARENT, &[], "other@example.invalid", &[]),
+                    ]),
+                    Some(id) if HEAD.starts_with(id) => json!([commit(HEAD, &[PARENT], "x", &[])]),
+                    Some(id) if PARENT.starts_with(id) => json!([commit(PARENT, &[], "x", &[])]),
+                    Some(id) if MAIN.starts_with(id) => json!([commit(MAIN, &[PARENT], "x", &["main"])]),
+                    Some(_) => {
+                        return Err(ServerError::Ide {
+                            kind: "invalid".into(),
+                            message: "bad revision".into(),
+                        });
+                    }
+                },
+                Command::VcsBranchInfo { .. } => {
+                    json!({"head": "feature", "headCommit": HEAD, "upstream": null})
+                }
+                Command::VcsBranches { .. } => json!([
+                    {"name": "feature", "remote": false, "current": true, "upstream": null, "commit": HEAD},
+                    {"name": "main", "remote": false, "current": false, "upstream": "origin/main", "commit": MAIN},
+                    {"name": "origin/main", "remote": true, "current": false, "upstream": null, "commit": MAIN},
+                ]),
+                Command::VcsLogRefs { .. } => json!({
+                    "HEAD": HEAD, "feature": HEAD, "main": MAIN, "tag: v1": HEAD, "tag: bad\u{1}": HEAD,
+                }),
+                Command::VcsMergeBase { .. } => json!(PARENT),
+                Command::VcsCommitFiles { .. } | Command::VcsDiffRevisions { .. } => json!([
+                    {"path": "src/app.txt", "kind": "modified", "oldPath": null},
+                    {"path": "docs/new.md", "kind": "renamed", "oldPath": "docs/old.md"},
+                    {"path": ".env", "kind": "added", "oldPath": null},
+                ]),
+                Command::VcsDiffWithWorktree { .. } => {
+                    json!([{"path": "src/app.txt", "kind": "modified", "oldPath": null}])
+                }
+                Command::VcsDiffNumstat { .. } => json!([
+                    {"path": "src/app.txt", "oldPath": null, "added": 3, "removed": 1},
+                    {"path": "docs/new.md", "oldPath": "docs/old.md", "added": 0, "removed": 0},
+                ]),
+                Command::VcsFileAt { path, .. } => {
+                    let rel = path.as_path().strip_prefix(&project_root).unwrap();
+                    json!(format!("old text of {}\n", rel.display()))
+                }
+                Command::VcsDiffHunks { .. } => {
+                    json!([{"oldStart": 0, "oldLines": 1, "start": 0, "lines": 1}])
+                }
+                Command::VcsBlame { text, .. } => {
+                    let n = text.split_inclusive('\n').count();
+                    let mut lines = vec![json!({
+                        "commit": HEAD, "author": "Ann", "timeMs": 1.0, "summary": "Commit 1",
+                    })];
+                    for _ in 1..n {
+                        lines.push(json!({
+                            "commit": "0000000000000000000000000000000000000000",
+                            "author": "Not Committed Yet", "timeMs": 0.0, "summary": "",
+                        }));
+                    }
+                    Value::Array(lines)
+                }
+                Command::VcsBlockHistory { .. } => json!({
+                    "headLines": [0, 1],
+                    "revisions": [
+                        {"id": HEAD, "shortId": "1111111", "author": "Ann", "email": "me@example.invalid",
+                         "timeMs": 2.0, "summary": "Commit 1", "path": "src/app.txt", "before": "a\n",
+                         "after": "b\n", "beforeLine": 0, "afterLine": 0},
+                        {"id": PARENT, "shortId": "2222222", "author": "Bob", "email": "bob@example.invalid",
+                         "timeMs": 1.0, "summary": "Commit 2", "path": "../elsewhere/app.txt", "before": "",
+                         "after": "a\n", "beforeLine": 0, "afterLine": 0},
+                    ],
+                }),
+                other => FakeServer::default_answer(other)?,
+            })
+        });
+        Repo { commands }
+    }
+
+    impl Repo {
+        fn sent(&self) -> Vec<Command> {
+            self.commands.lock().unwrap().clone()
+        }
+    }
+
+    fn p(extra: Value) -> Value {
+        let mut v = json!({"project": PROJECT});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    }
+
+    /// One call of each method that succeeds on the scripted repository.
+    fn one_of_each() -> Vec<(&'static str, Value)> {
+        vec![
+            ("git.refs", p(json!({}))),
+            ("git.log", p(json!({}))),
+            ("git.show", p(json!({"sha": HEAD}))),
+            ("git.changes", p(json!({"to": HEAD}))),
+            ("git.diff", p(json!({"to": HEAD, "path": "src/app.txt"}))),
+            (
+                "git.fileAt",
+                p(json!({"rev": "HEAD", "path": "src/app.txt"})),
+            ),
+            ("git.blame", p(json!({"path": "src/app.txt"}))),
+            (
+                "git.blockHistory",
+                p(json!({"path": "src/app.txt", "start": 0, "end": 1})),
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_method_reads_in_a_view_project_and_while_writing_is_paused() {
+        let h = Harness::new("history-view");
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        for paused in [false, true] {
+            h.sup.set_paused(paused);
+            for (method, params) in one_of_each() {
+                h.result(method, params);
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_project_is_not_found_before_anything_else() {
+        let h = Harness::new("history-project");
+        let repo = scripted(&h, h.root.clone(), |_| None);
+        for (method, mut params) in one_of_each() {
+            params["project"] = json!("p_zzzzzzzzzz");
+            params["sha"] = json!("main");
+            assert_eq!(h.code(method, params), "not-found", "{method}");
+        }
+        assert!(repo.sent().is_empty());
+    }
+
+    #[test]
+    fn a_revision_is_head_or_an_id_never_a_name_a_range_or_an_option() {
+        let h = Harness::new("history-revisions");
+        let repo = scripted(&h, h.root.clone(), |_| None);
+        for bad in [
+            "main",
+            "origin/main",
+            "v1",
+            "HEAD~1",
+            "HEAD^",
+            "@{u}",
+            "abc",
+            "--output=/tmp/x",
+            "-n1",
+            "1111111..HEAD",
+            "1111111 ",
+            "",
+        ] {
+            for (method, params) in [
+                ("git.log", p(json!({"ref": bad}))),
+                ("git.show", p(json!({"sha": bad}))),
+                ("git.changes", p(json!({"to": bad}))),
+                ("git.changes", p(json!({"from": bad, "to": "now"}))),
+                ("git.diff", p(json!({"to": bad, "path": "src/app.txt"}))),
+                (
+                    "git.diff",
+                    p(json!({"from": bad, "to": HEAD, "path": "src/app.txt"})),
+                ),
+                ("git.fileAt", p(json!({"rev": bad, "path": "src/app.txt"}))),
+                ("git.blame", p(json!({"rev": bad, "path": "src/app.txt"}))),
+            ] {
+                assert_eq!(h.code(method, params), "invalid-params", "{method} {bad:?}");
+            }
+        }
+        // `now` is the files on disk, only as the new side.
+        assert_eq!(
+            h.code("git.show", p(json!({"sha": "now"}))),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code("git.changes", p(json!({"from": "now", "to": HEAD}))),
+            "invalid-params"
+        );
+        assert!(repo.sent().is_empty(), "{:?}", repo.sent());
+    }
+
+    #[test]
+    fn the_server_gets_ids_and_the_project_s_own_paths_only() {
+        let h = Harness::new("history-sent");
+        let repo = scripted(&h, h.root.clone(), |_| None);
+        h.result(
+            "git.log",
+            p(json!({"ref": "2222222", "path": "docs", "text": "fix", "author": "ann", "limit": 2})),
+        );
+        let log = repo
+            .sent()
+            .into_iter()
+            .find_map(|c| match c {
+                Command::VcsLog { query, .. } => Some(query),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(log.start, Some(Rev::Commit("2222222".into())));
+        assert_eq!(log.path.unwrap().as_path(), h.root.join("docs"));
+        // A folder: no following of renames; one commit more than the page, to tell whether there is a next page.
+        assert!(!log.follow);
+        assert_eq!((log.skip, log.limit), (0, 3));
+        assert!(log.summary_only && log.request.is_some());
+        // A file's log follows its renames.
+        h.result("git.log", p(json!({"path": "src/app.txt"})));
+        let follow = repo.sent().into_iter().rev().find_map(|c| match c {
+            Command::VcsLog { query, .. } => Some(query.follow),
+            _ => None,
+        });
+        assert_eq!(follow, Some(true));
+        // Every command names the repository's root and paths inside the project.
+        for c in repo.sent() {
+            let named: Vec<&std::path::Path> = match &c {
+                Command::VcsLog { repo, query } => {
+                    let mut v = vec![repo.as_path()];
+                    v.extend(query.path.as_ref().map(AbsPathExt::path));
+                    v
+                }
+                Command::VcsConfigGet { repo, .. } => vec![repo.as_path()],
+                _ => Vec::new(),
+            };
+            for path in named {
+                assert!(path.starts_with(&h.root), "{c:?}");
+            }
+        }
+    }
+
+    trait AbsPathExt {
+        fn path(&self) -> &std::path::Path;
+    }
+
+    impl AbsPathExt for devtab_server_client::AbsPath {
+        fn path(&self) -> &std::path::Path {
+            self.as_path()
+        }
+    }
+
+    #[test]
+    fn paths_follow_the_rules_of_paths_before_the_server_is_asked() {
+        let h = Harness::new("history-paths");
+        let repo = scripted(&h, h.root.clone(), |_| None);
+        for (path, code) in [
+            ("../outside/secret.txt", "invalid-path"),
+            ("/etc/hosts", "invalid-path"),
+            ("src/../../x", "invalid-path"),
+            ("a\u{1}b", "invalid-path"),
+            (".git/config", "protected-path"),
+            ("src/.GIT/config", "protected-path"),
+            ("", "not-found"),
+        ] {
+            for (method, params) in [
+                ("git.log", p(json!({"path": path}))),
+                ("git.diff", p(json!({"to": HEAD, "path": path}))),
+                (
+                    "git.diff",
+                    p(json!({"to": HEAD, "path": "src/app.txt", "oldPath": path})),
+                ),
+                ("git.fileAt", p(json!({"rev": HEAD, "path": path}))),
+                ("git.blame", p(json!({"path": path}))),
+                (
+                    "git.blockHistory",
+                    p(json!({"path": path, "start": 0, "end": 0})),
+                ),
+            ] {
+                // The whole project's log is `path` "".
+                if method == "git.log" && path.is_empty() {
+                    continue;
+                }
+                assert_eq!(h.code(method, params), code, "{method} {path:?}");
+            }
+        }
+        assert!(repo.sent().is_empty(), "{:?}", repo.sent());
+    }
+
+    #[test]
+    fn what_is_read_from_disk_is_a_regular_file_inside_the_project_never_a_symlink() {
+        let h = Harness::new("history-disk");
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        for link in ["link-out", "link-in", "link-git", "src"] {
+            for (method, params) in [
+                ("git.diff", p(json!({"to": "now", "path": link}))),
+                ("git.blame", p(json!({"path": link}))),
+                (
+                    "git.blockHistory",
+                    p(json!({"path": link, "start": 0, "end": 0})),
+                ),
+            ] {
+                assert_eq!(h.code(method, params), "not-found", "{method} {link}");
+            }
+        }
+        assert!(
+            !h.server
+                .calls()
+                .iter()
+                .any(|c| c == "vcs_blame" || c == "vcs_block_history"),
+            "{:?}",
+            h.server.calls()
+        );
+        // Blame of a commit's file: the server also opens the path on disk, so a symlink standing there now is refused.
+        for link in ["link-out", "link-in", "link-git"] {
+            assert_eq!(
+                h.code("git.blame", p(json!({"path": link, "rev": HEAD}))),
+                "not-found",
+                "{link}"
+            );
+        }
+        // A file gone from disk is no side now, and read from a revision as text.
+        let gone = h.result("git.diff", p(json!({"to": "now", "path": "gone.txt"})));
+        assert_eq!(gone["new"], json!({"text": null, "exists": false}));
+        let at = h.result("git.fileAt", p(json!({"rev": HEAD, "path": "gone.txt"})));
+        assert_eq!(at["text"], "old text of gone.txt\n");
+        // Binary on disk: not read.
+        assert_eq!(
+            h.code("git.blame", p(json!({"path": "image.bin"}))),
+            "binary"
+        );
+    }
+
+    #[test]
+    fn files_outside_the_project_are_counted_never_named() {
+        let h = Harness::new("history-outside");
+        // The project is the folder `src` of the repository at the fixture's root... seen from a project `src`:
+        // the repository is one level up.
+        let parent = h.root.parent().unwrap().to_path_buf();
+        let _repo = scripted(&h, parent, |c| match c {
+            Command::VcsCommitFiles { .. } => Some(json!([
+                {"path": "repo/src/app.txt", "kind": "modified", "oldPath": null},
+                {"path": "repo/docs/new.md", "kind": "renamed", "oldPath": "outside/old.md"},
+                {"path": "outside/secret.txt", "kind": "modified", "oldPath": null},
+                {"path": "repo/.git/config", "kind": "modified", "oldPath": null},
+                {"path": "repo/../outside/x", "kind": "modified", "oldPath": null},
+                {"path": "/etc/hosts", "kind": "modified", "oldPath": null},
+                {"path": "repo/a\u{1}b", "kind": "added", "oldPath": null},
+            ])),
+            Command::VcsDiffNumstat { .. } => Some(json!([])),
+            _ => None,
+        });
+        let show = h.result("git.show", p(json!({"sha": HEAD})));
+        let paths: Vec<&str> = show["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(paths, ["docs/new.md", "src/app.txt"]);
+        assert_eq!(show["outside"], 5);
+        // A rename from outside the project: its old path is not named.
+        assert_eq!(show["files"][0]["renamedFrom"], Value::Null);
+        assert!(!show.to_string().contains("outside/"), "{show}");
+        assert!(!show.to_string().contains("secret.txt"), "{show}");
+        assert!(!show.to_string().contains("hosts"), "{show}");
+        // The project's log is the commits that touched its folder.
+        h.result("git.log", p(json!({})));
+        let log = h.server.calls();
+        assert!(log.contains(&"vcs_log".to_owned()));
+        // A block's earlier path outside the project is not named.
+        let block = h.result(
+            "git.blockHistory",
+            p(json!({"path": "src/app.txt", "start": 0, "end": 1})),
+        );
+        assert_eq!(block["revisions"][0]["path"], Value::Null);
+    }
+
+    #[test]
+    fn the_project_s_log_inside_a_larger_repository_is_its_folder_s() {
+        let h = Harness::new("history-folder");
+        let parent = h.root.parent().unwrap().to_path_buf();
+        let repo = scripted(&h, parent, |_| None);
+        h.result("git.log", p(json!({})));
+        let path = repo.sent().into_iter().find_map(|c| match c {
+            Command::VcsLog { query, .. } => Some(query.path),
+            _ => None,
+        });
+        assert_eq!(
+            path.flatten().map(|p| p.as_path().to_path_buf()),
+            Some(h.root.clone())
+        );
+    }
+
+    #[test]
+    fn secrets_are_listed_and_read_with_their_mark() {
+        let h = Harness::new("history-secrets");
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        let show = h.result("git.show", p(json!({"sha": HEAD})));
+        let env = show["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == ".env")
+            .unwrap()
+            .clone();
+        assert_eq!(env["secret"], true);
+        let at = h.result("git.fileAt", p(json!({"rev": HEAD, "path": ".env"})));
+        assert_eq!(at["secret"], true);
+        assert_eq!(at["exists"], true);
+        let diff = h.result("git.diff", p(json!({"to": HEAD, "path": "keys/id_rsa"})));
+        assert_eq!(diff["secret"], true);
+    }
+
+    #[test]
+    fn a_project_outside_any_repository_has_an_empty_log_and_nothing_else() {
+        let h = Harness::new("history-none");
+        // The fake server's default: no repository.
+        let refs = h.result("git.refs", p(json!({})));
+        assert_eq!(refs["repository"], false);
+        assert_eq!(refs["branches"], json!([]));
+        assert_eq!(
+            h.result("git.log", p(json!({}))),
+            json!({"commits": [], "next": null})
+        );
+        for (method, params) in one_of_each().into_iter().skip(2) {
+            assert_eq!(h.code(method, params), "not-found", "{method}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_commit_is_not_found() {
+        let h = Harness::new("history-unknown");
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        for (method, params) in [
+            ("git.log", p(json!({"ref": "abcdef0"}))),
+            ("git.show", p(json!({"sha": "abcdef0"}))),
+            ("git.changes", p(json!({"to": "abcdef0"}))),
+            (
+                "git.diff",
+                p(json!({"to": "abcdef0", "path": "src/app.txt"})),
+            ),
+            (
+                "git.fileAt",
+                p(json!({"rev": "abcdef0", "path": "src/app.txt"})),
+            ),
+            (
+                "git.blame",
+                p(json!({"rev": "abcdef0", "path": "src/app.txt"})),
+            ),
+        ] {
+            assert_eq!(h.code(method, params), "not-found", "{method}");
+        }
+    }
+
+    #[test]
+    fn the_log_pages_by_position_and_marks_the_person_s_commits() {
+        let h = Harness::new("history-log");
+        let repo = scripted(&h, h.root.clone(), |_| None);
+        let page = h.result("git.log", p(json!({"limit": 1})));
+        assert_eq!(page["commits"].as_array().unwrap().len(), 1);
+        let c = &page["commits"][0];
+        assert_eq!(c["sha"], HEAD);
+        assert_eq!(c["short"], "1111111");
+        // The address compared without case and spaces around, as `git.status.head.mine`.
+        assert_eq!(c["mine"], true);
+        assert_eq!(c["timeMs"], 1_767_225_600_000_u64);
+        assert_eq!(
+            c["refs"],
+            json!([
+                {"name": "HEAD", "kind": "head"},
+                {"name": "feature", "kind": "branch"},
+                {"name": "v1", "kind": "tag"},
+            ])
+        );
+        let next = page["next"].as_str().unwrap().to_owned();
+        h.result("git.log", p(json!({"limit": 1, "cursor": next})));
+        let skip = repo.sent().into_iter().rev().find_map(|c| match c {
+            Command::VcsLog { query, .. } => Some(query.skip),
+            _ => None,
+        });
+        assert_eq!(skip, Some(1));
+        // The last page has no next.
+        let last = h.result("git.log", p(json!({"limit": 2})));
+        assert_eq!(last["next"], Value::Null);
+        assert_eq!(last["commits"][1]["mine"], false);
+        for bad in ["", "1", "o", "o-1", "oo1", "o99999999999"] {
+            assert_eq!(
+                h.code("git.log", p(json!({"cursor": bad}))),
+                "invalid-params",
+                "{bad:?}"
+            );
+        }
+        for (field, value) in [
+            ("limit", json!(0)),
+            ("limit", json!(201)),
+            ("text", json!("")),
+            ("text", json!("a\nb")),
+            ("author", json!("x".repeat(201))),
+        ] {
+            assert_eq!(
+                h.code("git.log", p(json!({ field: value }))),
+                "invalid-params",
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn refs_name_branches_and_tags_by_their_commits_and_choose_main() {
+        let h = Harness::new("history-refs");
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        let refs = h.result("git.refs", p(json!({})));
+        assert_eq!(refs["repository"], true);
+        assert_eq!(refs["head"], json!({"branch": "feature", "sha": HEAD}));
+        assert_eq!(refs["main"], "main");
+        assert_eq!(refs["branches"][1]["sha"], MAIN);
+        // A name with a control character is not listed.
+        assert_eq!(refs["tags"], json!([{"name": "v1", "sha": HEAD}]));
+        assert_eq!(refs["truncated"], false);
+        // On `main` itself, its remote is what a branch is compared with.
+        let h = Harness::new("history-refs-main");
+        let _repo = scripted(&h, h.root.clone(), |c| match c {
+            Command::VcsBranches { .. } => Some(json!([
+                {"name": "main", "remote": false, "current": true, "upstream": null, "commit": MAIN},
+                {"name": "origin/main", "remote": true, "current": false, "upstream": null, "commit": MAIN},
+            ])),
+            _ => None,
+        });
+        assert_eq!(h.result("git.refs", p(json!({})))["main"], "origin/main");
+    }
+
+    #[test]
+    fn a_commit_lists_its_files_with_counted_lines() {
+        let h = Harness::new("history-show");
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        let show = h.result("git.show", p(json!({"sha": "1111111"})));
+        assert_eq!(show["sha"], HEAD);
+        assert_eq!(show["message"], "Commit 1\n\nThe body.\n");
+        assert_eq!(show["parents"], json!([PARENT]));
+        assert_eq!(
+            show["files"],
+            json!([
+                {"path": ".env", "change": "added", "renamedFrom": null, "added": 0, "removed": 0,
+                 "secret": true},
+                {"path": "docs/new.md", "change": "renamed", "renamedFrom": "docs/old.md", "added": 0,
+                 "removed": 0, "secret": false},
+                {"path": "src/app.txt", "change": "modified", "renamedFrom": null, "added": 3, "removed": 1,
+                 "secret": false},
+            ])
+        );
+        // The first commit: no lines counted (no parent to count from).
+        let first = h.result("git.show", p(json!({"sha": PARENT})));
+        assert_eq!(first["files"][0]["added"], Value::Null);
+        assert!(!h.server.calls().is_empty());
+    }
+
+    #[test]
+    fn changes_compare_two_commits_the_disk_or_a_branch_since_it_parted() {
+        let h = Harness::new("history-changes");
+        let repo = scripted(&h, h.root.clone(), |_| None);
+        let c = h.result("git.changes", p(json!({"to": HEAD})));
+        // Without `from`: the first parent.
+        assert_eq!(
+            (c["from"].as_str(), c["to"].as_str()),
+            (Some(PARENT), Some(HEAD))
+        );
+        let now = h.result("git.changes", p(json!({"to": "now"})));
+        assert_eq!(
+            (now["from"].as_str(), now["to"].as_str()),
+            (Some(HEAD), Some("now"))
+        );
+        assert_eq!(now["files"][0]["added"], Value::Null);
+        let branch = h.result(
+            "git.changes",
+            p(json!({"from": MAIN, "to": "now", "mergeBase": true})),
+        );
+        assert_eq!(branch["from"], PARENT);
+        let base = repo.sent().into_iter().find_map(|c| match c {
+            Command::VcsMergeBase { a, b, .. } => Some((a, b)),
+            _ => None,
+        });
+        assert_eq!(
+            base,
+            Some((Rev::Commit(MAIN.into()), Rev::Commit(HEAD.into())))
+        );
+        // `mergeBase` compares with `from`'s side: it needs `from`.
+        assert_eq!(
+            h.code("git.changes", p(json!({"to": "now", "mergeBase": true}))),
+            "invalid-params"
+        );
+        // No common ancestor: nothing to compare with.
+        let h = Harness::new("history-no-base");
+        let _repo = scripted(&h, h.root.clone(), |c| {
+            matches!(c, Command::VcsMergeBase { .. }).then(|| Value::Null)
+        });
+        assert_eq!(
+            h.code(
+                "git.changes",
+                p(json!({"from": MAIN, "to": HEAD, "mergeBase": true}))
+            ),
+            "not-found"
+        );
+    }
+
+    #[test]
+    fn a_file_s_diff_has_both_texts_and_its_hunks() {
+        let h = Harness::new("history-diff");
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        let d = h.result(
+            "git.diff",
+            p(json!({"to": HEAD, "path": "docs/new.md", "oldPath": "docs/old.md"})),
+        );
+        assert_eq!(d["old"]["text"], "old text of docs/old.md\n");
+        assert_eq!(d["new"]["text"], "old text of docs/new.md\n");
+        assert_eq!(d["hunks"].as_array().unwrap().len(), 1);
+        assert_eq!(d["from"], PARENT);
+        // The disk side.
+        let now = h.result("git.diff", p(json!({"to": "now", "path": "crlf.txt"})));
+        assert_eq!(now["flags"]["crlf"], true);
+        assert_eq!(now["to"], "now");
+        // A binary side: no texts, no hunks.
+        let h = Harness::new("history-diff-binary");
+        let _repo = scripted(&h, h.root.clone(), |c| {
+            matches!(c, Command::VcsFileAt { .. }).then(|| json!("BIN\u{0}x"))
+        });
+        let b = h.result("git.diff", p(json!({"to": HEAD, "path": "src/app.txt"})));
+        assert_eq!(b["flags"]["binary"], true);
+        assert_eq!(b["old"], json!({"text": null, "exists": true}));
+        assert_eq!(b["hunks"], json!([]));
+        let at = h.result("git.fileAt", p(json!({"rev": HEAD, "path": "src/app.txt"})));
+        assert_eq!(
+            (at["binary"].as_bool(), at["text"].is_null()),
+            (Some(true), true)
+        );
+    }
+
+    #[test]
+    fn a_file_not_in_the_commit_or_a_folder_there_does_not_exist() {
+        let h = Harness::new("history-missing");
+        let _repo = scripted(&h, h.root.clone(), |c| match c {
+            // The commit's `src` holds a folder `app.txt/`, and no `new.txt`.
+            Command::VcsRevisionChildren { .. } => Some(json!(["src/app.txt/", "src/other.txt"])),
+            _ => None,
+        });
+        let at = h.result("git.fileAt", p(json!({"rev": HEAD, "path": "src/new.txt"})));
+        assert_eq!(
+            (
+                at["exists"].as_bool(),
+                at["text"].is_null(),
+                at["hash"].is_null()
+            ),
+            (Some(false), true, true)
+        );
+        assert!(!h.server.calls().contains(&"vcs_file_at".to_owned()));
+        let other = h.result(
+            "git.fileAt",
+            p(json!({"rev": HEAD, "path": "src/other.txt"})),
+        );
+        assert_eq!(other["exists"], true);
+        assert_eq!(other["hash"].as_str().map(str::len), Some(64));
+        assert_eq!(
+            h.code("git.blame", p(json!({"rev": HEAD, "path": "src/new.txt"}))),
+            "not-found"
+        );
+    }
+
+    #[test]
+    fn blame_names_each_commit_once_and_the_lines_not_committed() {
+        let h = Harness::new("history-blame");
+        let repo = scripted(&h, h.root.clone(), |_| None);
+        let b = h.result(
+            "git.blame",
+            p(json!({"path": "src/app.txt", "text": "one\ntwo\nthree\n"})),
+        );
+        assert_eq!(b["lines"], json!([0, null, null]));
+        assert_eq!(
+            b["commits"],
+            json!([{"sha": HEAD, "short": "1111111", "summary": "Commit 1", "author": "Ann", "mine": true,
+                    "timeMs": 1}])
+        );
+        // The page's text goes to the server; the disk's when it sends none; a commit's text with `rev`.
+        let texts: Vec<(String, Option<Rev>)> = repo
+            .sent()
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::VcsBlame { text, revision, .. } => Some((text, revision)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, [("one\ntwo\nthree\n".to_owned(), None)]);
+        h.result(
+            "git.blame",
+            p(json!({"path": "src/app.txt", "rev": "HEAD"})),
+        );
+        let last = repo.sent().into_iter().rev().find_map(|c| match c {
+            Command::VcsBlame { text, revision, .. } => Some((text, revision)),
+            _ => None,
+        });
+        assert_eq!(
+            last,
+            Some((
+                "old text of src/app.txt\n".to_owned(),
+                Some(Rev::Commit(HEAD.into()))
+            ))
+        );
+        // The editor's text is the file now: not with a revision.
+        assert_eq!(
+            h.code(
+                "git.blame",
+                p(json!({"path": "src/app.txt", "rev": "HEAD", "text": "x"}))
+            ),
+            "invalid-params"
+        );
+    }
+
+    #[test]
+    fn bounds_are_the_limits_of_welcome() {
+        let h = Harness::with_config("history-bounds", |c| {
+            c.limits.max_git_files = 1;
+            c.limits.max_git_refs = 2;
+            c.limits.max_blame_lines = 2;
+            c.limits.max_block_revisions = 1;
+            c.limits.max_log_page = 5;
+            c.limits.max_text_bytes = 64;
+        });
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        let show = h.result("git.show", p(json!({"sha": HEAD})));
+        assert_eq!(show["files"].as_array().unwrap().len(), 1);
+        assert_eq!(show["truncated"], true);
+        let refs = h.result("git.refs", p(json!({})));
+        assert_eq!(
+            refs["branches"].as_array().unwrap().len() + refs["tags"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(refs["truncated"], true);
+        assert_eq!(
+            h.code(
+                "git.blame",
+                p(json!({"path": "src/app.txt", "text": "a\nb\nc\n"}))
+            ),
+            "too-large"
+        );
+        let block = h.result(
+            "git.blockHistory",
+            p(json!({"path": "src/app.txt", "start": 0, "end": 0, "text": "a\n"})),
+        );
+        assert_eq!(block["revisions"].as_array().unwrap().len(), 1);
+        assert_eq!(block["truncated"], true);
+        assert_eq!(h.code("git.log", p(json!({"limit": 6}))), "invalid-params");
+        assert_eq!(
+            h.code(
+                "git.blame",
+                p(json!({"path": "src/app.txt", "text": "x".repeat(65)}))
+            ),
+            "too-large"
+        );
+        let h = Harness::with_config("history-bounds-text", |c| c.limits.max_text_bytes = 8);
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        assert_eq!(
+            h.code("git.fileAt", p(json!({"rev": HEAD, "path": "src/app.txt"}))),
+            "too-large"
+        );
+    }
+
+    #[test]
+    fn a_block_is_lines_of_the_file_and_its_history_is_newest_first() {
+        let h = Harness::new("history-block");
+        let _repo = scripted(&h, h.root.clone(), |_| None);
+        let block = h.result(
+            "git.blockHistory",
+            p(json!({"path": "src/app.txt", "start": 0, "end": 1})),
+        );
+        assert_eq!(block["headLines"], json!([0, 1]));
+        let first = &block["revisions"][0];
+        assert_eq!(
+            (
+                first["sha"].as_str(),
+                first["path"].as_str(),
+                first["mine"].as_bool()
+            ),
+            (Some(HEAD), Some("src/app.txt"), Some(true))
+        );
+        assert_eq!(block["revisions"][1]["mine"], false);
+        for (start, end) in [(2, 1), (0, 30)] {
+            assert_eq!(
+                h.code(
+                    "git.blockHistory",
+                    p(json!({"path": "src/app.txt", "start": start, "end": end, "text": "a\nb\n"}))
+                ),
+                "invalid-params",
+                "{start}..{end}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cancel_stops_a_block_s_history_on_the_server() {
+        let h = Harness::new("history-cancel");
+        let asked = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (a, s) = (asked.clone(), stopped.clone());
+        let conn = h.conn.clone();
+        let _repo = scripted(&h, h.root.clone(), move |c| match c {
+            Command::VcsBlockHistory { .. } => {
+                a.store(true, Ordering::SeqCst);
+                // The server's history of a block runs until the page's cancel frame is read (the fake server answers
+                // one command at a time: the cancel of the server's request comes after this answer).
+                common::wait_until("the cancel frame was never read", || {
+                    !conn.cancels.lock().unwrap().contains_key(&77)
+                });
+                Some(Value::Null)
+            }
+            Command::CancelRequest { .. } => {
+                s.store(true, Ordering::SeqCst);
+                Some(Value::Null)
+            }
+            _ => None,
+        });
+        h.send(
+            json!({"type": "call", "id": 77, "method": "git.blockHistory",
+                      "params": p(json!({"path": "src/app.txt", "start": 0, "end": 0}))}),
+        );
+        common::wait_until("the server was never asked", || {
+            asked.load(Ordering::SeqCst)
+        });
+        h.send(json!({"type": "cancel", "id": 77}));
+        let ServerFrame::Error { id, error } = h.recv() else {
+            panic!()
+        };
+        assert_eq!(id, Some(77));
+        assert_eq!(error.code, ErrorCode::Cancelled);
+        // The server's request was cancelled too.
+        assert!(stopped.load(Ordering::SeqCst));
     }
 }

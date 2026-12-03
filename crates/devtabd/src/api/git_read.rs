@@ -194,7 +194,7 @@ fn file_at(call: &Call, abs: &AbsPath, rev: Rev) -> Result<Option<String>, Error
     }
 }
 
-fn map_hunks(hunks: Vec<LineHunk>) -> Vec<Hunk> {
+pub(super) fn map_hunks(hunks: Vec<LineHunk>) -> Vec<Hunk> {
     hunks
         .into_iter()
         .map(|h| Hunk {
@@ -206,7 +206,7 @@ fn map_hunks(hunks: Vec<LineHunk>) -> Vec<Hunk> {
         .collect()
 }
 
-fn line_count(text: &str) -> u32 {
+pub(super) fn line_count(text: &str) -> u32 {
     u32::try_from(text.lines().count()).unwrap_or(u32::MAX)
 }
 

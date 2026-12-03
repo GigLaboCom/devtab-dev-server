@@ -63,7 +63,7 @@
     {
       "code": "too-large",
       "data": "{size, limit}",
-      "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`).",
+      "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines).",
       "since": "read"
     },
     {

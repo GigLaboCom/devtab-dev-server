@@ -1,0 +1,175 @@
+{
+  "method": "git.diff",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.diff` parameters.",
+    "properties": {
+      "from": {
+        "default": null,
+        "description": "As `git.changes.from`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "mergeBase": {
+        "default": false,
+        "description": "As `git.changes.mergeBase`.",
+        "type": "boolean"
+      },
+      "oldPath": {
+        "default": null,
+        "description": "The file on the old side when it was renamed (`renamedFrom`); absent: `path`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "path": {
+        "description": "The file on the new side.",
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "to": {
+        "description": "As `git.changes.to`.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "to",
+      "path"
+    ],
+    "title": "GitDiffParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "GitDiffFlags": {
+        "additionalProperties": false,
+        "description": "`git.diff.flags`.",
+        "properties": {
+          "binary": {
+            "description": "One side is binary: both texts are null and there are no hunks.",
+            "type": "boolean"
+          },
+          "crlf": {
+            "description": "The file on disk has CRLF line ends (`to: \"now\"` only).",
+            "type": "boolean"
+          },
+          "utf8": {
+            "description": "The file on disk is UTF-8 (`to: \"now\"`; true otherwise).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "binary",
+          "crlf",
+          "utf8"
+        ],
+        "type": "object"
+      },
+      "Hunk": {
+        "additionalProperties": false,
+        "description": "A changed range: `old*` in the old side, `start`/`lines` in the new one; 0-based lines.",
+        "properties": {
+          "lines": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "oldLines": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "oldStart": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "oldStart",
+          "oldLines",
+          "start",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "Side": {
+        "additionalProperties": false,
+        "description": "One side of a diff.",
+        "properties": {
+          "exists": {
+            "type": "boolean"
+          },
+          "text": {
+            "description": "Null when the side does not exist or is binary.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "exists"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.diff`: the two texts of one file and their hunks, as `diff.sides`.",
+    "properties": {
+      "flags": {
+        "$ref": "#/$defs/GitDiffFlags"
+      },
+      "from": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "hunks": {
+        "items": {
+          "$ref": "#/$defs/Hunk"
+        },
+        "type": "array"
+      },
+      "new": {
+        "$ref": "#/$defs/Side"
+      },
+      "old": {
+        "$ref": "#/$defs/Side"
+      },
+      "secret": {
+        "description": "A secret by its name, as `file.read.secret`.",
+        "type": "boolean"
+      },
+      "to": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "to",
+      "old",
+      "new",
+      "hunks",
+      "flags",
+      "secret"
+    ],
+    "title": "GitDiff",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "Both texts of one file between two revisions and their hunks, as `diff.sides` gives them."
+}

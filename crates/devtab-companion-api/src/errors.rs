@@ -80,7 +80,7 @@ error_codes! {
     NotMine = "not-mine", "—", "classes", "A method that needs a writable (\"mine\") project, called in a view project.";
     Paused = "paused", "—", "pause", "A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again.";
     Binary = "binary", "{size}", "read", "The file is binary: not read, not edited.";
-    TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`).";
+    TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines).";
     TooManyFiles = "too-many-files", "{size, limit}", "files", "A folder with too many files for the operation (`limits.maxFolderFiles`).";
     Conflict = "conflict", "{currentHash} or {currentVersion}", "files", "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. For a scratch (`scratch.write`): its text changed since `baseVersion`, and `currentVersion` is its version now.";
     Exists = "exists", "—", "files", "Create or rename over an existing file or folder.";

@@ -23,7 +23,8 @@ use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
     Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, CompletionNames,
     CompletionPaths, Created, CreatedVia, Deleted, DiffSides, Empty, EnvCaptured, Fetched,
-    FileHistory, FileRestored, FileSaved, FileText, FoundFile, GitHunks, GitIdentity, GitStatus,
+    FileHistory, FileRestored, FileSaved, FileText, FoundFile, GitBlame, GitBlockHistory,
+    GitChanges, GitDiff, GitFileAt, GitHunks, GitIdentity, GitLog, GitRefs, GitShow, GitStatus,
     HistoryContent, HistoryFile, HistoryProject, LocationMode, LocationSummary, LogWriteResult,
     OpenFileSummary, Outgoing, PendingOpens, ProjectClass, ProjectStateResult, ProjectSummary,
     Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved, SearchDone, SearchFile,
@@ -165,6 +166,14 @@ fn check_type(method: &str, frame: &Value) {
         "git.identity" => serde_json::from_value::<GitIdentity>(result).is_ok(),
         "diff.sides" => serde_json::from_value::<DiffSides>(result).is_ok(),
         "git.hunks" => serde_json::from_value::<GitHunks>(result).is_ok(),
+        "git.refs" => serde_json::from_value::<GitRefs>(result).is_ok(),
+        "git.log" => serde_json::from_value::<GitLog>(result).is_ok(),
+        "git.show" => serde_json::from_value::<GitShow>(result).is_ok(),
+        "git.changes" => serde_json::from_value::<GitChanges>(result).is_ok(),
+        "git.diff" => serde_json::from_value::<GitDiff>(result).is_ok(),
+        "git.fileAt" => serde_json::from_value::<GitFileAt>(result).is_ok(),
+        "git.blame" => serde_json::from_value::<GitBlame>(result).is_ok(),
+        "git.blockHistory" => serde_json::from_value::<GitBlockHistory>(result).is_ok(),
         "history.file" => serde_json::from_value::<HistoryFile>(result).is_ok(),
         "history.project" => serde_json::from_value::<HistoryProject>(result).is_ok(),
         "history.content" => serde_json::from_value::<HistoryContent>(result).is_ok(),
@@ -546,6 +555,89 @@ fn contract_vectors_of_every_method() {
             method
         };
         vectors.entry(file.to_owned()).or_default().push(vector);
+    }
+    // The git history (D71), on a connection of its own, so that the ids of the calls above stay as they were: the
+    // fixture's two commits (the second changed docs/readme.md), and the files on disk as the fixture left them.
+    {
+        let (tx, out) = mpsc::sync_channel(4096);
+        let conn = Arc::new(Conn::new(8, tx, 900 * 1024));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let _welcome = out.recv().unwrap();
+        let mut history = Run {
+            sup: run.sup.clone(),
+            conn,
+            out,
+            next: 1,
+            events: Vec::new(),
+        };
+        let history_calls: Vec<(&str, Value)> = vec![
+            ("git.refs", json!({"project": PROJECT})),
+            ("git.log", json!({"project": PROJECT})),
+            (
+                "git.log",
+                json!({"project": PROJECT, "path": "docs/readme.md", "limit": 1}),
+            ),
+            (
+                "git.log",
+                json!({"project": PROJECT, "path": "docs/readme.md", "limit": 1, "cursor": "o1"}),
+            ),
+            ("git.log", json!({"project": PROJECT, "text": "SECOND"})),
+            ("git.log", json!({"project": PROJECT, "ref": "main"})),
+            ("git.show", json!({"project": PROJECT, "sha": head})),
+            ("git.show", json!({"project": PROJECT, "sha": "0000000"})),
+            ("git.changes", json!({"project": PROJECT, "to": head})),
+            ("git.changes", json!({"project": PROJECT, "to": "now"})),
+            (
+                "git.changes",
+                json!({"project": PROJECT, "from": head, "to": "now", "mergeBase": true}),
+            ),
+            (
+                "git.diff",
+                json!({"project": PROJECT, "to": head, "path": "docs/readme.md"}),
+            ),
+            (
+                "git.diff",
+                json!({"project": PROJECT, "from": "HEAD", "to": "now", "path": "src/app.txt"}),
+            ),
+            (
+                "git.diff",
+                json!({"project": PROJECT, "to": "now", "path": "image.bin"}),
+            ),
+            (
+                "git.fileAt",
+                json!({"project": PROJECT, "rev": head, "path": "docs/readme.md"}),
+            ),
+            (
+                "git.fileAt",
+                json!({"project": PROJECT, "rev": "HEAD", "path": "gone.txt"}),
+            ),
+            (
+                "git.fileAt",
+                json!({"project": PROJECT, "rev": "HEAD", "path": "src/new.txt"}),
+            ),
+            (
+                "git.fileAt",
+                json!({"project": PROJECT, "rev": "HEAD", "path": "../outside/secret.txt"}),
+            ),
+            ("git.blame", p("docs/readme.md")),
+            (
+                "git.blame",
+                json!({"project": PROJECT, "path": "src/app.txt", "rev": "HEAD"}),
+            ),
+            (
+                "git.blockHistory",
+                json!({"project": PROJECT, "path": "docs/readme.md", "start": 0, "end": 1}),
+            ),
+        ];
+        for (method, params) in history_calls {
+            let (request, response, _) = history.call(method, params);
+            check_type(method, &response);
+            vectors
+                .entry(method.to_owned())
+                .or_default()
+                .push(json!({"request": request, "response": normalise(response)}));
+        }
     }
     let point = server_point.expect("a server history point for docs/readme.md");
     let (request, response, _) = run.call(

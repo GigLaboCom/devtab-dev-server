@@ -472,8 +472,10 @@ fn golden_answers(through_devtab_git: bool) {
         &mut rec,
         Command::VcsLog {
             repo: abs(&repo),
-            path: abs(repo.join("docs/readme.md")),
-            limit: 10,
+            query: devtab_server_client::commands::LogQuery::file(
+                abs(repo.join("docs/readme.md")),
+                10,
+            ),
         },
         false,
     );

@@ -37,4 +37,7 @@
 17. [The menu bar](menu-bar.md) — the companion's icon, what its menu shows and does, the notifications, turning it
     on and off (`devtab menubar`), what it can never do.
 
+18. [The git history](git-history.md) — the log, a commit and its files, two revisions compared (and what a branch did
+    since it parted from `main`), blame, the history of a block of lines: what is read, what never runs, the limits.
+
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

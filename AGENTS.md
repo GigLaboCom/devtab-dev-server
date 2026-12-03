@@ -82,6 +82,10 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   refusal has a test. Every change is told to the pages as `scratch.changed` (`crates/devtabd/src/scratch_events.rs`):
   by the supervisor after each change it makes, and by a thread watching the folder with the system's file events
   (`notify`, never a poll), whose event only makes it list the folder again — no path from an event is read.
+- **The git history reads through the server only** (`crates/devtabd/src/api/git_history.rs`, D71): a revision from
+  the page is `HEAD` or a commit's id (`Rev`), never a name or an option — branches and tags reach the page as their
+  commits (`git.refs`); a path read from a revision is joined to the root as text, what is read from disk passes the
+  rules of history; a path the server answers is the project's or is counted, never named.
 - **Help is part of a command.** Every command and flag has help with examples, what it changes, how to undo it;
   `docs/commands.md`, `docs/api.md`, `man/` and `completions/` are generated (`cargo run -p xtask -- gen-docs`) and
   checked by `script/check`.

@@ -1,0 +1,152 @@
+{
+  "method": "git.blockHistory",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.blockHistory` parameters.",
+    "properties": {
+      "end": {
+        "description": "The last line of the block, from 0, included.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "path": {
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "start": {
+        "description": "The first line of the block, from 0.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "text": {
+        "default": null,
+        "description": "As `git.blame.text`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "project",
+      "path",
+      "start",
+      "end"
+    ],
+    "title": "GitBlockHistoryParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "BlockRevision": {
+        "additionalProperties": false,
+        "description": "One commit of `git.blockHistory`.",
+        "properties": {
+          "after": {
+            "description": "The block after the commit.",
+            "type": "string"
+          },
+          "afterLine": {
+            "description": "The first line of the block after the commit, from 0.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "author": {
+            "type": "string"
+          },
+          "before": {
+            "description": "The block before the commit; empty when the commit added it.",
+            "type": "string"
+          },
+          "beforeLine": {
+            "description": "The first line of the block before the commit, from 0.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "path": {
+            "description": "The file's path in this commit (before a later rename); null when it was outside the project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha": {
+            "type": "string"
+          },
+          "short": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha",
+          "short",
+          "summary",
+          "author",
+          "mine",
+          "timeMs",
+          "before",
+          "after",
+          "beforeLine",
+          "afterLine"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.blockHistory`.",
+    "properties": {
+      "headLines": {
+        "description": "The block's lines in HEAD (first, last); null when none of them is committed.",
+        "items": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": [
+          "array",
+          "null"
+        ]
+      },
+      "revisions": {
+        "description": "Newest first.",
+        "items": {
+          "$ref": "#/$defs/BlockRevision"
+        },
+        "type": "array"
+      },
+      "truncated": {
+        "description": "More commits than `limits.maxBlockRevisions`: the oldest are not listed.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "revisions",
+      "truncated"
+    ],
+    "title": "GitBlockHistory",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "The commits that changed a block of lines of a file, newest first, with the block before and after each; `cancel` stops it."
+}

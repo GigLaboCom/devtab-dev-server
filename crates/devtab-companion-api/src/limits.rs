@@ -60,6 +60,16 @@ pub struct Limits {
     pub max_symbol_name_chars: u64,
     /// Most nodes of one `symbols.outline` answer, all levels together (`complete: false` above it).
     pub max_outline_items: u64,
+    /// The largest `limit` of `git.log` (one page of the log).
+    pub max_log_page: u64,
+    /// Most files of one `git.show` or `git.changes` answer (`truncated` above it).
+    pub max_git_files: u64,
+    /// Most branches and tags together in `git.refs` (`truncated` above it).
+    pub max_git_refs: u64,
+    /// Most lines `git.blame` annotates (`too-large` above it).
+    pub max_blame_lines: u64,
+    /// Most commits of one `git.blockHistory` answer (`truncated` above it).
+    pub max_block_revisions: u64,
     /// Searches running at once on one connection.
     pub searches_per_connection: u64,
     /// Write calls per second, for the whole supervisor (`rate-limited` above it).
@@ -146,6 +156,11 @@ impl Default for Limits {
             max_symbol_items: 200,
             max_symbol_name_chars: 256,
             max_outline_items: 5000,
+            max_log_page: 200,
+            max_git_files: 3000,
+            max_git_refs: 2000,
+            max_blame_lines: 100_000,
+            max_block_revisions: 200,
             searches_per_connection: 1,
             writes_per_second: 10,
             min_save_interval_ms: 500,

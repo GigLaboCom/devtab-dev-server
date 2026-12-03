@@ -1,0 +1,134 @@
+[
+  {
+    "request": {
+      "id": 12,
+      "method": "git.diff",
+      "params": {
+        "path": "docs/readme.md",
+        "project": "p_abcdefgh23",
+        "to": "a5c8a8f38f555426b8634a56dac2a7423e9f3902"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 12,
+      "result": {
+        "flags": {
+          "binary": false,
+          "crlf": false,
+          "utf8": true
+        },
+        "from": "0c7a861fca255928ca618426f5393578e9d2d984",
+        "hunks": [
+          {
+            "lines": 1,
+            "oldLines": 0,
+            "oldStart": 3,
+            "start": 3
+          }
+        ],
+        "new": {
+          "exists": true,
+          "text": "# Readme\n\nPlain text for the tree.\nsecond commit\n"
+        },
+        "old": {
+          "exists": true,
+          "text": "# Readme\n\nPlain text for the tree.\n"
+        },
+        "secret": false,
+        "to": "a5c8a8f38f555426b8634a56dac2a7423e9f3902"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 13,
+      "method": "git.diff",
+      "params": {
+        "from": "HEAD",
+        "path": "src/app.txt",
+        "project": "p_abcdefgh23",
+        "to": "now"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 13,
+      "result": {
+        "flags": {
+          "binary": false,
+          "crlf": false,
+          "utf8": true
+        },
+        "from": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "hunks": [
+          {
+            "lines": 1,
+            "oldLines": 1,
+            "oldStart": 2,
+            "start": 2
+          },
+          {
+            "lines": 1,
+            "oldLines": 1,
+            "oldStart": 14,
+            "start": 14
+          },
+          {
+            "lines": 1,
+            "oldLines": 0,
+            "oldStart": 30,
+            "start": 30
+          }
+        ],
+        "new": {
+          "exists": true,
+          "text": "line 01 of the app\nline 02 of the app\nline 03 changed of the app\nline 04 of the app\nline 05 of the app\nline 06 of the app\nline 07 of the app\nline 08 of the app\nline 09 of the app\nline 10 of the app\nline 11 of the app\nline 12 of the app\nline 13 of the app\nline 14 of the app\nline 15 changed of the app\nline 16 of the app\nline 17 of the app\nline 18 of the app\nline 19 of the app\nline 20 of the app\nline 21 of the app\nline 22 of the app\nline 23 of the app\nline 24 of the app\nline 25 of the app\nline 26 of the app\nline 27 of the app\nline 28 of the app\nline 29 of the app\nline 30 of the app\nline 31 added at the end\n"
+        },
+        "old": {
+          "exists": true,
+          "text": "line 01 of the app\nline 02 of the app\nline 03 of the app\nline 04 of the app\nline 05 of the app\nline 06 of the app\nline 07 of the app\nline 08 of the app\nline 09 of the app\nline 10 of the app\nline 11 of the app\nline 12 of the app\nline 13 of the app\nline 14 of the app\nline 15 of the app\nline 16 of the app\nline 17 of the app\nline 18 of the app\nline 19 of the app\nline 20 of the app\nline 21 of the app\nline 22 of the app\nline 23 of the app\nline 24 of the app\nline 25 of the app\nline 26 of the app\nline 27 of the app\nline 28 of the app\nline 29 of the app\nline 30 of the app\n"
+        },
+        "secret": false,
+        "to": "now"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 14,
+      "method": "git.diff",
+      "params": {
+        "path": "image.bin",
+        "project": "p_abcdefgh23",
+        "to": "now"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 14,
+      "result": {
+        "flags": {
+          "binary": true,
+          "crlf": false,
+          "utf8": true
+        },
+        "from": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "hunks": [],
+        "new": {
+          "exists": true,
+          "text": null
+        },
+        "old": {
+          "exists": true,
+          "text": null
+        },
+        "secret": false,
+        "to": "now"
+      },
+      "type": "result"
+    }
+  }
+]

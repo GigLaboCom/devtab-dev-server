@@ -62,6 +62,21 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   is executed. The same rules as reading: nothing outside the root or under `.git`, no declaration from a file with a
   secret's name, no outline of such a file; an outline opens the file as `file.read` does (its path rules, binary and
   too large files refused) and closes it at once. Counted against the reads.
+- **The git history** in any project, read-only ones too (`git.refs`, `git.log`, `git.show`, `git.changes`,
+  `git.diff`, `git.fileAt`, `git.blame`, `git.blockHistory`): reads of the server's restricted git only, through its
+  read commands (`vcs_roots`, `vcs_log`, `vcs_branches`, `vcs_log_refs`, `vcs_commit_files`,
+  `vcs_diff_revisions`, `vcs_diff_with_worktree`, `vcs_diff_numstat`, `vcs_merge_base`, `vcs_blame`,
+  `vcs_block_history`, with `vcs_file_at` and `vcs_revision_children` of the history before); the companion runs no
+  git of its own. A revision from the page is `HEAD` or 7–64 hexadecimal characters — a branch or a tag reaches the
+  page as its commit — so nothing the page sends is an option, a range or a name git could resolve otherwise. A path
+  read from a revision is checked as text (no `..`, no `.git`) and joined to the root: its content comes from git's
+  objects, never from the disk; what is read from disk (blame and a block's history of the file now, `to: now`)
+  passes the rules of history (a regular file inside the root, not a symlink). Paths the server answers are turned
+  into the project's; a file outside the project (a project inside a larger repository), under `.git`, with `..` or
+  a control character is counted, never named. Secrets are read and marked, as by `file.read`. The log's view of a
+  repository is cached by the server outside the worktree, as its file history already was. Counted against the
+  reads; bounded by `maxLogPage`, `maxGitFiles`, `maxGitRefs`, `maxBlameLines`, `maxBlockRevisions` and
+  `maxTextBytes`.
 - **Writing files** in a writable project only: save, create, create a folder, rename (below, "Writing files").
 - **Committing** in a writable project only: commit what the page checked, roll files back, undo the last commit
   that was not pushed. A commit runs the repository's hooks, as a commit in a terminal does (below, "Committing").

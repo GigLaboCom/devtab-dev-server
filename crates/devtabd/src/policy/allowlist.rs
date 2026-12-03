@@ -3,8 +3,8 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, completion, events, files, files_write, git_push, git_read, git_remote,
-    git_write, history, log, open_files, projects, scratch, search, symbols, tree,
+    Call, classes, completion, events, files, files_write, git_history, git_push, git_read,
+    git_remote, git_write, history, log, open_files, projects, scratch, search, symbols, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -17,7 +17,8 @@ pub struct MethodRule {
     pub scope: Scope,
     /// Runs on its own thread and may send `stream` frames.
     pub streams: bool,
-    /// Runs on its own thread without streaming: it may wait for the person, and `cancel` must reach it.
+    /// Runs on its own thread without streaming: it may wait for the person, or for a long read of the server, and
+    /// `cancel` must reach it.
     pub waits: bool,
     /// The server commands this method may send, in the project's window (the supervisor's own opening and
     /// closing of a project it adds or removes included).
@@ -41,7 +42,7 @@ const fn row(
     }
 }
 
-/// A method that may wait for the person's confirmation.
+/// A method that may wait for the person's confirmation, or for a long read of the server that `cancel` stops.
 const fn waiting(
     name: &'static str,
     scope: Scope,
@@ -216,6 +217,112 @@ pub const METHODS: &[MethodRule] = &[
             "vcs_status",
         ],
         git_read::hunks,
+    ),
+    // The git history (D71): reads of the server's restricted git only, in any project; the companion runs no git of
+    // its own. The repository is the one `vcs_roots` names for the project's root; a log and a block's history run on
+    // their own thread, where `cancel` reaches them and the server's request.
+    row(
+        "git.refs",
+        Scope::AnyProject,
+        &[
+            "vcs_roots",
+            "vcs_branch_info",
+            "vcs_branches",
+            "vcs_log_refs",
+        ],
+        git_history::refs,
+    ),
+    waiting(
+        "git.log",
+        Scope::AnyProject,
+        &["vcs_roots", "vcs_log", "vcs_config_get", "cancel_request"],
+        git_history::log,
+    ),
+    row(
+        "git.show",
+        Scope::AnyProject,
+        &[
+            "vcs_roots",
+            "vcs_log",
+            "vcs_commit_files",
+            "vcs_diff_numstat",
+            "vcs_config_get",
+        ],
+        git_history::show,
+    ),
+    row(
+        "git.changes",
+        Scope::AnyProject,
+        &[
+            "vcs_roots",
+            "vcs_log",
+            "vcs_merge_base",
+            "vcs_diff_revisions",
+            "vcs_diff_with_worktree",
+            "vcs_diff_numstat",
+            "vcs_commit_files",
+        ],
+        git_history::changes,
+    ),
+    row(
+        "git.diff",
+        Scope::AnyProject,
+        &[
+            "vcs_roots",
+            "vcs_log",
+            "vcs_merge_base",
+            "vcs_revision_children",
+            "vcs_file_at",
+            "vcs_diff_hunks",
+            "fs_probe",
+            "doc_open",
+            "doc_set_encoding",
+            "doc_close",
+        ],
+        git_history::diff,
+    ),
+    row(
+        "git.fileAt",
+        Scope::AnyProject,
+        &[
+            "vcs_roots",
+            "vcs_log",
+            "vcs_revision_children",
+            "vcs_file_at",
+        ],
+        git_history::file_at,
+    ),
+    row(
+        "git.blame",
+        Scope::AnyProject,
+        &[
+            "vcs_roots",
+            "vcs_log",
+            "vcs_revision_children",
+            "vcs_file_at",
+            "vcs_blame",
+            "vcs_config_get",
+            "fs_probe",
+            "doc_open",
+            "doc_set_encoding",
+            "doc_close",
+        ],
+        git_history::blame,
+    ),
+    waiting(
+        "git.blockHistory",
+        Scope::AnyProject,
+        &[
+            "vcs_roots",
+            "vcs_block_history",
+            "cancel_request",
+            "vcs_config_get",
+            "fs_probe",
+            "doc_open",
+            "doc_set_encoding",
+            "doc_close",
+        ],
+        git_history::block_history,
     ),
     row(
         "history.file",

@@ -611,3 +611,20 @@
   computed from the project's root as the pinned server computes it, and it and `data/index/` must be folders, not
   symlinks. The project is removed even when its index cannot be deleted (a warning in the debug log). The answer of
   `history-purge` adds `serverIndex` (whether there was one to delete), and its journal line too.
+- **The git history on the page** (D71). API (additive, announced in `welcome.methods`), in any project, read-only
+  ones too, from the budget of the reads, also while writing is paused: `git.refs` — the branches and tags with their
+  commits, the current branch and the branch to compare a branch with (`main`); `git.log` — the commits of the
+  project, a folder or a file (following a file's renames), from one commit or from HEAD and every branch, by text and
+  by author, page by page (`next`); `git.show` — one commit with its whole message and the files it changed against its
+  first parent, with lines added and removed; `git.changes` — the files that differ between two revisions, a revision
+  and the disk (`now`), or what a branch did since it parted from another (`mergeBase`); `git.diff` — both texts of one
+  file between two revisions and their hunks, as `diff.sides`; `git.fileAt` — a file in a commit; `git.blame` — who
+  wrote each line, now (the page's unsaved text too) or in a commit; `git.blockHistory` — the commits that changed a
+  block of lines (`cancel` stops it, as it stops `git.log`). Every read goes through the server's restricted git; the
+  companion runs no git of its own. A revision from the page is `HEAD` or a commit's id, never a name or an option;
+  `mine` marks the person's commits. Files outside the project (a project inside a larger repository) are counted,
+  never named; secrets are read and marked. New server commands in the enum, all reads: `vcs_roots`,
+  `vcs_commit_files`, `vcs_diff_revisions`, `vcs_diff_with_worktree`, `vcs_diff_numstat`, `vcs_merge_base`,
+  `vcs_branches`, `vcs_log_refs`, `vcs_blame`, `vcs_block_history`; `vcs_log` takes the whole query. New limits:
+  `maxLogPage` (200), `maxGitFiles` (3000), `maxGitRefs` (2000), `maxBlameLines` (100 000), `maxBlockRevisions`
+  (200). The test of a hostile repository configuration reads through every new method.

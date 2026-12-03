@@ -214,7 +214,8 @@ fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
     let p = |path: &str| json!({"project": PROJECT, "path": path});
     let head = git_ok(&root, &["rev-parse", "HEAD"]).trim().to_owned();
     // Every method that sends a vcs_* command (vcs_status, vcs_branch_info, vcs_config_get, vcs_file_at,
-    // vcs_line_hunks, vcs_diff_hunks, vcs_log), on files the filters and text conversion apply to.
+    // vcs_line_hunks, vcs_diff_hunks, vcs_log, and those of the git history), on files the filters and text
+    // conversion apply to.
     let calls: Vec<(&str, Value)> = vec![
         ("projects.list", json!({})),
         ("project.state", json!({"project": PROJECT})),
@@ -242,6 +243,39 @@ fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
         ("tree.list", p("")),
         ("history.file", p("docs/readme.md")),
         ("history.file", p("src/app.txt")),
+        // The git history (D71): vcs_roots, vcs_log (also from the forged commit, whose signature it would check),
+        // vcs_branches, vcs_log_refs, vcs_commit_files, vcs_diff_numstat, vcs_diff_revisions, vcs_diff_with_worktree,
+        // vcs_merge_base, vcs_revision_children, vcs_blame, vcs_block_history.
+        ("git.refs", json!({"project": PROJECT})),
+        ("git.log", json!({"project": PROJECT})),
+        (
+            "git.log",
+            json!({"project": PROJECT, "path": "src/app.txt"}),
+        ),
+        ("git.show", json!({"project": PROJECT, "sha": head})),
+        ("git.changes", json!({"project": PROJECT, "to": head})),
+        ("git.changes", json!({"project": PROJECT, "to": "now"})),
+        (
+            "git.changes",
+            json!({"project": PROJECT, "from": "HEAD", "to": "now", "mergeBase": true}),
+        ),
+        (
+            "git.diff",
+            json!({"project": PROJECT, "from": "HEAD", "to": "now", "path": "src/app.txt"}),
+        ),
+        (
+            "git.fileAt",
+            json!({"project": PROJECT, "rev": head, "path": "src/app.txt"}),
+        ),
+        ("git.blame", p("src/app.txt")),
+        (
+            "git.blame",
+            json!({"project": PROJECT, "path": "src/app.txt", "rev": head}),
+        ),
+        (
+            "git.blockHistory",
+            json!({"project": PROJECT, "path": "src/app.txt", "start": 0, "end": 4}),
+        ),
     ];
     let mut commit_point = None;
     for (method, params) in calls {

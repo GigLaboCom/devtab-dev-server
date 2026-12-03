@@ -1,0 +1,189 @@
+[
+  {
+    "request": {
+      "id": 2,
+      "method": "git.log",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "commits": [
+          {
+            "author": "Fixture",
+            "mine": false,
+            "parents": [
+              "0c7a861fca255928ca618426f5393578e9d2d984"
+            ],
+            "refs": [
+              {
+                "kind": "head",
+                "name": "HEAD"
+              },
+              {
+                "kind": "branch",
+                "name": "main"
+              }
+            ],
+            "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+            "short": "a5c8a8f3",
+            "summary": "Second commit",
+            "timeMs": 1767312000000
+          },
+          {
+            "author": "Fixture",
+            "mine": false,
+            "parents": [],
+            "refs": [],
+            "sha": "0c7a861fca255928ca618426f5393578e9d2d984",
+            "short": "0c7a861f",
+            "summary": "First commit",
+            "timeMs": 1767225600000
+          }
+        ],
+        "next": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "git.log",
+      "params": {
+        "limit": 1,
+        "path": "docs/readme.md",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "commits": [
+          {
+            "author": "Fixture",
+            "mine": false,
+            "parents": [
+              "0c7a861fca255928ca618426f5393578e9d2d984"
+            ],
+            "refs": [
+              {
+                "kind": "head",
+                "name": "HEAD"
+              },
+              {
+                "kind": "branch",
+                "name": "main"
+              }
+            ],
+            "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+            "short": "a5c8a8f3",
+            "summary": "Second commit",
+            "timeMs": 1767312000000
+          }
+        ],
+        "next": "<CURSOR>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "git.log",
+      "params": {
+        "cursor": "o1",
+        "limit": 1,
+        "path": "docs/readme.md",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "commits": [
+          {
+            "author": "Fixture",
+            "mine": false,
+            "parents": [],
+            "refs": [],
+            "sha": "0c7a861fca255928ca618426f5393578e9d2d984",
+            "short": "0c7a861f",
+            "summary": "First commit",
+            "timeMs": 1767225600000
+          }
+        ],
+        "next": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "git.log",
+      "params": {
+        "project": "p_abcdefgh23",
+        "text": "SECOND"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "commits": [
+          {
+            "author": "Fixture",
+            "mine": false,
+            "parents": [
+              "0c7a861fca255928ca618426f5393578e9d2d984"
+            ],
+            "refs": [
+              {
+                "kind": "head",
+                "name": "HEAD"
+              },
+              {
+                "kind": "branch",
+                "name": "main"
+              }
+            ],
+            "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+            "short": "a5c8a8f3",
+            "summary": "Second commit",
+            "timeMs": 1767312000000
+          }
+        ],
+        "next": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 6,
+      "method": "git.log",
+      "params": {
+        "project": "p_abcdefgh23",
+        "ref": "main"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "ref"
+        },
+        "message": "a revision is HEAD or 7 to 64 hexadecimal characters (a branch or a tag by its commit from git.refs)"
+      },
+      "id": 6,
+      "type": "error"
+    }
+  }
+]

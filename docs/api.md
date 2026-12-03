@@ -38,6 +38,8 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `diskFloorBytes` | 2147483648 |
 | `editSessionMs` | 600000 |
 | `fetchTimeoutMs` | 120000 |
+| `maxBlameLines` | 100000 |
+| `maxBlockRevisions` | 200 |
 | `maxBrowserConnections` | 4 |
 | `maxChangedPaths` | 500 |
 | `maxCompletionItems` | 100 |
@@ -45,10 +47,13 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxFindResults` | 100 |
 | `maxFolderFiles` | 2000 |
 | `maxFrameBytes` | 921600 |
+| `maxGitFiles` | 3000 |
 | `maxGitPaths` | 5000 |
+| `maxGitRefs` | 2000 |
 | `maxHistoryPage` | 500 |
 | `maxHookOutputBytes` | 65536 |
 | `maxHookStreamBytes` | 1048576 |
+| `maxLogPage` | 200 |
 | `maxOpenFiles` | 20 |
 | `maxOutlineItems` | 5000 |
 | `maxPathBytes` | 4096 |
@@ -130,6 +135,18 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 **Undo commit** undoes the last commit of the current branch when it is `headSha`, has one parent and no remote branch contains it (`undo-unavailable` otherwise); its changes are uncommitted again, on disk as they were, and its message is returned. `git.status.headUndoable` answers beforehand with the same check (and `headUndoReason` says why not: `not-mine`, `detached`, `root`, `merge`, `pushed`, or `unknown` when git could not tell), so that the page offers Undo only when it would work. Every git the companion runs outside `add`, the commit itself and `git hook run` runs with guard options: nothing a repository's configuration names (fsmonitor, hooks, filters, signature verifiers, external diff) runs. In a `view` project the companion runs no git of its own.
 
 `git.messages` returns the project's last 20 commit messages, kept by the companion (not in its journal).
+
+## Git history
+
+`git.refs`, `git.log`, `git.show`, `git.changes`, `git.diff`, `git.fileAt`, `git.blame` and `git.blockHistory` read the history of the project's repository, in any project (`view` too), and go on while writing is paused. They read only through the server's restricted git: nothing a repository's configuration names runs (hooks, fsmonitor, filters, external diff, textconv, signature programs); the companion runs no git of its own for them. They count against `limits.readsPerSecond`.
+
+**Revisions.** A revision the page sends (`ref`, `sha`, `rev`, `from`, `to`) is `HEAD` or a commit's id, 7 to 64 hexadecimal characters; a branch or a tag is named by its commit from `git.refs`, never by its name, so that nothing the page sends can be taken for an option or for another name. `to` of `git.changes` and `git.diff` may also be `now`: the files on disk. Without `from` the old side is the first parent of `to` (none for the first commit: every file is added). `mergeBase: true` compares with the best common ancestor of `from` and `to` (HEAD for `now`): what a branch did since it parted from `main` is `{from: <main's sha>, to: "now", mergeBase: true}`. An unknown commit is `not-found`.
+
+**Paths.** A path read from a revision may be gone from disk: it follows the rules of Paths as text (no `..`, no `.git`), and its content comes from git, not from the disk. What is read from disk — `to: now`, `git.blame` and `git.blockHistory` of the file now — follows the rules of History: a regular file inside the project, not a symlink. When the project is a folder inside a larger repository, files outside the project are not listed (`outside` counts them) and the project's log is the commits that touched its folder. A secret file is listed and read with `secret: true`, as `file.read` reads it. A project that is not in a repository has an empty log, `git.refs.repository: false`, and `not-found` elsewhere.
+
+**Pages and bounds.** `git.log` gives at most `limits.maxLogPage` commits a page; `next` is counted by position, so commits made between two pages can repeat one already listed. `git.show` and `git.changes` list at most `limits.maxGitFiles` files, `git.refs` at most `limits.maxGitRefs` branches and tags, `git.blockHistory` at most `limits.maxBlockRevisions` commits (`truncated` beyond); `git.blame` of more than `limits.maxBlameLines` lines and a side of `git.diff` or `git.fileAt` above `limits.maxTextBytes` are `too-large`. `git.log` and `git.blockHistory` stop on `cancel`.
+
+**You.** `mine` says the commit is the person's: its author's address is the repository's `user.email` (as `git.status.head.mine`); in `git.blame`, whose lines carry no address, the author's name is `user.name`.
 
 ## Pushing
 
@@ -255,6 +272,14 @@ Records are limited for the whole companion, not per connection: at most `[brows
 | `git.identity` | any project | git's user name and email and whether commits are signed. |
 | `diff.sides` | any project | Both sides of a file's diff: HEAD, the index, a commit or a history point against the disk. |
 | `git.hunks` | any project | The hunks of a file, HEAD against the disk. |
+| `git.refs` | any project | The branches and tags of the project's repository with their commits, the current branch, and the branch to compare a branch with (`main`). |
+| `git.log` | any project | The commits of the project, a folder or a file, newest first, page by page; from one commit or from HEAD and every branch; by text of the message and by author. |
+| `git.show` | any project | One commit: its whole message and the files it changed against its first parent, with lines added and removed. |
+| `git.changes` | any project | The files that differ between two revisions — a commit and another, a commit and the files on disk (`now`), or what a branch did since it parted from another (`mergeBase`). |
+| `git.diff` | any project | Both texts of one file between two revisions and their hunks, as `diff.sides` gives them. |
+| `git.fileAt` | any project | The text of one file in a commit. |
+| `git.blame` | any project | Who wrote each line of a file — now, or in a commit — and in which commit; the lines not committed yet. |
+| `git.blockHistory` | any project | The commits that changed a block of lines of a file, newest first, with the block before and after each; `cancel` stops it. |
 | `history.file` | any project | The history points of one file (regular, inside the project, or gone): the server's, the companion's copies, commits; and the gaps. |
 | `history.project` | any project | The history points of the whole project, newest first, page by page; the files that are gone. |
 | `history.content` | any project | The text of one history point. |
@@ -327,7 +352,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `not-mine` | `—` | this version | A method that needs a writable ("mine") project, called in a view project. |
 | `paused` | `—` | this version | A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again. |
 | `binary` | `{size}` | this version | The file is binary: not read, not edited. |
-| `too-large` | `{size, limit}` | this version | The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`). |
+| `too-large` | `{size, limit}` | this version | The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines). |
 | `too-many-files` | `{size, limit}` | this version | A folder with too many files for the operation (`limits.maxFolderFiles`). |
 | `conflict` | `{currentHash} or {currentVersion}` | this version | The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. For a scratch (`scratch.write`): its text changed since `baseVersion`, and `currentVersion` is its version now. |
 | `exists` | `—` | this version | Create or rename over an existing file or folder. |

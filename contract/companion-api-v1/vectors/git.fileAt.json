@@ -1,0 +1,94 @@
+[
+  {
+    "request": {
+      "id": 15,
+      "method": "git.fileAt",
+      "params": {
+        "path": "docs/readme.md",
+        "project": "p_abcdefgh23",
+        "rev": "a5c8a8f38f555426b8634a56dac2a7423e9f3902"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 15,
+      "result": {
+        "binary": false,
+        "exists": true,
+        "hash": "5dd5b944782cfc8b6bcee3ef42d6d0f35d733b66a26cbd3a1a625c33fabc0365",
+        "secret": false,
+        "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "text": "# Readme\n\nPlain text for the tree.\nsecond commit\n"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 16,
+      "method": "git.fileAt",
+      "params": {
+        "path": "gone.txt",
+        "project": "p_abcdefgh23",
+        "rev": "HEAD"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 16,
+      "result": {
+        "binary": false,
+        "exists": true,
+        "hash": "c7ab736831af1c90281a4a702538782b33b532c90e98de0c233836fe37187a0e",
+        "secret": false,
+        "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "text": "This file will be deleted.\n"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 17,
+      "method": "git.fileAt",
+      "params": {
+        "path": "src/new.txt",
+        "project": "p_abcdefgh23",
+        "rev": "HEAD"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 17,
+      "result": {
+        "binary": false,
+        "exists": false,
+        "hash": null,
+        "secret": false,
+        "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "text": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 18,
+      "method": "git.fileAt",
+      "params": {
+        "path": "../outside/secret.txt",
+        "project": "p_abcdefgh23",
+        "rev": "HEAD"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-path",
+        "message": "the path has an empty, . or .. segment"
+      },
+      "id": 18,
+      "type": "error"
+    }
+  }
+]
