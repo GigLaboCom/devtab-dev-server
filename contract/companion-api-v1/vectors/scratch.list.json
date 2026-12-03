@@ -1,26 +1,26 @@
 [
   {
     "request": {
-      "id": 124,
+      "id": 130,
       "method": "scratch.list",
       "params": {},
       "type": "call"
     },
     "response": {
-      "id": 124,
+      "id": 130,
       "result": [],
       "type": "result"
     }
   },
   {
     "request": {
-      "id": 126,
+      "id": 132,
       "method": "scratch.list",
       "params": {},
       "type": "call"
     },
     "response": {
-      "id": 126,
+      "id": 132,
       "result": [
         {
           "created": 0,

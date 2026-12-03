@@ -148,9 +148,9 @@ pub fn plan(
     let Some(old) = git.head()? else {
         return Err(unavailable("no-upstream", folder, None).into());
     };
-    // `<branch>@{upstream}` names the remote-tracking branch; it does not resolve when there is no upstream or it
-    // was never fetched.
-    let spec = format!("refs/heads/{branch}@{{upstream}}");
+    // `@{upstream}` names the current branch's remote-tracking branch; it does not resolve when there is no
+    // upstream or it was never fetched.
+    let spec = "@{upstream}".to_owned();
     let new = git.guarded_output(
         &["rev-parse", "--verify", "-q", &format!("{spec}^{{commit}}")],
         None,
@@ -271,9 +271,19 @@ fn local_changes(git: &Git, paths: &[String]) -> Result<Vec<String>, GitError> {
         paths,
         None,
     )?;
-    Ok(records(&out)
+    // A folder that is ignored or new as a whole comes as `folder/`: the paths of `paths` under it are the ones.
+    let shown: Vec<String> = records(&out)
         .filter_map(|r| r.get(3..))
         .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect();
+    Ok(paths
+        .iter()
+        .filter(|p| {
+            shown
+                .iter()
+                .any(|s| s == *p || (s.ends_with('/') && p.starts_with(s.as_str())))
+        })
+        .cloned()
         .collect())
 }
 

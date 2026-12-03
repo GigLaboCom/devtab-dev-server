@@ -57,12 +57,13 @@ pub fn read(root: &Path) -> Option<Tracking> {
 }
 
 /// When the working tree at `root` was last fetched: the time `FETCH_HEAD` of its own git folder (a linked worktree
-/// has its own) was written, in ms since the epoch; `None` when there is none or it cannot be told. Only the file's
-/// metadata is read (`lstat`): nothing runs, nothing is followed.
+/// has its own) was written, in ms since the epoch; `None` when there is none, when it is empty (git empties it at
+/// the start of a fetch, so a fetch that failed leaves it empty) or it cannot be told. Only the file's metadata is
+/// read (`lstat`): nothing runs, nothing is followed.
 pub fn last_fetch_ms(root: &Path) -> Option<u64> {
     let repo = gix::open_opts(root, gix::open::Options::isolated()).ok()?;
     let meta = std::fs::symlink_metadata(repo.git_dir().join("FETCH_HEAD")).ok()?;
-    if !meta.file_type().is_file() {
+    if !meta.file_type().is_file() || meta.len() == 0 {
         return None;
     }
     let since = meta

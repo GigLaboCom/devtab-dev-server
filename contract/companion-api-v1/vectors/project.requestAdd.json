@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 83,
+      "id": 89,
       "method": "project.requestAdd",
       "params": {
         "path": "<HOME>/fx/repo"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 83,
+      "id": 89,
       "result": {
         "class": "mine",
         "id": "p_abcdefgh23",
@@ -20,7 +20,7 @@
   },
   {
     "request": {
-      "id": 84,
+      "id": 90,
       "method": "project.requestAdd",
       "params": {
         "path": "<HOME>/fx/outside"
@@ -32,13 +32,13 @@
         "code": "not-found",
         "message": "not found"
       },
-      "id": 84,
+      "id": 90,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 85,
+      "id": 91,
       "method": "project.requestAdd",
       "params": {
         "path": "<HOME>/fx/no-such-folder"
@@ -50,13 +50,13 @@
         "code": "not-found",
         "message": "not found"
       },
-      "id": 85,
+      "id": 91,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 86,
+      "id": 92,
       "method": "project.requestAdd",
       "params": {
         "path": "/no-such-folder/app"
@@ -72,13 +72,13 @@
         },
         "message": "the companion cannot show its window; run the command in a terminal instead"
       },
-      "id": 86,
+      "id": 92,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 87,
+      "id": 93,
       "method": "project.requestAdd",
       "params": {
         "path": "relative/app"
@@ -90,7 +90,7 @@
         "code": "not-found",
         "message": "not found"
       },
-      "id": 87,
+      "id": 93,
       "type": "error"
     }
   }

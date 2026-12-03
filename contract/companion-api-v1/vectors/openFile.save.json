@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 103,
+      "id": 109,
       "method": "openFile.save",
       "params": {
         "baseHash": "db85c80086685af004a35de9b8b138d77b68b7d8e881693aa16b87c5422de04d",
@@ -11,7 +11,7 @@
       "type": "call"
     },
     "response": {
-      "id": 103,
+      "id": 109,
       "result": {
         "hash": "327cab65c1e05c5fdd5bc739c0e33679d095739287bbf55e9925fc1bc76e3b97",
         "mtimeMs": 0
@@ -21,7 +21,7 @@
   },
   {
     "request": {
-      "id": 104,
+      "id": 110,
       "method": "openFile.save",
       "params": {
         "baseHash": "db85c80086685af004a35de9b8b138d77b68b7d8e881693aa16b87c5422de04d",
@@ -38,13 +38,13 @@
         },
         "message": "the file changed on disk since it was read; nothing was written"
       },
-      "id": 104,
+      "id": 110,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 110,
+      "id": 116,
       "method": "openFile.save",
       "params": {
         "baseHash": "4b2d4a3825547fa9dd2a24a2ce0ff8297ea31b53d3c0e3d449f8e39c34b65607",
@@ -61,13 +61,13 @@
         },
         "message": "this open file is read-only for the page; nothing was written"
       },
-      "id": 110,
+      "id": 116,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 114,
+      "id": 120,
       "method": "openFile.save",
       "params": {
         "baseHash": "db85c80086685af004a35de9b8b138d77b68b7d8e881693aa16b87c5422de04d",
@@ -81,7 +81,7 @@
         "code": "paused",
         "message": "writing is paused; nothing was done. `devtab resume` in a terminal turns writing on again"
       },
-      "id": 114,
+      "id": 120,
       "type": "error"
     }
   }

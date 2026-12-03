@@ -1,0 +1,70 @@
+[
+  {
+    "request": {
+      "id": 83,
+      "method": "git.fetch",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 83,
+      "result": {
+        "ahead": 0,
+        "behind": 1,
+        "lastFetchMs": 0,
+        "received": 1,
+        "remote": "origin",
+        "upstream": "origin/main"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 85,
+      "method": "git.fetch",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 85,
+      "result": {
+        "ahead": 0,
+        "behind": 2,
+        "lastFetchMs": 0,
+        "received": 1,
+        "remote": "origin",
+        "upstream": "origin/main"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 87,
+      "method": "git.fetch",
+      "params": {
+        "project": "p_abcdefgh23",
+        "remote": "nope"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "fetch-unavailable",
+        "data": {
+          "command": "cd ~/fx/repo && git remote -v",
+          "reason": "no-remote",
+          "remote": "nope"
+        },
+        "message": "`nope` is not a remote of this repository; nothing was fetched"
+      },
+      "id": 87,
+      "type": "error"
+    }
+  }
+]

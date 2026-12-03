@@ -1,0 +1,66 @@
+[
+  {
+    "request": {
+      "id": 82,
+      "method": "git.pull",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 82,
+      "result": {
+        "branch": "main",
+        "files": 0,
+        "headSha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+        "pulled": 0,
+        "upstream": "origin/main"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 84,
+      "method": "git.pull",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "pull-unavailable",
+        "data": {
+          "command": "cd ~/fx/repo && git pull --ff-only",
+          "reason": "secret"
+        },
+        "message": "an incoming file is a secret by its name, and the companion never writes secrets from the page; pull in a terminal"
+      },
+      "id": 84,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 86,
+      "method": "git.pull",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 86,
+      "result": {
+        "branch": "main",
+        "files": 1,
+        "headSha": "4c93fe2d9af27779540e6779bb534590ad830dc8",
+        "pulled": 2,
+        "upstream": "origin/main"
+      },
+      "type": "result"
+    }
+  }
+]

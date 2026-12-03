@@ -22,11 +22,12 @@ use common::{TempDir, workspace};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
     Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, Created, CreatedVia,
-    Deleted, DiffSides, Empty, EnvCaptured, FileHistory, FileRestored, FileSaved, FileText,
-    FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject,
-    LocationMode, LocationSummary, LogWriteResult, OpenFileSummary, Outgoing, PendingOpens,
-    ProjectClass, ProjectStateResult, ProjectSummary, Pushed, RequestAdded, Restored, RolledBack,
-    Saved, SearchDone, SearchFile, ServerRunState, TreeList, UndoneCommit, Via, Written,
+    Deleted, DiffSides, Empty, EnvCaptured, Fetched, FileHistory, FileRestored, FileSaved,
+    FileText, FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile,
+    HistoryProject, LocationMode, LocationSummary, LogWriteResult, OpenFileSummary, Outgoing,
+    PendingOpens, ProjectClass, ProjectStateResult, ProjectSummary, Pulled, Pushed, RequestAdded,
+    Restored, RolledBack, Saved, SearchDone, SearchFile, ServerRunState, TreeList, UndoneCommit,
+    Via, Written,
 };
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
 use devtab_server_client::setup::ServerEnv;
@@ -67,7 +68,7 @@ fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
         m.into_iter()
             .map(|(k, v)| {
                 let v = match (k.as_str(), v) {
-                    ("mtimeMs", Value::Number(_)) => json!(0),
+                    ("mtimeMs" | "lastFetchMs", Value::Number(_)) => json!(0),
                     ("timeMs", Value::Number(n))
                         if n.as_u64().is_some_and(|t| t > 1_790_000_000_000) =>
                     {
@@ -177,6 +178,8 @@ fn check_type(method: &str, frame: &Value) {
         "git.undoCommit" => serde_json::from_value::<UndoneCommit>(result).is_ok(),
         "git.outgoing" => serde_json::from_value::<Outgoing>(result).is_ok(),
         "git.push" => serde_json::from_value::<Pushed>(result).is_ok(),
+        "git.fetch" => serde_json::from_value::<Fetched>(result).is_ok(),
+        "git.pull" => serde_json::from_value::<Pulled>(result).is_ok(),
         "git.messages" => serde_json::from_value::<CommitMessages>(result).is_ok(),
         "history.restore" => serde_json::from_value::<Restored>(result).is_ok(),
         "history.requestPurge" => serde_json::from_value::<Empty>(result).is_ok(),
@@ -271,6 +274,7 @@ fn contract_vectors_of_every_method() {
     // (their refusals have their own tests in tests/policy.rs).
     config.limits.writes_per_second = 1000;
     config.limits.min_save_interval_ms = 0;
+    config.limits.min_fetch_interval_ms = 0;
     config.limits.disk_floor_bytes = 0;
     config.projects.push(ProjectEntry {
         id: PROJECT.into(),
@@ -875,6 +879,64 @@ fn contract_vectors_of_every_method() {
         &mut run,
         "git.outgoing",
         json!({"project": PROJECT}),
+    );
+    // Fetch and pull (D65): up to date first; a colleague's commit that touches a secret (fetched, then the pull
+    // refuses it); a second one that puts it back and adds a file (fetched, pulled); a remote that is not one. The
+    // colleague commits at fixed times, so that the ids are the same in every run.
+    plain(
+        dir.path(),
+        &[
+            "clone",
+            "-q",
+            &format!("file://{}", remote.display()),
+            "other",
+        ],
+    );
+    let other = dir.path().join("other");
+    let colleague = |message: &str, day: &str| {
+        let date = format!("2026-01-{day}T00:00:00Z");
+        for args in [
+            vec!["add", "-A", "-f"],
+            vec!["commit", "-q", "-m", message],
+            vec!["push", "-q", "origin", "main"],
+        ] {
+            let out = common::plain_git_command(&other, &args)
+                .env("GIT_AUTHOR_DATE", &date)
+                .env("GIT_COMMITTER_DATE", &date)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    };
+    let key = std::fs::read(other.join("keys/id_rsa")).unwrap();
+    std::fs::write(other.join("keys/id_rsa"), "a colleague's key\n").unwrap();
+    colleague("Change the key", "04");
+    let mut remote_calls: Vec<(&str, Value)> = vec![
+        ("git.pull", json!({"project": PROJECT})),
+        ("git.fetch", json!({"project": PROJECT})),
+        ("git.pull", json!({"project": PROJECT})),
+    ];
+    for (method, params) in remote_calls.drain(..) {
+        push_vector(&mut vectors, &mut run, method, params);
+    }
+    std::fs::write(other.join("keys/id_rsa"), &key).unwrap();
+    std::fs::write(other.join("incoming.txt"), "from a colleague\n").unwrap();
+    colleague("Put the key back and add a file", "05");
+    let remote_calls: Vec<(&str, Value)> = vec![
+        ("git.fetch", json!({"project": PROJECT})),
+        ("git.pull", json!({"project": PROJECT})),
+        ("git.fetch", json!({"project": PROJECT, "remote": "nope"})),
+    ];
+    for (method, params) in remote_calls {
+        push_vector(&mut vectors, &mut run, method, params);
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("incoming.txt")).unwrap(),
+        "from a colleague\n"
     );
     // Classes and trusted folders; `project.remove` last.
     let fx = dir.path().join("fx");

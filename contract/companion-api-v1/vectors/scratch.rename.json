@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 131,
+      "id": 137,
       "method": "scratch.rename",
       "params": {
         "id": "s_<ID>",
@@ -11,7 +11,7 @@
       "type": "call"
     },
     "response": {
-      "id": 131,
+      "id": 137,
       "result": {
         "created": 0,
         "id": "s_<ID>",

@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 106,
+      "id": 112,
       "method": "openFile.historyContent",
       "params": {
         "file": "f_<ID>",
@@ -10,7 +10,7 @@
       "type": "call"
     },
     "response": {
-      "id": 106,
+      "id": 112,
       "result": {
         "secret": false,
         "text": "- one\n- two\n"

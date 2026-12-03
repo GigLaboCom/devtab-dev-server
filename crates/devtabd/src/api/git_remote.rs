@@ -63,6 +63,52 @@ fn tell_changed(call: &Call, project: &ProjectCtx) {
     });
 }
 
+/// `FETCH_HEAD` as it was before a fetch: git empties it when a fetch starts, so a fetch of the page that fails
+/// puts it back — `project.state.lastFetchMs` keeps saying when the last fetch that worked was.
+struct FetchHead {
+    path: std::path::PathBuf,
+    bytes: Vec<u8>,
+    modified: std::time::SystemTime,
+}
+
+impl FetchHead {
+    /// The file as it is (a regular file with something in it), at most 16 MiB.
+    fn keep(git_dir: &std::path::Path) -> Option<Self> {
+        let path = git_dir.join("FETCH_HEAD");
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > 16 << 20 {
+            return None;
+        }
+        let bytes = super::files::read_bytes(&path, 16 << 20).ok()?;
+        Some(Self {
+            path,
+            bytes,
+            modified: meta.modified().ok()?,
+        })
+    }
+
+    /// Puts it back when git left it empty (and still a regular file).
+    fn put_back(&self) {
+        let emptied = std::fs::symlink_metadata(&self.path)
+            .is_ok_and(|m| m.file_type().is_file() && m.len() == 0);
+        if !emptied {
+            return;
+        }
+        let back = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&self.path)
+            .and_then(|mut f| {
+                use std::io::Write as _;
+                f.write_all(&self.bytes)?;
+                f.set_modified(self.modified)
+            });
+        if back.is_err() {
+            tracing::warn!("git.fetch: FETCH_HEAD could not be put back after a failed fetch");
+        }
+    }
+}
+
 /// `git.fetch`.
 // One straight sequence of checks, then the fetch.
 #[allow(clippy::too_many_lines)]
@@ -137,6 +183,7 @@ pub fn fetch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         ));
     }
     let before = crate::upstream::read(&project.root).unwrap_or_default();
+    let kept = git.git_dir().ok().and_then(|d| FetchHead::keep(&d));
     let limits = &sup.limits;
     let keep = usize::try_from(limits.max_hook_output_bytes.max(1 << 20)).unwrap_or(1 << 20);
     sup.fetch_starts(&project.id);
@@ -149,6 +196,9 @@ pub fn fetch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         )
         .map_err(|e| git_error(call, &e, "fetch"))?;
     if !out.ok() {
+        if let Some(kept) = &kept {
+            kept.put_back();
+        }
         call.journal_detail(json!({"remote": redact(&remote), "outcome": "failed"}));
         return Err(fetch::failure(
             &out,

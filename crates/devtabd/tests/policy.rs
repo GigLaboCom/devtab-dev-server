@@ -92,11 +92,12 @@ fn methods_outside_the_allowlist_do_not_exist_for_the_browser() {
         // Stage 5 added file.save, file.create, folder.create, file.rename and file.delete (see `writes`); stage 6
         // added git.commit, git.rollback, git.undoCommit and git.messages (see `git_write.rs`); stage 7 added
         // history.restore and history.requestPurge (see `history`); stage 6a git.outgoing and git.push (see
-        // `push`, `git_push.rs`). No force, fetch or pull, no amend, no explicit index, no purge or label without
-        // the person.
+        // `push`, `git_push.rs`); the commit flow git.fetch and git.pull (see `fetch_pull`, `git_fetch.rs`). No
+        // force, merge or rebase, no amend, no explicit index, no purge or label without the person.
         "git.forcePush",
-        "git.fetch",
-        "git.pull",
+        "git.merge",
+        "git.rebase",
+        "git.pullRebase",
         "file.write",
         "file.remove",
         "folder.delete",
@@ -863,6 +864,127 @@ mod push {
             json!({"project": PROJECT, "expect": {"headSha": "0".repeat(40), "remote": "origin", "branch": "main", "url": "https://x"}}),
         ] {
             assert_eq!(h.code("git.push", bad.clone()), "invalid-params", "{bad}");
+        }
+        assert!(h.server.calls().is_empty());
+    }
+}
+
+/// The refusals of fetch and pull (D65) that come before any git runs, without a server command; what git answers —
+/// where a fetch may go, each reason a pull refuses with — is in `git_fetch.rs`.
+mod fetch_pull {
+    use super::common::{Harness, PROJECT};
+    use serde_json::json;
+
+    const METHODS: [&str; 2] = ["git.fetch", "git.pull"];
+
+    #[test]
+    fn a_view_project_refuses_fetch_and_pull() {
+        let h = Harness::new("fetch-view");
+        for m in METHODS {
+            assert_eq!(h.code(m, json!({"project": PROJECT})), "not-mine", "{m}");
+            assert_eq!(
+                h.code(m, json!({"project": "p_zzzzzzzzzz"})),
+                "not-found",
+                "{m}"
+            );
+        }
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn fetch_and_pull_while_writing_is_paused_are_refused() {
+        let h = Harness::mine("fetch-paused");
+        h.git_isolated(true);
+        h.sup.set_paused(true);
+        for m in METHODS {
+            assert_eq!(h.code(m, json!({"project": PROJECT})), "paused", "{m}");
+        }
+        h.sup.set_paused(false);
+        for m in METHODS {
+            assert_ne!(h.code(m, json!({"project": PROJECT})), "paused", "{m}");
+        }
+        assert!(h.server.calls().is_empty());
+    }
+
+    #[test]
+    fn one_git_operation_per_project_at_a_time() {
+        let h = Harness::mine("fetch-turn");
+        h.git_isolated(true);
+        let turn = h.sup.git_turn(PROJECT).unwrap();
+        for m in METHODS {
+            let e = h.error(m, json!({"project": PROJECT}));
+            assert_eq!(e.code.as_str(), "rate-limited", "{m}");
+            assert!(e.data.unwrap()["retryAfterMs"].is_u64());
+        }
+        drop(turn);
+        for m in METHODS {
+            assert_ne!(
+                h.code(m, json!({"project": PROJECT})),
+                "rate-limited",
+                "{m}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_fetch_per_project_in_ten_seconds() {
+        let h = Harness::mine("fetch-interval");
+        h.git_isolated(true);
+        assert_eq!(h.sup.limits.min_fetch_interval_ms, 10_000);
+        h.sup.fetch_starts(PROJECT);
+        h.clock.advance(4_000);
+        let e = h.error("git.fetch", json!({"project": PROJECT}));
+        assert_eq!(e.code.as_str(), "rate-limited");
+        assert_eq!(e.data.unwrap()["retryAfterMs"], 6_000);
+        // A pull is not a fetch.
+        assert_ne!(
+            h.code("git.pull", json!({"project": PROJECT})),
+            "rate-limited"
+        );
+        h.clock.advance(6_000);
+        assert_ne!(
+            h.code("git.fetch", json!({"project": PROJECT})),
+            "rate-limited"
+        );
+    }
+
+    #[test]
+    fn the_write_rate_counts_fetches_and_pulls() {
+        for m in METHODS {
+            let h = Harness::mine_with("fetch-rate", |c| c.limits.writes_per_second = 1);
+            h.git_isolated(true);
+            let _ = h.code(m, json!({"project": PROJECT}));
+            assert_eq!(
+                h.code(m, json!({"project": PROJECT})),
+                "rate-limited",
+                "{m}"
+            );
+        }
+    }
+
+    #[test]
+    fn parameters_name_no_address_flag_or_way_to_merge() {
+        let h = Harness::mine("fetch-params");
+        for bad in [
+            json!({}),
+            json!({"project": PROJECT, "remote": ""}),
+            json!({"project": PROJECT, "remote": "origin\n"}),
+            json!({"project": PROJECT, "remote": "o".repeat(256)}),
+            json!({"project": PROJECT, "url": "https://example.invalid/r.git"}),
+            json!({"project": PROJECT, "prune": true}),
+            json!({"project": PROJECT, "refspec": "+refs/heads/*:refs/heads/*"}),
+            json!({"project": PROJECT, "remote": 7}),
+        ] {
+            assert_eq!(h.code("git.fetch", bad.clone()), "invalid-params", "{bad}");
+        }
+        for bad in [
+            json!({}),
+            json!({"project": PROJECT, "remote": "origin"}),
+            json!({"project": PROJECT, "rebase": true}),
+            json!({"project": PROJECT, "ffOnly": false}),
+            json!({"project": PROJECT, "strategy": "ours"}),
+        ] {
+            assert_eq!(h.code("git.pull", bad.clone()), "invalid-params", "{bad}");
         }
         assert!(h.server.calls().is_empty());
     }
@@ -3434,6 +3556,8 @@ mod pause {
                 "git.push",
                 json!({"project": PROJECT, "expect": {"remote": "origin", "branch": "main", "headSha": "0".repeat(40)}}),
             ),
+            ("git.fetch", json!({"project": PROJECT})),
+            ("git.pull", json!({"project": PROJECT})),
             (
                 "history.restore",
                 json!({"project": PROJECT, "path": "src/app.txt", "point": "s:zz@1:61", "currentHash": app}),
