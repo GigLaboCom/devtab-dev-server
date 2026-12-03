@@ -1,0 +1,107 @@
+# Navigation by name (D64, way 1) in a read-only project, against the real supervisor and the server inside it:
+# where a name is declared, from the server's index of the project (parsed out of the files, nothing of the project
+# runs), with the range of the name; the outline of a file from its syntax (no language server: the server is
+# restricted); the state of the index. The first steps ask while the index may still be building and wait until it
+# is built; a declaration in a file with a secret's name is never found, and such a file has no outline.
+id = "symbols"
+summary = "a read-only project: declarations by exact name with their range, outlines of a Rust and a TypeScript file, the index state; no secret"
+methods = ["symbols.find", "symbols.outline", "symbols.status"]
+needs = ["server"]
+tags = ["read", "symbols"]
+
+[[project]]
+name = "app"
+write = false
+
+[project.files]
+"src/a.rs" = "pub struct ProbeNavStruct;\n\nimpl ProbeNavStruct {\n    pub fn probe_nav_method(&self) {}\n}\n\npub fn probe_nav_method() {}\n"
+"src/b.ts" = "export class ProbeNavClass {\n  probeNavSave(): void {}\n}\n\nexport function probeNavSaveAll(): void {}\n"
+"src/c.py" = "class ProbeNavPy:\n    def probe_nav_py(self):\n        pass\n"
+"src/.env.ts" = "export const probeNavSecret = 1;\n"
+"docs/readme.md" = "# Probe\n"
+
+# Right after the project is added the index may still be building: the answer says so, and is never wrong.
+[[step]]
+call = "symbols.status"
+params = { project = "${app}" }
+check = [{ at = "/indexing", exists = true }, { at = "/files", exists = true }]
+
+[[step]]
+call = "symbols.find"
+params = { project = "${app}", name = "probe_nav_method" }
+check = [{ at = "/indexing", exists = true }, { at = "/complete", exists = true }]
+
+# Built: both declarations of the name, the method with its container, each with the range of its name.
+[[step]]
+call = "symbols.find"
+params = { project = "${app}", name = "probe_nav_method" }
+retry = 60
+check = [{ at = "/indexing", equals = false }, { at = "/complete", equals = true }, { at = "/items", len = 2 }]
+
+[[step]]
+call = "symbols.find"
+params = { project = "${app}", name = "probe_nav_method", kinds = ["method"] }
+check = [{ at = "/items", len = 1 }, { at = "/items/0/container", equals = "ProbeNavStruct" }, { at = "/items/0/path", equals = "src/a.rs" }, { at = "/items/0/range/start/line", equals = 3 }, { at = "/items/0/range/start/col", equals = 11 }, { at = "/items/0/range/end/col", equals = 27 }]
+
+[[step]]
+call = "symbols.find"
+params = { project = "${app}", name = "ProbeNavClass" }
+check = [{ at = "/items", len = 1 }, { at = "/items/0/kind", equals = "class" }, { at = "/items/0/path", equals = "src/b.ts" }, { at = "/items/0/range/start/line", equals = 0 }]
+
+# Exact by default: `probeNavSave` is not `probeNavSaveAll`; `exact: false` gives what the fuzzy search found.
+[[step]]
+call = "symbols.find"
+params = { project = "${app}", name = "probeNavSave" }
+check = [{ at = "/items", len = 1 }, { at = "/items/0/kind", equals = "method" }, { at = "/items/0/container", equals = "ProbeNavClass" }]
+
+[[step]]
+call = "symbols.find"
+params = { project = "${app}", name = "probeNavSave", exact = false }
+check = [{ at = "/items/1/name", exists = true }]
+
+[[step]]
+call = "symbols.find"
+params = { project = "${app}", name = "probe_nav_py" }
+check = [{ at = "/items/0/container", equals = "ProbeNavPy" }]
+
+# A declaration in a file with a secret's name is never found; such a file has no outline.
+[[step]]
+call = "symbols.find"
+params = { project = "${app}", name = "probeNavSecret" }
+check = [{ at = "/items", len = 0 }]
+
+[[step]]
+call = "symbols.outline"
+params = { project = "${app}", path = "src/.env.ts" }
+check = [{ at = "/items", len = 0 }, { at = "/complete", equals = true }]
+
+# Outlines from the syntax tree, with the range of the declaration and of its name.
+[[step]]
+call = "symbols.outline"
+params = { project = "${app}", path = "src/a.rs" }
+check = [{ at = "/complete", equals = true }, { at = "/items/0/name", equals = "ProbeNavStruct" }, { at = "/items/0/selectionRange/start/col", equals = 11 }, { at = "/items/1/children/0/name", equals = "probe_nav_method" }]
+
+[[step]]
+call = "symbols.outline"
+params = { project = "${app}", path = "src/b.ts" }
+check = [{ at = "/items/0/name", equals = "ProbeNavClass" }, { at = "/items/0/kind", equals = "class" }, { at = "/items/0/children/0/name", equals = "probeNavSave" }, { at = "/items/1/name", equals = "probeNavSaveAll" }]
+
+[[step]]
+call = "symbols.outline"
+params = { project = "${app}", path = "docs/readme.md" }
+check = [{ at = "/complete", equals = true }]
+
+[[step]]
+call = "symbols.status"
+params = { project = "${app}" }
+check = [{ at = "/indexing", equals = false }]
+
+[[step]]
+call = "symbols.find"
+params = { project = "${app}", name = "Probe.x" }
+expect = "error:invalid-params"
+
+[[step]]
+call = "symbols.outline"
+params = { project = "${app}", path = "../a.rs" }
+expect = "error:invalid-path"

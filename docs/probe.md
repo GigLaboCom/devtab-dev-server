@@ -69,6 +69,7 @@ it.
 | `browser-detect` | Н6, Н10 | asks | `devtab browser detect` / `show` (the person runs them) for each browser |
 | `read-docs` | — | automatic | an example written as a file (`scenarios/read-docs.toml`) |
 | `completion` | — | automatic | a read-only project: names from the index for Rust, TypeScript, JavaScript, Python, Go, Java, C, C++ and CSS once it is built; the edited file's own and a secret file's left out; paths inside the project only, no dot name or secret, nothing above the root (`scenarios/completion.toml`) |
+| `symbols` | — | automatic | a read-only project: declarations by exact name (both of a name declared twice, a method with its container, the range of its name), `exact: false`, `kinds`; outlines of a Rust and a TypeScript file from their syntax; the index state while and after it is built; a secret file's declarations never found and no outline of it (`scenarios/symbols.toml`) |
 | `secret-names` | — | automatic | a template (`.env.example`) read and saved, `.env` read flagged and its save refused (`scenarios/secret-names.toml`) |
 
 Outside the tool (they need programs of their own, listed in every report): the confirmation window (Д1), the
