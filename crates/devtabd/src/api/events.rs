@@ -74,7 +74,11 @@ pub fn on_server_event(sup: &Supervisor, window: Option<&str>, event: &Value) {
                 sup.hub.publish(project, "files.changed", data);
             }
         }
-        Some("vcsChanged") => sup.hub.publish(project, "git.changed", json!({})),
+        Some("vcsChanged") => {
+            // A snapshot of the graph checks its refs again before it is read.
+            sup.graphs.mark_dirty(project);
+            sup.hub.publish(project, "git.changed", json!({}));
+        }
         Some("indexState") => {
             if let Some(data) =
                 super::symbols::changed(event).and_then(|s| serde_json::to_value(s).ok())

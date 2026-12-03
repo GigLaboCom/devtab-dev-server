@@ -113,6 +113,8 @@ pub struct Supervisor {
     fetch_started: Mutex<HashMap<String, u64>>,
     /// The recent commit messages of each project.
     pub messages: crate::git::messages::Messages,
+    /// The snapshots of the history's graph (`crate::graph`), for the whole supervisor.
+    pub graphs: crate::graph::store::GraphStore,
     /// The files a person opened outside the projects, and the openings waiting for a page.
     pub open_files: crate::open_files::OpenFiles,
     /// The page's scratches on disk (`scratch.*`, `devtab scratch`).
@@ -254,6 +256,7 @@ impl Supervisor {
             push_started: Mutex::new(HashMap::new()),
             fetch_started: Mutex::new(HashMap::new()),
             messages,
+            graphs: crate::graph::store::GraphStore::default(),
         })
     }
 
