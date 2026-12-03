@@ -14,7 +14,8 @@ as an installer does with its service. A companion that was stopped before stays
 is asked to quit before its program is replaced (`devtab-menubar --quit`: its icon goes with it), else its task is
 ended; the task starts the new one within a minute, `devtab start` and `devtab menubar on` at once.
 
--NoMenubar leaves the tray program out.
+-NoMenubar leaves the tray program out, and takes away the one an earlier install put in bin\: `devtab menubar off`
+(its task, its icon, its notifications' name in the registry), then the file.
 
 cargo is taken from PATH, else from $env:CARGO_HOME\bin, else from %USERPROFILE%\.cargo\bin.
 
@@ -145,6 +146,18 @@ if ($companionRan) {
 try {
   foreach ($name in 'devtabd', 'devtab-host', 'devtab', 'devtab-open') {
     Run "copy $name.exe" { Copy-Program "$name.exe" }
+  }
+  if ($NoMenubar -and (Test-Path -LiteralPath (Join-Path $bin 'devtab-menubar.exe'))) {
+    # The tray program an earlier install put here goes: off through this build's devtab (its task, its icon, its
+    # notifications' name in the registry), ended when it was started by hand, then removed.
+    $oldMenubar = Join-Path $bin 'devtab-menubar.exe'
+    Run 'devtab menubar off; remove devtab-menubar.exe (-NoMenubar over an install with the tray program)' {
+      $ErrorActionPreference = 'Continue'
+      & (Join-Path $bin 'devtab.exe') menubar off
+      Get-Process -Name 'devtab-menubar' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $oldMenubar } |
+        ForEach-Object { try { $_.Kill(); $_.WaitForExit(5000) | Out-Null } catch { } }
+      Remove-Item -Force -LiteralPath $oldMenubar -ErrorAction Stop
+    }
   }
   if (-not $NoMenubar) {
     $menubar = Join-Path $bin 'devtab-menubar.exe'

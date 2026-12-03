@@ -185,7 +185,10 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   Scratch… is a tool window above the others (GPUI's `PopUp`).
   `packaging/install-dev.ps1` builds it (a run of its own) and copies it into `bin\` unless `-NoMenubar`; a tray
   program that runs is asked to quit first (`devtab-menubar --quit`, the new build's), else its task is ended, since
-  its file is in use. `packaging\uninstall-dev.ps1` takes it off (`devtab menubar off`), asks one still running to
+  its file is in use. `-NoMenubar` over an install with the tray program takes it away: `devtab menubar off` of the
+  new build (task, icon, `AppUserModelId`), then the file. `devtab menubar on` registers no task for a program of an
+  older build (`windows::menu_bar_knows_task_keys`: `--from-task --quit --help` answers 0 only from a program that
+  knows both keys; an older one stops at the first with its usage and 2). `packaging\uninstall-dev.ps1` takes it off (`devtab menubar off`), asks one still running to
   quit (started by hand), and removes it with `bin\`. Without an install, `devtab menubar on` finds it next to
   `devtab.exe` in a build's `target\<profile>\`.
 - Not on Windows yet: capturing the environment from a login shell (Windows has none; `SHELL`, when set, still names

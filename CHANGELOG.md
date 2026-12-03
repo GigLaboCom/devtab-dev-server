@@ -536,6 +536,9 @@
   again after, as an installer does with its service: `devtab stop` was needed first, else the copy failed. It stops
   it with the new build's `devtab`, so an install without `devtab.exe` is stopped too; a companion stopped before
   (`run\stopped`) stays stopped.
+- Windows: `packaging\install-dev.ps1 -NoMenubar` over an install with the tray program takes that program away:
+  `devtab menubar off` (its task, its icon, its notifications' name in the registry), then `devtab-menubar.exe`. It
+  stayed in `bin\` with its task, and `devtab init` went on to start it.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.
