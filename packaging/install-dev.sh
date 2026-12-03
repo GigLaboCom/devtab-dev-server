@@ -134,10 +134,7 @@ start_companion() {
       if ! "$bin/devtab" start >/dev/null; then
         echo "install-dev: the companion did not start again: devtab doctor says why" >&2
       elif [[ "$(companion_pid "$bin/devtab")" == "$companion_was" ]]; then
-        # macOS: `devtab init` starts again a companion of another build; Linux: not yet, its service manager does.
-        local again="devtab init starts it again"
-        [[ $system == linux ]] && again="systemctl --user restart dev.devtab.companion.service starts it again"
-        echo "install-dev: the companion did not stop, it runs the old build: $again" >&2
+        echo "install-dev: the companion did not stop, it runs the old build: devtab init starts it again" >&2
       else
         echo "The companion runs: started again, on the new build."
       fi

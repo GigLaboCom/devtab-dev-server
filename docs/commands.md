@@ -208,10 +208,10 @@ Steps:
      build's. A
      companion that was stopped is started, and the helpers `devtab integrate on` placed are copied
      again when they
-     are another build's (nothing is turned on). On macOS a companion that runs another build than
-     the installed
-     devtabd (an update replaced it) is stopped and started again, so an update needs no `devtab
-     stop`.
+     are another build's (nothing is turned on). On macOS and Linux a companion that runs another
+     build than the
+     installed devtabd (an update replaced it) is stopped and started again, so an update needs no
+     `devtab stop`.
   2. Puts the companion's icon in the menu bar (the same as `devtab menubar on`); --no-menubar skips
   it.
   3. With --extension-id: registers the Native Messaging host for the extension in every browser

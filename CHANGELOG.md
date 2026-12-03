@@ -570,6 +570,11 @@
   daemon-reload`: systemd went on with the definition it had read (a new build's unit took effect only at the next
   login) and said at every later `systemctl` of that unit that its file changed on disk (`NeedDaemonReload=yes`).
   systemd now reads a unit again once they wrote it while it is enabled.
+- **Linux: an update needs no `devtab stop` either.** `devtab init` starts again a companion that runs a program an
+  install replaced (its process's `/proc/<pid>/exe` names the old file, ` (deleted)`): stopped as `devtab stop` stops
+  it and its unit started (`restart` when it does not stop). A companion whose program is in place is left alone, and
+  so is one started from a terminal; one that was stopped is started, as before. `packaging/install-dev.sh` now says
+  `devtab init starts it again` on Linux too when the companion did not stop.
 - macOS: the helpers' bundles `DevTab.Dev Open.app` and `DevTab.Dev Link.app` are signed whole (ad hoc), as
   `DevTab.Dev Companion.app` was: only the executable was signed, by the linker, and `codesign --verify --strict`
   refused the bundles ("code has no resources but signature indicates they must be present").

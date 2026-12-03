@@ -165,14 +165,19 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   registered again with `LSRegisterURL`, which reads the new bundle at the same path. The menu bar program's
   `DevTab.Dev Companion.app` is not copied anywhere: it runs from `bin/helpers.noindex`, which the install replaces,
   and `init`'s step 2 starts it again.
-- macOS: `devtab init` starts again a companion that runs another build than the `devtabd` its agent starts — an
-  install replaced the program under it. The build is the program's Mach-O UUID (`LC_UUID`, which ld64 derives from
-  the program's content; `platform::program_build`), not the version, which is 0.1.0 in every build: the supervisor
+- macOS and Linux: `devtab init` starts again a companion that runs another build than the `devtabd` its agent
+  starts — an install replaced the program under it. On macOS the build is the program's Mach-O UUID (`LC_UUID`,
+  which ld64 derives from the program's content; `platform::program_build`), not the version, which is 0.1.0 in
+  every build: the supervisor
   reads its own once as it starts and tells it in `status` (`build`, shown by `devtab status --verbose`), `init`
   reads the installed program's. Another build, or a supervisor that tells none (an older build), is stopped as
   `devtab stop` stops it and its agent started (`launchctl kickstart`; `kickstart -k` when it does not stop); the
-  same build is left alone, and so is a companion started from a terminal. On Linux and Windows the build is not read
-  yet. A connected page's relay starts the agent as soon as the companion is gone (`devtab-host`'s kickstart): a
+  same build is left alone, and so is a companion started from a terminal. On Linux the build is not read: the
+  supervisor's process is asked whether its program is still the file it started (`platform::program_replaced`: an
+  install always writes a new file, and `/proc/<pid>/exe` then names the old one with ` (deleted)` after it), so a
+  replaced program is started again whatever its build (`systemctl --user start`; `restart` when it does not stop),
+  and one in place is left alone, as is a companion started from a terminal. On Windows the build is not read yet. A
+  connected page's relay starts the agent as soon as the companion is gone (`devtab-host`'s kickstart): a
   process that answers instead of the stopped one counts as stopped, it is the installed build already.
   `packaging/install-dev.sh` starts a companion that runs on macOS again after it replaced the programs (`devtab stop`,
   `devtab start` of the installed build) and says whether another process answers then; one stopped before stays

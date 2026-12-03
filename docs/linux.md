@@ -25,7 +25,8 @@ devtab integrate on url             # optional: links devtab://file/…
 Over a companion that runs, `install-dev.sh` starts it again once the programs are replaced (`devtab stop`, `devtab
 start`), so the new build runs; a companion stopped before (`devtab stop`, the tray's Quit) stays stopped. A tray
 program that runs is started again the same way (`devtab menubar on`): `devtab start` starts only one that does not
-run.
+run. `devtab init` does the same for a companion whose program an install replaced (its process runs a file that is
+gone: `/proc/<pid>/exe` says ` (deleted)`); one started from a terminal stays as it is.
 
 What it writes, all derived from `$HOME`:
 
