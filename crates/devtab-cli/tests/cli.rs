@@ -57,6 +57,7 @@ impl Home {
         // starts devtabd, which never looks at the machine's browsers: an applications folder of its own; the menu
         // bar's starts nothing), `kickstart` of the companion's loaded agent starts devtabd the same way, `bootout`
         // unloads the menu bar's, and `print` answers whether one is loaded.
+        #[cfg(target_os = "macos")]
         let devtabd = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd");
         #[cfg(target_os = "macos")]
         let stand_in = format!(
@@ -68,18 +69,40 @@ impl Home {
             apps = dir.join("Applications").display(),
             devtabd = devtabd.display(),
         );
-        // On Linux the same stand-in as `systemctl --user`: `enable --now` loads (the companion's unit starts
-        // devtabd), `disable --now` unloads, `is-enabled` answers whether one is loaded.
+        // On Linux the same stand-in as `systemctl --user`: `enable --now` loads (the companion's unit starts the
+        // program its `ExecStart=` names), `start` of the loaded unit starts it when it does not run, `disable --now`
+        // unloads, `is-enabled` answers whether one is loaded. The program runs under a process named `systemd`, as
+        // under `systemd --user` (the supervisor says the service manager started it), which notes its pid.
         #[cfg(target_os = "linux")]
-        let stand_in = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\n[ \"$1\" = --user ] && shift\ncase \"$1\" in\n  enable) case \"$3\" in *menubar*) touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 0; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  disable) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  is-enabled) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
-            log = dir.join("launchctl.log").display(),
-            loaded = dir.join("loaded").display(),
-            home = dir.join("home").display(),
-            shell = shell.display(),
-            apps = dir.join("Applications").display(),
-            devtabd = devtabd.display(),
-        );
+        let stand_in = {
+            let manager = dir.join("manager/systemd");
+            std::fs::create_dir_all(manager.parent().unwrap()).unwrap();
+            std::fs::write(
+                &manager,
+                format!(
+                    "#!/bin/sh\n\"$1\" &\necho $! > '{pid}'\nwait\n",
+                    pid = dir.join("companion.pid").display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let run = format!(
+                "HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{manager}' \"$(sed -n 's/^ExecStart=\"\\(.*\\)\"$/\\1/p' '{unit}')\" >/dev/null 2>&1 &",
+                home = dir.join("home").display(),
+                shell = shell.display(),
+                apps = dir.join("Applications").display(),
+                manager = manager.display(),
+                unit = dir
+                    .join("home/.config/systemd/user/dev.devtab.companion.service")
+                    .display(),
+            );
+            format!(
+                "#!/bin/sh\necho \"$@\" >> '{log}'\n[ \"$1\" = --user ] && shift\ncase \"$1\" in\n  enable) case \"$3\" in *menubar*) touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 0; touch '{loaded}'; {run} exit 0 ;;\n  start) case \"$2\" in *menubar*) exit 0 ;; esac; [ -e '{loaded}' ] || exit 5; kill -0 \"$(cat '{pid}' 2>/dev/null)\" 2>/dev/null && exit 0; {run} exit 0 ;;\n  disable) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  is-enabled) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
+                log = dir.join("launchctl.log").display(),
+                loaded = dir.join("loaded").display(),
+                pid = dir.join("companion.pid").display(),
+            )
+        };
         let tool = dir
             .join("bin")
             .join(devtab_companion_api::platform::SERVICE_TOOL);
@@ -479,6 +502,88 @@ fn init_starts_again_a_running_companion_of_another_build() {
     assert!(again.contains("already loaded in launchd\n"), "{again}");
     assert_eq!((started(&h), pid(&h).0), (1, after));
     assert_eq!(h.launchctl_calls().matches(LOAD).count(), 1);
+}
+
+/// Linux: an update replaced the program the companion's unit starts while the companion ran (the process's program
+/// is a deleted file): `init` stops that companion as `devtab stop` does and starts the unit, so the installed program
+/// runs without `devtab stop`; with the program in place it touches nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn init_starts_again_a_running_companion_whose_program_an_install_replaced() {
+    let h = Home::new("init-replaced");
+    let init = |h: &Home| {
+        let out = h.devtab(&["init", "--yes", "--no-menubar"], &h.home());
+        assert!(out.status.success(), "{}", text(&out));
+        text(&out)
+    };
+    let started = |h: &Home| {
+        let start = &h.commands(ServiceAction::Start)[0];
+        h.launchctl_calls().lines().filter(|l| l == start).count()
+    };
+    // The companion's pid, who started it, and the program its process runs.
+    let running = |h: &Home| {
+        let out = h.devtab(&["status"], &h.home());
+        let t = text(&out);
+        assert!(out.status.success(), "{t}");
+        let (pid, by) = t
+            .split("(pid ")
+            .nth(1)
+            .unwrap()
+            .split_once(", started by ")
+            .unwrap();
+        let pid: u32 = pid.parse().unwrap();
+        let by = by.split(')').next().unwrap().to_owned();
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
+        (pid, by, exe.to_string_lossy().into_owned())
+    };
+    // An install puts devtabd in the state folder's bin/, where the unit looks first; again, the name is a new file's
+    // (here the same program linked anew: the running process's own name is gone, as an install leaves it).
+    let installed = h.state().join("bin/devtabd");
+    let install = || {
+        let _ = std::fs::remove_file(&installed);
+        std::fs::hard_link(
+            Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd"),
+            &installed,
+        )
+        .unwrap();
+    };
+    install();
+    let first = init(&h);
+    assert!(first.contains("the companion answers"), "{first}");
+    let (before, by, exe) = running(&h);
+    assert_eq!(
+        (by.as_str(), Path::new(&exe)),
+        ("systemd --user", installed.as_path())
+    );
+    // The program in place: nothing is started again.
+    let same = init(&h);
+    assert!(
+        same.contains("already loaded in systemd --user\n"),
+        "{same}"
+    );
+    assert_eq!((started(&h), running(&h).0), (0, before));
+    // An install again, under the companion that runs.
+    install();
+    assert!(running(&h).2.ends_with(" (deleted)"));
+    let other = init(&h);
+    assert!(
+        other.contains(
+            "already loaded in systemd --user: started again, the companion that ran was another build\n"
+        ) && other.contains("the companion answers"),
+        "{other}"
+    );
+    assert_eq!(started(&h), 1);
+    let (after, _, exe) = running(&h);
+    assert_ne!(after, before);
+    assert_eq!(Path::new(&exe), installed);
+    assert!(!h.launchctl_calls().contains("restart dev.devtab.companion"));
+    // The installed program runs now: nothing more is started.
+    let again = init(&h);
+    assert!(
+        again.contains("already loaded in systemd --user\n"),
+        "{again}"
+    );
+    assert_eq!((started(&h), running(&h).0), (1, after));
 }
 
 #[test]

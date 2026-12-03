@@ -2181,18 +2181,19 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
 }
 
 /// Whether the companion that runs (`running`, its `status`), started by the service manager, is another build than
-/// the program its agent starts (`platform::program_build`, on macOS the programs' Mach-O UUIDs; the version is the
-/// same in every build): an install replaced the program under it. A supervisor that tells no build is of an older
-/// build. Nothing is said to differ when the program's build cannot be read (Linux and Windows: not read yet), nor for
-/// a companion started from a terminal, which stays the person's.
+/// the program its agent starts: an install replaced the program under it. On macOS the builds are compared
+/// (`platform::program_build`, the programs' Mach-O UUIDs; the version is the same in every build), and a supervisor
+/// that tells no build is of an older build. On Linux the running process's program is asked whether a new file took
+/// its place (`platform::program_replaced`: an install always writes a new file, and the process keeps the old one).
+/// Nothing is said to differ when neither can be read (Windows: not read yet), nor for a companion started from a
+/// terminal, which stays the person's.
 fn another_build(layout: &Layout, running: &Status) -> bool {
-    let Some(installed) = companion_binary(layout, "devtabd")
-        .and_then(|p| devtab_companion_api::platform::program_build(&p))
-    else {
-        return false;
-    };
+    use devtab_companion_api::platform::{program_build, program_replaced};
     running.started_by == SERVICE_MANAGER_NAME
-        && running.build.as_deref() != Some(installed.as_str())
+        && (program_replaced(running.pid)
+            || companion_binary(layout, "devtabd")
+                .and_then(|p| program_build(&p))
+                .is_some_and(|installed| running.build.as_deref() != Some(installed.as_str())))
 }
 
 /// `init`'s first step for a companion of another build that runs (process `pid`): it is stopped as `devtab stop`

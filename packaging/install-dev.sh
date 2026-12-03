@@ -11,7 +11,7 @@
 # that was stopped before stays stopped. On Linux a tray program that runs is started again too (`devtab menubar on`).
 #
 # --no-menubar leaves the menu bar program out (on Linux its build needs the desktop's development packages:
-# docs/linux.md).
+# docs/linux.md); on Linux it takes away the one an earlier install put in bin/ (`devtab menubar off`, then the file).
 #
 # cargo is taken from PATH, else from $CARGO_HOME/bin, else from ~/.cargo/bin.
 #
@@ -134,10 +134,7 @@ start_companion() {
       if ! "$bin/devtab" start >/dev/null; then
         echo "install-dev: the companion did not start again: devtab doctor says why" >&2
       elif [[ "$(companion_pid "$bin/devtab")" == "$companion_was" ]]; then
-        # macOS: `devtab init` starts again a companion of another build; Linux: not yet, its service manager does.
-        local again="devtab init starts it again"
-        [[ $system == linux ]] && again="systemctl --user restart dev.devtab.companion.service starts it again"
-        echo "install-dev: the companion did not stop, it runs the old build: $again" >&2
+        echo "install-dev: the companion did not stop, it runs the old build: devtab init starts it again" >&2
       else
         echo "The companion runs: started again, on the new build."
       fi
@@ -167,6 +164,36 @@ restart_menubar() {
       ;;
   esac
 }
+# --no-menubar over an install with the tray program, as -NoMenubar on Windows. Linux: the program an earlier install
+# put in bin/ goes, after the copy of the new devtab: `devtab menubar off` of that devtab (the unit: its program ends
+# and does not start at login), the process of bin/devtab-menubar ended when it was started by hand, then the file;
+# before the companion is started again, which would start the tray's unit. macOS: nothing here.
+menubar_left() {
+  case "$system" in
+    linux) [[ $menubar -eq 0 && -e "$bin/devtab-menubar" ]] ;;
+    *) return 1 ;;
+  esac
+}
+remove_menubar() {
+  case "$system" in
+    linux)
+      local pid i
+      "$bin/devtab" menubar off >/dev/null ||
+        echo "install-dev: devtab menubar off did not turn the tray program's unit off; its file goes all the same" >&2
+      pid="$(program_pid devtab-menubar)"
+      if [[ -n $pid ]]; then
+        kill "$pid" 2>/dev/null || true
+        for ((i = 0; i < 50; i++)); do
+          kill -0 "$pid" 2>/dev/null || break
+          sleep 0.1
+        done
+        if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null || true; fi
+      fi
+      rm -f "$bin/devtab-menubar"
+      echo "The tray program of the earlier install is gone: its unit is off, its file removed."
+      ;;
+  esac
+}
 companion_ran=0
 companion_runs && companion_ran=1
 menubar_ran=0
@@ -177,9 +204,17 @@ run chmod 700 "$state"
 for name in devtabd devtab-host devtab devtab-open; do
   run install -m 0755 "$root/target/release/$name" "$bin/$name"
 done
-# On Linux the menu bar program is a bare program (on macOS it is in its bundle, below).
+# On Linux the menu bar program is a bare program (on macOS it is in its bundle, below); with --no-menubar the one an
+# earlier install put there goes.
 if [[ $system == linux && $menubar -eq 1 ]]; then
   run install -m 0755 "$root/target/release/devtab-menubar" "$bin/devtab-menubar"
+elif menubar_left; then
+  if [[ $dry -eq 1 ]]; then
+    echo "would run: devtab menubar off, end bin/devtab-menubar if it runs, remove it" \
+      "(--no-menubar over an install with the tray program)"
+  else
+    remove_menubar
+  fi
 fi
 # The server's git goes through devtab, started by this name (relative: it stays right if the folder moves).
 run ln -sfn devtab "$bin/devtab-git"

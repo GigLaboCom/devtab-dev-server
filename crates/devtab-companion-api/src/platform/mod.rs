@@ -51,7 +51,8 @@ pub use imp::{EXE_SUFFIX, NATIVE_HOSTS_IN_REGISTRY, TASK_FOLDER, reserved_name, 
 /// The build of the program `path`, read from its first bytes: on macOS the UUID its linker derived from its content
 /// (`LC_UUID`), so two programs of the same build give the same text and two builds two texts — the version is the
 /// same in every build. `None` when it cannot be read or tells none, and on Linux and Windows, where it is not read
-/// yet. The supervisor tells its own (`status.build`); `devtab init` compares it with the program its agent starts.
+/// (Linux: [`program_replaced`]). The supervisor tells its own (`status.build`); `devtab init` compares it with the
+/// program its agent starts.
 #[cfg(target_os = "macos")]
 pub fn program_build(path: &std::path::Path) -> Option<String> {
     use std::io::Read as _;
@@ -66,6 +67,21 @@ pub fn program_build(path: &std::path::Path) -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 pub fn program_build(_path: &std::path::Path) -> Option<String> {
     None
+}
+
+/// Whether the program the process `pid` runs was replaced since it started: an install put a new file in its place,
+/// and the process goes on with the old one. On Linux its `/proc/<pid>/exe` then names the file with ` (deleted)`
+/// after it (a process of the same person: only it may read that link). `false` when it cannot be read, and on macOS
+/// and Windows, where it is not read: macOS compares the builds ([`program_build`]).
+#[cfg(target_os = "linux")]
+pub fn program_replaced(pid: u32) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    std::fs::read_link(format!("/proc/{pid}/exe"))
+        .is_ok_and(|exe| exe.as_os_str().as_bytes().ends_with(b" (deleted)"))
+}
+#[cfg(not(target_os = "linux"))]
+pub fn program_replaced(_pid: u32) -> bool {
+    false
 }
 
 /// The local sockets every program uses to reach the supervisor: a stream and a listener with the standard
@@ -96,6 +112,34 @@ pub enum ServiceAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program that runs, then another file put in its place (as an install does: a new file renamed over it).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_replaced_under_its_process_is_told_and_one_in_place_is_not() {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert!(!program_replaced(std::process::id()));
+        assert!(!program_replaced(u32::MAX));
+        let dir = std::env::temp_dir().join(format!("devtab-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("sleeper");
+        std::fs::copy("/bin/sleep", &program).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = std::process::Command::new(&program)
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let in_place = program_replaced(child.id());
+        let new = dir.join("sleeper.new");
+        std::fs::copy("/bin/sleep", &new).unwrap();
+        std::fs::rename(&new, &program).unwrap();
+        let replaced = program_replaced(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!in_place);
+        assert!(replaced);
+    }
 
     #[test]
     fn every_action_has_at_least_one_command_and_names_the_agent() {
