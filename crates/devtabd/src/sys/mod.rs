@@ -186,10 +186,17 @@ pub trait Registrar: Send + Sync {
     fn unregister(&self, item: &Path) -> std::io::Result<()>;
     /// `None` when it cannot tell.
     fn known(&self, item: &Path) -> Option<bool>;
-    /// The bundle identifiers of every application the system lists for a URL scheme; `None` when it cannot tell
-    /// (the default).
+    /// Every application the system lists for a URL scheme, as the system names it (macOS: bundle identifiers;
+    /// Linux: desktop file ids; Windows: the command lines of the person's and the machine's registration); `None`
+    /// when it cannot tell (the default).
     fn scheme_handlers(&self, _scheme: &str) -> Option<Vec<String>> {
         None
+    }
+    /// Whether `handler`, one of [`Registrar::scheme_handlers`], is the companion's own registration: the item `item`,
+    /// which declares `id`. By default the name is the identifier (macOS's bundle identifier); Windows names a
+    /// handler by its command line, so there it is the helper of `item` that the command starts.
+    fn is_own_handler(&self, handler: &str, _item: &Path, id: &str) -> bool {
+        handler.eq_ignore_ascii_case(id)
     }
 }
 

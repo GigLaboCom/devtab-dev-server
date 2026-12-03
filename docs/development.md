@@ -120,6 +120,9 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   (`HKCU\Software\Classes`: the ProgID `DevTab.Dev.Open`, `Applications\devtab-open.exe`, `OpenWithProgids` of each
   type, the scheme `devtab`) and `off` removes exactly that; defaults (`UserChoice`) are never touched. The items
   are folders assembled by `xtask assemble-apps` (`devtab-open.exe` and `devtab-item.txt`).
+  Windows names who claims the scheme by command lines (the person's and the machine's): `devtab integrate status`
+  and `devtab doctor` count the companion's own registration by the helper its command starts (the path compared
+  without regard to case, `/` as `\`), so only another program's is "another application".
 - `devtab-open.exe` is a program of the Windows subsystem, so Explorer starts it without a console window. From a
   terminal it attaches to the terminal's console for its messages. A batch file and `start /wait devtab-open …`
   wait for it and give its exit code; an interactive `cmd` and PowerShell's `&` do not wait, and `cmd`'s `>`, `2>`

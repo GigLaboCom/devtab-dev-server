@@ -608,12 +608,20 @@ fn with_no_page_the_browser_is_started_and_its_page_claims() {
 // ---- devtab integrate on fake roots ----
 
 /// A registrar that records every call; `register` fails when told to; `handlers` is what it says claims a scheme.
+/// With `by_command`, it names a handler as Windows does, by a command line, and the companion's own is
+/// [`own_command`] of the item asked about; else by the identifier, as macOS does (the trait's default).
 #[derive(Default)]
 struct Recorder {
     calls: Mutex<Vec<String>>,
     fail: std::sync::atomic::AtomicBool,
     known: Mutex<Option<bool>>,
     handlers: Mutex<Option<Vec<String>>>,
+    by_command: std::sync::atomic::AtomicBool,
+}
+
+/// The command line a registrar that names handlers by their command lines lists for the helper of `item`.
+fn own_command(item: &Path) -> String {
+    format!("\"{}\" --url -- \"%1\"", item::helper_in(item).display())
 }
 
 impl Registrar for Recorder {
@@ -646,6 +654,14 @@ impl Registrar for Recorder {
     fn scheme_handlers(&self, scheme: &str) -> Option<Vec<String>> {
         assert_eq!(scheme, "devtab");
         self.handlers.lock().unwrap().clone()
+    }
+
+    fn is_own_handler(&self, handler: &str, item: &Path, id: &str) -> bool {
+        if self.by_command.load(std::sync::atomic::Ordering::SeqCst) {
+            handler == own_command(item)
+        } else {
+            handler.eq_ignore_ascii_case(id)
+        }
     }
 }
 
@@ -1306,6 +1322,50 @@ fn doctor_says_whether_links_are_on_stopped_and_claimed_by_another_application()
     // Confirm without a window to ask in is a warning.
     on_entry(&h, IntegrationEntry::Url, Some(LinkOutside::Confirm)).unwrap();
     assert_eq!(line(&h, "links")["level"], json!("warn"));
+}
+
+#[test]
+fn the_companion_s_own_registration_is_never_another_application_where_handlers_are_command_lines()
+{
+    let h = harness("int-own-handler", |_| {});
+    let registrar = scripted(&h, true);
+    registrar
+        .by_command
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    on_entry(&h, IntegrationEntry::Url, None).unwrap();
+    // The item `on url` placed, as the registrar was told.
+    let placed = registrar
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|c| c.strip_prefix("register ").map(PathBuf::from))
+        .unwrap();
+    assert_eq!(item::item_id(&placed).as_deref(), Some(item::LINK_ID));
+    let other = "\"C:\\Program Files\\Other\\other.exe\" \"%1\"".to_owned();
+    // The identifier is no command line: where handlers are command lines, it is another application's name.
+    *registrar.handlers.lock().unwrap() = Some(vec![
+        own_command(&placed),
+        other.clone(),
+        item::LINK_ID.to_owned(),
+    ]);
+    let shown = integrate(&h, AdminRequest::IntegrateStatus).unwrap();
+    assert_eq!(shown["url"]["otherHandlers"], json!([other, item::LINK_ID]));
+    *registrar.handlers.lock().unwrap() = Some(vec![own_command(&placed)]);
+    let shown = integrate(&h, AdminRequest::IntegrateStatus).unwrap();
+    assert_eq!(shown["url"]["otherHandlers"], json!([]));
+    let checks = match h.admin_no_tty(AdminRequest::Doctor, None) {
+        AdminResponse::Ok { result } => result,
+        other => panic!("{other:?}"),
+    };
+    let scheme = checks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == json!("link scheme"))
+        .cloned()
+        .unwrap();
+    assert_eq!(scheme["level"], json!("ok"), "{scheme}");
 }
 
 #[test]

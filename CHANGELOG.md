@@ -482,3 +482,6 @@
   and systemd's `Restart=on-failure` bring it back. `devtab stop` and the tray's Quit still hold until `devtab start`,
   the relay or the next sign-in (the supervisor writes `run\stopped`). A task registered before keeps its old
   definition until it is removed and `devtab init` runs again.
+- Fixed (Windows): `devtab integrate status` and `devtab doctor` called the companion's own `devtab://` registration
+  "another application": Windows names a scheme's handlers by command lines, which are now compared by the helper they
+  start (case and separators aside), not with the identifier macOS uses.
