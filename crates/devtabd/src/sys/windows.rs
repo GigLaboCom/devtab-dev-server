@@ -34,6 +34,7 @@
 mod recycle;
 mod registry;
 
+use devtab_companion_api::layout::{stop_mark, stop_mark_names};
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
@@ -828,21 +829,12 @@ fn sign_in() -> Option<(u64, u64)> {
     Some((session, now.saturating_sub(up)))
 }
 
-/// Whether the text of a stop marker names the sign-in `(session, boot)`: the same logon session of the same start of
-/// the system (its time as two readings of the clock give it, within half a minute).
-fn same_sign_in(text: &str, (session, boot): (u64, u64)) -> bool {
-    let mut words = text.split_whitespace();
-    let marked = words.next().and_then(|w| u64::from_str_radix(w, 16).ok());
-    let booted = words.next().and_then(|w| w.parse::<u64>().ok());
-    marked == Some(session) && booted.is_some_and(|b| b.abs_diff(boot) <= 30)
-}
-
 /// A stop the person asked for (`devtab stop`, the menu bar's Quit): the file `marker` names this sign-in. Every
 /// minute the Task Scheduler starts the supervisor when it is not running (its task's repetition: Windows's
 /// `KeepAlive`), which must not undo such a stop — launchd and systemd do not start a clean exit again either.
 pub fn note_stopped(marker: &Path) {
-    if let Some((session, boot)) = sign_in() {
-        let _ = std::fs::write(marker, format!("{session:x} {boot}\n"));
+    if let Some(now) = sign_in() {
+        let _ = std::fs::write(marker, stop_mark(now));
     }
 }
 
@@ -855,7 +847,7 @@ pub fn stays_stopped(marker: &Path) -> bool {
         return false;
     };
     let holds =
-        started_by_service_manager() && sign_in().is_some_and(|now| same_sign_in(&text, now));
+        started_by_service_manager() && sign_in().is_some_and(|now| stop_mark_names(&text, now));
     if !holds {
         let _ = std::fs::remove_file(marker);
     }
@@ -1955,23 +1947,9 @@ mod tests {
 
     #[test]
     fn a_stop_holds_for_the_sign_in_it_names_only() {
-        let now = (0x1_0000_2a3b_u64, 1_800_000_000_u64);
-        assert!(same_sign_in("100002a3b 1800000000\n", now));
-        // Two readings of the clock: the start of the system within half a minute.
-        assert!(same_sign_in("100002a3b 1799999975", now));
-        assert!(same_sign_in("100002a3b 1800000030", now));
-        // Another sign-in, another start of the system, a file that says nothing.
-        assert!(!same_sign_in("100002a3c 1800000000", now));
-        assert!(!same_sign_in("100002a3b 1800000031", now));
-        assert!(!same_sign_in("100002a3b", now));
-        assert!(!same_sign_in("", now));
-        assert!(!same_sign_in("zz 1800000000", now));
-        // This process's own sign-in reads back as itself.
+        // The text's rules are `stop_mark_names`'s (tested with it); this process's own sign-in reads back as itself.
         let mine = sign_in().unwrap();
-        assert!(same_sign_in(
-            &format!("{:x} {}", mine.0, mine.1),
-            sign_in().unwrap()
-        ));
+        assert!(stop_mark_names(&stop_mark(mine), sign_in().unwrap()));
     }
 
     #[test]

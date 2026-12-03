@@ -74,6 +74,20 @@ impl Layout {
     pub fn stop_marker(&self) -> PathBuf {
         self.run().join("stopped")
     }
+    /// `run/menubar-stopped` (Windows): written by the menu bar program when the person chooses its Quit. Its task's
+    /// repetition, which starts it every minute when it is not running, then leaves it off for the rest of that
+    /// sign-in; `devtab menubar on` (a step of `devtab init`) and a start by hand remove the file. Its own, not
+    /// [`Layout::stop_marker`]: `devtab stop` leaves the program running (its menu starts the companion again), the
+    /// relay's start of the companion must not bring back a program the person quit, and a Quit while the companion
+    /// is not running writes no `stopped`.
+    pub fn menu_bar_stop_marker(&self) -> PathBuf {
+        self.run().join("menubar-stopped")
+    }
+    /// `run/menubar.lock` (Windows): held by the running menu bar program, so that its task's repetition starts no
+    /// second one beside one started by hand.
+    pub fn menu_bar_lock(&self) -> PathBuf {
+        self.run().join("menubar.lock")
+    }
     /// `server-home/`: the server's own state (`OPENIDEA_SERVER_HOME`).
     pub fn server_home(&self) -> PathBuf {
         self.root.join("server-home")
@@ -204,6 +218,23 @@ pub struct HostConfig {
     pub registry_created: Vec<String>,
 }
 
+/// The text of a stop marker ([`Layout::stop_marker`], [`Layout::menu_bar_stop_marker`]; Windows): the sign-in it
+/// holds for, as `(session, boot)` — the logon session's identifier (`TOKEN_STATISTICS.AuthenticationId`) and when the
+/// system started, in seconds since the epoch (the clock less the time since the start).
+pub fn stop_mark((session, boot): (u64, u64)) -> String {
+    format!("{session:x} {boot}\n")
+}
+
+/// Whether the text of a stop marker names the sign-in `(session, boot)` ([`stop_mark`]): the same logon session of
+/// the same start of the system (its time as two readings of the clock give it, within half a minute — a session's
+/// identifier is used again after a restart).
+pub fn stop_mark_names(text: &str, (session, boot): (u64, u64)) -> bool {
+    let mut words = text.split_whitespace();
+    let marked = words.next().and_then(|w| u64::from_str_radix(w, 16).ok());
+    let booted = words.next().and_then(|w| w.parse::<u64>().ok());
+    marked == Some(session) && booted.is_some_and(|b| b.abs_diff(boot) <= 30)
+}
+
 /// Whether `id` is a Chrome extension id: 32 letters `a`–`p`.
 pub fn valid_extension_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
@@ -217,6 +248,22 @@ pub fn extension_origin(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_mark_names_one_sign_in_only() {
+        let now = (0x1_0000_2a3b_u64, 1_800_000_000_u64);
+        assert_eq!(stop_mark(now), "100002a3b 1800000000\n");
+        assert!(stop_mark_names(&stop_mark(now), now));
+        // Two readings of the clock: the start of the system within half a minute.
+        assert!(stop_mark_names("100002a3b 1799999975", now));
+        assert!(stop_mark_names("100002a3b 1800000030", now));
+        // Another sign-in, another start of the system, a file that says nothing.
+        assert!(!stop_mark_names("100002a3c 1800000000", now));
+        assert!(!stop_mark_names("100002a3b 1800000031", now));
+        assert!(!stop_mark_names("100002a3b", now));
+        assert!(!stop_mark_names("", now));
+        assert!(!stop_mark_names("zz 1800000000", now));
+    }
 
     #[test]
     fn extension_ids_are_32_letters_a_to_p() {
