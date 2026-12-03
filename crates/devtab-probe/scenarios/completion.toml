@@ -1,0 +1,118 @@
+# Completion (D66, level 2) in a read-only project, against the real supervisor and the server inside it: names that
+# continue a word, from the server's index of the project (parsed out of the files, nothing of the project runs),
+# for several languages; paths being typed in a file, only inside the project. The first step waits until the index
+# is built (`complete`); the names are asked by a prefix only one declaration continues.
+id = "completion"
+summary = "a read-only project: names from the index for Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, CSS; paths inside the project only; no secret"
+methods = ["completion.names", "completion.paths"]
+needs = ["server"]
+tags = ["read", "completion"]
+
+[[project]]
+name = "app"
+write = false
+
+[project.files]
+"src/a.rs" = "pub struct ProbeRustStruct;\nimpl ProbeRustStruct {\n    pub fn probe_rust_method(&self) {}\n}\n"
+"src/b.ts" = "export class ProbeTsClass {\n  probeTsMethod(): void {}\n}\nexport function probeTsFunction(): void {}\n"
+"src/c.js" = "function probeJsFunction() {}\n"
+"src/d.py" = "class ProbePyClass:\n    def probe_py_method(self):\n        pass\n"
+"src/e.go" = "package main\n\nfunc probeGoFunction() {}\n"
+"src/F.java" = "public class ProbeJavaClass {\n  void probeJavaMethod() {}\n}\n"
+"src/g.c" = "void probe_c_function(void) {}\n"
+"src/h.cpp" = "class ProbeCppClass { public: void probeCppMethod(); };\n"
+"web/site.css" = ".probe-css-class { color: red; }\n"
+"src/.env.ts" = "export const probeSecretName = 1;\n"
+"docs/readme.md" = "# Probe\n"
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probe" }
+retry = 60
+check = [{ at = "/complete", equals = true }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probe_rust_m" }
+check = [{ at = "/items", len = 1 }, { at = "/items/0/name", equals = "probe_rust_method" }, { at = "/items/0/kind", equals = "method" }, { at = "/items/0/container", equals = "ProbeRustStruct" }, { at = "/items/0/path", equals = "src/a.rs" }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probeTsF" }
+check = [{ at = "/items/0/name", equals = "probeTsFunction" }, { at = "/items/0/kind", equals = "function" }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probeJsF" }
+check = [{ at = "/items/0/name", equals = "probeJsFunction" }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probe_py_m" }
+check = [{ at = "/items/0/name", equals = "probe_py_method" }, { at = "/items/0/container", equals = "ProbePyClass" }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probeGoF" }
+check = [{ at = "/items/0/name", equals = "probeGoFunction" }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probeJavaM" }
+check = [{ at = "/items/0/name", equals = "probeJavaMethod" }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probe_c_f" }
+check = [{ at = "/items/0/name", equals = "probe_c_function" }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probeCppM" }
+check = [{ at = "/items/0/name", equals = "probeCppMethod" }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = ".probe-css" }
+check = [{ at = "/items/0/name", equals = ".probe-css-class" }, { at = "/items/0/kind", equals = "class" }]
+
+# A declaration in a file with a secret's name is never offered; the edited file's own are left out.
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probeSecret" }
+check = [{ at = "/items", len = 0 }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probeTsF", path = "src/b.ts" }
+check = [{ at = "/items", len = 0 }]
+
+[[step]]
+call = "completion.names"
+params = { project = "${app}", prefix = "probe.x" }
+expect = "error:invalid-params"
+
+[[step]]
+call = "completion.paths"
+params = { project = "${app}", from = "src/a.rs", prefix = "../w" }
+check = [{ at = "/items", len = 1 }, { at = "/items/0/name", equals = "web" }, { at = "/items/0/kind", equals = "dir" }]
+
+[[step]]
+call = "completion.paths"
+params = { project = "${app}", from = "src/a.rs", prefix = "../docs/" }
+check = [{ at = "/items/0/name", equals = "readme.md" }, { at = "/items/0/kind", equals = "file" }]
+
+[[step]]
+call = "completion.paths"
+params = { project = "${app}", from = "src/a.rs", prefix = "./." }
+check = [{ at = "/items", len = 0 }]
+
+[[step]]
+call = "completion.paths"
+params = { project = "${app}", from = "src/a.rs", prefix = "../../" }
+check = [{ at = "/items", len = 0 }]
+
+[[step]]
+call = "completion.paths"
+params = { project = "${app}", from = "../a.rs", prefix = "" }
+expect = "error:invalid-path"
