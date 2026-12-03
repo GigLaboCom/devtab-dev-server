@@ -88,9 +88,9 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   peer is known by its process (`SIO_AF_UNIX_GETPEERPID`) and that process's token: another user is refused, and so
   is a process below the medium integrity level or in an app container (`peer-not-allowed`).
 - Autostart is a task of the Task Scheduler (`\DevTab.Dev\dev.devtab.companion`, at sign-in, from
-  `packaging/taskscheduler/`), registered by `devtab init` with `schtasks`; the relay and `devtab start` ask
-  `schtasks /run` to start it. The Native Messaging host is one manifest in the state folder, named in each browser's
-  key under `HKCU\Software\…\NativeMessagingHosts`.
+  `packaging/taskscheduler/`), registered by `devtab init` with `schtasks`; the relay, the helper and `devtab start`
+  ask `schtasks /run` to start it (without a console window: `CREATE_NO_WINDOW`). The Native Messaging host is one
+  manifest in the state folder, named in each browser's key under `HKCU\Software\…\NativeMessagingHosts`.
 - `devtabd.exe` is a program of the Windows subsystem: the task shows no console window (a program of the console
   subsystem would get one for as long as it runs, and closing it would end the companion). From a terminal it
   attaches to the terminal's console, so `devtabd --foreground` prints there, but the shell does not wait for it:

@@ -474,4 +474,5 @@
   task no longer leaves an empty console window on the desktop, whose closing stopped the companion. From a terminal
   `devtabd --foreground` writes to the terminal (the shell does not wait for it: `start /wait`, `Start-Process -Wait
   -NoNewWindow`); started by the task, its stderr goes to `logs\devtabd.stderr.log`. Every program it starts gets no
-  console window either (git, the hooks, `devtab-git` through the server).
+  console window either (git, the hooks, `devtab-git` through the server), nor does `schtasks` started by the relay or
+  by the helper of "Open With".

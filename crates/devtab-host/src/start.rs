@@ -1,8 +1,9 @@
 //! When the supervisor is not running (S15): the relay never starts `devtabd` itself — that process would inherit
 //! Chrome's environment and, likely, its privacy attribution. It asks the service manager to start the registered
 //! agent (macOS: `launchctl kickstart gui/<uid>/dev.devtab.companion`; Linux: `systemctl --user start
-//! dev.devtab.companion.service`), at most once in 10 seconds (of the test clock in a debug build that is given
-//! one), and waits for the socket.
+//! dev.devtab.companion.service`; Windows: `schtasks /run /tn \DevTab.Dev\dev.devtab.companion`, without a console
+//! window), at most once in 10 seconds (of the test clock in a debug build that is given one), and waits for the
+//! socket.
 //! The helper of "Open With" (`devtab-open`) reaches the supervisor the same way, with [`connect`].
 
 use devtab_companion_api::LAUNCHD_LABEL;
@@ -70,9 +71,26 @@ pub fn kickstart(layout: &Layout) -> bool {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         user_manager_reachable(&mut command, uid);
+        no_window(&mut command);
         command.status().is_ok()
     })
 }
+
+/// Windows: `schtasks.exe` is a program of the console subsystem. Started by the helper of "Open With", a program of
+/// the Windows subsystem with no console to share, it would open a console window of its own for a moment; it gets
+/// none (`CREATE_NO_WINDOW`). (The relay runs in the hidden console the browser gives it, which this changes nothing
+/// for.)
+#[cfg(windows)]
+fn no_window(command: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt as _;
+    /// `CREATE_NO_WINDOW`, from the Windows API's process creation flags.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// Elsewhere the service manager's program opens no window.
+#[cfg(not(windows))]
+fn no_window(_command: &mut std::process::Command) {}
 
 /// `systemctl --user` finds the person's service manager through `XDG_RUNTIME_DIR`, which a browser started outside
 /// the session (rare) may not pass on: then the session's usual folder, `/run/user/<uid>`, is given.
