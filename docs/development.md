@@ -149,7 +149,8 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   without regard to case, `/` as `\`), so only another program's is "another application".
 - `devtab init` asks the supervisor (`integrate-refresh`) to copy again each helper that is on, recorded, still at its
   place and not the build in `bin\helpers.noindex` — compared file by file, since every build calls itself 0.1.0 and
-  the helper has no version of its own — and to register it again; the note of created keys (`devtab-registry.txt`)
+  the helper has no version of its own; `devtab-open.exe` is linked with `/Brepro` (`crates/devtab-open/build.rs`),
+  so a link made again without a change of code gives the same bytes — and to register it again; the note of created keys (`devtab-registry.txt`)
   goes into the new copy, and a registration adds to it rather than writing it anew. A helper that is off is never
   placed, links stopped by cancels stay stopped. On every system (`COPIED_AGAIN_BY_INIT`). On Linux the placed
   desktop entry is not the assembled one (its `Exec=` and `Icon=` name the item's place), so the build's entry is

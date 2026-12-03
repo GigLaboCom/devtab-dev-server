@@ -525,6 +525,9 @@
 - Linux: `devtab init` copies again each helper of `devtab integrate` that is on and is not the build next to
   `devtabd`, and registers it again (`update-desktop-database`), as on Windows and macOS; it never places one that is
   off. The placed desktop entry names the helper's place, so the build's entry is compared as placing writes it.
+- Windows: `devtab-open.exe` is linked reproducibly (`/Brepro`): the linker wrote the time of the link into the
+  program, so every build of it was another file, and `devtab init` copied the placed helpers again after any build,
+  even when their code had not changed.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.
