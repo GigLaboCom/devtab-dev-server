@@ -13,10 +13,11 @@ trust <folder>` makes every project you add inside a folder writable. The page c
 asks outside trusted folders needs the companion's window, which this version does not have yet (the
 page then shows the command to run instead).
 
-Pushing from the page sends the current branch to its remote with your git and your credentials, and
-is the only time the companion uses the network. The first push of a project to a remote needs your
-permission: `devtab push-allow` in the project's folder (the companion's window, in a later
-version).
+Pushing from the page sends the current branch to its remote with your git and your credentials;
+with "Check for new commits" (a fetch, only where a push may go) it is the only time the companion
+uses the network. The first push of a project to a remote needs your permission: `devtab push-allow`
+in the project's folder (the companion's window, in a later version). The page's Pull only
+fast-forwards to what was fetched.
 
 It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside
 itself, in its restricted mode, and decides what the browser may do; `devtab-host`, the relay Chrome

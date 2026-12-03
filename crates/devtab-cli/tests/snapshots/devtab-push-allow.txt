@@ -15,6 +15,11 @@ with this command when the remote's address has control, invisible or bidirectio
 which a window would not show plainly: look at the address first (`git remote -v`); this command
 prints it with those characters written out (`\u{202e}`).
 
+The same permission lets the page check for new commits there ("Check for new commits": a fetch of
+that remote with your git's credentials, running no hook of the project), when the remote's fetch
+address is on the same host as the push address allowed (for a local path, the same address); a
+fetch has no permission of its own.
+
 What changes on this machine: config.toml keeps the remote's name and a hash of its push address
 (never the address, which may carry a token).
 
