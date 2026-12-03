@@ -1,0 +1,90 @@
+{
+  "method": "completion.paths",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`completion.paths` parameters: a path being typed in a string of a file of the project.",
+    "properties": {
+      "from": {
+        "description": "The file the path is typed in, relative to the root (its folder must exist; the file need not).",
+        "type": "string"
+      },
+      "limit": {
+        "default": null,
+        "description": "At most `maxCompletionItems`; 50 when absent.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "prefix": {
+        "description": "The path typed so far, up to `maxPathBytes`: relative to the folder of `from` (and, unless it starts with\n`.`, to the root as well); one starting with `/` is relative to the root. The entries offered are those of\nthe folder before its last `/` whose names start with what follows it, matched without case.",
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "from",
+      "prefix"
+    ],
+    "title": "CompletionPathsParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "PathItem": {
+        "additionalProperties": false,
+        "description": "One entry of `completion.paths`.",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/PathItemKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "PathItemKind": {
+        "description": "The kind of an entry of `completion.paths` (a symlink inside the project is offered as what it leads to).",
+        "enum": [
+          "file",
+          "dir"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`completion.paths` result: folders first, then files, by name without case. Only inside the project; never\n`.git`, a secret, a symlink that leads out of the project; a name starting with `.` only when the typed part\nafter the last `/` starts with `.`.",
+    "properties": {
+      "complete": {
+        "description": "Nothing was cut at `limit`.",
+        "type": "boolean"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/$defs/PathItem"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "items",
+      "complete"
+    ],
+    "title": "CompletionPaths",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "Files and folders that continue a path being typed in a file of the project: only inside the project, never `.git`, a secret or a symlink out; dot names only when asked for. Its own rate (`completionsPerSecond`); a success leaves no line in the journal."
+}

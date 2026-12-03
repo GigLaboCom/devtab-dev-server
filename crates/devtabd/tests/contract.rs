@@ -21,13 +21,13 @@ use common::Canonical as _;
 use common::{TempDir, workspace};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
-    Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, Created, CreatedVia,
-    Deleted, DiffSides, Empty, EnvCaptured, Fetched, FileHistory, FileRestored, FileSaved,
-    FileText, FoundFile, GitHunks, GitIdentity, GitStatus, HistoryContent, HistoryFile,
-    HistoryProject, LocationMode, LocationSummary, LogWriteResult, OpenFileSummary, Outgoing,
-    PendingOpens, ProjectClass, ProjectStateResult, ProjectSummary, Pulled, Pushed, RequestAdded,
-    Restored, RolledBack, Saved, SearchDone, SearchFile, ServerRunState, TreeList, UndoneCommit,
-    Via, Written,
+    Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, CompletionNames,
+    CompletionPaths, Created, CreatedVia, Deleted, DiffSides, Empty, EnvCaptured, Fetched,
+    FileHistory, FileRestored, FileSaved, FileText, FoundFile, GitHunks, GitIdentity, GitStatus,
+    HistoryContent, HistoryFile, HistoryProject, LocationMode, LocationSummary, LogWriteResult,
+    OpenFileSummary, Outgoing, PendingOpens, ProjectClass, ProjectStateResult, ProjectSummary,
+    Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved, SearchDone, SearchFile,
+    ServerRunState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
 use devtab_server_client::setup::ServerEnv;
@@ -154,6 +154,8 @@ fn check_type(method: &str, frame: &Value) {
         "tree.list" => serde_json::from_value::<TreeList>(result).is_ok(),
         "file.read" => serde_json::from_value::<FileText>(result).is_ok(),
         "files.find" => serde_json::from_value::<Vec<FoundFile>>(result).is_ok(),
+        "completion.names" => serde_json::from_value::<CompletionNames>(result).is_ok(),
+        "completion.paths" => serde_json::from_value::<CompletionPaths>(result).is_ok(),
         "search.start" => serde_json::from_value::<SearchDone>(result).is_ok(),
         "git.status" => serde_json::from_value::<GitStatus>(result).is_ok(),
         "git.identity" => serde_json::from_value::<GitIdentity>(result).is_ok(),
@@ -938,6 +940,87 @@ fn contract_vectors_of_every_method() {
         std::fs::read_to_string(root.join("incoming.txt")).unwrap(),
         "from a colleague\n"
     );
+    // Completion (D66), on connections of its own (the ids of the vectors above stay as they were): paths being typed
+    // in `src/app.txt`; then names, from files with declarations written here and removed again after, so that no
+    // other vector sees them — waited for in the index itself (the server's watcher picks them up), not for a while.
+    let connect = |n: u64| {
+        let (tx, out) = mpsc::sync_channel(4096);
+        let conn = Arc::new(Conn::new(n, tx, 900 * 1024));
+        handle_frame(&sup, &conn, relay.to_string().as_bytes());
+        handle_frame(&sup, &conn, hello.to_string().as_bytes());
+        let _welcome = out.recv().unwrap();
+        Run {
+            sup: sup.clone(),
+            conn,
+            out,
+            next: 1,
+            events: Vec::new(),
+        }
+    };
+    let mut page = connect(5);
+    for params in [
+        json!({"project": PROJECT, "from": "src/app.txt", "prefix": ""}),
+        json!({"project": PROJECT, "from": "src/app.txt", "prefix": "../D"}),
+        json!({"project": PROJECT, "from": "src/app.txt", "prefix": "../."}),
+        json!({"project": PROJECT, "from": "src/app.txt", "prefix": "/keys/"}),
+        json!({"project": PROJECT, "from": "src/app.txt", "prefix": "../../", "limit": 5}),
+        json!({"project": PROJECT, "from": "", "prefix": "a"}),
+    ] {
+        let (request, response, _) = page.call("completion.paths", params);
+        check_type("completion.paths", &response);
+        vectors
+            .entry("completion.paths".into())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
+    }
+    std::fs::write(
+        root.join("src/complete.rs"),
+        "pub struct Completer;\n\nimpl Completer {\n    pub fn complete_word(&self) {}\n}\n\npub fn compute() {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/repo.ts"),
+        "export class Repo {\n  saveAll(): void {}\n}\n\nexport function completeAll(): void {}\n",
+    )
+    .unwrap();
+    let mut poll = connect(6);
+    let deadline = Instant::now() + common::PATIENCE;
+    loop {
+        let (_, found, _) = poll.call(
+            "completion.names",
+            json!({"project": PROJECT, "prefix": "comp"}),
+        );
+        if found["result"]["complete"] == true
+            && found["result"]["items"]
+                .as_array()
+                .is_some_and(|items| items.len() == 4)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the index never found the declarations of the new files: {found}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(poll);
+    for params in [
+        json!({"project": PROJECT, "prefix": "comp"}),
+        json!({"project": PROJECT, "prefix": "COMP", "path": "src/complete.rs", "limit": 1}),
+        json!({"project": PROJECT, "prefix": "save"}),
+        json!({"project": PROJECT, "prefix": "Rea"}),
+        json!({"project": PROJECT, "prefix": "a.b"}),
+    ] {
+        let (request, response, _) = page.call("completion.names", params);
+        check_type("completion.names", &response);
+        vectors
+            .entry("completion.names".into())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
+    }
+    drop(page);
+    std::fs::remove_file(root.join("src/complete.rs")).unwrap();
+    std::fs::remove_file(root.join("src/repo.ts")).unwrap();
     // Classes and trusted folders; `project.remove` last.
     let fx = dir.path().join("fx");
     let classes: Vec<(&str, Value)> = vec![

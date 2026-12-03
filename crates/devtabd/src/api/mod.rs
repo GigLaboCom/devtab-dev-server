@@ -7,6 +7,7 @@
 
 pub mod chunk;
 pub mod classes;
+pub mod completion;
 pub mod conn;
 pub mod events;
 pub mod files;
@@ -346,6 +347,16 @@ fn cancel(sup: &Arc<Supervisor>, conn: &Conn, id: u64) {
     }
 }
 
+/// A token of the call's budget: completion has one of its own, so that a person typing never starves the page's
+/// reads, nor they the editor.
+fn take_token(sup: &Supervisor, method: &str) -> Result<(), ErrorBody> {
+    if allowlist::completion(method) {
+        sup.completions.take()
+    } else {
+        sup.reads.take()
+    }
+}
+
 fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: Value) {
     let started = sup.clock.now_ms();
     let Some(rule) = allowlist::rule(method).filter(|r| sup.offers(r.name)) else {
@@ -379,7 +390,7 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
             sup.clock.now_ms().saturating_sub(started),
         );
     };
-    if let Err(e) = sup.reads.take() {
+    if let Err(e) = take_token(sup, rule.name) {
         finish(None, e.code.as_str());
         send_error(conn, Some(id), e);
         return;

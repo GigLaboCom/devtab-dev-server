@@ -448,6 +448,9 @@ impl FakeServer {
             | Command::FindFiles { .. }
             | Command::VcsLog { .. } => json!([]),
             Command::HistoryListDir { .. } => json!({"entries": [], "deleted": []}),
+            // An index that is built and knows nothing, unless a test answers otherwise.
+            Command::FindSymbols { .. } => json!([]),
+            Command::IndexStatus => json!({"indexing": false, "files": 0, "symbols": 0}),
             // Every commit holds every file, unless a test answers otherwise.
             Command::VcsRevisionChildren { directory, .. } => {
                 let names: Vec<Value> =
@@ -649,6 +652,7 @@ impl Harness {
         devtabd::dirs::prepare(&layout).unwrap();
         let mut config = Config::default();
         config.limits.reads_per_second = 1_000_000;
+        config.limits.completions_per_second = 1_000_000;
         config.limits.writes_per_second = 1_000_000;
         // Tests do not depend on the machine's free space; `disk-low` has its own test.
         config.limits.disk_floor_bytes = 0;

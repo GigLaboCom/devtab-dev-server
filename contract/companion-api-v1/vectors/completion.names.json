@@ -1,0 +1,137 @@
+[
+  {
+    "request": {
+      "id": 7,
+      "method": "completion.names",
+      "params": {
+        "prefix": "comp",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 7,
+      "result": {
+        "complete": true,
+        "items": [
+          {
+            "kind": "function",
+            "name": "compute",
+            "path": "src/complete.rs"
+          },
+          {
+            "kind": "function",
+            "name": "completeAll",
+            "path": "src/repo.ts"
+          },
+          {
+            "container": "Completer",
+            "kind": "method",
+            "name": "complete_word",
+            "path": "src/complete.rs"
+          },
+          {
+            "kind": "struct",
+            "name": "Completer",
+            "path": "src/complete.rs"
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 8,
+      "method": "completion.names",
+      "params": {
+        "limit": 1,
+        "path": "src/complete.rs",
+        "prefix": "COMP",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 8,
+      "result": {
+        "complete": true,
+        "items": [
+          {
+            "kind": "function",
+            "name": "completeAll",
+            "path": "src/repo.ts"
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 9,
+      "method": "completion.names",
+      "params": {
+        "prefix": "save",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 9,
+      "result": {
+        "complete": true,
+        "items": [
+          {
+            "container": "Repo",
+            "kind": "method",
+            "name": "saveAll",
+            "path": "src/repo.ts"
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 10,
+      "method": "completion.names",
+      "params": {
+        "prefix": "Rea",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 10,
+      "result": {
+        "complete": true,
+        "items": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 11,
+      "method": "completion.names",
+      "params": {
+        "prefix": "a.b",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "prefix"
+        },
+        "message": "the prefix must be 1 to 64 letters, digits, _, $ or -, after at most one leading . or #"
+      },
+      "id": 11,
+      "type": "error"
+    }
+  }
+]

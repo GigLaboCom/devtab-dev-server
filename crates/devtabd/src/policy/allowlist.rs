@@ -3,8 +3,8 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, events, files, files_write, git_push, git_read, git_remote, git_write, history,
-    log, open_files, projects, scratch, search, tree,
+    Call, classes, completion, events, files, files_write, git_push, git_read, git_remote,
+    git_write, history, log, open_files, projects, scratch, search, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -119,6 +119,19 @@ pub const METHODS: &[MethodRule] = &[
         Scope::AnyProject,
         &["find_files", "fs_read_dir"],
         files::find,
+    ),
+    // Completion (D66): names from the server's index and the entries of a folder, both reads, in any project.
+    row(
+        "completion.names",
+        Scope::AnyProject,
+        &["index_status", "find_symbols"],
+        completion::names,
+    ),
+    row(
+        "completion.paths",
+        Scope::AnyProject,
+        &["fs_read_dir"],
+        completion::paths,
     ),
     MethodRule {
         name: "search.start",
@@ -424,6 +437,15 @@ pub const PAUSED_WRITES: &[&str] = &[
     "scratch.delete",
 ];
 
+/// The methods counted against `limits.completionsPerSecond` instead of `readsPerSecond` (the editor asks them while
+/// the person types).
+pub const COMPLETIONS: &[&str] = &["completion.names", "completion.paths"];
+
+/// Whether a method takes its token from the completions' budget.
+pub fn completion(name: &str) -> bool {
+    COMPLETIONS.contains(&name)
+}
+
 /// The methods the journal of actions never records, whatever the outcome: the page's diagnostics, which would
 /// otherwise let a page fill the audit with its own lines.
 pub const UNJOURNALED: &[&str] = &["log.write"];
@@ -610,6 +632,31 @@ mod tests {
         for name in UNJOURNALED {
             assert!(rule(name).is_some(), "{name} is not a method");
         }
+    }
+
+    #[test]
+    fn completion_reads_in_any_project_with_its_own_rate_and_sends_nothing_that_writes() {
+        assert_eq!(COMPLETIONS, ["completion.names", "completion.paths"]);
+        for name in COMPLETIONS {
+            let r = rule(name).unwrap();
+            assert_eq!(r.scope, Scope::AnyProject, "{name}");
+            assert!(!r.streams && !r.waits, "{name}");
+            assert!(!paused_write(name), "{name}");
+            assert!(!unjournaled(name), "{name}: its refusals are journaled");
+            assert!(
+                r.commands.iter().all(|c| !Command::WRITES.contains(c)),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            rule("completion.names").unwrap().commands,
+            ["index_status", "find_symbols"]
+        );
+        // Paths go through the companion's own listing of a folder, never the server's `path_completions` (which
+        // looks outside the project and lists secrets).
+        assert_eq!(rule("completion.paths").unwrap().commands, ["fs_read_dir"]);
+        assert!(!Command::ALL.contains(&"path_completions"));
+        assert!(!completion("tree.list") && !completion("files.find"));
     }
 
     #[test]

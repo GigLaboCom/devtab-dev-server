@@ -1,0 +1,201 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "completion.paths",
+      "params": {
+        "from": "src/app.txt",
+        "prefix": "",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "complete": true,
+        "items": [
+          {
+            "kind": "dir",
+            "name": "build"
+          },
+          {
+            "kind": "dir",
+            "name": "docs"
+          },
+          {
+            "kind": "dir",
+            "name": "keys"
+          },
+          {
+            "kind": "dir",
+            "name": "notes"
+          },
+          {
+            "kind": "dir",
+            "name": "src"
+          },
+          {
+            "kind": "file",
+            "name": "app.txt"
+          },
+          {
+            "kind": "file",
+            "name": "big.txt"
+          },
+          {
+            "kind": "file",
+            "name": "bom.txt"
+          },
+          {
+            "kind": "file",
+            "name": "crlf.txt"
+          },
+          {
+            "kind": "file",
+            "name": "gone.txt"
+          },
+          {
+            "kind": "file",
+            "name": "image.bin"
+          },
+          {
+            "kind": "file",
+            "name": "incoming.txt"
+          },
+          {
+            "kind": "file",
+            "name": "latin1.txt"
+          },
+          {
+            "kind": "file",
+            "name": "link-in"
+          },
+          {
+            "kind": "file",
+            "name": "new.txt"
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "completion.paths",
+      "params": {
+        "from": "src/app.txt",
+        "prefix": "../D",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "complete": true,
+        "items": [
+          {
+            "kind": "dir",
+            "name": "docs"
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "completion.paths",
+      "params": {
+        "from": "src/app.txt",
+        "prefix": "../.",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "complete": true,
+        "items": [
+          {
+            "kind": "dir",
+            "name": ".husky"
+          },
+          {
+            "kind": "file",
+            "name": ".gitignore"
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "completion.paths",
+      "params": {
+        "from": "src/app.txt",
+        "prefix": "/keys/",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "complete": true,
+        "items": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "completion.paths",
+      "params": {
+        "from": "src/app.txt",
+        "limit": 5,
+        "prefix": "../../",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "complete": true,
+        "items": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 6,
+      "method": "completion.paths",
+      "params": {
+        "from": "",
+        "prefix": "a",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "from"
+        },
+        "message": "from must name a file of the project"
+      },
+      "id": 6,
+      "type": "error"
+    }
+  }
+]

@@ -312,6 +312,156 @@ pub struct FoundFile {
     pub ignored: bool,
 }
 
+/// `completion.names` parameters: the word being typed, for names the server's index of the project parsed out of
+/// its files (nothing of the project runs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompletionNamesParams {
+    pub project: ProjectId,
+    /// The start of the word: up to `maxCompletionPrefixChars` characters, letters, digits, `_`, `$` or `-`, after at
+    /// most one leading `.` or `#` (the index keeps a CSS class as `.card`, an id as `#top`). Matched without case; a
+    /// name is offered only when it is longer.
+    pub prefix: String,
+    /// The file being edited, relative to the root: its own declarations are left out (the editor offers the words
+    /// of its open text itself). It need not exist on disk.
+    #[serde(default)]
+    pub path: Option<RelPath>,
+    /// At most `maxCompletionItems`; 50 when absent.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// The kind of a declaration, as the server's index names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SymbolKind {
+    File,
+    Module,
+    Namespace,
+    Package,
+    Class,
+    Interface,
+    Struct,
+    Enum,
+    EnumMember,
+    Trait,
+    Function,
+    Method,
+    Constructor,
+    Field,
+    Property,
+    Variable,
+    Constant,
+    TypeParameter,
+    TypeAlias,
+    Macro,
+    Event,
+    Operator,
+    Key,
+    /// Any kind this companion does not know.
+    Unknown,
+}
+
+impl SymbolKind {
+    /// The kind from the server's word for it (`enumMember`); `Unknown` for any other word.
+    pub fn from_server(word: &str) -> Self {
+        match word {
+            "file" => Self::File,
+            "module" => Self::Module,
+            "namespace" => Self::Namespace,
+            "package" => Self::Package,
+            "class" => Self::Class,
+            "interface" => Self::Interface,
+            "struct" => Self::Struct,
+            "enum" => Self::Enum,
+            "enumMember" => Self::EnumMember,
+            "trait" => Self::Trait,
+            "function" => Self::Function,
+            "method" => Self::Method,
+            "constructor" => Self::Constructor,
+            "field" => Self::Field,
+            "property" => Self::Property,
+            "variable" => Self::Variable,
+            "constant" => Self::Constant,
+            "typeParameter" => Self::TypeParameter,
+            "typeAlias" => Self::TypeAlias,
+            "macro" => Self::Macro,
+            "event" => Self::Event,
+            "operator" => Self::Operator,
+            "key" => Self::Key,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// One name of `completion.names`: the first declaration of that name in the server's order (a name declared in
+/// many files is offered once).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NameItem {
+    pub name: String,
+    pub kind: SymbolKind,
+    /// The class, module or type it is declared in, when the index knows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+    /// The file it is declared in, relative to the root.
+    pub path: RelPath,
+}
+
+/// `completion.names` result. By name only: the index knows no types, so after `repo.` it offers names from the
+/// whole project, not the members of `repo`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompletionNames {
+    pub items: Vec<NameItem>,
+    /// Every name of the project that continues the prefix is here: the index is built and nothing was cut at
+    /// `limit`. False while the server still indexes the project (asking again later may find more).
+    pub complete: bool,
+}
+
+/// `completion.paths` parameters: a path being typed in a string of a file of the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompletionPathsParams {
+    pub project: ProjectId,
+    /// The file the path is typed in, relative to the root (its folder must exist; the file need not).
+    pub from: RelPath,
+    /// The path typed so far, up to `maxPathBytes`: relative to the folder of `from` (and, unless it starts with
+    /// `.`, to the root as well); one starting with `/` is relative to the root. The entries offered are those of
+    /// the folder before its last `/` whose names start with what follows it, matched without case.
+    pub prefix: String,
+    /// At most `maxCompletionItems`; 50 when absent.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// The kind of an entry of `completion.paths` (a symlink inside the project is offered as what it leads to).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PathItemKind {
+    File,
+    Dir,
+}
+
+/// One entry of `completion.paths`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PathItem {
+    pub name: String,
+    pub kind: PathItemKind,
+}
+
+/// `completion.paths` result: folders first, then files, by name without case. Only inside the project; never
+/// `.git`, a secret, a symlink that leads out of the project; a name starting with `.` only when the typed part
+/// after the last `/` starts with `.`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompletionPaths {
+    pub items: Vec<PathItem>,
+    /// Nothing was cut at `limit`.
+    pub complete: bool,
+}
+
 /// `search.start` parameters. The scope is always the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

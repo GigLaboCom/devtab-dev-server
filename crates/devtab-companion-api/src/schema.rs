@@ -8,8 +8,9 @@ use crate::events::EVENTS;
 use crate::limits::Limits;
 use crate::methods::{
     ClaimParams, Claimed, ClassResult, CommitMessages, CommitOutput, CommitParams, CommitResult,
-    CompanionState, CreateParams, Created, DeleteParams, Deleted, DiffParams, DiffSides, Empty,
-    EnvCaptured, FetchParams, Fetched, FileHistory, FileParams, FilePointParams, FileRestoreParams,
+    CompanionState, CompletionNames, CompletionNamesParams, CompletionPaths, CompletionPathsParams,
+    CreateParams, Created, DeleteParams, Deleted, DiffParams, DiffSides, Empty, EnvCaptured,
+    FetchParams, Fetched, FileHistory, FileParams, FilePointParams, FileRestoreParams,
     FileRestored, FileSaveParams, FileSaved, FileText, FindParams, FoundFile, GitHunks,
     GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams,
     LocationSummary, LogWriteParams, LogWriteResult, NoParams, OpenFileSummary, Outgoing,
@@ -159,6 +160,27 @@ pub const METHODS: &[MethodInfo] = &[
         summary: "Files whose path matches a fuzzy query.",
         params: || schema_for!(FindParams),
         result: || schema_for!(Vec<FoundFile>),
+        stream: None,
+    },
+    MethodInfo {
+        name: "completion.names",
+        scope: Scope::AnyProject,
+        summary: "Names of the project that continue the word being typed, from the server's index (parsed out of \
+                  the files; nothing of the project runs). By name, not by type; one item per name; the edited \
+                  file's own declarations and secret files left out. Its own rate (`completionsPerSecond`); a \
+                  success leaves no line in the journal.",
+        params: || schema_for!(CompletionNamesParams),
+        result: || schema_for!(CompletionNames),
+        stream: None,
+    },
+    MethodInfo {
+        name: "completion.paths",
+        scope: Scope::AnyProject,
+        summary: "Files and folders that continue a path being typed in a file of the project: only inside the \
+                  project, never `.git`, a secret or a symlink out; dot names only when asked for. Its own rate \
+                  (`completionsPerSecond`); a success leaves no line in the journal.",
+        params: || schema_for!(CompletionPathsParams),
+        result: || schema_for!(CompletionPaths),
         stream: None,
     },
     MethodInfo {
