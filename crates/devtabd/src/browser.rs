@@ -2,19 +2,29 @@
 //! the command line, one repeat when the page does not claim the opening, and telling the person.
 //!
 //! The profile, in this order (each step only when the one before did not decide): the folder the person set
-//! (`devtab browser set --profile`); the profile folders holding `Extensions/<id>` or `Local Extension Settings/<id>`
-//! — only `lstat`; with more than one, the one remembered for an install number, else the one whose extension's own
-//! settings folder holds an install number a page named in `hello` (its files compared as plain bytes, nothing
-//! kept); else the person chooses. `Local State` is read only by `devtab browser detect`, only the profiles' `name`,
-//! to label the choices; it is never kept, journaled or sent to the page.
+//! (`devtab browser set --profile`); the profile a page claimed an opening in the last time the companion started
+//! the browser there (remembered in `browser.json`), while it still holds the extension; the profile folders holding
+//! `Extensions/<id>` or `Local Extension Settings/<id>` — only `lstat` — and the one of them when there is one; with
+//! more than one, the one remembered for an install number, else (where the data folder may be read, see below) the
+//! one whose extension's own settings folder holds an install number a page named in `hello` (its files compared as
+//! plain bytes, nothing kept); else the person chooses.
+//!
+//! How the profile folders are found depends on the system (`sys::browsers::PROFILE_SEARCH`, D68). On Linux and
+//! Windows by the data folder's listing; `Local State` is read only by `devtab browser detect`, only the profiles'
+//! `name`, to label the choices, never kept, journaled or sent to the page. On macOS by name only — `lstat` of
+//! `Default` and `Profile 1` to `Profile 100` — since macOS 27 keeps the data folder of a protected browser closed to
+//! other programs: nothing there is listed or read, no label, no install number; where that finds no profile, or
+//! several and none remembered, the browser is started without `--profile-directory` and opens the profile it used
+//! last. `devtab doctor` and `devtab browser detect` alone try the listing, to tell "closed" from "no profile".
 //!
 //! The command line is the known executable — the one set or the one in the applications folders, never anything
-//! from a request, a path or an address — `--profile-directory=<folder>` and the page's address with the opening's
-//! token. The folder is checked to exist and to hold the extension just before each start: a missing
-//! `--profile-directory` would make the browser create an empty profile.
+//! from a request, a path or an address — `--profile-directory=<folder>` (unless no profile was chosen) and the
+//! page's address with the opening's token. The folder is checked to exist and to hold the extension just before
+//! each start: a missing `--profile-directory` would make the browser create an empty profile.
 
 use crate::config::BrowserSection;
 use crate::state::{Supervisor, lock};
+pub use crate::sys::ProfileSearch;
 use devtab_companion_api::admin::{
     BrowserDetected, BrowserKind, BrowserShown, BrowserStart, Check, ChosenProfile,
     DetectedBrowser, DetectedProfile, ExtensionChannel, IntegrateShown, WhenClosed,
@@ -40,7 +50,7 @@ const MAX_SETTINGS_TOTAL: u64 = 32 << 20;
 const MAX_LOCAL_STATE: u64 = 8 << 20;
 /// A label is cut to this many characters.
 const MAX_LABEL: usize = 60;
-/// At most this many install numbers are kept.
+/// At most this many install numbers are kept, and as many profiles a page opened in after a start.
 const MAX_INSTALLS: usize = 16;
 const STORE_VERSION: u32 = 1;
 
@@ -89,28 +99,32 @@ pub fn scratch_address(id: &str, scratch: &str) -> Option<String> {
 }
 
 /// The command line that opens the page itself (`scratch`: on that scratch): `--profile-directory=<folder>` and
-/// [`home_address`] (or [`scratch_address`]), each one argument; `None` when a part has not its shape.
-pub fn home_command_line(folder: &str, id: &str, scratch: Option<&str>) -> Option<Vec<String>> {
-    if !valid_profile_folder(folder) {
-        return None;
-    }
+/// [`home_address`] (or [`scratch_address`]), each one argument; without a folder, only the address (the browser
+/// opens the profile it used last); `None` when a part has not its shape.
+pub fn home_command_line(
+    folder: Option<&str>,
+    id: &str,
+    scratch: Option<&str>,
+) -> Option<Vec<String>> {
     let address = match scratch {
         Some(scratch) => scratch_address(id, scratch)?,
         None => home_address(id)?,
     };
-    Some(vec![format!("--profile-directory={folder}"), address])
+    with_profile(folder, address)
 }
 
 /// The arguments of the browser's command line: `--profile-directory=<folder>` and the page's address, each one
-/// argument; `None` when a part has not its shape.
-pub fn command_line(folder: &str, id: &str, token: &str) -> Option<Vec<String>> {
-    if !valid_profile_folder(folder) {
-        return None;
+/// argument; without a folder, only the address; `None` when a part has not its shape.
+pub fn command_line(folder: Option<&str>, id: &str, token: &str) -> Option<Vec<String>> {
+    with_profile(folder, page_address(id, token)?)
+}
+
+fn with_profile(folder: Option<&str>, address: String) -> Option<Vec<String>> {
+    match folder {
+        Some(folder) if !valid_profile_folder(folder) => None,
+        Some(folder) => Some(vec![format!("--profile-directory={folder}"), address]),
+        None => Some(vec![address]),
     }
-    Some(vec![
-        format!("--profile-directory={folder}"),
-        page_address(id, token)?,
-    ])
 }
 
 fn is_dir_nofollow(path: &Path) -> bool {
@@ -122,11 +136,13 @@ pub fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| crate::sys::is_executable(path, &m))
 }
 
-/// Where the browser part looks: the home folder (the browsers' data folders) and the applications folders.
+/// Where the browser part looks: the home folder (the browsers' data folders) and the applications folders; and how
+/// it finds the profile folders in a data folder (the system's way, or the one a test chose).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roots {
     pub home: PathBuf,
     pub applications: Vec<PathBuf>,
+    pub profiles: ProfileSearch,
 }
 
 impl Roots {
@@ -163,6 +179,7 @@ impl BrowserSystem for RealSystem {
         Roots {
             home: self.home.clone(),
             applications: crate::sys::browsers::applications(&self.home),
+            profiles: crate::sys::browsers::PROFILE_SEARCH,
         }
     }
 
@@ -338,6 +355,9 @@ pub enum Problem {
     BrowserNotFound(BrowserKind),
     /// No profile holds the extension.
     ExtensionNotFound,
+    /// Profile folders looked up by name only, none of them holds the extension, and several browsers could be
+    /// started without a profile.
+    ExtensionNotFoundByName,
     /// Several profiles hold it and nothing tells which.
     ProfileUnknown(usize),
     /// The profile folder set or chosen does not exist.
@@ -348,6 +368,18 @@ pub enum Problem {
     NotStarted(BrowserKind),
 }
 
+/// The numbered profile folders looked up by name, as a sentence names them.
+fn names_looked_up() -> String {
+    format!(
+        "Default or Profile 1 to Profile {}",
+        crate::sys::MAX_PROFILES
+    )
+}
+
+/// Where a person finds a profile's folder name.
+const PROFILE_PATH_HINT: &str =
+    "the folder is the last part of Profile Path on the browser's page chrome://version";
+
 impl Problem {
     /// The journal's word for it.
     pub fn code(&self) -> &'static str {
@@ -357,6 +389,7 @@ impl Problem {
             Problem::NoBrowser => "no-browser",
             Problem::BrowserNotFound(_) => "browser-not-found",
             Problem::ExtensionNotFound => "extension-not-found",
+            Problem::ExtensionNotFoundByName => "extension-not-found-by-name",
             Problem::ProfileUnknown(_) => "profile-unknown",
             Problem::ProfileMissing(..) => "profile-missing",
             Problem::ExtensionNotInProfile(..) => "extension-not-in-profile",
@@ -391,6 +424,12 @@ impl Problem {
             Problem::ExtensionNotFound => "The DevTab.Dev extension was not found in any browser profile, so no \
                                            browser was started: run `devtab browser detect`."
                 .into(),
+            Problem::ExtensionNotFoundByName => format!(
+                "The DevTab.Dev extension is in no profile folder named {} of the browsers found, and the \
+                 companion cannot tell which browser to start, so none was started: name it with `devtab browser \
+                 set --browser <browser> --profile <folder>` ({PROFILE_PATH_HINT}).",
+                names_looked_up()
+            ),
             Problem::ProfileUnknown(n) => format!(
                 "The DevTab.Dev extension is in {n} browser profiles and the companion cannot tell which one to \
                  start: run `devtab browser detect`, then `devtab browser set --browser <browser> --profile \
@@ -414,22 +453,62 @@ impl Problem {
     }
 }
 
+/// Why the browser is started without a profile, and how to choose one, in one sentence: `candidates` profiles
+/// were found holding the extension (none, or several and none remembered); `closed`, the system refused to list
+/// the data folder (only `devtab doctor` and `devtab browser detect` know it).
+pub fn last_used_sentence(kind: BrowserKind, candidates: usize, closed: bool) -> String {
+    let name = kind.display_name();
+    let set = format!(
+        "`devtab browser set --browser {} --profile <folder>` ({PROFILE_PATH_HINT})",
+        kind.as_str()
+    );
+    let why = match (candidates, closed) {
+        (0, true) => format!(
+            "{} does not let the companion look into {name}'s data folder, and no profile folder named {} holds \
+             the DevTab.Dev extension",
+            crate::sys::browsers::CLOSED_BY,
+            names_looked_up()
+        ),
+        (0, false) => format!(
+            "No profile folder of {name} named {} holds the DevTab.Dev extension",
+            names_looked_up()
+        ),
+        (n, _) => format!(
+            "The DevTab.Dev extension is in {n} profiles of {name} and no page has opened in one of them after \
+             the companion started it"
+        ),
+    };
+    format!(
+        "{why}, so {name} is started without a profile and opens the one it used last: to choose, run {set}."
+    )
+}
+
 /// How the profile was decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum How {
+    /// `devtab browser set --profile`.
     Setting,
+    /// The profile a page claimed an opening in after the companion started the browser there last.
+    Started,
+    /// The one profile holding the extension.
     Only,
+    /// Found by a page's install number.
     Install,
+    /// Found so earlier.
     Remembered,
+    /// None: the browser opens the profile it used last.
+    LastUsed,
 }
 
 impl How {
     pub fn as_str(self) -> &'static str {
         match self {
             How::Setting => "setting",
+            How::Started => "started",
             How::Only => "only",
             How::Install => "install",
             How::Remembered => "remembered",
+            How::LastUsed => "last-used",
         }
     }
 }
@@ -443,40 +522,46 @@ pub struct Candidate {
     pub holding: Holding,
 }
 
-/// The browser and profile an opening starts.
+/// The browser and profile an opening starts. Without a folder (`How::LastUsed`) the browser is started without
+/// `--profile-directory`, and how its profile holds the extension is not known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub kind: BrowserKind,
     pub exe: PathBuf,
     pub data: PathBuf,
-    pub folder: String,
+    pub folder: Option<String>,
     pub id: String,
-    pub holding: Holding,
+    pub holding: Option<Holding>,
     pub how: How,
 }
 
 impl Choice {
-    pub fn profile_dir(&self) -> PathBuf {
-        self.data.join(&self.folder)
+    pub fn profile_dir(&self) -> Option<PathBuf> {
+        self.folder.as_ref().map(|f| self.data.join(f))
     }
 
-    /// Looks again, just before a start, that the profile folder exists and still holds the extension.
+    /// Looks again, just before a start, that the profile folder exists and still holds the extension (nothing to
+    /// look at without a folder: the browser makes no profile then).
     pub fn check(&self) -> Result<(), Problem> {
-        let dir = self.profile_dir();
+        let (Some(folder), Some(dir)) = (&self.folder, self.profile_dir()) else {
+            return Ok(());
+        };
         if !is_dir_nofollow(&dir) {
-            return Err(Problem::ProfileMissing(self.kind, self.folder.clone()));
+            return Err(Problem::ProfileMissing(self.kind, folder.clone()));
         }
         if holds(&dir, std::slice::from_ref(&self.id)).is_none() {
-            return Err(Problem::ExtensionNotInProfile(
-                self.kind,
-                self.folder.clone(),
-            ));
+            return Err(Problem::ExtensionNotInProfile(self.kind, folder.clone()));
         }
         Ok(())
     }
 
     pub fn command_line(&self, token: &str) -> Option<Vec<String>> {
-        command_line(&self.folder, &self.id, token)
+        command_line(self.folder.as_deref(), &self.id, token)
+    }
+
+    /// The journal's word for how the profile holds the extension.
+    pub fn holding_str(&self) -> &'static str {
+        self.holding.map_or("unknown", Holding::as_str)
     }
 }
 
@@ -490,6 +575,16 @@ pub struct Remembered {
     pub profile: String,
 }
 
+/// "A page of this extension claimed an opening after the companion started this browser in this profile."
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Started {
+    pub origin: String,
+    pub kind: BrowserKind,
+    pub profile: String,
+    pub at_ms: u64,
+}
+
 /// What a lookup goes by.
 pub struct Lookup<'a> {
     pub roots: &'a Roots,
@@ -498,6 +593,8 @@ pub struct Lookup<'a> {
     /// The install numbers pages of these extensions named.
     pub installs: &'a [String],
     pub remembered: &'a [Remembered],
+    /// The profiles pages of these extensions claimed an opening in after a start, the most recent first.
+    pub started: &'a [Started],
 }
 
 /// What a lookup found.
@@ -509,6 +606,8 @@ pub struct Resolved {
     pub matched: Vec<(BrowserKind, String)>,
     /// A profile found by an install number, to remember.
     pub learned: Option<Remembered>,
+    /// A data folder's profile folders were looked up by name only.
+    pub by_name: bool,
 }
 
 fn executable(l: &Lookup, kind: BrowserKind) -> Result<PathBuf, Problem> {
@@ -523,6 +622,65 @@ fn executable(l: &Lookup, kind: BrowserKind) -> Result<PathBuf, Problem> {
     }
 }
 
+/// A choice before its executable is looked for.
+struct Picked {
+    kind: BrowserKind,
+    folder: Option<String>,
+    id: String,
+    holding: Option<Holding>,
+    how: How,
+}
+
+impl Picked {
+    fn of(c: &Candidate, how: How) -> Self {
+        Self {
+            kind: c.kind,
+            folder: Some(c.folder.clone()),
+            id: c.id.clone(),
+            holding: Some(c.holding),
+            how,
+        }
+    }
+
+    fn last_used(kind: BrowserKind, id: &str) -> Self {
+        Self {
+            kind,
+            folder: None,
+            id: id.to_owned(),
+            holding: None,
+            how: How::LastUsed,
+        }
+    }
+}
+
+/// The most recent profile a page claimed an opening in after a start, of a browser looked at, that still exists
+/// and holds that page's extension (only `lstat`).
+fn started_profile(l: &Lookup, kinds: &[BrowserKind]) -> Option<Picked> {
+    l.started.iter().find_map(|s| {
+        if !kinds.contains(&s.kind) || !valid_profile_folder(&s.profile) {
+            return None;
+        }
+        let dir = l.roots.data(s.kind).join(&s.profile);
+        if !is_dir_nofollow(&dir) {
+            return None;
+        }
+        let ids: Vec<String> = l
+            .ids
+            .iter()
+            .filter(|id| extension_origin(id) == s.origin)
+            .cloned()
+            .collect();
+        let (id, holding) = holds(&dir, &ids)?;
+        Some(Picked {
+            kind: s.kind,
+            folder: Some(s.profile.clone()),
+            id,
+            holding: Some(holding),
+            how: How::Started,
+        })
+    })
+}
+
 /// Finds the browser and profile an opening starts (the order is in the module's description).
 #[allow(clippy::too_many_lines)] // the steps in their order read best together
 pub fn resolve(l: &Lookup) -> Resolved {
@@ -531,6 +689,7 @@ pub fn resolve(l: &Lookup) -> Resolved {
         candidates: Vec::new(),
         matched: Vec::new(),
         learned: None,
+        by_name: false,
     };
     if let (Some(kind), Some(folder)) = (l.setting.kind, &l.setting.profile) {
         let data = l.roots.data(kind);
@@ -542,9 +701,9 @@ pub fn resolve(l: &Lookup) -> Resolved {
                 kind,
                 exe,
                 data,
-                folder: folder.clone(),
+                folder: Some(folder.clone()),
                 id,
-                holding,
+                holding: Some(holding),
                 how: How::Setting,
             })
         } else {
@@ -556,14 +715,16 @@ pub fn resolve(l: &Lookup) -> Resolved {
         .setting
         .kind
         .map_or(BrowserKind::ALL.to_vec(), |k| vec![k]);
-    let mut any_data = false;
+    let mut with_data: Vec<BrowserKind> = Vec::new();
     for &kind in &kinds {
         let data = l.roots.data(kind);
         if !is_dir_nofollow(&data) {
             continue;
         }
-        any_data = true;
-        for folder in crate::sys::profile_folders(&data) {
+        with_data.push(kind);
+        let found = crate::sys::profile_folders(&data, l.roots.profiles);
+        out.by_name |= found.by_name;
+        for folder in found.folders {
             if let Some((id, holding)) = holds(&data.join(&folder), l.ids) {
                 out.candidates.push(Candidate {
                     kind,
@@ -574,58 +735,90 @@ pub fn resolve(l: &Lookup) -> Resolved {
             }
         }
     }
-    let picked: Result<(Candidate, How), Problem> = match out.candidates.len() {
-        _ if !any_data => Err(l
-            .setting
-            .kind
-            .map_or(Problem::NoBrowser, Problem::BrowserNotFound)),
-        0 => Err(Problem::ExtensionNotFound),
-        1 => Ok((out.candidates[0].clone(), How::Only)),
-        n => {
-            let remembered = l.remembered.iter().find_map(|r| {
-                out.candidates
-                    .iter()
-                    .find(|c| {
-                        c.kind == r.kind
-                            && c.folder == r.profile
-                            && extension_origin(&c.id) == r.origin
-                    })
-                    .filter(|_| l.installs.contains(&r.install))
-            });
-            if let Some(c) = remembered {
-                Ok((c.clone(), How::Remembered))
-            } else {
-                let mut found: Vec<(Candidate, String)> = Vec::new();
-                for c in &out.candidates {
-                    let dir = l.roots.data(c.kind).join(&c.folder);
-                    if let Some(install) = install_found(&dir, &c.id, l.installs) {
-                        out.matched.push((c.kind, c.folder.clone()));
-                        found.push((c.clone(), install));
-                    }
+    let may_read = l.roots.profiles == ProfileSearch::List && !out.by_name;
+    let picked: Result<Picked, Problem> = if let Some(p) = started_profile(l, &kinds) {
+        Ok(p)
+    } else {
+        match out.candidates.len() {
+            _ if with_data.is_empty() => Err(l
+                .setting
+                .kind
+                .map_or(Problem::NoBrowser, Problem::BrowserNotFound)),
+            0 if !out.by_name => Err(Problem::ExtensionNotFound),
+            0 => {
+                // Looked up by name only: the extension may be in a folder of another name. One browser that can
+                // be started opens its last profile; with several the companion cannot tell which.
+                let usable: Vec<BrowserKind> = match l.setting.kind {
+                    Some(k) => vec![k],
+                    None => with_data
+                        .iter()
+                        .copied()
+                        .filter(|&k| executable(l, k).is_ok())
+                        .collect(),
+                };
+                match (usable.as_slice(), l.ids.first()) {
+                    (_, None) => Err(Problem::NoExtensionId),
+                    ([kind], Some(id)) => Ok(Picked::last_used(*kind, id)),
+                    ([], _) => Err(Problem::BrowserNotFound(with_data[0])),
+                    _ => Err(Problem::ExtensionNotFoundByName),
                 }
-                if let [(c, install)] = found.as_slice() {
-                    out.learned = Some(Remembered {
-                        origin: extension_origin(&c.id),
-                        install: install.clone(),
-                        kind: c.kind,
-                        profile: c.folder.clone(),
-                    });
-                    Ok((c.clone(), How::Install))
+            }
+            1 => Ok(Picked::of(&out.candidates[0], How::Only)),
+            n => {
+                let remembered = l.remembered.iter().find_map(|r| {
+                    out.candidates
+                        .iter()
+                        .find(|c| {
+                            c.kind == r.kind
+                                && c.folder == r.profile
+                                && extension_origin(&c.id) == r.origin
+                        })
+                        .filter(|_| l.installs.contains(&r.install))
+                });
+                if let Some(c) = remembered {
+                    Ok(Picked::of(c, How::Remembered))
+                } else if may_read {
+                    let mut found: Vec<(Candidate, String)> = Vec::new();
+                    for c in &out.candidates {
+                        let dir = l.roots.data(c.kind).join(&c.folder);
+                        if let Some(install) = install_found(&dir, &c.id, l.installs) {
+                            out.matched.push((c.kind, c.folder.clone()));
+                            found.push((c.clone(), install));
+                        }
+                    }
+                    if let [(c, install)] = found.as_slice() {
+                        out.learned = Some(Remembered {
+                            origin: extension_origin(&c.id),
+                            install: install.clone(),
+                            kind: c.kind,
+                            profile: c.folder.clone(),
+                        });
+                        Ok(Picked::of(c, How::Install))
+                    } else {
+                        Err(Problem::ProfileUnknown(n))
+                    }
                 } else {
-                    Err(Problem::ProfileUnknown(n))
+                    // Looked up by name only, and nothing of the profiles may be read: one browser opens its
+                    // last profile.
+                    let first = &out.candidates[0];
+                    if out.candidates.iter().all(|c| c.kind == first.kind) {
+                        Ok(Picked::last_used(first.kind, &first.id))
+                    } else {
+                        Err(Problem::ProfileUnknown(n))
+                    }
                 }
             }
         }
     };
-    out.choice = picked.and_then(|(c, how)| {
-        executable(l, c.kind).map(|exe| Choice {
-            kind: c.kind,
+    out.choice = picked.and_then(|p| {
+        executable(l, p.kind).map(|exe| Choice {
+            kind: p.kind,
             exe,
-            data: l.roots.data(c.kind),
-            folder: c.folder,
-            id: c.id,
-            holding: c.holding,
-            how,
+            data: l.roots.data(p.kind),
+            folder: p.folder,
+            id: p.id,
+            holding: p.holding,
+            how: p.how,
         })
     });
     out
@@ -684,9 +877,12 @@ struct Stored {
     installs: Vec<KnownInstall>,
     #[serde(default)]
     profiles: Vec<Remembered>,
+    #[serde(default)]
+    started: Vec<Started>,
 }
 
-/// `browser.json`: the install numbers pages named, and the profile each was found in.
+/// `browser.json`: the install numbers pages named, and the profile each was found in; the profiles pages claimed an
+/// opening in after the companion started the browser there.
 pub struct BrowserMemory {
     path: PathBuf,
     state: Mutex<Option<Stored>>,
@@ -781,6 +977,36 @@ impl BrowserMemory {
             self.persist(s);
         });
     }
+
+    /// The profiles pages of `origins` claimed an opening in after a start, the most recent first.
+    pub fn started(&self, origins: &[String]) -> Vec<Started> {
+        self.with(|s| {
+            let mut list: Vec<Started> = s
+                .started
+                .iter()
+                .filter(|r| origins.contains(&r.origin))
+                .cloned()
+                .collect();
+            list.sort_by_key(|r| std::cmp::Reverse(r.at_ms));
+            list
+        })
+    }
+
+    /// A page of `r.origin` claimed an opening after the companion started `r.kind` in `r.profile`: the one profile
+    /// kept for that extension and browser.
+    pub fn remember_started(&self, r: Started) {
+        self.with(|s| {
+            if s.started.contains(&r) {
+                return;
+            }
+            s.started
+                .retain(|p| !(p.origin == r.origin && p.kind == r.kind));
+            s.started.push(r);
+            s.started.sort_by_key(|r| std::cmp::Reverse(r.at_ms));
+            s.started.truncate(MAX_INSTALLS);
+            self.persist(s);
+        });
+    }
 }
 
 fn check(level: &str, name: &str, detail: impl Into<String>) -> Check {
@@ -833,12 +1059,14 @@ impl Supervisor {
         let roots = self.browser_system().roots();
         let installs = self.browser_memory.installs(&origins);
         let remembered = self.browser_memory.remembered(&origins);
+        let started = self.browser_memory.started(&origins);
         let found = resolve(&Lookup {
             roots: &roots,
             setting: &setting,
             ids: &ids,
             installs: &installs,
             remembered: &remembered,
+            started: &started,
         });
         if let Some(r) = &found.learned {
             self.browser_memory.remember(r.clone());
@@ -876,7 +1104,7 @@ impl Supervisor {
             outcome: "not-started".into(),
             attempts,
             browser: choice.map(|c| c.kind),
-            profile: choice.map(|c| c.folder.clone()),
+            profile: choice.and_then(|c| c.folder.clone()),
             message: Some(message),
         }
     }
@@ -899,6 +1127,9 @@ impl Supervisor {
     /// claim; not claimed in five seconds, a page that connected meanwhile is told, else the same command line runs
     /// once more; still not, the person is told. With `when_closed = notify` the person is only told. The opening
     /// keeps waiting for a page in every case.
+    ///
+    /// Claimed after a start with `--profile-directory`, that profile is remembered (`browser.json`): the next
+    /// opening starts it first while it holds the extension.
     pub fn start_browser_for(&self, token: &str) -> BrowserStart {
         if lock(&self.config).integration.when_closed == WhenClosed::Notify {
             let message =
@@ -924,8 +1155,18 @@ impl Supervisor {
             outcome: outcome.into(),
             attempts,
             browser: Some(choice.kind),
-            profile: Some(choice.folder.clone()),
+            profile: choice.folder.clone(),
             message,
+        };
+        let remember = || {
+            if let Some(folder) = &choice.folder {
+                self.browser_memory.remember_started(Started {
+                    origin: origin.clone(),
+                    kind: choice.kind,
+                    profile: folder.clone(),
+                    at_ms: self.clock.now_ms(),
+                });
+            }
         };
         let mut attempts = 0;
         for round in 1..=2u32 {
@@ -943,7 +1184,10 @@ impl Supervisor {
             }
             let Some(args) = choice.command_line(token) else {
                 return self.not_started(
-                    &Problem::ExtensionNotInProfile(choice.kind, choice.folder.clone()),
+                    &Problem::ExtensionNotInProfile(
+                        choice.kind,
+                        choice.folder.clone().unwrap_or_default(),
+                    ),
                     attempts,
                     Some(&choice),
                 );
@@ -957,7 +1201,7 @@ impl Supervisor {
                 if launched.is_ok() { "ok" } else { "failed" },
                 0,
                 Some(json!({"browser": choice.kind.as_str(), "attempt": attempts, "how": choice.how.as_str(),
-                            "extension": choice.holding.as_str()})),
+                            "extension": choice.holding_str()})),
             );
             if launched.is_err() {
                 return self.not_started(
@@ -967,6 +1211,7 @@ impl Supervisor {
                 );
             }
             if self.wait_for_claim(token) {
+                remember();
                 return started("claimed", attempts, None);
             }
         }
@@ -988,8 +1233,13 @@ impl Supervisor {
     pub fn open_page(&self, scratch: Option<&str>) -> Result<BrowserStart, Problem> {
         let choice = self.choose_browser().and_then(|r| r.choice)?;
         choice.check()?;
-        let args = home_command_line(&choice.folder, &choice.id, scratch)
-            .ok_or_else(|| Problem::ExtensionNotInProfile(choice.kind, choice.folder.clone()))?;
+        let args =
+            home_command_line(choice.folder.as_deref(), &choice.id, scratch).ok_or_else(|| {
+                Problem::ExtensionNotInProfile(
+                    choice.kind,
+                    choice.folder.clone().unwrap_or_default(),
+                )
+            })?;
         let launched = self.browser_system().launch(&choice.exe, &args);
         self.journal.record_detail(
             "companion",
@@ -999,7 +1249,7 @@ impl Supervisor {
             0,
             Some(
                 json!({"browser": choice.kind.as_str(), "attempt": 1, "how": choice.how.as_str(),
-                        "extension": choice.holding.as_str(),
+                        "extension": choice.holding_str(),
                         "why": if scratch.is_some() { "scratch" } else { "page" }}),
             ),
         );
@@ -1008,32 +1258,41 @@ impl Supervisor {
             outcome: "started".into(),
             attempts: 1,
             browser: Some(choice.kind),
-            profile: Some(choice.folder),
+            profile: choice.folder,
             message: None,
         })
     }
 
-    /// `devtab browser detect`.
+    /// `devtab browser detect`. The listing of each data folder found is tried once more here, only to say
+    /// whether the system keeps it closed (`closed`); nothing of it is used.
     pub fn browser_detect(&self) -> BrowserDetected {
         let setting = lock(&self.config).browser.clone();
         let roots = self.browser_system().roots();
         let ids = self.expected_ids();
         let found = self.choose_browser();
         let matched = found.as_ref().map_or_default(|r| r.matched.clone());
+        let candidates = found.as_ref().map_or_default(|r| r.candidates.clone());
         let id_list = ids.clone().unwrap_or_default();
         let kinds: Vec<BrowserKind> = setting.kind.map_or(BrowserKind::ALL.to_vec(), |k| vec![k]);
         let mut browsers = Vec::new();
         for kind in kinds {
             let data = roots.data(kind);
-            if !is_dir_nofollow(&data) && setting.kind != Some(kind) {
+            let exists = is_dir_nofollow(&data);
+            if !exists && setting.kind != Some(kind) {
                 continue;
             }
             let exe = match (&setting.kind, &setting.path) {
                 (Some(k), Some(p)) if *k == kind => is_executable(p).then(|| p.clone()),
                 _ => roots.found_executable(kind),
             };
-            let labels = labels(&data);
-            let profiles = crate::sys::profile_folders(&data)
+            let folders = crate::sys::profile_folders(&data, roots.profiles);
+            let labels = if roots.profiles == ProfileSearch::List && !folders.by_name {
+                labels(&data)
+            } else {
+                BTreeMap::new()
+            };
+            let profiles = folders
+                .folders
                 .into_iter()
                 .map(|folder| DetectedProfile {
                     label: labels.get(&folder).cloned(),
@@ -1048,9 +1307,20 @@ impl Supervisor {
                 data_folder: self.display(&data),
                 executable: exe.map(|e| self.display(&e)),
                 profiles,
+                by_name: folders.by_name,
+                closed: exists && crate::sys::listing_refused(&data),
             });
         }
         let choice = found.and_then(|r| r.choice);
+        let note = choice
+            .as_ref()
+            .ok()
+            .filter(|c| c.folder.is_none())
+            .map(|c| {
+                let closed = browsers.iter().any(|b| b.kind == c.kind && b.closed);
+                let n = candidates.iter().filter(|x| x.kind == c.kind).count();
+                last_used_sentence(c.kind, n, closed)
+            });
         BrowserDetected {
             extension_ids: id_list,
             browsers,
@@ -1060,6 +1330,7 @@ impl Supervisor {
                 how: c.how.as_str().into(),
             }),
             problem: choice.err().map(|p| p.sentence()),
+            note,
         }
     }
 
@@ -1198,7 +1469,8 @@ impl Supervisor {
         })
     }
 
-    /// The lines of `devtab doctor` about starting the browser: found, which profile, the extension in it.
+    /// The lines of `devtab doctor` about starting the browser: found, which profile, the extension in it; and
+    /// whether the system keeps a browser's data folder closed (its listing is tried here only to say so).
     pub fn browser_checks(&self, checks: &mut Vec<Check>) {
         if lock(&self.config).integration.when_closed == WhenClosed::Notify {
             checks.push(check(
@@ -1207,28 +1479,67 @@ impl Supervisor {
                 "only tell (`devtab integrate --when-closed start` starts the browser)",
             ));
         }
-        match self.choose_browser().and_then(|r| r.choice) {
+        let roots = self.browser_system().roots();
+        let kinds: Vec<BrowserKind> = lock(&self.config)
+            .browser
+            .kind
+            .map_or(BrowserKind::ALL.to_vec(), |k| vec![k]);
+        let closed: Vec<BrowserKind> = kinds
+            .into_iter()
+            .filter(|&k| {
+                let data = roots.data(k);
+                is_dir_nofollow(&data) && crate::sys::listing_refused(&data)
+            })
+            .collect();
+        for kind in &closed {
+            checks.push(check(
+                "ok",
+                "browser data",
+                format!(
+                    "{} does not let the companion look into {}'s data folder: it finds the profiles by their \
+                     folder names only ({})",
+                    crate::sys::browsers::CLOSED_BY,
+                    kind.display_name(),
+                    names_looked_up()
+                ),
+            ));
+        }
+        let (candidates, choice) = match self.choose_browser() {
+            Ok(r) => (r.candidates, r.choice),
+            Err(p) => (Vec::new(), Err(p)),
+        };
+        match choice {
             Ok(c) => {
                 checks.push(check(
                     "ok",
                     "browser",
                     format!("{} ({})", c.kind.display_name(), self.display(&c.exe)),
                 ));
-                checks.push(check(
-                    "ok",
-                    "browser profile",
-                    format!("\"{}\" ({})", c.folder, c.how.as_str()),
-                ));
-                checks.push(check(
-                    "ok",
-                    "extension in the profile",
-                    format!("{} ({})", c.id, c.holding.as_str()),
-                ));
+                if let Some(folder) = &c.folder {
+                    checks.push(check(
+                        "ok",
+                        "browser profile",
+                        format!("\"{folder}\" ({})", c.how.as_str()),
+                    ));
+                    checks.push(check(
+                        "ok",
+                        "extension in the profile",
+                        format!("{} ({})", c.id, c.holding_str()),
+                    ));
+                } else {
+                    let n = candidates.iter().filter(|x| x.kind == c.kind).count();
+                    checks.push(check(
+                        "warn",
+                        "browser profile",
+                        last_used_sentence(c.kind, n, closed.contains(&c.kind)),
+                    ));
+                }
             }
             Err(p) => {
                 let name = match &p {
                     Problem::ProfileUnknown(_) | Problem::ProfileMissing(..) => "browser profile",
                     Problem::ExtensionNotFound
+                    | Problem::ExtensionNotFoundByName
                     | Problem::ExtensionNotInProfile(..)
                     | Problem::NoExtensionId
                     | Problem::DevInRelease => "extension in the profile",
@@ -1252,7 +1563,7 @@ mod tests {
     #[test]
     fn the_command_line_is_exactly_two_arguments() {
         assert_eq!(
-            command_line("Profile 1", ID, TOKEN).unwrap(),
+            command_line(Some("Profile 1"), ID, TOKEN).unwrap(),
             vec![
                 "--profile-directory=Profile 1".to_owned(),
                 format!("chrome-extension://{ID}/src/app/index.html#/projects/open/{TOKEN}"),
@@ -1266,7 +1577,7 @@ mod tests {
             "a'b",
             "Profile 2 --incognito",
         ] {
-            let args = command_line(name, ID, TOKEN).unwrap();
+            let args = command_line(Some(name), ID, TOKEN).unwrap();
             assert_eq!(args.len(), 2);
             assert_eq!(args[0], format!("--profile-directory={name}"));
         }
@@ -1280,17 +1591,57 @@ mod tests {
             "a\u{0}b",
             &"x".repeat(256),
         ] {
-            assert!(command_line(bad, ID, TOKEN).is_none(), "{bad:?}");
+            assert!(command_line(Some(bad), ID, TOKEN).is_none(), "{bad:?}");
         }
         // Only an extension id and a token of their shapes make an address.
-        assert!(command_line("Default", "not-an-id", TOKEN).is_none());
+        assert!(command_line(Some("Default"), "not-an-id", TOKEN).is_none());
         for token in [
             "0123456789ABCDEF0123456789ABCDEF",
             "0123",
             "0123456789abcdef0123456789abcde/",
         ] {
-            assert!(command_line("Default", ID, token).is_none(), "{token}");
+            assert!(
+                command_line(Some("Default"), ID, token).is_none(),
+                "{token}"
+            );
         }
+        // No profile chosen: the address alone, and the browser opens the profile it used last.
+        assert_eq!(
+            command_line(None, ID, TOKEN).unwrap(),
+            vec![format!(
+                "chrome-extension://{ID}/src/app/index.html#/projects/open/{TOKEN}"
+            )]
+        );
+        assert_eq!(
+            home_command_line(None, ID, None).unwrap(),
+            vec![format!("chrome-extension://{ID}/src/app/index.html")]
+        );
+        assert!(command_line(None, "not-an-id", TOKEN).is_none());
+    }
+
+    #[test]
+    fn starting_without_a_profile_says_why_and_how_to_choose_in_one_sentence() {
+        for (n, closed) in [(0, true), (0, false), (3, false), (2, true)] {
+            let s = last_used_sentence(BrowserKind::Chrome, n, closed);
+            assert!(
+                s.contains("`devtab browser set --browser chrome --profile <folder>`")
+                    && s.contains("chrome://version")
+                    && s.contains("opens the one it used last"),
+                "{s}"
+            );
+            assert!(s.ends_with('.') && !s.contains('\n'), "{s}");
+        }
+        // Closed by the system, or no profile: two different sentences.
+        assert!(
+            last_used_sentence(BrowserKind::Chrome, 0, true)
+                .contains("does not let the companion look into Google Chrome's data folder")
+        );
+        assert!(
+            last_used_sentence(BrowserKind::Chrome, 0, false).starts_with(
+                "No profile folder of Google Chrome named Default or Profile 1 to Profile 100"
+            )
+        );
+        assert!(last_used_sentence(BrowserKind::Chrome, 3, false).contains("in 3 profiles"));
     }
 
     #[test]
@@ -1356,6 +1707,7 @@ mod tests {
             Problem::NoBrowser,
             Problem::BrowserNotFound(BrowserKind::Edge),
             Problem::ExtensionNotFound,
+            Problem::ExtensionNotFoundByName,
             Problem::ProfileUnknown(2),
             Problem::ProfileMissing(BrowserKind::Chrome, "Profile 1".into()),
             Problem::ExtensionNotInProfile(BrowserKind::Chrome, "Profile 1".into()),

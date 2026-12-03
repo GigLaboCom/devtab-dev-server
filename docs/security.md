@@ -491,7 +491,17 @@ companion's settings (`devtab browser set`) or what it finds itself.
   `chrome-extension://<id>/src/app/index.html#/projects/open/<token>`. Nothing from a request, a path or an address
   reaches it; the folder is one path segment without `/`, `\`, NUL or control characters, and goes in the same
   argument as the switch, so a name with spaces, quotes or a leading dash stays a name. No shell runs; the browser runs
-  in a process group of its own, without the supervisor's stdin, stdout or stderr.
+  in a process group of its own, without the supervisor's stdin, stdout or stderr. When no profile could be chosen
+  (on macOS: none found by name, or several and none remembered) the address is the only argument and the browser
+  opens the profile it used last.
+- **Launch Services for a browser that is not running (macOS, D68).** It is started with `/usr/bin/open -a <its
+  application bundle> --args <the same arguments>` — the bundle is the one around the executable found or set, never
+  a name from a request — so that macOS takes it for an application started on its own: the privacy questions of its
+  whole session (camera, microphone, `~/Downloads`) are the browser's, not charged to `devtabd`, which as a bare
+  executable would be refused them without a question. A running browser (its executable among the processes,
+  `proc_listallpids`/`proc_pidpath`), or an executable outside an application bundle, is started directly: the
+  started process hands the command line to the running browser and ends. A debug build never asks Launch Services
+  (no test registers a fake application): it starts the executable unless `DEVTAB_OPENER` names a stand-in.
 - **The profile folder is checked before every start** — it exists and holds `Extensions/<id>` or
   `Local Extension Settings/<id>` — because a browser given a missing `--profile-directory` silently creates an empty
   profile; `--ignore-profile-directory-if-not-exists` is never used (it would take the last profile, maybe another).
@@ -506,16 +516,23 @@ companion's settings (`devtab browser set`) or what it finds itself.
   arguments, the second the page's own address without an opening (`chrome-extension://<id>/src/app/index.html`);
   nothing of a request reaches the command line, and a failure is answered, not notified.
 
-**What the companion reads of the browsers' data folders** (secret places for open files; read here only for this):
-the listing of a browser's data folder and `lstat` of each profile's `Preferences`, `Extensions/<id>` and
-`Local Extension Settings/<id>`; with more than one profile holding the extension, the regular files of the
-extension's **own** settings folder (`Local Extension Settings/<id>/`, at most 64 files and 32 MiB, without following
-symlinks), compared as plain bytes with the install numbers pages named in `hello` — nothing of them is kept. Only
-`devtab browser detect` reads `Local State`, and of it only each profile's `name`, cleaned of control and
-bidirectional characters and cut to 60 characters, to label the choices on the terminal: never kept, journaled or
-sent to the page; the sign-in address and every other field are skipped unread into anything. `browser.json` (0600)
-keeps the install numbers pages named (at most 16) and the profile folder each was found in. The journal names the
-browser, the attempt and how the profile was found — never a path, a profile folder or a label.
+**What the companion reads of the browsers' data folders** (secret places for open files; read here only for this).
+**On macOS nothing is listed or read** (D68): since macOS 27 a protected browser's data folder (Chrome, Edge, Brave
+and others, by Apple's list) refuses other programs both, and the companion asks no one for that access, so it treats
+every browser alike — only `lstat` of `Default` and `Profile 1` to `Profile 100` and, in each, of `Preferences`,
+`Extensions/<id>` and `Local Extension Settings/<id>`; no label, no install number. `devtab doctor` and `devtab
+browser detect` alone try the data folder's listing, to say whether macOS keeps it closed; nothing of a listing is
+used. **On Linux and Windows:** the listing of a browser's data folder and `lstat` of each profile's `Preferences`,
+`Extensions/<id>` and `Local Extension Settings/<id>`; with more than one profile holding the extension, the regular
+files of the extension's **own** settings folder (`Local Extension Settings/<id>/`, at most 64 files and 32 MiB,
+without following symlinks), compared as plain bytes with the install numbers pages named in `hello` — nothing of
+them is kept. Only `devtab browser detect` reads `Local State`, and of it only each profile's `name`, cleaned of
+control and bidirectional characters and cut to 60 characters, to label the choices on the terminal: never kept,
+journaled or sent to the page; the sign-in address and every other field are skipped unread into anything.
+`browser.json` (0600) keeps the install numbers pages named (at most 16) and the profile folder each was found in, and
+for each extension and browser the profile a page claimed an opening in after the companion started it there (at
+most 16). The journal names the browser, the attempt and how the profile was found — never a path, a profile folder
+or a label.
 
 ## Trusted folders
 
@@ -621,7 +638,7 @@ stopped links), `pause.json` (only while writing is paused: since when, and whet
 `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and
 languages, and deleted ones for 30 days; in the folder the person chose instead, when there is one), `browser.json` (install numbers pages named, and the browser
-profile folder each was found in), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
+profile folder each was found in; the profile a page opened in after the companion started the browser there), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
 included), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
 and `known.json`: when the companion last watched a project, the gaps, the paths it saw as regular files or as
 symlinks), `journal/` (actions: time, method,

@@ -904,7 +904,8 @@ pub struct BrowserStart {
     /// The browser, when one was chosen.
     #[serde(default)]
     pub browser: Option<BrowserKind>,
-    /// The profile folder, when one was chosen.
+    /// The profile folder, when one was chosen (none when the browser was started without one and opened the
+    /// profile it used last).
     #[serde(default)]
     pub profile: Option<String>,
     /// What the person was told, when they were.
@@ -925,6 +926,9 @@ pub struct BrowserDetected {
     /// Why none would be, and what fixes it.
     #[serde(default)]
     pub problem: Option<String>,
+    /// Why the browser would be started without a profile, and how to choose one (with `chosen.how` `last-used`).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// One browser of `browser-detect`: its data folder exists, or it is the one set.
@@ -937,6 +941,14 @@ pub struct DetectedBrowser {
     #[serde(default)]
     pub executable: Option<String>,
     pub profiles: Vec<DetectedProfile>,
+    /// The profile folders were looked up by name only (`Default`, `Profile 1` to `Profile 100`): on macOS always,
+    /// elsewhere when the listing was refused.
+    #[serde(default)]
+    pub by_name: bool,
+    /// The system refused to list the data folder (macOS 27 and later keeps a protected browser's data closed to
+    /// other programs).
+    #[serde(default)]
+    pub closed: bool,
 }
 
 /// One profile folder of `browser-detect`.
@@ -945,7 +957,8 @@ pub struct DetectedBrowser {
 pub struct DetectedProfile {
     /// The folder's name (`Default`, `Profile 1`): what `devtab browser set --profile` takes.
     pub folder: String,
-    /// The profile's visible name from the browser's `Local State`, cleaned; only to tell the profiles apart here.
+    /// The profile's visible name from the browser's `Local State`, cleaned; only to tell the profiles apart here
+    /// (none where the profiles are looked up by name only: `Local State` is not read there).
     #[serde(default)]
     pub label: Option<String>,
     /// `store` (an `Extensions/<id>` folder), `unpacked` (only `Local Extension Settings/<id>`), or none.
@@ -961,9 +974,13 @@ pub struct DetectedProfile {
 #[serde(rename_all = "camelCase")]
 pub struct ChosenProfile {
     pub kind: BrowserKind,
-    pub folder: String,
-    /// `setting` (`devtab browser set --profile`), `only` (the one profile holding the extension), `install` (found
-    /// by a page's install number), `remembered` (found so earlier).
+    /// None with `how` `last-used`: the browser is started without a profile.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// `setting` (`devtab browser set --profile`), `started` (a page claimed an opening there after the companion
+    /// started the browser in it last), `only` (the one profile holding the extension), `install` (found by a
+    /// page's install number), `remembered` (found so earlier), `last-used` (none: the browser opens the profile
+    /// it used last).
     pub how: String,
 }
 

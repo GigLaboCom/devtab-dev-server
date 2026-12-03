@@ -122,7 +122,8 @@ pub struct Supervisor {
     pause: crate::pause::Pause,
     /// Where the browser part looks and how it starts a browser and tells the person (scripted in tests).
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
-    /// The install numbers pages named, and the profiles they were found in.
+    /// The install numbers pages named, and the profiles they were found in; the profiles pages opened in after a
+    /// start.
     pub browser_memory: crate::browser::BrowserMemory,
     /// The languages of the page's editor the last page named in `hello` (D62), for the menu bar's New Scratch….
     pub scratch_languages: crate::scratch_languages::ScratchLanguages,

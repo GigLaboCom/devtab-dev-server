@@ -4,8 +4,9 @@ itself (`devtab browser detect` says how).
   --browser     chrome, edge, brave, vivaldi or chromium; another browser than the one set
                 forgets its --path and --profile
   --path        its executable, when it is not in /Applications or ~/Applications
-  --profile     the profile folder as `devtab browser detect` lists it (Default, Profile 1);
-                it must exist: the companion never makes the browser create a profile
+  --profile     the profile folder as `devtab browser detect` lists it (Default, Profile 1),
+                or as Profile Path on chrome://version ends; it must exist: the companion
+                never makes the browser create a profile
   --extension   store, or dev for the unpacked development extension (a development build
                 only; its ids are the ones `devtab install-host --dev` allowed)
   --reset       forget all of it

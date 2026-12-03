@@ -28,7 +28,10 @@ sits behind one boundary, with one implementation per system:
   keep their data folders and executables, starting a browser, telling the person); `macos.rs` implements it and is
   the supervisor's only module with `unsafe` (the sweep of descriptors is `crates/devtab-fds`'s, below). Debug builds look for browser executables only in the folders `DEVTAB_APPLICATIONS`
   names (separated by `:`) when it is set — the tests and development passes set it to a temporary folder, so they
-  never find or start the machine's own browser. The registration of "Open With" and of links goes through
+  never find or start the machine's own browser. A browser that is not running is started through Launch Services
+  (`open -a … --args`, D68) only by a release build; a debug build starts the executable directly unless
+  `DEVTAB_OPENER` names a stand-in for `open` (`<program> -a <bundle> --args <arguments>`; the end-to-end test of
+  "Open With" uses one that starts the fake browser's executable with the arguments after `--args`). The registration of "Open With" and of links goes through
   `sys::Registrar` (Launch Services in `macos.rs`); a debug build never uses it: it registers nothing unless
   `DEVTAB_REGISTRAR` names a stand-in program (`<program> register|unregister|known <bundle>`; for `known` exit 0
   yes, 1 no; `<program> handlers devtab` prints the bundle identifiers claiming the scheme, one a line), and the tests

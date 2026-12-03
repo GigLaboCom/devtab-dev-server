@@ -560,6 +560,11 @@ impl ScriptedBrowser {
     pub fn on_launch(&self, f: impl Fn(usize, &[String]) + Send + Sync + 'static) {
         *self.on_launch.lock().unwrap() = Some(Box::new(f));
     }
+
+    /// Finds the profile folders the way `search` says, whatever the system's way.
+    pub fn search(&self, search: devtabd::browser::ProfileSearch) {
+        self.roots.lock().unwrap().profiles = search;
+    }
 }
 
 impl devtabd::browser::BrowserSystem for ScriptedBrowser {
@@ -596,6 +601,7 @@ impl devtabd::browser::BrowserSystem for NoBrowser {
         devtabd::browser::Roots {
             home: self.0.clone(),
             applications: Vec::new(),
+            profiles: devtabd::sys::browsers::PROFILE_SEARCH,
         }
     }
 
@@ -666,6 +672,8 @@ impl Harness {
             roots: Mutex::new(devtabd::browser::Roots {
                 home: home.clone(),
                 applications: vec![apps],
+                // The system's way; a test of the other way sets it (`ScriptedBrowser::search`).
+                profiles: devtabd::sys::browsers::PROFILE_SEARCH,
             }),
             clock: clock.clone(),
             launches: Mutex::new(Vec::new()),

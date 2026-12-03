@@ -1,26 +1,32 @@
 Looks for Google Chrome, Microsoft Edge, Brave, Vivaldi and Chromium (or only the browser you set):
 each one's data folder in ~/Library/Application Support, its executable in /Applications or
-~/Applications, and its profile folders (Default, Profile 1, …). For each profile it says whether
-the extension is in it — installed from a store (Extensions/<id>) or unpacked (only Local Extension
-Settings/<id>) — and prints the profile's visible name, read from the browser's Local State file
-only to tell the profiles apart here (only the name: not your sign-in address or anything else, and
-the name is not kept).
+~/Applications, and its profile folders by their names only — Default, Profile 1 to Profile 100:
+macOS (since macOS 27) does not let other programs list or read a browser's data folder, and the
+companion does not ask for that access. For each profile it says whether the extension is in it —
+installed from a store (Extensions/<id>) or unpacked (only Local Extension Settings/<id>) — by
+looking up those two folders, nothing else. It says when macOS keeps a data folder closed (the
+companion tries to list it here only to tell you), as against a folder with no profile.
 
 Which profile `devtab open` starts:
   1. the one you set with `devtab browser set --profile`;
-  2. else the one profile that holds the extension;
-  3. else, with several, the one whose extension settings hold the install number the DevTab.Dev
-  page
-     told the companion when it connected (it compares the files of the extension's own settings
-     folder with it, and reads nothing else of the profile);
-  4. else none: choose one with `devtab browser set --profile`.
+  2. else the one the DevTab.Dev page opened in the last time the companion started the browser
+     there, while it still holds the extension;
+  3. else the one profile that holds the extension;
+  4. else none: the browser is started without a profile and opens the one it used last; choose
+     one with `devtab browser set --profile` (the folder's name is the last part of Profile Path
+     on the browser's page chrome://version).
 
-What changes on this machine: when step 3 found the profile, browser.json in the companion's state
-folder notes it (an install number and a profile folder's name). Nothing else is written; the
-browser is not started.
+On Linux and Windows the data folder is listed instead, each profile's visible name is read from the
+browser's Local State file only to tell the profiles apart here (only the name, not kept), and with
+several profiles the one whose extension settings hold the install number the page told the
+companion is taken (noted in browser.json); with several and none found, it asks you to choose.
 
-To undo: delete ~/Library/Application Support/DevTab.Dev/browser.json (the companion looks again
-next time).
+What changes on this machine: nothing on macOS; on Linux and Windows browser.json in the companion's
+state folder notes a profile found by the install number (an install number and a profile folder's
+name). The browser is not started.
+
+To undo: delete ~/Library/Application Support/DevTab.Dev/browser.json (the companion forgets the
+profiles it noted, and looks again next time).
 
 Usage: devtab browser detect
 

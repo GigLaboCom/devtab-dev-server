@@ -1546,7 +1546,20 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
                     "  executable: {}",
                     b.executable.as_deref().unwrap_or("not found")
                 );
-                if b.profiles.is_empty() {
+                if b.closed {
+                    println!(
+                        "  {} does not let the companion look into this folder: profiles are found by their \
+                         folder names only (Default, Profile 1 to Profile 100)",
+                        devtab_companion_api::platform::DATA_CLOSED_BY
+                    );
+                } else if b.by_name {
+                    println!(
+                        "  profiles are found by their folder names only (Default, Profile 1 to Profile 100)"
+                    );
+                }
+                if b.profiles.is_empty() && b.by_name {
+                    println!("  no profile folder named Default or Profile 1 to Profile 100");
+                } else if b.profiles.is_empty() {
                     println!("  no profile folders");
                 }
                 for p in &b.profiles {
@@ -1569,9 +1582,20 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
             }
             println!();
             match (&d.chosen, &d.problem) {
+                (Some(c), _) if c.folder.is_none() => {
+                    println!(
+                        "`devtab open` starts {} without a profile: it opens the profile it used last.",
+                        c.kind.display_name()
+                    );
+                    if let Some(note) = &d.note {
+                        println!("{note}");
+                    }
+                    Ok(())
+                }
                 (Some(c), _) => {
                     let how = match c.how.as_str() {
                         "setting" => "you set it",
+                        "started" => "the page opened there when the companion started it last",
                         "only" => "the only profile with the extension",
                         "install" => "found by the page's install number",
                         _ => "found by the page's install number earlier",
@@ -1579,7 +1603,7 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
                     println!(
                         "`devtab open` starts {} with the profile \"{}\" ({how}).",
                         c.kind.display_name(),
-                        c.folder
+                        c.folder.as_deref().unwrap_or_default()
                     );
                     if c.how != "setting" {
                         println!(

@@ -21,6 +21,7 @@ use common::{Harness, Page};
 use devtab_companion_api::admin::{
     AdminRequest, AdminResponse, BrowserKind, ExtensionChannel, WhenClosed,
 };
+use devtabd::browser::ProfileSearch;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -114,8 +115,9 @@ fn open(h: &Harness, path: &Path) -> Value {
     ok(h.open(path, false))
 }
 
+/// The opening's token: the end of the page's address, the last argument (the only one without a profile).
 fn token_of(args: &[String]) -> String {
-    args[1].rsplit('/').next().unwrap().to_owned()
+    args.last().unwrap().rsplit('/').next().unwrap().to_owned()
 }
 
 /// A page started by the browser: on the launch, it connects (its `hello` given) and claims the opening.
@@ -301,6 +303,8 @@ fn a_page_that_connected_meanwhile_is_told_instead_of_a_second_start() {
 #[test]
 fn two_profiles_are_told_apart_by_the_install_number_and_the_answer_is_remembered() {
     let h = harness("browser-install");
+    // Where the data folder may be listed and read (Linux, Windows).
+    h.browser.search(ProfileSearch::List);
     let work = profile(&h, chrome_data(), "Default", Some(false));
     let home = profile(&h, chrome_data(), "Profile 2", Some(false));
     settings_log(
@@ -332,14 +336,17 @@ fn two_profiles_are_told_apart_by_the_install_number_and_the_answer_is_remembere
     assert_eq!(profiles[0]["install"], json!(false));
     assert_eq!(profiles[1]["install"], json!(true));
     assert_eq!(profiles[1]["extension"], json!("unpacked"));
-    let claimed = claims_on_launch(&h, EXT, hello(Some(INSTALL)));
-    let answer = open(&h, &note(&h, "b.md"));
-    assert_eq!(answer["browser"]["profile"], json!("Profile 2"));
-    assert!(claimed.lock().unwrap().is_some());
     // Remembered: found again without its bytes.
     settings_log(&home, b"compacted elsewhere");
     let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
     assert_eq!(detected["chosen"]["how"], json!("remembered"));
+    let claimed = claims_on_launch(&h, EXT, hello(Some(INSTALL)));
+    let answer = open(&h, &note(&h, "b.md"));
+    assert_eq!(answer["browser"]["profile"], json!("Profile 2"));
+    assert!(claimed.lock().unwrap().is_some());
+    // The page opened there after the start: that comes first now.
+    let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
+    assert_eq!(detected["chosen"]["how"], json!("started"));
     let stored = std::fs::read_to_string(h.sup.layout.browser()).unwrap();
     assert!(
         stored.contains(INSTALL) && stored.contains("Profile 2"),
@@ -364,6 +371,8 @@ fn a_malformed_install_number_or_one_without_a_named_origin_is_not_kept() {
 #[test]
 fn no_profile_with_the_extension_no_browser_and_no_executable_each_say_what_fixes_them() {
     let h = harness("browser-none");
+    // A listing that shows no profile with the extension is the whole truth (Linux, Windows).
+    h.browser.search(ProfileSearch::List);
     let file = note(&h, "a.md");
     let message = |h: &Harness| {
         let a = open(h, &file);
@@ -664,6 +673,8 @@ fn a_launch_that_fails_is_reported_and_not_repeated() {
 #[test]
 fn local_state_gives_only_cleaned_names_to_detect() {
     let h = harness("browser-labels");
+    // Only where the data folder may be read (Linux, Windows).
+    h.browser.search(ProfileSearch::List);
     profile(&h, chrome_data(), "Default", Some(true));
     profile(&h, chrome_data(), "Profile 1", None);
     let local_state = json!({
@@ -710,6 +721,7 @@ fn local_state_gives_only_cleaned_names_to_detect() {
 #[test]
 fn doctor_says_whether_the_browser_the_profile_and_the_extension_are_there() {
     let h = harness("browser-doctor");
+    h.browser.search(ProfileSearch::List);
     let line = |h: &Harness, name: &str| -> Value {
         let checks = ok(h.admin_no_tty(AdminRequest::Doctor, None));
         checks
@@ -1062,4 +1074,270 @@ fn the_menu_bar_gets_counts_and_the_messages_for_the_person_once_and_is_not_jour
     let journal = h.journal();
     assert_eq!(journal.len(), before + 1, "{journal:?}");
     assert!(!journal.join("\n").contains("menu-bar"));
+}
+
+/// A data folder the system will not list, as macOS 27 keeps a protected browser's: no read permission, so its
+/// listing is refused while an exact path in it can still be looked up. Readable again when dropped.
+struct Closed(PathBuf);
+
+impl Closed {
+    fn new(h: &Harness) -> Option<Self> {
+        let data = h.home().join(chrome_data());
+        common::set_mode(&data, 0o311);
+        let closed = Self(data);
+        // A user the permission bits do not stop (root) lists it anyway: nothing to see then.
+        std::fs::read_dir(&closed.0).is_err().then_some(closed)
+    }
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        common::set_mode(&self.0, 0o755);
+    }
+}
+
+fn doctor_line(h: &Harness, name: &str) -> Value {
+    let checks = ok(h.admin_no_tty(AdminRequest::Doctor, None));
+    checks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+#[test]
+fn by_name_only_the_profile_folders_are_looked_up_and_nothing_of_them_is_listed_or_read() {
+    let h = harness("browser-by-name");
+    h.browser.search(ProfileSearch::ByName);
+    profile(&h, chrome_data(), "Default", None);
+    let six = profile(&h, chrome_data(), "Profile 6", Some(false));
+    // Not names a browser gives: not found by name.
+    profile(&h, chrome_data(), "Work", Some(true));
+    profile(&h, chrome_data(), "Profile 101", Some(true));
+    std::fs::write(
+        h.home().join(chrome_data()).join("Local State"),
+        json!({"profile": {"info_cache": {"Profile 6": {"name": "Home"}}}}).to_string(),
+    )
+    .unwrap();
+    settings_log(&six, format!("companionInstall\"{INSTALL}\"").as_bytes());
+    drop(h.page_with(3, Some(EXT), hello(Some(INSTALL))));
+    chrome(&h);
+    let closed = Closed::new(&h);
+    let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
+    let chrome_found = &detected["browsers"][0];
+    let folders: Vec<&str> = chrome_found["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["folder"].as_str().unwrap())
+        .collect();
+    assert_eq!(folders, vec!["Default", "Profile 6"]);
+    assert_eq!(chrome_found["byName"], json!(true));
+    assert_eq!(chrome_found["closed"], json!(closed.is_some()));
+    // No label (Local State is not read), no install number (the settings folder is not read).
+    assert_eq!(chrome_found["profiles"][1]["label"], Value::Null);
+    assert_eq!(chrome_found["profiles"][1]["install"], json!(false));
+    assert_eq!(
+        detected["chosen"],
+        json!({"kind": "chrome", "folder": "Profile 6", "how": "only"})
+    );
+    let claimed = claims_on_launch(&h, EXT, hello(None));
+    let answer = open(&h, &note(&h, "a.md"));
+    assert_eq!(answer["browser"]["profile"], json!("Profile 6"));
+    assert!(claimed.lock().unwrap().is_some());
+    assert_eq!(
+        h.browser.launches()[0].1[0],
+        "--profile-directory=Profile 6"
+    );
+    // A profile beyond the names looked up is still taken when set.
+    drop(closed);
+    ok(set(
+        &h,
+        Some(BrowserKind::Chrome),
+        None,
+        Some("Profile 101"),
+    ));
+    let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
+    assert_eq!(detected["chosen"]["folder"], json!("Profile 101"));
+    assert_eq!(detected["chosen"]["how"], json!("setting"));
+}
+
+#[test]
+fn several_profiles_by_name_start_the_browser_without_one_until_a_page_opened_in_one_after_a_start()
+{
+    let h = harness("browser-last-used");
+    h.browser.search(ProfileSearch::ByName);
+    profile(&h, chrome_data(), "Default", Some(true));
+    let two = profile(&h, chrome_data(), "Profile 2", Some(false));
+    chrome(&h);
+    // Two candidates, nothing remembered: no `--profile-directory`, the browser opens the profile it used last.
+    let claimed = claims_on_launch(&h, EXT, hello(None));
+    let answer = open(&h, &note(&h, "a.md"));
+    assert_eq!(answer["browser"]["outcome"], json!("claimed"));
+    assert_eq!(answer["browser"]["profile"], Value::Null);
+    let launches = h.browser.launches();
+    let token = token_of(&launches[0].1);
+    assert_eq!(
+        launches[0].1,
+        vec![format!(
+            "chrome-extension://{ID}/src/app/index.html#/projects/open/{token}"
+        )]
+    );
+    assert!(claimed.lock().unwrap().is_some());
+    let journal = h.journal().join("\n");
+    assert!(
+        journal.contains("\"how\":\"last-used\"") && journal.contains("\"extension\":\"unknown\""),
+        "{journal}"
+    );
+    // Nothing to remember: no profile was named.
+    let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
+    assert_eq!(
+        detected["chosen"],
+        json!({"kind": "chrome", "folder": null, "how": "last-used"})
+    );
+    assert!(
+        detected["note"]
+            .as_str()
+            .unwrap()
+            .contains("is in 2 profiles of Google Chrome"),
+        "{detected}"
+    );
+    let line = doctor_line(&h, "browser profile");
+    assert_eq!(line["level"], json!("warn"));
+    assert_eq!(line["detail"], detected["note"]);
+    // Started in a profile set, not claimed: nothing remembered either.
+    ok(set(&h, Some(BrowserKind::Chrome), None, Some("Profile 2")));
+    *h.browser.on_launch.lock().unwrap() = None;
+    assert_eq!(
+        open(&h, &note(&h, "b.md"))["browser"]["outcome"],
+        json!("not-claimed")
+    );
+    // Claimed: remembered, and started first once the setting is gone.
+    let claimed = claims_on_launch(&h, EXT, hello(None));
+    open(&h, &note(&h, "c.md"));
+    assert!(claimed.lock().unwrap().is_some());
+    ok(h.admin_no_tty(
+        AdminRequest::BrowserSet {
+            kind: None,
+            path: None,
+            profile: None,
+            extension: None,
+            reset: true,
+        },
+        None,
+    ));
+    let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
+    assert_eq!(
+        detected["chosen"],
+        json!({"kind": "chrome", "folder": "Profile 2", "how": "started"})
+    );
+    let claimed = claims_on_launch(&h, EXT, hello(None));
+    let answer = open(&h, &note(&h, "d.md"));
+    assert_eq!(answer["browser"]["profile"], json!("Profile 2"));
+    assert!(claimed.lock().unwrap().is_some());
+    assert_eq!(
+        h.browser.launches().last().unwrap().1[0],
+        "--profile-directory=Profile 2"
+    );
+    assert!(h.journal().join("\n").contains("\"how\":\"started\""));
+    let stored = std::fs::read_to_string(h.sup.layout.browser()).unwrap();
+    assert!(
+        stored.contains("\"started\"") && stored.contains("Profile 2"),
+        "{stored}"
+    );
+    // The extension gone from the remembered profile: it no longer counts.
+    std::fs::remove_dir_all(two.join("Local Extension Settings")).unwrap();
+    let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
+    assert_eq!(
+        detected["chosen"],
+        json!({"kind": "chrome", "folder": "Default", "how": "only"})
+    );
+    journal_is_clean(&h, &["Profile 2", "a.md", "d.md"]);
+}
+
+#[test]
+fn doctor_and_detect_tell_a_data_folder_the_system_keeps_closed_from_one_with_no_profile() {
+    let h = harness("browser-closed");
+    h.browser.search(ProfileSearch::ByName);
+    profile(&h, chrome_data(), "Default", None);
+    chrome(&h);
+    // Open, no profile with the extension: started without a profile, and said why.
+    let line = doctor_line(&h, "browser profile");
+    assert_eq!(line["level"], json!("warn"));
+    let detail = line["detail"].as_str().unwrap().to_owned();
+    assert!(
+        detail.starts_with(
+            "No profile folder of Google Chrome named Default or Profile 1 to Profile 100 holds the DevTab.Dev \
+             extension"
+        ) && detail.contains("`devtab browser set --browser chrome --profile <folder>`"),
+        "{detail}"
+    );
+    assert_eq!(doctor_line(&h, "browser data"), Value::Null);
+    let Some(closed) = Closed::new(&h) else {
+        return;
+    };
+    // Closed: said so, and the same one line says what to do.
+    let data = doctor_line(&h, "browser data");
+    assert_eq!(data["level"], json!("ok"));
+    assert!(
+        data["detail"]
+            .as_str()
+            .unwrap()
+            .contains("does not let the companion look into Google Chrome's data folder"),
+        "{data}"
+    );
+    let line = doctor_line(&h, "browser profile");
+    let detail = line["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("does not let the companion look into Google Chrome's data folder, and no profile folder")
+            && detail.contains("chrome://version"),
+        "{detail}"
+    );
+    let detected = ok(h.admin_no_tty(AdminRequest::BrowserDetect, None));
+    assert_eq!(detected["browsers"][0]["closed"], json!(true));
+    assert_eq!(detected["note"].as_str().unwrap(), detail);
+    let answer = open(&h, &note(&h, "a.md"));
+    assert_eq!(answer["browser"]["outcome"], json!("not-claimed"));
+    assert_eq!(h.browser.launches()[0].1.len(), 1, "no --profile-directory");
+    // Doctor and detect start nothing; only the opening did.
+    assert_eq!(h.browser.launches().len(), 2);
+    drop(closed);
+}
+
+#[test]
+fn by_name_with_no_profile_in_two_browsers_starts_none_and_says_how_to_choose() {
+    let h = harness("browser-by-name-two");
+    h.browser.search(ProfileSearch::ByName);
+    profile(&h, chrome_data(), "Default", None);
+    // A data folder of a browser that is not installed: not a browser to start.
+    let brave_data = devtabd::sys::browsers::data_in_home(BrowserKind::Brave);
+    profile(&h, brave_data, "Default", None);
+    let file = note(&h, "a.md");
+    let answer = open(&h, &file);
+    assert!(
+        answer["browser"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Google Chrome was not found"),
+        "{answer}"
+    );
+    chrome(&h);
+    assert_eq!(open(&h, &file)["browser"]["browser"], json!("chrome"));
+    executable(
+        &h,
+        devtabd::sys::browsers::executable_in_apps(BrowserKind::Brave),
+    );
+    let answer = open(&h, &file);
+    assert_eq!(answer["browser"]["outcome"], json!("not-started"));
+    let message = answer["browser"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("no profile folder named Default or Profile 1 to Profile 100")
+            && message.contains("`devtab browser set --browser <browser> --profile <folder>`"),
+        "{message}"
+    );
+    // The browser set decides.
+    ok(set(&h, Some(BrowserKind::Brave), None, None));
+    assert_eq!(open(&h, &file)["browser"]["browser"], json!("brave"));
 }

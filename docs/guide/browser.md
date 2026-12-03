@@ -17,17 +17,31 @@ extension id is known, so no browser was started: …".
 ## Which profile
 
 A browser keeps each profile in a folder of its own (`Default`, `Profile 1`, …) inside its data folder in
-`~/Library/Application Support`. The companion picks the profile in this order:
+`~/Library/Application Support`. Since macOS 27, macOS does not let other programs list or read the data folder of a
+browser it protects (Chrome, Edge and Brave among them, by a list Apple keeps up to date); a program may only look up
+an exact path in it. The companion does not ask you for that access, and does the same for every browser: it looks
+up the folders `Default` and `Profile 1` to `Profile 100` by name, and in each the two folders that say whether the
+extension is there. It reads nothing in them.
+
+The companion picks the profile in this order:
 
 1. the one you set with `devtab browser set --profile`;
-2. else the one profile that holds the extension, in any of the supported browsers (only in the browser you set,
+2. else the one the DevTab.Dev page opened in the last time the companion started the browser there, while it still
+   holds the extension (noted in `browser.json` when the page took the file);
+3. else the one profile that holds the extension, in any of the supported browsers (only in the browser you set,
    when you set one with `devtab browser set --browser`);
-3. else, when several do, the one whose extension settings hold the install number the DevTab.Dev page told the
-   companion when it connected (see "The extension in two profiles");
-4. else none: it asks you to choose with `devtab browser set --profile`.
+4. else — no profile found, or several — it starts the browser without a profile, and the browser opens the profile
+   it used last (see "The extension in two profiles").
 
 A profile holds the extension when its folder has the extension installed from a store (`Extensions/<id>`) or
 unpacked (only `Local Extension Settings/<id>`).
+
+A profile folder of another name, or numbered above 100, is not found by itself: set it with
+`devtab browser set --profile`. Its name is the last part of **Profile Path** on the browser's page
+`chrome://version`, opened in that profile.
+
+On Linux and Windows nothing keeps the data folder closed: the companion lists it, and with several profiles holding
+the extension it takes the one whose extension settings hold the install number the page told it (see below).
 
 ## See what it would start
 
@@ -37,22 +51,27 @@ Extension ids looked for: abcdefghijklmnopabcdefghijklmnop
 
 Google Chrome — ~/Library/Application Support/Google/Chrome
   executable: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-  "Default"    no extension  (Personal)
-  "Profile 1"  extension: unpacked  (Work)
+  macOS does not let the companion look into this folder: profiles are found by their folder names only (Default, Profile 1 to Profile 100)
+  "Default"    no extension
+  "Profile 1"  extension: unpacked
 
 `devtab open` starts Google Chrome with the profile "Profile 1" (the only profile with the extension).
 To choose another: devtab browser set --browser chrome --profile <folder>
 ```
 
 For each browser it found: its data folder, its executable (in `/Applications` or `~/Applications`, or the one you
-set), and each profile folder with whether the extension is in it. The name in brackets is the profile's visible
-name, read from the browser's `Local State` file only to tell the profiles apart here — only the name, not your
-sign-in address or anything else, and it is not kept. When no profile would be started, the last line says why and
-what to run, and the exit code is 1.
+set), whether macOS keeps its data folder closed — the companion tries to list it here only to tell you, and uses
+nothing of it — and each profile folder found by name with whether the extension is in it. When no profile would be
+started, the last line says why and what to run, and the exit code is 1. When the browser would be started without a
+profile, the last lines say so and why — macOS keeps the folder closed and no folder of those names holds the
+extension, or no folder of those names holds it in a folder macOS lets it see, or several do — and the command that
+chooses one.
 
-`devtab browser detect` starts nothing. When step 3 found the profile, it notes the install number and the profile
-folder's name in `~/Library/Application Support/DevTab.Dev/browser.json`; delete that file and the companion looks
-again next time.
+On Linux and Windows each profile also shows its visible name in brackets, read from the browser's `Local State` file
+only to tell the profiles apart here — only the name, not your sign-in address or anything else, and it is not kept.
+
+`devtab browser detect` starts nothing and writes nothing (on Linux and Windows it notes in `browser.json` a profile
+it found by the install number).
 
 ## Choose it yourself
 
@@ -89,11 +108,23 @@ profile on the extension's page itself, with no file to show ([the menu bar](men
 ## The extension in two profiles
 
 If the extension is in two profiles — of one browser, or of two — the companion cannot know by the folders alone
-which one you use. Each DevTab.Dev page tells it a number of its own installation when it connects; the companion
-then compares the files of the extension's own settings folder in each profile with that number (and reads nothing
-else of the profile), and the profile that holds it is the one. It remembers the answer in `browser.json`.
+which one you use. On macOS it reads nothing of the profiles, so it starts the browser with the page's address only,
+and the browser opens the profile it used last; if the page opens there, the file is shown. To have it always start
+the right one, set it:
 
-So: open the DevTab.Dev page once in the profile you use, then run `devtab browser detect` — the profile's line
+```sh
+devtab browser set --browser chrome --profile "Profile 1"
+```
+
+The companion also remembers a profile the page opened in after it started the browser there with a profile set
+(`browser.json`), and starts that one first even after `devtab browser set --reset`, as long as the extension is in
+it. If the two profiles are of two browsers, it cannot choose the browser either and asks you to set it.
+
+On Linux and Windows each DevTab.Dev page tells the companion a number of its own installation when it connects; the
+companion then compares the files of the extension's own settings folder in each profile with that number (and reads
+nothing else of the profile), and the profile that holds it is the one. It remembers the answer in `browser.json`.
+
+So there: open the DevTab.Dev page once in the profile you use, then run `devtab browser detect` — the profile's line
 shows "install number found", and the last line says the profile was "found by the page's install number". If it still cannot tell — the page was never opened in either, or both hold the number — it
 says so:
 
@@ -109,9 +140,15 @@ Setting the profile yourself always wins.
 With the default, `--when-closed start`:
 
 1. The companion starts the browser — its own executable, with exactly two arguments: `--profile-directory=<the
-   profile folder>` and the extension page's address with a one-time number of this opening. Nothing from a page or
-   from the file's path goes into that command line. Just before, it checks that the profile folder exists and holds
-   the extension: a browser given a profile folder that does not exist creates an empty one.
+   profile folder>` and the extension page's address with a one-time number of this opening (only the address when
+   it found no profile to choose). Nothing from a page or from the file's path goes into that command line. Just
+   before, it checks that the profile folder exists and holds the extension: a browser given a profile folder that
+   does not exist creates an empty one. A browser that is not running is started the way the Dock or Finder starts
+   it, through Launch Services (`open -a "Google Chrome.app" --args …`): then macOS takes the browser for an
+   application of its own, and what it asks in that session — the camera, the microphone, the Downloads folder —
+   is asked for the browser, not for the companion (which, as a program without a window, would be refused without a
+   question). A running browser gets the command line directly; it passes it to the open window and the started
+   process ends.
 2. If the page has not taken the file within five seconds, a DevTab.Dev page that connected meanwhile is given it;
    otherwise the same command line runs once more.
 3. Still not taken five seconds later, you are told: "The DevTab.Dev page did not open in Google Chrome: the file
@@ -142,7 +179,9 @@ shown); the journal (`devtab journal`) has a line, and `devtab doctor` says what
 |---|---|
 | "No supported browser (Chrome, Edge, Brave, Vivaldi, Chromium) was found, so none was started: …" | install one, or set yours with `devtab browser set --browser … --path …` |
 | "Google Chrome was not found, so it was not started: run `devtab browser detect`, or name it with `devtab browser set --browser chrome --path <executable>`." | the browser set has no data folder, or its executable is not where it should be |
-| "The DevTab.Dev extension was not found in any browser profile, so no browser was started: …" | install the extension; `devtab browser detect` lists the profiles it looked in |
+| "The DevTab.Dev extension was not found in any browser profile, so no browser was started: …" (Linux, Windows) | install the extension; `devtab browser detect` lists the profiles it looked in |
+| "The DevTab.Dev extension is in no profile folder named Default or Profile 1 to Profile 100 of the browsers found, and the companion cannot tell which browser to start, so none was started: …" | two browsers are installed and neither has the extension in a folder of those names: set the browser and the profile with `devtab browser set --browser … --profile …` |
+| "macOS does not let the companion look into Google Chrome's data folder, and no profile folder named Default or Profile 1 to Profile 100 holds the DevTab.Dev extension, so Google Chrome is started without a profile and opens the one it used last: …" (`devtab doctor`, `devtab browser detect`) | if the page does not open, set the profile: its name is the end of Profile Path on `chrome://version` |
 | "The DevTab.Dev extension is in 2 browser profiles and the companion cannot tell which one to start: …" | see "The extension in two profiles" |
 | "The profile folder "Profile 1" of Google Chrome does not exist, so the browser was not started (it would create an empty profile): …" | the profile you set is gone: `devtab browser detect`, then set another, or `devtab browser set --reset` |
 | "The DevTab.Dev extension is not in the profile "Profile 1" of Google Chrome, so the browser was not started: …" | install the extension there, or choose the profile that has it |
@@ -152,8 +191,8 @@ shown); the journal (`devtab journal`) has a line, and `devtab doctor` says what
 | "devtab: … is not an executable file; …" (1) | `--path` names something that is not an executable file |
 | a usage error (exit code 2) | `--path` or `--profile` without `--browser`, or `--reset` together with another option |
 
-The journal names the browser, the attempt and how the profile was found — never a path, a profile folder or a
-profile's name.
+The journal names the browser, the attempt and how the profile was found (`setting`, `started`, `only`, `install`,
+`remembered`, `last-used`) — never a path, a profile folder or a profile's name.
 
 More: [docs/security.md](../security.md#starting-the-browser); every option: `devtab help browser`,
 `devtab help integrate`.
