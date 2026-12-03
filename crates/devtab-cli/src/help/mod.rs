@@ -19,9 +19,10 @@ at all (delete = \"trash\", the only value, not changeable); on macOS and Linux 
 only ask; what it asks outside trusted folders needs the companion's window, which this version does not have yet \
 (the page then shows the command to run instead).
 
-Pushing from the page sends the current branch to its remote with your git and your credentials, and is the only \
-time the companion uses the network. The first push of a project to a remote needs your permission: \
-`devtab push-allow` in the project's folder (the companion's window, in a later version).
+Pushing from the page sends the current branch to its remote with your git and your credentials; with \
+\"Check for new commits\" (a fetch, only where a push may go) it is the only time the companion uses the network. \
+The first push of a project to a remote needs your permission: `devtab push-allow` in the project's folder (the \
+companion's window, in a later version). The page's Pull only fast-forwards to what was fetched.
 
 It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside itself, in its \
 restricted mode, and decides what the browser may do; `devtab-host`, the relay Chrome starts for the extension; and `devtab`, this \
@@ -131,7 +132,8 @@ Classes:
   mine   writable, with --write or inside a writable trusted folder (`devtab trust`): the page may also save,
          create and rename files — never secrets or anything under .git, a copy kept before each write — and
          commit, roll back and undo a commit with your git; a commit runs the repository's hooks — and push
-         (the first push to each remote after `devtab push-allow`).
+         (the first push to each remote after `devtab push-allow`), check for new commits there (a fetch) and
+         fast-forward to them (a pull).
 An added project with --write becomes writable. A project you made read-only (`devtab read-only`) stays read-only \
 inside a trusted folder until you run --write.
 
@@ -408,6 +410,10 @@ version. The page also answers with this command when the remote's address has c
 characters, which a window would not show plainly: look at the address first (`git remote -v`); this command prints \
 it with those characters written out (`\\u{202e}`).
 
+The same permission lets the page check for new commits there (\"Check for new commits\": a fetch of that remote \
+with your git's credentials, running no hook of the project), when the remote's fetch address is on the same host \
+as the push address allowed (for a local path, the same address); a fetch has no permission of its own.
+
 What changes on this machine: config.toml keeps the remote's name and a hash of its push address (never the \
 address, which may carry a token).
 
@@ -430,7 +436,8 @@ pub const PUSH_FORGET_ABOUT: &str =
 pub const PUSH_FORGET_LONG: &str = "\
 Forgets what `devtab push-allow` (or the companion's window) allowed for the project of the current folder: \
 the permission for the remote you name, or every one. The page's next push to such a remote needs your permission \
-again. Pushes already made are not touched.
+again, and so does a fetch from the page (\"Check for new commits\"), which goes only where a push may. Pushes \
+and fetches already made are not touched.
 
 What changes on this machine: the project's permissions leave config.toml.
 

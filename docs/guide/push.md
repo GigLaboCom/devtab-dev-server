@@ -4,9 +4,10 @@ In a writable ("mine") project the Projects page can push the current branch to 
 or Push after a commit. The companion does it with **your own git** and **your own credentials**, the way your
 terminal would. In a read-only ("view") project there is no push (`not-mine`).
 
-Pushing is the one thing that takes something off your computer, under your name. It is also **the only time the
-companion uses the network**: only when the page asks to push, only to your remote, and only through your git.
-Nothing is fetched before a push; the extension itself still sends nothing anywhere.
+Pushing is the one thing that takes something off your computer, under your name. With "Check for new commits"
+([Checking for new commits and pulling](fetch-pull.md)) it is **the only time the companion uses the network**: only
+when the page asks, only to your remote, and only through your git. Nothing is fetched before a push; the extension
+itself still sends nothing anywhere.
 
 ## What goes, and where
 
@@ -44,6 +45,9 @@ After that the page pushes this project to this remote without asking — until:
   writable is removed with `devtab untrust`), or removed;
 - you run `devtab push-forget` in the project's folder (`devtab push-forget origin` for one remote).
 
+The same permission lets the page check for new commits on that remote ([Checking for new commits and
+pulling](fetch-pull.md)); forgetting it stops both.
+
 The companion keeps the remote's name and a hash of its address in its configuration — never the address itself,
 which may carry a token.
 
@@ -75,7 +79,7 @@ at most 5 minutes; Cancel stops it with everything it started. The page shows th
 |---|---|---|
 | `confirmation-unavailable` | the first push to this remote needs your permission | run the command it names (`devtab push-allow …`) in the project's folder |
 | `confirmation-declined` | you said no in the companion's window (or did not answer in 2 minutes) | push again if you meant to |
-| `push-rejected` | the remote branch has commits you do not have | pull in a terminal (`git pull`), then push again |
+| `push-rejected` | the remote branch has commits you do not have | check for new commits and Pull on the page when your branch has no commits of its own; else pull in a terminal (`git pull`); then push again |
 | `push-remote-rejected` | the remote refused (a hook of the server, a protected branch), or git failed for another reason | read the output; push from a terminal to see more |
 | `push-auth-failed` | the remote did not accept your credentials | push once in a terminal to check them |
 | `push-needs-input` | git or ssh wanted to ask you something | run the command it names once in a terminal |

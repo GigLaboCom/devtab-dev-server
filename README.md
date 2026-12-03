@@ -11,7 +11,8 @@ commit what you checked, roll files back and undo the last commit — with your 
 repository's hooks as in your terminal. The companion keeps its own copies of what the server's local history misses
 (what changed while it was stopped, what a restore overwrites). Nothing is run from a read-only project. From a
 writable project the page can push the current branch to its remote with your git and credentials — the first push to
-each remote only after you allowed it (`devtab push-allow`); that is the only time the companion uses the network.
+each remote only after you allowed it (`devtab push-allow`), check for new commits there and fast-forward to them;
+pushing and that check are the only times the companion uses the network.
 
 ## What it is
 
@@ -57,7 +58,8 @@ messages of each project (`messages/`), its journal and its debug log (`logs/`, 
 [docs/guide/logs.md](docs/guide/logs.md)),
 and the three sockets (`run/browser.sock`, `run/admin.sock`, `run/open.sock`, mode 0600 in
 a 0700 folder). It opens no network port, and makes no network request of its own: the only traffic is your git's,
-when the page pushes ([docs/guide/push.md](docs/guide/push.md)).
+when the page pushes or checks for new commits ([docs/guide/push.md](docs/guide/push.md),
+[docs/guide/fetch-pull.md](docs/guide/fetch-pull.md)).
 
 ## What the browser can and cannot do
 
@@ -99,7 +101,9 @@ when the page pushes ([docs/guide/push.md](docs/guide/push.md)).
   permission is forgotten when the project is made read-only or removed, or by `devtab push-forget`. Nothing ever asks
   for a password on the page: a push that needs an answer is refused with the command for your terminal, and
   credentials in addresses are shown as `***`.
-- It cannot force a push, fetch, pull, or reach the server's commands. In a read-only project it runs nothing at all.
+- It can check for new commits (a fetch) only on a remote it may push to, and pull only by fast-forwarding to what
+  was fetched, when nothing on disk would be overwritten; a fetch and a pull run no hook of the project. It cannot
+  force a push, merge, rebase, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
 - Only the relay may use the browser socket and only the helper the open socket; sandboxed processes are

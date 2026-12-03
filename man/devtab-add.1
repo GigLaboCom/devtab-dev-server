@@ -13,7 +13,8 @@ Classes:
   mine   writable, with \-\-write or inside a writable trusted folder (`devtab trust`): the page may also save,
          create and rename files — never secrets or anything under .git, a copy kept before each write — and
          commit, roll back and undo a commit with your git; a commit runs the repository\*(Aqs hooks — and push
-         (the first push to each remote after `devtab push\-allow`).
+         (the first push to each remote after `devtab push\-allow`), check for new commits there (a fetch) and
+         fast\-forward to them (a pull).
 An added project with \-\-write becomes writable. A project you made read\-only (`devtab read\-only`) stays read\-only inside a trusted folder until you run \-\-write.
 .PP
 Without a window: the current folder or a folder inside it (your home folder as the current folder does not count: it says nothing about which project you mean); with \-\-write also a folder inside a writable trusted folder. For another folder, \-\-write asks you on this terminal to type the folder\*(Aqs name; without a terminal it is refused (another program could run devtab too). A read\-only add needs no confirmation.

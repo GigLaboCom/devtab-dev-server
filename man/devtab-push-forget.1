@@ -6,7 +6,7 @@ devtab\-push\-forget \- Forget the page\*(Aqs permissions to push the project of
 .SH SYNOPSIS
 \fBdevtab push\-forget\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIREMOTE\fR] 
 .SH DESCRIPTION
-Forgets what `devtab push\-allow` (or the companion\*(Aqs window) allowed for the project of the current folder: the permission for the remote you name, or every one. The page\*(Aqs next push to such a remote needs your permission again. Pushes already made are not touched.
+Forgets what `devtab push\-allow` (or the companion\*(Aqs window) allowed for the project of the current folder: the permission for the remote you name, or every one. The page\*(Aqs next push to such a remote needs your permission again, and so does a fetch from the page ("Check for new commits"), which goes only where a push may. Pushes and fetches already made are not touched.
 .PP
 What changes on this machine: the project\*(Aqs permissions leave config.toml.
 .PP

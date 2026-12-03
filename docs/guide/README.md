@@ -13,26 +13,28 @@
    you can meet and what to do.
 8. [Pushing](push.md) — what goes and where, the first push to a remote (`devtab push-allow`), credentials and why
    nothing asks on the page, the network, every error and what to do.
-9. [Local history](history.md) — where the versions come from, what is kept, where and how much, "while I was
+9. [Checking for new commits and pulling](fetch-pull.md) — "Check for new commits" only where a push may go, no
+   hook, what Pull does (only a fast-forward) and when it refuses, every error and what to do.
+10. [Local history](history.md) — where the versions come from, what is kept, where and how much, "while I was
    away", restoring a version, deleting the history and excluding paths, every refusal and what to do.
-10. [Opening one file](open-files.md) — `devtab open` for a file outside your projects, how it differs from a project,
+11. [Opening one file](open-files.md) — `devtab open` for a file outside your projects, how it differs from a project,
    when a file opens read-only and why, files that run by themselves, the list of open files and forgetting, the
    copies kept before each write.
-11. [The browser and its profile](browser.md) — how the companion finds the browser and the profile with the
+12. [The browser and its profile](browser.md) — how the companion finds the browser and the profile with the
     extension, `devtab browser detect|set|show`, the extension in two profiles, what happens when the browser is
     closed.
-12. [Open With and links](open-with.md) — DevTab.Dev in Finder's Open With menu and links `devtab://file/…`: what
+13. [Open With and links](open-with.md) — DevTab.Dev in Finder's Open With menu and links `devtab://file/…`: what
     turning them on puts into the system and how `off` takes it back, which files are taken, what a link opens.
-13. [Secret files](secrets.md) — which files are secrets (by name only), what the page can and cannot do with one,
+14. [Secret files](secrets.md) — which files are secrets (by name only), what the page can and cannot do with one,
     templates such as `.env.example`, adding names of your own and excepting a name (`devtab secrets`), what a change
     does and how to undo it, secrets in other files.
-14. [The debug log](logs.md) — what it holds and never holds, reading it (`devtab log tail`), its levels and
+15. [The debug log](logs.md) — what it holds and never holds, reading it (`devtab log tail`), its levels and
     `logging.toml`, `DEVTAB_LOG`, its space, undoing.
 
-15. [Scratches on disk](scratches.md) — where the page keeps its scratches, another folder (`devtab scratch dir`),
+16. [Scratches on disk](scratches.md) — where the page keeps its scratches, another folder (`devtab scratch dir`),
     `devtab scratch new [--language]|languages|list|open|path`, the menu bar's New Scratch…, editing one in another editor, deleting and taking one back, the limits.
 
-16. [The menu bar](menu-bar.md) — the companion's icon, what its menu shows and does, the notifications, turning it
+17. [The menu bar](menu-bar.md) — the companion's icon, what its menu shows and does, the notifications, turning it
     on and off (`devtab menubar`), what it can never do.
 
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.
