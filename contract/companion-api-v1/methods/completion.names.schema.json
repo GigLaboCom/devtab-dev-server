@@ -1,0 +1,135 @@
+{
+  "method": "completion.names",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`completion.names` parameters: the word being typed, for names the server's index of the project parsed out of\nits files (nothing of the project runs).",
+    "properties": {
+      "limit": {
+        "default": null,
+        "description": "At most `maxCompletionItems`; 50 when absent.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "path": {
+        "default": null,
+        "description": "The file being edited, relative to the root: its own declarations are left out (the editor offers the words\nof its open text itself). It need not exist on disk.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prefix": {
+        "description": "The start of the word: up to `maxCompletionPrefixChars` characters, letters, digits, `_`, `$` or `-`, after at\nmost one leading `.` or `#` (the index keeps a CSS class as `.card`, an id as `#top`). Matched without case; a\nname is offered only when it is longer.",
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "prefix"
+    ],
+    "title": "CompletionNamesParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "NameItem": {
+        "additionalProperties": false,
+        "description": "One name of `completion.names`: the first declaration of that name in the server's order (a name declared in\nmany files is offered once).",
+        "properties": {
+          "container": {
+            "description": "The class, module or type it is declared in, when the index knows one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/$defs/SymbolKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "description": "The file it is declared in, relative to the root.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "path"
+        ],
+        "type": "object"
+      },
+      "SymbolKind": {
+        "description": "The kind of a declaration, as the server's index names it.",
+        "oneOf": [
+          {
+            "enum": [
+              "file",
+              "module",
+              "namespace",
+              "package",
+              "class",
+              "interface",
+              "struct",
+              "enum",
+              "enum-member",
+              "trait",
+              "function",
+              "method",
+              "constructor",
+              "field",
+              "property",
+              "variable",
+              "constant",
+              "type-parameter",
+              "type-alias",
+              "macro",
+              "event",
+              "operator",
+              "key"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Any kind this companion does not know.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`completion.names` result. By name only: the index knows no types, so after `repo.` it offers names from the\nwhole project, not the members of `repo`.",
+    "properties": {
+      "complete": {
+        "description": "Every name of the project that continues the prefix is here: the index is built and nothing was cut at\n`limit`. False while the server still indexes the project (asking again later may find more).",
+        "type": "boolean"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/$defs/NameItem"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "items",
+      "complete"
+    ],
+    "title": "CompletionNames",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "Names of the project that continue the word being typed, from the server's index (parsed out of the files; nothing of the project runs). By name, not by type; one item per name; the edited file's own declarations and secret files left out. Its own rate (`completionsPerSecond`); a success leaves no line in the journal."
+}

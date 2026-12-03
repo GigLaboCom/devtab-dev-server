@@ -56,6 +56,8 @@ pub struct Supervisor {
     /// ([`Self::apply_logging`]; tests apply a setting to it directly).
     pub browser_log: devtab_log::browser::Intake,
     pub reads: RateLimiter,
+    /// Completion (`completion.*`), apart from the reads (`limits.completionsPerSecond`).
+    pub completions: RateLimiter,
     /// Writes, for the whole supervisor (§4.8, S16).
     pub writes: RateLimiter,
     /// One write at a time: the check of a file and the server's write of it are not interleaved with another
@@ -212,6 +214,7 @@ impl Supervisor {
             },
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
+            completions: RateLimiter::new(limits.completions_per_second, clock.clone()),
             writes: RateLimiter::new(limits.writes_per_second, clock.clone()),
             write_lock: Mutex::new(()),
             snapshots: crate::snapshots::store::Store::new(layout.snapshots()),

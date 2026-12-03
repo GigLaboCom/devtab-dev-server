@@ -46,6 +46,14 @@ pub struct Limits {
     pub max_browser_connections: u64,
     /// Read calls per second, for the whole supervisor (`rate-limited` above it).
     pub reads_per_second: u64,
+    /// Calls of `completion.names` and `completion.paths` per second, for the whole supervisor (`rate-limited` above
+    /// it). Counted apart from `readsPerSecond`: the editor asks while the person types, and neither budget eats
+    /// the other.
+    pub completions_per_second: u64,
+    /// Most items of one `completion.names` or `completion.paths` answer (and the largest `limit` either takes).
+    pub max_completion_items: u64,
+    /// Longest prefix of `completion.names`, in characters.
+    pub max_completion_prefix_chars: u64,
     /// Searches running at once on one connection.
     pub searches_per_connection: u64,
     /// Write calls per second, for the whole supervisor (`rate-limited` above it).
@@ -126,6 +134,9 @@ impl Default for Limits {
             max_changed_paths: 500,
             max_browser_connections: 4,
             reads_per_second: 50,
+            completions_per_second: 20,
+            max_completion_items: 100,
+            max_completion_prefix_chars: 64,
             searches_per_connection: 1,
             writes_per_second: 10,
             min_save_interval_ms: 500,

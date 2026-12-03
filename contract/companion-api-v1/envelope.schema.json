@@ -148,6 +148,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "completionsPerSecond": {
+            "description": "Calls of `completion.names` and `completion.paths` per second, for the whole supervisor (`rate-limited` above\nit). Counted apart from `readsPerSecond`: the editor asks while the person types, and neither budget eats\nthe other.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "diskFloorBytes": {
             "description": "Least free space on the volume of the companion's state or of the project (`disk-low` below it).",
             "format": "uint64",
@@ -174,6 +180,18 @@
           },
           "maxChangedPaths": {
             "description": "Most paths in one `files.changed` event (`more` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxCompletionItems": {
+            "description": "Most items of one `completion.names` or `completion.paths` answer (and the largest `limit` either takes).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxCompletionPrefixChars": {
+            "description": "Longest prefix of `completion.names`, in characters.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -392,11 +410,14 @@
         "required": [
           "binarySniffBytes",
           "commitTimeoutMs",
+          "completionsPerSecond",
           "diskFloorBytes",
           "editSessionMs",
           "fetchTimeoutMs",
           "maxBrowserConnections",
           "maxChangedPaths",
+          "maxCompletionItems",
+          "maxCompletionPrefixChars",
           "maxFindResults",
           "maxFolderFiles",
           "maxFrameBytes",

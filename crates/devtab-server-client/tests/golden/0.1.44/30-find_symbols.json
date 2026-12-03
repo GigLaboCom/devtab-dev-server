@@ -1,0 +1,60 @@
+{
+  "answer": {
+    "result": [
+      {
+        "container": "Completer",
+        "indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "kind": "method",
+        "name": "complete_word",
+        "path": "<ROOT>/src/complete.rs",
+        "range": {
+          "end": {
+            "col": 24,
+            "line": 3
+          },
+          "start": {
+            "col": 11,
+            "line": 3
+          }
+        },
+        "relPath": "src/complete.rs",
+        "score": 1288
+      },
+      {
+        "container": null,
+        "indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "kind": "struct",
+        "name": "Completer",
+        "path": "<ROOT>/src/complete.rs",
+        "range": {
+          "end": {
+            "col": 20,
+            "line": 0
+          },
+          "start": {
+            "col": 11,
+            "line": 0
+          }
+        },
+        "relPath": "src/complete.rs",
+        "score": 1108
+      }
+    ]
+  },
+  "args": {
+    "filter": "all",
+    "limit": 10,
+    "query": "comp"
+  },
+  "command": "find_symbols"
+}

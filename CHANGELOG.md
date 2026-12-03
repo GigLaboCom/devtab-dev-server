@@ -500,3 +500,14 @@
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.
+- **Completion by the project's names and paths** (the editor's level 2). API (additive, announced in
+  `welcome.methods`), in any project, read-only ones too: `completion.names` — names that continue the word being
+  typed, from the server's index of the project (`find_symbols`, parsed out of the files; nothing of the project
+  runs), one item per name with its kind, container and file, the edited file's own declarations and secret files
+  left out, `complete` false while the index is still built or when the answer was cut — and `completion.paths` —
+  the files and folders that continue a path typed in a file, from the folder of that file (and the root), only inside
+  the project: never `.git`, a secret, a symlink out, a dot name unless the typed part starts with a dot. The
+  server's own `path_completions` is not used: it looks outside the project and lists secrets. New server commands in
+  the enum: `find_symbols`, `index_status`. New limits: `completionsPerSecond` (20, apart from `readsPerSecond`),
+  `maxCompletionItems` (100), `maxCompletionPrefixChars` (64). A successful completion leaves no line in the journal
+  (a refusal does): the editor asks while the person types.

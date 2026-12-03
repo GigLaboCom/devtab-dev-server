@@ -4953,3 +4953,489 @@ mod scratches {
         assert_eq!(mode(&file), 0o600);
     }
 }
+
+/// Completion (D66, level 2): `completion.names` from the server's index, `completion.paths` from the companion's own
+/// listing of a folder. Both read in any project (the harness's project is "view"), have their own rate, and never
+/// carry what the reading rules keep from the page.
+mod completion {
+    use super::*;
+    use devtab_server_client::Command;
+
+    fn names(prefix: &str) -> Value {
+        json!({"project": PROJECT, "prefix": prefix})
+    }
+
+    fn paths(from: &str, prefix: &str) -> Value {
+        json!({"project": PROJECT, "from": from, "prefix": prefix})
+    }
+
+    /// The server's index as a test scripts it: `indexing`, and the declarations it answers `find_symbols` with.
+    fn index(h: &Harness, indexing: bool, symbols: Vec<Value>) {
+        let symbols = Value::Array(symbols);
+        h.server.set_answer(move |c| {
+            Ok(match c {
+                Command::IndexStatus => {
+                    json!({"indexing": indexing, "files": 7, "symbols": 70})
+                }
+                Command::FindSymbols { .. } => symbols.clone(),
+                other => common::FakeServer::default_answer(other)?,
+            })
+        });
+    }
+
+    fn sym(name: &str, kind: &str, container: Option<&str>, path: impl AsRef<Path>) -> Value {
+        json!({
+            "name": name, "kind": kind, "container": container, "path": path.as_ref(),
+            "relPath": "ignored", "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+            "score": 1, "indices": [0],
+        })
+    }
+
+    fn item_names(result: &Value) -> Vec<String> {
+        result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn names_continue_the_prefix_once_each_from_inside_the_project_only() {
+        let h = Harness::new("names");
+        let r = h.root.clone();
+        index(
+            &h,
+            false,
+            vec![
+                sym("saveAll", "method", Some("Repo"), r.join("src/repo.ts")),
+                // The same name elsewhere: offered once, as the server ranked it first.
+                sym("saveAll", "function", None, r.join("src/other.ts")),
+                sym("SaveButton", "class", None, r.join("src/ui.tsx")),
+                sym("save_file", "function", Some(""), r.join("src/io.rs")),
+                // What the fuzzy search also finds but does not continue the word: left out.
+                sym("isSaved", "function", None, r.join("src/io.rs")),
+                sym("sa", "variable", None, r.join("src/io.rs")),
+                // Never: outside the project, under `.git`, in a secret file, in the file being edited.
+                sym("saveOutside", "function", None, "/elsewhere/x.ts"),
+                sym("saveGit", "function", None, r.join(".git/hooks/x.sh")),
+                sym("saveToken", "key", None, r.join("config/.env")),
+                sym("saveHere", "function", None, r.join("src/app.ts")),
+                sym("saveWeird", "somethingNew", None, r.join("src/w.ts")),
+            ],
+        );
+        let result = h.result(
+            "completion.names",
+            json!({"project": PROJECT, "prefix": "sa", "path": "src/app.ts"}),
+        );
+        assert_eq!(
+            item_names(&result),
+            ["saveAll", "SaveButton", "save_file", "saveWeird"]
+        );
+        assert_eq!(result["complete"], true);
+        assert_eq!(
+            result["items"][0],
+            json!({"name": "saveAll", "kind": "method", "container": "Repo", "path": "src/repo.ts"})
+        );
+        // An empty container is no container; a kind the companion does not know is `unknown`.
+        assert!(result["items"][2].get("container").is_none());
+        assert_eq!(result["items"][3]["kind"], "unknown");
+        let text = result.to_string();
+        assert!(!text.contains(h.root.to_str().unwrap()), "{text}");
+        // Asked for in this order, and nothing else.
+        assert_eq!(h.server.calls(), ["index_status", "find_symbols"]);
+        // Without the edited file, its own declaration is offered too.
+        let all = h.result("completion.names", names("save"));
+        assert!(item_names(&all).contains(&"saveHere".to_owned()));
+    }
+
+    #[test]
+    fn names_are_not_complete_while_indexing_or_when_cut() {
+        let h = Harness::new("names-complete");
+        let r = h.root.clone();
+        index(
+            &h,
+            true,
+            vec![sym("alpha", "function", None, r.join("src/a.rs"))],
+        );
+        let result = h.result("completion.names", names("al"));
+        assert_eq!(item_names(&result), ["alpha"]);
+        assert_eq!(result["complete"], false);
+        index(
+            &h,
+            false,
+            (0..5)
+                .map(|i| sym(&format!("alpha{i}"), "function", None, r.join("src/a.rs")))
+                .collect(),
+        );
+        let cut = h.result(
+            "completion.names",
+            json!({"project": PROJECT, "prefix": "al", "limit": 3}),
+        );
+        assert_eq!(item_names(&cut), ["alpha0", "alpha1", "alpha2"]);
+        assert_eq!(cut["complete"], false);
+        // As many answers as the companion asks for: there may be more.
+        index(
+            &h,
+            false,
+            (0..devtabd::api::completion::SERVER_ASK)
+                .map(|i| sym(&format!("beta{i}"), "function", None, r.join("src/b.rs")))
+                .collect(),
+        );
+        let full = h.result(
+            "completion.names",
+            json!({"project": PROJECT, "prefix": "be", "limit": 100}),
+        );
+        assert_eq!(full["items"].as_array().unwrap().len(), 100);
+        assert_eq!(full["complete"], false);
+    }
+
+    #[test]
+    fn a_css_class_or_id_is_asked_for_with_its_leading_dot_or_hash() {
+        let h = Harness::new("names-css");
+        let r = h.root.clone();
+        index(
+            &h,
+            false,
+            vec![
+                sym(".card", "class", None, r.join("web/a.css")),
+                sym(".card-title", "class", None, r.join("web/a.css")),
+                sym("#cart", "property", None, r.join("web/a.css")),
+                sym("cardTitle", "function", None, r.join("web/a.ts")),
+            ],
+        );
+        assert_eq!(
+            item_names(&h.result("completion.names", names(".ca"))),
+            [".card", ".card-title"]
+        );
+        assert_eq!(
+            item_names(&h.result("completion.names", names("#ca"))),
+            ["#cart"]
+        );
+        assert_eq!(
+            item_names(&h.result("completion.names", names("ca"))),
+            ["cardTitle"]
+        );
+    }
+
+    #[test]
+    fn names_refuse_what_is_not_a_word_and_never_reach_the_server() {
+        let h = Harness::new("names-refused");
+        for prefix in [
+            "",
+            ".",
+            "a.b",
+            "A::b",
+            "..x",
+            "a#x",
+            "a b",
+            "a/b",
+            "a\u{1}",
+            &"x".repeat(65),
+        ] {
+            let e = h.error("completion.names", names(prefix));
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{prefix:?}");
+            assert_eq!(e.data.unwrap()["field"], "prefix", "{prefix:?}");
+        }
+        assert_eq!(
+            h.code("completion.names", names(&"x".repeat(64))),
+            "ok",
+            "64 characters is the longest prefix"
+        );
+        h.server.clear();
+        for limit in [0, 101] {
+            let e = h.error(
+                "completion.names",
+                json!({"project": PROJECT, "prefix": "a", "limit": limit}),
+            );
+            assert_eq!(e.data.unwrap()["field"], "limit");
+        }
+        for path in ["/etc/passwd", "../x", ".git/config", "a\\b"] {
+            let code = h.code(
+                "completion.names",
+                json!({"project": PROJECT, "prefix": "a", "path": path}),
+            );
+            assert!(
+                code == "invalid-path" || code == "protected-path",
+                "{path}: {code}"
+            );
+        }
+        assert_eq!(
+            h.code(
+                "completion.names",
+                json!({"project": PROJECT, "prefix": "a", "kinds": ["class"]})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code(
+                "completion.names",
+                json!({"project": "p_zzzzzzzzzz", "prefix": "a"})
+            ),
+            "not-found"
+        );
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn paths_list_the_folder_of_the_file_and_the_root_never_secrets_git_or_links_out() {
+        let h = Harness::new("paths");
+        let result = h.result("completion.paths", paths("src/app.txt", ""));
+        let got = item_names(&result);
+        // The folder of the file first, then the root, folders first, each name once.
+        for name in [
+            "app.txt", "new.txt", "docs", "src", "keys", "build", "link-in", "crlf.txt",
+        ] {
+            assert!(got.contains(&name.to_owned()), "{name} in {got:?}");
+        }
+        for name in [".git", ".env", ".gitignore", "link-out", "link-git"] {
+            assert!(!got.contains(&name.to_owned()), "{name} in {got:?}");
+        }
+        let kind = |name: &str| {
+            result["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["name"] == name)
+                .unwrap()["kind"]
+                .clone()
+        };
+        assert_eq!(kind("docs"), "dir");
+        // A symlink that stays inside is offered as what it leads to.
+        assert_eq!(kind("link-in"), "file");
+        let dirs_first: Vec<&str> = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["kind"].as_str().unwrap())
+            .collect();
+        assert!(
+            dirs_first
+                .windows(2)
+                .all(|w| !(w[0] == "file" && w[1] == "dir")),
+            "{dirs_first:?}"
+        );
+        assert_eq!(result["complete"], true);
+        // Matched without case on what follows the last `/`.
+        assert_eq!(
+            item_names(&h.result("completion.paths", paths("src/app.txt", "../DO"))),
+            ["docs"]
+        );
+        assert_eq!(
+            item_names(&h.result("completion.paths", paths("src/app.txt", "/docs/re"))),
+            ["readme.md"]
+        );
+        // `./` and `../` from the file's folder only.
+        let up = item_names(&h.result("completion.paths", paths("src/app.txt", "./")));
+        assert_eq!(up, ["app.txt", "new.txt"]);
+        // Dot names only when asked for; never `.git`, never a secret.
+        assert_eq!(
+            item_names(&h.result("completion.paths", paths("src/app.txt", "../."))),
+            [".gitignore"]
+        );
+        // A secret is never offered, even typed out.
+        assert!(
+            item_names(&h.result("completion.paths", paths("docs/readme.md", "/keys/"))).is_empty()
+        );
+        let cut = h.result(
+            "completion.paths",
+            json!({"project": PROJECT, "from": "src/app.txt", "prefix": "", "limit": 2}),
+        );
+        assert_eq!(cut["items"].as_array().unwrap().len(), 2);
+        assert_eq!(cut["complete"], false);
+        assert!(
+            h.server.calls().iter().all(|c| c == "fs_read_dir"),
+            "{:?}",
+            h.server.calls()
+        );
+    }
+
+    #[test]
+    fn paths_never_look_outside_the_project_or_into_git() {
+        let h = Harness::new("paths-outside");
+        let looked: std::sync::Arc<std::sync::Mutex<Vec<std::path::PathBuf>>> =
+            std::sync::Arc::default();
+        let seen = looked.clone();
+        h.server.set_answer(move |c| {
+            if let Command::FsReadDir { path } = c {
+                seen.lock().unwrap().push(path.as_path().to_path_buf());
+            }
+            common::FakeServer::default_answer(c)
+        });
+        for prefix in [
+            "../../",
+            "../../../etc/",
+            "/../",
+            "/..",
+            "../.git/",
+            "../.GIT/hooks/",
+            "../link-out/",
+            "../link-git/",
+            "../sub/.git/",
+            "../no/such/",
+        ] {
+            let result = h.result("completion.paths", paths("src/app.txt", prefix));
+            assert!(
+                result["items"].as_array().unwrap().is_empty(),
+                "{prefix}: {result}"
+            );
+        }
+        let root = h.root.clone();
+        for dir in looked.lock().unwrap().iter() {
+            assert!(dir.starts_with(&root), "{}", dir.display());
+            assert!(
+                !dir.components()
+                    .any(|c| c.as_os_str().eq_ignore_ascii_case(".git")),
+                "{}",
+                dir.display()
+            );
+        }
+    }
+
+    #[test]
+    fn paths_refuse_a_bad_file_or_prefix_before_the_server() {
+        let h = Harness::new("paths-refused");
+        assert_eq!(h.code("completion.paths", paths("", "a")), "invalid-params");
+        assert_eq!(
+            h.code("completion.paths", paths("/etc/passwd", "")),
+            "invalid-path"
+        );
+        assert_eq!(
+            h.code("completion.paths", paths("../x.txt", "")),
+            "invalid-path"
+        );
+        assert_eq!(
+            h.code("completion.paths", paths(".git/config", "")),
+            "protected-path"
+        );
+        assert_eq!(
+            h.code("completion.paths", paths("link-out/x.txt", "")),
+            "outside-project"
+        );
+        assert_eq!(
+            h.code("completion.paths", paths("no/such/x.txt", "")),
+            "not-found"
+        );
+        assert_eq!(
+            h.code("completion.paths", paths("src/app.txt/x", "")),
+            "not-found"
+        );
+        for prefix in ["a\u{1}", "a\\b", &"a".repeat(4097)] {
+            let e = h.error("completion.paths", paths("src/app.txt", prefix));
+            assert_eq!(e.data.unwrap()["field"], "prefix");
+        }
+        for limit in [0, 101] {
+            assert_eq!(
+                h.code(
+                    "completion.paths",
+                    json!({"project": PROJECT, "from": "src/app.txt", "prefix": "", "limit": limit})
+                ),
+                "invalid-params"
+            );
+        }
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn completion_has_its_own_rate_apart_from_the_reads() {
+        let h = Harness::with_config("completion-rate", |c| {
+            c.limits.completions_per_second = 20;
+            c.limits.reads_per_second = 50;
+        });
+        for _ in 0..20 {
+            assert_eq!(h.code("completion.paths", paths("src/app.txt", "a")), "ok");
+        }
+        let e = h.error("completion.names", names("a"));
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert!(e.data.unwrap()["retryAfterMs"].as_u64().unwrap() > 0);
+        // The reads are untouched by the editor's questions…
+        for _ in 0..50 {
+            assert_eq!(h.code("companion.state", json!({})), "ok");
+        }
+        assert_eq!(h.code("companion.state", json!({})), "rate-limited");
+        // …and once time passes, completion answers again though the reads are spent.
+        h.clock.advance(50);
+        assert_eq!(h.code("completion.paths", paths("src/app.txt", "a")), "ok");
+        assert_eq!(h.code("companion.state", json!({})), "ok");
+    }
+
+    #[test]
+    fn a_cancelled_question_leaves_the_connection_working() {
+        let h = Harness::new("completion-cancel");
+        index(
+            &h,
+            false,
+            vec![sym("alpha", "function", None, h.root.join("src/a.rs"))],
+        );
+        // The page drops a question it no longer needs: before its answer is read, and one already answered.
+        h.send(
+            json!({"type": "call", "id": 900, "method": "completion.names", "params": names("al")}),
+        );
+        assert_eq!(h.send(json!({"type": "cancel", "id": 900})), Flow::Continue);
+        assert_eq!(
+            h.send(json!({"type": "cancel", "id": 12345})),
+            Flow::Continue
+        );
+        let ServerFrame::Result { id, result } = h.recv() else {
+            panic!()
+        };
+        assert_eq!(id, 900);
+        assert_eq!(item_names(&result), ["alpha"]);
+        // Nothing more for the cancels: the next answer is the next call's.
+        assert_eq!(
+            item_names(&h.result("completion.names", names("alp"))),
+            ["alpha"]
+        );
+        assert!(h.out.try_recv().is_err());
+    }
+
+    #[test]
+    fn only_refusals_are_journaled_and_completion_goes_on_while_writing_is_paused() {
+        let h = Harness::new("completion-journal");
+        index(
+            &h,
+            false,
+            vec![sym("alpha", "function", None, h.root.join("src/a.rs"))],
+        );
+        let before = h.journal().len();
+        assert_eq!(h.code("completion.names", names("al")), "ok");
+        assert_eq!(h.code("completion.paths", paths("src/app.txt", "")), "ok");
+        assert_eq!(h.journal().len(), before, "{:?}", h.journal());
+        assert_eq!(h.code("completion.names", names("a.b")), "invalid-params");
+        assert_eq!(
+            h.code("completion.paths", paths("../x", "")),
+            "invalid-path"
+        );
+        let lines = h.journal();
+        assert_eq!(lines.len(), before + 2, "{lines:?}");
+        assert!(
+            lines[before].contains("\"completion.names\"")
+                && lines[before].contains("invalid-params")
+        );
+        assert!(!lines.iter().any(|l| l.contains(h.root.to_str().unwrap())));
+        assert_eq!(h.code("companion.pause", json!({})), "ok");
+        assert_eq!(h.code("completion.names", names("al")), "ok");
+        assert_eq!(h.code("completion.paths", paths("src/app.txt", "")), "ok");
+    }
+
+    #[test]
+    fn welcome_offers_both_and_no_precise_completion_exists() {
+        let h = Harness::new("completion-offered");
+        let offered = h.sup.offered_methods();
+        for name in ["completion.names", "completion.paths"] {
+            assert!(offered.contains(&name.to_owned()), "{name}");
+        }
+        for name in [
+            "completion.precise",
+            "completion.members",
+            "completion.resolve",
+            "completion.inline",
+            "lsp_completion",
+            "path_completions",
+            "find_symbols",
+        ] {
+            assert_eq!(h.code(name, names("a")), "unknown-method", "{name}");
+        }
+        assert!(h.server.calls().is_empty());
+    }
+}

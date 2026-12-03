@@ -34,11 +34,14 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 |---|---|
 | `binarySniffBytes` | 8192 |
 | `commitTimeoutMs` | 300000 |
+| `completionsPerSecond` | 20 |
 | `diskFloorBytes` | 2147483648 |
 | `editSessionMs` | 600000 |
 | `fetchTimeoutMs` | 120000 |
 | `maxBrowserConnections` | 4 |
 | `maxChangedPaths` | 500 |
+| `maxCompletionItems` | 100 |
+| `maxCompletionPrefixChars` | 64 |
 | `maxFindResults` | 100 |
 | `maxFolderFiles` | 2000 |
 | `maxFrameBytes` | 921600 |
@@ -239,6 +242,8 @@ Records are limited for the whole companion, not per connection: at most `[brows
 | `tree.list` | any project | The entries of one folder (.git left out, symlinks out of the project shown as leaves). |
 | `file.read` | any project | The text of a file (secrets too, flagged); binary and too large files are refused. |
 | `files.find` | any project | Files whose path matches a fuzzy query. |
+| `completion.names` | any project | Names of the project that continue the word being typed, from the server's index (parsed out of the files; nothing of the project runs). By name, not by type; one item per name; the edited file's own declarations and secret files left out. Its own rate (`completionsPerSecond`); a success leaves no line in the journal. |
+| `completion.paths` | any project | Files and folders that continue a path being typed in a file of the project: only inside the project, never `.git`, a secret or a symlink out; dot names only when asked for. Its own rate (`completionsPerSecond`); a success leaves no line in the journal. |
 | `search.start` | any project | Text search in the project, streamed per file; cancellable. Streams. |
 | `git.status` | any project | Changed and unversioned files, grouped as in a commit window; whether HEAD can be undone. |
 | `git.identity` | any project | git's user name and email and whether commits are signed. |
