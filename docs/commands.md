@@ -2146,7 +2146,8 @@ system's service manager start it now, at every login, and again if it fails —
 Quit. When it is there already, it is started again, so that a newly installed one takes over (on
 Windows its task is registered again first when the one there is another build's, and the running
 program is asked to quit, its icon with it, before the task is ended). After its Quit it is started
-again. `devtab init` does this as its second step.
+again. On Windows a program of an older build, which knows neither the task's `--from-task` nor
+`--quit`, gets no task: the command says so and fails. `devtab init` does this as its second step.
 
 What changes on this machine:
   macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl

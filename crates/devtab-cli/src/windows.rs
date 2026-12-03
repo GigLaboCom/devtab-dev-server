@@ -58,6 +58,20 @@ pub fn quit_menu_bar(program: &Path) -> MenuBarQuit {
     }
 }
 
+/// Whether the tray program `program` knows the keys its task and `devtab menubar off` give it: `--from-task` and
+/// `--quit`. Asked without running anything: followed by `--help`, they make a program that knows them print its
+/// usage and end with 0, while one of an older build stops at the first it does not know (its usage, exit code 2).
+/// Under a task that passes `--from-task` such a program would end at each of the task's starts.
+pub fn menu_bar_knows_task_keys(program: &Path) -> bool {
+    std::process::Command::new(program)
+        .args(["--from-task", "--quit", "--help"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 /// Whether the Task Scheduler holds the task of the agent `label` with the definition `wanted` (what this build
 /// writes), compared by what the two set (`task_definition`): its copy (`schtasks /query /xml`) is never the same
 /// text. A copy that cannot be read counts as another definition: registering the task again changes nothing for

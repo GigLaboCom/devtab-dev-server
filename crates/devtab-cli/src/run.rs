@@ -2488,6 +2488,11 @@ fn menubar(layout: &Layout, a: &MenubarArgs) -> Done {
 /// every login; loaded already, it is started again (a new build takes over).
 fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     let program = menu_bar_program(layout).ok_or_else(|| fail(EXIT_FAILED, MENU_BAR_MISSING))?;
+    // Windows: no task for a program of an older build, which would end at each of its starts (`--from-task`).
+    #[cfg(windows)]
+    if !crate::windows::menu_bar_knows_task_keys(&program) {
+        return Err(fail(EXIT_FAILED, menu_bar_too_old(layout, &program)));
+    }
     let path = layout.menu_bar_agent_plist();
     let text = menu_bar_plist(layout, &program);
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
@@ -2560,6 +2565,17 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     }
     println!("   To undo: devtab menubar off");
     Ok(())
+}
+
+/// What `devtab menubar on` says of a tray program of an older build (Windows), and registers no task for it.
+#[cfg(windows)]
+fn menu_bar_too_old(layout: &Layout, program: &Path) -> String {
+    format!(
+        "{} is of an older build: it knows neither `--from-task` nor `--quit`, which its task and `devtab menubar \
+         off` give it, and under the task it would end at each start. Nothing was registered; install the tray \
+         program of this build (packaging\\install-dev.ps1), then run `devtab menubar on` again",
+        layout.display(program)
+    )
 }
 
 /// `devtab menubar off`: unloads the agent (the program ends) and removes its file; on Windows also the name its

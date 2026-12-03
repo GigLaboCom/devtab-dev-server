@@ -528,6 +528,10 @@
 - Windows: `devtab-open.exe` is linked reproducibly (`/Brepro`): the linker wrote the time of the link into the
   program, so every build of it was another file, and `devtab init` copied the placed helpers again after any build,
   even when their code had not changed.
+- Windows: `devtab menubar on` registers no task for a tray program of an older build, which knows neither
+  `--from-task` (how its task starts it) nor `--quit`: such a program ended at each of the task's starts, its usage in
+  its log once a minute, and no icon came. The command asks the program first (`--from-task --quit --help`), says what
+  to do and fails.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.
