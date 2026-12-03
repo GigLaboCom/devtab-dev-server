@@ -48,6 +48,14 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   change applies at once (an open file becomes read-only when its name becomes a secret; one opened read-only as a
   secret stays so until opened again). A secret inside another file is not found by name; that is the repository's
   hooks' job (below, "Named risks").
+- **Completion** in any project, read-only ones too (`completion.names`, `completion.paths`): names of the project
+  from the server's index — which the server builds by parsing the files, running nothing — and the entries of a
+  folder of the project for a path being typed. The same rules as reading: nothing outside the root or under `.git`,
+  no symlink out, no secret (neither a declaration in a secret file nor a secret's name among the entries); the
+  folder a typed `../` names is checked like any path from the page, and one above the root is not listed. The
+  server's own completion of paths is not used: it follows `..` and `/` out of the project and lists dot files and
+  secrets. Completion has its own rate (20 a second), so a person typing never takes the page's reads; a success
+  leaves no line in the journal, a refusal does.
 - **Writing files** in a writable project only: save, create, create a folder, rename (below, "Writing files").
 - **Committing** in a writable project only: commit what the page checked, roll files back, undo the last commit
   that was not pushed. A commit runs the repository's hooks, as a commit in a terminal does (below, "Committing").
@@ -571,7 +579,7 @@ environment of git is composed from it: "Committing" above.
 
 ## Limits
 
-At most 4 browser connections; 50 reads and 10 writes per second for the whole supervisor; one save of a file per
+At most 4 browser connections; 50 reads, 20 completions and 10 writes per second for the whole supervisor; one save of a file per
 half second; one search per connection; texts up to 5 MiB; requests up to 8 MiB; folders renamed or deleted up to
 2000 files; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB); at most 20 open files, 5
 openings in any ten seconds (and, counted apart, 5 links) and 8 waiting for a page, each token two minutes; at most
