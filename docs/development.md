@@ -81,8 +81,10 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   right to make them (an administrator's shell, or developer mode). Tests whose stand-in programs are shell scripts
   (a browser, a login shell, the service manager) are marked `#[cfg(unix)]`.
 - Development install: `powershell -ExecutionPolicy Bypass -File packaging\install-dev.ps1`, then
-  `devtab init --extension-id <id>`; undo with `packaging\uninstall-dev.ps1`. A running program cannot be replaced
-  on Windows: `devtab stop` before `install-dev.ps1` copies a new build, `devtab start` after. The state is in
+  `devtab init --extension-id <id>`; undo with `packaging\uninstall-dev.ps1` (it also takes the tray icon off and
+  deletes the Task Scheduler's folder `\DevTab.Dev` once no task is left in it, through the scheduler's COM object:
+  `schtasks` cannot delete a folder). A running program cannot be replaced on Windows: `devtab stop` before
+  `install-dev.ps1` copies a new build, `devtab start` after. The state is in
   `%LOCALAPPDATA%\DevTab.Dev` (`AppData\Local` under the home folder), private by its access list (this user and the
   system, inherited by everything inside) instead of 0700/0600; `devtab-git.exe` is a hard link to `devtab.exe`.
 - The three sockets are unix sockets (`AF_UNIX`, Windows 10 1803 and later) in `run\`, as on the other systems; the
