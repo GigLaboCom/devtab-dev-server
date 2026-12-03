@@ -326,7 +326,7 @@ fn remove(layout: &Layout, a: &RemoveArgs) -> Done {
         },
     )?;
     println!(
-        "Removed {}. Its history stays; `devtab add` in its folder brings it back.",
+        "Removed {}. Its history stays (the server's index of it is deleted); `devtab add` in its folder brings it back.",
         v["id"].as_str().unwrap_or_default()
     );
     Ok(())
@@ -1231,8 +1231,15 @@ fn history(layout: &Layout, a: &HistoryArgs) -> Done {
                 },
             )?)?;
             println!(
-                "Deleted the local history of {} ({}): the companion's copies and {} server history folder(s).",
-                purged.display_path, purged.id, purged.server_folders
+                "Deleted the local history of {} ({}): the companion's copies and {} server history folder(s){}.",
+                purged.display_path,
+                purged.id,
+                purged.server_folders,
+                if purged.server_index {
+                    ", and the server's index of it"
+                } else {
+                    ""
+                }
             );
             if purged.added {
                 println!("The project is open again; its history starts anew from now.");

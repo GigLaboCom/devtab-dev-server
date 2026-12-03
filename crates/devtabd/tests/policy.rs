@@ -1574,6 +1574,67 @@ mod classes {
         let again = h.result("project.requestAdd", json!({"path": deep}))["id"].clone();
         assert_eq!(first, again);
     }
+
+    /// The server's index of a removed project (`server-home/data/index/<key>/`) is deleted once the server closed
+    /// the project, from the page and from the terminal; another project's index, and the history, stay.
+    #[test]
+    fn removing_a_project_deletes_its_server_index_after_the_server_closed_it() {
+        use devtabd::server_index;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        for page in [true, false] {
+            let h = Harness::new(if page {
+                "rm-index-page"
+            } else {
+                "rm-index-cli"
+            });
+            let layout = devtab_companion_api::layout::Layout::for_home(&h.home());
+            let server_home = layout.server_home();
+            let mine = server_index::dir(&server_home, &h.root);
+            let other = server_index::dir(&server_home, Path::new("/elsewhere/app"));
+            let history = layout.server_home().join("data/history/0123456789abcdef");
+            for d in [&mine, &other, &history] {
+                std::fs::create_dir_all(d).unwrap();
+                std::fs::write(d.join("index.redb"), "db").unwrap();
+            }
+            // When the server is told to close the project, its index is still there.
+            let there_at_close = Arc::new(AtomicBool::new(false));
+            let seen = there_at_close.clone();
+            let watched = mine.clone();
+            h.server.set_answer(move |c| {
+                if matches!(c, devtab_server_client::Command::CloseProject) {
+                    seen.store(watched.exists(), Ordering::SeqCst);
+                }
+                common::FakeServer::default_answer(c)
+            });
+            h.server.clear();
+            if page {
+                assert_eq!(h.code("project.remove", json!({"project": PROJECT})), "ok");
+            } else {
+                let answer = h.admin_no_tty(
+                    AdminRequest::Remove {
+                        project: PROJECT.into(),
+                    },
+                    None,
+                );
+                assert_eq!(h.admin_code(&answer), "ok", "{answer:?}");
+            }
+            assert_eq!(h.server.calls(), ["close_project"]);
+            assert!(there_at_close.load(Ordering::SeqCst));
+            assert!(!mine.exists(), "the project's index is still there");
+            assert!(other.join("index.redb").exists());
+            assert!(history.join("index.redb").exists());
+        }
+    }
+
+    /// No index on disk (never built, or deleted by hand) is not a problem: the project is removed.
+    #[test]
+    fn removing_a_project_without_an_index_on_disk_is_not_a_problem() {
+        let h = Harness::new("rm-no-index");
+        let layout = devtab_companion_api::layout::Layout::for_home(&h.home());
+        assert!(!devtabd::server_index::root(&layout.server_home()).exists());
+        assert_eq!(h.code("project.remove", json!({"project": PROJECT})), "ok");
+        assert!(h.id_of(&h.root).is_none());
+    }
 }
 
 /// The write policy (§5.4, gate З5): each rule against each write method — `file.save`, `file.create`,
@@ -3283,6 +3344,13 @@ mod history {
             std::fs::write(d.join("project-root"), root).unwrap();
             std::fs::write(d.join("index.jsonl"), "{}\n").unwrap();
         }
+        let index = devtabd::server_index::dir(&layout.server_home(), &h.root);
+        let other_index =
+            devtabd::server_index::dir(&layout.server_home(), Path::new("/elsewhere/app"));
+        for d in [&index, &other_index] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("index.redb"), "db").unwrap();
+        }
         let own = layout.snapshots().join(PROJECT);
         assert!(own.exists());
         // The page: no window in this version, so the command to run instead; nothing removed.
@@ -3323,7 +3391,9 @@ mod history {
         );
         assert!(!own.exists(), "the companion's copies are still there");
         assert!(!mine.exists(), "the server's history folder is still there");
+        assert!(!index.exists(), "the server's index is still there");
         assert!(other.join("index.jsonl").exists());
+        assert!(other_index.join("index.redb").exists());
         assert_eq!(h.server.calls(), ["close_project", "open_project"]);
         let shown = scripted.shown();
         assert!(

@@ -640,12 +640,15 @@ impl Supervisor {
         Ok(ProjectOutcome { changed, ..after })
     }
 
-    /// `devtab remove`, `project.remove`: by id or root; the id is remembered for the root.
+    /// `devtab remove`, `project.remove`: by id or root; the id is remembered for the root. The project is closed in
+    /// the server (`change`), then the server's index of it is deleted (`server_index`); its history stays.
     pub fn remove(&self, key: &str, method: &str, ctx: &Ctx<'_>) -> Result<String> {
         let id = self.find_project(key)?;
+        let mut root = None;
         self.change(ctx, method, ctx.journal_channel(), |cfg| {
             if let Some(i) = cfg.projects.iter().position(|p| p.id == id) {
                 let entry = cfg.projects.remove(i);
+                root = Some(entry.root.clone());
                 cfg.removed.retain(|r| r.root != entry.root);
                 cfg.removed.push(RemovedEntry {
                     id: entry.id,
@@ -654,6 +657,12 @@ impl Supervisor {
             }
             Ok(())
         })?;
+        // The project is removed even when its index cannot be deleted: `devtab history purge` deletes it later.
+        if let Some(root) = root
+            && let Err(e) = crate::server_index::remove(&self.layout.server_home(), &root)
+        {
+            tracing::warn!("remove {id}: the server's index could not be deleted: {e}");
+        }
         Ok(id)
     }
 
@@ -1201,9 +1210,10 @@ impl Supervisor {
     }
 
     /// `history.requestPurge` (after the person's confirmation) and `devtab history purge` (asked on the terminal
-    /// unless `yes`): closes the project in the server, removes the server's history folder of the project and the
-    /// companion's copies, and opens the project again. Nothing outside those two folders is touched
-    /// (`snapshots::purge`). A removed project's remembered id is forgotten with its history.
+    /// unless `yes`): closes the project in the server, removes the server's history folder of the project, the
+    /// server's index of it and the companion's copies, and opens the project again (the server builds the index
+    /// anew). Nothing outside those three folders is touched (`snapshots::purge`, `server_index`). A removed
+    /// project's remembered id is forgotten with its history.
     pub fn purge_history(&self, key: &str, ctx: &Ctx<'_>, yes: bool) -> Result<Purged> {
         let (id, root, added) = self.history_project(key)?;
         let display = self.display(&root);
@@ -1238,6 +1248,8 @@ impl Supervisor {
         }
         let removed =
             crate::snapshots::purge::remove_server_history(&self.layout.server_home(), &root);
+        // The server's index of the project too (a removed project's, if its removal could not delete it).
+        let index = crate::server_index::remove(&self.layout.server_home(), &root);
         let own = self.history.purge(self, &id);
         let reopen = if added {
             lock(&self.config).project(&id).cloned()
@@ -1247,7 +1259,7 @@ impl Supervisor {
         if let Some(entry) = &reopen {
             self.open_project_as(entry, None);
         }
-        let (Ok(server_folders), Ok(())) = (removed, own) else {
+        let (Ok(server_folders), Ok(server_index), Ok(())) = (removed, index, own) else {
             tracing::warn!("history purge {id}: a folder could not be removed");
             return Err(ChangeError::Failed(
                 "the history could not be removed completely; see `devtab doctor`".into(),
@@ -1266,12 +1278,13 @@ impl Supervisor {
             Some(&id),
             "ok",
             0,
-            Some(json!({"serverFolders": server_folders, "by": if yes && !ctx.browser() { "yes" } else { "confirmed" }})),
+            Some(json!({"serverFolders": server_folders, "serverIndex": server_index, "by": if yes && !ctx.browser() { "yes" } else { "confirmed" }})),
         );
         Ok(Purged {
             id,
             display_path: display,
             server_folders,
+            server_index,
             added,
         })
     }

@@ -398,9 +398,12 @@ Exit codes: 0 done (or already read-only); 1 no such project; 4 the companion is
 ```text
 Removes a project: the browser page no longer sees it. The project's folder is not touched. Its
 local history stays in the companion's state folder, and adding the same folder again gives the
-project its old id back.
+project its old id back. The companion's server closes the project and its index of the project's
+names (for completion and navigation by name) is deleted; the server builds it anew if the project
+is added again.
 
-What changes on this machine: the entry leaves config.toml (its id is remembered for that folder).
+What changes on this machine: the entry leaves config.toml (its id is remembered for that folder);
+server-home/data/index/<key>/ of the project is deleted.
 
 To undo: `devtab add` in the project's folder.
 
@@ -860,8 +863,8 @@ working days and at most 512 MiB per project, 2 GiB for all copies together.
   devtab history exclude   leave paths matching a pattern out of a project's automatic copies
   devtab history include   take such a pattern back
 
-What changes on this machine: `purge` deletes the project's history folders; `exclude` and `include`
-write config.toml.
+What changes on this machine: `purge` deletes the project's history folders and the server's index
+of it; `exclude` and `include` write config.toml.
 
 To undo: `include` takes back an `exclude`; a purge cannot be undone.
 
@@ -889,19 +892,20 @@ confirmed; 4 the companion is not running.
 ### devtab history purge
 
 ```text
-Closes the project in the companion's server, deletes the server's history folder of that project
-and the companion's copies of its files (also the copies kept before the page's writes, and its
-record of gaps), and opens the project again; history starts anew from then. The project's files and
-its git history are not touched, nor is any other folder. A removed project whose id the companion
-remembers can be purged too (by its folder or id); its id is then forgotten.
+Closes the project in the companion's server, deletes the server's history folder of that project,
+the server's index of the project's names and the companion's copies of its files (also the copies
+kept before the page's writes, and its record of gaps), and opens the project again; history starts
+anew from then, and the server builds the index anew. The project's files and its git history are
+not touched, nor is any other folder. A removed project whose id the companion remembers can be
+purged too (by its folder or id); its id is then forgotten.
 
 You type the project's folder name on this terminal to confirm; --yes skips the question (for
 scripts). Without a terminal and without --yes it is refused. The page can ask for the same ("delete
 history"); that needs the companion's window, which this version does not have: the page shows this
 command instead.
 
-What changes on this machine: server-home/data/history/<key>/ of the project and snapshots/<id>/ are
-deleted.
+What changes on this machine: server-home/data/history/<key>/ and server-home/data/index/<key>/ of
+the project and snapshots/<id>/ are deleted.
 
 To undo: it cannot be undone; the versions are gone.
 

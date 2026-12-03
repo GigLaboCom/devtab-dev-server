@@ -15,8 +15,8 @@ working days and at most 512 MiB per project, 2 GiB for all copies together.
   devtab history exclude   leave paths matching a pattern out of a project's automatic copies
   devtab history include   take such a pattern back
 
-What changes on this machine: `purge` deletes the project's history folders; `exclude` and `include`
-write config.toml.
+What changes on this machine: `purge` deletes the project's history folders and the server's index
+of it; `exclude` and `include` write config.toml.
 
 To undo: `include` takes back an `exclude`; a purge cannot be undone.
 

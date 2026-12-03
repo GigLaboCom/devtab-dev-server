@@ -572,6 +572,9 @@ pub struct Purged {
     pub display_path: String,
     /// The server's history folders removed (normally one; none when it had kept nothing).
     pub server_folders: usize,
+    /// Whether the server's index of the project was deleted (false when there was none).
+    #[serde(default)]
+    pub server_index: bool,
     /// Whether the project is still added (it was opened again); false for a removed project, whose id is now
     /// forgotten.
     pub added: bool,
