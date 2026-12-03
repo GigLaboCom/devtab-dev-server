@@ -2,7 +2,8 @@
 Removes a development install on Windows: takes DevTab.Dev out of Explorer's Open With and stops links devtab://
 (`devtab integrate off all`), takes the icon out of the notification area (`devtab menubar off`), stops the
 companion, removes the browsers' host registration (`devtab install-host --remove`), deletes the supervisor's task
-from the Task Scheduler and then the folder \DevTab.Dev when no task is left in it, and removes the binaries. The
+from the Task Scheduler and then the folder \DevTab.Dev when no task is left in it, and removes the binaries, the tray
+program among them (asked to quit first, also when it was started by hand, so that its icon goes with it). The
 state (projects, the server's local history, the journal and logs) stays unless -Purge.
 
   powershell -ExecutionPolicy Bypass -File packaging\uninstall-dev.ps1 [-Purge] [-DryRun]
@@ -27,11 +28,27 @@ if (Test-Path $devtab) {
   Run 'devtab stop' { & $devtab stop }
   Run 'devtab install-host --remove' { & $devtab install-host --remove }
 }
-# Also without devtab (an older install, a half-removed one): the tasks.
+# The tray program that still runs (started by hand, or an install without devtab): asked to quit, its icon with it,
+# else ended, so that its file can be removed.
+$menubar = Join-Path $bin 'devtab-menubar.exe'
+$running = @(Get-Process -Name 'devtab-menubar' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $menubar })
+if ($running.Count -gt 0) {
+  Run 'devtab-menubar --quit' {
+    $quit = Start-Process -FilePath $menubar -ArgumentList '--quit' -Wait -PassThru
+    if ($quit.ExitCode -ne 0) {
+      Get-Process -Name 'devtab-menubar' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $menubar } |
+        ForEach-Object { try { $_.Kill(); $_.WaitForExit(5000) | Out-Null } catch { } }
+    }
+  }
+}
+# Also without devtab (an older install, a half-removed one): the tasks, each ended first.
 foreach ($t in $task, $menubarTask) {
   & schtasks.exe /query /tn $t *> $null
   if ($LASTEXITCODE -eq 0) {
-    Run "schtasks /delete /tn $t /f" { & schtasks.exe /delete /tn $t /f | Out-Null }
+    Run "schtasks /end and /delete /tn $t" {
+      & schtasks.exe /end /tn $t *> $null
+      & schtasks.exe /delete /tn $t /f | Out-Null
+    }
   }
 }
 # The tasks' folder, which schtasks cannot delete: through the Task Scheduler's own COM object, and only when no task

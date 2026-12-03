@@ -84,7 +84,7 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   `devtab init --extension-id <id>`; undo with `packaging\uninstall-dev.ps1` (it also takes the tray icon off and
   deletes the Task Scheduler's folder `\DevTab.Dev` once no task is left in it, through the scheduler's COM object:
   `schtasks` cannot delete a folder). A running program cannot be replaced on Windows: `devtab stop` before
-  `install-dev.ps1` copies a new build, `devtab start` after. The state is in
+  `install-dev.ps1` copies a new build, `devtab start` after (the script itself asks the tray program to quit). The state is in
   `%LOCALAPPDATA%\DevTab.Dev` (`AppData\Local` under the home folder), private by its access list (this user and the
   system, inherited by everything inside) instead of 0700/0600; `devtab-git.exe` is a hard link to `devtab.exe`.
 - The three sockets are unix sockets (`AF_UNIX`, Windows 10 1803 and later) in `run\`, as on the other systems; the
@@ -173,8 +173,11 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   (`devtab menubar on`, from `packaging/taskscheduler/`). Its toasts come under the name GPUI registers once in
   `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`; `devtab menubar off` removes it. The window of New
   Scratch… is a tool window above the others (GPUI's `PopUp`).
-  `packaging/install-dev.ps1` does not build or copy it yet: `devtab menubar on` finds it next to `devtab.exe` in a
-  build's `target\<profile>\`.
+  `packaging/install-dev.ps1` builds it (a run of its own) and copies it into `bin\` unless `-NoMenubar`; a tray
+  program that runs is asked to quit first (`devtab-menubar --quit`, the new build's), else its task is ended, since
+  its file is in use. `packaging\uninstall-dev.ps1` takes it off (`devtab menubar off`), asks one still running to
+  quit (started by hand), and removes it with `bin\`. Without an install, `devtab menubar on` finds it next to
+  `devtab.exe` in a build's `target\<profile>\`.
 - Not on Windows yet: capturing the environment from a login shell (Windows has none; `SHELL`, when set, still names
   one), a gentle stop of a child (a job ends at once: no SIGTERM), Authenticode signing and an installer.
 

@@ -511,6 +511,10 @@
   task, which left its icon in the notification area until the pointer passed over it. The program is now asked to
   quit first (`devtab-menubar --quit`, through a window of its own, without the companion) and takes its icon away;
   the task is ended only when it has not quit within 5 seconds.
+- Windows: `packaging\install-dev.ps1` builds and installs the tray program `devtab-menubar.exe` (`-NoMenubar` leaves
+  it out, as `install-dev.sh --no-menubar` does); a tray program that runs is asked to quit before its file is
+  replaced. `packaging\uninstall-dev.ps1` also asks a tray program started by hand to quit, and ends each task before
+  it deletes it.
 - Fixed (Windows): `devtab integrate on` run again (and the copy `init` makes) forgot the keys the first
   registration created, so `off` left them behind: the note `devtab-registry.txt` is carried into the new copy, and a
   registration adds to it.
