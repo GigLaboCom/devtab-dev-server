@@ -24,6 +24,10 @@
 //! - handles: the ones this process inherited lose their inherit flag at start (the sweep of `devtab-fds`);
 //! - "Open With" and links: the person's classes in the registry (`HKCU\Software\Classes`), then
 //!   `SHChangeNotify(SHCNE_ASSOCCHANGED)` (`integration`).
+//! - its own output: `devtabd` is a program of the Windows subsystem, so the Task Scheduler starts it without a
+//!   console window; from a terminal it attaches to the terminal's console (`AttachConsole`), under the Task
+//!   Scheduler its stderr goes to a file (`SetStdHandle`). Every child it starts gets `CREATE_NO_WINDOW`, else each
+//!   program of the console subsystem among them would open a console window of its own.
 
 #![allow(unsafe_code)]
 
@@ -36,7 +40,8 @@ use std::io;
 use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::os::windows::io::{
-    AsRawHandle as _, AsRawSocket as _, FromRawHandle as _, FromRawSocket as _, OwnedHandle,
+    AsRawHandle as _, AsRawSocket as _, FromRawHandle as _, FromRawSocket as _, IntoRawHandle as _,
+    OwnedHandle,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -59,8 +64,8 @@ use windows_sys::Win32::Security::{
     ACL, ACL_REVISION, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSidSubAuthority,
     GetSidSubAuthorityCount, GetTokenInformation, InitializeAcl,
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
-    TOKEN_USER, TokenIntegrityLevel, TokenIsAppContainer, TokenUser,
-    UNPROTECTED_DACL_SECURITY_INFORMATION,
+    TOKEN_STATISTICS, TOKEN_USER, TokenIntegrityLevel, TokenIsAppContainer, TokenStatistics,
+    TokenUser, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -68,6 +73,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FileAttributeTagInfo, FileCaseSensitiveInfo, GetDiskFreeSpaceExW,
     GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx, GetVolumePathNameW,
+};
+use windows_sys::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE,
+    STD_OUTPUT_HANDLE, SetStdHandle,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -79,6 +88,7 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::SystemServices::{
     FILE_CS_FLAG_CASE_SENSITIVE_DIR, IO_REPARSE_TAG_AF_UNIX, SECURITY_MANDATORY_MEDIUM_RID,
 };
@@ -597,7 +607,14 @@ pub fn group_alive(pgid: i32) -> bool {
 /// of children, the sockets of the companion are made without it, and the ones the supervisor inherited lose it
 /// at start ([`close_inherited_on_exec`]) — so there is nothing to do for one child. A handle another library makes
 /// inheritable on purpose would still pass: none of the companion's does.
-pub fn pass_only_standard_descriptors(_command: &mut Command) {}
+///
+/// The child also gets no console window (`CREATE_NO_WINDOW`): the supervisor is a program of the Windows subsystem,
+/// with no console to share, and a program of the console subsystem it started would otherwise open a window of its
+/// own on the person's desktop. ([`spawn`] sets its own flags, this one among them.)
+pub fn pass_only_standard_descriptors(command: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
 
 /// Clears the inherit flag of every handle this process inherited (from the Task Scheduler, a terminal, a test
 /// runner): none is passed on to a child. Called first thing at start.
@@ -738,6 +755,131 @@ pub fn started_by_service_manager() -> bool {
 
 /// The system's name in `welcome.platform`.
 pub const PLATFORM: &str = "windows";
+
+// ---------------------------------------------------------------------------------------------------------------
+// The supervisor's own console.
+
+/// Whether a standard handle is missing: a program of the Windows subsystem started without one.
+fn std_missing(which: STD_HANDLE) -> bool {
+    // SAFETY: plain call; the handle is only compared.
+    let handle = unsafe { GetStdHandle(which) };
+    handle.is_null() || handle == INVALID_HANDLE_VALUE
+}
+
+/// `devtabd` is a program of the Windows subsystem (`main.rs`): the Task Scheduler starts it in the person's session
+/// without a console window, which a program of the console subsystem would get and keep open as long as it runs
+/// (closing it would end the companion). Such a program has no standard output or error of its own. Started from a
+/// terminal without them, it attaches to the terminal's console (never makes one), so that `devtabd --foreground`,
+/// `--help` and its errors are printed there; handles its parent gave it (a program's pipes: the tests, a pipe in
+/// PowerShell) are kept. Returns `false` when stderr is still missing: no parent console (the Task Scheduler), and
+/// then [`stderr_to_log`] gives it a file.
+pub fn attach_console() -> bool {
+    let wanted: Vec<STD_HANDLE> = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        .into_iter()
+        .filter(|&h| std_missing(h))
+        .collect();
+    if wanted.is_empty() {
+        return true;
+    }
+    // SAFETY: plain call; it fails when the parent has no console (the Task Scheduler), and then nothing changes.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+        return false;
+    }
+    for which in wanted {
+        if !std_missing(which) {
+            continue;
+        }
+        let Ok(out) = OpenOptions::new().read(true).write(true).open("CONOUT$") else {
+            continue;
+        };
+        let out = out.into_raw_handle();
+        // SAFETY: a handle this process just opened; the process's standard handles keep it until the process ends.
+        if unsafe { SetStdHandle(which, out) } == 0 {
+            // SAFETY: still owned here: the call above did not take it.
+            drop(unsafe { OwnedHandle::from_raw_handle(out) });
+        }
+    }
+    !std_missing(STD_ERROR_HANDLE)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A stop the person asked for.
+
+/// The sign-in this process runs in: the id of its logon session (the token's `AuthenticationId`, unique until the
+/// system starts again) and when the system started, in seconds since the epoch (to tell two starts apart).
+fn sign_in() -> Option<(u64, u64)> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of this process and a writable handle.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+        return None;
+    }
+    let token = owned(token)?;
+    let stats = token_info(token.as_raw_handle(), TokenStatistics)?;
+    // SAFETY: the buffer holds a `TOKEN_STATISTICS` the call wrote (its size checked by the call), aligned by its
+    // `u64`s.
+    let id = unsafe { (*stats.as_ptr().cast::<TOKEN_STATISTICS>()).AuthenticationId };
+    let session = (u64::from(id.HighPart.cast_unsigned()) << 32) | u64::from(id.LowPart);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    // SAFETY: plain call.
+    let up = unsafe { GetTickCount64() } / 1000;
+    Some((session, now.saturating_sub(up)))
+}
+
+/// Whether the text of a stop marker names the sign-in `(session, boot)`: the same logon session of the same start of
+/// the system (its time as two readings of the clock give it, within half a minute).
+fn same_sign_in(text: &str, (session, boot): (u64, u64)) -> bool {
+    let mut words = text.split_whitespace();
+    let marked = words.next().and_then(|w| u64::from_str_radix(w, 16).ok());
+    let booted = words.next().and_then(|w| w.parse::<u64>().ok());
+    marked == Some(session) && booted.is_some_and(|b| b.abs_diff(boot) <= 30)
+}
+
+/// A stop the person asked for (`devtab stop`, the menu bar's Quit): the file `marker` names this sign-in. Every
+/// minute the Task Scheduler starts the supervisor when it is not running (its task's repetition: Windows's
+/// `KeepAlive`), which must not undo such a stop — launchd and systemd do not start a clean exit again either.
+pub fn note_stopped(marker: &Path) {
+    if let Some((session, boot)) = sign_in() {
+        let _ = std::fs::write(marker, format!("{session:x} {boot}\n"));
+    }
+}
+
+/// Whether this process ends at once, before anything else: the Task Scheduler started it (a repetition of its task)
+/// while the person's stop of this sign-in holds. Any other start ends that stop: by hand, from a terminal, or the
+/// task after a new sign-in; `devtab start`, `devtab init` and the relay remove the file before they ask the Task
+/// Scheduler.
+pub fn stays_stopped(marker: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(marker) else {
+        return false;
+    };
+    let holds =
+        started_by_service_manager() && sign_in().is_some_and(|now| same_sign_in(&text, now));
+    if !holds {
+        let _ = std::fs::remove_file(marker);
+    }
+    holds
+}
+
+/// Started by the Task Scheduler, with no console to attach to: the supervisor's stderr is appended to `log` (in the
+/// private state folder, `logs\devtabd.stderr.log`), what launchd's `StandardErrorPath` and systemd's
+/// `StandardError=append:` do on the other systems. The standard library looks the handle up at every write, so this
+/// holds for every line after it; nothing happens when the file cannot be opened.
+pub fn stderr_to_log(log: &Path) {
+    if let Some(parent) = log.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let Ok(file) = OpenOptions::new().create(true).append(true).open(log) else {
+        return;
+    };
+    let handle = file.into_raw_handle();
+    // SAFETY: an open file handle this process owns; it stays open for the life of the process as its stderr.
+    if unsafe { SetStdHandle(STD_ERROR_HANDLE, handle) } == 0 {
+        // SAFETY: still owned here: the call above did not take it.
+        drop(unsafe { OwnedHandle::from_raw_handle(handle) });
+    }
+}
 
 /// The Recycle Bin: the shell's `IFileOperation` with a progress sink that refuses, before anything is touched, an
 /// item the bin cannot take — the shell would delete it for good without asking (`recycle`).
@@ -1522,6 +1664,8 @@ pub mod browsers {
 /// and its own folder as the current one; the supervisor does not wait for it (a thread reaps it). It is not put in
 /// a job of the supervisor's: the browser outlives it (it leaves a job the supervisor runs in, when that job lets
 /// it). A browser already running takes the command line over and the started process exits at once.
+/// `CREATE_NO_WINDOW`, which Windows ignores for a program with windows of its own (every browser), is there for
+/// every child of the supervisor alike.
 pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
     use std::os::windows::process::CommandExt as _;
     let start = |flags: u32| {
@@ -1535,12 +1679,13 @@ pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
             .creation_flags(flags)
             .spawn()
     };
-    let mut child = match start(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB) {
-        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED.cast_signed()) => {
-            start(CREATE_NEW_PROCESS_GROUP)?
-        }
-        other => other?,
-    };
+    let mut child =
+        match start(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW) {
+            Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED.cast_signed()) => {
+                start(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)?
+            }
+            other => other?,
+        };
     let pid = child.id();
     let _ = std::thread::Builder::new()
         .name("browser-reaper".into())
@@ -1801,6 +1946,42 @@ mod tests {
             me
         ));
         assert!(!private_list("D:", me));
+    }
+
+    #[test]
+    fn a_stop_holds_for_the_sign_in_it_names_only() {
+        let now = (0x1_0000_2a3b_u64, 1_800_000_000_u64);
+        assert!(same_sign_in("100002a3b 1800000000\n", now));
+        // Two readings of the clock: the start of the system within half a minute.
+        assert!(same_sign_in("100002a3b 1799999975", now));
+        assert!(same_sign_in("100002a3b 1800000030", now));
+        // Another sign-in, another start of the system, a file that says nothing.
+        assert!(!same_sign_in("100002a3c 1800000000", now));
+        assert!(!same_sign_in("100002a3b 1800000031", now));
+        assert!(!same_sign_in("100002a3b", now));
+        assert!(!same_sign_in("", now));
+        assert!(!same_sign_in("zz 1800000000", now));
+        // This process's own sign-in reads back as itself.
+        let mine = sign_in().unwrap();
+        assert!(same_sign_in(
+            &format!("{:x} {}", mine.0, mine.1),
+            sign_in().unwrap()
+        ));
+    }
+
+    #[test]
+    fn a_stop_marker_never_holds_a_start_by_anything_but_the_task_scheduler() {
+        let dir = std::env::temp_dir().join(format!("devtab-stopped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("stopped");
+        assert!(!stays_stopped(&marker));
+        note_stopped(&marker);
+        assert!(marker.is_file());
+        // The test runner started this process, not the Task Scheduler: the stop is over, the file gone.
+        assert!(!stays_stopped(&marker));
+        assert!(!marker.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

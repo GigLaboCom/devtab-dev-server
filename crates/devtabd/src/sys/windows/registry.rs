@@ -7,13 +7,15 @@
 //!   each type the item lists, a value `DevTab.Dev.Open` under `.<type>\OpenWithProgids`;
 //! - links: the scheme's key `devtab` (`URL Protocol`, `shell\open\command` = `"…\devtab-open.exe" --url -- "%1"`).
 //!
-//! The keys a registration had to create (a type nobody had registered yet) are written to the item's
-//! `devtab-registry.txt`; `off` removes the companion's own trees and values, then each of those keys left empty.
+//! The keys a registration had to create (a type nobody had registered yet, `Applications` when no program had an
+//! entry there) are written to the item's `devtab-registry.txt`; `off` removes the companion's own trees and values,
+//! then each of those keys left empty — never a key it did not create, never one that holds anything.
 //! Then `SHChangeNotify(SHCNE_ASSOCCHANGED)` tells Explorer. Only a release build uses it; no test, and no
 //! development pass, writes the real registry.
 
 use super::integration::{DESCRIPTION, LINK_ID, OPEN_WITH_ID, described, helper_in, item_id};
 use super::wide;
+use devtab_companion_api::platform::canonicalize;
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
@@ -32,7 +34,8 @@ pub struct Classes;
 const CLASSES: &str = r"Software\Classes";
 /// The companion's `ProgID` for "Open With".
 pub const PROG_ID: &str = "DevTab.Dev.Open";
-/// The application's own entry.
+/// The folder of the applications' own entries, and the companion's.
+const APPLICATIONS: &str = "Applications";
 const APPLICATION: &str = r"Applications\devtab-open.exe";
 /// The keys a registration created, inside the item.
 const CREATED: &str = "devtab-registry.txt";
@@ -254,10 +257,34 @@ fn command_line(exe: &Path, flag: &str) -> io::Result<String> {
     Ok(format!("\"{exe}\" {flag} -- \"%1\""))
 }
 
+/// The program a command line of the registry starts: its first argument, in quotes or up to the first space.
+fn program_of(command: &str) -> Option<&str> {
+    let command = command.trim_start();
+    let program = match command.strip_prefix('"') {
+        Some(rest) => rest.split_once('"')?.0,
+        None => command.split([' ', '\t']).next()?,
+    };
+    (!program.is_empty()).then_some(program)
+}
+
+/// Whether the program path `program` names the file `exe`, as Windows compares paths: without regard to case, `/`
+/// as `\`; when the text differs and both exist, by their canonical form (`..`, a short 8.3 name).
+fn same_program(program: &str, exe: &Path) -> bool {
+    let plain = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    if plain(Path::new(program)) == plain(exe) {
+        return true;
+    }
+    match (canonicalize(program), canonicalize(exe)) {
+        (Ok(a), Ok(b)) => plain(&a) == plain(&b),
+        _ => false,
+    }
+}
+
 /// Whether a command line of the registry starts the helper `exe`.
-fn names(command: Option<String>, exe: &Path) -> bool {
-    let quoted = format!("\"{}\"", exe.display()).to_lowercase();
-    command.is_some_and(|c| c.to_lowercase().starts_with(&quoted))
+fn names(command: Option<&str>, exe: &Path) -> bool {
+    command
+        .and_then(program_of)
+        .is_some_and(|program| same_program(program, exe))
 }
 
 fn scheme_key() -> String {
@@ -315,6 +342,8 @@ impl crate::sys::Registrar for Classes {
                     &command,
                 )?;
                 let app = format!(r"{CLASSES}\{APPLICATION}");
+                // Made on the way when no program had an entry there yet: then `off` removes it once empty.
+                make(format!(r"{CLASSES}\{APPLICATIONS}"))?;
                 set_string(&make(app.clone())?, Some("FriendlyAppName"), SHOWN)?;
                 make(format!(r"{app}\shell"))?;
                 make(format!(r"{app}\shell\open"))?;
@@ -339,7 +368,8 @@ impl crate::sys::Registrar for Classes {
             Some(LINK_ID) => {
                 let base = scheme_key();
                 if names(
-                    default_of(HKEY_CURRENT_USER, &format!(r"{base}\shell\open\command")),
+                    default_of(HKEY_CURRENT_USER, &format!(r"{base}\shell\open\command"))
+                        .as_deref(),
                     &exe,
                 ) {
                     delete_tree(&base)?;
@@ -348,14 +378,15 @@ impl crate::sys::Registrar for Classes {
             Some(OPEN_WITH_ID) => {
                 let prog = format!(r"{CLASSES}\{PROG_ID}");
                 if names(
-                    default_of(HKEY_CURRENT_USER, &format!(r"{prog}\shell\open\command")),
+                    default_of(HKEY_CURRENT_USER, &format!(r"{prog}\shell\open\command"))
+                        .as_deref(),
                     &exe,
                 ) {
                     delete_tree(&prog)?;
                 }
                 let app = format!(r"{CLASSES}\{APPLICATION}");
                 if names(
-                    default_of(HKEY_CURRENT_USER, &format!(r"{app}\shell\open\command")),
+                    default_of(HKEY_CURRENT_USER, &format!(r"{app}\shell\open\command")).as_deref(),
                     &exe,
                 ) {
                     delete_tree(&app)?;
@@ -384,7 +415,16 @@ impl crate::sys::Registrar for Classes {
             OPEN_WITH_ID => format!(r"{CLASSES}\{PROG_ID}\shell\open\command"),
             _ => return None,
         };
-        Some(names(default_of(HKEY_CURRENT_USER, &command), &exe))
+        Some(names(
+            default_of(HKEY_CURRENT_USER, &command).as_deref(),
+            &exe,
+        ))
+    }
+
+    /// A handler is a command line: the companion's own when it starts the helper of `item` (the item `devtab
+    /// integrate on url` placed), whatever the case of its path or its separators.
+    fn is_own_handler(&self, handler: &str, item: &Path, _id: &str) -> bool {
+        names(Some(handler), &helper_in(item))
     }
 
     /// The command lines that claim the scheme, the person's and the machine's (Windows keeps one each).
@@ -419,12 +459,72 @@ mod tests {
             line,
             r#""C:\h\a b\AppData\Local\Programs\DevTab.Dev\DevTab.Dev Open\devtab-open.exe" --file -- "%1""#
         );
-        assert!(names(Some(line.to_uppercase()), exe));
+        assert!(names(Some(&line.to_uppercase()), exe));
         assert!(!names(
-            Some(r#""C:\other\devtab-open.exe" --file -- "%1""#.into()),
+            Some(r#""C:\other\devtab-open.exe" --file -- "%1""#),
             exe
         ));
         assert!(command_line(Path::new(r#"C:\a"b\devtab-open.exe"#), "--url").is_err());
+    }
+
+    #[test]
+    fn the_companion_s_own_link_registration_is_known_by_the_helper_its_command_starts() {
+        use crate::sys::Registrar as _;
+        let item = Path::new(r"C:\Users\a b\AppData\Local\Programs\DevTab.Dev\DevTab.Dev Link");
+        let ours = command_line(&helper_in(item), "--url").unwrap();
+        let classes = Classes;
+        assert!(classes.is_own_handler(&ours, item, LINK_ID));
+        // Windows compares paths without regard to case and takes `/` for `\`.
+        assert!(classes.is_own_handler(&ours.to_uppercase(), item, LINK_ID));
+        assert!(classes.is_own_handler(
+            r#""C:/Users/a b/AppData/Local/Programs/DevTab.Dev/DevTab.Dev Link/devtab-open.exe" "%1""#,
+            item,
+            LINK_ID
+        ));
+        // Another program, another copy of the helper, a longer name, the bundle identifier of macOS: not ours.
+        for other in [
+            r#""C:\Program Files\Other\other.exe" "%1""#,
+            r#""C:\Users\a b\Downloads\DevTab.Dev Link\devtab-open.exe" --url -- "%1""#,
+            r#""C:\Users\a b\AppData\Local\Programs\DevTab.Dev\DevTab.Dev Link\devtab-open.exe.old" "%1""#,
+            "dev.devtab.link",
+            r#""C:\Users\a b\AppData\Local\Programs\DevTab.Dev\DevTab.Dev Link\devtab-open.exe"#,
+            "",
+        ] {
+            assert!(!classes.is_own_handler(other, item, LINK_ID), "{other}");
+        }
+        // Without quotes: the first argument, up to a space.
+        assert_eq!(program_of(r"C:\bin\open.exe %1"), Some(r"C:\bin\open.exe"));
+        assert_eq!(
+            program_of(r#"  "C:\a b\o.exe" "%1""#),
+            Some(r"C:\a b\o.exe")
+        );
+        assert_eq!(program_of(r#""" "%1""#), None);
+    }
+
+    #[test]
+    fn a_path_that_differs_in_text_names_the_helper_when_both_are_the_same_file() {
+        let dir = std::env::temp_dir().join(format!("devtab-registry-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("item")).unwrap();
+        let exe = dir.join("item").join("devtab-open.exe");
+        std::fs::write(&exe, "").unwrap();
+        let roundabout = dir
+            .join("item")
+            .join("..")
+            .join("item")
+            .join("devtab-open.exe");
+        assert!(names(
+            Some(&format!("\"{}\" --url -- \"%1\"", roundabout.display())),
+            &exe
+        ));
+        // A file that is not there is never the helper.
+        let missing = dir
+            .join("other")
+            .join("..")
+            .join("item")
+            .join("missing.exe");
+        assert!(!names(Some(&format!("\"{}\"", missing.display())), &exe));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The person's classes, exported by the system's `reg.exe` (the whole branch, as text).

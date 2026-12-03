@@ -4,7 +4,7 @@
 
 use crate::win32;
 use devtab_companion_api::menubar::Hotkey;
-use gpui::{App, WindowKind};
+use gpui::{App, Window, WindowKind};
 use muda::accelerator::Accelerator;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -101,6 +101,12 @@ pub fn menu_item(label: &str, hint: Option<Hotkey>) -> (String, Option<Accelerat
         Some(h) => (format!("{label}\t{}", h.symbols()), None),
         None => (label.to_owned(), None),
     }
+}
+
+/// Whether the keyboard has really left the window when GPUI says it has: always (`RegisterHotKey` takes no keyboard
+/// from the window that has it).
+pub fn keyboard_left(_window: &Window) -> bool {
+    true
 }
 
 #[cfg(test)]

@@ -1791,7 +1791,8 @@ lists them as browser.notify). Running `devtab init` again turns the icon back o
 
 What changes on this machine: the agent's file is removed (macOS: ~/Library/LaunchAgents/dev.devtab.menubar.plist; \
 Linux: ~/.config/systemd/user/dev.devtab.menubar.service; Windows: the task and its definition, and \
-HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar).
+HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar, with AppUserModelId itself when the program made it \
+and it is left empty).
 
 To undo: `devtab menubar on`.";
 

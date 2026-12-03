@@ -165,10 +165,10 @@ wants — so it is kept apart and bounded:
 
 Each log rotates at `rotate_at` and keeps `keep` rotated files (`browser.log` by its own budget, above); after a rotation, while the folder holds more than
 `max_total`, the oldest rotated file of any log there is deleted. `devtabd.stderr.log` holds what `devtabd` wrote to
-its stderr under launchd before its log started (a panic at start): it is emptied when `devtabd` starts once it
-holds more than 1 MiB. `devtab-menubar.stderr.log` holds what the menu bar program wrote to its stderr (a
-notification it could not post, for one); `devtab menubar on` creates it 0600. `devtab log clear` empties both
-files instead of deleting them, as launchd keeps them open. At `debug`, the server may write a lot: the budget keeps the folder bounded either way.
+its stderr under launchd (systemd on Linux, the Task Scheduler on Windows) before its log started (a panic at start):
+it is emptied when `devtabd` starts once it holds more than 1 MiB. `devtab-menubar.stderr.log` holds what the menu
+bar program wrote to its stderr (a notification it could not post, for one); `devtab menubar on` creates it 0600.
+`devtab log clear` empties both files instead of deleting them, as launchd keeps them open. At `debug`, the server may write a lot: the budget keeps the folder bounded either way.
 
 ```sh
 devtab log clear           # deletes the logs (asks first; --yes for scripts); the journal stays

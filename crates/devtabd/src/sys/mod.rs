@@ -31,6 +31,8 @@
 //! | `MetadataExt`, `file_id`, `file_id_of`, `runs_as_hook`, `TEMP_VARIABLES`, `DEFAULT_TEMP`, `mtime_parts`, `writable_by_me`, `keep_permissions`, `set_mode`, `mode_of`, `is_executable`, `executable_name` | about one file: its identity (volume, number), when it changed, whether the person may write it, its permission bits, whether it runs |
 //! | `make_private_dir`, `make_private_file`, `privacy_mode`, `open_private`, `create_dir_with_mode` | files and folders only this user may open (0700 / 0600; on Windows a private access list the state folder's files inherit) |
 //! | `started_by_service_manager`, `random_bytes`, `symlink_file`, `symlink_dir` | whether the service manager started the supervisor; the system's random bytes; symlinks for tests and fixtures |
+//! | `note_stopped`, `stays_stopped` | a stop the person asked for, which the service manager must not undo (on Windows the task's repetition; launchd and systemd do not start a clean exit again) |
+//! | `attach_console`, `stderr_to_log` (Windows only) | where the supervisor's own output goes: it is a program of the Windows subsystem, with no console window; a terminal's console when started from one, else its stderr into `logs\devtabd.stderr.log` |
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 compile_error!(
@@ -52,7 +54,7 @@ use windows as imp;
 #[cfg(target_os = "windows")]
 mod mailbox;
 #[cfg(target_os = "windows")]
-pub use windows::started_by_service_manager;
+pub use windows::{attach_console, started_by_service_manager, stderr_to_log};
 
 #[cfg(unix)]
 mod unix;
@@ -65,8 +67,8 @@ pub use each::{
     DEFAULT_TEMP, MetadataExt, PATH_SEPARATOR, TEMP_VARIABLES, UnixListener, UnixStream,
     bind_socket, create_dir_with_mode, end_refused, executable_name, file_id, file_id_of,
     is_executable, is_socket, keep_permissions, make_private_dir, make_private_file, mode_of,
-    mtime_parts, open_private, owner_uid, privacy_mode, random_bytes, runs_as_hook, set_mode,
-    spawn, symlink_dir, symlink_file, writable_by_me,
+    mtime_parts, note_stopped, open_private, owner_uid, privacy_mode, random_bytes, runs_as_hook,
+    set_mode, spawn, stays_stopped, symlink_dir, symlink_file, writable_by_me,
 };
 #[cfg(target_os = "macos")]
 use macos as imp;
@@ -184,10 +186,17 @@ pub trait Registrar: Send + Sync {
     fn unregister(&self, item: &Path) -> std::io::Result<()>;
     /// `None` when it cannot tell.
     fn known(&self, item: &Path) -> Option<bool>;
-    /// The bundle identifiers of every application the system lists for a URL scheme; `None` when it cannot tell
-    /// (the default).
+    /// Every application the system lists for a URL scheme, as the system names it (macOS: bundle identifiers;
+    /// Linux: desktop file ids; Windows: the command lines of the person's and the machine's registration); `None`
+    /// when it cannot tell (the default).
     fn scheme_handlers(&self, _scheme: &str) -> Option<Vec<String>> {
         None
+    }
+    /// Whether `handler`, one of [`Registrar::scheme_handlers`], is the companion's own registration: the item `item`,
+    /// which declares `id`. By default the name is the identifier (macOS's bundle identifier); Windows names a
+    /// handler by its command line, so there it is the helper of `item` that the command starts.
+    fn is_own_handler(&self, handler: &str, _item: &Path, id: &str) -> bool {
+        handler.eq_ignore_ascii_case(id)
     }
 }
 

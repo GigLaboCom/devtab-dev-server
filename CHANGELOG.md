@@ -470,3 +470,30 @@
   …`) instead of directly, so that macOS charges the privacy questions of its session (camera, microphone, Downloads)
   to the browser and not to `devtabd`; a running browser still gets the command line directly. A debug build starts
   the executable directly unless `DEVTAB_OPENER` names a stand-in for `open`.
+- **Windows: `devtabd` shows no console window.** It is a program of the Windows subsystem now: the Task Scheduler's
+  task no longer leaves an empty console window on the desktop, whose closing stopped the companion. From a terminal
+  `devtabd --foreground` writes to the terminal (the shell does not wait for it: `start /wait`, `Start-Process -Wait
+  -NoNewWindow`); started by the task, its stderr goes to `logs\devtabd.stderr.log`. Every program it starts gets no
+  console window either (git, the hooks, `devtab-git` through the server), nor does `schtasks` started by the relay or
+  by the helper of "Open With".
+- **Windows: the companion comes back when it ends unasked.** The Task Scheduler's `RestartOnFailure` only retries a
+  start that failed, so the task `\DevTab.Dev\dev.devtab.companion` also starts every minute (dropped while
+  `devtabd` runs): killed, crashed or ended by a failed server, it is back within a minute, as launchd's `KeepAlive`
+  and systemd's `Restart=on-failure` bring it back. `devtab stop` and the tray's Quit still hold until `devtab start`,
+  the relay or the next sign-in (the supervisor writes `run\stopped`). A task registered before keeps its old
+  definition until it is removed and `devtab init` runs again.
+- Fixed (Windows): `devtab integrate status` and `devtab doctor` called the companion's own `devtab://` registration
+  "another application": Windows names a scheme's handlers by command lines, which are now compared by the helper they
+  start (case and separators aside), not with the identifier macOS uses.
+- Fixed (Windows): removing leaves no empty keys or folder behind: `devtab integrate off` removes
+  `HKCU\Software\Classes\Applications` when its registration created it and it is left empty, `devtab install-host
+  --remove` a browser's `NativeMessagingHosts` likewise (recorded in `host.toml` as `registry_created`), and
+  `packaging\uninstall-dev.ps1` takes the tray off (`devtab menubar off`) and deletes the Task Scheduler's folder
+  `\DevTab.Dev` once no task is left in it. Nothing that holds anything, or that was there before, is deleted.
+- Fixed (Windows): `devtab menubar off` deleted the task but left the program running, its icon in the notification
+  area (and `devtab-menubar.exe` in use, so the uninstall could not delete it): the task's program is ended first.
+  It also removes `HKCU\Software\Classes\AppUserModelId` when the program made it for its notifications' name (no
+  program had one there when `devtab menubar on` ran) and it is left empty.
+- Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
+  program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
+  keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.

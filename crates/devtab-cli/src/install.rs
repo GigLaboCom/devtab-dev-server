@@ -336,6 +336,33 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
+    fn the_companion_s_task_starts_at_sign_in_and_every_minute_it_is_not_running() {
+        let layout = Layout::for_home(Path::new(r"C:\Users\a&b"));
+        let t = plist(
+            &layout,
+            Path::new(r"C:\Users\a&b\AppData\Local\DevTab.Dev\bin\devtabd.exe"),
+        );
+        assert!(
+            t.contains(
+                r"<Command>C:\Users\a&amp;b\AppData\Local\DevTab.Dev\bin\devtabd.exe</Command>"
+            ),
+            "{t}"
+        );
+        assert!(t.contains(r"<URI>\DevTab.Dev\dev.devtab.companion</URI>"));
+        assert!(t.contains("<LogonTrigger>"));
+        // The keep-alive: a start every minute, dropped while one runs.
+        assert!(t.contains("<TimeTrigger>"));
+        assert!(t.contains("<Interval>PT1M</Interval>"));
+        assert!(t.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
+        assert!(t.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        // In the person's session (the browser it starts is on their desktop), never a service's session 0.
+        assert!(t.contains("<LogonType>InteractiveToken</LogonType>"));
+        assert!(!t.contains('@'));
+        assert!(!t.contains("<?xml"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
     fn the_menu_bar_task_starts_the_program_at_sign_in_once_without_a_time_limit_and_escapes_it() {
         let layout = Layout::for_home(Path::new(r"C:\Users\a&b"));
         let program = layout

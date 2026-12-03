@@ -2051,6 +2051,7 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         // launchd would create the file of the supervisor's stderr world-readable.
         let _ = prepare_stderr_log(layout);
         let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path);
+        end_stop(layout);
         if launchctl_status(layout) == Some(true) {
             println!("   already loaded in {SERVICE_MANAGER_NAME}");
         } else if run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)? {
@@ -2354,6 +2355,13 @@ fn start_menu_bar(layout: &Layout, uid: u32) {
     }
 }
 
+/// Before the service manager is asked to start the supervisor on purpose: a stop the person asked for is over. The
+/// file `devtab stop` left (`Layout::stop_marker`) keeps the Task Scheduler's repetition from starting the supervisor
+/// again on Windows, and the supervisor would end at once while it is there.
+fn end_stop(layout: &Layout) {
+    let _ = std::fs::remove_file(layout.stop_marker());
+}
+
 fn start(layout: &Layout) -> Done {
     if admin(layout, &AdminRequest::Status).is_ok() {
         println!("The companion is already running.");
@@ -2363,6 +2371,7 @@ fn start(layout: &Layout) -> Done {
         return Ok(());
     }
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
+    end_stop(layout);
     if !run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))? {
         return Err(fail(
             EXIT_FAILED,
@@ -2438,6 +2447,10 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     println!("   wrote {}", layout.display(&path));
     // launchd would create the file of the program's stderr world-readable; `devtab doctor` names such a log.
     let _ = prepare_menu_bar_stderr_log(layout);
+    // Before the program runs: it makes the key of its notifications' name, and the one above it when no program
+    // had a name there.
+    #[cfg(windows)]
+    crate::windows::note_app_user_model_ids(&crate::windows::app_user_model_ids_note(layout));
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
         run_service(uid, ServiceAction::Restart, MENU_BAR_LAUNCHD_LABEL, &path)?;
         println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
@@ -2474,7 +2487,10 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
     let loaded = launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true);
     let there = path.is_file();
     #[cfg(windows)]
-    crate::windows::remove_app_user_model_id(dry_run);
+    crate::windows::remove_app_user_model_id(
+        dry_run,
+        &crate::windows::app_user_model_ids_note(layout),
+    );
     if !loaded && !there {
         println!("The menu bar program is off already.");
         return Ok(());

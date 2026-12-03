@@ -582,6 +582,7 @@ impl Supervisor {
         };
         let (place, present, known) = shown_item(OPEN_WITH);
         let (url_place, url_present, url_known) = shown_item(LINK);
+        let link_item = self.placed_item(&roots, LINK);
         IntegrationShown {
             when_closed,
             open_with: OpenWithShown {
@@ -601,9 +602,10 @@ impl Supervisor {
                 place: url_place,
                 present: url_present,
                 known: url_known,
-                other_handlers: registrar.scheme_handlers(LINK_SCHEME).map(|ids| {
-                    ids.into_iter()
-                        .filter(|id| !id.eq_ignore_ascii_case(LINK.id))
+                other_handlers: registrar.scheme_handlers(LINK_SCHEME).map(|handlers| {
+                    handlers
+                        .into_iter()
+                        .filter(|h| !registrar.is_own_handler(h, &link_item, LINK.id))
                         .collect()
                 }),
                 outside: url.outside,

@@ -57,11 +57,13 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   `sys::Registrar`); the helper's application bundles: `packaging/app/open/`, `packaging/app/link/` and `crates/devtab-open/src/cocoa.rs`; the menu bar program's: `packaging/app/menubar/`, `crates/devtab-menubar/src/cocoa.rs`, `crates/devtab-menubar/src/win32.rs` and the GPUI side's `crates/devtab-menubar/src/app/system/` (one file per system); paths, the launchd agent and the browsers' host
   manifests: `crates/devtab-companion-api/src/platform/`; the sweep of descriptors: `crates/devtab-fds/src/`. Nothing outside them names a system's paths or calls. Linux and Windows come later
   as new implementation files (D41).
-- **`unsafe` lives in `crates/devtabd/src/sys/macos.rs`, in the helper's Cocoa module
-  `crates/devtab-open/src/cocoa.rs`, in the menu bar program's `crates/devtab-menubar/src/cocoa.rs` (macOS) and
-  `crates/devtab-menubar/src/win32.rs` (Windows) and in the sweep of descriptors `crates/devtab-fds/src/macos.rs`
-  only** (the
-  sweep is shared by `devtabd`'s children and `devtab-git`, so it has one place); every other crate and module forbids it.
+- **`unsafe` lives in the supervisor's system files `crates/devtabd/src/sys/macos.rs`, `sys/linux.rs` and
+  `sys/windows.rs` (with its modules `sys/windows/registry.rs` and `sys/windows/recycle.rs`; on Windows also the
+  supervisor's own console, its stderr and the sign-in a stop names), in the helper's Cocoa module
+  `crates/devtab-open/src/cocoa.rs` and its Windows module `crates/devtab-open/src/windows.rs`, in the menu bar
+  program's `crates/devtab-menubar/src/cocoa.rs` (macOS) and `crates/devtab-menubar/src/win32.rs` (Windows) and in
+  the sweep of descriptors `crates/devtab-fds/src/{macos,linux,windows}.rs` only** (the sweep is shared by
+  `devtabd`'s children and `devtab-git`, so it has one place); every other crate and module forbids it.
 - **The menu bar program is no more than `devtab`.** It reaches the supervisor only through `admin.sock`, with
   requests `devtab` has too (`menu-bar` is read-only and not journaled), answers no confirmation, and shows no
   project's name and no path but the scratches' folder in its settings window (`scratch-dir`, as `devtab scratch

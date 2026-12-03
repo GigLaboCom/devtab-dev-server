@@ -165,7 +165,7 @@ The same program, `devtab-menubar`, with the same menu, Settings window and shor
 | Open Logs Folder | in the file manager | in Explorer |
 | The window of New Scratch… | a normal window on the main display, placed and focused by the window manager (on Wayland by its rules) | a tool window above the others, with the keyboard once the shortcut or the menu was used |
 | About | the program's own small window | the same |
-| Notifications | the desktop's notifications, as "DevTab.Dev" (GNOME lists them under "Unknown": it names a sender only from an installed desktop entry) | toasts, as "DevTab.Dev"; Windows keeps that name in `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`, written the first time, removed by `devtab menubar off` |
+| Notifications | the desktop's notifications, as "DevTab.Dev" (GNOME lists them under "Unknown": it names a sender only from an installed desktop entry) | toasts, as "DevTab.Dev"; Windows keeps that name in `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`, written the first time, removed by `devtab menubar off` (with `AppUserModelId` itself when no program had a name there before and none has now) |
 | At login | the systemd user unit `~/.config/systemd/user/dev.devtab.menubar.service`, with the graphical session | the task `\DevTab.Dev\dev.devtab.menubar` of the Task Scheduler, at sign-in; its stderr goes to `logs\devtab-menubar.stderr.log` |
 | Its settings file | `~/.local/share/devtab/menubar.toml` | `%LOCALAPPDATA%\DevTab.Dev\menubar.toml` |
 

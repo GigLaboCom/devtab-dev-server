@@ -32,6 +32,41 @@ fn reg(args: &[&str]) -> Result<bool, Fail> {
         .map_err(|e| fail(EXIT_FAILED, format!("reg.exe cannot be run: {e}")))
 }
 
+/// The keys between `HKCU\Software` and `key` (outermost first, `key` itself not among them):
+/// `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\dev.devtab.companion` has `HKCU\Software\Microsoft`,
+/// `HKCU\Software\Microsoft\Edge` and `…\NativeMessagingHosts`.
+fn parents(key: &str) -> Vec<String> {
+    let Some(rest) = key.strip_prefix(r"HKCU\Software\") else {
+        return Vec::new();
+    };
+    let parts: Vec<&str> = rest.split('\\').collect();
+    (1..parts.len())
+        .map(|n| format!(r"HKCU\Software\{}", parts[..n].join("\\")))
+        .collect()
+}
+
+/// Whether `reg query` lists nothing in a key: neither a value (an indented line) nor a subkey (a line naming a key
+/// below it), only the key itself.
+fn lists_nothing(key: &str, listed: &str) -> bool {
+    let full = key.replacen("HKCU\\", "HKEY_CURRENT_USER\\", 1);
+    listed
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .all(|l| l.trim_end().eq_ignore_ascii_case(&full))
+}
+
+/// Whether the key `key` is there and holds nothing.
+fn is_empty(key: &str) -> bool {
+    std::process::Command::new(reg_exe())
+        .args(["query", key])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|o| {
+            o.status.success() && lists_nothing(key, &String::from_utf8_lossy(&o.stdout))
+        })
+}
+
 /// The manifest's file: one, in the state folder.
 pub fn manifest_file(layout: &Layout) -> PathBuf {
     layout
@@ -106,8 +141,19 @@ pub fn register_host(
     let value = path.to_string_lossy().into_owned();
     let mut host: HostConfig = read_host_config(layout);
     for key in &keys {
+        // The keys on the way that are not there yet (a browser that names no host yet has no
+        // `NativeMessagingHosts`): `reg add` makes them, so the removal takes them away again when left empty.
+        let missing: Vec<String> = parents(key)
+            .into_iter()
+            .skip_while(|parent| reg(&["query", parent]).unwrap_or(true))
+            .collect();
         if !reg(&["add", key, "/ve", "/t", "REG_SZ", "/d", &value, "/f"])? {
             return Err(fail(EXIT_FAILED, format!("reg.exe could not write {key}")));
+        }
+        for parent in missing {
+            if !host.registry_created.contains(&parent) {
+                host.registry_created.push(parent);
+            }
         }
         println!("   named it in {key}");
         if !host.registry_keys.contains(key) {
@@ -124,7 +170,8 @@ pub fn register_host(
 }
 
 /// `devtab install-host --remove` on Windows: deletes the registry keys `install-host` wrote (only the companion's
-/// own: named after its host).
+/// own: named after its host), then the keys writing them created on the way, innermost first, each only when it
+/// holds nothing now (another program's host keeps it) and only one above a key of the companion's.
 pub fn remove_registry_keys(host: &HostConfig, dry_run: bool) {
     for key in &host.registry_keys {
         if !key.starts_with("HKCU\\") || !key.ends_with(&format!(r"\{NATIVE_HOST_NAME}")) {
@@ -134,6 +181,24 @@ pub fn remove_registry_keys(host: &HostConfig, dry_run: bool) {
             println!("would run: reg delete \"{key}\" /f");
         } else if reg(&["delete", key, "/f"]).unwrap_or(false) {
             println!("removed {key}");
+        }
+    }
+    let mut created: Vec<&String> = host
+        .registry_created
+        .iter()
+        .filter(|parent| {
+            host.registry_keys.iter().any(|key| {
+                key.ends_with(&format!(r"\{NATIVE_HOST_NAME}")) && parents(key).contains(parent)
+            })
+        })
+        .collect();
+    created.sort_by_key(|parent| std::cmp::Reverse(parent.len()));
+    created.dedup();
+    for parent in created {
+        if dry_run {
+            println!("would run: reg delete \"{parent}\" /f, if it is left empty");
+        } else if is_empty(parent) && reg(&["delete", parent, "/f"]).unwrap_or(false) {
+            println!("removed {parent}, left empty");
         }
     }
 }
@@ -148,17 +213,48 @@ pub fn app_user_model_id_key() -> String {
     )
 }
 
-/// `devtab menubar off` on Windows: removes that key, when it is there.
-pub fn remove_app_user_model_id(dry_run: bool) {
+/// The key above it, where Windows keeps the notification names of every program that registered one.
+const APP_USER_MODEL_IDS: &str = r"HKCU\Software\Classes\AppUserModelId";
+
+/// The file that says `devtab menubar on` found no [`APP_USER_MODEL_IDS`] key, next to the menu bar program's task
+/// definition: the program makes that key with its own, so `off` removes it too once it is left empty.
+pub fn app_user_model_ids_note(layout: &Layout) -> PathBuf {
+    layout.menu_bar_agent_plist().with_file_name(format!(
+        "{}.registry.txt",
+        devtab_companion_api::MENU_BAR_LAUNCHD_LABEL
+    ))
+}
+
+/// `devtab menubar on` on Windows: notes that no program has a notification name yet (no [`APP_USER_MODEL_IDS`]).
+pub fn note_app_user_model_ids(note: &Path) {
+    if !note.exists() && !reg(&["query", APP_USER_MODEL_IDS]).unwrap_or(true) {
+        let _ = std::fs::write(note, format!("{APP_USER_MODEL_IDS}\n"));
+    }
+}
+
+/// `devtab menubar off` on Windows: removes that key, when it is there, then [`APP_USER_MODEL_IDS`] when `on` noted
+/// that it was not there before and it holds nothing now (another program's name keeps it).
+pub fn remove_app_user_model_id(dry_run: bool, note: &Path) {
     let key = app_user_model_id_key();
-    if !reg(&["query", &key]).unwrap_or(false) {
+    if reg(&["query", &key]).unwrap_or(false) {
+        if dry_run {
+            println!("would run: reg delete \"{key}\" /f");
+        } else if reg(&["delete", &key, "/f"]).unwrap_or(false) {
+            println!("removed {key}");
+        }
+    }
+    let noted = std::fs::read_to_string(note).unwrap_or_default();
+    if !noted.lines().any(|l| l.trim() == APP_USER_MODEL_IDS) {
         return;
     }
     if dry_run {
-        println!("would run: reg delete \"{key}\" /f");
-    } else if reg(&["delete", &key, "/f"]).unwrap_or(false) {
-        println!("removed {key}");
+        println!("would run: reg delete \"{APP_USER_MODEL_IDS}\" /f, if it is left empty");
+        return;
     }
+    if is_empty(APP_USER_MODEL_IDS) && reg(&["delete", APP_USER_MODEL_IDS, "/f"]).unwrap_or(false) {
+        println!("removed {APP_USER_MODEL_IDS}, left empty");
+    }
+    let _ = std::fs::remove_file(note);
 }
 
 #[cfg(test)]
@@ -183,11 +279,51 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_on_the_way_to_a_host_key_are_the_ones_below_the_person_s_software() {
+        assert_eq!(
+            parents(r"HKCU\Software\Microsoft\Edge\NativeMessagingHosts\dev.devtab.companion"),
+            [
+                r"HKCU\Software\Microsoft",
+                r"HKCU\Software\Microsoft\Edge",
+                r"HKCU\Software\Microsoft\Edge\NativeMessagingHosts",
+            ]
+        );
+        assert!(parents(r"HKLM\Software\Google\Chrome\NativeMessagingHosts\x").is_empty());
+        assert!(parents(r"HKCU\Software\dev.devtab.companion").is_empty());
+    }
+
+    #[test]
+    fn a_key_is_empty_only_when_reg_lists_nothing_but_the_key_itself() {
+        let key = r"HKCU\Software\Microsoft\Edge\NativeMessagingHosts";
+        assert!(lists_nothing(
+            key,
+            "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\NativeMessagingHosts\r\n\r\n"
+        ));
+        assert!(lists_nothing(key, ""));
+        // A value, a subkey (another program's host): not empty.
+        assert!(!lists_nothing(
+            key,
+            "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\NativeMessagingHosts\r\n    (Default)    REG_SZ    x\r\n"
+        ));
+        assert!(!lists_nothing(
+            key,
+            "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\NativeMessagingHosts\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.example.host\r\n"
+        ));
+    }
+
+    #[test]
     fn the_name_of_the_menu_bar_s_notifications_is_a_key_of_the_person_s_classes_named_after_its_task()
      {
         assert_eq!(
             app_user_model_id_key(),
             r"HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar"
+        );
+        assert!(app_user_model_id_key().starts_with(APP_USER_MODEL_IDS));
+        // The note that the key above was not there sits with the task's definition, which the uninstall removes.
+        let layout = Layout::for_home(Path::new(r"C:\h\a"));
+        assert_eq!(
+            app_user_model_ids_note(&layout).parent(),
+            layout.menu_bar_agent_plist().parent()
         );
     }
 }

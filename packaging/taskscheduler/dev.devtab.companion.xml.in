@@ -1,7 +1,12 @@
 <!-- The companion's task in the Task Scheduler (Windows), autostart on: devtabd starts when the person signs in and
-     again if it fails, as the launchd agent of packaging/launchd/ does on macOS. Written by `devtab init` and
-     registered with `schtasks /create /xml`; removed by packaging/uninstall-dev.ps1. No XML declaration: schtasks
-     reads a file without one as UTF-8, and refuses one that declares UTF-8. -->
+     again if it ends without being asked to, as the launchd agent of packaging/launchd/ does on macOS (KeepAlive,
+     SuccessfulExit false). The Task Scheduler restarts nothing that ended (RestartOnFailure only retries a start that
+     failed: a missing or locked program), so the second trigger starts the task every minute; while devtabd runs,
+     IgnoreNew drops that start. After the person's `devtab stop` (or the tray's Quit) devtabd ends at once when such a
+     start comes, until `devtab start`, the relay or the next sign-in (Layout::stop_marker). devtabd is a program of
+     the Windows subsystem: the task shows no console window. Written by `devtab init` and registered with
+     `schtasks /create /xml`; removed by packaging/uninstall-dev.ps1. No XML declaration: schtasks reads a file without
+     one as UTF-8, and refuses one that declares UTF-8. -->
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>DevTab.Dev companion (devtabd)</Description>
@@ -12,6 +17,14 @@
       <Enabled>true</Enabled>
       <UserId>@USER@</UserId>
     </LogonTrigger>
+    <TimeTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>PT1M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">

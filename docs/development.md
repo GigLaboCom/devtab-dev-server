@@ -81,20 +81,52 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   right to make them (an administrator's shell, or developer mode). Tests whose stand-in programs are shell scripts
   (a browser, a login shell, the service manager) are marked `#[cfg(unix)]`.
 - Development install: `powershell -ExecutionPolicy Bypass -File packaging\install-dev.ps1`, then
-  `devtab init --extension-id <id>`; undo with `packaging\uninstall-dev.ps1`. The state is in
+  `devtab init --extension-id <id>`; undo with `packaging\uninstall-dev.ps1` (it also takes the tray icon off and
+  deletes the Task Scheduler's folder `\DevTab.Dev` once no task is left in it, through the scheduler's COM object:
+  `schtasks` cannot delete a folder). A running program cannot be replaced on Windows: `devtab stop` before
+  `install-dev.ps1` copies a new build, `devtab start` after. The state is in
   `%LOCALAPPDATA%\DevTab.Dev` (`AppData\Local` under the home folder), private by its access list (this user and the
   system, inherited by everything inside) instead of 0700/0600; `devtab-git.exe` is a hard link to `devtab.exe`.
 - The three sockets are unix sockets (`AF_UNIX`, Windows 10 1803 and later) in `run\`, as on the other systems; the
   peer is known by its process (`SIO_AF_UNIX_GETPEERPID`) and that process's token: another user is refused, and so
   is a process below the medium integrity level or in an app container (`peer-not-allowed`).
 - Autostart is a task of the Task Scheduler (`\DevTab.Dev\dev.devtab.companion`, at sign-in, from
-  `packaging/taskscheduler/`), registered by `devtab init` with `schtasks`; the relay and `devtab start` ask
-  `schtasks /run` to start it. The Native Messaging host is one manifest in the state folder, named in each browser's
-  key under `HKCU\Software\…\NativeMessagingHosts`.
+  `packaging/taskscheduler/`), registered by `devtab init` with `schtasks`; the relay, the helper and `devtab start`
+  ask `schtasks /run` to start it (without a console window: `CREATE_NO_WINDOW`). The task runs in the person's
+  session (`InteractiveToken`), never as a service in session 0: `devtabd` starts the browser on the person's desktop
+  and hands it the foreground. The Native Messaging host is one manifest in the state folder, named in each browser's
+  key under `HKCU\Software\…\NativeMessagingHosts`; `install-host --remove` deletes those keys, and a
+  `NativeMessagingHosts` that writing them created once it is left empty.
+- `devtabd.exe` is a program of the Windows subsystem: the task shows no console window (a program of the console
+  subsystem would get one for as long as it runs, and closing it would end the companion). From a terminal it
+  attaches to the terminal's console, so `devtabd --foreground` prints there, but the shell does not wait for it:
+  `start /wait devtabd --foreground` in `cmd`, `Start-Process -Wait -NoNewWindow devtabd --foreground` in
+  PowerShell (a pipe, as in the tests, always works). Started by the task, its stderr goes to
+  `logs\devtabd.stderr.log`, as launchd's and systemd's do. Every child it starts gets `CREATE_NO_WINDOW` (git and
+  the hooks git runs, a browser, the stand-ins of debug builds), else each program of the console subsystem among
+  them would open a console window on the desktop; the server inside starts its own children so too (OpenIDEA's
+  `ide_core::process::prepare`), `devtab-git` among them, whose git shares its hidden console.
+- The Task Scheduler restarts nothing that ended: `RestartOnFailure` only retries a start that failed (a missing or
+  locked program), not a program that ended with a code or was killed (Windows 10 22H2: neither a task of version 1.2
+  nor 1.4 started again after exit code 3 or `taskkill /f`). So the task has a second trigger that starts it every
+  minute (a time trigger repeating every minute), which `IgnoreNew` drops while `devtabd` runs: killed, crashed or
+  ended by a failed server (`EXIT_SERVER_FAILED`), it is back within a minute — at once when a page or "Open With"
+  needs it, through the relay and the helper. A stop the person asked for (`devtab stop`, the tray's Quit) holds, as
+  launchd's `SuccessfulExit` and systemd's `on-failure` keep it: the supervisor writes `run\stopped` naming the
+  sign-in (its logon session and the system's start), and a start by the task in that sign-in ends at once, until
+  `devtab start`, `devtab init` or the relay removes the file, or the person signs in again. A start by the task
+  while a supervisor started otherwise runs (`devtabd --foreground` in a terminal) ends at once too, saying nothing.
+  So does a `schtasks /run` by hand after `devtab stop`: `devtab start` is the way back. `devtab init` keeps a
+  task it finds registered: after a change to the task's definition, `packaging\uninstall-dev.ps1` (or `schtasks
+  /delete /tn \DevTab.Dev\dev.devtab.companion /f`) and `devtab init` again.
 - "Open With" and links: `devtab integrate on open-with|url` writes the person's classes
   (`HKCU\Software\Classes`: the ProgID `DevTab.Dev.Open`, `Applications\devtab-open.exe`, `OpenWithProgids` of each
-  type, the scheme `devtab`) and `off` removes exactly that; defaults (`UserChoice`) are never touched. The items
-  are folders assembled by `xtask assemble-apps` (`devtab-open.exe` and `devtab-item.txt`).
+  type, the scheme `devtab`) and `off` removes exactly that, then each key the registration had to create (a type's
+  key, `Applications` when no program had an entry there) once it is left empty; defaults (`UserChoice`) are never
+  touched. The items are folders assembled by `xtask assemble-apps` (`devtab-open.exe` and `devtab-item.txt`).
+  Windows names who claims the scheme by command lines (the person's and the machine's): `devtab integrate status`
+  and `devtab doctor` count the companion's own registration by the helper its command starts (the path compared
+  without regard to case, `/` as `\`), so only another program's is "another application".
 - `devtab-open.exe` is a program of the Windows subsystem, so Explorer starts it without a console window. From a
   terminal it attaches to the terminal's console for its messages. A batch file and `start /wait devtab-open …`
   wait for it and give its exit code; an interactive `cmd` and PowerShell's `&` do not wait, and `cmd`'s `>`, `2>`

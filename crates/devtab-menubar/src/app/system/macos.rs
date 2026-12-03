@@ -163,3 +163,9 @@ impl FilePanel {
         self.0.front();
     }
 }
+
+/// Whether the keyboard has really left the window when GPUI says it has: always (Carbon's shortcuts take no keyboard
+/// from the window that has it).
+pub fn keyboard_left(_window: &Window) -> bool {
+    true
+}

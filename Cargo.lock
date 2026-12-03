@@ -2168,6 +2168,7 @@ dependencies = [
  "resvg 0.50.0",
  "serde_json",
  "tray-icon",
+ "x11rb",
 ]
 
 [[package]]
