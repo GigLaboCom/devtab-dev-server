@@ -499,7 +499,12 @@
 - **Windows: `devtab init` brings an older install's tasks up to date.** It registers the companion's task again
   when the Task Scheduler's copy is another build's (`devtab menubar on`, a step of `init`, does the same for the
   tray's), and leaves it alone when it is this build's; the two are compared by what they set, not by their text. A
-  running `devtabd` keeps running through it.
+  running `devtabd` keeps running through it. It also copies again each helper of `devtab integrate` that is on and is
+  not the build next to `devtabd` (compared file by file), and registers it again; it never places one that is off
+  (admin request `integrate-refresh`).
+- Fixed (Windows): `devtab integrate on` run again (and the copy `init` makes) forgot the keys the first
+  registration created, so `off` left them behind: the note `devtab-registry.txt` is carried into the new copy, and a
+  registration adds to it.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.

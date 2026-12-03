@@ -131,6 +131,13 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   Windows names who claims the scheme by command lines (the person's and the machine's): `devtab integrate status`
   and `devtab doctor` count the companion's own registration by the helper its command starts (the path compared
   without regard to case, `/` as `\`), so only another program's is "another application".
+- `devtab init` asks the supervisor (`integrate-refresh`) to copy again each helper that is on, recorded, still at its
+  place and not the build in `bin\helpers.noindex` — compared file by file, since every build calls itself 0.1.0 and
+  the helper has no version of its own — and to register it again; the note of created keys (`devtab-registry.txt`)
+  goes into the new copy, and a registration adds to it rather than writing it anew. A helper that is off is never
+  placed, links stopped by cancels stay stopped. Only on Windows (`COPIED_AGAIN_BY_INIT`): on Linux the placed
+  desktop entry is rewritten (its `Exec=`), and on macOS the bundle is Launch Services'; there `devtab integrate on`
+  copies it again by hand.
 - `devtab-open.exe` is a program of the Windows subsystem, so Explorer starts it without a console window. From a
   terminal it attaches to the terminal's console for its messages. A batch file and `start /wait devtab-open …`
   wait for it and give its exit code; an interactive `cmd` and PowerShell's `&` do not wait, and `cmd`'s `>`, `2>`

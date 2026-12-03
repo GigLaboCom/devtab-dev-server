@@ -972,6 +972,115 @@ fn on_copies_the_helper_and_registers_it_and_off_undoes_exactly_that() {
 }
 
 #[test]
+fn init_copies_again_only_a_helper_that_is_on_placed_and_another_build_s() {
+    let h = harness("int-refresh", |_| {});
+    let registrar = scripted(&h, true);
+    let build = h.dir.path().join("build").join(item::ASSEMBLED_IN);
+    let refresh = |h: &Harness| -> Vec<String> {
+        let shown = integrate(h, AdminRequest::IntegrateRefresh).unwrap();
+        assert_eq!(
+            shown["changed"],
+            json!(!shown["done"].as_array().unwrap().is_empty())
+        );
+        serde_json::from_value(shown["done"].clone()).unwrap()
+    };
+    let copied = |name: &str| {
+        format!(
+            "Copied the helper {} again and registered it: it was another build's.",
+            shown_at(name)
+        )
+    };
+    // Nothing on: nothing placed, nothing registered.
+    assert!(refresh(&h).is_empty());
+    assert!(registrar.calls.lock().unwrap().is_empty());
+    assert!(!h.home().join(placed_rel(item::OPEN_WITH_ITEM)).exists());
+    // On, and the build's: left as it is.
+    on(&h, None).unwrap();
+    let placed = h.home().join(placed_rel(item::OPEN_WITH_ITEM));
+    assert!(refresh(&h).is_empty());
+    assert_eq!(registrar.calls.lock().unwrap().len(), 1);
+    // What the registration wrote into the placed helper (Windows: its note of the keys it created) is not the
+    // build's: still the build's.
+    std::fs::write(placed.join("devtab-registry.txt"), "keys\n").unwrap();
+    assert!(refresh(&h).is_empty());
+    // Another build next to devtabd: copied again where the system's helpers are compared, with the note.
+    std::fs::write(
+        item::helper_in(&build.join(item::OPEN_WITH_ITEM)),
+        "build 2\n",
+    )
+    .unwrap();
+    let link = h.home().join(placed_rel(item::LINK_ITEM));
+    if item::COPIED_AGAIN_BY_INIT {
+        assert_eq!(refresh(&h), vec![copied(item::OPEN_WITH_ITEM)]);
+        assert_eq!(
+            registrar.calls.lock().unwrap().last().unwrap(),
+            &format!("register {}", placed.display())
+        );
+        assert_eq!(
+            std::fs::read(item::helper_in(&placed)).unwrap(),
+            b"build 2\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(placed.join("devtab-registry.txt")).unwrap(),
+            "keys\n"
+        );
+        // Once: now it is the build's.
+        assert!(refresh(&h).is_empty());
+        assert_eq!(registrar.calls.lock().unwrap().len(), 2);
+    } else {
+        assert!(refresh(&h).is_empty());
+        assert_eq!(registrar.calls.lock().unwrap().len(), 1);
+        assert_ne!(
+            std::fs::read(item::helper_in(&placed)).unwrap(),
+            b"build 2\n"
+        );
+    }
+    // Links are off: their helper is never placed, whichever build it is.
+    std::fs::write(item::helper_in(&build.join(item::LINK_ITEM)), "build 2\n").unwrap();
+    assert!(refresh(&h).is_empty());
+    assert!(!link.exists());
+    // On, then stopped by cancels: copied again, and still stopped.
+    on_entry(&h, IntegrationEntry::Url, None).unwrap();
+    h.sup.stop_links();
+    std::fs::write(item::helper_in(&build.join(item::LINK_ITEM)), "build 3\n").unwrap();
+    let calls = registrar.calls.lock().unwrap().len();
+    if item::COPIED_AGAIN_BY_INIT {
+        assert_eq!(refresh(&h), vec![copied(item::LINK_ITEM)]);
+        assert_eq!(registrar.calls.lock().unwrap().len(), calls + 1);
+    } else {
+        assert!(refresh(&h).is_empty());
+    }
+    assert!(h.sup.links_stopped());
+    // On, but gone from its place, or something else there: not placed again (`devtab integrate on` does that).
+    std::fs::write(item::helper_in(&build.join(item::LINK_ITEM)), "build 4\n").unwrap();
+    std::fs::remove_dir_all(&link).unwrap();
+    assert!(refresh(&h).is_empty());
+    assert!(!link.exists());
+    std::fs::create_dir_all(&link).unwrap();
+    std::fs::write(link.join("theirs.txt"), "theirs\n").unwrap();
+    assert!(refresh(&h).is_empty());
+    assert_eq!(tree(&link).len(), 1);
+    std::fs::remove_dir_all(&link).unwrap();
+    // Off: not placed again.
+    off(&h).unwrap();
+    std::fs::write(
+        item::helper_in(&build.join(item::OPEN_WITH_ITEM)),
+        "build 3\n",
+    )
+    .unwrap();
+    let calls = registrar.calls.lock().unwrap().len();
+    assert!(refresh(&h).is_empty());
+    assert!(!placed.exists());
+    assert_eq!(registrar.calls.lock().unwrap().len(), calls);
+    let journal = h.journal().join("\n");
+    assert!(
+        journal.contains("\"method\":\"integrate-refresh\""),
+        "{journal}"
+    );
+    assert!(!journal.contains(item::PLACE_IN_HOME), "{journal}");
+}
+
+#[test]
 fn off_keeps_what_was_there_before_on() {
     let h = harness("int-keep", |_| {});
     let registrar = scripted(&h, true);

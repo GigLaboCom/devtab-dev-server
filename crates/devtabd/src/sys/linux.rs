@@ -739,6 +739,11 @@ pub mod integration {
     /// The folder next to `devtabd` that holds the assembled helpers. Desktops read only the applications folders,
     /// so nothing finds them there before `devtab integrate on`.
     pub const ASSEMBLED_IN: &str = "helpers";
+    /// Whether `devtab init` copies a placed helper again when it is not the build next to `devtabd`: not here (yet).
+    /// The placed desktop entry is not the assembled one (its `Exec=` names the helper's place), so a comparison must
+    /// know that rewrite, and the desktops' caches of entries have not been tried with a copy made again; `devtab
+    /// integrate on` copies it again by hand.
+    pub const COPIED_AGAIN_BY_INIT: bool = false;
     /// The desktop entry's file name inside an item's folder.
     pub const ENTRY_IN_ITEM: &str = "devtab.desktop";
 

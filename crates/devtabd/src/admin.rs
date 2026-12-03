@@ -418,6 +418,11 @@ pub fn handle(
             };
             ("integrate-off", answer)
         }
+        AdminRequest::IntegrateRefresh => {
+            let shown = sup.integrate_refresh();
+            note = Some((None, None, json!({ "copied": shown.done.len() })));
+            ("integrate-refresh", ok(shown))
+        }
         AdminRequest::Stop => ("stop", ok(Value::Null)),
     };
     let outcome = match &answer {

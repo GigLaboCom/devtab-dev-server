@@ -1712,6 +1712,11 @@ pub mod integration {
     pub const PLACE_IN_HOME: &str = r"AppData\Local\Programs\DevTab.Dev";
     /// The folder next to `devtabd` that holds the assembled items.
     pub const ASSEMBLED_IN: &str = "helpers.noindex";
+    /// Whether `devtab init` copies a placed helper again when it is not the build next to `devtabd` (compared file
+    /// by file with the assembled one): here an older install's helper keeps working otherwise but does what its own
+    /// build did (a console window for its `schtasks`), and the copy is the assembled one as it is, plus the
+    /// registration's note, which is carried into the new copy.
+    pub const COPIED_AGAIN_BY_INIT: bool = true;
     /// The item's description inside its folder: `id=…`, then `scheme=…` or `types=…` (extensions, separated by
     /// spaces), one per line.
     pub const DESCRIPTION: &str = "devtab-item.txt";

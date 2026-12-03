@@ -11,6 +11,10 @@
 //! the development passes) registers nothing unless `DEVTAB_REGISTRAR` names a stand-in program, so that it never
 //! tells the machine's Launch Services anything.
 //!
+//! `devtab init` copies a placed helper again when it is not the build next to `devtabd` (`integrate-refresh`), where
+//! the system's helpers are compared (`sys::integration::COPIED_AGAIN_BY_INIT`: Windows); it never places one that
+//! is off.
+//!
 //! Which files "Open With" opens is the supervisor's: a file whose type is not in `[integration.open_with] types`
 //! is refused in a sentence (the bundle's document types are fixed when it is signed). What a link opens is the
 //! supervisor's too (`crate::links`).
@@ -466,6 +470,57 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// What the registration wrote into the placed helper `old` (Windows: its note of the keys it created, which `off`
+/// reads), carried into the copy `fresh` that replaces it: each regular file directly in `old` that the copy does not
+/// have. The assembled helper has none such on macOS and Linux.
+fn carry_over(old: &Path, fresh: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(old)? {
+        let entry = entry?;
+        let target = fresh.join(entry.file_name());
+        if entry.file_type()?.is_file() && std::fs::symlink_metadata(&target).is_err() {
+            let mut src = sys::open_read_nofollow(&entry.path())?;
+            let mut dst = sys::create_new_nofollow(&target, 0o600)?;
+            io::copy(&mut src, &mut dst)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the placed helper `copy` is the build of the assembled one `from`: every file of `from` is in `copy` with
+/// the same bytes, folder for folder, and none of them a symlink there. What the registration wrote into the copy
+/// besides is not the build's, and not compared.
+fn same_build(from: &Path, copy: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return false;
+    };
+    entries.flatten().all(|entry| {
+        let target = copy.join(entry.file_name());
+        let Ok(there) = std::fs::symlink_metadata(&target) else {
+            return false;
+        };
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => there.is_dir() && same_build(&entry.path(), &target),
+            Ok(kind) if kind.is_file() => {
+                there.is_file()
+                    && there.len() == entry.metadata().map_or(u64::MAX, |m| m.len())
+                    && matches!(
+                        (std::fs::read(entry.path()), std::fs::read(&target)),
+                        (Ok(a), Ok(b)) if a == b
+                    )
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Why a helper is copied to its place: turned on (`devtab integrate on`), or again by `devtab init` because the
+/// placed one is another build's — which changes no setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placing {
+    On,
+    Again,
+}
+
 /// Removes a bundle only when it is the companion's helper (its `Info.plist` says so, and it is no symlink).
 fn remove_ours(item_path: &Path, bundle: Bundle) -> io::Result<bool> {
     if item::item_id(item_path).as_deref() != Some(bundle.id) {
@@ -667,7 +722,7 @@ impl Supervisor {
         }
         let mut done = Vec::new();
         for bundle in bundles {
-            done.extend(self.place_one(*bundle)?);
+            done.extend(self.place_one(*bundle, Placing::On)?);
             if *bundle == OPEN_WITH {
                 self.save_open_with(true, types.as_ref(), no_extension)?;
                 if let Some(t) = &types {
@@ -711,9 +766,10 @@ impl Supervisor {
         Ok(self.integration_shown(done, true))
     }
 
-    /// Copies one assembled helper to its place and registers it; records what it did.
+    /// Copies one assembled helper to its place and registers it; records what it did. A copy that replaces one keeps
+    /// what the registration wrote into the one before ([`carry_over`]).
     #[allow(clippy::too_many_lines)] // the steps of turning it on, in their order, each undone when a later one fails
-    fn place_one(&self, bundle: Bundle) -> Result<Vec<String>, Refused> {
+    fn place_one(&self, bundle: Bundle, why: Placing) -> Result<Vec<String>, Refused> {
         let system = self.integration_system();
         let roots = system.roots();
         let source = roots.assembled(bundle).ok_or_else(|| {
@@ -771,6 +827,7 @@ impl Supervisor {
             item::finish_placed(&fresh, &placed)?;
             let replaced = std::fs::symlink_metadata(&placed).is_ok();
             if replaced {
+                carry_over(&placed, &fresh)?;
                 std::fs::rename(&placed, &old)?;
             }
             std::fs::rename(&fresh, &placed)?;
@@ -819,13 +876,53 @@ impl Supervisor {
             created,
             registered: true,
         });
-        if bundle == LINK {
+        if bundle == LINK && why == Placing::On {
             record.url_stopped = false;
         }
         record
             .save(&self.layout.integration())
             .map_err(|e| Refused("failed", format!("integration.json cannot be written: {e}")))?;
         Ok(done)
+    }
+
+    /// `devtab init`: copies again each helper `on` placed that is not the build next to `devtabd` (an older install's)
+    /// and registers it again, where the system's helpers are compared (`sys::integration::COPIED_AGAIN_BY_INIT`).
+    /// Only a helper that is on, recorded and still at its place is copied; one that is off is never placed, and no
+    /// setting changes (links stopped by cancels stay stopped). What failed is said, not refused: `init` goes on.
+    pub fn integrate_refresh(&self) -> IntegrationShown {
+        let mut done = Vec::new();
+        if item::COPIED_AGAIN_BY_INIT {
+            let roots = self.integration_system().roots();
+            let record = Record::load(&self.layout.integration());
+            let (open_with, url) = {
+                let config = lock(&self.config);
+                (config.integration.open_with.on, config.integration.url.on)
+            };
+            for (bundle, on) in [(OPEN_WITH, open_with), (LINK, url)] {
+                let (Some(placed), Some(source)) = (record.get(bundle), roots.assembled(bundle))
+                else {
+                    continue;
+                };
+                if !on
+                    || placed.item != roots.placed(bundle)
+                    || item::item_id(&placed.item).as_deref() != Some(bundle.id)
+                    || same_build(&source, &placed.item)
+                {
+                    continue;
+                }
+                let shown = self.display(&placed.item);
+                done.push(match self.place_one(bundle, Placing::Again) {
+                    Ok(_) => format!(
+                        "Copied the helper {shown} again and registered it: it was another build's."
+                    ),
+                    Err(Refused(_, why)) => format!(
+                        "The helper {shown} is another build's, and copying it again failed: {why}"
+                    ),
+                });
+            }
+        }
+        let changed = !done.is_empty();
+        self.integration_shown(done, changed)
     }
 
     /// `devtab integrate off <entry>`: undoes what `on` recorded (or, without a record, removes the companion's
@@ -1135,6 +1232,45 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_placed_helper_is_the_build_when_it_has_every_file_of_the_assembled_one_byte_for_byte() {
+        let dir = std::env::temp_dir().join(format!("devtabd-same-build-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (from, copy) = (dir.join("from"), dir.join("copy"));
+        for root in [&from, &copy] {
+            std::fs::create_dir_all(root.join("inner")).unwrap();
+            std::fs::write(root.join("helper"), "build 1").unwrap();
+            std::fs::write(root.join("inner/description"), "id=x").unwrap();
+        }
+        assert!(same_build(&from, &copy));
+        // What the registration wrote into the copy is not the build's.
+        std::fs::write(copy.join("note"), "keys").unwrap();
+        assert!(same_build(&from, &copy));
+        // Another build: other bytes, a file less, a file more in the assembled one.
+        std::fs::write(from.join("helper"), "build 2").unwrap();
+        assert!(!same_build(&from, &copy));
+        std::fs::write(copy.join("helper"), "build 2").unwrap();
+        std::fs::remove_file(copy.join("inner/description")).unwrap();
+        assert!(!same_build(&from, &copy));
+        std::fs::write(copy.join("inner/description"), "id=x").unwrap();
+        std::fs::write(from.join("icon"), "new").unwrap();
+        assert!(!same_build(&from, &copy));
+        // Nothing assembled to compare with.
+        assert!(!same_build(&dir.join("none"), &copy));
+        // The note goes into a new copy; what the new copy has stays its own.
+        let fresh = dir.join("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        std::fs::write(fresh.join("helper"), "build 3").unwrap();
+        carry_over(&copy, &fresh).unwrap();
+        assert_eq!(std::fs::read_to_string(fresh.join("note")).unwrap(), "keys");
+        assert_eq!(
+            std::fs::read_to_string(fresh.join("helper")).unwrap(),
+            "build 3"
+        );
+        assert!(!fresh.join("inner").exists(), "folders are the build's");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn types_are_extensions_or_a_name_without_one() {

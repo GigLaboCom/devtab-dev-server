@@ -2060,6 +2060,10 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
             "   would run: {}",
             service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)
         );
+        #[cfg(windows)]
+        println!(
+            "   would copy again each helper of `devtab integrate` that is on and another build's"
+        );
     } else {
         write_file(&plist_path, &plist_text, 0o644)
             .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
@@ -2093,6 +2097,7 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         }
         if wait_for_companion(layout, Duration::from_secs(10)) {
             println!("   the companion answers");
+            refresh_helpers(layout);
         } else {
             println!("   the companion does not answer yet; check with `devtab doctor`");
         }
@@ -2130,6 +2135,22 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         "Next: in a project's folder run `devtab add`; then open Projects in the extension and connect."
     );
     Ok(())
+}
+
+/// A step of `init` once the companion answers: the helpers of `devtab integrate` that are on and another build's
+/// are copied again (`integrate-refresh`; only where the supervisor compares them, Windows). Says only what it did:
+/// nothing when every helper is this build's or none is on.
+fn refresh_helpers(layout: &Layout) {
+    match admin(layout, &AdminRequest::IntegrateRefresh)
+        .and_then(parse::<devtab_companion_api::admin::IntegrationShown>)
+    {
+        Ok(shown) => {
+            for line in &shown.done {
+                println!("   {line}");
+            }
+        }
+        Err(Fail(_, m)) => println!("   the helpers of `devtab integrate` were not compared: {m}"),
+    }
 }
 
 /// Steps 4–6 of `init`: the environment, then — only with a terminal and without `--yes` — the questions.
