@@ -205,10 +205,10 @@ Steps:
   1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and
   waits for it.
      On Windows it is a task of the Task Scheduler, registered again when the one there is another
-     build's. On
-     Windows and macOS the helpers `devtab integrate on` placed are copied again when they are
-     another build's
-     (nothing is turned on).
+     build's. A
+     companion that was stopped is started, and the helpers `devtab integrate on` placed are copied
+     again when they
+     are another build's (nothing is turned on).
   2. Puts the companion's icon in the menu bar (the same as `devtab menubar on`); --no-menubar skips
   it.
   3. With --extension-id: registers the Native Messaging host for the extension in every browser
@@ -2146,7 +2146,8 @@ system's service manager start it now, at every login, and again if it fails —
 Quit. When it is there already, it is started again, so that a newly installed one takes over (on
 Windows its task is registered again first when the one there is another build's, and the running
 program is asked to quit, its icon with it, before the task is ended). After its Quit it is started
-again. `devtab init` does this as its second step.
+again. On Windows a program of an older build, which knows neither the task's `--from-task` nor
+`--quit`, gets no task: the command says so and fails. `devtab init` does this as its second step.
 
 What changes on this machine:
   macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl

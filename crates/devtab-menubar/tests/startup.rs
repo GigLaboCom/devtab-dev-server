@@ -62,5 +62,11 @@ fn a_start_by_the_task_ends_at_once_while_the_quit_holds_or_another_program_runs
     drop(lock);
     // An argument it does not know: the usage, exit code 2.
     assert_eq!(program(&home, &["--nope"]).code(), Some(2));
+    // What `devtab menubar on` asks before it registers the task (`windows::menu_bar_knows_task_keys`): the task's keys
+    // before `--help` are known, so the usage and 0; nothing runs, and no log is made.
+    let log = layout.menu_bar_stderr_log();
+    let _ = std::fs::remove_file(&log);
+    assert!(program(&home, &["--from-task", "--quit", "--help"]).success());
+    assert!(!log.exists());
     std::fs::remove_dir_all(&home).unwrap();
 }

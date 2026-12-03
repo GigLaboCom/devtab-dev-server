@@ -519,6 +519,30 @@
 - Fixed (Windows): `devtab integrate on` run again (and the copy `init` makes) forgot the keys the first
   registration created, so `off` left them behind: the note `devtab-registry.txt` is carried into the new copy, and a
   registration adds to it.
+- Fixed (Linux): `devtab init` left a companion that was stopped (`devtab stop`, the tray's Quit) stopped when its
+  `systemd --user` unit was enabled already, said that it did not answer, and the companion ran again only at the
+  next login. It is started now (`systemctl --user start`), as the help of `init` says and as on Windows and macOS.
+- Linux: `devtab init` copies again each helper of `devtab integrate` that is on and is not the build next to
+  `devtabd`, and registers it again (`update-desktop-database`), as on Windows and macOS; it never places one that is
+  off. The placed desktop entry names the helper's place, so the build's entry is compared as placing writes it.
+- Fixed (Linux): after an install over a running companion (`packaging/install-dev.sh` replaces `devtabd` under the
+  running program), the companion found no assembled helpers next to itself until it was started again: `devtab
+  integrate status` said "none next to devtabd", `devtab integrate on` had nothing to copy and `devtab init` copied no
+  helper again. The system names such a program `<path> (deleted)`; the companion now looks in that path's folder.
+- Windows: `devtab-open.exe` is linked reproducibly (`/Brepro`): the linker wrote the time of the link into the
+  program, so every build of it was another file, and `devtab init` copied the placed helpers again after any build,
+  even when their code had not changed.
+- Windows: `devtab menubar on` registers no task for a tray program of an older build, which knows neither
+  `--from-task` (how its task starts it) nor `--quit`: such a program ended at each of the task's starts, its usage in
+  its log once a minute, and no icon came. The command asks the program first (`--from-task --quit --help`), says what
+  to do and fails.
+- Windows: `packaging\install-dev.ps1` stops a companion that runs before it replaces its programs and starts it
+  again after, as an installer does with its service: `devtab stop` was needed first, else the copy failed. It stops
+  it with the new build's `devtab`, so an install without `devtab.exe` is stopped too; a companion stopped before
+  (`run\stopped`) stays stopped.
+- Windows: `packaging\install-dev.ps1 -NoMenubar` over an install with the tray program takes that program away:
+  `devtab menubar off` (its task, its icon, its notifications' name in the registry), then `devtab-menubar.exe`. It
+  stayed in `bin\` with its task, and `devtab init` went on to start it.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.

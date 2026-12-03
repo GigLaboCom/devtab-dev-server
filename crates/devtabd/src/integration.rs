@@ -12,8 +12,8 @@
 //! tells the machine's Launch Services anything.
 //!
 //! `devtab init` copies a placed helper again when it is not the build next to `devtabd` (`integrate-refresh`), where
-//! the system's helpers are compared (`sys::integration::COPIED_AGAIN_BY_INIT`: Windows, macOS); it never places
-//! one that is off.
+//! the system's helpers are compared (`sys::integration::COPIED_AGAIN_BY_INIT`: Windows, macOS, Linux); it never
+//! places one that is off.
 //!
 //! Which files "Open With" opens is the supervisor's: a file whose type is not in `[integration.open_with] types`
 //! is refused in a sentence (the bundle's document types are fixed when it is signed). What a link opens is the
@@ -273,6 +273,19 @@ pub trait IntegrationSystem: Send + Sync {
     fn registrar(&self) -> Arc<dyn Registrar>;
 }
 
+/// The folder of the running `devtabd` `exe`, links resolved: where the assembled helpers are. On Linux the system
+/// names an executable that was replaced while it ran (an install over a running companion) `<path> (deleted)`; that
+/// file is gone, its folder is not, and the new build's helpers are there.
+fn folder_of(exe: &Path) -> Option<PathBuf> {
+    devtab_companion_api::platform::canonicalize(exe)
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .or_else(|| {
+            exe.parent()
+                .and_then(|folder| devtab_companion_api::platform::canonicalize(folder).ok())
+        })
+}
+
 /// The system's own: the person's home folder, the folder of the running `devtabd`, Launch Services in a release
 /// build.
 pub struct RealIntegration {
@@ -283,10 +296,7 @@ impl IntegrationSystem for RealIntegration {
     fn roots(&self) -> IntegrationRoots {
         IntegrationRoots {
             home: self.home.clone(),
-            source: std::env::current_exe()
-                .ok()
-                .and_then(|e| devtab_companion_api::platform::canonicalize(e).ok())
-                .and_then(|e| e.parent().map(Path::to_path_buf)),
+            source: std::env::current_exe().ok().and_then(|e| folder_of(&e)),
         }
     }
 
@@ -488,9 +498,14 @@ fn carry_over(old: &Path, fresh: &Path, names: &[&str]) -> io::Result<()> {
 }
 
 /// Whether the placed helper `copy` is the build of the assembled one `from`: every file of `from` is in `copy` with
-/// the same bytes, folder for folder, and none of them a symlink there. What the registration wrote into the copy
-/// besides is not the build's, and not compared.
+/// the bytes placing gives it ([`placed_as_built`]), folder for folder, and none of them a symlink there. What the
+/// registration wrote into the copy besides is not the build's, and not compared.
 fn same_build(from: &Path, copy: &Path) -> bool {
+    same_files(from, copy, copy)
+}
+
+/// [`same_build`] for the folder `from` of the assembled helper and its counterpart `copy` in the placed one `item`.
+fn same_files(from: &Path, copy: &Path, item: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(from) else {
         return false;
     };
@@ -500,18 +515,32 @@ fn same_build(from: &Path, copy: &Path) -> bool {
             return false;
         };
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() => there.is_dir() && same_build(&entry.path(), &target),
+            Ok(kind) if kind.is_dir() => there.is_dir() && same_files(&entry.path(), &target, item),
             Ok(kind) if kind.is_file() => {
                 there.is_file()
-                    && there.len() == entry.metadata().map_or(u64::MAX, |m| m.len())
-                    && matches!(
-                        (std::fs::read(entry.path()), std::fs::read(&target)),
-                        (Ok(a), Ok(b)) if a == b
-                    )
+                    && match (std::fs::read(entry.path()), std::fs::read(&target)) {
+                        (Ok(built), Ok(placed)) => placed_as_built(&target, &built, &placed, item),
+                        _ => false,
+                    }
             }
             _ => false,
         }
     })
+}
+
+/// Whether `placed`, the bytes of the file `target` of the placed item `item`, are the bytes `built` of the assembled
+/// helper's file as placing writes them: the same bytes, but on Linux the desktop entry names the helper's place
+/// (`sys::integration::placed_entry`; an entry placing could not write is another).
+fn placed_as_built(target: &Path, built: &[u8], placed: &[u8], item: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    if target == item.join(item::ENTRY_IN_ITEM) {
+        return std::str::from_utf8(built)
+            .ok()
+            .and_then(|text| item::placed_entry(text, item).ok())
+            .is_some_and(|text| text.as_bytes() == placed);
+    }
+    let _ = (target, item);
+    built == placed
 }
 
 /// Why a helper is copied to its place: turned on (`devtab integrate on`), or again by `devtab init` because the
@@ -1235,6 +1264,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_folder_of_devtabd_is_found_also_when_its_program_was_replaced_while_it_runs() {
+        let dir = std::env::temp_dir().join(format!("devtabd-folder-of-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = devtab_companion_api::platform::canonicalize(&dir).unwrap();
+        let exe = dir.join("devtabd");
+        std::fs::write(&exe, "build 1").unwrap();
+        assert_eq!(folder_of(&exe), Some(folder.clone()));
+        // Linux's name of a program replaced under the running process: the file is gone, the folder is the same.
+        std::fs::remove_file(&exe).unwrap();
+        assert_eq!(folder_of(&dir.join("devtabd (deleted)")), Some(folder));
+        assert_eq!(folder_of(&dir.join("gone").join("devtabd")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_placed_helper_is_the_build_when_it_has_every_file_of_the_assembled_one_byte_for_byte() {
         let dir = std::env::temp_dir().join(format!("devtabd-same-build-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1272,6 +1317,49 @@ mod tests {
         );
         assert!(!fresh.join("dropped").exists() && !fresh.join("none").exists());
         assert!(!fresh.join("inner").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Linux: the placed desktop entry names the helper's place; the build's entry is compared as placing writes it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_placed_desktop_entry_is_the_build_s_when_it_differs_only_by_what_placing_writes() {
+        let dir = std::env::temp_dir().join(format!("devtabd-same-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (from, placed) = (dir.join("from"), dir.join("applications/dev.devtab.open"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(placed.parent().unwrap()).unwrap();
+        let entry = "[Desktop Entry]\nExec=devtab-open --file -- %f\nIcon=icon.png\nX-DevTab-Id=dev.devtab.open\n";
+        std::fs::write(from.join(item::ENTRY_IN_ITEM), entry).unwrap();
+        std::fs::write(item::helper_in(&from), "build 1").unwrap();
+        let place = |from: &Path| {
+            let _ = std::fs::remove_dir_all(&placed);
+            copy_tree(from, &placed).unwrap();
+            item::finish_placed(&placed, &placed).unwrap();
+        };
+        place(&from);
+        let text = std::fs::read_to_string(placed.join(item::ENTRY_IN_ITEM)).unwrap();
+        assert!(
+            text.contains(&format!(
+                "Exec={} --file",
+                item::helper_in(&placed).display()
+            )),
+            "{text}"
+        );
+        assert!(same_build(&from, &placed));
+        // The entry as built, not as placed: another.
+        std::fs::write(placed.join(item::ENTRY_IN_ITEM), entry).unwrap();
+        assert!(!same_build(&from, &placed));
+        // Another build's entry (a type more), compared past the rewrite: another; placed again, the build's.
+        place(&from);
+        std::fs::write(
+            from.join(item::ENTRY_IN_ITEM),
+            format!("{entry}MimeType=text/plain;\n"),
+        )
+        .unwrap();
+        assert!(!same_build(&from, &placed));
+        place(&from);
+        assert!(same_build(&from, &placed));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

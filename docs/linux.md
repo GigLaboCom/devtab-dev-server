@@ -31,7 +31,7 @@ What it writes, all derived from `$HOME`:
 | `~/.config/systemd/user/dev.devtab.menubar.service` | the tray icon's unit (`devtab menubar on`, step 2 of `devtab init`; `devtab menubar off` removes it): `devtab-menubar` starts with the desktop's graphical session (`graphical-session.target`, which GNOME and KDE Plasma start), stops with it, and starts again if it fails, not after its Quit; its stderr goes to `logs/devtab-menubar.stderr.log` |
 | `~/.local/share/devtab/menubar.toml` | the tray program's own settings, its shortcuts (written by its Settings window) |
 | `~/.config/<browser>/NativeMessagingHosts/dev.devtab.companion.json` | the browser host manifest (`devtab install-host`), for each browser whose folder is there: `google-chrome`, `google-chrome-beta`, `google-chrome-unstable`, `chromium`, `BraveSoftware/Brave-Browser`, `microsoft-edge`, `vivaldi` |
-| `~/.local/share/applications/dev.devtab.open/`, `…/dev.devtab.link/` | `devtab integrate on`: the desktop entry `devtab.desktop`, the helper `devtab-open` and its icon; then `update-desktop-database` |
+| `~/.local/share/applications/dev.devtab.open/`, `…/dev.devtab.link/` | `devtab integrate on`: the desktop entry `devtab.desktop`, the helper `devtab-open` and its icon; then `update-desktop-database`. `devtab init` copies an item again when it is another build's |
 
 Undo: `packaging/uninstall-dev.sh` (`--purge` removes the state too). By hand: `devtab menubar off`;
 `systemctl --user disable --now dev.devtab.companion.service`, remove the unit file and `systemctl --user

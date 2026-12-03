@@ -56,8 +56,8 @@ What is put into the system, and nothing else:
   what was copied, which folders were made and that the helper was registered — so that `off` removes exactly that.
 
 Running `devtab integrate on open-with` again copies the helper anew ("Replaced the helper …"), for example after an
-update. On macOS and Windows `devtab init` does that by itself for each helper that is on and is not the build
-installed next to `devtabd` ("Copied the helper … again and registered it: it was another build's."); it never places
+update. `devtab init` does that by itself for each helper that is on and is not the build installed next to
+`devtabd` ("Copied the helper … again and registered it: it was another build's."); it never places
 one that is off. If something that is not the companion's helper is at that place, nothing is touched and the command stops:
 "… is not the companion's helper; move it away first" (exit code 3).
 

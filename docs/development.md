@@ -83,8 +83,12 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
 - Development install: `powershell -ExecutionPolicy Bypass -File packaging\install-dev.ps1`, then
   `devtab init --extension-id <id>`; undo with `packaging\uninstall-dev.ps1` (it also takes the tray icon off and
   deletes the Task Scheduler's folder `\DevTab.Dev` once no task is left in it, through the scheduler's COM object:
-  `schtasks` cannot delete a folder). A running program cannot be replaced on Windows: `devtab stop` before
-  `install-dev.ps1` copies a new build, `devtab start` after (the script itself asks the tray program to quit). The state is in
+  `schtasks` cannot delete a folder). A running program cannot be replaced on Windows: `install-dev.ps1` stops a
+  companion that runs before it copies a new build and starts it again after, as an installer does with its service
+  (`devtab stop` of the new build, so an install without `devtab.exe` is stopped too; the supervisor writes
+  `run\stopped`, so that its task does not start the old one meanwhile; then `devtab start`, which takes the marker
+  away). A companion stopped before stays stopped; a copy that fails because the task started the companion in
+  between stops it and copies once more. The script asks the tray program to quit itself. The state is in
   `%LOCALAPPDATA%\DevTab.Dev` (`AppData\Local` under the home folder), private by its access list (this user and the
   system, inherited by everything inside) instead of 0700/0600; `devtab-git.exe` is a hard link to `devtab.exe`.
 - The three sockets are unix sockets (`AF_UNIX`, Windows 10 1803 and later) in `run\`, as on the other systems; the
@@ -149,15 +153,17 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   without regard to case, `/` as `\`), so only another program's is "another application".
 - `devtab init` asks the supervisor (`integrate-refresh`) to copy again each helper that is on, recorded, still at its
   place and not the build in `bin\helpers.noindex` — compared file by file, since every build calls itself 0.1.0 and
-  the helper has no version of its own — and to register it again; the note of created keys (`devtab-registry.txt`)
+  the helper has no version of its own; `devtab-open.exe` is linked with `/Brepro` (`crates/devtab-open/build.rs`),
+  so a link made again without a change of code gives the same bytes — and to register it again; the note of created keys (`devtab-registry.txt`)
   goes into the new copy, and a registration adds to it rather than writing it anew. A helper that is off is never
-  placed, links stopped by cancels stay stopped. On Windows and macOS (`COPIED_AGAIN_BY_INIT`); on Linux the placed
-  desktop entry is rewritten (its `Exec=`), and there `devtab integrate on` copies it again by hand. On macOS the
-  whole bundle is compared the same way (its `Info.plist` says 0.1.0 too), copied as `integrate on` copies it — the
-  executable keeps the linker's ad hoc signature, which seals no resources — and registered again with
-  `LSRegisterURL`, which reads the new bundle at the same path. The menu bar program's `DevTab.Dev Companion.app` is
-  not copied anywhere: it runs from `bin/helpers.noindex`, which the install replaces, and `init`'s step 2 starts it
-  again.
+  placed, links stopped by cancels stay stopped. On every system (`COPIED_AGAIN_BY_INIT`). On Linux the placed
+  desktop entry is not the assembled one (its `Exec=` and `Icon=` name the item's place), so the build's entry is
+  compared as placing writes it (`placed_entry`), and the copy is registered with `update-desktop-database`, as by
+  `on`. On macOS the whole bundle is compared the same way (its `Info.plist` says 0.1.0 too), copied as `integrate
+  on` copies it — the executable keeps the linker's ad hoc signature, which seals no resources — and registered
+  again with `LSRegisterURL`, which reads the new bundle at the same path. The menu bar program's `DevTab.Dev
+  Companion.app` is not copied anywhere: it runs from `bin/helpers.noindex`, which the install replaces, and
+  `init`'s step 2 starts it again.
 - `devtab-open.exe` is a program of the Windows subsystem, so Explorer starts it without a console window. From a
   terminal it attaches to the terminal's console for its messages. A batch file and `start /wait devtab-open …`
   wait for it and give its exit code; an interactive `cmd` and PowerShell's `&` do not wait, and `cmd`'s `>`, `2>`
@@ -179,7 +185,10 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   Scratch… is a tool window above the others (GPUI's `PopUp`).
   `packaging/install-dev.ps1` builds it (a run of its own) and copies it into `bin\` unless `-NoMenubar`; a tray
   program that runs is asked to quit first (`devtab-menubar --quit`, the new build's), else its task is ended, since
-  its file is in use. `packaging\uninstall-dev.ps1` takes it off (`devtab menubar off`), asks one still running to
+  its file is in use. `-NoMenubar` over an install with the tray program takes it away: `devtab menubar off` of the
+  new build (task, icon, `AppUserModelId`), then the file. `devtab menubar on` registers no task for a program of an
+  older build (`windows::menu_bar_knows_task_keys`: `--from-task --quit --help` answers 0 only from a program that
+  knows both keys; an older one stops at the first with its usage and 2). `packaging\uninstall-dev.ps1` takes it off (`devtab menubar off`), asks one still running to
   quit (started by hand), and removes it with `bin\`. Without an install, `devtab menubar on` finds it next to
   `devtab.exe` in a build's `target\<profile>\`.
 - Not on Windows yet: capturing the environment from a login shell (Windows has none; `SHELL`, when set, still names

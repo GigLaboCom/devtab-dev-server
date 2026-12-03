@@ -2060,9 +2060,9 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
             "   would run: {}",
             service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)
         );
-        #[cfg(any(windows, target_os = "macos"))]
         println!(
-            "   would copy again each helper of `devtab integrate` that is on and another build's"
+            "   would ask the companion to copy again each helper of `devtab integrate` that is on and another \
+             build's"
         );
     } else {
         write_file(&plist_path, &plist_text, 0o644)
@@ -2120,14 +2120,11 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
     let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, path);
     let loaded = launchctl_status(layout) == Some(true);
     if loaded && agent_is(LAUNCHD_LABEL, text) {
-        // Windows, macOS: a companion stopped before an update (`devtab stop`, which install-dev.ps1 needs) or by the
-        // menu bar's Quit is started now, as step 1 says (on Windows not at the task's next minute; launchd starts
-        // one that stopped on purpose only when asked): the helpers are compared only once it answers.
-        #[cfg(any(windows, target_os = "macos"))]
+        // A companion stopped (`devtab stop`, the menu bar's Quit) is started now, as step 1 says, and not left to the
+        // service manager (Windows: the task's next minute; macOS: launchd starts one that stopped on purpose only when
+        // asked; Linux: the next login): the helpers are compared only once it answers.
         let started = admin(layout, &AdminRequest::Status).is_err()
             && run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))?;
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let started = false;
         let started = if started { ": started" } else { "" };
         println!("   already loaded in {SERVICE_MANAGER_NAME}{started}");
     } else if !run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, path)? {
@@ -2148,7 +2145,7 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
 }
 
 /// A step of `init` once the companion answers: the helpers of `devtab integrate` that are on and another build's
-/// are copied again (`integrate-refresh`; only where the supervisor compares them, Windows and macOS). Says only what
+/// are copied again (`integrate-refresh`, where the supervisor compares them: Windows, macOS and Linux). Says only what
 /// it did: nothing when every helper is this build's or none is on.
 fn refresh_helpers(layout: &Layout) {
     match admin(layout, &AdminRequest::IntegrateRefresh)
@@ -2491,6 +2488,11 @@ fn menubar(layout: &Layout, a: &MenubarArgs) -> Done {
 /// every login; loaded already, it is started again (a new build takes over).
 fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     let program = menu_bar_program(layout).ok_or_else(|| fail(EXIT_FAILED, MENU_BAR_MISSING))?;
+    // Windows: no task for a program of an older build, which would end at each of its starts (`--from-task`).
+    #[cfg(windows)]
+    if !crate::windows::menu_bar_knows_task_keys(&program) {
+        return Err(fail(EXIT_FAILED, menu_bar_too_old(layout, &program)));
+    }
     let path = layout.menu_bar_agent_plist();
     let text = menu_bar_plist(layout, &program);
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
@@ -2563,6 +2565,17 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     }
     println!("   To undo: devtab menubar off");
     Ok(())
+}
+
+/// What `devtab menubar on` says of a tray program of an older build (Windows), and registers no task for it.
+#[cfg(windows)]
+fn menu_bar_too_old(layout: &Layout, program: &Path) -> String {
+    format!(
+        "{} is of an older build: it knows neither `--from-task` nor `--quit`, which its task and `devtab menubar \
+         off` give it, and under the task it would end at each start. Nothing was registered; install the tray \
+         program of this build (packaging\\install-dev.ps1), then run `devtab menubar on` again",
+        layout.display(program)
+    )
 }
 
 /// `devtab menubar off`: unloads the agent (the program ends) and removes its file; on Windows also the name its

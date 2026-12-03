@@ -739,11 +739,10 @@ pub mod integration {
     /// The folder next to `devtabd` that holds the assembled helpers. Desktops read only the applications folders,
     /// so nothing finds them there before `devtab integrate on`.
     pub const ASSEMBLED_IN: &str = "helpers";
-    /// Whether `devtab init` copies a placed helper again when it is not the build next to `devtabd`: not here (yet).
-    /// The placed desktop entry is not the assembled one (its `Exec=` names the helper's place), so a comparison must
-    /// know that rewrite, and the desktops' caches of entries have not been tried with a copy made again; `devtab
-    /// integrate on` copies it again by hand.
-    pub const COPIED_AGAIN_BY_INIT: bool = false;
+    /// Whether `devtab init` copies a placed helper again when it is not the build next to `devtabd`: yes. The placed
+    /// desktop entry is not the assembled one, so the build's entry is compared as placing would write it
+    /// ([`placed_entry`]); the copy is registered again, which runs `update-desktop-database` as `on` does.
+    pub const COPIED_AGAIN_BY_INIT: bool = true;
     /// What the registrar writes into a placed item: nothing here.
     pub const REGISTRAR_NOTES: &[&str] = &[];
     /// The desktop entry's file name inside an item's folder.
@@ -872,6 +871,12 @@ pub mod integration {
     pub fn finish_placed(copy: &Path, placed: &Path) -> io::Result<()> {
         let entry = copy.join(ENTRY_IN_ITEM);
         let text = std::fs::read_to_string(&entry)?;
+        std::fs::write(&entry, placed_entry(&text, placed)?)
+    }
+
+    /// The text of the desktop entry `text` of an assembled item once placed at `placed` ([`finish_placed`]): what
+    /// `devtab init` compares a placed entry with.
+    pub fn placed_entry(text: &str, placed: &Path) -> io::Result<String> {
         let helper = helper_in(placed);
         let helper = helper
             .to_str()
@@ -881,7 +886,7 @@ pub mod integration {
                 "the helper's path holds a space or a character a desktop entry would have to quote",
             ));
         }
-        let fixed: String = text
+        Ok(text
             .lines()
             .map(|l| {
                 if let Some(rest) = l.strip_prefix("Exec=") {
@@ -893,8 +898,7 @@ pub mod integration {
                     format!("{l}\n")
                 }
             })
-            .collect();
-        std::fs::write(&entry, fixed)
+            .collect())
     }
 }
 
