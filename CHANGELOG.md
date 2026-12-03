@@ -490,3 +490,5 @@
   --remove` a browser's `NativeMessagingHosts` likewise (recorded in `host.toml` as `registry_created`), and
   `packaging\uninstall-dev.ps1` takes the tray off (`devtab menubar off`) and deletes the Task Scheduler's folder
   `\DevTab.Dev` once no task is left in it. Nothing that holds anything, or that was there before, is deleted.
+- Fixed (Windows): `devtab menubar off` deleted the task but left the program running, its icon in the notification
+  area (and `devtab-menubar.exe` in use, so the uninstall could not delete it): the task's program is ended first.

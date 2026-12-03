@@ -53,7 +53,13 @@ pub fn service_commands(
         ],
         A::Start => vec![one(&["/run", "/tn", &task])],
         A::Restart => vec![one(&["/end", "/tn", &task]), one(&["/run", "/tn", &task])],
-        A::Unload => vec![one(&["/delete", "/tn", &task, "/f"])],
+        // Deleting a task leaves its running program running (`devtab menubar off` left the icon in the
+        // notification area): it is ended first, as launchd's `bootout` and systemd's `disable --now` stop theirs.
+        // `/end` succeeds when nothing runs.
+        A::Unload => vec![
+            one(&["/end", "/tn", &task]),
+            one(&["/delete", "/tn", &task, "/f"]),
+        ],
     }
 }
 
@@ -285,6 +291,23 @@ pub fn path_segments(path: &str) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn taking_a_task_back_ends_its_program_before_the_task_is_deleted() {
+        let commands = service_commands(
+            super::super::ServiceAction::Unload,
+            "dev.devtab.menubar",
+            0,
+            "",
+        );
+        assert_eq!(
+            commands,
+            [
+                vec!["/end", "/tn", r"\DevTab.Dev\dev.devtab.menubar"],
+                vec!["/delete", "/tn", r"\DevTab.Dev\dev.devtab.menubar", "/f"],
+            ]
+        );
+    }
 
     #[test]
     fn absolute_paths_of_windows_and_its_hostile_shapes() {
