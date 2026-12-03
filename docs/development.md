@@ -322,7 +322,11 @@ With a companion release, in this order:
    what it is built with).
 4. `cargo deny check`: new licences or advisories are the owner's decision. The advisories ignored in `deny.toml`
    are looked at again with every raise of the commit and when a fix turns two weeks old; `cargo deny` itself warns
-   about an ignored advisory that no longer matches anything.
+   about an ignored advisory that no longer matches anything. At the commit pinned today the server's plugin
+   runtime stands above upstream's `Cargo.lock`: `wasmtime`, `wasmtime-wasi`, `pulley-*` and `wasmtime-internal-*` at
+   49.0.7 and `cranelift-*` at 0.136.7 (upstream: 49.0.5 and 0.136.5), the fix of RUSTSEC-2026-0566 to 0573 and 0587
+   taken once it was two weeks old. The next raise of the commit looks at this difference again and drops it where
+   upstream's lock has caught up.
 5. `script/golden`, review the diff of the answers and the vectors; the contract tests; and a read of what the new
    server allows in restricted mode.
 6. Where the server starts programs that the restricted mode reaches: today only git, from `ide_vcs::cli`, and
