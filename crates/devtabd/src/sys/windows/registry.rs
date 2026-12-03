@@ -7,8 +7,9 @@
 //!   each type the item lists, a value `DevTab.Dev.Open` under `.<type>\OpenWithProgids`;
 //! - links: the scheme's key `devtab` (`URL Protocol`, `shell\open\command` = `"…\devtab-open.exe" --url -- "%1"`).
 //!
-//! The keys a registration had to create (a type nobody had registered yet) are written to the item's
-//! `devtab-registry.txt`; `off` removes the companion's own trees and values, then each of those keys left empty.
+//! The keys a registration had to create (a type nobody had registered yet, `Applications` when no program had an
+//! entry there) are written to the item's `devtab-registry.txt`; `off` removes the companion's own trees and values,
+//! then each of those keys left empty — never a key it did not create, never one that holds anything.
 //! Then `SHChangeNotify(SHCNE_ASSOCCHANGED)` tells Explorer. Only a release build uses it; no test, and no
 //! development pass, writes the real registry.
 
@@ -33,7 +34,8 @@ pub struct Classes;
 const CLASSES: &str = r"Software\Classes";
 /// The companion's `ProgID` for "Open With".
 pub const PROG_ID: &str = "DevTab.Dev.Open";
-/// The application's own entry.
+/// The folder of the applications' own entries, and the companion's.
+const APPLICATIONS: &str = "Applications";
 const APPLICATION: &str = r"Applications\devtab-open.exe";
 /// The keys a registration created, inside the item.
 const CREATED: &str = "devtab-registry.txt";
@@ -340,6 +342,8 @@ impl crate::sys::Registrar for Classes {
                     &command,
                 )?;
                 let app = format!(r"{CLASSES}\{APPLICATION}");
+                // Made on the way when no program had an entry there yet: then `off` removes it once empty.
+                make(format!(r"{CLASSES}\{APPLICATIONS}"))?;
                 set_string(&make(app.clone())?, Some("FriendlyAppName"), SHOWN)?;
                 make(format!(r"{app}\shell"))?;
                 make(format!(r"{app}\shell\open"))?;

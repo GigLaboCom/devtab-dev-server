@@ -118,8 +118,9 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   /delete /tn \DevTab.Dev\dev.devtab.companion /f`) and `devtab init` again.
 - "Open With" and links: `devtab integrate on open-with|url` writes the person's classes
   (`HKCU\Software\Classes`: the ProgID `DevTab.Dev.Open`, `Applications\devtab-open.exe`, `OpenWithProgids` of each
-  type, the scheme `devtab`) and `off` removes exactly that; defaults (`UserChoice`) are never touched. The items
-  are folders assembled by `xtask assemble-apps` (`devtab-open.exe` and `devtab-item.txt`).
+  type, the scheme `devtab`) and `off` removes exactly that, then each key the registration had to create (a type's
+  key, `Applications` when no program had an entry there) once it is left empty; defaults (`UserChoice`) are never
+  touched. The items are folders assembled by `xtask assemble-apps` (`devtab-open.exe` and `devtab-item.txt`).
   Windows names who claims the scheme by command lines (the person's and the machine's): `devtab integrate status`
   and `devtab doctor` count the companion's own registration by the helper its command starts (the path compared
   without regard to case, `/` as `\`), so only another program's is "another application".
