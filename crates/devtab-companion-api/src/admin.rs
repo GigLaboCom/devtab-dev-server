@@ -334,6 +334,11 @@ pub struct Status {
     /// The commit of `OpenIDEA` the server inside `devtabd` is built from (absent: an older supervisor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_commit: Option<String>,
+    /// The build of the supervisor's program as it started (`platform::program_build`: on macOS its Mach-O UUID),
+    /// which `devtab init` compares with the program the agent starts, to start a companion of another build again
+    /// (absent: an older supervisor, or a system that tells none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
     pub projects: usize,
     pub browser_connections: usize,
     pub problems: Vec<String>,

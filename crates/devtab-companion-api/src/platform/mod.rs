@@ -48,6 +48,26 @@ pub use unix::{
 #[cfg(target_os = "windows")]
 pub use imp::{EXE_SUFFIX, NATIVE_HOSTS_IN_REGISTRY, TASK_FOLDER, reserved_name, task_name};
 
+/// The build of the program `path`, read from its first bytes: on macOS the UUID its linker derived from its content
+/// (`LC_UUID`), so two programs of the same build give the same text and two builds two texts — the version is the
+/// same in every build. `None` when it cannot be read or tells none, and on Linux and Windows, where it is not read
+/// yet. The supervisor tells its own (`status.build`); `devtab init` compares it with the program its agent starts.
+#[cfg(target_os = "macos")]
+pub fn program_build(path: &std::path::Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(imp::PROGRAM_HEAD)
+        .read_to_end(&mut head)
+        .ok()?;
+    imp::program_build(&head)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn program_build(_path: &std::path::Path) -> Option<String> {
+    None
+}
+
 /// The local sockets every program uses to reach the supervisor: a stream and a listener with the standard
 /// library's interface (connect, bind, accept, timeouts, half-close).
 pub mod net {

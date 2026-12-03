@@ -132,6 +132,7 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     sys::set_umask(0o077);
     dirs::prepare(layout).map_err(|e| format!("cannot prepare the state folder: {e}"))?;
     let _lock = dirs::lock(layout).map_err(|e| e.to_string())?;
+    admin::note_program_build();
     let logging = start_logging(layout, echo);
     let clock: Arc<dyn Clock> = clock::for_process();
     let Startup { config, server_git } = startup;
