@@ -2070,31 +2070,8 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         println!("   wrote {}", layout.display(&plist_path));
         // launchd would create the file of the supervisor's stderr world-readable.
         let _ = prepare_stderr_log(layout);
-        let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path);
         end_stop(layout);
-        if launchctl_status(layout) == Some(true) {
-            if agent_is(LAUNCHD_LABEL, &plist_text) {
-                println!("   already loaded in {SERVICE_MANAGER_NAME}");
-            } else if run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)? {
-                // A running supervisor keeps running: the task registered again keeps its instance.
-                println!(
-                    "   registered again, its definition was another build's: {}",
-                    loaded_words(&load)
-                );
-            } else {
-                println!(
-                    "   {} failed; `devtab doctor` will say more",
-                    loaded_words(&load)
-                );
-            }
-        } else if run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)? {
-            println!("   loaded: {}", loaded_words(&load));
-        } else {
-            println!(
-                "   {} failed; `devtab doctor` will say more",
-                loaded_words(&load)
-            );
-        }
+        load_companion(layout, uid, &plist_path, &plist_text)?;
         if wait_for_companion(layout, Duration::from_secs(10)) {
             println!("   the companion answers");
             refresh_helpers(layout);
@@ -2134,6 +2111,39 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
     println!(
         "Next: in a project's folder run `devtab add`; then open Projects in the extension and connect."
     );
+    Ok(())
+}
+
+/// `init`'s first step once the agent file `path` (`text`) is written: the agent loaded, or, loaded already, registered
+/// again when the service manager's copy is another build's (`agent_is`). Says what it did.
+fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
+    let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, path);
+    let loaded = launchctl_status(layout) == Some(true);
+    if loaded && agent_is(LAUNCHD_LABEL, text) {
+        // Windows: a companion stopped before an update (`devtab stop`, which install-dev.ps1 needs) or by the tray's
+        // Quit is started now, as step 1 says, not at the task's next minute: the helpers are compared only once it
+        // answers.
+        #[cfg(windows)]
+        let started = admin(layout, &AdminRequest::Status).is_err()
+            && run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))?;
+        #[cfg(not(windows))]
+        let started = false;
+        let started = if started { ": started" } else { "" };
+        println!("   already loaded in {SERVICE_MANAGER_NAME}{started}");
+    } else if !run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, path)? {
+        println!(
+            "   {} failed; `devtab doctor` will say more",
+            loaded_words(&load)
+        );
+    } else if loaded {
+        // A running supervisor keeps running: the task registered again keeps its instance.
+        println!(
+            "   registered again, its definition was another build's: {}",
+            loaded_words(&load)
+        );
+    } else {
+        println!("   loaded: {}", loaded_words(&load));
+    }
     Ok(())
 }
 

@@ -499,9 +499,10 @@
 - **Windows: `devtab init` brings an older install's tasks up to date.** It registers the companion's task again
   when the Task Scheduler's copy is another build's (`devtab menubar on`, a step of `init`, does the same for the
   tray's), and leaves it alone when it is this build's; the two are compared by what they set, not by their text. A
-  running `devtabd` keeps running through it. It also copies again each helper of `devtab integrate` that is on and is
-  not the build next to `devtabd` (compared file by file), and registers it again; it never places one that is off
-  (admin request `integrate-refresh`).
+  running `devtabd` keeps running through it, and one stopped before the update (`devtab stop`) is started at once, as
+  the help of `init` says, not at the task's next minute. It also copies again each helper of `devtab integrate` that
+  is on and is not the build next to `devtabd` (compared file by file), and registers it again; it never places one
+  that is off (admin request `integrate-refresh`).
 - **Windows: the tray icon comes back when its program ends unasked**, as the companion does: its task
   `\DevTab.Dev\dev.devtab.menubar` also starts every minute (dropped while the program runs). Its Quit still holds
   until the next sign-in, `devtab menubar on` or `devtab start`: the program writes `run\menubar-stopped`, and a start
