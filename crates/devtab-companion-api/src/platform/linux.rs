@@ -71,6 +71,12 @@ pub fn service_commands(
     }
 }
 
+/// The commands to run after an agent's file was written while the agent is registered (enabled): systemd reads a unit
+/// file again only when asked; until then it goes on with the old definition and says the file "changed on disk".
+pub fn reload_commands() -> Vec<Vec<String>> {
+    vec![vec!["--user".to_owned(), "daemon-reload".to_owned()]]
+}
+
 /// Who keeps a browser's data folder closed to the companion, as a sentence names it at its start.
 pub const DATA_CLOSED_BY: &str = "The system";
 

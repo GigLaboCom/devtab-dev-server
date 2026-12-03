@@ -1964,6 +1964,15 @@ fn run_service(uid: u32, action: ServiceAction, label: &str, file: &Path) -> Res
     Ok(true)
 }
 
+/// After an agent's file was written while its agent is registered: the service manager reads it again where it reads
+/// it only when asked (Linux: `systemctl --user daemon-reload`; else systemd goes on with the old definition and says
+/// the file changed on disk). Nothing on macOS and Windows; a failure changes nothing that follows.
+fn reload_agent_files() {
+    for args in devtab_companion_api::platform::reload_commands() {
+        let _ = run_launchctl(&args);
+    }
+}
+
 /// The service manager's commands for `action`, as the person reads them (the file shown with `~/`).
 fn service_line(
     layout: &Layout,
@@ -2018,8 +2027,8 @@ const MENU_BAR_LOADED: (&str, &str, &str) = ("scheduler", "is registered", "is n
 
 /// Whether the registered agent `label` is the one `text` defines (the file `init` or `menubar on` just wrote). On
 /// Windows the Task Scheduler's copy of the task is compared (`windows::task_is`): a task of another build is
-/// registered again, so an older install gets what this build's task does. launchd and systemd are not asked: an
-/// agent loaded there stays as it is.
+/// registered again, so an older install gets what this build's task does. launchd and systemd are not asked: launchd
+/// keeps a loaded agent as it is, systemd reads the written unit again (`reload_agent_files`).
 fn agent_is(label: &str, text: &str) -> bool {
     #[cfg(windows)]
     {
@@ -2133,6 +2142,9 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
 fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
     let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, path);
     let loaded = launchctl_status(layout) == Some(true);
+    if loaded {
+        reload_agent_files();
+    }
     if loaded && agent_is(LAUNCHD_LABEL, text) {
         // A companion stopped (`devtab stop`, the menu bar's Quit) is started now, as step 1 says, and not left to the
         // service manager (Windows: the task's next minute; macOS: launchd starts one that stopped on purpose only when
@@ -2598,6 +2610,7 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     #[cfg(windows)]
     crate::windows::note_app_user_model_ids(&crate::windows::app_user_model_ids_note(layout));
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
+        reload_agent_files();
         let again = !agent_is(MENU_BAR_LAUNCHD_LABEL, &text);
         // Windows: the running program quits first, its icon with it, and the task only starts it; the task is ended
         // and started when it did not quit (an older build has nothing to ask).

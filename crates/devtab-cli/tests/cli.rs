@@ -1211,6 +1211,45 @@ fn the_debug_log_is_set_by_logging_toml_while_the_companion_runs() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn init_and_menubar_on_have_systemd_read_a_unit_again_that_they_wrote_while_it_is_enabled() {
+    let h = Home::new("reload-linux");
+    // The first init enables both units: `daemon-reload`, then `enable --now`, each.
+    let first = h.devtab(&["init", "--yes"], &h.home());
+    assert!(first.status.success(), "{}", text(&first));
+    // Again, both unit files are written while enabled: systemd reads them again right after it says they are
+    // enabled, before the tray program is started again (else systemd keeps the old definition).
+    let before = h.launchctl_calls().len();
+    let again = h.devtab(&["init", "--yes"], &h.home());
+    assert!(again.status.success(), "{}", text(&again));
+    let calls = h.launchctl_calls()[before..].to_owned();
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        [
+            "--user is-enabled --quiet dev.devtab.companion.service",
+            "--user daemon-reload",
+            "--user is-enabled --quiet dev.devtab.menubar.service",
+            "--user daemon-reload",
+            "--user restart dev.devtab.menubar.service"
+        ],
+        "{calls}"
+    );
+    // `menubar on` alone: the same.
+    let before = h.launchctl_calls().len();
+    assert!(h.devtab(&["menubar", "on"], &h.home()).status.success());
+    let calls = h.launchctl_calls()[before..].to_owned();
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        [
+            "--user is-enabled --quiet dev.devtab.menubar.service",
+            "--user daemon-reload",
+            "--user restart dev.devtab.menubar.service"
+        ],
+        "{calls}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn menubar_on_off_and_status_write_and_enable_the_unit_of_the_program_with_the_graphical_session() {
     let h = Home::new("menubar-linux");
     let unit = h

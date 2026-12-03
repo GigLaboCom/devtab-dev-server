@@ -566,6 +566,10 @@
   again. One stopped before (`devtab stop`, the tray's Quit) stays stopped; the companion is found by its process, so
   an install without `devtab` is started again too. A tray program that runs is started again as well (`devtab
   menubar on`): `devtab start` starts only one that does not run.
+- Fixed (Linux): `devtab init` and `devtab menubar on` wrote an enabled unit again without `systemctl --user
+  daemon-reload`: systemd went on with the definition it had read (a new build's unit took effect only at the next
+  login) and said at every later `systemctl` of that unit that its file changed on disk (`NeedDaemonReload=yes`).
+  systemd now reads a unit again once they wrote it while it is enabled.
 - macOS: the helpers' bundles `DevTab.Dev Open.app` and `DevTab.Dev Link.app` are signed whole (ad hoc), as
   `DevTab.Dev Companion.app` was: only the executable was signed, by the linker, and `codesign --verify --strict`
   refused the bundles ("code has no resources but signature indicates they must be present").
