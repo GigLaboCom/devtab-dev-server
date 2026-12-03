@@ -552,6 +552,16 @@
   started". Once it answers, each helper of `devtab integrate` that is on and is not the build next to `devtabd`
   (`DevTab.Dev Open.app`, `DevTab.Dev Link.app`, compared file by file) is copied again and registered again with
   Launch Services, as on Windows; one that is this build's is left alone, one that is off is never placed.
+- **macOS: an update needs no `devtab stop`.** `devtab init` starts again a companion that runs another build than
+  the installed `devtabd` (it went on running the old one until `devtab stop`): the build is the program's Mach-O
+  UUID, which the linker derives from its content (every build's version is 0.1.0); the supervisor tells its own in
+  `status` (`build`; `devtab status --verbose` shows it). That companion is stopped as `devtab stop` stops it and
+  started by launchd; the same build is left alone, and so is a companion started from a terminal.
+  `packaging/install-dev.sh` starts a companion that runs again once it replaced the programs (`devtab stop`, `devtab
+  start`), as `install-dev.ps1` does on Windows; one stopped before stays stopped.
+- macOS: the helpers' bundles `DevTab.Dev Open.app` and `DevTab.Dev Link.app` are signed whole (ad hoc), as
+  `DevTab.Dev Companion.app` was: only the executable was signed, by the linker, and `codesign --verify --strict`
+  refused the bundles ("code has no resources but signature indicates they must be present").
 - **Completion by the project's names and paths** (the editor's level 2). API (additive, announced in
   `welcome.methods`), in any project, read-only ones too: `completion.names` — names that continue the word being
   typed, from the server's index of the project (`find_symbols`, parsed out of the files; nothing of the project

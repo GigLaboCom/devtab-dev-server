@@ -7,6 +7,9 @@
 #
 #   packaging/install-dev.sh [--no-build] [--no-menubar] [--dry-run]
 #
+# On macOS a companion that runs is started again after the copy (`devtab stop`, `devtab start`), so the new build
+# runs; one that was stopped before stays stopped.
+#
 # --no-menubar leaves the menu bar program out (on Linux its build needs the desktop's development packages:
 # docs/linux.md).
 #
@@ -40,7 +43,7 @@ while [[ $# -gt 0 ]]; do
     --no-build) build=0; shift ;;
     --no-menubar) menubar=0; shift ;;
     --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '3,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "install-dev: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -72,6 +75,46 @@ if [[ $build -eq 1 ]]; then
   fi
   run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release
 fi
+# The companion that runs is started again on the new build after the copy, as an installer does with its service and
+# packaging/install-dev.ps1 does on Windows: else the old build goes on running until `devtab stop`. One that was
+# stopped before (`devtab stop`, the menu bar's Quit) stays stopped. What differs by system is in the three functions.
+# macOS: a running program is replaced (a new file under the same name), so it is stopped after the copy, not before:
+# a connected page's relay starts the agent again as soon as the companion is gone (devtab-host's kickstart), and
+# that start must find the new devtabd. Asked through its socket by this build's devtab (also an install without
+# devtab in bin/), stopped and started by the installed one (`devtab stop`, `devtab start`, the service manager).
+# The devtab of this build, else the installed one (a dry run before the build).
+this_devtab() { if [[ -x "$root/target/release/devtab" ]]; then echo "$root/target/release/devtab"; else echo "$bin/devtab"; fi; }
+# The process of the companion that answers, from `devtab status` ("companion 0.1.0 (pid 123, …)"); empty when none.
+companion_pid() { "$1" status 2>/dev/null | sed -n 's/^companion .*(pid \([0-9]*\),.*/\1/p'; }
+companion_runs() {
+  case "$system" in
+    macos) companion_was="$(companion_pid "$(this_devtab)")"; [[ -n $companion_was ]] ;;
+    *) return 1 ;;
+  esac
+}
+stop_companion() {
+  case "$system" in
+    # Its relay may have started the new build already: then `devtab stop` says it still answers, and the start finds
+    # it running.
+    macos) "$bin/devtab" stop >/dev/null 2>&1 || true ;;
+  esac
+}
+start_companion() {
+  case "$system" in
+    macos)
+      if ! "$bin/devtab" start >/dev/null; then
+        echo "install-dev: the companion did not start again: devtab doctor says why" >&2
+      elif [[ "$(companion_pid "$bin/devtab")" == "$companion_was" ]]; then
+        echo "install-dev: the companion did not stop, it runs the old build: devtab init starts it again" >&2
+      else
+        echo "The companion runs: started again, on the new build."
+      fi
+      ;;
+  esac
+}
+companion_ran=0
+companion_runs && companion_ran=1
+
 run mkdir -p "$bin" "$(dirname "$link")"
 run chmod 700 "$state"
 for name in devtabd devtab-host devtab devtab-open; do
@@ -102,6 +145,14 @@ done
 # A server binary that an earlier install put here is no longer used.
 run rm -f "$bin/openidea-server"
 run ln -sfn "$bin/devtab" "$link"
+if [[ $companion_ran -eq 1 ]]; then
+  if [[ $dry -eq 1 ]]; then
+    echo "would run: devtab stop, devtab start (the companion runs: the new build takes over)"
+  else
+    stop_companion
+    start_companion
+  fi
+fi
 
 echo
 echo "Installed into $bin (and $link)."

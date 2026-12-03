@@ -17,6 +17,10 @@ into `~/Library/Application Support/DevTab.Dev/bin/`, makes `devtab-git` there a
 `--dry-run` to see what it would do. It takes cargo from `PATH`, else from `$CARGO_HOME/bin`, else from
 `~/.cargo/bin` (where rustup puts it), so a shell without your profile is enough.
 
+To update, run it again: a companion that runs is started again after the copy, so the new build runs (one you
+stopped stays stopped). `devtab init` does the same for a companion that still runs an older build than
+the installed `devtabd`, so an update never needs `devtab stop` first.
+
 ## 2. Set up once: `devtab init`
 
 The extension you develop with is unpacked, so Chrome gives it an id of its own (32 letters a–p, shown on

@@ -44,8 +44,8 @@ sits behind one boundary, with one implementation per system:
   and `DevTab.Dev Link.app` from a built `devtab-open` and `DevTab.Dev Companion.app` from a built `devtab-menubar`,
   next to `devtabd`, where `devtab integrate on open-with|url` and `devtab menubar on` look for them. Each gets
   `Contents/Resources/AppIcon.icns`, drawn from the product's mark in `packaging/icons/` (resvg) and packed by the
-  system's `iconutil`; the menu bar's bundle is then signed for this machine (`codesign --sign -`), which seals its
-  `Info.plist` and icon for the system's notifications. Nothing rendered is kept in git: the sources are the SVGs,
+  system's `iconutil`; each bundle is then signed whole for this machine (`codesign --sign -`), which seals its
+  `Info.plist` and icon (for the system's notifications, and so that `codesign --verify --strict` passes). Nothing rendered is kept in git: the sources are the SVGs,
   `script/check` renders every picture in a test (on any system) and only the packing needs macOS. Assembling registers nothing; the folder's
   `.noindex` keeps Spotlight from finding the bundles there and the system from listing them in Open With or sending
   them links by itself; delete assembled bundles you no longer need. The tests' stand-in bundles declare no document
@@ -160,10 +160,25 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   desktop entry is not the assembled one (its `Exec=` and `Icon=` name the item's place), so the build's entry is
   compared as placing writes it (`placed_entry`), and the copy is registered with `update-desktop-database`, as by
   `on`. On macOS the whole bundle is compared the same way (its `Info.plist` says 0.1.0 too), copied as `integrate
-  on` copies it — the executable keeps the linker's ad hoc signature, which seals no resources — and registered
-  again with `LSRegisterURL`, which reads the new bundle at the same path. The menu bar program's `DevTab.Dev
-  Companion.app` is not copied anywhere: it runs from `bin/helpers.noindex`, which the install replaces, and
-  `init`'s step 2 starts it again.
+  on` copies it — the bundle is signed whole (ad hoc, `codesign --sign -` in `assemble-apps`; such a signature
+  holds no time, so the same build signs to the same bytes), and the copy file for file keeps that signature — and
+  registered again with `LSRegisterURL`, which reads the new bundle at the same path. The menu bar program's
+  `DevTab.Dev Companion.app` is not copied anywhere: it runs from `bin/helpers.noindex`, which the install replaces,
+  and `init`'s step 2 starts it again.
+- macOS: `devtab init` starts again a companion that runs another build than the `devtabd` its agent starts — an
+  install replaced the program under it. The build is the program's Mach-O UUID (`LC_UUID`, which ld64 derives from
+  the program's content; `platform::program_build`), not the version, which is 0.1.0 in every build: the supervisor
+  reads its own once as it starts and tells it in `status` (`build`, shown by `devtab status --verbose`), `init`
+  reads the installed program's. Another build, or a supervisor that tells none (an older build), is stopped as
+  `devtab stop` stops it and its agent started (`launchctl kickstart`; `kickstart -k` when it does not stop); the
+  same build is left alone, and so is a companion started from a terminal. On Linux and Windows the build is not read
+  yet. A connected page's relay starts the agent as soon as the companion is gone (`devtab-host`'s kickstart): a
+  process that answers instead of the stopped one counts as stopped, it is the installed build already.
+  `packaging/install-dev.sh` starts a companion that runs on macOS again after it replaced the programs (`devtab stop`,
+  `devtab start` of the installed build) and says whether another process answers then; one stopped before stays
+  stopped. After the copy, not before as on Windows: macOS replaces a running program (a new file under the same
+  name), and the relay's start that may come between the stop and the start must find the new `devtabd` — a stop
+  before the copy was undone at once by the relay, with the old program.
 - `devtab-open.exe` is a program of the Windows subsystem, so Explorer starts it without a console window. From a
   terminal it attaches to the terminal's console for its messages. A batch file and `start /wait devtab-open …`
   wait for it and give its exit code; an interactive `cmd` and PowerShell's `&` do not wait, and `cmd`'s `>`, `2>`
