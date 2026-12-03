@@ -485,6 +485,9 @@
 - Fixed (Windows): `devtab integrate status` and `devtab doctor` called the companion's own `devtab://` registration
   "another application": Windows names a scheme's handlers by command lines, which are now compared by the helper they
   start (case and separators aside), not with the identifier macOS uses.
+- Fixed (Linux): `devtab integrate status` and `devtab doctor` called the companion's own `devtab://` registration
+  "another application" too: `xdg-mime` names the scheme's default by its desktop file id
+  (`dev.devtab.link-devtab.desktop`, the entry inside the folder `on url` placed), which is now what is compared.
 - Fixed (Windows): removing leaves no empty keys or folder behind: `devtab integrate off` removes
   `HKCU\Software\Classes\Applications` when its registration created it and it is left empty, `devtab install-host
   --remove` a browser's `NativeMessagingHosts` likewise (recorded in `host.toml` as `registry_created`), and

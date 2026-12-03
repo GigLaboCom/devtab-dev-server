@@ -193,8 +193,9 @@ pub trait Registrar: Send + Sync {
         None
     }
     /// Whether `handler`, one of [`Registrar::scheme_handlers`], is the companion's own registration: the item `item`,
-    /// which declares `id`. By default the name is the identifier (macOS's bundle identifier); Windows names a
-    /// handler by its command line, so there it is the helper of `item` that the command starts.
+    /// which declares `id`. By default the name is the identifier (macOS's bundle identifier); Linux names a handler
+    /// by its desktop file id, so there it is the id of the entry inside `item`; Windows names it by its command
+    /// line, so there it is the helper of `item` that the command starts.
     fn is_own_handler(&self, handler: &str, _item: &Path, id: &str) -> bool {
         handler.eq_ignore_ascii_case(id)
     }

@@ -839,6 +839,13 @@ pub mod integration {
                     .collect(),
             )
         }
+
+        /// A handler is a desktop file id (`xdg-mime` names the default so): the companion's own when it is the id
+        /// of the entry inside `item`, the folder `devtab integrate on url` placed (`dev.devtab.link-devtab.desktop`),
+        /// never the identifier the entry declares.
+        fn is_own_handler(&self, handler: &str, item: &Path, _id: &str) -> bool {
+            Self::file_id(item).is_some_and(|own| handler == own)
+        }
     }
 
     /// The system's registrar.
@@ -982,6 +989,30 @@ mod tests {
             assert!(devtab_companion_api::open::valid_bundle_id(
                 browsers::bundle_id(kind)
             ));
+        }
+    }
+
+    #[test]
+    fn the_companion_s_own_link_registration_is_known_by_its_desktop_file_id() {
+        use crate::sys::Registrar as _;
+        use integration::{DesktopDatabase, LINK_ID, LINK_ITEM, OPEN_WITH_ITEM};
+        let applications = Path::new("/h/someone/.local/share/applications");
+        let item = applications.join(LINK_ITEM);
+        // What `xdg-mime query default x-scheme-handler/devtab` prints for the entry `on url` placed.
+        assert!(DesktopDatabase.is_own_handler("dev.devtab.link-devtab.desktop", &item, LINK_ID));
+        // Another application, the entry of "Open With", the identifier the entry declares, another case: not ours
+        // (desktop file ids are compared as they are written).
+        for other in [
+            "org.other.Browser.desktop",
+            &format!("{OPEN_WITH_ITEM}-devtab.desktop"),
+            LINK_ID,
+            "Dev.Devtab.Link-devtab.desktop",
+            "",
+        ] {
+            assert!(
+                !DesktopDatabase.is_own_handler(other, &item, LINK_ID),
+                "{other}"
+            );
         }
     }
 
