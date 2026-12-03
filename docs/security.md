@@ -4,8 +4,9 @@ The companion lets a browser page read local repositories and edit files in the 
 page is treated as the least trusted part: it may be compromised, so everything it asks for is checked by the
 supervisor `devtabd`, and everything it may do is written down here. It writes only in writable ("mine") projects:
 files, through the write policy below, after keeping a copy; and commits, rollbacks and undone commits with the
-person's own git (below, "Committing"); and pushes the current branch with the person's git and credentials (below,
-"Pushing") — the only time the companion uses the network.
+person's own git (below, "Committing"); pushes the current branch with the person's git and credentials (below,
+"Pushing"), fetches only where a push may go and fast-forwards to what came (below, "Fetching and pulling") — a push
+and a fetch are the only times the companion uses the network.
 
 ## Who may talk to the companion
 
@@ -243,6 +244,41 @@ the captured `PATH`) as a program. `git.commit`, `git.rollback` and `git.undoCom
   being writable (made read-only, its trusted folder removed), is removed, or by `devtab push-forget`.
 - **Rates**: one git operation per project at a time, one push per project in `limits.minPushIntervalMs` (10 s), the
   write rate; not while writing is paused.
+
+## Fetching and pulling
+
+D65: the page checks for new commits only when the person asks, and pulls only by fast-forwarding.
+
+- **Where a fetch goes** is decided by the supervisor: the remote the page names, else the current branch's
+  upstream's remote, else the only remote, else `origin`. A fetch has **no permission of its own**: it goes only to a
+  remote the person allowed this project to push to (`devtab push-allow`, the same triple of project, remote's name
+  and hash of its push addresses), and only when every fetch address of the remote is one of the push addresses or on
+  the host of one (a local path only as itself). So a page cannot make the companion reach a host the person did not
+  choose for this project, nor hand its credentials elsewhere: `fetch-unavailable` with `not-allowed` (naming
+  `devtab push-allow`) or `address` (naming the fetch for a terminal); there is no window.
+- **What runs**: `git <guard> -c core.askPass= fetch --no-recurse-submodules --no-prune <remote>` — the guard of every
+  guarded run (the hooks folder one that cannot exist, so no `reference-transaction` or other hook runs; filters and
+  hooks of the configuration emptied; signature verifiers pointed at a program that cannot exist) with the person's
+  credentials only (the credential helper, `core.sshCommand`, the ssh agent), in a session of its own without a
+  terminal, within `limits.fetchTimeoutMs` (2 minutes), cancellable; nothing is deleted, no submodule fetched. No
+  question reaches the page (as for a push); failures are `fetch-failed` with a reason and git's output redacted
+  (credentials `***`, the home folder `~`). A test checks that no `--prune*`, `--force`, `--upload-pack`,
+  `--recurse-submodules`, `--refmap` or `--all` is ever built, and one that a project's hooks do not run. git
+  empties `FETCH_HEAD` as a fetch starts; after a failed fetch of the page the companion puts it back, so that
+  `project.state.lastFetchMs` still says when the last fetch that worked was.
+- **A pull is local**: `git merge --ff-only` of the upstream's remote-tracking commit with the guarded git (no hook:
+  `post-merge`, `reference-transaction`; no filter; `merge.verifySignatures`, `merge.autoStash` turned off, `merge.ff`
+  only). It changes nothing (`pull-unavailable`, with the pull for a terminal) unless the branch has no commit of its
+  own the upstream lacks, no merge, rebase, cherry-pick or revert is in progress, no incoming file is a secret by
+  its name (the page never writes one), no incoming file has a filter attribute (by the attributes of now and of
+  what comes — the guarded git would leave Git LFS pointers), at most `limits.maxGitPaths` files come, and every
+  incoming path is HEAD's version on disk and in the index (not changed, staged, new, ignored or deleted). Before it
+  writes, a "before" copy of every file it changes or deletes ("Before pull").
+- **Told and journaled**: `project.changed` with no data to the subscribed connections after either; the journal has
+  the remote's name, `behind` and `received`, or the numbers of commits and files — never an address, a path or an
+  output.
+- **Rates**: one git operation per project at a time, one fetch per project in `limits.minFetchIntervalMs` (10 s), the
+  write rate; neither while writing is paused.
 
 ## Local history
 

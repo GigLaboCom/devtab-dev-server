@@ -439,3 +439,15 @@
   Windows `off` also removes `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`, the name of its toasts.
   `packaging/install-dev.sh` builds and installs it on Linux (`--no-menubar` leaves it out); its build needs the
   desktop's development packages there (`docs/linux.md`).
+- **Checking for new commits and pulling** (the page's commit flow, steps 2 and 3). API (additive, announced in
+  `welcome.methods`): `git.fetch` — "Check for new commits" only when the page asks, only to a remote the person
+  allowed pushes to (the same `devtab push-allow`, the fetch address on the push address's host), with the person's
+  credentials and no hook of the project; answers `ahead`, `behind`, how many commits came (`received`) and
+  `lastFetchMs` — and `git.pull` — only a fast-forward to the upstream as of the last fetch, without the network,
+  guarded (no hook, no filter), a "before" copy of each file it writes, refused with the reason and the pull for a
+  terminal when the branch diverged or a file on disk would be overwritten. New error codes `fetch-unavailable`,
+  `fetch-failed`, `pull-unavailable`; new limits `minFetchIntervalMs` (10 s), `fetchTimeoutMs` (2 minutes);
+  `project.changed` with no data after either. New fields: `project.state.lastFetchMs` (when `FETCH_HEAD` was last
+  written), `git.status.head` (the last commit, with `mine`, in a writable project), `git.status.files[].secret`
+  (by the policy of `tree.list`), `git.outgoing.commits[].mine`. A push and a fetch are now the only times the
+  companion uses the network ([docs/guide/fetch-pull.md](docs/guide/fetch-pull.md)).

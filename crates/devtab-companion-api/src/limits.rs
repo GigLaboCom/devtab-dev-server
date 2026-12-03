@@ -75,6 +75,11 @@ pub struct Limits {
     pub push_timeout_ms: u64,
     /// Least time between the start of two pushes of one project, in milliseconds (`rate-limited` sooner).
     pub min_push_interval_ms: u64,
+    /// Longest a fetch with ssh and the credential helper may take, in milliseconds: then git and everything it
+    /// started are stopped (`fetch-failed`, `reason: timeout`).
+    pub fetch_timeout_ms: u64,
+    /// Least time between the start of two fetches of one project, in milliseconds (`rate-limited` sooner).
+    pub min_fetch_interval_ms: u64,
     /// Most paths one `git.commit` or `git.rollback` names (`invalid-params` above it).
     pub max_git_paths: u64,
     /// Most open files the companion keeps (`openFile.list`); opening one more drops the one opened longest ago,
@@ -133,6 +138,8 @@ impl Default for Limits {
             max_hook_stream_bytes: MIB,
             push_timeout_ms: 5 * 60 * 1000,
             min_push_interval_ms: 10_000,
+            fetch_timeout_ms: 2 * 60 * 1000,
+            min_fetch_interval_ms: 10_000,
             max_git_paths: 5000,
             max_open_files: 20,
             open_file_idle_ms: 30 * 24 * 3600 * 1000,

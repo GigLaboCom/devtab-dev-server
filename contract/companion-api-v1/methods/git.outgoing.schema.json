@@ -25,6 +25,11 @@
             "description": "The author's name.",
             "type": "string"
           },
+          "mine": {
+            "default": false,
+            "description": "The author's address is the repository's `user.email`, as `git.status.head.mine`. Absent from older\ncompanions.",
+            "type": "boolean"
+          },
           "sha": {
             "type": "string"
           },
@@ -62,7 +67,7 @@
         "type": "boolean"
       },
       "behindAtLastFetch": {
-        "description": "Commits of the upstream the branch does not have, as of the person's last fetch (the companion does not\nfetch); null without an upstream.",
+        "description": "Commits of the upstream the branch does not have, as of the last fetch (`git.fetch` or the person's; nothing\nis fetched before a push); null without an upstream.",
         "format": "uint32",
         "minimum": 0,
         "type": [

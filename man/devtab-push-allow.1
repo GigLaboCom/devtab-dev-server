@@ -10,6 +10,8 @@ Allows the extension\*(Aqs Projects page to push the project of the current fold
 .PP
 The permission is for the remote\*(Aqs push address as it is now, after `url.<base>.insteadOf` and `pushInsteadOf`: when the address changes (you change it, a file your git configuration includes changes it), the next push needs your permission again. It is forgotten when the project is made read\-only (`devtab read\-only`, the page\*(Aqs "read\-only", the trusted folder that made it writable removed), when it is removed, and by `devtab push\-forget`. Without it, the page\*(Aqs first push answers with this command; the companion\*(Aqs window will ask instead in a later version. The page also answers with this command when the remote\*(Aqs address has control, invisible or bidirectional characters, which a window would not show plainly: look at the address first (`git remote \-v`); this command prints it with those characters written out (`\\u{202e}`).
 .PP
+The same permission lets the page check for new commits there ("Check for new commits": a fetch of that remote with your git\*(Aqs credentials, running no hook of the project), when the remote\*(Aqs fetch address is on the same host as the push address allowed (for a local path, the same address); a fetch has no permission of its own.
+.PP
 What changes on this machine: config.toml keeps the remote\*(Aqs name and a hash of its push address (never the address, which may carry a token).
 .PP
 To undo: `devtab push\-forget` in the project\*(Aqs folder.

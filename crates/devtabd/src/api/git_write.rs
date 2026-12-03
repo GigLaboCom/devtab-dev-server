@@ -10,11 +10,11 @@ use super::files::{Disk, read_bytes, read_disk};
 use super::files_write::{admit, record_file, rules, store_failed, write_text_over};
 use super::git_read::{disk_bytes_hash, disk_text_hash, status_entries};
 use super::{Call, internal, invalid_field, params, text_hash, to_value};
-use crate::git::GitError;
 use crate::git::commit::{Plan, Run};
 use crate::git::errors::SKIPPED_BY_NO_VERIFY;
 use crate::git::patch::{self, PatchError, Range};
 use crate::git::rollback::{self as rb, State};
+use crate::git::{GitError, operation_in_progress};
 use crate::policy::paths::{self, RelPath};
 use crate::policy::write::Kind;
 use crate::snapshots::store::Before;
@@ -29,7 +29,6 @@ use devtab_server_client::commands::Rev;
 use devtab_server_client::types::LineHunk;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::sync::PoisonError;
 use std::time::Duration;
 
@@ -170,20 +169,6 @@ fn expected_for<'a>(files: &'a [ExpectedFile], raw: &str) -> Result<&'a Expected
             "every checked path needs its entry in expect.files (diskHash from git.status)",
         )
     })
-}
-
-/// A merge, rebase, cherry-pick or revert in progress: the person finishes it in a terminal.
-fn operation_in_progress(git_dir: &Path) -> Option<&'static str> {
-    [
-        ("MERGE_HEAD", "merge"),
-        ("rebase-merge", "rebase"),
-        ("rebase-apply", "rebase"),
-        ("CHERRY_PICK_HEAD", "cherry-pick"),
-        ("REVERT_HEAD", "revert"),
-    ]
-    .into_iter()
-    .find(|(f, _)| std::fs::symlink_metadata(git_dir.join(f)).is_ok())
-    .map(|(_, op)| op)
 }
 
 /// Turns output bytes into text frames for the page (whole words, credentials replaced, the home folder written

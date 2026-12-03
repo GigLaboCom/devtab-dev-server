@@ -35,9 +35,11 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   and `doc_set_line_ending`, sent only for a document just created or found empty (the line ends of new files,
   `crates/devtabd/src/line_ends.rs`) (`crates/devtab-server-client/src/commands.rs`), so they cannot be sent. The supervisor checks at start that the
   server's trust list is empty.
-- **The companion's own git** (`crates/devtabd/src/git/`) commits, rolls back and undoes in "mine" projects only.
-  Only `add` into the temporary index, the commit itself and `git hook run` use the person's whole configuration;
-  every other run goes through `Git::guarded` (nothing a repository's configuration names runs). Its environment is
+- **The companion's own git** (`crates/devtabd/src/git/`) commits, rolls back, undoes, pushes, fetches and
+  fast-forwards in "mine" projects only. Only `add` into the temporary index, the commit itself, `git hook run` and
+  the push use the person's whole configuration; a fetch is guarded with the person's credentials only
+  (`Git::fetch_run`, no hook), and goes only where a push is allowed; every other run goes through `Git::guarded`
+  (nothing a repository's configuration names runs). Its environment is
   `env::compose` and nothing else; a test's git never reads the machine's configuration (`Harness::git_isolated`,
   `common::plain_git`).
 - **The companion's own history** (`crates/devtabd/src/snapshots/`, behind the seam `HistorySource`) reads project

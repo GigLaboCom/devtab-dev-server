@@ -171,7 +171,7 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "`project.changed`: the project's class or state changed.",
+      "description": "`project.changed`: the project's class or state changed, or what `project.state` says changed after a\n`git.fetch` or `git.pull` of the page (no data then: read `project.state` again).",
       "properties": {
         "class": {
           "anyOf": [
@@ -208,7 +208,7 @@
       "title": "ProjectChanged",
       "type": "object"
     },
-    "summary": "The project's class or state changed (for example, its folder went missing)."
+    "summary": "The project's class or state changed (for example, its folder went missing), or — with no data — what `project.state` says changed after the page's `git.fetch` or `git.pull`: read it again."
   },
   "projects.changed": {
     "data": {

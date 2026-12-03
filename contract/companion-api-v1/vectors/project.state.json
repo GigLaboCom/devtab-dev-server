@@ -21,6 +21,7 @@
           "pre-commit"
         ],
         "hooksPath": false,
+        "lastFetchMs": null,
         "location": "~/fx",
         "locationName": "fx",
         "upstream": null,

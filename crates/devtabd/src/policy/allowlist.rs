@@ -3,8 +3,8 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, events, files, files_write, git_push, git_read, git_write, history, log,
-    open_files, projects, scratch, search, tree,
+    Call, classes, events, files, files_write, git_push, git_read, git_remote, git_write, history,
+    log, open_files, projects, scratch, search, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -355,6 +355,11 @@ pub const METHODS: &[MethodRule] = &[
         commands: &[],
         handler: git_push::push,
     },
+    // New commits of the upstream (D65): the companion's own git only — guarded, with the person's credentials for
+    // the fetch, which goes only where a push may; the pull is a fast-forward to what was fetched, without network.
+    // The server is never asked anything.
+    waiting("git.fetch", Scope::MineProject, &[], git_remote::fetch),
+    row("git.pull", Scope::MineProject, &[], git_remote::pull),
     // Open files: the supervisor reads and writes the one file itself; the server is never asked anything.
     row(
         "page.activity",
@@ -409,6 +414,8 @@ pub const PAUSED_WRITES: &[&str] = &[
     "git.rollback",
     "git.undoCommit",
     "git.push",
+    "git.fetch",
+    "git.pull",
     "history.restore",
     "openFile.save",
     "openFile.restore",
@@ -501,6 +508,8 @@ mod tests {
             "git.undoCommit",
             "git.outgoing",
             "git.push",
+            "git.fetch",
+            "git.pull",
             "git.messages",
             "history.file",
             "history.project",
@@ -546,13 +555,18 @@ mod tests {
     }
 
     #[test]
-    fn a_push_asks_the_server_nothing_and_needs_a_writable_project() {
-        for name in ["git.outgoing", "git.push"] {
+    fn a_push_a_fetch_and_a_pull_ask_the_server_nothing_and_need_a_writable_project() {
+        for name in ["git.outgoing", "git.push", "git.fetch", "git.pull"] {
             let r = rule(name).unwrap();
             assert!(r.commands.is_empty(), "{name}");
             assert_eq!(r.scope, Scope::MineProject, "{name}");
         }
         assert!(rule("git.push").unwrap().streams);
+        // A fetch waits for the network on its own thread, where `cancel` reaches it; a pull is local.
+        let fetch = rule("git.fetch").unwrap();
+        assert!(fetch.waits && !fetch.streams);
+        let pull = rule("git.pull").unwrap();
+        assert!(!pull.waits && !pull.streams);
     }
 
     #[test]

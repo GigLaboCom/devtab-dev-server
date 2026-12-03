@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 96,
+      "id": 102,
       "method": "page.activity",
       "params": {
         "focusedAt": 1767225600000,
@@ -10,14 +10,14 @@
       "type": "call"
     },
     "response": {
-      "id": 96,
+      "id": 102,
       "result": {},
       "type": "result"
     }
   },
   {
     "request": {
-      "id": 123,
+      "id": 129,
       "method": "page.activity",
       "params": {
         "focusedAt": 1767225600000,
@@ -29,7 +29,7 @@
       "type": "call"
     },
     "response": {
-      "id": 123,
+      "id": 129,
       "result": {},
       "type": "result"
     }

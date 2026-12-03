@@ -11,7 +11,9 @@ Classes:
          write — and
          commit, roll back and undo a commit with your git; a commit runs the repository's hooks —
          and push
-         (the first push to each remote after `devtab push-allow`).
+         (the first push to each remote after `devtab push-allow`), check for new commits there (a
+         fetch) and
+         fast-forward to them (a pull).
 An added project with --write becomes writable. A project you made read-only (`devtab read-only`)
 stays read-only inside a trusted folder until you run --write.
 

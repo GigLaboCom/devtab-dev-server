@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 105,
+      "id": 111,
       "method": "openFile.history",
       "params": {
         "file": "f_<ID>"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 105,
+      "id": 111,
       "result": {
         "points": [
           {

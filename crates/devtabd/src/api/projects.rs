@@ -214,6 +214,7 @@ pub fn project_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         upstream: tracking.upstream,
         ahead: tracking.ahead,
         behind: tracking.behind,
+        last_fetch_ms: crate::upstream::last_fetch_ms(&project.root),
         hooks,
         hooks_path: sets_hooks_path(&project.root),
         history_gaps: call
