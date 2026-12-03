@@ -88,7 +88,9 @@ devtab remove p_abcdefgh23
 
 Removing a project touches nothing in its folder. Its local history stays, and adding the same folder again gives it
 its old id back, so the history is found again (the time in between is a gap in it). `devtab history purge` deletes
-the history, of a removed project too ([Local history](history.md)).
+the history, of a removed project too ([Local history](history.md)). The server's index of the project's names (what
+completion and navigation by name read, `server-home/data/index/<key>/`) is deleted with the project, once the
+server closed it; adding the folder again builds it anew.
 
 ## States
 

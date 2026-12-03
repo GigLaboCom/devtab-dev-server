@@ -53,6 +53,9 @@ Everything is in `~/Library/Application Support/DevTab.Dev/`, readable only by y
 
 - `server-home/data/history/<key>/` — the server's history of one project (`<key>` is derived from the project's
   folder; the folder's path is written in its `project-root` file);
+- `server-home/data/index/<key>/` — not history: the server's index of the project's names (`index.redb`, for
+  completion and navigation by name; another `<key>`, also derived from the folder). It is deleted when the project
+  is removed and by a purge, and built anew when the project is opened again;
 - `snapshots/<project id>/` — the companion's copies: `points.jsonl` (when, which file, which label),
   `blobs/` (the contents, compressed, named by their SHA-256: the same content is kept once), `known.json` (when the
   companion last watched the project, the gaps, which paths it saw as regular files).
@@ -64,7 +67,8 @@ reached — or when less than 2 GiB is free on the disk of the project or of the
 are refused (`disk-low`) and no new automatic copy is kept; older copies are never thrown away to make room.
 `devtab doctor` shows how much the copies take, and the page's problems list says when the budget is reached.
 
-Removing a project (`devtab remove`) keeps its history; adding the same folder again brings it back with the same id.
+Removing a project (`devtab remove`) keeps its history (only the server's index of it is deleted); adding the same
+folder again brings it back with the same id.
 
 ## "While I was away"
 
@@ -114,9 +118,9 @@ devtab history purge ~/code/app --yes          # without the question (scripts)
 devtab history purge p_abcdefgh23 --yes        # by id, also for a removed project
 ```
 
-The companion closes the project in its server, deletes the server's history folder of that project and its own
-copies (also the copies kept before the page's writes, and the record of gaps), and opens the project again; history
-starts anew. The project's files and its git history are not touched, nor is any other folder. It cannot be undone.
+The companion closes the project in its server, deletes the server's history folder of that project, the server's
+index of it and its own copies (also the copies kept before the page's writes, and the record of gaps), and opens the
+project again; history starts anew, and the server builds the index anew. The project's files and its git history are not touched, nor is any other folder. It cannot be undone.
 A removed project can be purged too; its id is then forgotten (adding the folder again gives a new id).
 
 The page can ask for the same ("Delete history"). That needs the companion's own window, which this version does not

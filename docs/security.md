@@ -325,12 +325,21 @@ the page refused (`disk-low`) — older copies are never dropped to make room. R
 layer like `file.save` (and `file.create` for a file that is gone); the server's `history_restore` is not in the
 command enum — it would not keep what it overwrites.
 
-**Purge** removes exactly two folders: the server's history folder of the project (`server-home/data/history/<16 hex
-characters>/`, a folder, not a symlink, whose `project-root` file holds exactly the project's canonical root) and
-`snapshots/<project id>/`. The page can only ask (`history.requestPurge`): the person confirms in the companion's
-window — none in this version, so the page gets `confirmation-unavailable` with the command — or runs
-`devtab history purge` (typing the folder's name on the terminal, or `--yes`). The journal records restores, purges
-and changes of patterns with counts only.
+**Purge** removes exactly three folders: the server's history folder of the project (`server-home/data/history/<16 hex
+characters>/`, a folder, not a symlink, whose `project-root` file holds exactly the project's canonical root), the
+server's index of the project (below) and `snapshots/<project id>/`. The page can only ask
+(`history.requestPurge`): the person confirms in the companion's window — none in this version, so the page gets
+`confirmation-unavailable` with the command — or runs `devtab history purge` (typing the folder's name on the
+terminal, or `--yes`). The journal records restores, purges and changes of patterns with counts only.
+
+**The server's index** of a project (`server-home/data/index/<16 hex characters>/index.redb`: names, kinds and places
+of declarations, for completion and navigation by name; built by parsing, it may hold names from secret files, which
+the companion filters out of its answers) is deleted when the project is removed (`devtab remove`, `project.remove`)
+and by a purge, always after the server closed the project. The folder's name is computed from the project's
+canonical root as the pinned server computes it (FNV-1a, `crates/devtabd/src/server_index.rs`, held to the server by
+a test); only that folder is removed, and only when it and `data/index/` are folders, not symlinks. The server builds
+the index anew when the project is opened again. The project is removed even when its index cannot be deleted (a
+warning in the debug log); `devtab history purge` deletes it later.
 
 ## Open files
 
@@ -653,7 +662,7 @@ stopped links), `pause.json` (only while writing is paused: since when, and whet
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and
 languages, and deleted ones for 30 days; in the folder the person chose instead, when there is one), `browser.json` (install numbers pages named, and the browser
 profile folder each was found in; the profile a page opened in after the companion started the browser there), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
-included), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
+included, and its index of each added project's names, deleted with the project), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
 and `known.json`: when the companion last watched a project, the gaps, the paths it saw as regular files or as
 symlinks), `journal/` (actions: time, method,
 project id, outcome; for a change of class: before, after, how it was confirmed; for a trusted folder: its id; for a
