@@ -539,3 +539,14 @@
   the enum: `find_symbols`, `index_status`. New limits: `completionsPerSecond` (20, apart from `readsPerSecond`),
   `maxCompletionItems` (100), `maxCompletionPrefixChars` (64). A successful completion leaves no line in the journal
   (a refusal does): the editor asks while the person types.
+- **Navigation by name** (D64: "go to the declaration" from the server's index; nothing of the project runs). API
+  (additive, announced in `welcome.methods` and `welcome.events`), in any project, read-only ones too, from the budget
+  of the reads: `symbols.find` — every declaration of a name (exact by default, `exact: false` for the fuzzy search,
+  `kinds` to keep some kinds) with its kind, container, file and the range of its name, and whether the index is
+  still being built; `symbols.outline` — the declarations of one file as a tree from its syntax (no language server:
+  the server stays restricted), the file read and refused as `file.read` reads it, nothing for a secret file;
+  `symbols.status` — whether the index is being built, its files and declarations; the event `symbols.changed` with
+  the same data, from the server's `indexState`, so the page does not ask again on a timer. Never a declaration
+  outside the root, under `.git` or in a file with a secret's name. New server command in the enum: `doc_outline`.
+  New limits: `maxSymbolItems` (200), `maxSymbolNameChars` (256), `maxOutlineItems` (5000). The contract vectors run
+  with `readsPerSecond` out of the way, as the writes already did.

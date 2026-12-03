@@ -56,6 +56,12 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   server's own completion of paths is not used: it follows `..` and `/` out of the project and lists dot files and
   secrets. Completion has its own rate (20 a second), so a person typing never takes the page's reads; a success
   leaves no line in the journal, a refusal does.
+- **Navigation by name** in any project, read-only ones too (`symbols.find`, `symbols.outline`, `symbols.status`,
+  the event `symbols.changed`): where a name is declared, from the same index as completion, and the declarations
+  of one file from its syntax tree — the server is restricted, so no language server runs and nothing of the project
+  is executed. The same rules as reading: nothing outside the root or under `.git`, no declaration from a file with a
+  secret's name, no outline of such a file; an outline opens the file as `file.read` does (its path rules, binary and
+  too large files refused) and closes it at once. Counted against the reads.
 - **Writing files** in a writable project only: save, create, create a folder, rename (below, "Writing files").
 - **Committing** in a writable project only: commit what the page checked, roll files back, undo the last commit
   that was not pushed. A commit runs the repository's hooks, as a commit in a terminal does (below, "Committing").
@@ -581,7 +587,7 @@ environment of git is composed from it: "Committing" above.
 
 At most 4 browser connections; 50 reads, 20 completions and 10 writes per second for the whole supervisor; one save of a file per
 half second; one search per connection; texts up to 5 MiB; requests up to 8 MiB; folders renamed or deleted up to
-2000 files; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB); at most 20 open files, 5
+2000 files; `symbols.find` gives at most 200 declarations, `symbols.outline` 5000 nodes; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB); at most 20 open files, 5
 openings in any ten seconds (and, counted apart, 5 links) and 8 waiting for a page, each token two minutes; at most
 200 scratches of 1 MiB each, names of 100 characters; one
 confirmation window at a time; three cancels of links within ten minutes turn links off. See [api.md](api.md).
