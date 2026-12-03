@@ -570,6 +570,21 @@ fn golden_answers(through_devtab_git: bool) {
     );
     run(&mut rec, Command::IndexStatus, false);
     run(&mut rec, find, false);
+    // The outline of a file from its syntax (navigation, D64): in restricted mode no language server answers. The
+    // document is opened and closed around it as the supervisor does; only the outline is recorded.
+    let doc = client
+        .invoke(
+            &w,
+            &Command::DocOpen {
+                path: abs(repo.join("src/complete.rs")),
+            },
+            t,
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    run(&mut rec, Command::DocOutline { doc }, false);
+    client.invoke(&w, &Command::DocClose { doc }, t).unwrap();
     run(&mut rec, Command::CloseProject, false);
     run(&mut rec, Command::ProjectTrustList, false);
     client.close_input();

@@ -84,6 +84,42 @@ pub struct SymbolMatch {
     pub container: Option<String>,
     /// Absolute, as the server writes it.
     pub path: String,
+    /// The declaration's name in the file (where a jump lands).
+    #[serde(default)]
+    pub range: Range,
+}
+
+/// A place in a text as the server writes it: 0-based line, column in UTF-16 code units.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct Pos {
+    pub line: u32,
+    pub col: u32,
+}
+
+/// A half-open range `[start, end)` of a text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct Range {
+    pub start: Pos,
+    pub end: Pos,
+}
+
+/// One node of `doc_outline` (its fields are written in snake case, unlike the rest of the protocol).
+#[derive(Debug, Clone, Deserialize)]
+pub struct OutlineItem {
+    pub name: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// The server's word for the kind (`function`, `enumMember`, …).
+    pub kind: String,
+    /// The whole declaration.
+    pub range: Range,
+    /// Its name (where a jump lands).
+    pub selection_range: Range,
+    #[serde(default)]
+    pub children: Vec<OutlineItem>,
+    /// `public`, `protected`, `package`, `private`, or none.
+    #[serde(default)]
+    pub visibility: Option<String>,
 }
 
 /// `index_status`.

@@ -220,6 +220,11 @@ pub enum Command {
     },
     /// Whether the server's index of the project is still being built, and its counts.
     IndexStatus,
+    /// The outline of an open document (navigation, D64): from its syntax tree in restricted mode (no language
+    /// server runs), read only.
+    DocOutline {
+        doc: u64,
+    },
     /// The streaming argument `onEvent` is added by the client.
     SearchStart {
         request: u64,
@@ -341,6 +346,7 @@ impl Command {
         "find_files",
         "find_symbols",
         "index_status",
+        "doc_outline",
         "search_start",
         "cancel_request",
         "vcs_status",
@@ -385,6 +391,7 @@ impl Command {
             Command::FindFiles { .. } => "find_files",
             Command::FindSymbols { .. } => "find_symbols",
             Command::IndexStatus => "index_status",
+            Command::DocOutline { .. } => "doc_outline",
             Command::SearchStart { .. } => "search_start",
             Command::CancelRequest { .. } => "cancel_request",
             Command::VcsStatus => "vcs_status",
@@ -434,7 +441,9 @@ impl Command {
             | Command::ProjectTrustList
             | Command::VcsStatus
             | Command::IndexStatus => json!({}),
-            Command::DocClose { doc } | Command::DocSave { doc } => json!({ "doc": doc }),
+            Command::DocClose { doc } | Command::DocSave { doc } | Command::DocOutline { doc } => {
+                json!({ "doc": doc })
+            }
             Command::DocReloadAs { doc, encoding } => {
                 json!({ "doc": doc, "encoding": encoding, "reload": true })
             }
@@ -529,6 +538,7 @@ mod tests {
                 limit: 1,
             },
             Command::IndexStatus,
+            Command::DocOutline { doc: 1 },
             Command::SearchStart {
                 request: 1,
                 query: SearchQuery {
