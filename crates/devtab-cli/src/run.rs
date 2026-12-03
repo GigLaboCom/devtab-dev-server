@@ -2060,7 +2060,7 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
             "   would run: {}",
             service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)
         );
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         println!(
             "   would copy again each helper of `devtab integrate` that is on and another build's"
         );
@@ -2148,8 +2148,8 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
 }
 
 /// A step of `init` once the companion answers: the helpers of `devtab integrate` that are on and another build's
-/// are copied again (`integrate-refresh`; only where the supervisor compares them, Windows). Says only what it did:
-/// nothing when every helper is this build's or none is on.
+/// are copied again (`integrate-refresh`; only where the supervisor compares them, Windows and macOS). Says only what
+/// it did: nothing when every helper is this build's or none is on.
 fn refresh_helpers(layout: &Layout) {
     match admin(layout, &AdminRequest::IntegrateRefresh)
         .and_then(parse::<devtab_companion_api::admin::IntegrationShown>)

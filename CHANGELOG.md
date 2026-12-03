@@ -522,6 +522,12 @@
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.
+- **macOS: `devtab init` starts a stopped companion and brings the placed helpers up to date.** With the launchd
+  agent loaded and the companion stopped (`devtab stop`, before an update), `init` said it did not answer yet; it now
+  starts it (`launchctl kickstart`), as its help says ("starts devtabd now"), and says "already loaded in launchd:
+  started". Once it answers, each helper of `devtab integrate` that is on and is not the build next to `devtabd`
+  (`DevTab.Dev Open.app`, `DevTab.Dev Link.app`, compared file by file) is copied again and registered again with
+  Launch Services, as on Windows; one that is this build's is left alone, one that is off is never placed.
 - **Completion by the project's names and paths** (the editor's level 2). API (additive, announced in
   `welcome.methods`), in any project, read-only ones too: `completion.names` — names that continue the word being
   typed, from the server's index of the project (`find_symbols`, parsed out of the files; nothing of the project

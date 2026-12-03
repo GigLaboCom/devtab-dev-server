@@ -1020,9 +1020,13 @@ fn init_copies_again_only_a_helper_that_is_on_placed_and_another_build_s() {
             std::fs::read(item::helper_in(&placed)).unwrap(),
             b"build 2\n"
         );
+        // The registrar's note goes into the new copy where the system has one (Windows); elsewhere the copy is the
+        // build's alone.
         assert_eq!(
-            std::fs::read_to_string(placed.join("devtab-registry.txt")).unwrap(),
-            "keys\n"
+            std::fs::read_to_string(placed.join("devtab-registry.txt")).ok(),
+            item::REGISTRAR_NOTES
+                .contains(&"devtab-registry.txt")
+                .then(|| "keys\n".to_owned())
         );
         // Once: now it is the build's.
         assert!(refresh(&h).is_empty());

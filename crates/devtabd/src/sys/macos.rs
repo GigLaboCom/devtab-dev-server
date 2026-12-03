@@ -790,10 +790,11 @@ pub mod integration {
     /// does not index, so that the system does not find the helper there by itself and list it in Open With before
     /// `devtab integrate on`.
     pub const ASSEMBLED_IN: &str = "helpers.noindex";
-    /// Whether `devtab init` copies a placed helper again when it is not the build next to `devtabd`: not here (yet).
-    /// The helper is a signed bundle Launch Services keeps a record of; a bundle replaced under it by `init` has not
-    /// been tried; `devtab integrate on` copies it again by hand.
-    pub const COPIED_AGAIN_BY_INIT: bool = false;
+    /// Whether `devtab init` copies a placed helper again when it is not the build next to `devtabd`: yes. The bundle
+    /// is compared file by file (every build calls itself 0.1.0 in its `Info.plist`); the copy keeps the linker's
+    /// signature of its executable, and registering it again (`LSRegisterURL` with `update`) has Launch Services read
+    /// the new bundle at the same path.
+    pub const COPIED_AGAIN_BY_INIT: bool = true;
     /// What the registrar writes into a placed item: nothing here.
     pub const REGISTRAR_NOTES: &[&str] = &[];
 

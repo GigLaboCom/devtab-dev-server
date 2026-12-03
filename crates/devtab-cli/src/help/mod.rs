@@ -70,8 +70,9 @@ One-time setup after installing; every step can be run again, and running init a
 
 Steps:
   1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and waits for it.
-     On Windows it is a task of the Task Scheduler, registered again when the one there is another build's; the
-     helpers `devtab integrate on` placed are copied again when they are another build's (nothing is turned on).
+     On Windows it is a task of the Task Scheduler, registered again when the one there is another build's. On
+     Windows and macOS the helpers `devtab integrate on` placed are copied again when they are another build's
+     (nothing is turned on).
   2. Puts the companion's icon in the menu bar (the same as `devtab menubar on`); --no-menubar skips it.
   3. With --extension-id: registers the Native Messaging host for the extension in every browser found
      (the same as `devtab install-host --dev --extension-id <id>`).

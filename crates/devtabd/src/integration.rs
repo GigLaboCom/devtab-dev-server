@@ -12,8 +12,8 @@
 //! tells the machine's Launch Services anything.
 //!
 //! `devtab init` copies a placed helper again when it is not the build next to `devtabd` (`integrate-refresh`), where
-//! the system's helpers are compared (`sys::integration::COPIED_AGAIN_BY_INIT`: Windows); it never places one that
-//! is off.
+//! the system's helpers are compared (`sys::integration::COPIED_AGAIN_BY_INIT`: Windows, macOS); it never places
+//! one that is off.
 //!
 //! Which files "Open With" opens is the supervisor's: a file whose type is not in `[integration.open_with] types`
 //! is refused in a sentence (the bundle's document types are fixed when it is signed). What a link opens is the
