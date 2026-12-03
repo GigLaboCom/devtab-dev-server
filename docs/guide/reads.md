@@ -16,6 +16,8 @@ For each project you added, read-only or writable, the page can read:
 - quick file search and text search (ignored files are left out unless the page asks for them; ignored folders are
   never searched);
 - git status, diffs against HEAD, the index or a commit, and the hunks of a file;
+- the git history: the log, a commit and its files, two revisions compared, blame and the history of a block of
+  lines ([The git history](git-history.md));
 - git's user name and email and whether commits are signed;
 - the local history: what the server keeps of files changed while the companion runs, the companion's own copies,
   and the commits that changed a file ([Local history](history.md)).
@@ -40,8 +42,9 @@ page can show it.
 
 ## The server's git
 
-The companion's server reads some of what the page asks with git (`/usr/bin/git`): a file's log, and the status, a
-file at a commit or the changed lines when its own reading of the repository is not enough. That git runs nothing a
+The companion's server reads some of what the page asks with git (`/usr/bin/git`): a file's log, the git history
+(the log, the files of a commit, revisions compared, blame), and the status, a file at a commit or the changed lines
+when its own reading of the repository is not enough. That git runs nothing a
 repository names. By default the server runs it through `devtab-git`, a second name of `devtab` next to `devtabd`,
 which closes every file and socket of the companion's process except the standard streams and then runs git with the
 same arguments. `devtab server git --use direct` lets the server run git itself: then a pipe or socket the companion
