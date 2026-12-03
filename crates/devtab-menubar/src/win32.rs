@@ -1,16 +1,16 @@
 //! The menu bar program's Win32 module on Windows: the few calls GPUI, `tray-icon` and `global-hotkey` do not make for
-//! it — handing the right to take the foreground to the browser, the size of the notification area's icons, and
-//! where the program's stderr goes when nobody started it from a terminal. The program's one module with `unsafe`
-//! on Windows.
+//! it — handing the right to take the foreground to the browser, the size of the notification area's icons, where
+//! the program's stderr goes when nobody started it from a terminal, and the sign-in a Quit holds for. The program's
+//! one module with `unsafe` on Windows.
 //!
-//! The four functions are declared here rather than taken from `windows-sys`: they take and return plain integers
-//! (and one handle), and a direct dependency on `windows-sys` would make Cargo choose again which of its several
-//! versions every other crate of the tree uses.
+//! The functions are declared here rather than taken from `windows-sys`: they take and return plain integers,
+//! handles and one small structure, and a direct dependency on `windows-sys` would make Cargo choose again which of
+//! its several versions every other crate of the tree uses.
 
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
-use std::os::windows::io::IntoRawHandle as _;
+use std::os::windows::io::{FromRawHandle as _, IntoRawHandle as _, OwnedHandle};
 use std::path::Path;
 
 /// `ASFW_ANY`: any process may take the foreground.
@@ -22,6 +22,32 @@ const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
 /// `STD_ERROR_HANDLE`: (DWORD)-12.
 const STD_ERROR_HANDLE: u32 = 0xFFFF_FFF4;
 
+/// `TOKEN_QUERY` and `TokenStatistics` (the class of `GetTokenInformation`).
+const TOKEN_QUERY: u32 = 0x0008;
+const TOKEN_STATISTICS: i32 = 10;
+
+/// `LUID`.
+#[repr(C)]
+struct Luid {
+    low: u32,
+    high: i32,
+}
+
+/// `TOKEN_STATISTICS`.
+#[repr(C)]
+struct TokenStatistics {
+    token_id: Luid,
+    authentication_id: Luid,
+    expiration_time: i64,
+    token_type: i32,
+    impersonation_level: i32,
+    dynamic_charged: u32,
+    dynamic_available: u32,
+    group_count: u32,
+    privilege_count: u32,
+    modified_id: Luid,
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn AllowSetForegroundWindow(process_id: u32) -> i32;
@@ -32,6 +58,58 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn AttachConsole(process_id: u32) -> i32;
     fn SetStdHandle(std_handle: u32, handle: *mut c_void) -> i32;
+    fn GetCurrentProcess() -> *mut c_void;
+    fn GetTickCount64() -> u64;
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+    fn GetTokenInformation(
+        token: *mut c_void,
+        class: i32,
+        information: *mut c_void,
+        length: u32,
+        returned: *mut u32,
+    ) -> i32;
+}
+
+/// This process's sign-in, as a stop marker names it (`devtab_companion_api::layout::stop_mark`): the logon session's
+/// identifier and when the system started (the clock less the time since the start), as the supervisor reads its own.
+pub fn sign_in() -> Option<(u64, u64)> {
+    let mut token: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of this process and a writable handle.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+        return None;
+    }
+    // SAFETY: a handle the call opened; owned from here, closed once.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut stats = std::mem::MaybeUninit::<TokenStatistics>::zeroed();
+    let mut returned = 0u32;
+    let size = u32::try_from(std::mem::size_of::<TokenStatistics>()).ok()?;
+    // SAFETY: an open token, a writable buffer of `size` bytes and a writable length.
+    let ok = unsafe {
+        GetTokenInformation(
+            std::os::windows::io::AsRawHandle::as_raw_handle(&token),
+            TOKEN_STATISTICS,
+            stats.as_mut_ptr().cast(),
+            size,
+            &raw mut returned,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    // SAFETY: the call filled the structure (zeroed before, plain integers).
+    let id = unsafe { stats.assume_init() }.authentication_id;
+    let session = (u64::from(id.high.cast_unsigned()) << 32) | u64::from(id.low);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    // SAFETY: plain call.
+    let up = unsafe { GetTickCount64() } / 1000;
+    Some((session, now.saturating_sub(up)))
 }
 
 /// Lets the next process that asks bring its window to the foreground: the browser, whose page asks for its window

@@ -1,9 +1,15 @@
 <!-- The menu bar program's task in the Task Scheduler (Windows): its icon in the notification area starts when the
-     person signs in, as the launchd agent of packaging/launchd/ does on macOS; one copy at a time (IgnoreNew), no
-     time limit, the normal priority of a program that answers clicks (the companion's background task runs below
-     it). Written by `devtab menubar on` (a step of `devtab init`) and registered with `schtasks /create /xml`;
-     removed by `devtab menubar off`. Started before the taskbar, the program adds its icon when the taskbar comes.
-     No XML declaration: schtasks reads a file without one as UTF-8, and refuses one that declares UTF-8. -->
+     person signs in and again if the program ends without being asked to, as the launchd agent of packaging/launchd/
+     does on macOS (KeepAlive, SuccessfulExit false); one copy at a time (IgnoreNew), no time limit, the normal
+     priority of a program that answers clicks (the companion's background task runs below it). The Task Scheduler
+     restarts nothing that ended, so the second trigger starts the task every minute; while the program runs,
+     IgnoreNew drops that start. After the person's Quit the program, started with `from-task`, ends at once, before
+     drawing anything, until `devtab menubar on`, `devtab start` or the next sign-in (Layout::menu_bar_stop_marker);
+     while a program started by hand runs, it holds run\menubar.lock, and the task's start ends at once too. Written
+     by `devtab menubar on` (a step of `devtab init`) and registered with `schtasks /create /xml`, again when the Task
+     Scheduler's copy is another build's; removed by `devtab menubar off`. Started before the taskbar, the program adds
+     its icon when the taskbar comes. No XML declaration: schtasks reads a file without one as UTF-8, and refuses one
+     that declares UTF-8. -->
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>DevTab.Dev companion's tray icon (devtab-menubar)</Description>
@@ -14,6 +20,14 @@
       <Enabled>true</Enabled>
       <UserId>@USER@</UserId>
     </LogonTrigger>
+    <TimeTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>PT1M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">
@@ -48,6 +62,7 @@
   <Actions Context="Author">
     <Exec>
       <Command>@MENUBAR@</Command>
+      <Arguments>--from-task</Arguments>
       <WorkingDirectory>@STATE@</WorkingDirectory>
     </Exec>
   </Actions>

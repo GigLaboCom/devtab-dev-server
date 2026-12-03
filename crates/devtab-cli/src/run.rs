@@ -2396,6 +2396,7 @@ fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
 /// is off.
 fn start_menu_bar(layout: &Layout, uid: u32) {
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
+        end_menu_bar_quit(layout);
         let _ = run_service(
             uid,
             ServiceAction::Start,
@@ -2403,6 +2404,13 @@ fn start_menu_bar(layout: &Layout, uid: u32) {
             Path::new(""),
         );
     }
+}
+
+/// Before the service manager is asked to start the menu bar program on purpose (`devtab menubar on`, `devtab
+/// start`), and when it is taken off: the person's Quit is over. On Windows its file (`Layout::menu_bar_stop_marker`)
+/// keeps the task's repetition from starting the program again for the rest of the sign-in.
+fn end_menu_bar_quit(layout: &Layout) {
+    let _ = std::fs::remove_file(layout.menu_bar_stop_marker());
 }
 
 /// Before the service manager is asked to start the supervisor on purpose: a stop the person asked for is over. The
@@ -2495,6 +2503,7 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     write_file(&path, &text, 0o644)
         .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
     println!("   wrote {}", layout.display(&path));
+    end_menu_bar_quit(layout);
     // launchd would create the file of the program's stderr world-readable; `devtab doctor` names such a log.
     let _ = prepare_menu_bar_stderr_log(layout);
     // Before the program runs: it makes the key of its notifications' name, and the one above it when no program
@@ -2566,6 +2575,7 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
         }
         return Ok(());
     }
+    end_menu_bar_quit(layout);
     if loaded && !run_service(uid, ServiceAction::Unload, MENU_BAR_LAUNCHD_LABEL, &path)? {
         return Err(fail(EXIT_FAILED, format!("{target} failed")));
     }

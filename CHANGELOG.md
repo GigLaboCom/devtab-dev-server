@@ -502,6 +502,11 @@
   running `devtabd` keeps running through it. It also copies again each helper of `devtab integrate` that is on and is
   not the build next to `devtabd` (compared file by file), and registers it again; it never places one that is off
   (admin request `integrate-refresh`).
+- **Windows: the tray icon comes back when its program ends unasked**, as the companion does: its task
+  `\DevTab.Dev\dev.devtab.menubar` also starts every minute (dropped while the program runs). Its Quit still holds
+  until the next sign-in, `devtab menubar on` or `devtab start`: the program writes `run\menubar-stopped`, and a start
+  by the task (`devtab-menubar --from-task`) in that sign-in ends at once, before it draws anything. A program started
+  by hand holds `run\menubar.lock`, and the task's start beside it ends at once too.
 - Fixed (Windows): `devtab integrate on` run again (and the copy `init` makes) forgot the keys the first
   registration created, so `off` left them behind: the note `devtab-registry.txt` is carried into the new copy, and a
   registration adds to it.

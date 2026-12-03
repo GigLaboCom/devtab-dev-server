@@ -20,7 +20,7 @@ DevTab.Dev…" (⌃⌥⌘O) and "New Scratch…" (⌃⌥⌘N), unless you choose
 | Open Logs Folder | the companion's logs folder in Finder, the one `devtab log path` prints ([logs.md](logs.md)) |
 | Settings… | the program's own settings: the shortcuts ([below](#settings)) |
 | About DevTab.Dev Companion | the version and the licences |
-| Quit DevTab.Dev Companion | stops the companion (`devtab stop`) and the menu bar program, until the next login or `devtab start` |
+| Quit DevTab.Dev Companion | stops the companion (`devtab stop`) and the menu bar program, until the next login, `devtab start` or `devtab menubar on` |
 
 When the companion is not running, only Open Logs Folder, Settings, About and Quit can be chosen, and the state says
 how to start it.
@@ -166,7 +166,7 @@ The same program, `devtab-menubar`, with the same menu, Settings window and shor
 | The window of New Scratch… | a normal window on the main display, placed and focused by the window manager (on Wayland by its rules) | a tool window above the others, with the keyboard once the shortcut or the menu was used |
 | About | the program's own small window | the same |
 | Notifications | the desktop's notifications, as "DevTab.Dev" (GNOME lists them under "Unknown": it names a sender only from an installed desktop entry) | toasts, as "DevTab.Dev"; Windows keeps that name in `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`, written the first time, removed by `devtab menubar off` (with `AppUserModelId` itself when no program had a name there before and none has now) |
-| At login | the systemd user unit `~/.config/systemd/user/dev.devtab.menubar.service`, with the graphical session | the task `\DevTab.Dev\dev.devtab.menubar` of the Task Scheduler, at sign-in; its stderr goes to `logs\devtab-menubar.stderr.log` |
+| At login | the systemd user unit `~/.config/systemd/user/dev.devtab.menubar.service`, with the graphical session | the task `\DevTab.Dev\dev.devtab.menubar` of the Task Scheduler, at sign-in, and every minute while the program is not running (back within a minute after a crash; not after its Quit, until the next sign-in); its stderr goes to `logs\devtab-menubar.stderr.log` |
 | Its settings file | `~/.local/share/devtab/menubar.toml` | `%LOCALAPPDATA%\DevTab.Dev\menubar.toml` |
 
 The tray's menu shows no shortcut beside Open File and New Scratch… on Linux (the StatusNotifierItem's menu does not

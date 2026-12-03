@@ -18,13 +18,20 @@ fn usage() -> String {
         "its systemd user unit dev.devtab.menubar.service, with the graphical session (`devtab menubar on`, a step \
          of `devtab init`)"
     };
+    let windows = if cfg!(windows) {
+        "
+  --from-task  how its task starts it: then it ends at once while its Quit holds (until the next sign-in, \
+`devtab menubar on` or `devtab start`), or while another one runs"
+    } else {
+        ""
+    };
     format!(
         "\
 devtab-menubar: the DevTab.Dev companion's menu bar program (its tray icon on Linux and Windows).
 
 It is started at login by {started}. `devtab menubar off` takes it away.
 
-  --settings   open the Settings window at start (development: to look at it without the menu)"
+  --settings   open the Settings window at start (development: to look at it without the menu){windows}"
     )
 }
 
@@ -39,6 +46,8 @@ fn main() -> ExitCode {
             .as_deref(),
     );
     let mut settings = false;
+    #[cfg(windows)]
+    let mut from_task = false;
     // Older systems pass a process serial number (`-psn_…`) to a program Launch Services starts.
     for arg in std::env::args_os()
         .skip(1)
@@ -46,6 +55,11 @@ fn main() -> ExitCode {
     {
         if arg == "--settings" {
             settings = true;
+            continue;
+        }
+        #[cfg(windows)]
+        if arg == "--from-task" {
+            from_task = true;
             continue;
         }
         if arg == "-h" || arg == "--help" {
@@ -58,6 +72,23 @@ fn main() -> ExitCode {
     let Some(layout) = layout else {
         eprintln!("devtab-menubar: HOME is not set to an absolute path");
         return ExitCode::from(1);
+    };
+    // Windows: before anything is drawn, whether this start goes on (`startup`); the lock is held until the end.
+    #[cfg(windows)]
+    let _running = {
+        use devtab_menubar::startup::{Start, start};
+        match start(&layout, from_task) {
+            Start::Run(lock) => lock,
+            Start::StaysQuit => return ExitCode::SUCCESS,
+            Start::Running => {
+                if !from_task {
+                    devtab_menubar::say!(
+                        "devtab-menubar: it runs already (its icon is in the notification area)"
+                    );
+                }
+                return ExitCode::SUCCESS;
+            }
+        }
     };
     // The GPUI implementation, unless the program was built with the macOS alternative alone (D57).
     #[cfg(feature = "gpui")]
