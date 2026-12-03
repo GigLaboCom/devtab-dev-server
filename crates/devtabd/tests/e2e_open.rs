@@ -322,10 +322,39 @@ fn the_helper_opens_a_file_on_the_connected_page_which_claims_and_saves() {
 
 #[test]
 fn with_no_page_the_scripted_browser_is_started_and_its_page_claims() {
+    scripted_browser_is_started_and_its_page_claims("e2e-open-browser", false);
+}
+
+/// The same through a stand-in for Launch Services' `open` (macOS, D68): a browser that is not running is started
+/// with `open -a <its application bundle> --args <its arguments>`; the stand-in records what it was given and starts
+/// the bundle's executable with the arguments after `--args`, as Launch Services would.
+#[cfg(target_os = "macos")]
+#[test]
+fn with_no_page_a_browser_not_running_is_started_through_launch_services() {
+    scripted_browser_is_started_and_its_page_claims("e2e-open-services", true);
+}
+
+fn scripted_browser_is_started_and_its_page_claims(label: &str, through_opener: bool) {
     if bin("devtab-open").is_none() || bin("devtab-host").is_none() {
         return;
     }
-    let c = Companion::new("e2e-open-browser", true);
+    let mut c = Companion::new(label, false);
+    let opener_calls = c.dir.path().join("opener-calls.txt");
+    let mut devtabd = c.devtabd();
+    if through_opener {
+        let opener = c.dir.path().join("open");
+        write_exe(
+            &opener,
+            &format!(
+                "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '{}'\n[ \"$1\" = -a ] || exit 64\nbundle=\"$2\"\n\
+                 shift 2\n[ \"$1\" = --args ] || exit 64\nshift\nexec \"$bundle/Contents/MacOS/$(basename \"$bundle\" .app)\" \"$@\"\n",
+                opener_calls.display()
+            ),
+        );
+        devtabd.env("DEVTAB_OPENER", &opener);
+    }
+    c.daemon = Some(devtabd.spawn().unwrap());
+    c.wait_for_socket();
     let calls = c.dir.path().join("browser-calls.txt");
     // The fake browser only records its arguments, one per line, and exits.
     write_exe(
@@ -376,6 +405,20 @@ fn with_no_page_the_scripted_browser_is_started_and_its_page_claims() {
         args[1],
         format!("chrome-extension://{ID}/src/app/index.html#/projects/open/{token}")
     );
+    if through_opener {
+        let given = std::fs::read_to_string(&opener_calls).unwrap();
+        let given: Vec<&str> = given.lines().collect();
+        assert_eq!(given.len(), 5, "{given:?}");
+        assert_eq!(given[0], "-a");
+        assert!(
+            given[1].ends_with("/Applications/Google Chrome.app"),
+            "{given:?}"
+        );
+        assert_eq!(given[2], "--args");
+        assert_eq!(given[3..], args[..]);
+    } else {
+        assert!(!opener_calls.exists());
+    }
     let mut page = Page::open(&c.home);
     let claimed = page.call("openFile.claim", json!({ "token": token }));
     assert_eq!(claimed["displayPath"], json!("~/notes/todo.md"));

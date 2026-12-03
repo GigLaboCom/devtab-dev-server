@@ -28,8 +28,12 @@
 //!   `LSCopyApplicationURLsForBundleIdentifier` (`CoreServices`, public API), `lsregister -u` to unregister
 //!   (`integration`).
 //!
+//! - whether a browser runs, before it is started through Launch Services: `proc_listallpids` and `proc_pidpath`
+//!   (`<libproc.h>`).
+//!
 //! Without `unsafe`: where the Chromium browsers keep their data and executables (`browsers`), starting a browser
-//! (`launch`, a process group of its own like git's) and telling the person (`notify`: through the companion's menu
+//! (`launch`: one that is not running through Launch Services, `open -a … --args`; else a process group of its own
+//! like git's) and telling the person (`notify`: through the companion's menu
 //! bar program, whose application bundle posts the notification).
 
 #![allow(unsafe_code)]
@@ -604,10 +608,144 @@ pub mod browsers {
     }
 }
 
-/// Starts a browser executable with `args`, each one argument (no shell), in a process group of its own, with no
-/// stdin, stdout or stderr and `/` as its folder; the supervisor does not wait for it (a thread reaps it). A browser
-/// already running takes the command line over and the started process exits at once.
+/// Starts a browser executable with `args`, each one argument (no shell), with no stdin, stdout or stderr and `/` as
+/// its folder.
+///
+/// A browser that is not running is started through Launch Services — `open -a <its application bundle> --args
+/// <args>` — so that the system takes it for an application started on its own: it answers for itself to the
+/// system's privacy checks of its whole session (camera, microphone, the Downloads folder), not the supervisor that
+/// asked for it, which as a bare executable would be refused them without a question (D68). Launch Services passes
+/// the arguments only to an application it starts, so a running browser — and an executable outside an application
+/// bundle — gets the command line directly, in a process group of its own, which the supervisor does not wait for (a
+/// thread reaps it): the started process hands the command line to the running browser and exits at once.
+///
+/// Only a release build asks Launch Services; a debug build (the tests, the development passes) starts the
+/// executable directly unless `DEVTAB_OPENER` names a stand-in for `open`, so that no test registers a fake
+/// application with the system.
 pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
+    match launch_plan(exe, opener(), || running(exe)) {
+        Launch::Direct => launch_direct(exe, args),
+        Launch::Services { opener, bundle } => {
+            let mut command = std::process::Command::new(&opener);
+            let mut child = crate::env::inherited::restore(&mut command)
+                .args(open_arguments(&bundle, args))
+                .current_dir("/")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()?;
+            let pid = child.id();
+            // `open` returns once Launch Services started the application (or could not).
+            let status = child.wait()?;
+            if status.success() {
+                Ok(pid)
+            } else {
+                Err(io::Error::other(format!(
+                    "Launch Services did not start the browser ({status})"
+                )))
+            }
+        }
+    }
+}
+
+/// How [`launch`] starts a browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Launch {
+    /// The executable itself, as on the other systems.
+    Direct,
+    /// `<opener> -a <bundle> --args …`.
+    Services { opener: PathBuf, bundle: PathBuf },
+}
+
+/// Through Launch Services when there is an opener, the executable is inside an application bundle and that
+/// browser is not running (`running` is asked last: it walks the process list).
+pub(crate) fn launch_plan(
+    exe: &Path,
+    opener: Option<PathBuf>,
+    running: impl FnOnce() -> bool,
+) -> Launch {
+    let Some(opener) = opener else {
+        return Launch::Direct;
+    };
+    let Some(bundle) = bundle_of(exe) else {
+        return Launch::Direct;
+    };
+    if running() {
+        return Launch::Direct;
+    }
+    Launch::Services { opener, bundle }
+}
+
+/// The arguments of `open`: the application bundle and, after `--args`, the browser's own arguments, each one
+/// argument.
+pub(crate) fn open_arguments(bundle: &Path, args: &[String]) -> Vec<std::ffi::OsString> {
+    let mut out: Vec<std::ffi::OsString> = vec!["-a".into(), bundle.into(), "--args".into()];
+    out.extend(args.iter().map(Into::into));
+    out
+}
+
+/// The application bundle an executable is the main program of: `<name>.app/Contents/MacOS/<executable>`.
+pub(crate) fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    (macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && bundle.extension()? == "app"
+        && exe.file_name().is_some())
+    .then(|| bundle.to_path_buf())
+}
+
+/// `open`, which asks Launch Services: `/usr/bin/open` in a release build; in a debug build only the stand-in
+/// `DEVTAB_OPENER` names (an absolute path), else none.
+fn opener() -> Option<PathBuf> {
+    if cfg!(debug_assertions) {
+        return crate::env::inherited::var_os("DEVTAB_OPENER")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute());
+    }
+    Some(PathBuf::from("/usr/bin/open"))
+}
+
+/// Whether a process of this machine runs `exe` (compared by canonical path): `proc_listallpids`, then
+/// `proc_pidpath` of each. A process whose path cannot be read (another user's) does not count.
+pub(crate) fn running(exe: &Path) -> bool {
+    let Ok(exe) = devtab_companion_api::platform::canonicalize(exe) else {
+        return false;
+    };
+    all_pids().into_iter().any(|pid| {
+        process_path(pid).is_some_and(|p| {
+            p == exe
+                || (p.file_name() == exe.file_name()
+                    && devtab_companion_api::platform::canonicalize(&p).is_ok_and(|p| p == exe))
+        })
+    })
+}
+
+/// Every process id of the machine, as `proc_listallpids` gives them (a process started meanwhile may be missing).
+fn all_pids() -> Vec<i32> {
+    // SAFETY: a null buffer of size 0 asks only for the number of processes.
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let Ok(count) = usize::try_from(count) else {
+        return Vec::new();
+    };
+    // Room for the processes started since.
+    let mut pids = vec![0i32; count + 64];
+    let Ok(bytes) = c_int::try_from(pids.len() * std::mem::size_of::<i32>()) else {
+        return Vec::new();
+    };
+    // SAFETY: `pids` is writable for `bytes` bytes; the call writes at most that many and returns how many ids.
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast::<c_void>(), bytes) };
+    let Ok(n) = usize::try_from(n) else {
+        return Vec::new();
+    };
+    pids.truncate(n.min(pids.len()));
+    pids.retain(|&p| p > 0);
+    pids
+}
+
+/// The executable itself, in a process group of its own; not waited for (a thread reaps it).
+fn launch_direct(exe: &Path, args: &[String]) -> io::Result<u32> {
     let mut command = std::process::Command::new(exe);
     new_process_group(&mut command);
     let mut child = crate::env::inherited::restore(&mut command)
@@ -1092,6 +1230,73 @@ mod tests {
         assert!(has_controlling_tty(me).is_some());
         assert!(process_cwd(-5).is_none());
         assert!(user_shell().is_none_or(|s| s.is_absolute()));
+    }
+
+    #[test]
+    fn a_browser_not_running_is_started_through_launch_services_with_its_arguments_after_args() {
+        let exe = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        let open = PathBuf::from("/usr/bin/open");
+        assert_eq!(
+            bundle_of(exe).as_deref(),
+            Some(Path::new("/Applications/Google Chrome.app"))
+        );
+        assert_eq!(
+            launch_plan(exe, Some(open.clone()), || false),
+            Launch::Services {
+                opener: open.clone(),
+                bundle: PathBuf::from("/Applications/Google Chrome.app"),
+            }
+        );
+        // Running: Launch Services would only bring it to the front and drop the arguments.
+        assert_eq!(
+            launch_plan(exe, Some(open.clone()), || true),
+            Launch::Direct
+        );
+        // No opener (a debug build without the stand-in): the process list is not even walked.
+        assert_eq!(
+            launch_plan(exe, None, || panic!("asked whether it runs")),
+            Launch::Direct
+        );
+        // An executable outside an application bundle.
+        for outside in [
+            "/opt/chromium/chrome",
+            "/Applications/Chromium/Contents/MacOS/Chromium",
+            "/Applications/Chromium.app/Contents/Chromium",
+            "/Applications/Chromium.app/MacOS/Chromium",
+        ] {
+            assert_eq!(bundle_of(Path::new(outside)), None, "{outside}");
+            assert_eq!(
+                launch_plan(Path::new(outside), Some(open.clone()), || false),
+                Launch::Direct,
+                "{outside}"
+            );
+        }
+        // The browser's arguments follow `--args`, each one argument, whatever they hold.
+        let args = vec![
+            "--profile-directory=Profile 6".to_owned(),
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/src/app/index.html".to_owned(),
+        ];
+        assert_eq!(
+            open_arguments(Path::new("/Applications/Google Chrome.app"), &args),
+            vec![
+                std::ffi::OsString::from("-a"),
+                "/Applications/Google Chrome.app".into(),
+                "--args".into(),
+                "--profile-directory=Profile 6".into(),
+                "chrome-extension://abcdefghijklmnopabcdefghijklmnop/src/app/index.html".into(),
+            ]
+        );
+    }
+
+    #[test]
+    fn this_test_s_own_executable_runs_and_a_file_nobody_runs_does_not() {
+        assert!(running(&std::env::current_exe().unwrap()));
+        let dir = std::env::temp_dir().join(format!("devtabd-running-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("browser"), b"#!/bin/sh\n").unwrap();
+        assert!(!running(&dir.join("browser")));
+        assert!(!running(&dir.join("missing")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
