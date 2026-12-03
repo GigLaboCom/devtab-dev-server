@@ -71,6 +71,9 @@ pub fn service_commands(
     }
 }
 
+/// Who keeps a browser's data folder closed to the companion, as a sentence names it at its start.
+pub const DATA_CLOSED_BY: &str = "The system";
+
 /// The file manager and its menu of "Open With", as the companion's sentences name them (working words: the desktops
 /// differ — Nautilus, Dolphin, Thunar — and none is named).
 pub const FILE_MANAGER: &str = "your file manager";

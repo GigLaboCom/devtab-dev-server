@@ -22,8 +22,9 @@
 //! | `set_umask`, `close_inherited_on_exec`, `uid`, `thread_count`, `replace_environment`, `SYSTEM_VARIABLES` | the process itself (the environment is replaced once, at start, while the process has one thread; the system's own variables stay) |
 //! | `folders` | the system's folders that never hold a project or a trusted folder; the default `PATH` and git of the companion's own git; the secret places and the files that run by themselves, for open files |
 //! | [`Trash`], [`trash`] | moving a file to the person's Trash (the Recycle Bin on Windows; none yet on macOS and Linux: see [`trash`]) |
-//! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers |
-//! | `launch`, `notify`, `take_notifications`, `recorded_notifications` | starting a browser; telling the person (on macOS through the menu bar program's bundle, which takes the messages with `menu-bar`) |
+//! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers, how their profile folders are found |
+//! | [`profile_folders`], [`listing_refused`] | a data folder's profile folders, by its listing or by name only ([`ProfileSearch`]); whether the system refuses the listing |
+//! | `launch`, `notify`, `take_notifications`, `recorded_notifications` | starting a browser (on macOS one that is not running is started through Launch Services); telling the person (on macOS through the menu bar program's bundle, which takes the messages with `menu-bar`) |
 //! | `integration`, [`Registrar`] | the system's entries ("Open With", links): the helpers' items, where `devtab integrate on` puts them, the registrar that tells the system about them and lists who else claims the companion's scheme |
 //! | `UnixListener`, `UnixStream`, `bind_socket`, `is_socket`, `end_refused` | the local sockets: the system's unix sockets (on Windows those of Windows 10 1803 and later), a listener made private and not inherited, whether an entry is one, the end of a connection refused before its request was read |
 //! | `spawn` | starts a child set up by `new_process_group` or `new_session` (on Windows its job object is made here) |
@@ -86,25 +87,76 @@ pub use imp::inheritable_pipe;
 use std::path::Path;
 use std::sync::Arc;
 
-/// At most this many profile folders are looked at in one data folder.
-const MAX_PROFILES: usize = 100;
+/// At most this many profile folders are taken from one data folder's listing, and the numbered names looked up
+/// one by one go up to `Profile 100` (a browser numbers its profiles in the order they were made and never reuses a
+/// number, so a person who made and removed many may have a higher one: `devtab browser set --profile` names it).
+pub const MAX_PROFILES: usize = 100;
+
+/// How the supervisor finds a browser's profile folders, by system (`browsers::PROFILE_SEARCH`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileSearch {
+    /// The data folder's listing (Linux, Windows); the browser's `Local State` and the extension's own settings
+    /// folder may be read too. A listing the system refuses is looked into as [`ProfileSearch::ByName`].
+    List,
+    /// Only `lstat` of the names a browser gives its profile folders — `Default`, `Profile 1` to `Profile 100` —
+    /// and of what the folder must hold; nothing is listed and nothing is read (macOS: since macOS 27 another
+    /// program may neither list nor read a browser's data folder, only look up an exact path in it; D68).
+    ByName,
+}
+
+/// The profile folders found in one data folder, and whether they were looked up by name only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileFolders {
+    pub folders: Vec<String>,
+    pub by_name: bool,
+}
 
 /// The profile folders of a Chromium browser's data folder: its folders (not symlinks) that hold a `Preferences`
 /// file, named in UTF-8, without the browser's own `System Profile` and `Guest Profile`; `Default` first, then
-/// `Profile N` by number, then the others by name. Only `lstat` and the folder's listing; nothing is read.
-pub fn profile_folders(data: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(data) else {
-        return Vec::new();
-    };
+/// `Profile N` by number, then the others by name. Only `lstat` and, with [`ProfileSearch::List`], the folder's
+/// listing; nothing is read.
+pub fn profile_folders(data: &Path, search: ProfileSearch) -> ProfileFolders {
+    if search == ProfileSearch::List {
+        match std::fs::read_dir(data) {
+            Ok(entries) => {
+                return ProfileFolders {
+                    folders: listed(data, entries),
+                    by_name: false,
+                };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
+            Err(_) => return ProfileFolders::default(),
+        }
+    }
+    ProfileFolders {
+        folders: std::iter::once("Default".to_owned())
+            .chain((1..=MAX_PROFILES).map(|n| format!("Profile {n}")))
+            .filter(|name| is_profile(data, name))
+            .collect(),
+        by_name: true,
+    }
+}
+
+/// Whether the system refuses to list a data folder that is there (macOS 27 and later keeps the protected browsers'
+/// data closed to other programs). Only `devtab doctor` and `devtab browser detect` ask, to tell "closed" from "no
+/// profile"; what the listing would hold is never used.
+pub fn listing_refused(data: &Path) -> bool {
+    matches!(std::fs::read_dir(data), Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
+fn is_profile(data: &Path, name: &str) -> bool {
+    std::fs::symlink_metadata(data.join(name)).is_ok_and(|m| m.file_type().is_dir())
+        && std::fs::symlink_metadata(data.join(name).join("Preferences"))
+            .is_ok_and(|m| m.file_type().is_file())
+}
+
+fn listed(data: &Path, entries: std::fs::ReadDir) -> Vec<String> {
     let mut found: Vec<String> = entries
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|name| !matches!(name.as_str(), "System Profile" | "Guest Profile"))
-        .filter(|name| {
-            std::fs::symlink_metadata(data.join(name).join("Preferences"))
-                .is_ok_and(|m| m.file_type().is_file())
-        })
+        .filter(|name| is_profile(data, name))
         .take(MAX_PROFILES)
         .collect();
     let rank = |name: &str| -> (u8, u64, String) {

@@ -777,9 +777,9 @@ fn handshake_paragraph(s: &mut String) {
          answers `unsupported-version` with `data.supported`. `install` (optional; older pages omit it) is the \
          page's install number: a random string of 16 to 64 characters `A–Z a–z 0–9 - _` (for example \
          `crypto.randomUUID()`), made once and kept in the extension's own `chrome.storage.local`, and the same in \
-         every `hello` of that installation. The companion looks for it, as plain bytes, in the extension's own \
-         settings folder of each browser profile to know which profile to start (see Open files); a malformed one is \
-         ignored, and `hello` is answered the same either way. `languages` (optional; older pages omit it) is the \
+         every `hello` of that installation. On Linux and Windows the companion looks for it, as plain bytes, in the \
+         extension's own settings folder of each browser profile to know which profile to start (see Open files; \
+         macOS keeps those folders closed to it); a malformed one is ignored, and `hello` is answered the same either way. `languages` (optional; older pages omit it) is the \
          list of the languages of the page's editor, the ones a scratch's language is chosen from (D34): each \
          `{\"id\":\"python\",\"label\":\"Python\",\"extensions\":[\"py\",\"pyi\"]}` — the id a scratch keeps \
          (`^[a-z][a-z0-9_-]{0,31}$`), the name as the page shows it in its current language (1 to \
@@ -1119,10 +1119,14 @@ fn open_files_section(s: &mut String) {
          the same command line runs once more; still not claimed after five more seconds, the person is told — and \
          the opening still waits for its two minutes. With `[integration] when_closed = \"notify\"` the browser is \
          not started and the person is only told. The command line is the browser's own executable, \
-         `--profile-directory=<folder>` and that address — nothing from a page, a path or an address of a request. \
-         Which profile: the one the person set; else the one profile holding the extension (`Extensions/<id>` or \
-         `Local Extension Settings/<id>`); else the one whose extension settings hold the `install` number a page \
-         named in `hello`. `devtab browser detect`, `set` and `show` say and change which.\n\n\
+         `--profile-directory=<folder>` and that address — nothing from a page, a path or an address of a request; \
+         on macOS a browser that is not running is started through Launch Services. Which profile: the one the \
+         person set; else the one a page claimed an opening in the last time the companion started the browser \
+         there; else the one profile holding the extension (`Extensions/<id>` or `Local Extension Settings/<id>`, \
+         looked up by path: on macOS only in the folders `Default` and `Profile 1` to `Profile 100`); with several, \
+         on Linux and Windows the one whose extension settings hold the `install` number a page named in `hello`, \
+         on macOS none — the browser is started with the address only and opens the profile it used last. `devtab \
+         browser detect`, `set` and `show` say and change which.\n\n\
          `openFile.claim` answers what was opened: `kind: file` with the \
          open file's id, mode and marks, `kind: project` with the project and the path of a file inside an added \
          project (read and written with the project's methods and class), or `kind: scratch` with a scratch on disk \

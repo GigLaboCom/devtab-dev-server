@@ -178,6 +178,9 @@ pub fn browser_bundle_id(kind: crate::admin::BrowserKind) -> &'static str {
     }
 }
 
+/// Who keeps a browser's data folder closed to the companion, as a sentence names it at its start.
+pub const DATA_CLOSED_BY: &str = "The system";
+
 /// The file manager and its menu of "Open With", as the companion's sentences name them.
 pub const FILE_MANAGER: &str = "Explorer";
 pub const OPEN_WITH_MENU: &str = "Explorer's Open With";

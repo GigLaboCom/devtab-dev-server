@@ -554,6 +554,13 @@ pub mod browsers {
     use devtab_companion_api::admin::BrowserKind;
     use std::path::{Path, PathBuf};
 
+    /// How the profile folders are found: by name only, in every browser alike. Since macOS 27 the data folder of a
+    /// protected browser (Chrome, Edge and Brave among others, by a list Apple updates between system updates) can be neither
+    /// listed nor read by another program, only looked up by an exact path (D68).
+    pub const PROFILE_SEARCH: crate::sys::ProfileSearch = crate::sys::ProfileSearch::ByName;
+    /// Who keeps a data folder closed, as a sentence names it.
+    pub const CLOSED_BY: &str = devtab_companion_api::platform::DATA_CLOSED_BY;
+
     /// A browser's data folder (the one holding `Local State` and the profile folders), relative to the home folder.
     pub fn data_in_home(kind: BrowserKind) -> &'static str {
         match kind {

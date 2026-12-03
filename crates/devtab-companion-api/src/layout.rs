@@ -85,7 +85,8 @@ impl Layout {
     pub fn open_files(&self) -> PathBuf {
         self.root.join("open-files.json")
     }
-    /// `browser.json`: the install numbers pages named in `hello` and the browser profile each was found in, 0600.
+    /// `browser.json`: the install numbers pages named in `hello` and the browser profile each was found in, and the
+    /// profile a page claimed an opening in after the companion started the browser there, 0600.
     pub fn browser(&self) -> PathBuf {
         self.root.join("browser.json")
     }

@@ -1461,6 +1461,11 @@ pub mod browsers {
     use devtab_companion_api::admin::BrowserKind;
     use std::path::{Path, PathBuf};
 
+    /// How the profile folders are found: by the data folder's listing (a listing refused is looked into by name).
+    pub const PROFILE_SEARCH: crate::sys::ProfileSearch = crate::sys::ProfileSearch::List;
+    /// Who keeps a data folder closed, as a sentence names it.
+    pub const CLOSED_BY: &str = devtab_companion_api::platform::DATA_CLOSED_BY;
+
     /// A browser's data folder (the one holding `Local State` and the profile folders), relative to the home folder.
     pub fn data_in_home(kind: BrowserKind) -> &'static str {
         match kind {
