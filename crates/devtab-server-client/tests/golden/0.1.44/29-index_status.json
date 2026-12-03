@@ -1,0 +1,11 @@
+{
+  "answer": {
+    "result": {
+      "files": 12,
+      "indexing": false,
+      "symbols": 2
+    }
+  },
+  "args": {},
+  "command": "index_status"
+}

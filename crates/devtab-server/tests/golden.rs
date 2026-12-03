@@ -547,6 +547,29 @@ fn golden_answers(through_devtab_git: bool) {
             false,
         );
     }
+    // The index of declarations (completion, D66): a file with some written last, so that no answer above sees it;
+    // waited for in the index itself, not for a while.
+    std::fs::write(
+        repo.join("src/complete.rs"),
+        "pub struct Completer;\n\nimpl Completer {\n    pub fn complete_word(&self) {}\n}\n",
+    )
+    .unwrap();
+    let find = Command::FindSymbols {
+        query: "comp".into(),
+        limit: 10,
+    };
+    wait_until(
+        "the index never found the declarations of the new file",
+        || {
+            client
+                .invoke(&w, &find, t)
+                .ok()
+                .and_then(|v| v.as_array().map(Vec::len))
+                == Some(2)
+        },
+    );
+    run(&mut rec, Command::IndexStatus, false);
+    run(&mut rec, find, false);
     run(&mut rec, Command::CloseProject, false);
     run(&mut rec, Command::ProjectTrustList, false);
     client.close_input();

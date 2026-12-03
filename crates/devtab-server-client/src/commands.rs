@@ -212,6 +212,14 @@ pub enum Command {
         query: String,
         limit: u32,
     },
+    /// Declarations in the server's index of the project whose name matches `query` (fuzzy; filter `all`): parsed
+    /// from the files, nothing of the project runs. The supervisor keeps only what continues the typed word.
+    FindSymbols {
+        query: String,
+        limit: u32,
+    },
+    /// Whether the server's index of the project is still being built, and its counts.
+    IndexStatus,
     /// The streaming argument `onEvent` is added by the client.
     SearchStart {
         request: u64,
@@ -331,6 +339,8 @@ impl Command {
         "doc_close",
         "doc_set_encoding",
         "find_files",
+        "find_symbols",
+        "index_status",
         "search_start",
         "cancel_request",
         "vcs_status",
@@ -373,6 +383,8 @@ impl Command {
             Command::DocClose { .. } => "doc_close",
             Command::DocReloadAs { .. } => "doc_set_encoding",
             Command::FindFiles { .. } => "find_files",
+            Command::FindSymbols { .. } => "find_symbols",
+            Command::IndexStatus => "index_status",
             Command::SearchStart { .. } => "search_start",
             Command::CancelRequest { .. } => "cancel_request",
             Command::VcsStatus => "vcs_status",
@@ -418,12 +430,18 @@ impl Command {
                 "baseVersion": base_version,
                 "changes": { "changes": [{ "from": 0, "to": old_len, "insert": text }] },
             }),
-            Command::CloseProject | Command::ProjectTrustList | Command::VcsStatus => json!({}),
+            Command::CloseProject
+            | Command::ProjectTrustList
+            | Command::VcsStatus
+            | Command::IndexStatus => json!({}),
             Command::DocClose { doc } | Command::DocSave { doc } => json!({ "doc": doc }),
             Command::DocReloadAs { doc, encoding } => {
                 json!({ "doc": doc, "encoding": encoding, "reload": true })
             }
             Command::FindFiles { query, limit } => json!({ "query": query, "limit": limit }),
+            Command::FindSymbols { query, limit } => {
+                json!({ "query": query, "filter": "all", "limit": limit })
+            }
             Command::SearchStart { request, query } => json!({
                 "request": request,
                 "query": {
@@ -506,6 +524,11 @@ mod tests {
                 query: "a".into(),
                 limit: 1,
             },
+            Command::FindSymbols {
+                query: "a".into(),
+                limit: 1,
+            },
+            Command::IndexStatus,
             Command::SearchStart {
                 request: 1,
                 query: SearchQuery {

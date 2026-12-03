@@ -73,6 +73,30 @@ pub struct FileMatch {
     pub indices: Vec<u32>,
 }
 
+/// One result of `find_symbols`: a declaration the server's index parsed out of a file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolMatch {
+    pub name: String,
+    /// The server's word for the kind (`function`, `enumMember`, …).
+    pub kind: String,
+    #[serde(default)]
+    pub container: Option<String>,
+    /// Absolute, as the server writes it.
+    pub path: String,
+}
+
+/// `index_status`.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexStatus {
+    pub indexing: bool,
+    #[serde(default)]
+    pub files: u32,
+    #[serde(default)]
+    pub symbols: u32,
+}
+
 /// One entry of `vcs_status`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
