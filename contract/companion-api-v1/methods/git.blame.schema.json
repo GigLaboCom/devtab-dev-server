@@ -1,0 +1,111 @@
+{
+  "method": "git.blame",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.blame` parameters.",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "rev": {
+        "default": null,
+        "description": "The file in this commit (`\"HEAD\"` or an id); absent: the file now.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "text": {
+        "default": null,
+        "description": "The editor's text of the file, saved or not (up to `limits.maxTextBytes`), instead of the file on disk; only\nwithout `rev`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "project",
+      "path"
+    ],
+    "title": "GitBlameParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "BlameCommit": {
+        "additionalProperties": false,
+        "description": "One commit of `git.blame`.",
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "mine": {
+            "description": "The author's name is the repository's `user.name` (the server's blame has no addresses).",
+            "type": "boolean"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "short": {
+            "description": "The first 7 characters of the id.",
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha",
+          "short",
+          "summary",
+          "author",
+          "mine",
+          "timeMs"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.blame`.",
+    "properties": {
+      "commits": {
+        "description": "Each commit once, in the order of its first line.",
+        "items": {
+          "$ref": "#/$defs/BlameCommit"
+        },
+        "type": "array"
+      },
+      "lines": {
+        "description": "One per line of the text: the index of its commit in `commits`; null for a line not committed yet.",
+        "items": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "commits",
+      "lines"
+    ],
+    "title": "GitBlame",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "Who wrote each line of a file — now, or in a commit — and in which commit; the lines not committed yet."
+}

@@ -1,0 +1,94 @@
+[
+  {
+    "request": {
+      "id": 19,
+      "method": "git.blame",
+      "params": {
+        "path": "docs/readme.md",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 19,
+      "result": {
+        "commits": [
+          {
+            "author": "Fixture",
+            "mine": false,
+            "sha": "0c7a861fca255928ca618426f5393578e9d2d984",
+            "short": "0c7a861",
+            "summary": "First commit",
+            "timeMs": 1767225600000
+          }
+        ],
+        "lines": [
+          0,
+          0,
+          null
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 20,
+      "method": "git.blame",
+      "params": {
+        "path": "src/app.txt",
+        "project": "p_abcdefgh23",
+        "rev": "HEAD"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 20,
+      "result": {
+        "commits": [
+          {
+            "author": "Fixture",
+            "mine": false,
+            "sha": "0c7a861fca255928ca618426f5393578e9d2d984",
+            "short": "0c7a861",
+            "summary": "First commit",
+            "timeMs": 1767225600000
+          }
+        ],
+        "lines": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "type": "result"
+    }
+  }
+]

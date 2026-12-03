@@ -11,14 +11,16 @@ use crate::methods::{
     CompanionState, CompletionNames, CompletionNamesParams, CompletionPaths, CompletionPathsParams,
     CreateParams, Created, DeleteParams, Deleted, DiffParams, DiffSides, Empty, EnvCaptured,
     FetchParams, Fetched, FileHistory, FileParams, FilePointParams, FileRestoreParams,
-    FileRestored, FileSaveParams, FileSaved, FileText, FindParams, FoundFile, GitHunks,
-    GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams,
-    LocationSummary, LogWriteParams, LogWriteResult, NoParams, OpenFileSummary, Outgoing,
-    PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult,
-    ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameParams, RequestAddParams,
-    RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack, SaveParams, Saved,
-    SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound, SymbolsOutline,
-    SymbolsStatus, TreeList, UndoParams, UndoneCommit, Written,
+    FileRestored, FileSaveParams, FileSaved, FileText, FindParams, FoundFile, GitBlame,
+    GitBlameParams, GitBlockHistory, GitBlockHistoryParams, GitChanges, GitChangesParams, GitDiff,
+    GitDiffParams, GitFileAt, GitFileAtParams, GitHunks, GitIdentity, GitLog, GitLogParams,
+    GitRefs, GitShow, GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryProject,
+    HistoryProjectParams, LocationSummary, LogWriteParams, LogWriteResult, NoParams,
+    OpenFileSummary, Outgoing, PageActivityParams, PathParams, PendingOpens, PointParams,
+    ProjectParams, ProjectStateResult, ProjectSummary, Pulled, PushOutput, PushParams, Pushed,
+    RenameParams, RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams,
+    RolledBack, SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams,
+    SymbolsFound, SymbolsOutline, SymbolsStatus, TreeList, UndoParams, UndoneCommit, Written,
 };
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
@@ -251,6 +253,76 @@ pub const METHODS: &[MethodInfo] = &[
         summary: "The hunks of a file, HEAD against the disk.",
         params: || schema_for!(PathParams),
         result: || schema_for!(GitHunks),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.refs",
+        scope: Scope::AnyProject,
+        summary: "The branches and tags of the project's repository with their commits, the current branch, and the \
+                  branch to compare a branch with (`main`).",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(GitRefs),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.log",
+        scope: Scope::AnyProject,
+        summary: "The commits of the project, a folder or a file, newest first, page by page; from one commit or \
+                  from HEAD and every branch; by text of the message and by author.",
+        params: || schema_for!(GitLogParams),
+        result: || schema_for!(GitLog),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.show",
+        scope: Scope::AnyProject,
+        summary: "One commit: its whole message and the files it changed against its first parent, with lines \
+                  added and removed.",
+        params: || schema_for!(GitShowParams),
+        result: || schema_for!(GitShow),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.changes",
+        scope: Scope::AnyProject,
+        summary: "The files that differ between two revisions — a commit and another, a commit and the files on \
+                  disk (`now`), or what a branch did since it parted from another (`mergeBase`).",
+        params: || schema_for!(GitChangesParams),
+        result: || schema_for!(GitChanges),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.diff",
+        scope: Scope::AnyProject,
+        summary: "Both texts of one file between two revisions and their hunks, as `diff.sides` gives them.",
+        params: || schema_for!(GitDiffParams),
+        result: || schema_for!(GitDiff),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.fileAt",
+        scope: Scope::AnyProject,
+        summary: "The text of one file in a commit.",
+        params: || schema_for!(GitFileAtParams),
+        result: || schema_for!(GitFileAt),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.blame",
+        scope: Scope::AnyProject,
+        summary: "Who wrote each line of a file — now, or in a commit — and in which commit; the lines not \
+                  committed yet.",
+        params: || schema_for!(GitBlameParams),
+        result: || schema_for!(GitBlame),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.blockHistory",
+        scope: Scope::AnyProject,
+        summary: "The commits that changed a block of lines of a file, newest first, with the block before and \
+                  after each; `cancel` stops it.",
+        params: || schema_for!(GitBlockHistoryParams),
+        result: || schema_for!(GitBlockHistory),
         stream: None,
     },
     MethodInfo {
@@ -789,17 +861,23 @@ pub fn api_markdown() -> String {
          path outside the home folder that git or a hook names (a remote on another disk) stays as they wrote it, as \
          `displayPath` keeps a file outside it.\n\n",
     );
-    classes_sections(&mut s);
-    writes_section(&mut s);
-    git_section(&mut s);
-    push_section(&mut s);
-    history_section(&mut s);
-    open_files_section(&mut s);
-    scratch_section(&mut s);
-    pause_section(&mut s);
-    log_section(&mut s);
+    topic_sections(&mut s);
     reference_tables(&mut s);
     s
+}
+
+/// The sections of `docs/api.md` between Paths and the reference tables, one per topic.
+fn topic_sections(s: &mut String) {
+    classes_sections(s);
+    writes_section(s);
+    git_section(s);
+    git_history_section(s);
+    push_section(s);
+    history_section(s);
+    open_files_section(s);
+    scratch_section(s);
+    pause_section(s);
+    log_section(s);
 }
 
 /// The section of `docs/api.md` about the limits: every one, as `welcome.limits` announces them, with its default.
@@ -979,6 +1057,45 @@ fn git_section(s: &mut String) {
          configuration names (fsmonitor, hooks, filters, signature verifiers, external diff) runs. In a `view` \
          project the companion runs no git of its own.\n\n\
          `git.messages` returns the project's last 20 commit messages, kept by the companion (not in its journal).\n\n",
+    );
+}
+
+/// The section of `docs/api.md` about the git history: the log, a commit, revisions compared, blame.
+fn git_history_section(s: &mut String) {
+    s.push_str(
+        "## Git history
+
+",
+    );
+    s.push_str(
+        "`git.refs`, `git.log`, `git.show`, `git.changes`, `git.diff`, `git.fileAt`, `git.blame` and \
+         `git.blockHistory` read the history of the project's repository, in any project (`view` too), and go on \
+         while writing is paused. They read only through the server's restricted git: nothing a repository's \
+         configuration names runs (hooks, fsmonitor, filters, external diff, textconv, signature programs); the \
+         companion runs no git of its own for them. They count against `limits.readsPerSecond`.\n\n\
+         **Revisions.** A revision the page sends (`ref`, `sha`, `rev`, `from`, `to`) is `HEAD` or a commit's id, 7 \
+         to 64 hexadecimal characters; a branch or a tag is named by its commit from `git.refs`, never by its name, \
+         so that nothing the page sends can be taken for an option or for another name. `to` of `git.changes` and \
+         `git.diff` may also be `now`: the files on disk. Without `from` the old side is the first parent of `to` \
+         (none for the first commit: every file is added). `mergeBase: true` compares with the best common ancestor \
+         of `from` and `to` (HEAD for `now`): what a branch did since it parted from `main` is \
+         `{from: <main's sha>, to: \"now\", mergeBase: true}`. An unknown commit is `not-found`.\n\n\
+         **Paths.** A path read from a revision may be gone from disk: it follows the rules of Paths as text (no \
+         `..`, no `.git`), and its content comes from git, not from the disk. What is read from disk — `to: now`, \
+         `git.blame` and `git.blockHistory` of the file now — follows the rules of History: a regular file inside the \
+         project, not a symlink. When the project is a folder inside a larger repository, files outside the project \
+         are not listed (`outside` counts them) and the project's log is the commits that touched its folder. A \
+         secret file is listed and read with `secret: true`, as `file.read` reads it. A project that is not in a \
+         repository has an empty log, `git.refs.repository: false`, and `not-found` elsewhere.\n\n\
+         **Pages and bounds.** `git.log` gives at most `limits.maxLogPage` commits a page; `next` is counted by \
+         position, so commits made between two pages can repeat one already listed. `git.show` and `git.changes` \
+         list at most `limits.maxGitFiles` files, `git.refs` at most `limits.maxGitRefs` branches and tags, \
+         `git.blockHistory` at most `limits.maxBlockRevisions` commits (`truncated` beyond); `git.blame` of more \
+         than `limits.maxBlameLines` lines and a side of `git.diff` or `git.fileAt` above `limits.maxTextBytes` are \
+         `too-large`. `git.log` and `git.blockHistory` stop on `cancel`.\n\n\
+         **You.** `mine` says the commit is the person's: its author's address is the repository's `user.email` \
+         (as `git.status.head.mine`); in `git.blame`, whose lines carry no address, the author's name is \
+         `user.name`.\n\n",
     );
 }
 

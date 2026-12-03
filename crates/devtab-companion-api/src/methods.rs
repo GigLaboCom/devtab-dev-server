@@ -872,6 +872,394 @@ pub struct GitHunks {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Git history (D71): the log, a commit, two revisions compared, who wrote each line. Reads only, in any project.
+//
+// A revision the page sends is `"HEAD"` or 7 to 64 hexadecimal characters (a commit, as an answer named it); a
+// branch or a tag is named by the commit `git.refs` gives for it. `git.changes` and `git.diff` take `"now"` as `to`:
+// the files on disk.
+
+/// What a name on a commit is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RefKind {
+    /// `HEAD`: the commit checked out.
+    Head,
+    /// A local branch (`main`) or a remote one (`origin/main`).
+    Branch,
+    /// A tag, named without `tag: `.
+    Tag,
+}
+
+/// A name on a commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitRef {
+    pub name: String,
+    pub kind: RefKind,
+}
+
+/// A commit as the log lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitInfo {
+    /// The whole id (40 hexadecimal characters, 64 in a SHA-256 repository).
+    pub sha: String,
+    /// The abbreviated id, as git abbreviates it in this repository.
+    pub short: String,
+    /// The first line of the message.
+    pub summary: String,
+    /// The author's name.
+    pub author: String,
+    /// The author's address is the repository's `user.email`, as `git.status.head.mine`.
+    pub mine: bool,
+    /// The author's time.
+    pub time_ms: u64,
+    /// The parents' ids, the first parent first; none for the first commit.
+    pub parents: Vec<String>,
+    /// The branches, tags and `HEAD` on this commit.
+    pub refs: Vec<CommitRef>,
+}
+
+/// `git.refs.head`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitHead {
+    /// The current branch; null when HEAD is detached.
+    pub branch: Option<String>,
+    /// The commit checked out; null before the first commit.
+    pub sha: Option<String>,
+}
+
+/// One branch of `git.refs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitBranch {
+    /// `main`, or a remote's `origin/main`.
+    pub name: String,
+    pub remote: bool,
+    /// The branch checked out.
+    pub current: bool,
+    /// Its commit: what the page sends as `ref`, `from` or `to`.
+    pub sha: String,
+    /// The upstream of a local branch (`origin/main`); null without one, and for a remote branch.
+    pub upstream: Option<String>,
+}
+
+/// One tag of `git.refs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitTag {
+    pub name: String,
+    /// The commit it names (an annotated tag peeled to its commit).
+    pub sha: String,
+}
+
+/// `git.refs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitRefs {
+    /// Whether the project is in a git repository; false: every list is empty.
+    pub repository: bool,
+    pub head: GitHead,
+    /// The current branch first, then the most recently changed.
+    pub branches: Vec<GitBranch>,
+    /// By name.
+    pub tags: Vec<GitTag>,
+    /// The branch to compare a branch with ("what was done in this branch", `git.changes` with `mergeBase`): the
+    /// first of `main`, `master`, `origin/main`, `origin/master` that exists and is not checked out; null otherwise.
+    pub main: Option<String>,
+    /// More branches and tags than `limits.maxGitRefs` together: the rest are not listed.
+    pub truncated: bool,
+}
+
+/// `git.log` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitLogParams {
+    pub project: ProjectId,
+    /// A file or folder of the project (it may be gone from disk); absent: the whole project. A file's log follows
+    /// its renames.
+    #[serde(default)]
+    pub path: Option<RelPath>,
+    /// The commit the log starts from, `"HEAD"` or an id; absent: HEAD and every branch.
+    #[serde(default, rename = "ref")]
+    pub reference: Option<String>,
+    /// Only commits whose message holds this text (without case; 1 to 200 characters).
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Only commits whose author's name or address holds this text (without case; 1 to 200 characters).
+    #[serde(default)]
+    pub author: Option<String>,
+    /// `next` of the page before, with the same other parameters.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// 1 to `limits.maxLogPage`; 50 when absent.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// `git.log`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitLog {
+    /// Newest first, a child always before its parents.
+    pub commits: Vec<CommitInfo>,
+    /// The cursor of the next page; null on the last one. Pages are counted by position: commits made between two
+    /// pages can repeat one already listed (the page drops repeats by `sha`).
+    pub next: Option<String>,
+}
+
+/// `git.show` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitShowParams {
+    pub project: ProjectId,
+    /// `"HEAD"` or a commit's id.
+    pub sha: String,
+}
+
+/// How a file changed between two revisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum GitChange {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+/// One file of `git.show` and `git.changes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitFileChange {
+    pub path: RelPath,
+    pub change: GitChange,
+    /// The old path of a renamed file; null otherwise, and when the old path is outside the project.
+    pub renamed_from: Option<RelPath>,
+    /// Lines added (`git diff --numstat`; a binary file counts 0); null when not counted (the first commit, the files
+    /// on disk).
+    pub added: Option<u32>,
+    /// Lines removed, as `added`.
+    pub removed: Option<u32>,
+    /// A secret by its name, as `git.status.secret`.
+    pub secret: bool,
+}
+
+/// `git.show`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitShow {
+    pub sha: String,
+    pub short: String,
+    pub summary: String,
+    pub author: String,
+    pub mine: bool,
+    pub time_ms: u64,
+    pub parents: Vec<String>,
+    pub refs: Vec<CommitRef>,
+    /// The whole message.
+    pub message: String,
+    /// What the commit changed against its first parent (a merge: against its first parent; the first commit: every
+    /// file added), by path.
+    pub files: Vec<GitFileChange>,
+    /// Files changed outside the project (a project inside a larger repository): counted, not listed.
+    pub outside: u32,
+    /// More files than `limits.maxGitFiles`: the rest are not listed.
+    pub truncated: bool,
+}
+
+/// `git.changes` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitChangesParams {
+    pub project: ProjectId,
+    /// The old side, `"HEAD"` or an id; absent: the first parent of `to`, and HEAD when `to` is `"now"`.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// The new side: `"now"` (the files on disk), `"HEAD"` or an id.
+    pub to: String,
+    /// The old side is the best common ancestor of `from` and `to` (`git merge-base`; of `from` and HEAD when `to`
+    /// is `"now"`): what was done on `to`'s side since the branches parted. Needs `from`.
+    #[serde(default)]
+    pub merge_base: bool,
+}
+
+/// `git.changes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitChanges {
+    /// The old side's whole id; null when it is empty (before the first commit).
+    pub from: Option<String>,
+    /// The new side's whole id, or `"now"`.
+    pub to: String,
+    /// By path. With `to: "now"`: the tracked files whose content on disk differs from `from` (new untracked files
+    /// are in `git.status`), renames not found, lines not counted.
+    pub files: Vec<GitFileChange>,
+    pub outside: u32,
+    pub truncated: bool,
+}
+
+/// `git.diff` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitDiffParams {
+    pub project: ProjectId,
+    /// As `git.changes.from`.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// As `git.changes.to`.
+    pub to: String,
+    /// The file on the new side.
+    pub path: RelPath,
+    /// The file on the old side when it was renamed (`renamedFrom`); absent: `path`.
+    #[serde(default)]
+    pub old_path: Option<RelPath>,
+    /// As `git.changes.mergeBase`.
+    #[serde(default)]
+    pub merge_base: bool,
+}
+
+/// `git.diff.flags`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitDiffFlags {
+    /// One side is binary: both texts are null and there are no hunks.
+    pub binary: bool,
+    /// The file on disk has CRLF line ends (`to: "now"` only).
+    pub crlf: bool,
+    /// The file on disk is UTF-8 (`to: "now"`; true otherwise).
+    pub utf8: bool,
+}
+
+/// `git.diff`: the two texts of one file and their hunks, as `diff.sides`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitDiff {
+    pub from: Option<String>,
+    pub to: String,
+    pub old: Side,
+    pub new: Side,
+    pub hunks: Vec<Hunk>,
+    pub flags: GitDiffFlags,
+    /// A secret by its name, as `file.read.secret`.
+    pub secret: bool,
+}
+
+/// `git.fileAt` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitFileAtParams {
+    pub project: ProjectId,
+    /// `"HEAD"` or a commit's id.
+    pub rev: String,
+    pub path: RelPath,
+}
+
+/// `git.fileAt`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitFileAt {
+    /// The commit's whole id.
+    pub sha: String,
+    /// False: no such file in that commit (a folder there is no file).
+    pub exists: bool,
+    /// Null when the file does not exist there or is binary.
+    pub text: Option<String>,
+    pub binary: bool,
+    /// SHA-256 (hex) of the text, as `file.read.hash`; null without a text.
+    pub hash: Option<String>,
+    pub secret: bool,
+}
+
+/// `git.blame` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitBlameParams {
+    pub project: ProjectId,
+    pub path: RelPath,
+    /// The file in this commit (`"HEAD"` or an id); absent: the file now.
+    #[serde(default)]
+    pub rev: Option<String>,
+    /// The editor's text of the file, saved or not (up to `limits.maxTextBytes`), instead of the file on disk; only
+    /// without `rev`.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// One commit of `git.blame`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BlameCommit {
+    pub sha: String,
+    /// The first 7 characters of the id.
+    pub short: String,
+    pub summary: String,
+    pub author: String,
+    /// The author's name is the repository's `user.name` (the server's blame has no addresses).
+    pub mine: bool,
+    pub time_ms: u64,
+}
+
+/// `git.blame`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitBlame {
+    /// Each commit once, in the order of its first line.
+    pub commits: Vec<BlameCommit>,
+    /// One per line of the text: the index of its commit in `commits`; null for a line not committed yet.
+    pub lines: Vec<Option<u32>>,
+}
+
+/// `git.blockHistory` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitBlockHistoryParams {
+    pub project: ProjectId,
+    pub path: RelPath,
+    /// The first line of the block, from 0.
+    pub start: u32,
+    /// The last line of the block, from 0, included.
+    pub end: u32,
+    /// As `git.blame.text`.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// One commit of `git.blockHistory`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BlockRevision {
+    pub sha: String,
+    pub short: String,
+    pub summary: String,
+    pub author: String,
+    pub mine: bool,
+    pub time_ms: u64,
+    /// The file's path in this commit (before a later rename); null when it was outside the project.
+    pub path: Option<RelPath>,
+    /// The block before the commit; empty when the commit added it.
+    pub before: String,
+    /// The block after the commit.
+    pub after: String,
+    /// The first line of the block before the commit, from 0.
+    pub before_line: u32,
+    /// The first line of the block after the commit, from 0.
+    pub after_line: u32,
+}
+
+/// `git.blockHistory`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitBlockHistory {
+    /// The block's lines in HEAD (first, last); null when none of them is committed.
+    pub head_lines: Option<[u32; 2]>,
+    /// Newest first.
+    pub revisions: Vec<BlockRevision>,
+    /// More commits than `limits.maxBlockRevisions`: the oldest are not listed.
+    pub truncated: bool,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // History
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

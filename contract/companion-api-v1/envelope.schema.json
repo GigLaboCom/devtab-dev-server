@@ -172,6 +172,18 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxBlameLines": {
+            "description": "Most lines `git.blame` annotates (`too-large` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxBlockRevisions": {
+            "description": "Most commits of one `git.blockHistory` answer (`truncated` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxBrowserConnections": {
             "description": "Most browser connections open at once, for the whole supervisor.",
             "format": "uint64",
@@ -214,8 +226,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxGitFiles": {
+            "description": "Most files of one `git.show` or `git.changes` answer (`truncated` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxGitPaths": {
             "description": "Most paths one `git.commit` or `git.rollback` names (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGitRefs": {
+            "description": "Most branches and tags together in `git.refs` (`truncated` above it).",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -234,6 +258,12 @@
           },
           "maxHookStreamBytes": {
             "description": "Most bytes of git's and the hooks' output streamed by one `git.commit` or `git.push` (the rest is not\nstreamed).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxLogPage": {
+            "description": "The largest `limit` of `git.log` (one page of the log).",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -432,6 +462,8 @@
           "diskFloorBytes",
           "editSessionMs",
           "fetchTimeoutMs",
+          "maxBlameLines",
+          "maxBlockRevisions",
           "maxBrowserConnections",
           "maxChangedPaths",
           "maxCompletionItems",
@@ -439,10 +471,13 @@
           "maxFindResults",
           "maxFolderFiles",
           "maxFrameBytes",
+          "maxGitFiles",
           "maxGitPaths",
+          "maxGitRefs",
           "maxHistoryPage",
           "maxHookOutputBytes",
           "maxHookStreamBytes",
+          "maxLogPage",
           "maxOpenFiles",
           "maxOutlineItems",
           "maxPathBytes",
@@ -550,7 +585,7 @@
           },
           {
             "const": "too-large",
-            "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`).",
+            "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines).",
             "type": "string"
           },
           {

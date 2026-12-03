@@ -1,0 +1,41 @@
+[
+  {
+    "request": {
+      "id": 21,
+      "method": "git.blockHistory",
+      "params": {
+        "end": 1,
+        "path": "docs/readme.md",
+        "project": "p_abcdefgh23",
+        "start": 0
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 21,
+      "result": {
+        "headLines": [
+          0,
+          1
+        ],
+        "revisions": [
+          {
+            "after": "# Readme\n\n",
+            "afterLine": 0,
+            "author": "Fixture",
+            "before": "",
+            "beforeLine": 0,
+            "mine": false,
+            "path": "docs/readme.md",
+            "sha": "0c7a861fca255928ca618426f5393578e9d2d984",
+            "short": "0c7a861",
+            "summary": "First commit",
+            "timeMs": 1767225600000
+          }
+        ],
+        "truncated": false
+      },
+      "type": "result"
+    }
+  }
+]

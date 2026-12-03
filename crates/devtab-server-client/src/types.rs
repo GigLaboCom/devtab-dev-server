@@ -199,6 +199,105 @@ pub struct Commit {
     pub parents: Vec<String>,
 }
 
+/// One commit of `vcs_log` as the git history shows it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogCommit {
+    pub id: String,
+    pub short_id: String,
+    #[serde(default)]
+    pub parents: Vec<String>,
+    pub author: String,
+    #[serde(default)]
+    pub email: String,
+    pub time_ms: f64,
+    pub summary: String,
+    /// The whole message (only the first line when the query asked `summaryOnly`).
+    #[serde(default)]
+    pub message: String,
+    /// `HEAD`, a branch's name (`main`, `origin/main`) or `tag: <name>`.
+    #[serde(default)]
+    pub refs: Vec<String>,
+}
+
+/// One repository of `vcs_roots`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VcsRoot {
+    pub root: String,
+    pub head: Option<String>,
+    pub head_commit: Option<String>,
+}
+
+/// One file of `vcs_commit_files`, `vcs_diff_revisions`, `vcs_diff_with_worktree`: relative to the repository.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    /// `added`, `modified`, `deleted`, `renamed`, … as the server names them.
+    pub kind: String,
+    pub old_path: Option<String>,
+}
+
+/// One file of `vcs_diff_numstat`: relative to the repository; a binary file counts 0 and 0.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileLineStats {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// One branch of `vcs_branches`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Branch {
+    pub name: String,
+    pub remote: bool,
+    pub current: bool,
+    pub upstream: Option<String>,
+    #[serde(default)]
+    pub commit: String,
+}
+
+/// One line of `vcs_blame`: an all-zero `commit` for a line not committed yet.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlameLine {
+    pub commit: String,
+    pub author: String,
+    pub time_ms: f64,
+    pub summary: String,
+}
+
+/// `vcs_block_history`: the commits that changed a block of lines, newest first.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockHistory {
+    pub head_lines: Option<(u32, u32)>,
+    pub revisions: Vec<BlockRevision>,
+}
+
+/// One commit of `vcs_block_history`, with the block before and after it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockRevision {
+    pub id: String,
+    pub short_id: String,
+    pub author: String,
+    #[serde(default)]
+    pub email: String,
+    pub time_ms: f64,
+    pub summary: String,
+    /// Relative to the repository, as the file was named in this commit.
+    pub path: String,
+    pub before: String,
+    pub after: String,
+    pub before_line: u32,
+    pub after_line: u32,
+}
+
 /// One value of `search_start`'s stream.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]

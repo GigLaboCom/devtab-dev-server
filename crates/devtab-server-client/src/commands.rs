@@ -114,7 +114,8 @@ impl Window {
     }
 }
 
-/// A revision for `vcs_file_at` and `vcs_revision_children`: `HEAD`, the index (`:0`) or a commit id.
+/// A revision for the reads of git (`vcs_file_at`, `vcs_log`, `vcs_blame`, …): `HEAD`, the index (`:0`, only for
+/// `vcs_file_at`) or a commit id — never a name the repository could resolve to something else, never an option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rev {
     Head,
@@ -149,6 +150,59 @@ pub struct SearchQuery {
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     pub max_matches: u32,
+}
+
+/// What `vcs_log` lists: from one commit or from HEAD and every branch, the commits touching a path, whose
+/// message or author holds a text. Every revision is [`Rev`]; texts are the page's, checked by the supervisor
+/// (no control characters, bounded), and the server matches them as plain substrings, without case.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LogQuery {
+    /// `None`: HEAD and every local and remote branch.
+    pub start: Option<Rev>,
+    /// A file or folder of the project.
+    pub path: Option<AbsPath>,
+    /// The history of the file `path` follows its renames.
+    pub follow: bool,
+    pub text: Option<String>,
+    pub author: Option<String>,
+    pub skip: u32,
+    pub limit: u32,
+    /// Only the first line of each message (the server's indexed view, cheap to page through).
+    pub summary_only: bool,
+    /// The id of the request, for `cancel_request`.
+    pub request: Option<u64>,
+}
+
+impl LogQuery {
+    /// The last `limit` commits of one file, as `history.file` lists them.
+    pub fn file(path: AbsPath, limit: u32) -> Self {
+        Self {
+            path: Some(path),
+            limit,
+            ..Self::default()
+        }
+    }
+
+    fn json(&self) -> Value {
+        let mut q = json!({
+            "branch": self.start.as_ref().map(Rev::json),
+            "path": self.path.as_ref().map(AbsPath::json),
+            "author": self.author,
+            "text": self.text,
+            "skip": self.skip,
+            "limit": self.limit,
+        });
+        if self.follow {
+            q["follow"] = json!(true);
+        }
+        if self.summary_only {
+            q["summaryOnly"] = json!(true);
+        }
+        if let Some(request) = self.request {
+            q["request"] = json!(request);
+        }
+        q
+    }
 }
 
 /// The git config keys `vcs_config_get` may read (F3, F10): nothing else.
@@ -261,8 +315,61 @@ pub enum Command {
     },
     VcsLog {
         repo: AbsPath,
+        query: LogQuery,
+    },
+    /// The repositories of the project (the one holding its root and those below it), each with its root.
+    VcsRoots,
+    /// The files a commit changed against its first parent (renames found), relative to the repository.
+    VcsCommitFiles {
+        repo: AbsPath,
+        commit: Rev,
+    },
+    /// The files that differ between two commits, relative to the repository.
+    VcsDiffRevisions {
+        repo: AbsPath,
+        from: Rev,
+        to: Rev,
+    },
+    /// The tracked files whose content on disk differs from a commit (in restricted mode the server compares the
+    /// commit's blobs with the files' bytes and runs no filter).
+    VcsDiffWithWorktree {
+        repo: AbsPath,
+        rev: Rev,
+    },
+    /// Added and removed lines of every file that differs between two commits.
+    VcsDiffNumstat {
+        repo: AbsPath,
+        from: Rev,
+        to: Rev,
+    },
+    /// The best common ancestor of two commits, if any.
+    VcsMergeBase {
+        repo: AbsPath,
+        a: Rev,
+        b: Rev,
+    },
+    /// The local and remote branches, each with its commit.
+    VcsBranches {
+        repo: AbsPath,
+    },
+    /// Every name a commit is decorated with (`HEAD`, branches, `tag: <name>`) and its commit.
+    VcsLogRefs {
+        repo: AbsPath,
+    },
+    /// Who wrote each line of `text`: the file's text now against HEAD (`revision` `None`), or its text in a commit
+    /// against that commit. The supervisor always sends the text it read itself.
+    VcsBlame {
         path: AbsPath,
-        limit: u32,
+        text: String,
+        revision: Option<Rev>,
+    },
+    /// The commits that changed `lines` (0-based, inclusive) of `text`, the file's text now; `cancel_request` with
+    /// `request` stops it.
+    VcsBlockHistory {
+        request: u64,
+        path: AbsPath,
+        text: String,
+        lines: (u32, u32),
     },
     HistoryList {
         path: AbsPath,
@@ -357,6 +464,16 @@ impl Command {
         "vcs_line_hunks",
         "vcs_diff_hunks",
         "vcs_log",
+        "vcs_roots",
+        "vcs_commit_files",
+        "vcs_diff_revisions",
+        "vcs_diff_with_worktree",
+        "vcs_diff_numstat",
+        "vcs_merge_base",
+        "vcs_branches",
+        "vcs_log_refs",
+        "vcs_blame",
+        "vcs_block_history",
         "history_list",
         "history_list_dir",
         "history_content",
@@ -402,6 +519,16 @@ impl Command {
             Command::VcsLineHunks { .. } => "vcs_line_hunks",
             Command::VcsDiffHunks { .. } => "vcs_diff_hunks",
             Command::VcsLog { .. } => "vcs_log",
+            Command::VcsRoots => "vcs_roots",
+            Command::VcsCommitFiles { .. } => "vcs_commit_files",
+            Command::VcsDiffRevisions { .. } => "vcs_diff_revisions",
+            Command::VcsDiffWithWorktree { .. } => "vcs_diff_with_worktree",
+            Command::VcsDiffNumstat { .. } => "vcs_diff_numstat",
+            Command::VcsMergeBase { .. } => "vcs_merge_base",
+            Command::VcsBranches { .. } => "vcs_branches",
+            Command::VcsLogRefs { .. } => "vcs_log_refs",
+            Command::VcsBlame { .. } => "vcs_blame",
+            Command::VcsBlockHistory { .. } => "vcs_block_history",
             Command::HistoryList { .. } => "history_list",
             Command::HistoryListDir { .. } => "history_list_dir",
             Command::HistoryContent { .. } => "history_content",
@@ -415,6 +542,8 @@ impl Command {
     }
 
     /// The `args` of the `invoke` request; `channel` is the id of the stream for `search_start`.
+    // One arm per command: the list is as long as the enum.
+    #[allow(clippy::too_many_lines)]
     pub fn args(&self, channel: Option<u64>) -> Value {
         match self {
             Command::OpenProject { path }
@@ -440,6 +569,7 @@ impl Command {
             Command::CloseProject
             | Command::ProjectTrustList
             | Command::VcsStatus
+            | Command::VcsRoots
             | Command::IndexStatus => json!({}),
             Command::DocClose { doc } | Command::DocSave { doc } | Command::DocOutline { doc } => {
                 json!({ "doc": doc })
@@ -466,7 +596,9 @@ impl Command {
                 "onEvent": { "$channel": channel.unwrap_or_default() },
             }),
             Command::CancelRequest { request } => json!({ "id": request }),
-            Command::VcsBranchInfo { repo } => json!({ "repo": repo.json() }),
+            Command::VcsBranchInfo { repo }
+            | Command::VcsBranches { repo }
+            | Command::VcsLogRefs { repo } => json!({ "repo": repo.json() }),
             Command::VcsConfigGet { repo, key } => {
                 json!({ "repo": repo.json(), "key": key.as_str() })
             }
@@ -481,12 +613,40 @@ impl Command {
             Command::VcsDiffHunks { old_text, new_text } => {
                 json!({ "oldText": old_text, "newText": new_text })
             }
-            Command::VcsLog { repo, path, limit } => json!({
-                "repo": repo.json(),
-                "query": {
-                    "branch": null, "path": path.json(), "author": null, "text": null,
-                    "skip": 0, "limit": limit,
-                },
+            Command::VcsLog { repo, query } => {
+                json!({ "repo": repo.json(), "query": query.json() })
+            }
+            Command::VcsCommitFiles { repo, commit } => {
+                json!({ "repo": repo.json(), "commit": commit.json() })
+            }
+            Command::VcsDiffRevisions { repo, from, to }
+            | Command::VcsDiffNumstat { repo, from, to } => {
+                let mut args = json!({ "repo": repo.json(), "from": from.json(), "to": to.json() });
+                if matches!(self, Command::VcsDiffNumstat { .. }) {
+                    args["paths"] = json!([]);
+                }
+                args
+            }
+            Command::VcsDiffWithWorktree { repo, rev } => {
+                json!({ "repo": repo.json(), "rev": rev.json() })
+            }
+            Command::VcsMergeBase { repo, a, b } => {
+                json!({ "repo": repo.json(), "a": a.json(), "b": b.json() })
+            }
+            Command::VcsBlame {
+                path,
+                text,
+                revision,
+            } => json!({
+                "path": path.json(), "text": text, "revision": revision.as_ref().map(Rev::json),
+            }),
+            Command::VcsBlockHistory {
+                request,
+                path,
+                text,
+                lines,
+            } => json!({
+                "request": request, "path": path.json(), "text": text, "lines": [lines.0, lines.1],
             }),
             Command::HistoryContent { id } => json!({ "id": id }),
             Command::DocSetLineEnding { doc, line_ending } => {
@@ -515,6 +675,8 @@ mod tests {
     }
 
     #[test]
+    // One sample per command.
+    #[allow(clippy::too_many_lines)]
     fn the_names_list_matches_the_variants() {
         let p = AbsPath::new(abs("/r")).unwrap();
         let samples = [
@@ -574,8 +736,44 @@ mod tests {
             },
             Command::VcsLog {
                 repo: p.clone(),
+                query: LogQuery::file(p.clone(), 1),
+            },
+            Command::VcsRoots,
+            Command::VcsCommitFiles {
+                repo: p.clone(),
+                commit: Rev::Head,
+            },
+            Command::VcsDiffRevisions {
+                repo: p.clone(),
+                from: Rev::Head,
+                to: Rev::Head,
+            },
+            Command::VcsDiffWithWorktree {
+                repo: p.clone(),
+                rev: Rev::Head,
+            },
+            Command::VcsDiffNumstat {
+                repo: p.clone(),
+                from: Rev::Head,
+                to: Rev::Head,
+            },
+            Command::VcsMergeBase {
+                repo: p.clone(),
+                a: Rev::Head,
+                b: Rev::Head,
+            },
+            Command::VcsBranches { repo: p.clone() },
+            Command::VcsLogRefs { repo: p.clone() },
+            Command::VcsBlame {
                 path: p.clone(),
-                limit: 1,
+                text: String::new(),
+                revision: None,
+            },
+            Command::VcsBlockHistory {
+                request: 1,
+                path: p.clone(),
+                text: String::new(),
+                lines: (0, 0),
             },
             Command::HistoryList { path: p.clone() },
             Command::HistoryListDir { path: p.clone() },
@@ -684,10 +882,16 @@ mod tests {
                 "ssh_",
                 "git_credential",
             ] {
+                // The files a commit changed: a read, whose name begins as the commit's.
+                if *name == "vcs_commit_files" && bad == "vcs_commit" {
+                    continue;
+                }
                 assert!(!name.contains(bad), "{name} contains {bad}");
             }
         }
         for gone in [
+            "vcs_commit",
+            "vcs_commit_amend",
             "fs_delete",
             "fs_copy",
             "fs_copy_merge",
@@ -732,6 +936,90 @@ mod tests {
         assert!(Window::for_project("main").is_none());
         assert!(Window::for_project("p_ABCDEFGH23").is_none());
         assert!(Window::for_project("p_abcdefgh89").is_none());
+    }
+
+    #[test]
+    fn a_file_s_log_is_asked_as_before_and_a_query_adds_only_what_it_sets() {
+        let repo = AbsPath::new(abs("/r")).unwrap();
+        let file = AbsPath::new(abs("/r/a.txt")).unwrap();
+        assert_eq!(
+            Command::VcsLog {
+                repo: repo.clone(),
+                query: LogQuery::file(file.clone(), 5),
+            }
+            .args(None),
+            json!({"repo": repo.json(), "query": {
+                "branch": null, "path": file.json(), "author": null, "text": null, "skip": 0, "limit": 5,
+            }})
+        );
+        let query = LogQuery {
+            start: Rev::commit("abcdef1"),
+            path: Some(file.clone()),
+            follow: true,
+            text: Some("fix".into()),
+            author: Some("ann".into()),
+            skip: 50,
+            limit: 51,
+            summary_only: true,
+            request: Some(9),
+        };
+        assert_eq!(
+            Command::VcsLog {
+                repo: repo.clone(),
+                query
+            }
+            .args(None),
+            json!({"repo": repo.json(), "query": {
+                "branch": "abcdef1", "path": file.json(), "follow": true, "author": "ann", "text": "fix",
+                "skip": 50, "limit": 51, "summaryOnly": true, "request": 9,
+            }})
+        );
+    }
+
+    #[test]
+    fn the_reads_of_history_send_revisions_and_texts_as_the_server_takes_them() {
+        let repo = AbsPath::new(abs("/r")).unwrap();
+        let file = AbsPath::new(abs("/r/a.txt")).unwrap();
+        let head = Rev::Head;
+        let sha = Rev::commit("ABCDEF1").unwrap();
+        assert_eq!(
+            Command::VcsDiffNumstat {
+                repo: repo.clone(),
+                from: head.clone(),
+                to: sha.clone(),
+            }
+            .args(None),
+            json!({"repo": repo.json(), "from": "HEAD", "to": "abcdef1", "paths": []})
+        );
+        assert_eq!(
+            Command::VcsDiffRevisions {
+                repo: repo.clone(),
+                from: head,
+                to: sha.clone(),
+            }
+            .args(None),
+            json!({"repo": repo.json(), "from": "HEAD", "to": "abcdef1"})
+        );
+        assert_eq!(
+            Command::VcsBlame {
+                path: file.clone(),
+                text: "a\n".into(),
+                revision: Some(sha),
+            }
+            .args(None),
+            json!({"path": file.json(), "text": "a\n", "revision": "abcdef1"})
+        );
+        assert_eq!(
+            Command::VcsBlockHistory {
+                request: 4,
+                path: file.clone(),
+                text: "a\n".into(),
+                lines: (2, 5),
+            }
+            .args(None),
+            json!({"request": 4, "path": file.json(), "text": "a\n", "lines": [2, 5]})
+        );
+        assert_eq!(Command::VcsRoots.args(None), json!({}));
     }
 
     #[test]

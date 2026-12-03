@@ -1,0 +1,144 @@
+{
+  "method": "git.refs",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Parameters naming a project.",
+    "properties": {
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project"
+    ],
+    "title": "ProjectParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "GitBranch": {
+        "additionalProperties": false,
+        "description": "One branch of `git.refs`.",
+        "properties": {
+          "current": {
+            "description": "The branch checked out.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "`main`, or a remote's `origin/main`.",
+            "type": "string"
+          },
+          "remote": {
+            "type": "boolean"
+          },
+          "sha": {
+            "description": "Its commit: what the page sends as `ref`, `from` or `to`.",
+            "type": "string"
+          },
+          "upstream": {
+            "description": "The upstream of a local branch (`origin/main`); null without one, and for a remote branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "remote",
+          "current",
+          "sha"
+        ],
+        "type": "object"
+      },
+      "GitHead": {
+        "additionalProperties": false,
+        "description": "`git.refs.head`.",
+        "properties": {
+          "branch": {
+            "description": "The current branch; null when HEAD is detached.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha": {
+            "description": "The commit checked out; null before the first commit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "GitTag": {
+        "additionalProperties": false,
+        "description": "One tag of `git.refs`.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sha": {
+            "description": "The commit it names (an annotated tag peeled to its commit).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sha"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.refs`.",
+    "properties": {
+      "branches": {
+        "description": "The current branch first, then the most recently changed.",
+        "items": {
+          "$ref": "#/$defs/GitBranch"
+        },
+        "type": "array"
+      },
+      "head": {
+        "$ref": "#/$defs/GitHead"
+      },
+      "main": {
+        "description": "The branch to compare a branch with (\"what was done in this branch\", `git.changes` with `mergeBase`): the\nfirst of `main`, `master`, `origin/main`, `origin/master` that exists and is not checked out; null otherwise.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "repository": {
+        "description": "Whether the project is in a git repository; false: every list is empty.",
+        "type": "boolean"
+      },
+      "tags": {
+        "description": "By name.",
+        "items": {
+          "$ref": "#/$defs/GitTag"
+        },
+        "type": "array"
+      },
+      "truncated": {
+        "description": "More branches and tags than `limits.maxGitRefs` together: the rest are not listed.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "repository",
+      "head",
+      "branches",
+      "tags",
+      "truncated"
+    ],
+    "title": "GitRefs",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "The branches and tags of the project's repository with their commits, the current branch, and the branch to compare a branch with (`main`)."
+}

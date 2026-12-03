@@ -414,8 +414,7 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     );
     let commits: Vec<Commit> = call.invoke_as(&Command::VcsLog {
         repo: project.abs_root.clone(),
-        path: resolved.abs.clone(),
-        limit: 100,
+        query: devtab_server_client::commands::LogQuery::file(resolved.abs.clone(), 100),
     })?;
     let ranks = child_first(&commits);
     let mut commit_rank: HashMap<String, usize> = HashMap::new();

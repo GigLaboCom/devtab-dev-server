@@ -255,8 +255,10 @@ fn child(way: &str, dir: &Path, time: bool) {
     });
     let log_of = Command::VcsLog {
         repo: AbsPath::new(&root).unwrap(),
-        path: AbsPath::new(root.join("src/app.txt")).unwrap(),
-        limit: 5,
+        query: devtab_server_client::commands::LogQuery::file(
+            AbsPath::new(root.join("src/app.txt")).unwrap(),
+            5,
+        ),
     };
     let entries = invoke(&log_of);
     assert!(

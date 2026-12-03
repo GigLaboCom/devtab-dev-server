@@ -1,0 +1,70 @@
+[
+  {
+    "request": {
+      "id": 7,
+      "method": "git.show",
+      "params": {
+        "project": "p_abcdefgh23",
+        "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 7,
+      "result": {
+        "author": "Fixture",
+        "files": [
+          {
+            "added": 1,
+            "change": "modified",
+            "path": "docs/readme.md",
+            "removed": 0,
+            "renamedFrom": null,
+            "secret": false
+          }
+        ],
+        "message": "Second commit",
+        "mine": false,
+        "outside": 0,
+        "parents": [
+          "0c7a861fca255928ca618426f5393578e9d2d984"
+        ],
+        "refs": [
+          {
+            "kind": "head",
+            "name": "HEAD"
+          },
+          {
+            "kind": "branch",
+            "name": "main"
+          }
+        ],
+        "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "short": "a5c8a8f3",
+        "summary": "Second commit",
+        "timeMs": 1767312000000,
+        "truncated": false
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 8,
+      "method": "git.show",
+      "params": {
+        "project": "p_abcdefgh23",
+        "sha": "0000000"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-found",
+        "message": "no such commit"
+      },
+      "id": 8,
+      "type": "error"
+    }
+  }
+]

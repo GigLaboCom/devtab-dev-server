@@ -1,0 +1,129 @@
+[
+  {
+    "request": {
+      "id": 9,
+      "method": "git.changes",
+      "params": {
+        "project": "p_abcdefgh23",
+        "to": "a5c8a8f38f555426b8634a56dac2a7423e9f3902"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 9,
+      "result": {
+        "files": [
+          {
+            "added": 1,
+            "change": "modified",
+            "path": "docs/readme.md",
+            "removed": 0,
+            "renamedFrom": null,
+            "secret": false
+          }
+        ],
+        "from": "0c7a861fca255928ca618426f5393578e9d2d984",
+        "outside": 0,
+        "to": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "truncated": false
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 10,
+      "method": "git.changes",
+      "params": {
+        "project": "p_abcdefgh23",
+        "to": "now"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 10,
+      "result": {
+        "files": [
+          {
+            "added": null,
+            "change": "modified",
+            "path": "docs/readme.md",
+            "removed": null,
+            "renamedFrom": null,
+            "secret": false
+          },
+          {
+            "added": null,
+            "change": "deleted",
+            "path": "gone.txt",
+            "removed": null,
+            "renamedFrom": null,
+            "secret": false
+          },
+          {
+            "added": null,
+            "change": "modified",
+            "path": "src/app.txt",
+            "removed": null,
+            "renamedFrom": null,
+            "secret": false
+          }
+        ],
+        "from": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "outside": 0,
+        "to": "now",
+        "truncated": false
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 11,
+      "method": "git.changes",
+      "params": {
+        "from": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "mergeBase": true,
+        "project": "p_abcdefgh23",
+        "to": "now"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 11,
+      "result": {
+        "files": [
+          {
+            "added": null,
+            "change": "modified",
+            "path": "docs/readme.md",
+            "removed": null,
+            "renamedFrom": null,
+            "secret": false
+          },
+          {
+            "added": null,
+            "change": "deleted",
+            "path": "gone.txt",
+            "removed": null,
+            "renamedFrom": null,
+            "secret": false
+          },
+          {
+            "added": null,
+            "change": "modified",
+            "path": "src/app.txt",
+            "removed": null,
+            "renamedFrom": null,
+            "secret": false
+          }
+        ],
+        "from": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+        "outside": 0,
+        "to": "now",
+        "truncated": false
+      },
+      "type": "result"
+    }
+  }
+]

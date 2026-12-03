@@ -73,8 +73,10 @@ fn exercise(invoke: &dyn Fn(&Command) -> serde_json::Value, root: &Path) -> u64 
     invoke(&Command::VcsStatus);
     invoke(&Command::VcsLog {
         repo: AbsPath::new(root).unwrap(),
-        path: AbsPath::new(root.join("src/app.txt")).unwrap(),
-        limit: 5,
+        query: devtab_server_client::commands::LogQuery::file(
+            AbsPath::new(root.join("src/app.txt")).unwrap(),
+            5,
+        ),
     });
     let doc = invoke(&Command::DocOpen {
         path: AbsPath::new(root.join("docs/readme.md")).unwrap(),

@@ -1,0 +1,197 @@
+{
+  "method": "git.show",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.show` parameters.",
+    "properties": {
+      "project": {
+        "type": "string"
+      },
+      "sha": {
+        "description": "`\"HEAD\"` or a commit's id.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "sha"
+    ],
+    "title": "GitShowParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "CommitRef": {
+        "additionalProperties": false,
+        "description": "A name on a commit.",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/RefKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "GitChange": {
+        "description": "How a file changed between two revisions.",
+        "enum": [
+          "added",
+          "modified",
+          "deleted",
+          "renamed"
+        ],
+        "type": "string"
+      },
+      "GitFileChange": {
+        "additionalProperties": false,
+        "description": "One file of `git.show` and `git.changes`.",
+        "properties": {
+          "added": {
+            "description": "Lines added (`git diff --numstat`; a binary file counts 0); null when not counted (the first commit, the files\non disk).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "change": {
+            "$ref": "#/$defs/GitChange"
+          },
+          "path": {
+            "type": "string"
+          },
+          "removed": {
+            "description": "Lines removed, as `added`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "renamedFrom": {
+            "description": "The old path of a renamed file; null otherwise, and when the old path is outside the project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "description": "A secret by its name, as `git.status.secret`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "change",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "RefKind": {
+        "description": "What a name on a commit is.",
+        "oneOf": [
+          {
+            "const": "head",
+            "description": "`HEAD`: the commit checked out.",
+            "type": "string"
+          },
+          {
+            "const": "branch",
+            "description": "A local branch (`main`) or a remote one (`origin/main`).",
+            "type": "string"
+          },
+          {
+            "const": "tag",
+            "description": "A tag, named without `tag: `.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.show`.",
+    "properties": {
+      "author": {
+        "type": "string"
+      },
+      "files": {
+        "description": "What the commit changed against its first parent (a merge: against its first parent; the first commit: every\nfile added), by path.",
+        "items": {
+          "$ref": "#/$defs/GitFileChange"
+        },
+        "type": "array"
+      },
+      "message": {
+        "description": "The whole message.",
+        "type": "string"
+      },
+      "mine": {
+        "type": "boolean"
+      },
+      "outside": {
+        "description": "Files changed outside the project (a project inside a larger repository): counted, not listed.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "parents": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "refs": {
+        "items": {
+          "$ref": "#/$defs/CommitRef"
+        },
+        "type": "array"
+      },
+      "sha": {
+        "type": "string"
+      },
+      "short": {
+        "type": "string"
+      },
+      "summary": {
+        "type": "string"
+      },
+      "timeMs": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "truncated": {
+        "description": "More files than `limits.maxGitFiles`: the rest are not listed.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "sha",
+      "short",
+      "summary",
+      "author",
+      "mine",
+      "timeMs",
+      "parents",
+      "refs",
+      "message",
+      "files",
+      "outside",
+      "truncated"
+    ],
+    "title": "GitShow",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "One commit: its whole message and the files it changed against its first parent, with lines added and removed."
+}
