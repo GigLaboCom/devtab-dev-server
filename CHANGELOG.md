@@ -579,6 +579,10 @@
   `install-dev.ps1 -NoMenubar` does on Windows: `devtab menubar off` of the new `devtab` (the unit: the program ends
   and does not start at login), the process of `bin/devtab-menubar` ended when it was started by hand, then the file.
   The old tray went on running, and started at every login, from a program the install no longer updated.
+- Fixed (Linux): a companion started from a terminal that was closed afterwards (`nohup`) counted as started by
+  `systemd --user` — the person's user manager takes in a terminal's orphans, and its name was the sign — so `devtab
+  status` said so and `devtab init` would stop it and start the unit after an install. The supervisor now says the
+  service manager started it only when it runs in the cgroup of the companion's unit (`/proc/self/cgroup`).
 - macOS: the helpers' bundles `DevTab.Dev Open.app` and `DevTab.Dev Link.app` are signed whole (ad hoc), as
   `DevTab.Dev Companion.app` was: only the executable was signed, by the linker, and `codesign --verify --strict`
   refused the bundles ("code has no resources but signature indicates they must be present").
