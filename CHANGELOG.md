@@ -494,3 +494,6 @@
   area (and `devtab-menubar.exe` in use, so the uninstall could not delete it): the task's program is ended first.
   It also removes `HKCU\Software\Classes\AppUserModelId` when the program made it for its notifications' name (no
   program had one there when `devtab menubar on` ran) and it is left empty.
+- Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
+  program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
+  keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.

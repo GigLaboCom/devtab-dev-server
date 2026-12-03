@@ -162,13 +162,19 @@ impl PickerView {
         // the keyboard as the page opens).
         subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
+            // A key grab (on X11 the shortcut itself, pressed again to close the window) is no loss.
+            let left = active || system::keyboard_left(window);
             // In the log: whether the window got the keyboard is the one thing a person cannot tell from a
             // screenshot, and the system decides it.
             crate::say!(
-                "devtab-menubar: the window of New Scratch… {} the keyboard",
-                if active { "has" } else { "lost" }
+                "devtab-menubar: the window of New Scratch… {}",
+                match (active, left) {
+                    (true, _) => "has the keyboard",
+                    (false, true) => "lost the keyboard",
+                    (false, false) => "keeps the keyboard through a key grab",
+                }
             );
-            if !active && this.picker.closes_on_blur() {
+            if !active && left && this.picker.closes_on_blur() {
                 close(window, cx);
             }
         }));

@@ -128,6 +128,9 @@ global-hotkey = { version = "=0.10.0", default-features = false }
 async-channel = "=2.5.0"
 # The handle of a GPUI window, as GPUI gives it (the menu bar program's window of New Scratch…).
 raw-window-handle = "=0.6.2"
+# X11's protocol in plain Rust (Apache-2.0 or MIT; already in the tree through GPUI): the menu bar program asks the X
+# server which window has the keyboard (crates/devtab-menubar, src/app/system/linux.rs).
+x11rb = { version = "=0.13.2", default-features = false }
 # SVG to pixels (Apache-2.0 or MIT), without text, fonts or raster images: the application icon of the bundles
 # (xtask assemble-apps) and the menu bar's template image (crates/devtab-menubar/build.rs), from packaging/icons/.
 resvg = { version = "=0.50.0", default-features = false }

@@ -7,9 +7,11 @@
 //! show.
 
 use devtab_companion_api::menubar::Hotkey;
-use gpui::{App, WindowKind};
+use gpui::{App, Window, WindowKind};
 use muda::accelerator::Accelerator;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use x11rb::protocol::xproto::ConnectionExt;
 
 /// The program, in a sentence of the settings window, and what the person's machine is called there.
 pub const PROGRAM: &str = "DevTab.Dev's tray program";
@@ -79,4 +81,31 @@ pub fn shortcuts_unavailable(cx: &App) -> Option<String> {
 /// A menu item's words, without a shortcut: the `StatusNotifierItem`'s menu carries none from `tray-icon`.
 pub fn menu_item(label: &str, _hint: Option<Hotkey>) -> (String, Option<Accelerator>) {
     (label.to_owned(), None)
+}
+
+/// Whether the keyboard has really left the window, when GPUI says it has. On X11 a key grab takes the keyboard for
+/// as long as the key is held — the program's own grab of its shortcuts too (`global-hotkey`), so pressing the
+/// shortcut of New Scratch… again told the window it lost the keyboard, the window closed, and the press then opened
+/// it again — while the server's focus stays where it was: the window keeps the keyboard when the server still gives
+/// it to it. On Wayland, or when the server cannot be asked, GPUI is right.
+pub fn keyboard_left(window: &Window) -> bool {
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return true;
+    };
+    let mine = match handle.as_raw() {
+        RawWindowHandle::Xcb(h) => h.window.get(),
+        RawWindowHandle::Xlib(h) => match u32::try_from(h.window) {
+            Ok(id) => id,
+            Err(_) => return true,
+        },
+        _ => return true,
+    };
+    focus().is_none_or(|focused| focused != mine)
+}
+
+/// The window the X server gives the keyboard to, on a connection of its own (asked only when the window is told it
+/// lost the keyboard).
+fn focus() -> Option<u32> {
+    let (connection, _) = x11rb::connect(None).ok()?;
+    Some(connection.get_input_focus().ok()?.reply().ok()?.focus)
 }

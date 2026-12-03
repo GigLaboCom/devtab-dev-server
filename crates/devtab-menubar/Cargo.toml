@@ -27,6 +27,7 @@ gpui = [
   "dep:tray-icon",
   "dep:muda",
   "dep:raw-window-handle",
+  "dep:x11rb",
 ]
 appkit = []
 
@@ -49,6 +50,10 @@ async-channel = { workspace = true, optional = true }
 gpui_platform = { workspace = true, optional = true, features = ["x11", "wayland"] }
 tray-icon = { workspace = true, optional = true, features = ["ksni"] }
 muda = { workspace = true, optional = true }
+# With `gpui`, on X11: which window has the keyboard, asked of the X server when the window of New Scratch… is told it
+# lost it (a key grab, its own shortcut pressed again among them, says so for the press only).
+raw-window-handle = { workspace = true, optional = true }
+x11rb = { workspace = true, optional = true }
 
 # Windows: the tray in the notification area.
 [target.'cfg(target_os = "windows")'.dependencies]
