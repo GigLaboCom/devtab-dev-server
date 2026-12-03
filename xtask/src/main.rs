@@ -270,8 +270,11 @@ fn write_icns(out: &Path) -> Result<(), String> {
 /// `…/DevTab.Dev Companion.app` (next to `devtabd`, where `devtab integrate on` and `devtab menubar on` look for them;
 /// Spotlight does not index a `.noindex` folder, so the system does not find them there by itself — neither the
 /// document types of the one nor the URL scheme of the other). Assembles only; nothing is registered with the system
-/// or copied anywhere else. The menu bar program's bundle is then signed for this machine alone (`codesign --sign
-/// -`, no identity): it seals `Info.plist` and the icon to the executable, which the system's notifications go by.
+/// or copied anywhere else. Each bundle is then signed whole for this machine alone (`codesign --sign -`, no
+/// identity): it seals `Info.plist` and the icon to the executable, which the system's notifications go by (the menu
+/// bar program's) and `codesign --verify --strict` asks for (the linker signs only the executable, which leaves a
+/// bundle's resources unsealed). An ad hoc signature holds no time, so the same build signs to the same bytes and
+/// `devtab init` does not copy a placed helper again for nothing.
 #[cfg(target_os = "macos")]
 fn assemble_apps(release: bool) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -321,15 +324,13 @@ fn assemble_apps(release: bool) -> Result<(), String> {
             .map_err(|e| format!("{}: {e}", inside.display()))?;
         std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("{}: {e}", inside.display()))?;
-        if exe == "devtab-menubar" {
-            let signed = std::process::Command::new("/usr/bin/codesign")
-                .args(["--force", "--sign", "-"])
-                .arg(&app)
-                .status()
-                .map_err(|e| format!("codesign cannot be run (it is part of macOS): {e}"))?;
-            if !signed.success() {
-                return Err(format!("codesign failed on {}", app.display()));
-            }
+        let signed = std::process::Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&app)
+            .status()
+            .map_err(|e| format!("codesign cannot be run (it is part of macOS): {e}"))?;
+        if !signed.success() {
+            return Err(format!("codesign failed on {}", app.display()));
         }
         println!("assembled {}", app.display());
     }
