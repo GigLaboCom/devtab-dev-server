@@ -88,6 +88,12 @@ pub fn service_commands(
     }]
 }
 
+/// The commands to run after an agent's file was written while the agent is loaded: none, launchd reads the file only
+/// when the agent is loaded (`bootstrap`).
+pub fn reload_commands() -> Vec<Vec<String>> {
+    Vec::new()
+}
+
 /// Who keeps a browser's data folder closed to the companion, as a sentence names it at its start.
 pub const DATA_CLOSED_BY: &str = "macOS";
 

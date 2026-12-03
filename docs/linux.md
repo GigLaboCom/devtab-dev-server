@@ -22,6 +22,11 @@ devtab integrate on open-with       # optional: the file manager's Open With
 devtab integrate on url             # optional: links devtab://file/…
 ```
 
+Over a companion that runs, `install-dev.sh` starts it again once the programs are replaced (`devtab stop`, `devtab
+start`), so the new build runs; a companion stopped before (`devtab stop`, the tray's Quit) stays stopped. A tray
+program that runs is started again the same way (`devtab menubar on`): `devtab start` starts only one that does not
+run.
+
 What it writes, all derived from `$HOME`:
 
 | Path | What |

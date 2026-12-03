@@ -63,6 +63,12 @@ pub fn service_commands(
     }
 }
 
+/// The commands to run after a task's definition was written while the task is registered: none, the Task Scheduler
+/// takes the definition when the task is registered (one of another build is registered again: `devtab init`).
+pub fn reload_commands() -> Vec<Vec<String>> {
+    Vec::new()
+}
+
 /// The canonical form of a path (every link resolved, absolute), as `C:\…` whenever Windows can name it so: the
 /// standard library gives `\\?\C:\…`, which no path under the home folder (`USERPROFILE`) starts with.
 pub fn canonicalize(path: impl AsRef<std::path::Path>) -> std::io::Result<std::path::PathBuf> {

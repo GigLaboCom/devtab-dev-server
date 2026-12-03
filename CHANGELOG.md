@@ -543,6 +543,8 @@
 - Windows: `packaging\install-dev.ps1 -NoMenubar` over an install with the tray program takes that program away:
   `devtab menubar off` (its task, its icon, its notifications' name in the registry), then `devtab-menubar.exe`. It
   stayed in `bin\` with its task, and `devtab init` went on to start it.
+- `devtab init` without the menu bar program (an install with `--no-menubar`) says at step 2, after why the menu bar
+  is not on, how to leave the step out: `devtab init --no-menubar`.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.
@@ -559,6 +561,15 @@
   started by launchd; the same build is left alone, and so is a companion started from a terminal.
   `packaging/install-dev.sh` starts a companion that runs again once it replaced the programs (`devtab stop`, `devtab
   start`), as `install-dev.ps1` does on Windows; one stopped before stays stopped.
+- Linux: `packaging/install-dev.sh` starts a companion that runs again once it replaced the programs (`devtab stop`,
+  `devtab start`), as on macOS: the companion went on running the old build (its replaced file) until it was started
+  again. One stopped before (`devtab stop`, the tray's Quit) stays stopped; the companion is found by its process, so
+  an install without `devtab` is started again too. A tray program that runs is started again as well (`devtab
+  menubar on`): `devtab start` starts only one that does not run.
+- Fixed (Linux): `devtab init` and `devtab menubar on` wrote an enabled unit again without `systemctl --user
+  daemon-reload`: systemd went on with the definition it had read (a new build's unit took effect only at the next
+  login) and said at every later `systemctl` of that unit that its file changed on disk (`NeedDaemonReload=yes`).
+  systemd now reads a unit again once they wrote it while it is enabled.
 - macOS: the helpers' bundles `DevTab.Dev Open.app` and `DevTab.Dev Link.app` are signed whole (ad hoc), as
   `DevTab.Dev Companion.app` was: only the executable was signed, by the linker, and `codesign --verify --strict`
   refused the bundles ("code has no resources but signature indicates they must be present").

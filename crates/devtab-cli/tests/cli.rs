@@ -290,6 +290,45 @@ fn init_dry_run_writes_nothing_and_runs_nothing() {
 }
 
 #[test]
+fn init_without_the_menu_bar_program_says_how_to_leave_the_step_out() {
+    let h = Home::new("no-menubar-program");
+    // No menu bar program in bin/, and devtab with devtabd in a folder of their own: none next to it (a build's target/
+    // may have one).
+    std::fs::remove_file(
+        h.layout()
+            .bin()
+            .join(devtab_companion_api::platform::MENU_BAR_IN_BIN),
+    )
+    .unwrap();
+    let solo = h.dir.join("solo");
+    std::fs::create_dir_all(&solo).unwrap();
+    let built = Path::new(env!("CARGO_BIN_EXE_devtab"));
+    for name in ["devtab", "devtabd"] {
+        if std::fs::hard_link(built.with_file_name(name), solo.join(name)).is_err() {
+            std::fs::copy(built.with_file_name(name), solo.join(name)).unwrap();
+        }
+    }
+    let devtab = solo.join("devtab");
+    let out = Command::new(&devtab)
+        .args(["init", "--dry-run"])
+        .env("HOME", h.home())
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", h.dir.join("bin").display()),
+        )
+        .current_dir(h.home())
+        .output()
+        .unwrap();
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert!(
+        t.contains("2. Menu bar\n   not on: ")
+            && t.contains("\n   to leave it out: devtab init --no-menubar\n3. Browser host"),
+        "{t}"
+    );
+}
+
+#[test]
 fn init_registers_the_agent_through_launchctl_and_the_companion_answers() {
     let h = Home::new("init");
     std::fs::create_dir_all(h.home().join(chrome_dir())).unwrap();
@@ -1168,6 +1207,45 @@ fn the_debug_log_is_set_by_logging_toml_while_the_companion_runs() {
     );
     let companion = text(&h.devtab(&["status"], &h.home()));
     assert!(companion.contains("page logs  off"), "{companion}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn init_and_menubar_on_have_systemd_read_a_unit_again_that_they_wrote_while_it_is_enabled() {
+    let h = Home::new("reload-linux");
+    // The first init enables both units: `daemon-reload`, then `enable --now`, each.
+    let first = h.devtab(&["init", "--yes"], &h.home());
+    assert!(first.status.success(), "{}", text(&first));
+    // Again, both unit files are written while enabled: systemd reads them again right after it says they are
+    // enabled, before the tray program is started again (else systemd keeps the old definition).
+    let before = h.launchctl_calls().len();
+    let again = h.devtab(&["init", "--yes"], &h.home());
+    assert!(again.status.success(), "{}", text(&again));
+    let calls = h.launchctl_calls()[before..].to_owned();
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        [
+            "--user is-enabled --quiet dev.devtab.companion.service",
+            "--user daemon-reload",
+            "--user is-enabled --quiet dev.devtab.menubar.service",
+            "--user daemon-reload",
+            "--user restart dev.devtab.menubar.service"
+        ],
+        "{calls}"
+    );
+    // `menubar on` alone: the same.
+    let before = h.launchctl_calls().len();
+    assert!(h.devtab(&["menubar", "on"], &h.home()).status.success());
+    let calls = h.launchctl_calls()[before..].to_owned();
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        [
+            "--user is-enabled --quiet dev.devtab.menubar.service",
+            "--user daemon-reload",
+            "--user restart dev.devtab.menubar.service"
+        ],
+        "{calls}"
+    );
 }
 
 #[cfg(target_os = "linux")]
