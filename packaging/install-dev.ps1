@@ -8,9 +8,9 @@ HKEY_LOCAL_MACHINE.
   powershell -ExecutionPolicy Bypass -File packaging\install-dev.ps1 [-NoBuild] [-NoMenubar] [-DryRun]
 
 -NoMenubar leaves the tray program out. A tray program that runs is asked to quit before its program is replaced
-(`devtab-menubar --quit`: its icon goes with it), else its task is ended; `devtab menubar on` (or `devtab init`)
-starts the new one. The companion itself must be stopped first (`devtab stop`): a running program cannot be
-replaced on Windows.
+(`devtab-menubar --quit`: its icon goes with it), else its task is ended; the task starts the new one within a
+minute, `devtab menubar on` (or `devtab init`) at once. The companion itself must be stopped first (`devtab stop`):
+a running program cannot be replaced on Windows.
 
 cargo is taken from PATH, else from $env:CARGO_HOME\bin, else from %USERPROFILE%\.cargo\bin.
 
@@ -156,5 +156,6 @@ Write-Output "(Add $bin to your PATH to type devtab instead.)"
 Write-Output "Explorer's Open With, when you want it: devtab integrate on open-with"
 Write-Output "Links devtab://file/..., when you want them: devtab integrate on url"
 if (-not $NoMenubar) {
-  Write-Output 'The tray icon is a step of devtab init; after an update, devtab menubar on starts the new one.'
+  Write-Output 'The tray icon is a step of devtab init. After an update its task starts the new one within a minute,'
+  Write-Output 'devtab menubar on at once.'
 }
