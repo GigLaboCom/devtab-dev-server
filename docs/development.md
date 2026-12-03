@@ -83,8 +83,12 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
 - Development install: `powershell -ExecutionPolicy Bypass -File packaging\install-dev.ps1`, then
   `devtab init --extension-id <id>`; undo with `packaging\uninstall-dev.ps1` (it also takes the tray icon off and
   deletes the Task Scheduler's folder `\DevTab.Dev` once no task is left in it, through the scheduler's COM object:
-  `schtasks` cannot delete a folder). A running program cannot be replaced on Windows: `devtab stop` before
-  `install-dev.ps1` copies a new build, `devtab start` after (the script itself asks the tray program to quit). The state is in
+  `schtasks` cannot delete a folder). A running program cannot be replaced on Windows: `install-dev.ps1` stops a
+  companion that runs before it copies a new build and starts it again after, as an installer does with its service
+  (`devtab stop` of the new build, so an install without `devtab.exe` is stopped too; the supervisor writes
+  `run\stopped`, so that its task does not start the old one meanwhile; then `devtab start`, which takes the marker
+  away). A companion stopped before stays stopped; a copy that fails because the task started the companion in
+  between stops it and copies once more. The script asks the tray program to quit itself. The state is in
   `%LOCALAPPDATA%\DevTab.Dev` (`AppData\Local` under the home folder), private by its access list (this user and the
   system, inherited by everything inside) instead of 0700/0600; `devtab-git.exe` is a hard link to `devtab.exe`.
 - The three sockets are unix sockets (`AF_UNIX`, Windows 10 1803 and later) in `run\`, as on the other systems; the

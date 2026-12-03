@@ -532,6 +532,10 @@
   `--from-task` (how its task starts it) nor `--quit`: such a program ended at each of the task's starts, its usage in
   its log once a minute, and no icon came. The command asks the program first (`--from-task --quit --help`), says what
   to do and fails.
+- Windows: `packaging\install-dev.ps1` stops a companion that runs before it replaces its programs and starts it
+  again after, as an installer does with its service: `devtab stop` was needed first, else the copy failed. It stops
+  it with the new build's `devtab`, so an install without `devtab.exe` is stopped too; a companion stopped before
+  (`run\stopped`) stays stopped.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.
