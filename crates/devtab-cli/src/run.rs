@@ -2511,12 +2511,9 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     #[cfg(windows)]
     crate::windows::note_app_user_model_ids(&crate::windows::app_user_model_ids_note(layout));
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
-        // A task of another build is registered again first; its running program keeps running until the restart.
         let again = !agent_is(MENU_BAR_LAUNCHD_LABEL, &text);
-        if again && !run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
-            return Err(fail(EXIT_FAILED, format!("{} failed", loaded_words(&load))));
-        }
-        // Windows: the running program quits first, its icon with it; the task is ended only when it did not.
+        // Windows: the running program quits first, its icon with it, and the task only starts it; the task is ended
+        // and started when it did not quit (an older build has nothing to ask).
         #[cfg(windows)]
         let quit = crate::windows::quit_menu_bar(&program) == crate::windows::MenuBarQuit::Quit;
         #[cfg(not(windows))]
@@ -2527,6 +2524,11 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
             ServiceAction::Restart
         };
         run_service(uid, action, MENU_BAR_LAUNCHD_LABEL, &path)?;
+        // A task of another build is registered again: the program just started stays its instance (its start then
+        // is dropped).
+        if again && !run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
+            return Err(fail(EXIT_FAILED, format!("{} failed", loaded_words(&load))));
+        }
         if again {
             println!(
                 "   already loaded in {SERVICE_MANAGER_NAME}, registered again (its definition was another \
