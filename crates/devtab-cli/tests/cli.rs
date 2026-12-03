@@ -374,6 +374,74 @@ fn init_starts_a_stopped_companion_whose_agent_is_loaded() {
     assert_eq!(h.launchctl_calls().matches(LOAD).count(), 1);
 }
 
+/// An update replaced the program the agent starts while the companion ran (macOS: another Mach-O UUID): `init` stops
+/// that companion as `devtab stop` does and starts the agent, so the installed build runs without `devtab stop`; with
+/// the build the same it touches nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn init_starts_again_a_running_companion_of_another_build() {
+    let h = Home::new("init-build");
+    let init = |h: &Home| {
+        let out = h.devtab(&["init", "--yes", "--no-menubar"], &h.home());
+        assert!(out.status.success(), "{}", text(&out));
+        text(&out)
+    };
+    let started = |h: &Home| {
+        let start = &h.commands(ServiceAction::Start)[0];
+        h.launchctl_calls().lines().filter(|l| l == start).count()
+    };
+    let pid = |h: &Home| {
+        let out = h.devtab(&["status", "--verbose"], &h.home());
+        let t = text(&out);
+        assert!(out.status.success(), "{t}");
+        let pid: u32 = t
+            .split("(pid ")
+            .nth(1)
+            .unwrap()
+            .split(',')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let build = t
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("program build "))
+            .map(str::to_owned);
+        (pid, build)
+    };
+    let first = init(&h);
+    assert!(first.contains("the companion answers"), "{first}");
+    let (before, build) = pid(&h);
+    assert!(build.as_ref().is_some_and(|b| b.len() == 36), "{build:?}");
+    // The same build (the agent starts the devtabd next to devtab, which runs): nothing is started again.
+    let same = init(&h);
+    assert!(same.contains("already loaded in launchd\n"), "{same}");
+    assert_eq!((started(&h), pid(&h).0), (0, before));
+    // An install puts another build where the agent looks first: a program of another UUID.
+    let installed = h
+        .home()
+        .join(devtab_companion_api::platform::STATE_IN_HOME)
+        .join("bin/devtabd");
+    std::fs::hard_link(env!("CARGO_BIN_EXE_devtab"), &installed).unwrap();
+    let other = init(&h);
+    assert!(
+        other.contains(
+            "already loaded in launchd: started again, the companion that ran was another build\n"
+        ) && other.contains("the companion answers"),
+        "{other}"
+    );
+    assert_eq!(started(&h), 1);
+    let (after, _) = pid(&h);
+    assert_ne!(after, before);
+    assert!(!h.launchctl_calls().contains("kickstart -k"));
+    // That build runs now (here the stand-in starts the same devtabd again): nothing more is started.
+    std::fs::remove_file(&installed).unwrap();
+    let again = init(&h);
+    assert!(again.contains("already loaded in launchd\n"), "{again}");
+    assert_eq!((started(&h), pid(&h).0), (1, after));
+    assert_eq!(h.launchctl_calls().matches(LOAD).count(), 1);
+}
+
 #[test]
 fn init_yes_without_a_terminal_sets_up_captures_asks_nothing_and_is_idempotent() {
     let h = Home::new("init-yes");

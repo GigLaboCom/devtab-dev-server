@@ -30,8 +30,8 @@ use devtab_companion_api::scratch::{
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 
 fn ok(value: impl serde::Serialize) -> AdminResponse {
     match serde_json::to_value(value) {
@@ -1194,6 +1194,18 @@ fn doctor_commit(sup: &Arc<Supervisor>, key: &str) -> Result<CommitCheck, Change
     Ok(check)
 }
 
+/// The build of this supervisor's program, read once as it starts ([`note_program_build`]): an install replaces the
+/// file under the running program, which then is no longer what the file says.
+static PROGRAM_BUILD: OnceLock<Option<String>> = OnceLock::new();
+
+/// Reads the build of this supervisor's program (`platform::program_build`) for `status`; `run` calls it first.
+pub(crate) fn note_program_build() {
+    let build = std::env::current_exe()
+        .ok()
+        .and_then(|exe| devtab_companion_api::platform::program_build(&exe));
+    let _ = PROGRAM_BUILD.set(build);
+}
+
 fn status(sup: &Supervisor) -> Status {
     let server = sup.server.status();
     let mut problems = sup.all_problems();
@@ -1209,6 +1221,7 @@ fn status(sup: &Supervisor) -> Status {
         server_state: run_state_name(server.state).to_owned(),
         server_version: server.version,
         server_commit: Some(devtab_server_client::pin::UPSTREAM_COMMIT.to_owned()),
+        build: PROGRAM_BUILD.get().cloned().flatten(),
         projects: lock(&sup.config).projects.len(),
         browser_connections: sup.browser_slots.in_use(),
         problems,

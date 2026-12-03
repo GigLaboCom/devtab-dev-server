@@ -1358,6 +1358,9 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
                 println!("           built from an unknown commit (an older companion is running)");
             }
         }
+        if let Some(build) = &s.build {
+            println!("           program build {build}");
+        }
         match s.server_git {
             Some(devtab_companion_api::admin::ServerGit::DevtabGit) => {
                 println!("           runs git through devtab-git (`devtab server git`)");
@@ -2130,9 +2133,19 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
         // A companion stopped (`devtab stop`, the menu bar's Quit) is started now, as step 1 says, and not left to the
         // service manager (Windows: the task's next minute; macOS: launchd starts one that stopped on purpose only when
         // asked; Linux: the next login): the helpers are compared only once it answers.
-        let started = admin(layout, &AdminRequest::Status).is_err()
-            && run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))?;
-        let started = if started { ": started" } else { "" };
+        let started = match admin(layout, &AdminRequest::Status).and_then(parse::<Status>) {
+            Err(_) => {
+                if run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))? {
+                    ": started"
+                } else {
+                    ""
+                }
+            }
+            Ok(running) if another_build(layout, &running) => {
+                start_again(layout, uid, running.pid)?
+            }
+            Ok(_) => "",
+        };
         println!("   already loaded in {SERVICE_MANAGER_NAME}{started}");
     } else if !run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, path)? {
         println!(
@@ -2149,6 +2162,61 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
         println!("   loaded: {}", loaded_words(&load));
     }
     Ok(())
+}
+
+/// Whether the companion that runs (`running`, its `status`), started by the service manager, is another build than
+/// the program its agent starts (`platform::program_build`, on macOS the programs' Mach-O UUIDs; the version is the
+/// same in every build): an install replaced the program under it. A supervisor that tells no build is of an older
+/// build. Nothing is said to differ when the program's build cannot be read (Linux and Windows: not read yet), nor for
+/// a companion started from a terminal, which stays the person's.
+fn another_build(layout: &Layout, running: &Status) -> bool {
+    let Some(installed) = companion_binary(layout, "devtabd")
+        .and_then(|p| devtab_companion_api::platform::program_build(&p))
+    else {
+        return false;
+    };
+    running.started_by == SERVICE_MANAGER_NAME
+        && running.build.as_deref() != Some(installed.as_str())
+}
+
+/// `init`'s first step for a companion of another build that runs (process `pid`): it is stopped as `devtab stop`
+/// stops it (the supervisor ends cleanly) and its agent started, so the installed build takes over without `devtab
+/// stop`; one that does not stop is started again by the service manager. A connected page's relay may start the
+/// agent first, as soon as the old one is gone (`devtab-host`'s kickstart): that one is the installed build too, and
+/// the start asked here then finds it running. Says how it went.
+fn start_again(layout: &Layout, uid: u32, pid: u32) -> Result<&'static str, Fail> {
+    let stopped = admin(layout, &AdminRequest::Stop).is_ok() && gone_or_replaced(layout, pid);
+    end_stop(layout);
+    let action = if stopped {
+        ServiceAction::Start
+    } else {
+        ServiceAction::Restart
+    };
+    Ok(if run_service(uid, action, LAUNCHD_LABEL, Path::new(""))? {
+        ": started again, the companion that ran was another build"
+    } else {
+        ": the companion that runs is another build, and it was not started again; `devtab doctor` will say more"
+    })
+}
+
+/// Whether the companion of process `pid` stopped answering after it was asked to stop, or another process answers
+/// instead (10 seconds at most).
+fn gone_or_replaced(layout: &Layout, pid: u32) -> bool {
+    (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        admin(layout, &AdminRequest::Status)
+            .and_then(parse::<Status>)
+            .ok()
+            .is_none_or(|s| s.pid != pid)
+    })
+}
+
+/// Whether the companion stopped answering after it was asked to stop (10 seconds at most).
+fn gone(layout: &Layout) -> bool {
+    (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        admin(layout, &AdminRequest::Status).is_err()
+    })
 }
 
 /// A step of `init` once the companion answers: the helpers of `devtab integrate` that are on and another build's
@@ -2466,11 +2534,7 @@ fn start(layout: &Layout) -> Done {
 
 fn stop(layout: &Layout) -> Done {
     admin(layout, &AdminRequest::Stop)?;
-    let gone = (0..50).any(|_| {
-        std::thread::sleep(Duration::from_millis(200));
-        admin(layout, &AdminRequest::Status).is_err()
-    });
-    if gone {
+    if gone(layout) {
         println!("The companion stopped. Start it again with `devtab start`.");
         Ok(())
     } else {

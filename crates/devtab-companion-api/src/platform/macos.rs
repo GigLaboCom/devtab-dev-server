@@ -94,3 +94,96 @@ pub const DATA_CLOSED_BY: &str = "macOS";
 /// The file manager and its menu of "Open With", as the companion's sentences name them.
 pub const FILE_MANAGER: &str = "Finder";
 pub const OPEN_WITH_MENU: &str = "Finder's Open With";
+
+/// How many bytes of a program [`program_build`] reads: a Mach-O program's header and load commands come first and
+/// are a few kilobytes.
+pub const PROGRAM_HEAD: u64 = 256 * 1024;
+
+/// The build of a program from its first bytes `head` (at most [`PROGRAM_HEAD`]): the UUID of a 64-bit Mach-O
+/// program (`LC_UUID`), which the linker derives from the program's content, so the same build gives the same UUID
+/// and another build another one, as `dwarfdump --uuid` shows it; `None` when `head` is not such a program (a
+/// universal one included) or names no UUID.
+pub fn program_build(head: &[u8]) -> Option<String> {
+    use std::fmt::Write as _;
+    const MH_MAGIC_64: u32 = 0xfeed_facf;
+    const LC_UUID: u32 = 0x1b;
+    const HEADER: usize = 32;
+    let word = |at: usize| -> Option<u32> {
+        let bytes = head.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    if word(0)? != MH_MAGIC_64 {
+        return None;
+    }
+    let mut at = HEADER;
+    for _ in 0..word(16)? {
+        let size = usize::try_from(word(at.checked_add(4)?)?).ok()?;
+        if word(at)? == LC_UUID {
+            let uuid = head.get(at.checked_add(8)?..at.checked_add(24)?)?;
+            let mut text = String::with_capacity(36);
+            for (i, b) in uuid.iter().enumerate() {
+                if matches!(i, 4 | 6 | 8 | 10) {
+                    text.push('-');
+                }
+                let _ = write!(text, "{b:02X}");
+            }
+            return Some(text);
+        }
+        if size < 8 {
+            return None;
+        }
+        at = at.checked_add(size)?;
+    }
+    None
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::program_build;
+
+    /// A 64-bit Mach-O header with the load commands `commands` (command, its bytes after the first eight).
+    fn program(commands: &[(u32, Vec<u8>)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend(0xfeed_facf_u32.to_le_bytes());
+        out.extend([0; 12]);
+        out.extend(u32::try_from(commands.len()).unwrap().to_le_bytes());
+        out.extend([0; 12]);
+        for (cmd, body) in commands {
+            out.extend(cmd.to_le_bytes());
+            out.extend(u32::try_from(body.len() + 8).unwrap().to_le_bytes());
+            out.extend(body);
+        }
+        out
+    }
+
+    #[test]
+    fn the_build_is_the_uuid_the_linker_wrote_after_other_commands() {
+        let uuid: Vec<u8> = (1..=16).collect();
+        let head = program(&[(0x19, vec![0; 64]), (0x1b, uuid)]);
+        assert_eq!(
+            program_build(&head).as_deref(),
+            Some("01020304-0506-0708-090A-0B0C0D0E0F10")
+        );
+    }
+
+    #[test]
+    fn no_build_without_a_uuid_or_for_what_is_not_a_thin_64_bit_program() {
+        assert_eq!(program_build(&program(&[(0x19, vec![0; 64])])), None);
+        assert_eq!(program_build(b"#!/bin/sh\necho\n"), None);
+        assert_eq!(program_build(&[0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2]), None);
+        assert_eq!(program_build(&[]), None);
+        // A command claiming fewer bytes than its own header, and one running past the bytes read.
+        let mut short = program(&[(0x19, vec![0; 8]), (0x1b, vec![7; 16])]);
+        short[36..40].copy_from_slice(&4_u32.to_le_bytes());
+        assert_eq!(program_build(&short), None);
+        let cut = program(&[(0x1b, vec![7; 16])]);
+        assert_eq!(program_build(&cut[..cut.len() - 1]), None);
+    }
+
+    #[test]
+    fn this_test_program_has_a_build() {
+        let head = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        let head = &head[..head.len().min(256 * 1024)];
+        assert!(program_build(head).is_some_and(|b| b.len() == 36));
+    }
+}
