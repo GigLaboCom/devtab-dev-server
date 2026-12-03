@@ -1709,6 +1709,10 @@ pub mod integration {
     /// build did (a console window for its `schtasks`), and the copy is the assembled one as it is, plus the
     /// registration's note, which is carried into the new copy.
     pub const COPIED_AGAIN_BY_INIT: bool = true;
+    /// What the registrar writes into a placed item (`registry.rs`: the keys it created, which `off` removes once
+    /// empty): kept when the item is copied again.
+    pub const REGISTRAR_NOTES: &[&str] = &[REGISTRY_NOTE];
+    pub const REGISTRY_NOTE: &str = "devtab-registry.txt";
     /// The item's description inside its folder: `id=…`, then `scheme=…` or `types=…` (extensions, separated by
     /// spaces), one per line.
     pub const DESCRIPTION: &str = "devtab-item.txt";

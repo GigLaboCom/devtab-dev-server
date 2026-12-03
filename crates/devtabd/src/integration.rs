@@ -470,16 +470,17 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// What the registration wrote into the placed helper `old` (Windows: its note of the keys it created, which `off`
-/// reads), carried into the copy `fresh` that replaces it: each regular file directly in `old` that the copy does not
-/// have. The assembled helper has none such on macOS and Linux.
-fn carry_over(old: &Path, fresh: &Path) -> io::Result<()> {
-    for entry in std::fs::read_dir(old)? {
-        let entry = entry?;
-        let target = fresh.join(entry.file_name());
-        if entry.file_type()?.is_file() && std::fs::symlink_metadata(&target).is_err() {
-            let mut src = sys::open_read_nofollow(&entry.path())?;
-            let mut dst = sys::create_new_nofollow(&target, 0o600)?;
+/// What the registration wrote into the placed helper `old`, carried into the copy `fresh` that replaces it: each of
+/// the files `names` (`sys::integration::REGISTRAR_NOTES`; Windows: the note of the keys it created, which `off`
+/// reads) that `old` holds and `fresh` does not.
+fn carry_over(old: &Path, fresh: &Path, names: &[&str]) -> io::Result<()> {
+    for name in names {
+        let (from, to) = (old.join(name), fresh.join(name));
+        if std::fs::symlink_metadata(&from).is_ok_and(|m| m.is_file())
+            && std::fs::symlink_metadata(&to).is_err()
+        {
+            let mut src = sys::open_read_nofollow(&from)?;
+            let mut dst = sys::create_new_nofollow(&to, 0o600)?;
             io::copy(&mut src, &mut dst)?;
         }
     }
@@ -827,7 +828,7 @@ impl Supervisor {
             item::finish_placed(&fresh, &placed)?;
             let replaced = std::fs::symlink_metadata(&placed).is_ok();
             if replaced {
-                carry_over(&placed, &fresh)?;
+                carry_over(&placed, &fresh, item::REGISTRAR_NOTES)?;
                 std::fs::rename(&placed, &old)?;
             }
             std::fs::rename(&fresh, &placed)?;
@@ -1258,17 +1259,19 @@ mod tests {
         assert!(!same_build(&from, &copy));
         // Nothing assembled to compare with.
         assert!(!same_build(&dir.join("none"), &copy));
-        // The note goes into a new copy; what the new copy has stays its own.
+        // The note goes into a new copy, and nothing else of the old one; what the new copy has stays its own.
         let fresh = dir.join("fresh");
         std::fs::create_dir_all(&fresh).unwrap();
         std::fs::write(fresh.join("helper"), "build 3").unwrap();
-        carry_over(&copy, &fresh).unwrap();
+        std::fs::write(copy.join("dropped"), "of the old build").unwrap();
+        carry_over(&copy, &fresh, &["note", "helper", "none"]).unwrap();
         assert_eq!(std::fs::read_to_string(fresh.join("note")).unwrap(), "keys");
         assert_eq!(
             std::fs::read_to_string(fresh.join("helper")).unwrap(),
             "build 3"
         );
-        assert!(!fresh.join("inner").exists(), "folders are the build's");
+        assert!(!fresh.join("dropped").exists() && !fresh.join("none").exists());
+        assert!(!fresh.join("inner").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

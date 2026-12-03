@@ -794,6 +794,8 @@ pub mod integration {
     /// The helper is a signed bundle Launch Services keeps a record of; a bundle replaced under it by `init` has not
     /// been tried; `devtab integrate on` copies it again by hand.
     pub const COPIED_AGAIN_BY_INIT: bool = false;
+    /// What the registrar writes into a placed item: nothing here.
+    pub const REGISTRAR_NOTES: &[&str] = &[];
 
     /// The bundle identifier an application bundle declares (`CFBundleIdentifier` of its `Contents/Info.plist`, an
     /// XML property list), read without following a symlink; `None` when there is none or the folder is a symlink.

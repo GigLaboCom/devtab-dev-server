@@ -15,7 +15,9 @@
 //! Then `SHChangeNotify(SHCNE_ASSOCCHANGED)` tells Explorer. Only a release build uses it; no test, and no
 //! development pass, writes the real registry.
 
-use super::integration::{DESCRIPTION, LINK_ID, OPEN_WITH_ID, described, helper_in, item_id};
+use super::integration::{
+    DESCRIPTION, LINK_ID, OPEN_WITH_ID, REGISTRY_NOTE, described, helper_in, item_id,
+};
 use super::wide;
 use devtab_companion_api::platform::canonicalize;
 use std::ffi::OsStr;
@@ -40,7 +42,7 @@ pub const PROG_ID: &str = "DevTab.Dev.Open";
 const APPLICATIONS: &str = "Applications";
 const APPLICATION: &str = r"Applications\devtab-open.exe";
 /// The keys a registration created, inside the item.
-const CREATED: &str = "devtab-registry.txt";
+const CREATED: &str = REGISTRY_NOTE;
 /// The name shown for the companion's entries.
 const SHOWN: &str = "DevTab.Dev";
 

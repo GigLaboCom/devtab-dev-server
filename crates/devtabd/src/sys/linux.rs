@@ -744,6 +744,8 @@ pub mod integration {
     /// know that rewrite, and the desktops' caches of entries have not been tried with a copy made again; `devtab
     /// integrate on` copies it again by hand.
     pub const COPIED_AGAIN_BY_INIT: bool = false;
+    /// What the registrar writes into a placed item: nothing here.
+    pub const REGISTRAR_NOTES: &[&str] = &[];
     /// The desktop entry's file name inside an item's folder.
     pub const ENTRY_IN_ITEM: &str = "devtab.desktop";
 
