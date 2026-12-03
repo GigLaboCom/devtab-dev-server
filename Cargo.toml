@@ -133,11 +133,12 @@ raw-window-handle = "=0.6.2"
 resvg = { version = "=0.50.0", default-features = false }
 
 [workspace.lints.rust]
-# Forbidden in every crate but devtabd, which allows it in one audited module (src/sys/macos.rs, the macOS side of
-# its system boundary), devtab-open and devtab-menubar, which allow it in their Cocoa modules (src/cocoa.rs;
-# devtab-open also in src/windows.rs, its console and foreground on Windows; the menu bar program also in its Win32
-# module, src/win32.rs), and devtab-fds, the sweep of descriptors devtabd and devtab-git share (src/macos.rs); each
-# other crate root forbids it again.
+# Forbidden in every crate but devtabd, which allows it in the audited files of its system boundary (src/sys/macos.rs,
+# src/sys/linux.rs, src/sys/windows.rs with its modules src/sys/windows/; on Windows also the supervisor's own console
+# and stderr), devtab-open and devtab-menubar, which allow it in their Cocoa modules (src/cocoa.rs; devtab-open also
+# in src/windows.rs, its console and foreground on Windows; the menu bar program also in its Win32 module,
+# src/win32.rs), and devtab-fds, the sweep of descriptors devtabd and devtab-git share (src/macos.rs, src/linux.rs,
+# src/windows.rs); each other crate root forbids it again.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

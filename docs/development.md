@@ -91,6 +91,15 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   `packaging/taskscheduler/`), registered by `devtab init` with `schtasks`; the relay and `devtab start` ask
   `schtasks /run` to start it. The Native Messaging host is one manifest in the state folder, named in each browser's
   key under `HKCU\Software\…\NativeMessagingHosts`.
+- `devtabd.exe` is a program of the Windows subsystem: the task shows no console window (a program of the console
+  subsystem would get one for as long as it runs, and closing it would end the companion). From a terminal it
+  attaches to the terminal's console, so `devtabd --foreground` prints there, but the shell does not wait for it:
+  `start /wait devtabd --foreground` in `cmd`, `Start-Process -Wait -NoNewWindow devtabd --foreground` in
+  PowerShell (a pipe, as in the tests, always works). Started by the task, its stderr goes to
+  `logs\devtabd.stderr.log`, as launchd's and systemd's do. Every child it starts gets `CREATE_NO_WINDOW` (git and
+  the hooks git runs, a browser, the stand-ins of debug builds), else each program of the console subsystem among
+  them would open a console window on the desktop; the server inside starts its own children so too (OpenIDEA's
+  `ide_core::process::prepare`), `devtab-git` among them, whose git shares its hidden console.
 - "Open With" and links: `devtab integrate on open-with|url` writes the person's classes
   (`HKCU\Software\Classes`: the ProgID `DevTab.Dev.Open`, `Applications\devtab-open.exe`, `OpenWithProgids` of each
   type, the scheme `devtab`) and `off` removes exactly that; defaults (`UserChoice`) are never touched. The items

@@ -470,3 +470,8 @@
   …`) instead of directly, so that macOS charges the privacy questions of its session (camera, microphone, Downloads)
   to the browser and not to `devtabd`; a running browser still gets the command line directly. A debug build starts
   the executable directly unless `DEVTAB_OPENER` names a stand-in for `open`.
+- **Windows: `devtabd` shows no console window.** It is a program of the Windows subsystem now: the Task Scheduler's
+  task no longer leaves an empty console window on the desktop, whose closing stopped the companion. From a terminal
+  `devtabd --foreground` writes to the terminal (the shell does not wait for it: `start /wait`, `Start-Process -Wait
+  -NoNewWindow`); started by the task, its stderr goes to `logs\devtabd.stderr.log`. Every program it starts gets no
+  console window either (git, the hooks, `devtab-git` through the server).

@@ -24,6 +24,10 @@
 //! - handles: the ones this process inherited lose their inherit flag at start (the sweep of `devtab-fds`);
 //! - "Open With" and links: the person's classes in the registry (`HKCU\Software\Classes`), then
 //!   `SHChangeNotify(SHCNE_ASSOCCHANGED)` (`integration`).
+//! - its own output: `devtabd` is a program of the Windows subsystem, so the Task Scheduler starts it without a
+//!   console window; from a terminal it attaches to the terminal's console (`AttachConsole`), under the Task
+//!   Scheduler its stderr goes to a file (`SetStdHandle`). Every child it starts gets `CREATE_NO_WINDOW`, else each
+//!   program of the console subsystem among them would open a console window of its own.
 
 #![allow(unsafe_code)]
 
@@ -36,7 +40,8 @@ use std::io;
 use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::os::windows::io::{
-    AsRawHandle as _, AsRawSocket as _, FromRawHandle as _, FromRawSocket as _, OwnedHandle,
+    AsRawHandle as _, AsRawSocket as _, FromRawHandle as _, FromRawSocket as _, IntoRawHandle as _,
+    OwnedHandle,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -68,6 +73,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FileAttributeTagInfo, FileCaseSensitiveInfo, GetDiskFreeSpaceExW,
     GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx, GetVolumePathNameW,
+};
+use windows_sys::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE,
+    STD_OUTPUT_HANDLE, SetStdHandle,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -597,7 +606,14 @@ pub fn group_alive(pgid: i32) -> bool {
 /// of children, the sockets of the companion are made without it, and the ones the supervisor inherited lose it
 /// at start ([`close_inherited_on_exec`]) — so there is nothing to do for one child. A handle another library makes
 /// inheritable on purpose would still pass: none of the companion's does.
-pub fn pass_only_standard_descriptors(_command: &mut Command) {}
+///
+/// The child also gets no console window (`CREATE_NO_WINDOW`): the supervisor is a program of the Windows subsystem,
+/// with no console to share, and a program of the console subsystem it started would otherwise open a window of its
+/// own on the person's desktop. ([`spawn`] sets its own flags, this one among them.)
+pub fn pass_only_standard_descriptors(command: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
 
 /// Clears the inherit flag of every handle this process inherited (from the Task Scheduler, a terminal, a test
 /// runner): none is passed on to a child. Called first thing at start.
@@ -738,6 +754,71 @@ pub fn started_by_service_manager() -> bool {
 
 /// The system's name in `welcome.platform`.
 pub const PLATFORM: &str = "windows";
+
+// ---------------------------------------------------------------------------------------------------------------
+// The supervisor's own console.
+
+/// Whether a standard handle is missing: a program of the Windows subsystem started without one.
+fn std_missing(which: STD_HANDLE) -> bool {
+    // SAFETY: plain call; the handle is only compared.
+    let handle = unsafe { GetStdHandle(which) };
+    handle.is_null() || handle == INVALID_HANDLE_VALUE
+}
+
+/// `devtabd` is a program of the Windows subsystem (`main.rs`): the Task Scheduler starts it in the person's session
+/// without a console window, which a program of the console subsystem would get and keep open as long as it runs
+/// (closing it would end the companion). Such a program has no standard output or error of its own. Started from a
+/// terminal without them, it attaches to the terminal's console (never makes one), so that `devtabd --foreground`,
+/// `--help` and its errors are printed there; handles its parent gave it (a program's pipes: the tests, a pipe in
+/// PowerShell) are kept. Returns `false` when stderr is still missing: no parent console (the Task Scheduler), and
+/// then [`stderr_to_log`] gives it a file.
+pub fn attach_console() -> bool {
+    let wanted: Vec<STD_HANDLE> = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        .into_iter()
+        .filter(|&h| std_missing(h))
+        .collect();
+    if wanted.is_empty() {
+        return true;
+    }
+    // SAFETY: plain call; it fails when the parent has no console (the Task Scheduler), and then nothing changes.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+        return false;
+    }
+    for which in wanted {
+        if !std_missing(which) {
+            continue;
+        }
+        let Ok(out) = OpenOptions::new().read(true).write(true).open("CONOUT$") else {
+            continue;
+        };
+        let out = out.into_raw_handle();
+        // SAFETY: a handle this process just opened; the process's standard handles keep it until the process ends.
+        if unsafe { SetStdHandle(which, out) } == 0 {
+            // SAFETY: still owned here: the call above did not take it.
+            drop(unsafe { OwnedHandle::from_raw_handle(out) });
+        }
+    }
+    !std_missing(STD_ERROR_HANDLE)
+}
+
+/// Started by the Task Scheduler, with no console to attach to: the supervisor's stderr is appended to `log` (in the
+/// private state folder, `logs\devtabd.stderr.log`), what launchd's `StandardErrorPath` and systemd's
+/// `StandardError=append:` do on the other systems. The standard library looks the handle up at every write, so this
+/// holds for every line after it; nothing happens when the file cannot be opened.
+pub fn stderr_to_log(log: &Path) {
+    if let Some(parent) = log.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let Ok(file) = OpenOptions::new().create(true).append(true).open(log) else {
+        return;
+    };
+    let handle = file.into_raw_handle();
+    // SAFETY: an open file handle this process owns; it stays open for the life of the process as its stderr.
+    if unsafe { SetStdHandle(STD_ERROR_HANDLE, handle) } == 0 {
+        // SAFETY: still owned here: the call above did not take it.
+        drop(unsafe { OwnedHandle::from_raw_handle(handle) });
+    }
+}
 
 /// The Recycle Bin: the shell's `IFileOperation` with a progress sink that refuses, before anything is touched, an
 /// item the bin cannot take — the shell would delete it for good without asking (`recycle`).
@@ -1522,6 +1603,8 @@ pub mod browsers {
 /// and its own folder as the current one; the supervisor does not wait for it (a thread reaps it). It is not put in
 /// a job of the supervisor's: the browser outlives it (it leaves a job the supervisor runs in, when that job lets
 /// it). A browser already running takes the command line over and the started process exits at once.
+/// `CREATE_NO_WINDOW`, which Windows ignores for a program with windows of its own (every browser), is there for
+/// every child of the supervisor alike.
 pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
     use std::os::windows::process::CommandExt as _;
     let start = |flags: u32| {
@@ -1535,12 +1618,13 @@ pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
             .creation_flags(flags)
             .spawn()
     };
-    let mut child = match start(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB) {
-        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED.cast_signed()) => {
-            start(CREATE_NEW_PROCESS_GROUP)?
-        }
-        other => other?,
-    };
+    let mut child =
+        match start(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW) {
+            Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED.cast_signed()) => {
+                start(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)?
+            }
+            other => other?,
+        };
     let pid = child.id();
     let _ = std::thread::Builder::new()
         .name("browser-reaper".into())
