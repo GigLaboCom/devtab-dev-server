@@ -522,6 +522,9 @@
 - Fixed (Linux): `devtab init` left a companion that was stopped (`devtab stop`, the tray's Quit) stopped when its
   `systemd --user` unit was enabled already, said that it did not answer, and the companion ran again only at the
   next login. It is started now (`systemctl --user start`), as the help of `init` says and as on Windows and macOS.
+- Linux: `devtab init` copies again each helper of `devtab integrate` that is on and is not the build next to
+  `devtabd`, and registers it again (`update-desktop-database`), as on Windows and macOS; it never places one that is
+  off. The placed desktop entry names the helper's place, so the build's entry is compared as placing writes it.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.

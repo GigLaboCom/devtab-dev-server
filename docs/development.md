@@ -151,13 +151,14 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   place and not the build in `bin\helpers.noindex` — compared file by file, since every build calls itself 0.1.0 and
   the helper has no version of its own — and to register it again; the note of created keys (`devtab-registry.txt`)
   goes into the new copy, and a registration adds to it rather than writing it anew. A helper that is off is never
-  placed, links stopped by cancels stay stopped. On Windows and macOS (`COPIED_AGAIN_BY_INIT`); on Linux the placed
-  desktop entry is rewritten (its `Exec=`), and there `devtab integrate on` copies it again by hand. On macOS the
-  whole bundle is compared the same way (its `Info.plist` says 0.1.0 too), copied as `integrate on` copies it — the
-  executable keeps the linker's ad hoc signature, which seals no resources — and registered again with
-  `LSRegisterURL`, which reads the new bundle at the same path. The menu bar program's `DevTab.Dev Companion.app` is
-  not copied anywhere: it runs from `bin/helpers.noindex`, which the install replaces, and `init`'s step 2 starts it
-  again.
+  placed, links stopped by cancels stay stopped. On every system (`COPIED_AGAIN_BY_INIT`). On Linux the placed
+  desktop entry is not the assembled one (its `Exec=` and `Icon=` name the item's place), so the build's entry is
+  compared as placing writes it (`placed_entry`), and the copy is registered with `update-desktop-database`, as by
+  `on`. On macOS the whole bundle is compared the same way (its `Info.plist` says 0.1.0 too), copied as `integrate
+  on` copies it — the executable keeps the linker's ad hoc signature, which seals no resources — and registered
+  again with `LSRegisterURL`, which reads the new bundle at the same path. The menu bar program's `DevTab.Dev
+  Companion.app` is not copied anywhere: it runs from `bin/helpers.noindex`, which the install replaces, and
+  `init`'s step 2 starts it again.
 - `devtab-open.exe` is a program of the Windows subsystem, so Explorer starts it without a console window. From a
   terminal it attaches to the terminal's console for its messages. A batch file and `start /wait devtab-open …`
   wait for it and give its exit code; an interactive `cmd` and PowerShell's `&` do not wait, and `cmd`'s `>`, `2>`

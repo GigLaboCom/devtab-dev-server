@@ -1028,6 +1028,13 @@ fn init_copies_again_only_a_helper_that_is_on_placed_and_another_build_s() {
                 .contains(&"devtab-registry.txt")
                 .then(|| "keys\n".to_owned())
         );
+        // Linux: the new copy's desktop entry names the helper's place, as `on` writes it.
+        #[cfg(target_os = "linux")]
+        assert!(
+            std::fs::read_to_string(placed.join(item::ENTRY_IN_ITEM))
+                .unwrap()
+                .contains(&format!("Exec={} ", item::helper_in(&placed).display()))
+        );
         // Once: now it is the build's.
         assert!(refresh(&h).is_empty());
         assert_eq!(registrar.calls.lock().unwrap().len(), 2);

@@ -2145,7 +2145,7 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
 }
 
 /// A step of `init` once the companion answers: the helpers of `devtab integrate` that are on and another build's
-/// are copied again (`integrate-refresh`; only where the supervisor compares them, Windows and macOS). Says only what
+/// are copied again (`integrate-refresh`, where the supervisor compares them: Windows, macOS and Linux). Says only what
 /// it did: nothing when every helper is this build's or none is on.
 fn refresh_helpers(layout: &Layout) {
     match admin(layout, &AdminRequest::IntegrateRefresh)
