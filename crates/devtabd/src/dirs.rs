@@ -102,6 +102,11 @@ pub fn lock(layout: &Layout) -> io::Result<Lock> {
     }
 }
 
+/// Whether another supervisor holds the lock now (taking it for a moment when none does).
+pub fn held_by_another(layout: &Layout) -> bool {
+    matches!(lock(layout), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+}
+
 /// The permission bits of a path, for `devtab doctor`.
 pub fn mode(path: &Path) -> Option<u32> {
     std::fs::symlink_metadata(path)
@@ -161,7 +166,9 @@ mod tests {
             lock(&layout).err().map(|e| e.kind()),
             Some(io::ErrorKind::WouldBlock)
         );
+        assert!(held_by_another(&layout));
         drop(first);
+        assert!(!held_by_another(&layout));
         assert!(lock(&layout).is_ok());
         std::fs::remove_dir_all(&home).unwrap();
     }

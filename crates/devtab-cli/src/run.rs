@@ -2051,6 +2051,7 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         // launchd would create the file of the supervisor's stderr world-readable.
         let _ = prepare_stderr_log(layout);
         let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path);
+        end_stop(layout);
         if launchctl_status(layout) == Some(true) {
             println!("   already loaded in {SERVICE_MANAGER_NAME}");
         } else if run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)? {
@@ -2354,6 +2355,13 @@ fn start_menu_bar(layout: &Layout, uid: u32) {
     }
 }
 
+/// Before the service manager is asked to start the supervisor on purpose: a stop the person asked for is over. The
+/// file `devtab stop` left (`Layout::stop_marker`) keeps the Task Scheduler's repetition from starting the supervisor
+/// again on Windows, and the supervisor would end at once while it is there.
+fn end_stop(layout: &Layout) {
+    let _ = std::fs::remove_file(layout.stop_marker());
+}
+
 fn start(layout: &Layout) -> Done {
     if admin(layout, &AdminRequest::Status).is_ok() {
         println!("The companion is already running.");
@@ -2363,6 +2371,7 @@ fn start(layout: &Layout) -> Done {
         return Ok(());
     }
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
+    end_stop(layout);
     if !run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))? {
         return Err(fail(
             EXIT_FAILED,

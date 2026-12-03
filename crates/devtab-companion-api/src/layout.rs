@@ -67,6 +67,13 @@ impl Layout {
     pub fn kickstart_stamp(&self) -> PathBuf {
         self.run().join("kickstart.stamp")
     }
+    /// `run/stopped`: written by the supervisor when the person stops it (`devtab stop`, the menu bar's Quit). On
+    /// Windows the Task Scheduler's repetition, which starts the supervisor every minute when it is not running, then
+    /// leaves it stopped for the rest of that sign-in; `devtab start`, `devtab init` and the relay remove the file
+    /// before they ask the service manager to start it.
+    pub fn stop_marker(&self) -> PathBuf {
+        self.run().join("stopped")
+    }
     /// `server-home/`: the server's own state (`OPENIDEA_SERVER_HOME`).
     pub fn server_home(&self) -> PathBuf {
         self.root.join("server-home")

@@ -306,6 +306,8 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
     }
     if stop {
         sup.journal.record("devtab", "stop", None, "ok", 0);
+        // The person's stop: on Windows the task's repetition must not start the supervisor again.
+        crate::sys::note_stopped(&sup.layout.stop_marker());
         crate::shutdown(sup);
     }
 }

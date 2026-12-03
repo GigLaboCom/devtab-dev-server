@@ -64,8 +64,8 @@ use windows_sys::Win32::Security::{
     ACL, ACL_REVISION, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSidSubAuthority,
     GetSidSubAuthorityCount, GetTokenInformation, InitializeAcl,
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
-    TOKEN_USER, TokenIntegrityLevel, TokenIsAppContainer, TokenUser,
-    UNPROTECTED_DACL_SECURITY_INFORMATION,
+    TOKEN_STATISTICS, TOKEN_USER, TokenIntegrityLevel, TokenIsAppContainer, TokenStatistics,
+    TokenUser, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -88,6 +88,7 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::SystemServices::{
     FILE_CS_FLAG_CASE_SENSITIVE_DIR, IO_REPARSE_TAG_AF_UNIX, SECURITY_MANDATORY_MEDIUM_RID,
 };
@@ -799,6 +800,66 @@ pub fn attach_console() -> bool {
         }
     }
     !std_missing(STD_ERROR_HANDLE)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A stop the person asked for.
+
+/// The sign-in this process runs in: the id of its logon session (the token's `AuthenticationId`, unique until the
+/// system starts again) and when the system started, in seconds since the epoch (to tell two starts apart).
+fn sign_in() -> Option<(u64, u64)> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of this process and a writable handle.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+        return None;
+    }
+    let token = owned(token)?;
+    let stats = token_info(token.as_raw_handle(), TokenStatistics)?;
+    // SAFETY: the buffer holds a `TOKEN_STATISTICS` the call wrote (its size checked by the call), aligned by its
+    // `u64`s.
+    let id = unsafe { (*stats.as_ptr().cast::<TOKEN_STATISTICS>()).AuthenticationId };
+    let session = (u64::from(id.HighPart.cast_unsigned()) << 32) | u64::from(id.LowPart);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    // SAFETY: plain call.
+    let up = unsafe { GetTickCount64() } / 1000;
+    Some((session, now.saturating_sub(up)))
+}
+
+/// Whether the text of a stop marker names the sign-in `(session, boot)`: the same logon session of the same start of
+/// the system (its time as two readings of the clock give it, within half a minute).
+fn same_sign_in(text: &str, (session, boot): (u64, u64)) -> bool {
+    let mut words = text.split_whitespace();
+    let marked = words.next().and_then(|w| u64::from_str_radix(w, 16).ok());
+    let booted = words.next().and_then(|w| w.parse::<u64>().ok());
+    marked == Some(session) && booted.is_some_and(|b| b.abs_diff(boot) <= 30)
+}
+
+/// A stop the person asked for (`devtab stop`, the menu bar's Quit): the file `marker` names this sign-in. Every
+/// minute the Task Scheduler starts the supervisor when it is not running (its task's repetition: Windows's
+/// `KeepAlive`), which must not undo such a stop — launchd and systemd do not start a clean exit again either.
+pub fn note_stopped(marker: &Path) {
+    if let Some((session, boot)) = sign_in() {
+        let _ = std::fs::write(marker, format!("{session:x} {boot}\n"));
+    }
+}
+
+/// Whether this process ends at once, before anything else: the Task Scheduler started it (a repetition of its task)
+/// while the person's stop of this sign-in holds. Any other start ends that stop: by hand, from a terminal, or the
+/// task after a new sign-in; `devtab start`, `devtab init` and the relay remove the file before they ask the Task
+/// Scheduler.
+pub fn stays_stopped(marker: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(marker) else {
+        return false;
+    };
+    let holds =
+        started_by_service_manager() && sign_in().is_some_and(|now| same_sign_in(&text, now));
+    if !holds {
+        let _ = std::fs::remove_file(marker);
+    }
+    holds
 }
 
 /// Started by the Task Scheduler, with no console to attach to: the supervisor's stderr is appended to `log` (in the
@@ -1885,6 +1946,42 @@ mod tests {
             me
         ));
         assert!(!private_list("D:", me));
+    }
+
+    #[test]
+    fn a_stop_holds_for_the_sign_in_it_names_only() {
+        let now = (0x1_0000_2a3b_u64, 1_800_000_000_u64);
+        assert!(same_sign_in("100002a3b 1800000000\n", now));
+        // Two readings of the clock: the start of the system within half a minute.
+        assert!(same_sign_in("100002a3b 1799999975", now));
+        assert!(same_sign_in("100002a3b 1800000030", now));
+        // Another sign-in, another start of the system, a file that says nothing.
+        assert!(!same_sign_in("100002a3c 1800000000", now));
+        assert!(!same_sign_in("100002a3b 1800000031", now));
+        assert!(!same_sign_in("100002a3b", now));
+        assert!(!same_sign_in("", now));
+        assert!(!same_sign_in("zz 1800000000", now));
+        // This process's own sign-in reads back as itself.
+        let mine = sign_in().unwrap();
+        assert!(same_sign_in(
+            &format!("{:x} {}", mine.0, mine.1),
+            sign_in().unwrap()
+        ));
+    }
+
+    #[test]
+    fn a_stop_marker_never_holds_a_start_by_anything_but_the_task_scheduler() {
+        let dir = std::env::temp_dir().join(format!("devtab-stopped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("stopped");
+        assert!(!stays_stopped(&marker));
+        note_stopped(&marker);
+        assert!(marker.is_file());
+        // The test runner started this process, not the Task Scheduler: the stop is over, the file gone.
+        assert!(!stays_stopped(&marker));
+        assert!(!marker.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

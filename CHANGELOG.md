@@ -476,3 +476,9 @@
   -NoNewWindow`); started by the task, its stderr goes to `logs\devtabd.stderr.log`. Every program it starts gets no
   console window either (git, the hooks, `devtab-git` through the server), nor does `schtasks` started by the relay or
   by the helper of "Open With".
+- **Windows: the companion comes back when it ends unasked.** The Task Scheduler's `RestartOnFailure` only retries a
+  start that failed, so the task `\DevTab.Dev\dev.devtab.companion` also starts every minute (dropped while
+  `devtabd` runs): killed, crashed or ended by a failed server, it is back within a minute, as launchd's `KeepAlive`
+  and systemd's `Restart=on-failure` bring it back. `devtab stop` and the tray's Quit still hold until `devtab start`,
+  the relay or the next sign-in (the supervisor writes `run\stopped`). A task registered before keeps its old
+  definition until it is removed and `devtab init` runs again.

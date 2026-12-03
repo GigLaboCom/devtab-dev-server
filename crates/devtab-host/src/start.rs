@@ -53,6 +53,9 @@ pub fn kickstart(layout: &Layout) -> bool {
     if std::fs::create_dir_all(layout.run()).is_ok() {
         let _ = std::fs::write(&stamp, now.to_string());
     }
+    // Started on purpose: a stop the person asked for is over (on Windows the file keeps the task's repetition from
+    // starting the supervisor).
+    let _ = std::fs::remove_file(layout.stop_marker());
     // The user is the owner of the home folder (the relay runs as that user).
     let Some(uid) = devtab_companion_api::platform::user_id(&layout.home) else {
         return false;

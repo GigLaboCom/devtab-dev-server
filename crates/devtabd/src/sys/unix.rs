@@ -148,3 +148,12 @@ pub fn random_bytes(out: &mut [u8]) -> Option<()> {
     use std::io::Read as _;
     File::open("/dev/urandom").ok()?.read_exact(out).ok()
 }
+
+/// A stop the person asked for: launchd and systemd do not start a clean exit again, so there is nothing to note
+/// (on Windows the Task Scheduler's repetition would start it again).
+pub fn note_stopped(_marker: &Path) {}
+
+/// Never: launchd and systemd do not start the supervisor again after a clean exit.
+pub fn stays_stopped(_marker: &Path) -> bool {
+    false
+}

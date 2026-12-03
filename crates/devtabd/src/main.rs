@@ -60,6 +60,16 @@ fn main() -> ExitCode {
     if !console {
         devtabd::sys::stderr_to_log(&layout.stderr_log());
     }
+    // A repetition of the Task Scheduler's task after the person's `devtab stop`: nothing to do (Windows only).
+    if devtabd::sys::stays_stopped(&layout.stop_marker()) {
+        return ExitCode::SUCCESS;
+    }
+    // A repetition while a supervisor started otherwise runs (from a terminal): nothing to do either, and nothing to
+    // say — it comes every minute, and "another devtabd is running" would fill the stderr log.
+    #[cfg(windows)]
+    if devtabd::sys::started_by_service_manager() && devtabd::dirs::held_by_another(&layout) {
+        return ExitCode::SUCCESS;
+    }
     // Before the environment: `config.toml` says how the server runs git, which is part of it (D52).
     let startup = devtabd::Startup::read(&layout);
     // Before any thread: the server inside reads this process's environment and passes it on (D51).
