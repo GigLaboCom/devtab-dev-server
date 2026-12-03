@@ -1,0 +1,286 @@
+[
+  {
+    "request": {
+      "id": 6,
+      "method": "symbols.outline",
+      "params": {
+        "path": "src/complete.rs",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 6,
+      "result": {
+        "complete": true,
+        "items": [
+          {
+            "children": [],
+            "kind": "struct",
+            "name": "Completer",
+            "range": {
+              "end": {
+                "col": 21,
+                "line": 0
+              },
+              "start": {
+                "col": 0,
+                "line": 0
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "col": 20,
+                "line": 0
+              },
+              "start": {
+                "col": 11,
+                "line": 0
+              }
+            },
+            "visibility": "public"
+          },
+          {
+            "children": [
+              {
+                "children": [],
+                "detail": "(&self)",
+                "kind": "method",
+                "name": "complete_word",
+                "range": {
+                  "end": {
+                    "col": 34,
+                    "line": 3
+                  },
+                  "start": {
+                    "col": 4,
+                    "line": 3
+                  }
+                },
+                "selectionRange": {
+                  "end": {
+                    "col": 24,
+                    "line": 3
+                  },
+                  "start": {
+                    "col": 11,
+                    "line": 3
+                  }
+                },
+                "visibility": "public"
+              }
+            ],
+            "kind": "namespace",
+            "name": "impl Completer",
+            "range": {
+              "end": {
+                "col": 1,
+                "line": 4
+              },
+              "start": {
+                "col": 0,
+                "line": 2
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "col": 14,
+                "line": 2
+              },
+              "start": {
+                "col": 5,
+                "line": 2
+              }
+            }
+          },
+          {
+            "children": [],
+            "detail": "()",
+            "kind": "function",
+            "name": "compute",
+            "range": {
+              "end": {
+                "col": 19,
+                "line": 6
+              },
+              "start": {
+                "col": 0,
+                "line": 6
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "col": 14,
+                "line": 6
+              },
+              "start": {
+                "col": 7,
+                "line": 6
+              }
+            },
+            "visibility": "public"
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 7,
+      "method": "symbols.outline",
+      "params": {
+        "path": "src/repo.ts",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 7,
+      "result": {
+        "complete": true,
+        "items": [
+          {
+            "children": [
+              {
+                "children": [],
+                "detail": "()",
+                "kind": "method",
+                "name": "saveAll",
+                "range": {
+                  "end": {
+                    "col": 20,
+                    "line": 1
+                  },
+                  "start": {
+                    "col": 2,
+                    "line": 1
+                  }
+                },
+                "selectionRange": {
+                  "end": {
+                    "col": 9,
+                    "line": 1
+                  },
+                  "start": {
+                    "col": 2,
+                    "line": 1
+                  }
+                }
+              }
+            ],
+            "kind": "class",
+            "name": "Repo",
+            "range": {
+              "end": {
+                "col": 1,
+                "line": 2
+              },
+              "start": {
+                "col": 7,
+                "line": 0
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "col": 17,
+                "line": 0
+              },
+              "start": {
+                "col": 13,
+                "line": 0
+              }
+            }
+          },
+          {
+            "children": [],
+            "detail": "()",
+            "kind": "function",
+            "name": "completeAll",
+            "range": {
+              "end": {
+                "col": 38,
+                "line": 4
+              },
+              "start": {
+                "col": 7,
+                "line": 4
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "col": 27,
+                "line": 4
+              },
+              "start": {
+                "col": 16,
+                "line": 4
+              }
+            }
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 8,
+      "method": "symbols.outline",
+      "params": {
+        "path": ".env",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 8,
+      "result": {
+        "complete": true,
+        "items": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 9,
+      "method": "symbols.outline",
+      "params": {
+        "path": "image.bin",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "binary",
+        "data": {
+          "size": 15
+        },
+        "message": "the file is binary"
+      },
+      "id": 9,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 10,
+      "method": "symbols.outline",
+      "params": {
+        "path": "../outside/secret.txt",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-path",
+        "message": "the path has an empty, . or .. segment"
+      },
+      "id": 10,
+      "type": "error"
+    }
+  }
+]

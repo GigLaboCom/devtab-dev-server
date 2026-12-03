@@ -54,6 +54,12 @@ pub struct Limits {
     pub max_completion_items: u64,
     /// Longest prefix of `completion.names`, in characters.
     pub max_completion_prefix_chars: u64,
+    /// Most items of one `symbols.find` answer (and the largest `limit` it takes).
+    pub max_symbol_items: u64,
+    /// Longest `name` of `symbols.find`, in characters.
+    pub max_symbol_name_chars: u64,
+    /// Most nodes of one `symbols.outline` answer, all levels together (`complete: false` above it).
+    pub max_outline_items: u64,
     /// Searches running at once on one connection.
     pub searches_per_connection: u64,
     /// Write calls per second, for the whole supervisor (`rate-limited` above it).
@@ -137,6 +143,9 @@ impl Default for Limits {
             completions_per_second: 20,
             max_completion_items: 100,
             max_completion_prefix_chars: 64,
+            max_symbol_items: 200,
+            max_symbol_name_chars: 256,
+            max_outline_items: 5000,
             searches_per_connection: 1,
             writes_per_second: 10,
             min_save_interval_ms: 500,

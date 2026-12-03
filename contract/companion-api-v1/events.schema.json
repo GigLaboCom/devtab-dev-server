@@ -275,5 +275,38 @@
       "type": "object"
     },
     "summary": "Sent once to every connection past `hello` at that moment (`project` null), when the server of a `devtabd` that just started becomes ready: reads answered `server-restarting` until then work now; read again what is shown. A server that fails ends `devtabd` and the connection (`not-running`); a page that connects after the server is ready gets nothing."
+  },
+  "symbols.changed": {
+    "data": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`symbols.status` result, and the data of the event `symbols.changed`: the state of the server's index of the\nproject.",
+      "properties": {
+        "files": {
+          "description": "Files in the index.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "indexing": {
+          "description": "The index is still being built (first scan, or files changed on disk being parsed again).",
+          "type": "boolean"
+        },
+        "symbols": {
+          "description": "Declarations in the index.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "indexing",
+        "files",
+        "symbols"
+      ],
+      "title": "SymbolsStatus",
+      "type": "object"
+    },
+    "summary": "The state of the server's index of the project, as `symbols.status` answers it: sent when it starts building, when it is built and after each batch of changed files it parsed again. Once `indexing` is false, ask again what `symbols.find` answered while it was true."
   }
 }

@@ -50,6 +50,7 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxHookOutputBytes` | 65536 |
 | `maxHookStreamBytes` | 1048576 |
 | `maxOpenFiles` | 20 |
+| `maxOutlineItems` | 5000 |
 | `maxPathBytes` | 4096 |
 | `maxPendingOpens` | 8 |
 | `maxRequestBytes` | 8388608 |
@@ -62,6 +63,8 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxSearchBytes` | 20971520 |
 | `maxSearchMatches` | 5000 |
 | `maxSegmentBytes` | 255 |
+| `maxSymbolItems` | 200 |
+| `maxSymbolNameChars` | 256 |
 | `maxTextBytes` | 5242880 |
 | `maxTreeEntries` | 5000 |
 | `minFetchIntervalMs` | 10000 |
@@ -244,6 +247,9 @@ Records are limited for the whole companion, not per connection: at most `[brows
 | `files.find` | any project | Files whose path matches a fuzzy query. |
 | `completion.names` | any project | Names of the project that continue the word being typed, from the server's index (parsed out of the files; nothing of the project runs). By name, not by type; one item per name; the edited file's own declarations and secret files left out. Its own rate (`completionsPerSecond`); a success leaves no line in the journal. |
 | `completion.paths` | any project | Files and folders that continue a path being typed in a file of the project: only inside the project, never `.git`, a secret or a symlink out; dot names only when asked for. Its own rate (`completionsPerSecond`); a success leaves no line in the journal. |
+| `symbols.find` | any project | Where a name is declared, from the server's index of the project (parsed out of the files; nothing of the project runs): every declaration with its file and the range of its name; exact names by default. By name, not by type; never a declaration outside the project, under `.git` or in a secret file. |
+| `symbols.outline` | any project | The declarations of one file as a tree, from its syntax (no language server runs); the path rules and refusals of `file.read`; empty for a secret file. |
+| `symbols.status` | any project | Whether the server still builds its index of the project, and its counts; `symbols.changed` tells when it changes. |
 | `search.start` | any project | Text search in the project, streamed per file; cancellable. Streams. |
 | `git.status` | any project | Changed and unversioned files, grouped as in a commit window; whether HEAD can be undone. |
 | `git.identity` | any project | git's user name and email and whether commits are signed. |
@@ -297,6 +303,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 |---|---|
 | `files.changed` | Files created, changed or removed on disk (a batch; paths relative to the root). |
 | `git.changed` | Something under .git changed: branch, index, commits. |
+| `symbols.changed` | The state of the server's index of the project, as `symbols.status` answers it: sent when it starts building, when it is built and after each batch of changed files it parsed again. Once `indexing` is false, ask again what `symbols.find` answered while it was true. |
 | `server.restarted` | Sent once to every connection past `hello` at that moment (`project` null), when the server of a `devtabd` that just started becomes ready: reads answered `server-restarting` until then work now; read again what is shown. A server that fails ends `devtabd` and the connection (`not-running`); a page that connects after the server is ready gets nothing. |
 | `project.changed` | The project's class or state changed (for example, its folder went missing), or — with no data — what `project.state` says changed after the page's `git.fetch` or `git.pull`: read it again. |
 | `history.gap` | The companion did not watch the project for a while (stopped, also when its server failed, or project removed); it reconciled the files on its return: the history may miss versions from `from` to `to`. |

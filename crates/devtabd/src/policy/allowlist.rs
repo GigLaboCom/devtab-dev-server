@@ -4,7 +4,7 @@
 
 use crate::api::{
     Call, classes, completion, events, files, files_write, git_push, git_read, git_remote,
-    git_write, history, log, open_files, projects, scratch, search, tree,
+    git_write, history, log, open_files, projects, scratch, search, symbols, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -132,6 +132,32 @@ pub const METHODS: &[MethodRule] = &[
         Scope::AnyProject,
         &["fs_read_dir"],
         completion::paths,
+    ),
+    // Navigation by name (D64): the server's index and a file's outline from its syntax, all reads, in any project;
+    // the outline's document is opened and closed as `file.read` opens it.
+    row(
+        "symbols.find",
+        Scope::AnyProject,
+        &["index_status", "find_symbols"],
+        symbols::find,
+    ),
+    row(
+        "symbols.outline",
+        Scope::AnyProject,
+        &[
+            "fs_probe",
+            "doc_open",
+            "doc_set_encoding",
+            "doc_close",
+            "doc_outline",
+        ],
+        symbols::outline,
+    ),
+    row(
+        "symbols.status",
+        Scope::AnyProject,
+        &["index_status"],
+        symbols::status,
     ),
     MethodRule {
         name: "search.start",
@@ -657,6 +683,48 @@ mod tests {
         assert_eq!(rule("completion.paths").unwrap().commands, ["fs_read_dir"]);
         assert!(!Command::ALL.contains(&"path_completions"));
         assert!(!completion("tree.list") && !completion("files.find"));
+    }
+
+    #[test]
+    fn navigation_reads_in_any_project_from_the_reads_budget_and_asks_no_language_server() {
+        for name in ["symbols.find", "symbols.outline", "symbols.status"] {
+            let r = rule(name).unwrap();
+            assert_eq!(r.scope, Scope::AnyProject, "{name}");
+            assert!(!r.streams && !r.waits, "{name}");
+            assert!(
+                !paused_write(name) && !unjournaled(name) && !completion(name),
+                "{name}"
+            );
+            assert!(
+                r.commands
+                    .iter()
+                    .all(|c| !Command::WRITES.contains(c) && !c.starts_with("lsp_")),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            rule("symbols.find").unwrap().commands,
+            ["index_status", "find_symbols"]
+        );
+        // The outline's document is opened and closed as `file.read` opens it, then asked for its outline.
+        let read = rule("file.read").unwrap().commands;
+        let outline = rule("symbols.outline").unwrap().commands;
+        assert!(read.iter().all(|c| outline.contains(c)));
+        assert_eq!(outline.len(), read.len() + 1);
+        assert!(outline.contains(&"doc_outline"));
+        assert_eq!(rule("symbols.status").unwrap().commands, ["index_status"]);
+        // Only this method may send `doc_outline`; nothing may send the index's other lookups.
+        for other in METHODS.iter().filter(|m| m.name != "symbols.outline") {
+            assert!(!other.commands.contains(&"doc_outline"), "{}", other.name);
+        }
+        for absent in [
+            "nav_index_definitions",
+            "find_files_named",
+            "find_dirs",
+            "lsp_goto",
+        ] {
+            assert!(!Command::ALL.contains(&absent), "{absent}");
+        }
     }
 
     #[test]

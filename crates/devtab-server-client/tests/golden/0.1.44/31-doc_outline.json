@@ -1,0 +1,92 @@
+{
+  "answer": {
+    "result": [
+      {
+        "children": [],
+        "detail": null,
+        "kind": "struct",
+        "name": "Completer",
+        "range": {
+          "end": {
+            "col": 21,
+            "line": 0
+          },
+          "start": {
+            "col": 0,
+            "line": 0
+          }
+        },
+        "selection_range": {
+          "end": {
+            "col": 20,
+            "line": 0
+          },
+          "start": {
+            "col": 11,
+            "line": 0
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "children": [
+          {
+            "children": [],
+            "detail": "(&self)",
+            "kind": "method",
+            "name": "complete_word",
+            "range": {
+              "end": {
+                "col": 34,
+                "line": 3
+              },
+              "start": {
+                "col": 4,
+                "line": 3
+              }
+            },
+            "selection_range": {
+              "end": {
+                "col": 24,
+                "line": 3
+              },
+              "start": {
+                "col": 11,
+                "line": 3
+              }
+            },
+            "visibility": "public"
+          }
+        ],
+        "detail": null,
+        "kind": "namespace",
+        "name": "impl Completer",
+        "range": {
+          "end": {
+            "col": 1,
+            "line": 4
+          },
+          "start": {
+            "col": 0,
+            "line": 2
+          }
+        },
+        "selection_range": {
+          "end": {
+            "col": 14,
+            "line": 2
+          },
+          "start": {
+            "col": 5,
+            "line": 2
+          }
+        },
+        "visibility": null
+      }
+    ]
+  },
+  "args": {
+    "doc": 3
+  },
+  "command": "doc_outline"
+}

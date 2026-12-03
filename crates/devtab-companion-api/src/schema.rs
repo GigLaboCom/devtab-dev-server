@@ -17,7 +17,8 @@ use crate::methods::{
     PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult,
     ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameParams, RequestAddParams,
     RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack, SaveParams, Saved,
-    SearchDone, SearchFile, SearchParams, TreeList, UndoParams, UndoneCommit, Written,
+    SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound, SymbolsOutline,
+    SymbolsStatus, TreeList, UndoParams, UndoneCommit, Written,
 };
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
@@ -181,6 +182,35 @@ pub const METHODS: &[MethodInfo] = &[
                   (`completionsPerSecond`); a success leaves no line in the journal.",
         params: || schema_for!(CompletionPathsParams),
         result: || schema_for!(CompletionPaths),
+        stream: None,
+    },
+    MethodInfo {
+        name: "symbols.find",
+        scope: Scope::AnyProject,
+        summary: "Where a name is declared, from the server's index of the project (parsed out of the files; nothing \
+                  of the project runs): every declaration with its file and the range of its name; exact names by \
+                  default. By name, not by type; never a declaration outside the project, under `.git` or in a \
+                  secret file.",
+        params: || schema_for!(SymbolsFindParams),
+        result: || schema_for!(SymbolsFound),
+        stream: None,
+    },
+    MethodInfo {
+        name: "symbols.outline",
+        scope: Scope::AnyProject,
+        summary: "The declarations of one file as a tree, from its syntax (no language server runs); the path rules \
+                  and refusals of `file.read`; empty for a secret file.",
+        params: || schema_for!(PathParams),
+        result: || schema_for!(SymbolsOutline),
+        stream: None,
+    },
+    MethodInfo {
+        name: "symbols.status",
+        scope: Scope::AnyProject,
+        summary: "Whether the server still builds its index of the project, and its counts; `symbols.changed` tells \
+                  when it changes.",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(SymbolsStatus),
         stream: None,
     },
     MethodInfo {
@@ -1535,6 +1565,10 @@ mod tests {
                 let folded = name.to_ascii_lowercase();
                 // A scratch's `name` is its label in the companion's own folder, not a folder's.
                 if m.name.starts_with("scratch.") && name == "name" {
+                    continue;
+                }
+                // The `name` of `symbols.find` is a declaration's name looked up in the index, not a folder's.
+                if m.name == "symbols.find" && name == "name" {
                     continue;
                 }
                 for word in ["location", "trust", "mode", "name", "folder", "writable"] {

@@ -132,6 +132,7 @@ fn the_automatic_scenarios_pass_against_the_real_supervisor() {
             "push-local",
             "read-docs",
             "completion",
+            "symbols",
         ],
         &dir,
     );

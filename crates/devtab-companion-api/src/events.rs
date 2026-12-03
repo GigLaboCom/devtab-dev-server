@@ -1,7 +1,7 @@
 //! Events (§4.7): sent as `event` frames, for projects the connection subscribed to (`events.subscribe`), or
 //! about the companion itself (`project` null).
 
-use crate::methods::{ProjectClass, ProjectRunState, RelPath, Via};
+use crate::methods::{ProjectClass, ProjectRunState, RelPath, SymbolsStatus, Via};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -121,6 +121,13 @@ pub const EVENTS: &[EventInfo] = &[
         name: "git.changed",
         summary: "Something under .git changed: branch, index, commits.",
         schema: || schemars::schema_for!(GitChanged),
+    },
+    EventInfo {
+        name: "symbols.changed",
+        summary: "The state of the server's index of the project, as `symbols.status` answers it: sent when it starts \
+                  building, when it is built and after each batch of changed files it parsed again. Once `indexing` \
+                  is false, ask again what `symbols.find` answered while it was true.",
+        schema: || schemars::schema_for!(SymbolsStatus),
     },
     EventInfo {
         name: "server.restarted",
