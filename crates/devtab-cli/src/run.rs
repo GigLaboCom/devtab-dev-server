@@ -2060,7 +2060,7 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
             "   would run: {}",
             service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)
         );
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         println!(
             "   would copy again each helper of `devtab integrate` that is on and another build's"
         );
@@ -2120,13 +2120,13 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
     let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, path);
     let loaded = launchctl_status(layout) == Some(true);
     if loaded && agent_is(LAUNCHD_LABEL, text) {
-        // Windows: a companion stopped before an update (`devtab stop`, which install-dev.ps1 needs) or by the tray's
-        // Quit is started now, as step 1 says, not at the task's next minute: the helpers are compared only once it
-        // answers.
-        #[cfg(windows)]
+        // Windows, macOS: a companion stopped before an update (`devtab stop`, which install-dev.ps1 needs) or by the
+        // menu bar's Quit is started now, as step 1 says (on Windows not at the task's next minute; launchd starts
+        // one that stopped on purpose only when asked): the helpers are compared only once it answers.
+        #[cfg(any(windows, target_os = "macos"))]
         let started = admin(layout, &AdminRequest::Status).is_err()
             && run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))?;
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let started = false;
         let started = if started { ": started" } else { "" };
         println!("   already loaded in {SERVICE_MANAGER_NAME}{started}");
@@ -2148,8 +2148,8 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
 }
 
 /// A step of `init` once the companion answers: the helpers of `devtab integrate` that are on and another build's
-/// are copied again (`integrate-refresh`; only where the supervisor compares them, Windows). Says only what it did:
-/// nothing when every helper is this build's or none is on.
+/// are copied again (`integrate-refresh`; only where the supervisor compares them, Windows and macOS). Says only what
+/// it did: nothing when every helper is this build's or none is on.
 fn refresh_helpers(layout: &Layout) {
     match admin(layout, &AdminRequest::IntegrateRefresh)
         .and_then(parse::<devtab_companion_api::admin::IntegrationShown>)

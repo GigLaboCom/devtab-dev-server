@@ -55,11 +55,12 @@ impl Home {
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
         // The stand-in launchctl: records every call; like launchd, `bootstrap` loads an agent once (the companion's
         // starts devtabd, which never looks at the machine's browsers: an applications folder of its own; the menu
-        // bar's starts nothing), `bootout` unloads the menu bar's, and `print` answers whether one is loaded.
+        // bar's starts nothing), `kickstart` of the companion's loaded agent starts devtabd the same way, `bootout`
+        // unloads the menu bar's, and `print` answers whether one is loaded.
         let devtabd = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd");
         #[cfg(target_os = "macos")]
         let stand_in = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  print) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  kickstart) case \"$2\" in -k|*dev.devtab.menubar*) exit 0 ;; esac; [ -e '{loaded}' ] || exit 113; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  print) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
             log = dir.join("launchctl.log").display(),
             loaded = dir.join("loaded").display(),
             home = dir.join("home").display(),
@@ -334,6 +335,43 @@ fn init_registers_the_agent_through_launchctl_and_the_companion_answers() {
     );
     let status = h.devtab(&["status"], &h.home());
     assert!(text(&status).contains("companion"), "{}", text(&status));
+}
+
+/// macOS: `init` with the companion's agent loaded and the companion stopped (`devtab stop`, before an update) starts
+/// it, as step 1 of its help says; with the companion running it starts nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn init_starts_a_stopped_companion_whose_agent_is_loaded() {
+    let h = Home::new("init-stopped");
+    let init = |h: &Home| {
+        let out = h.devtab(&["init", "--yes", "--no-menubar"], &h.home());
+        assert!(out.status.success(), "{}", text(&out));
+        text(&out)
+    };
+    let started = |h: &Home| {
+        let start = &h.commands(ServiceAction::Start)[0];
+        h.launchctl_calls().lines().filter(|l| l == start).count()
+    };
+    let first = init(&h);
+    assert!(first.contains("the companion answers"), "{first}");
+    let stop = h.devtab(&["stop"], &h.home());
+    assert!(stop.status.success(), "{}", text(&stop));
+    assert_eq!(started(&h), 0);
+    let second = init(&h);
+    assert!(
+        second.contains("already loaded in launchd: started\n")
+            && second.contains("the companion answers"),
+        "{second}"
+    );
+    assert_eq!(started(&h), 1);
+    // Running: only said, not started again, and the agent is never loaded twice.
+    let third = init(&h);
+    assert!(
+        third.contains("already loaded in launchd\n") && third.contains("the companion answers"),
+        "{third}"
+    );
+    assert_eq!(started(&h), 1);
+    assert_eq!(h.launchctl_calls().matches(LOAD).count(), 1);
 }
 
 #[test]
