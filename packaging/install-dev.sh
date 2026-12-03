@@ -11,7 +11,7 @@
 # that was stopped before stays stopped. On Linux a tray program that runs is started again too (`devtab menubar on`).
 #
 # --no-menubar leaves the menu bar program out (on Linux its build needs the desktop's development packages:
-# docs/linux.md); on Linux it takes away the one an earlier install put in bin/ (`devtab menubar off`, then the file).
+# docs/linux.md) and takes away the one an earlier install put in bin/ (`devtab menubar off`, then the program).
 #
 # cargo is taken from PATH, else from $CARGO_HOME/bin, else from ~/.cargo/bin.
 #
@@ -73,7 +73,12 @@ if [[ $build -eq 1 ]]; then
     # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
     run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtab-menubar
   fi
-  run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release
+  # Without the menu bar program its bundle is not assembled either (`devtab-menubar` is not built).
+  if [[ $menubar -eq 1 ]]; then
+    run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release
+  else
+    run cargo run --locked --quiet --manifest-path "$root/Cargo.toml" -p xtask -- assemble-apps --release --no-menubar
+  fi
 fi
 # The companion that runs is started again on the new build after the copy, as an installer does with its service and
 # packaging/install-dev.ps1 does on Windows: else the old build goes on running until `devtab stop`. One that was
@@ -87,14 +92,19 @@ fi
 # on`, as step 2 of `devtab init` starts it again on macOS: `devtab start` starts only one that does not run.
 # The devtab of this build, else the installed one (a dry run before the build).
 this_devtab() { if [[ -x "$root/target/release/devtab" ]]; then echo "$root/target/release/devtab"; else echo "$bin/devtab"; fi; }
-# Linux: the process of the program bin/$1, also once the copy replaced its file under it (its program then reads
-# "... (deleted)"; the folder as the system names it, without links); empty when none.
+# The process of the program bin/$1 (a path under bin/; the process is named by its last part); empty when none.
+# Linux: also once the copy replaced its file under it (its program then reads "... (deleted)"; the folder as the
+# system names it, without links). macOS: the program as ps names it, the path it was started by.
 program_pid() {
   local real pid exe
   real="$(cd "$bin" 2>/dev/null && pwd -P)" || return 0
-  for pid in $(pgrep -x -u "$(id -u)" "$1" || true); do
-    exe="$(readlink "/proc/$pid/exe" 2>/dev/null)" || continue
-    if [[ $exe == "$real/$1" || $exe == "$real/$1 (deleted)" ]]; then echo "$pid"; return 0; fi
+  for pid in $(pgrep -x -u "$(id -u)" "${1##*/}" || true); do
+    case "$system" in
+      linux) exe="$(readlink "/proc/$pid/exe" 2>/dev/null)" || continue ;;
+      macos) exe="$(ps -o comm= -p "$pid" 2>/dev/null)" || continue ;;
+      *) continue ;;
+    esac
+    if [[ $exe == "$real/$1" || $exe == "$bin/$1" || $exe == "$real/$1 (deleted)" ]]; then echo "$pid"; return 0; fi
   done
 }
 # The process of the companion that runs; empty when none. macOS: the one that answers, from `devtab status`
@@ -164,33 +174,52 @@ restart_menubar() {
       ;;
   esac
 }
-# --no-menubar over an install with the tray program, as -NoMenubar on Windows. Linux: the program an earlier install
-# put in bin/ goes, after the copy of the new devtab: `devtab menubar off` of that devtab (the unit: its program ends
-# and does not start at login), the process of bin/devtab-menubar ended when it was started by hand, then the file;
-# before the companion is started again, which would start the tray's unit. macOS: nothing here.
+# --no-menubar over an install with the tray program, as -NoMenubar on Windows. The program an earlier install put in
+# bin/ goes, after the copy of the new devtab: `devtab menubar off` of that devtab (its agent: the program ends and
+# does not start at login), its process ended when it was started by hand, then the program; before the companion is
+# started again, which would start the tray's agent (`devtab start`). Linux: the program is bin/devtab-menubar, its
+# agent the systemd user unit. macOS: the program is DevTab.Dev Companion.app in bin/helpers.noindex, its agent the
+# launchd agent dev.devtab.menubar; the agent's file alone counts too (an earlier --no-menubar recreated the folder
+# without the bundle and left the agent starting a program that is gone).
+menubar_app="helpers.noindex/DevTab.Dev Companion.app"
 menubar_left() {
   case "$system" in
     linux) [[ $menubar -eq 0 && -e "$bin/devtab-menubar" ]] ;;
+    macos)
+      [[ $menubar -eq 0 ]] &&
+        [[ -e "$bin/$menubar_app" || -e "$HOME/Library/LaunchAgents/dev.devtab.menubar.plist" ]]
+      ;;
     *) return 1 ;;
   esac
+}
+# Ends the process of the program bin/$1 when it still runs: TERM, KILL after 5 seconds.
+end_program() {
+  local pid i
+  pid="$(program_pid "$1")"
+  [[ -n $pid ]] || return 0
+  kill "$pid" 2>/dev/null || true
+  for ((i = 0; i < 50; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null || true; fi
 }
 remove_menubar() {
   case "$system" in
     linux)
-      local pid i
       "$bin/devtab" menubar off >/dev/null ||
         echo "install-dev: devtab menubar off did not turn the tray program's unit off; its file goes all the same" >&2
-      pid="$(program_pid devtab-menubar)"
-      if [[ -n $pid ]]; then
-        kill "$pid" 2>/dev/null || true
-        for ((i = 0; i < 50; i++)); do
-          kill -0 "$pid" 2>/dev/null || break
-          sleep 0.1
-        done
-        if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null || true; fi
-      fi
+      end_program devtab-menubar
       rm -f "$bin/devtab-menubar"
       echo "The tray program of the earlier install is gone: its unit is off, its file removed."
+      ;;
+    macos)
+      "$bin/devtab" menubar off >/dev/null ||
+        echo "install-dev: devtab menubar off did not turn the menu bar program's agent off; its bundle goes all" \
+          "the same" >&2
+      end_program "$menubar_app/Contents/MacOS/devtab-menubar"
+      rm -rf "${bin:?}/$menubar_app"
+      echo "The menu bar program of the earlier install is gone: its launchd agent is off, its bundle removed."
       ;;
   esac
 }
@@ -205,11 +234,14 @@ for name in devtabd devtab-host devtab devtab-open; do
   run install -m 0755 "$root/target/release/$name" "$bin/$name"
 done
 # On Linux the menu bar program is a bare program (on macOS it is in its bundle, below); with --no-menubar the one an
-# earlier install put there goes.
+# earlier install put there goes (on macOS before helpers.noindex is made again without it).
 if [[ $system == linux && $menubar -eq 1 ]]; then
   run install -m 0755 "$root/target/release/devtab-menubar" "$bin/devtab-menubar"
 elif menubar_left; then
-  if [[ $dry -eq 1 ]]; then
+  if [[ $dry -eq 1 && $system == macos ]]; then
+    echo "would run: devtab menubar off, end DevTab.Dev Companion.app if it runs, remove it" \
+      "(--no-menubar over an install with the menu bar program)"
+  elif [[ $dry -eq 1 ]]; then
     echo "would run: devtab menubar off, end bin/devtab-menubar if it runs, remove it" \
       "(--no-menubar over an install with the tray program)"
   else

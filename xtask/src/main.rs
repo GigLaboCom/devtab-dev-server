@@ -1,7 +1,7 @@
 //! Repository tasks.
 //!
 //!   cargo run -p xtask -- gen-docs [--check]
-//!   cargo run -p xtask -- assemble-apps [--release]
+//!   cargo run -p xtask -- assemble-apps [--release] [--no-menubar]
 //!   cargo run -p xtask -- seed-lock <the server's Cargo.lock>
 //!
 //! Generates from the definitions — never edited by hand: `docs/commands.md`, `man/devtab*.1` and
@@ -13,8 +13,9 @@
 //! application bundles into `target/<profile>/helpers.noindex/`: the helper's `DevTab.Dev Open.app` from
 //! `packaging/app/open/` and `DevTab.Dev Link.app` from `packaging/app/link/`, each with a built `devtab-open`, and
 //! the menu bar program's `DevTab.Dev Companion.app` from `packaging/app/menubar/` with a built `devtab-menubar`.
-//! Each gets `Contents/Resources/AppIcon.icns`, drawn from the product's mark in `packaging/icons/` (`app_icon`) and
-//! packed by the system's `iconutil`; nothing rendered is kept in the repository.
+//! With `--no-menubar` (macOS; `packaging/install-dev.sh --no-menubar`) the menu bar program's bundle is left out, and
+//! `devtab-menubar` need not be built. Each gets `Contents/Resources/AppIcon.icns`, drawn from the product's mark in
+//! `packaging/icons/` (`app_icon`) and packed by the system's `iconutil`; nothing rendered is kept in the repository.
 //!
 //! `seed-lock` is a step of raising the server's pinned commit (`docs/development.md`): it adds to the workspace's
 //! `Cargo.lock` the packages of the server's own `Cargo.lock` at that commit, so that the next resolution takes the
@@ -274,14 +275,20 @@ fn write_icns(out: &Path) -> Result<(), String> {
 /// identity): it seals `Info.plist` and the icon to the executable, which the system's notifications go by (the menu
 /// bar program's) and `codesign --verify --strict` asks for (the linker signs only the executable, which leaves a
 /// bundle's resources unsealed). An ad hoc signature holds no time, so the same build signs to the same bytes and
-/// `devtab init` does not copy a placed helper again for nothing.
+/// `devtab init` does not copy a placed helper again for nothing. Without `menubar` the menu bar program's bundle is
+/// left out, and `devtab-menubar` need not be built.
 #[cfg(target_os = "macos")]
-fn assemble_apps(release: bool) -> Result<(), String> {
+fn assemble_apps(release: bool, menubar: bool) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     let profile = root()
         .join("target")
         .join(if release { "release" } else { "debug" });
-    for exe in ["devtab-open", "devtab-menubar"] {
+    let exes: &[&str] = if menubar {
+        &["devtab-open", "devtab-menubar"]
+    } else {
+        &["devtab-open"]
+    };
+    for &exe in exes {
         if !profile.join(exe).is_file() {
             return Err(format!(
                 "{} is not built: cargo build -p {exe}{}",
@@ -299,6 +306,9 @@ fn assemble_apps(release: bool) -> Result<(), String> {
         ("DevTab.Dev Link.app", "link", "devtab-open"),
         ("DevTab.Dev Companion.app", "menubar", "devtab-menubar"),
     ] {
+        if !exes.contains(&exe) {
+            continue;
+        }
         let app = profile.join("helpers.noindex").join(name);
         if std::fs::symlink_metadata(&app).is_ok() {
             std::fs::remove_dir_all(&app).map_err(|e| format!("{}: {e}", app.display()))?;
@@ -341,9 +351,10 @@ fn assemble_apps(release: bool) -> Result<(), String> {
 /// (`devtab.desktop`, from `packaging/desktop/<name>.desktop.in`) and a copy of the built `devtab-open`, next to
 /// `devtabd`, where `devtab integrate on` looks for them. Desktops read only the applications folders, so nothing
 /// finds them there before `devtab integrate on` copies one to `~/.local/share/applications`. Linux has no menu bar
-/// program yet. Assembles only; nothing is registered with the system or copied anywhere else.
+/// program yet. Assembles only; nothing is registered with the system or copied anywhere else. `_menubar` (macOS
+/// only) changes nothing here.
 #[cfg(target_os = "linux")]
-fn assemble_apps(release: bool) -> Result<(), String> {
+fn assemble_apps(release: bool, _menubar: bool) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     let profile = root()
         .join("target")
@@ -387,9 +398,10 @@ fn assemble_apps(release: bool) -> Result<(), String> {
 /// Windows: the helper's two items, each a folder holding `devtab-open.exe` and its description (from
 /// `packaging/app/<name>/devtab-item.txt.in`): `target/<profile>/helpers.noindex/DevTab.Dev Open` and `…/DevTab.Dev
 /// Link`, next to `devtabd`, where `devtab integrate on` looks for them. Assembles only; nothing is written to the
-/// registry. The tray program is a bare program in `bin\` (`packaging\install-dev.ps1`), not assembled here.
+/// registry. The tray program is a bare program in `bin\` (`packaging\install-dev.ps1`), not assembled here, so
+/// `_menubar` (macOS only) changes nothing.
 #[cfg(windows)]
-fn assemble_apps(release: bool) -> Result<(), String> {
+fn assemble_apps(release: bool, _menubar: bool) -> Result<(), String> {
     let profile = root()
         .join("target")
         .join(if release { "release" } else { "debug" });
@@ -491,11 +503,15 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("gen-docs") => gen_docs(args.iter().any(|a| a == "--check")),
         Some("assemble-apps" | "assemble-open-app") => {
-            assemble_apps(args.iter().any(|a| a == "--release"))
+            assemble_apps(
+                args.iter().any(|a| a == "--release"),
+                !args.iter().any(|a| a == "--no-menubar"),
+            )
         }
         Some("seed-lock") => seed_lock(args.get(1)),
         _ => Err(
-            "usage: cargo run -p xtask -- gen-docs [--check] | assemble-apps [--release] | seed-lock <Cargo.lock>"
+            "usage: cargo run -p xtask -- gen-docs [--check] | assemble-apps [--release] [--no-menubar] | seed-lock \
+             <Cargo.lock>"
                 .to_owned(),
         ),
     };
