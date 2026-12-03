@@ -561,6 +561,11 @@
   started by launchd; the same build is left alone, and so is a companion started from a terminal.
   `packaging/install-dev.sh` starts a companion that runs again once it replaced the programs (`devtab stop`, `devtab
   start`), as `install-dev.ps1` does on Windows; one stopped before stays stopped.
+- Linux: `packaging/install-dev.sh` starts a companion that runs again once it replaced the programs (`devtab stop`,
+  `devtab start`), as on macOS: the companion went on running the old build (its replaced file) until it was started
+  again. One stopped before (`devtab stop`, the tray's Quit) stays stopped; the companion is found by its process, so
+  an install without `devtab` is started again too. A tray program that runs is started again as well (`devtab
+  menubar on`): `devtab start` starts only one that does not run.
 - macOS: the helpers' bundles `DevTab.Dev Open.app` and `DevTab.Dev Link.app` are signed whole (ad hoc), as
   `DevTab.Dev Companion.app` was: only the executable was signed, by the linker, and `codesign --verify --strict`
   refused the bundles ("code has no resources but signature indicates they must be present").

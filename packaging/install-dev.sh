@@ -7,8 +7,8 @@
 #
 #   packaging/install-dev.sh [--no-build] [--no-menubar] [--dry-run]
 #
-# On macOS a companion that runs is started again after the copy (`devtab stop`, `devtab start`), so the new build
-# runs; one that was stopped before stays stopped.
+# A companion that runs is started again after the copy (`devtab stop`, `devtab start`), so the new build runs; one
+# that was stopped before stays stopped. On Linux a tray program that runs is started again too (`devtab menubar on`).
 #
 # --no-menubar leaves the menu bar program out (on Linux its build needs the desktop's development packages:
 # docs/linux.md).
@@ -77,18 +77,37 @@ if [[ $build -eq 1 ]]; then
 fi
 # The companion that runs is started again on the new build after the copy, as an installer does with its service and
 # packaging/install-dev.ps1 does on Windows: else the old build goes on running until `devtab stop`. One that was
-# stopped before (`devtab stop`, the menu bar's Quit) stays stopped. What differs by system is in the three functions.
+# stopped before (`devtab stop`, the menu bar's Quit) stays stopped. What differs by system is in the functions below.
 # macOS: a running program is replaced (a new file under the same name), so it is stopped after the copy, not before:
 # a connected page's relay starts the agent again as soon as the companion is gone (devtab-host's kickstart), and
 # that start must find the new devtabd. Asked through its socket by this build's devtab (also an install without
 # devtab in bin/), stopped and started by the installed one (`devtab stop`, `devtab start`, the service manager).
+# Linux: the same, for the same reason (the copy gives the program a new file, the running process keeps the old
+# one); the companion is found by its process, and the tray program that runs is started again by `devtab menubar
+# on`, as step 2 of `devtab init` starts it again on macOS: `devtab start` starts only one that does not run.
 # The devtab of this build, else the installed one (a dry run before the build).
 this_devtab() { if [[ -x "$root/target/release/devtab" ]]; then echo "$root/target/release/devtab"; else echo "$bin/devtab"; fi; }
-# The process of the companion that answers, from `devtab status` ("companion 0.1.0 (pid 123, …)"); empty when none.
-companion_pid() { "$1" status 2>/dev/null | sed -n 's/^companion .*(pid \([0-9]*\),.*/\1/p'; }
+# Linux: the process of the program bin/$1, also once the copy replaced its file under it (its program then reads
+# "... (deleted)"; the folder as the system names it, without links); empty when none.
+program_pid() {
+  local real pid exe
+  real="$(cd "$bin" 2>/dev/null && pwd -P)" || return 0
+  for pid in $(pgrep -x -u "$(id -u)" "$1" || true); do
+    exe="$(readlink "/proc/$pid/exe" 2>/dev/null)" || continue
+    if [[ $exe == "$real/$1" || $exe == "$real/$1 (deleted)" ]]; then echo "$pid"; return 0; fi
+  done
+}
+# The process of the companion that runs; empty when none. macOS: the one that answers, from `devtab status`
+# ("companion 0.1.0 (pid 123, …)"). Linux: the process of bin/devtabd.
+companion_pid() {
+  case "$system" in
+    macos) "$1" status 2>/dev/null | sed -n 's/^companion .*(pid \([0-9]*\),.*/\1/p' ;;
+    linux) program_pid devtabd ;;
+  esac
+}
 companion_runs() {
   case "$system" in
-    macos) companion_was="$(companion_pid "$(this_devtab)")"; [[ -n $companion_was ]] ;;
+    macos | linux) companion_was="$(companion_pid "$(this_devtab)")"; [[ -n $companion_was ]] ;;
     *) return 1 ;;
   esac
 }
@@ -97,23 +116,61 @@ stop_companion() {
     # Its relay may have started the new build already: then `devtab stop` says it still answers, and the start finds
     # it running.
     macos) "$bin/devtab" stop >/dev/null 2>&1 || true ;;
+    # The same; one that has not ended 5 seconds later (it does not answer) is stopped by systemd.
+    linux)
+      "$bin/devtab" stop >/dev/null 2>&1 || true
+      local i
+      for ((i = 0; i < 50; i++)); do
+        kill -0 "$companion_was" 2>/dev/null || return 0
+        sleep 0.1
+      done
+      systemctl --user stop dev.devtab.companion.service 2>/dev/null || true
+      ;;
   esac
 }
 start_companion() {
   case "$system" in
-    macos)
+    macos | linux)
       if ! "$bin/devtab" start >/dev/null; then
         echo "install-dev: the companion did not start again: devtab doctor says why" >&2
       elif [[ "$(companion_pid "$bin/devtab")" == "$companion_was" ]]; then
-        echo "install-dev: the companion did not stop, it runs the old build: devtab init starts it again" >&2
+        # macOS: `devtab init` starts again a companion of another build; Linux: not yet, its service manager does.
+        local again="devtab init starts it again"
+        [[ $system == linux ]] && again="systemctl --user restart dev.devtab.companion.service starts it again"
+        echo "install-dev: the companion did not stop, it runs the old build: $again" >&2
       else
         echo "The companion runs: started again, on the new build."
       fi
       ;;
   esac
 }
+# Linux: whether the tray program runs under its unit (`devtab menubar on` wrote it). One that its Quit ended does not.
+# macOS: step 2 of `devtab init` starts the menu bar program again.
+menubar_runs() {
+  case "$system" in
+    linux)
+      [[ $menubar -eq 1 && -n "$(program_pid devtab-menubar)" ]] &&
+        [[ -f "$HOME/.config/systemd/user/dev.devtab.menubar.service" ]]
+      ;;
+    *) return 1 ;;
+  esac
+}
+# Linux: the tray program takes the new build: `devtab menubar on` restarts its unit.
+restart_menubar() {
+  case "$system" in
+    linux)
+      if "$bin/devtab" menubar on >/dev/null; then
+        echo "The tray program runs: started again, on the new build."
+      else
+        echo "install-dev: the tray program was not started again: devtab menubar on says why" >&2
+      fi
+      ;;
+  esac
+}
 companion_ran=0
 companion_runs && companion_ran=1
+menubar_ran=0
+menubar_runs && menubar_ran=1
 
 run mkdir -p "$bin" "$(dirname "$link")"
 run chmod 700 "$state"
@@ -153,6 +210,13 @@ if [[ $companion_ran -eq 1 ]]; then
     start_companion
   fi
 fi
+if [[ $menubar_ran -eq 1 ]]; then
+  if [[ $dry -eq 1 ]]; then
+    echo "would run: devtab menubar on (the tray program runs: the new build takes over)"
+  else
+    restart_menubar
+  fi
+fi
 
 echo
 echo "Installed into $bin (and $link)."
@@ -164,7 +228,8 @@ else
   echo "The file manager's Open With, when you want it: devtab integrate on open-with"
 fi
 echo "Links devtab://file/…, when you want them: devtab integrate on url"
-if [[ $menubar -eq 1 ]]; then
-  echo "The menu bar's icon (on Linux: the tray's) is a step of devtab init; after an update, devtab menubar on starts"
-  echo "the new one."
+if [[ $menubar -eq 1 && $system == macos ]]; then
+  echo "The menu bar's icon is a step of devtab init; after an update, devtab menubar on starts the new one."
+elif [[ $menubar -eq 1 ]]; then
+  echo "The tray's icon is a step of devtab init."
 fi
