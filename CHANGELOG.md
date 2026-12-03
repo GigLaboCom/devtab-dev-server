@@ -480,8 +480,7 @@
   start that failed, so the task `\DevTab.Dev\dev.devtab.companion` also starts every minute (dropped while
   `devtabd` runs): killed, crashed or ended by a failed server, it is back within a minute, as launchd's `KeepAlive`
   and systemd's `Restart=on-failure` bring it back. `devtab stop` and the tray's Quit still hold until `devtab start`,
-  the relay or the next sign-in (the supervisor writes `run\stopped`). A task registered before keeps its old
-  definition until it is removed and `devtab init` runs again.
+  the relay or the next sign-in (the supervisor writes `run\stopped`).
 - Fixed (Windows): `devtab integrate status` and `devtab doctor` called the companion's own `devtab://` registration
   "another application": Windows names a scheme's handlers by command lines, which are now compared by the helper they
   start (case and separators aside), not with the identifier macOS uses.
@@ -497,6 +496,10 @@
   area (and `devtab-menubar.exe` in use, so the uninstall could not delete it): the task's program is ended first.
   It also removes `HKCU\Software\Classes\AppUserModelId` when the program made it for its notifications' name (no
   program had one there when `devtab menubar on` ran) and it is left empty.
+- **Windows: `devtab init` brings an older install's tasks up to date.** It registers the companion's task again
+  when the Task Scheduler's copy is another build's (`devtab menubar on`, a step of `init`, does the same for the
+  tray's), and leaves it alone when it is this build's; the two are compared by what they set, not by their text. A
+  running `devtabd` keeps running through it.
 - Fixed (Linux, X11): pressing the shortcut of New Scratch… again closed its window and opened it at once again: the
   program's own grab of the key told the window it lost the keyboard. The window now asks the X server where the
   keyboard is and stays open through a key grab; the press closes it, as on macOS and Windows.

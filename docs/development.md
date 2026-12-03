@@ -116,9 +116,13 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   sign-in (its logon session and the system's start), and a start by the task in that sign-in ends at once, until
   `devtab start`, `devtab init` or the relay removes the file, or the person signs in again. A start by the task
   while a supervisor started otherwise runs (`devtabd --foreground` in a terminal) ends at once too, saying nothing.
-  So does a `schtasks /run` by hand after `devtab stop`: `devtab start` is the way back. `devtab init` keeps a
-  task it finds registered: after a change to the task's definition, `packaging\uninstall-dev.ps1` (or `schtasks
-  /delete /tn \DevTab.Dev\dev.devtab.companion /f`) and `devtab init` again.
+  So does a `schtasks /run` by hand after `devtab stop`: `devtab start` is the way back.
+- `devtab init` and `devtab menubar on` register a task again (`schtasks /create /f`) when the Task Scheduler's copy
+  is another build's, and leave it alone when it is this build's: an older install gets the new definition without
+  removing anything. The copy (`schtasks /query /xml`) is never the same text — its elements in another order, those
+  at their default left out, the principal's account a SID, the console's code page — so the two are compared by what
+  they set (`crates/devtab-cli/src/task_definition.rs`). A running program keeps running through it: the Task
+  Scheduler keeps it as the task's instance (`IgnoreNew` still drops a start, `/end` still ends it).
 - "Open With" and links: `devtab integrate on open-with|url` writes the person's classes
   (`HKCU\Software\Classes`: the ProgID `DevTab.Dev.Open`, `Applications\devtab-open.exe`, `OpenWithProgids` of each
   type, the scheme `devtab`) and `off` removes exactly that, then each key the registration had to create (a type's

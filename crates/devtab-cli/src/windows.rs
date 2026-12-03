@@ -1,23 +1,46 @@
 //! What the command line does its own way on Windows: the Native Messaging host is one manifest in the state
 //! folder (`NativeMessagingHosts\dev.devtab.companion.json`), named to each browser found by a key of the person's
 //! registry (`HKCU\Software\<browser>\NativeMessagingHosts\dev.devtab.companion`, default value: the manifest's
-//! path), written and removed with the system's `reg.exe` — no `HKEY_LOCAL_MACHINE`, no administrator.
+//! path), written and removed with the system's `reg.exe` — no `HKEY_LOCAL_MACHINE`, no administrator. The Task
+//! Scheduler's copy of a task's definition is read with `schtasks.exe`.
 
 use crate::install::{found_browsers, manifest, read_host_config, write_file};
 use crate::run::{Done, Fail, fail, indent, save_host_config};
 use devtab_companion_api::NATIVE_HOST_NAME;
 use devtab_companion_api::layout::{HostConfig, Layout};
-use devtab_companion_api::platform::{NATIVE_HOSTS_DIR, NATIVE_HOSTS_IN_REGISTRY};
+use devtab_companion_api::platform::{NATIVE_HOSTS_DIR, NATIVE_HOSTS_IN_REGISTRY, task_name};
 use std::path::{Path, PathBuf};
 
 /// The exit code of a failure (as `run`'s).
 const EXIT_FAILED: u8 = 1;
 
-/// `reg.exe` of the system (`%SystemRoot%\System32`).
-fn reg_exe() -> PathBuf {
+/// The system's folder of programs, `%SystemRoot%\System32`.
+fn system32() -> PathBuf {
     let root =
         std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    root.join("System32").join("reg.exe")
+    root.join("System32")
+}
+
+/// `reg.exe` of the system.
+fn reg_exe() -> PathBuf {
+    system32().join("reg.exe")
+}
+
+/// Whether the Task Scheduler holds the task of the agent `label` with the definition `wanted` (what this build
+/// writes), compared by what the two set (`task_definition`): its copy (`schtasks /query /xml`) is never the same
+/// text. A copy that cannot be read counts as another definition: registering the task again changes nothing for
+/// its running program (Windows 10 22H2: `schtasks /create /f` leaves a running instance running, and still the
+/// task's — a `/run` meanwhile is dropped, `/end` ends it).
+pub fn task_is(label: &str, wanted: &str) -> bool {
+    std::process::Command::new(system32().join("schtasks.exe"))
+        .args(["/query", "/tn", &task_name(label), "/xml"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|o| {
+            o.status.success()
+                && crate::task_definition::same(&String::from_utf8_lossy(&o.stdout), wanted)
+        })
 }
 
 /// Runs `reg.exe` with `args`, quietly; whether it succeeded.

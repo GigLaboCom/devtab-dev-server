@@ -2006,6 +2006,22 @@ const MENU_BAR_LOADED: (&str, &str, &str) = ("systemd", "is enabled", "is not en
 #[cfg(target_os = "windows")]
 const MENU_BAR_LOADED: (&str, &str, &str) = ("scheduler", "is registered", "is not registered");
 
+/// Whether the registered agent `label` is the one `text` defines (the file `init` or `menubar on` just wrote). On
+/// Windows the Task Scheduler's copy of the task is compared (`windows::task_is`): a task of another build is
+/// registered again, so an older install gets what this build's task does. launchd and systemd are not asked: an
+/// agent loaded there stays as it is.
+fn agent_is(label: &str, text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        crate::windows::task_is(label, text)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (label, text);
+        true
+    }
+}
+
 fn wait_for_companion(layout: &Layout, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
@@ -2053,7 +2069,20 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path);
         end_stop(layout);
         if launchctl_status(layout) == Some(true) {
-            println!("   already loaded in {SERVICE_MANAGER_NAME}");
+            if agent_is(LAUNCHD_LABEL, &plist_text) {
+                println!("   already loaded in {SERVICE_MANAGER_NAME}");
+            } else if run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)? {
+                // A running supervisor keeps running: the task registered again keeps its instance.
+                println!(
+                    "   registered again, its definition was another build's: {}",
+                    loaded_words(&load)
+                );
+            } else {
+                println!(
+                    "   {} failed; `devtab doctor` will say more",
+                    loaded_words(&load)
+                );
+            }
         } else if run_service(uid, ServiceAction::Load, LAUNCHD_LABEL, &plist_path)? {
             println!("   loaded: {}", loaded_words(&load));
         } else {
@@ -2452,8 +2481,20 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     #[cfg(windows)]
     crate::windows::note_app_user_model_ids(&crate::windows::app_user_model_ids_note(layout));
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
+        // A task of another build is registered again first; its running program keeps running until the restart.
+        let again = !agent_is(MENU_BAR_LAUNCHD_LABEL, &text);
+        if again && !run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
+            return Err(fail(EXIT_FAILED, format!("{} failed", loaded_words(&load))));
+        }
         run_service(uid, ServiceAction::Restart, MENU_BAR_LAUNCHD_LABEL, &path)?;
-        println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
+        if again {
+            println!(
+                "   already loaded in {SERVICE_MANAGER_NAME}, registered again (its definition was another \
+                 build's): started again"
+            );
+        } else {
+            println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
+        }
     } else if run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
         println!(
             "   loaded: {}; the icon is in the {MENU_BAR_PLACE}",
