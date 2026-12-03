@@ -507,6 +507,10 @@
   until the next sign-in, `devtab menubar on` or `devtab start`: the program writes `run\menubar-stopped`, and a start
   by the task (`devtab-menubar --from-task`) in that sign-in ends at once, before it draws anything. A program started
   by hand holds `run\menubar.lock`, and the task's start beside it ends at once too.
+- Fixed (Windows): `devtab menubar off` (and `devtab menubar on`, which starts the program again) ended the tray's
+  task, which left its icon in the notification area until the pointer passed over it. The program is now asked to
+  quit first (`devtab-menubar --quit`, through a window of its own, without the companion) and takes its icon away;
+  the task is ended only when it has not quit within 5 seconds.
 - Fixed (Windows): `devtab integrate on` run again (and the copy `init` makes) forgot the keys the first
   registration created, so `off` left them behind: the note `devtab-registry.txt` is carried into the new copy, and a
   registration adds to it.

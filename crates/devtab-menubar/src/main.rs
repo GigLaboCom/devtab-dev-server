@@ -8,6 +8,10 @@
 
 use std::process::ExitCode;
 
+/// How long `--quit` waits for the program it asked to quit (Windows): it quits at its next look, every half second.
+#[cfg(windows)]
+const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// What `--help` prints: how the program is started on this system.
 fn usage() -> String {
     let started = if cfg!(target_os = "macos") {
@@ -21,7 +25,9 @@ fn usage() -> String {
     let windows = if cfg!(windows) {
         "
   --from-task  how its task starts it: then it ends at once while its Quit holds (until the next sign-in, \
-`devtab menubar on` or `devtab start`), or while another one runs"
+`devtab menubar on` or `devtab start`), or while another one runs
+  --quit       ask the running one to quit, as its Quit does but without stopping the companion (`devtab menubar \
+off`), and wait for it up to 5 seconds: exit code 0 it quit, 1 none was running, 3 it still runs"
     } else {
         ""
     };
@@ -47,7 +53,7 @@ fn main() -> ExitCode {
     );
     let mut settings = false;
     #[cfg(windows)]
-    let mut from_task = false;
+    let (mut from_task, mut quit) = (false, false);
     // Older systems pass a process serial number (`-psn_…`) to a program Launch Services starts.
     for arg in std::env::args_os()
         .skip(1)
@@ -62,12 +68,26 @@ fn main() -> ExitCode {
             from_task = true;
             continue;
         }
+        #[cfg(windows)]
+        if arg == "--quit" {
+            quit = true;
+            continue;
+        }
         if arg == "-h" || arg == "--help" {
             println!("{}", usage());
             return ExitCode::SUCCESS;
         }
         eprintln!("{}", usage());
         return ExitCode::from(2);
+    }
+    #[cfg(windows)]
+    if quit {
+        use devtab_menubar::win32::{Asked, ask_to_quit};
+        return match ask_to_quit(QUIT_WAIT) {
+            Asked::Quit => ExitCode::SUCCESS,
+            Asked::NoneRunning => ExitCode::from(1),
+            Asked::StillRunning => ExitCode::from(3),
+        };
     }
     let Some(layout) = layout else {
         eprintln!("devtab-menubar: HOME is not set to an absolute path");

@@ -28,7 +28,8 @@
 //! `app::picker`); on macOS the notifications, the about panel and the logs folder are `cocoa`'s for both.
 
 // `unsafe` is denied here and allowed only in `cocoa` (macOS: the application's event loop and its notifications)
-// and `win32` (Windows: the foreground, the icons' size, stderr, the sign-in a Quit names).
+// and `win32` (Windows: the foreground, the icons' size, stderr, the sign-in a Quit names, the window that asks the
+// program to quit).
 #![deny(unsafe_code)]
 
 #[cfg(feature = "gpui")]

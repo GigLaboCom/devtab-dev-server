@@ -7,9 +7,10 @@
      drawing anything, until `devtab menubar on`, `devtab start` or the next sign-in (Layout::menu_bar_stop_marker);
      while a program started by hand runs, it holds run\menubar.lock, and the task's start ends at once too. Written
      by `devtab menubar on` (a step of `devtab init`) and registered with `schtasks /create /xml`, again when the Task
-     Scheduler's copy is another build's; removed by `devtab menubar off`. Started before the taskbar, the program adds
-     its icon when the taskbar comes. No XML declaration: schtasks reads a file without one as UTF-8, and refuses one
-     that declares UTF-8. -->
+     Scheduler's copy is another build's; removed by `devtab menubar off`, which first asks the program to quit (its
+     option `quit`) so that its icon goes with it. Started before the taskbar, the program adds its icon when the
+     taskbar comes. No XML declaration: schtasks reads a file without one as UTF-8, and refuses one that declares
+     UTF-8. -->
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>DevTab.Dev companion's tray icon (devtab-menubar)</Description>

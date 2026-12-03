@@ -354,7 +354,8 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// One look: quits after Quit (`true`), posts the notifications waiting, redraws the menu when it changed.
+/// One look: quits after Quit or when asked from outside (`true`; Windows: `devtab menubar off`), posts the
+/// notifications waiting, redraws the menu when it changed.
 fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx: &App) -> bool {
     let (link, notices, quit) = {
         let mut shared = worker::lock(shared);
@@ -364,7 +365,9 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
             shared.quit,
         )
     };
-    if quit {
+    if quit || system::asked_to_quit() {
+        // The icon goes now, by the program: not left for the shell to notice once the process is gone.
+        bar.tray = None;
         return true;
     }
     for notice in &notices {

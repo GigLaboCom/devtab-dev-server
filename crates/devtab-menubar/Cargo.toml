@@ -61,8 +61,9 @@ tray-icon = { workspace = true, optional = true }
 muda = { workspace = true, optional = true }
 
 # Windows: letting the browser take the foreground after the window to choose a file, the size of the notification
-# area's icons, the program's stderr into its log when the Task Scheduler starts it without a console, and the sign-in
-# its Quit names (src/win32.rs, the program's one module with `unsafe` there).
+# area's icons, the program's stderr into its log when the Task Scheduler starts it without a console, the sign-in its
+# Quit names and the window `devtab menubar off` asks it to quit through (src/win32.rs, the program's one module with
+# `unsafe` there).
 # macOS: the application's event loop of the alternative, the system's notifications, the window to choose a file and
 # the yields of activation (src/cocoa.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

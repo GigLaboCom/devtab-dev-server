@@ -28,6 +28,12 @@ pub fn application() -> gpui::Application {
 /// Once the loop runs: nothing on macOS, where the bundle names the program.
 pub fn started(_cx: &mut App) {}
 
+/// Whether something outside asked the program to quit: never here (`devtab menubar off` boots its launchd agent
+/// out, whose signal ends the program).
+pub fn asked_to_quit() -> bool {
+    false
+}
+
 /// The system's notifications, from the application bundle (`None` run bare: they are printed then).
 pub struct Notifier(cocoa::Notifier);
 

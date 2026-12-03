@@ -26,6 +26,38 @@ fn reg_exe() -> PathBuf {
     system32().join("reg.exe")
 }
 
+/// What `devtab-menubar --quit` answered (its exit code).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuBarQuit {
+    /// It quit, its icon with it (0).
+    Quit,
+    /// None of this build was running (1); an older build has nothing to ask, and may still run.
+    NoneRunning,
+    /// One still runs after the program's wait (3).
+    StillRunning,
+    /// The program could not be run, or does not know `--quit` (an older build).
+    NotAsked,
+}
+
+/// Asks the tray program that runs to quit, as its Quit does but without stopping the companion: `program --quit`
+/// closes the program's own message-only window and waits for the process, a few seconds at most. Its icon goes with
+/// it; the Task Scheduler's `/end` would leave the icon in the notification area until the pointer passes over it.
+/// `devtab menubar off` and `devtab menubar on` ask before they end the task, which stays the fallback.
+pub fn quit_menu_bar(program: &Path) -> MenuBarQuit {
+    let status = std::process::Command::new(program)
+        .arg("--quit")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    match status.ok().and_then(|s| s.code()) {
+        Some(0) => MenuBarQuit::Quit,
+        Some(1) => MenuBarQuit::NoneRunning,
+        Some(3) => MenuBarQuit::StillRunning,
+        _ => MenuBarQuit::NotAsked,
+    }
+}
+
 /// Whether the Task Scheduler holds the task of the agent `label` with the definition `wanted` (what this build
 /// writes), compared by what the two set (`task_definition`): its copy (`schtasks /query /xml`) is never the same
 /// text. A copy that cannot be read counts as another definition: registering the task again changes nothing for

@@ -167,6 +167,7 @@ The same program, `devtab-menubar`, with the same menu, Settings window and shor
 | About | the program's own small window | the same |
 | Notifications | the desktop's notifications, as "DevTab.Dev" (GNOME lists them under "Unknown": it names a sender only from an installed desktop entry) | toasts, as "DevTab.Dev"; Windows keeps that name in `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar`, written the first time, removed by `devtab menubar off` (with `AppUserModelId` itself when no program had a name there before and none has now) |
 | At login | the systemd user unit `~/.config/systemd/user/dev.devtab.menubar.service`, with the graphical session | the task `\DevTab.Dev\dev.devtab.menubar` of the Task Scheduler, at sign-in, and every minute while the program is not running (back within a minute after a crash; not after its Quit, until the next sign-in); its stderr goes to `logs\devtab-menubar.stderr.log` |
+| `devtab menubar off` | stops the unit | asks the program to quit first (`devtab-menubar --quit`), so that its icon goes at once, then deletes the task |
 | Its settings file | `~/.local/share/devtab/menubar.toml` | `%LOCALAPPDATA%\DevTab.Dev\menubar.toml` |
 
 The tray's menu shows no shortcut beside Open File and New Scratch… on Linux (the StatusNotifierItem's menu does not

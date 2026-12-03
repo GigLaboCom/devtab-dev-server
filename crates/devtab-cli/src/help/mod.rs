@@ -1762,7 +1762,8 @@ Writes the agent dev.devtab.menubar for the menu bar program (in the state folde
 on macOS inside DevTab.Dev Companion.app in bin/helpers.noindex/) and has the system's service manager start it now, \
 at every login, and again if it fails — not after its own Quit. When it is there already, it is started again, so \
 that a newly installed one takes over (on Windows its task is registered again first when the one there is another \
-build's). After its Quit it is started again. `devtab init` does this as its second step.
+build's, and the running program is asked to quit, its icon with it, before the task is ended). After its Quit it \
+is started again. `devtab init` does this as its second step.
 
 What changes on this machine:
   macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl bootstrap`)
@@ -1790,7 +1791,8 @@ pub const MENUBAR_OFF_ABOUT: &str = "Take the companion's icon out of the menu b
 pub const MENUBAR_OFF_LONG: &str = "\
 Unloads the agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it does not start at \
 the next login: launchd's agent on macOS, the systemd user unit on Linux, the Task Scheduler's task on Windows (and \
-there the name its notifications came under). The companion itself keeps running; its notifications then wait unshown (`devtab journal` \
+there the name its notifications came under). On Windows the program is asked to quit first (`devtab-menubar \
+--quit`), so that its icon goes with it; the task is ended when it has not quit within 5 seconds. The companion itself keeps running; its notifications then wait unshown (`devtab journal` \
 lists them as browser.notify). Running `devtab init` again turns the icon back on unless you pass --no-menubar.
 
 What changes on this machine: the agent's file is removed (macOS: ~/Library/LaunchAgents/dev.devtab.menubar.plist; \

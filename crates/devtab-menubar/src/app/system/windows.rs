@@ -1,6 +1,6 @@
 //! Windows: GPUI's application, the icon in the notification area (`tray-icon`, the shell's `Shell_NotifyIcon`), the
 //! shortcuts through `RegisterHotKey` (`global-hotkey`), both on the main thread, whose messages GPUI's loop
-//! dispatches; the few calls neither makes are `win32`'s.
+//! dispatches; the few calls neither makes are `win32`'s, the window that asks the program to quit among them.
 
 use crate::win32;
 use devtab_companion_api::menubar::Hotkey;
@@ -45,9 +45,21 @@ pub fn application() -> gpui::Application {
     gpui_platform::application()
 }
 
-/// Once the loop runs: the identity the notifications come under.
+/// Once the loop runs: the identity the notifications come under, and the window `devtab menubar off` closes to make
+/// the program quit (`win32::listen_for_quit`).
 pub fn started(cx: &mut App) {
     cx.set_app_identity(APP_ID, "DevTab.Dev");
+    if !win32::listen_for_quit() {
+        crate::say!(
+            "devtab-menubar: the window that asks the program to quit could not be made: `devtab menubar off` will \
+             end it, its icon left until the pointer passes over it"
+        );
+    }
+}
+
+/// Whether `devtab menubar off` (`devtab-menubar --quit`) asked the program to quit.
+pub fn asked_to_quit() -> bool {
+    win32::asked_to_quit()
 }
 
 /// Which of [`SIDES`] to draw for the system's small-icon size: the smallest at least that large (the shell

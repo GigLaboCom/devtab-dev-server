@@ -2516,7 +2516,17 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
         if again && !run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
             return Err(fail(EXIT_FAILED, format!("{} failed", loaded_words(&load))));
         }
-        run_service(uid, ServiceAction::Restart, MENU_BAR_LAUNCHD_LABEL, &path)?;
+        // Windows: the running program quits first, its icon with it; the task is ended only when it did not.
+        #[cfg(windows)]
+        let quit = crate::windows::quit_menu_bar(&program) == crate::windows::MenuBarQuit::Quit;
+        #[cfg(not(windows))]
+        let quit = false;
+        let action = if quit {
+            ServiceAction::Start
+        } else {
+            ServiceAction::Restart
+        };
+        run_service(uid, action, MENU_BAR_LAUNCHD_LABEL, &path)?;
         if again {
             println!(
                 "   already loaded in {SERVICE_MANAGER_NAME}, registered again (its definition was another \
@@ -2567,6 +2577,10 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
         return Ok(());
     }
     if dry_run {
+        #[cfg(windows)]
+        if let Some(program) = menu_bar_program(layout) {
+            println!("would run: {} --quit", layout.display(&program));
+        }
         if loaded {
             println!("would run: {target}");
         }
@@ -2574,6 +2588,14 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
             println!("would remove {}", layout.display(&path));
         }
         return Ok(());
+    }
+    // Windows: the program quits first, its icon with it (`/end` would leave the icon until the pointer passes over
+    // it); ending the task stays the fallback.
+    #[cfg(windows)]
+    if let Some(program) = menu_bar_program(layout)
+        && crate::windows::quit_menu_bar(&program) == crate::windows::MenuBarQuit::StillRunning
+    {
+        println!("The menu bar program did not quit within 5 seconds: it is ended.");
     }
     end_menu_bar_quit(layout);
     if loaded && !run_service(uid, ServiceAction::Unload, MENU_BAR_LAUNCHD_LABEL, &path)? {
