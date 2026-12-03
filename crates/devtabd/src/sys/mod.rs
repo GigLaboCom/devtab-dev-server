@@ -53,6 +53,8 @@ use windows as imp;
 
 #[cfg(target_os = "windows")]
 mod mailbox;
+#[cfg(target_os = "linux")]
+pub use linux::started_by_service_manager;
 #[cfg(target_os = "windows")]
 pub use windows::{attach_console, started_by_service_manager, stderr_to_log};
 

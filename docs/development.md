@@ -176,7 +176,14 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   supervisor's process is asked whether its program is still the file it started (`platform::program_replaced`: an
   install always writes a new file, and `/proc/<pid>/exe` then names the old one with ` (deleted)` after it), so a
   replaced program is started again whatever its build (`systemctl --user start`; `restart` when it does not stop),
-  and one in place is left alone, as is a companion started from a terminal. On Windows the build is not read yet. A
+  and one in place is left alone, as is a companion started from a terminal. On Linux "started by `systemd --user`"
+  (`status.started_by`) means that the supervisor runs in the cgroup of the companion's unit (`/proc/self/cgroup`,
+  `…/dev.devtab.companion.service`): a process keeps its cgroup when its parent ends, so a companion started from a
+  terminal stays in the terminal's even once the person's `systemd --user` took the orphan in (its parent is then
+  named `systemd`, which was the sign before). The environment is not asked: systemd's variables reach what its
+  units start unless a program takes them out (`$MANAGERPID` a terminal the desktop started, `$SYSTEMD_EXEC_PID` the
+  shells of GNOME Terminal). The tests' stand-in tells a debug `devtabd` its cgroup with `DEVTAB_CGROUP`. On Windows
+  the build is not read yet. A
   connected page's relay starts the agent as soon as the companion is gone (`devtab-host`'s kickstart): a
   process that answers instead of the stopped one counts as stopped, it is the installed build already.
   `packaging/install-dev.sh` starts a companion that runs on macOS again after it replaced the programs (`devtab stop`,

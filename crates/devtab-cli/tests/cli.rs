@@ -71,12 +71,18 @@ impl Home {
         );
         // On Linux the same stand-in as `systemctl --user`: `enable --now` loads (the companion's unit starts the
         // program its `ExecStart=` names), `start` of the loaded unit starts it when it does not run, `disable --now`
-        // unloads, `is-enabled` answers whether one is loaded. The program runs under a process named `systemd`, as
-        // under `systemd --user` (the supervisor says the service manager started it), which notes its pid.
+        // unloads, `is-enabled` answers whether one is loaded. The program runs under a process that notes its pid,
+        // and is told (`DEVTAB_CGROUP`, read by a debug build) that it is in the cgroup of the companion's unit, as
+        // under `systemd --user`: the supervisor says the service manager started it, however the test runs.
         #[cfg(target_os = "linux")]
         let stand_in = {
-            let manager = dir.join("manager/systemd");
+            let manager = dir.join("manager/service");
             std::fs::create_dir_all(manager.parent().unwrap()).unwrap();
+            std::fs::write(
+                dir.join("manager/cgroup"),
+                "0::/user.slice/user-1000.slice/user@1000.service/app.slice/dev.devtab.companion.service\n",
+            )
+            .unwrap();
             std::fs::write(
                 &manager,
                 format!(
@@ -87,11 +93,12 @@ impl Home {
             .unwrap();
             std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o755)).unwrap();
             let run = format!(
-                "HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{manager}' \"$(sed -n 's/^ExecStart=\"\\(.*\\)\"$/\\1/p' '{unit}')\" >/dev/null 2>&1 &",
+                "HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' DEVTAB_CGROUP='{cgroup}' nohup '{manager}' \"$(sed -n 's/^ExecStart=\"\\(.*\\)\"$/\\1/p' '{unit}')\" >/dev/null 2>&1 &",
                 home = dir.join("home").display(),
                 shell = shell.display(),
                 apps = dir.join("Applications").display(),
                 manager = manager.display(),
+                cgroup = dir.join("manager/cgroup").display(),
                 unit = dir
                     .join("home/.config/systemd/user/dev.devtab.companion.service")
                     .display(),
@@ -584,6 +591,106 @@ fn init_starts_again_a_running_companion_whose_program_an_install_replaced() {
         "{again}"
     );
     assert_eq!((started(&h), running(&h).0), (1, after));
+}
+
+/// Linux: a companion started from a terminal is the person's, whatever its parent is named — the person's
+/// `systemd --user` takes in a terminal's orphans, and its name is `systemd` too. Only the cgroup of the companion's
+/// unit says the service manager started it; `init` leaves this one alone, also once an install replaced its program.
+#[cfg(target_os = "linux")]
+#[test]
+fn init_leaves_a_companion_from_a_terminal_alone_whatever_its_parent_is_named() {
+    let h = Home::new("init-terminal");
+    let installed = h.state().join("bin/devtabd");
+    let install = || {
+        let _ = std::fs::remove_file(&installed);
+        std::fs::hard_link(
+            Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd"),
+            &installed,
+        )
+        .unwrap();
+    };
+    install();
+    let first = h.devtab(&["init", "--yes", "--no-menubar"], &h.home());
+    assert!(
+        text(&first).contains("the companion answers"),
+        "{}",
+        text(&first)
+    );
+    assert!(h.devtab(&["stop"], &h.home()).status.success());
+    // From a terminal's scope (`DEVTAB_CGROUP`, as a debug build reads it), under a process named `systemd`.
+    let terminal = h.dir.join("terminal");
+    std::fs::create_dir_all(&terminal).unwrap();
+    let parent = terminal.join("systemd");
+    std::fs::write(&parent, "#!/bin/sh\n\"$1\"\n").unwrap();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cgroup = terminal.join("cgroup");
+    std::fs::write(
+        &cgroup,
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice/vte-spawn-1.scope\n",
+    )
+    .unwrap();
+    let mut shell = Command::new(&parent)
+        .arg(&installed)
+        .env_clear()
+        .env("HOME", h.home())
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", h.dir.join("bin").display()),
+        )
+        .env("SHELL", h.dir.join("bin/fake-shell"))
+        .env("DEVTAB_APPLICATIONS", h.dir.join("Applications"))
+        .env("DEVTAB_CGROUP", &cgroup)
+        .spawn()
+        .unwrap();
+    // It answers once its sockets are up (at most 30 seconds).
+    let status = (0..300)
+        .find_map(|_| {
+            let out = h.devtab(&["status"], &h.home());
+            if out.status.success() {
+                return Some(text(&out));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            None
+        })
+        .expect("the companion from the terminal answers");
+    let pid: u32 = status
+        .split("(pid ")
+        .nth(1)
+        .and_then(|t| t.split(',').next())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(status.contains(", started by terminal)"), "{status}");
+    let fields = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let parent = fields
+        .rsplit(") ")
+        .next()
+        .unwrap()
+        .split(' ')
+        .nth(1)
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(format!("/proc/{parent}/comm")).unwrap(),
+        "systemd\n"
+    );
+    // An install under it, then init: nothing is stopped or started.
+    install();
+    let again = h.devtab(&["init", "--yes", "--no-menubar"], &h.home());
+    let t = text(&again);
+    assert!(again.status.success(), "{t}");
+    assert!(t.contains("already loaded in systemd --user\n"), "{t}");
+    let start = &h.commands(ServiceAction::Start)[0];
+    assert_eq!(
+        h.launchctl_calls().lines().filter(|l| l == start).count(),
+        0
+    );
+    let now = text(&h.devtab(&["status"], &h.home()));
+    assert!(
+        now.contains(&format!("(pid {pid}, started by terminal)")),
+        "{now}"
+    );
+    assert!(h.devtab(&["stop"], &h.home()).status.success());
+    let _ = shell.wait();
 }
 
 #[test]

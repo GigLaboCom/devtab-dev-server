@@ -327,7 +327,9 @@ pub struct LogShown {
 pub struct Status {
     pub companion: String,
     pub pid: u32,
-    /// `launchd` when launchd is the parent, otherwise `terminal`.
+    /// The service manager's name (`platform::SERVICE_MANAGER_NAME`) when it started the supervisor, otherwise
+    /// `terminal`: on macOS launchd is its parent; on Linux it runs in the cgroup of the companion's unit (a
+    /// terminal's orphan that `systemd --user` took in is not); on Windows its parent is the Task Scheduler's host.
     pub started_by: String,
     pub server_state: String,
     pub server_version: Option<String>,
