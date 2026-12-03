@@ -213,17 +213,48 @@ pub fn app_user_model_id_key() -> String {
     )
 }
 
-/// `devtab menubar off` on Windows: removes that key, when it is there.
-pub fn remove_app_user_model_id(dry_run: bool) {
+/// The key above it, where Windows keeps the notification names of every program that registered one.
+const APP_USER_MODEL_IDS: &str = r"HKCU\Software\Classes\AppUserModelId";
+
+/// The file that says `devtab menubar on` found no [`APP_USER_MODEL_IDS`] key, next to the menu bar program's task
+/// definition: the program makes that key with its own, so `off` removes it too once it is left empty.
+pub fn app_user_model_ids_note(layout: &Layout) -> PathBuf {
+    layout.menu_bar_agent_plist().with_file_name(format!(
+        "{}.registry.txt",
+        devtab_companion_api::MENU_BAR_LAUNCHD_LABEL
+    ))
+}
+
+/// `devtab menubar on` on Windows: notes that no program has a notification name yet (no [`APP_USER_MODEL_IDS`]).
+pub fn note_app_user_model_ids(note: &Path) {
+    if !note.exists() && !reg(&["query", APP_USER_MODEL_IDS]).unwrap_or(true) {
+        let _ = std::fs::write(note, format!("{APP_USER_MODEL_IDS}\n"));
+    }
+}
+
+/// `devtab menubar off` on Windows: removes that key, when it is there, then [`APP_USER_MODEL_IDS`] when `on` noted
+/// that it was not there before and it holds nothing now (another program's name keeps it).
+pub fn remove_app_user_model_id(dry_run: bool, note: &Path) {
     let key = app_user_model_id_key();
-    if !reg(&["query", &key]).unwrap_or(false) {
+    if reg(&["query", &key]).unwrap_or(false) {
+        if dry_run {
+            println!("would run: reg delete \"{key}\" /f");
+        } else if reg(&["delete", &key, "/f"]).unwrap_or(false) {
+            println!("removed {key}");
+        }
+    }
+    let noted = std::fs::read_to_string(note).unwrap_or_default();
+    if !noted.lines().any(|l| l.trim() == APP_USER_MODEL_IDS) {
         return;
     }
     if dry_run {
-        println!("would run: reg delete \"{key}\" /f");
-    } else if reg(&["delete", &key, "/f"]).unwrap_or(false) {
-        println!("removed {key}");
+        println!("would run: reg delete \"{APP_USER_MODEL_IDS}\" /f, if it is left empty");
+        return;
     }
+    if is_empty(APP_USER_MODEL_IDS) && reg(&["delete", APP_USER_MODEL_IDS, "/f"]).unwrap_or(false) {
+        println!("removed {APP_USER_MODEL_IDS}, left empty");
+    }
+    let _ = std::fs::remove_file(note);
 }
 
 #[cfg(test)]
@@ -286,6 +317,13 @@ mod tests {
         assert_eq!(
             app_user_model_id_key(),
             r"HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar"
+        );
+        assert!(app_user_model_id_key().starts_with(APP_USER_MODEL_IDS));
+        // The note that the key above was not there sits with the task's definition, which the uninstall removes.
+        let layout = Layout::for_home(Path::new(r"C:\h\a"));
+        assert_eq!(
+            app_user_model_ids_note(&layout).parent(),
+            layout.menu_bar_agent_plist().parent()
         );
     }
 }

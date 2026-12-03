@@ -2447,6 +2447,10 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     println!("   wrote {}", layout.display(&path));
     // launchd would create the file of the program's stderr world-readable; `devtab doctor` names such a log.
     let _ = prepare_menu_bar_stderr_log(layout);
+    // Before the program runs: it makes the key of its notifications' name, and the one above it when no program
+    // had a name there.
+    #[cfg(windows)]
+    crate::windows::note_app_user_model_ids(&crate::windows::app_user_model_ids_note(layout));
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
         run_service(uid, ServiceAction::Restart, MENU_BAR_LAUNCHD_LABEL, &path)?;
         println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
@@ -2483,7 +2487,10 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
     let loaded = launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true);
     let there = path.is_file();
     #[cfg(windows)]
-    crate::windows::remove_app_user_model_id(dry_run);
+    crate::windows::remove_app_user_model_id(
+        dry_run,
+        &crate::windows::app_user_model_ids_note(layout),
+    );
     if !loaded && !there {
         println!("The menu bar program is off already.");
         return Ok(());

@@ -492,3 +492,5 @@
   `\DevTab.Dev` once no task is left in it. Nothing that holds anything, or that was there before, is deleted.
 - Fixed (Windows): `devtab menubar off` deleted the task but left the program running, its icon in the notification
   area (and `devtab-menubar.exe` in use, so the uninstall could not delete it): the task's program is ended first.
+  It also removes `HKCU\Software\Classes\AppUserModelId` when the program made it for its notifications' name (no
+  program had one there when `devtab menubar on` ran) and it is left empty.
