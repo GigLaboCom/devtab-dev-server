@@ -2120,13 +2120,13 @@ fn load_companion(layout: &Layout, uid: u32, path: &Path, text: &str) -> Done {
     let load = service_line(layout, uid, ServiceAction::Load, LAUNCHD_LABEL, path);
     let loaded = launchctl_status(layout) == Some(true);
     if loaded && agent_is(LAUNCHD_LABEL, text) {
-        // Windows: a companion stopped before an update (`devtab stop`, which install-dev.ps1 needs) or by the tray's
-        // Quit is started now, as step 1 says, not at the task's next minute: the helpers are compared only once it
-        // answers.
-        #[cfg(windows)]
+        // Windows, macOS: a companion stopped before an update (`devtab stop`, which install-dev.ps1 needs) or by the
+        // menu bar's Quit is started now, as step 1 says (on Windows not at the task's next minute; launchd starts
+        // one that stopped on purpose only when asked): the helpers are compared only once it answers.
+        #[cfg(any(windows, target_os = "macos"))]
         let started = admin(layout, &AdminRequest::Status).is_err()
             && run_service(uid, ServiceAction::Start, LAUNCHD_LABEL, Path::new(""))?;
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let started = false;
         let started = if started { ": started" } else { "" };
         println!("   already loaded in {SERVICE_MANAGER_NAME}{started}");
