@@ -109,8 +109,10 @@ sudo apt install pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
 
 It links `libxcb`, `libxcb-xkb`, `libxkbcommon` and `libxkbcommon-x11`, and loads Wayland, fontconfig and Vulkan (or
 OpenGL) when it runs. GTK and the AppIndicator libraries are not needed: the tray is the pure-Rust StatusNotifierItem.
-`packaging/install-dev.sh --no-menubar` installs the companion without it. For arm64 on an x86_64 machine: the Rust target
-`aarch64-unknown-linux-gnu` and a cross C compiler and linker (Debian/Ubuntu: `gcc-aarch64-linux-gnu`), then
+`packaging/install-dev.sh --no-menubar` installs the companion without it, and takes away the tray program an earlier
+install put in `bin/` (`devtab menubar off`: its unit; one started by hand is ended; then the file). For arm64 on an
+x86_64 machine: the Rust target `aarch64-unknown-linux-gnu` and a cross C compiler and linker (Debian/Ubuntu:
+`gcc-aarch64-linux-gnu`), then
 
 ```sh
 CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
