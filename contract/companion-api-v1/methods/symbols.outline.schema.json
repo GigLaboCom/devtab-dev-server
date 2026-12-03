@@ -1,0 +1,194 @@
+{
+  "method": "symbols.outline",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Parameters naming a path in a project.",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "path"
+    ],
+    "title": "PathParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "OutlineItem": {
+        "additionalProperties": false,
+        "description": "One node of `symbols.outline`.",
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/$defs/OutlineItem"
+            },
+            "type": "array"
+          },
+          "detail": {
+            "description": "What the server adds to the name (a signature), when it gives something.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/$defs/SymbolKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "range": {
+            "$ref": "#/$defs/TextRange",
+            "description": "The whole declaration."
+          },
+          "selectionRange": {
+            "$ref": "#/$defs/TextRange",
+            "description": "Its name: where a jump lands."
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Visibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "range",
+          "selectionRange",
+          "children"
+        ],
+        "type": "object"
+      },
+      "SymbolKind": {
+        "description": "The kind of a declaration, as the server's index names it.",
+        "oneOf": [
+          {
+            "enum": [
+              "file",
+              "module",
+              "namespace",
+              "package",
+              "class",
+              "interface",
+              "struct",
+              "enum",
+              "enum-member",
+              "trait",
+              "function",
+              "method",
+              "constructor",
+              "field",
+              "property",
+              "variable",
+              "constant",
+              "type-parameter",
+              "type-alias",
+              "macro",
+              "event",
+              "operator",
+              "key"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Any kind this companion does not know.",
+            "type": "string"
+          }
+        ]
+      },
+      "TextPos": {
+        "additionalProperties": false,
+        "description": "A place in a text: 0-based line, column in UTF-16 code units (as `search.start` counts them).",
+        "properties": {
+          "col": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "line": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "line",
+          "col"
+        ],
+        "type": "object"
+      },
+      "TextRange": {
+        "additionalProperties": false,
+        "description": "A half-open range `[start, end)` of a text.",
+        "properties": {
+          "end": {
+            "$ref": "#/$defs/TextPos"
+          },
+          "start": {
+            "$ref": "#/$defs/TextPos"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "type": "object"
+      },
+      "Visibility": {
+        "description": "The visibility a declaration spells out (or its language's convention), when the outline knows it.",
+        "oneOf": [
+          {
+            "enum": [
+              "public",
+              "protected",
+              "private"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "package",
+            "description": "Package, module or assembly scope (Java's default, `internal`, `pub(crate)`, Go's unexported).",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`symbols.outline` result: the declarations of one file, as a tree, from its syntax (no language server runs).\nEmpty for a file with a secret's name, a file the server finds too large to parse and a language it does not\nparse.",
+    "properties": {
+      "complete": {
+        "description": "Nothing was cut at `maxOutlineItems` nodes.",
+        "type": "boolean"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/$defs/OutlineItem"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "items",
+      "complete"
+    ],
+    "title": "SymbolsOutline",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "The declarations of one file as a tree, from its syntax (no language server runs); the path rules and refusals of `file.read`; empty for a secret file."
+}

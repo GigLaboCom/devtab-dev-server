@@ -244,6 +244,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxOutlineItems": {
+            "description": "Most nodes of one `symbols.outline` answer, all levels together (`complete: false` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxPathBytes": {
             "description": "Longest path, in bytes.",
             "format": "uint64",
@@ -312,6 +318,18 @@
           },
           "maxSegmentBytes": {
             "description": "Longest path segment, in bytes.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxSymbolItems": {
+            "description": "Most items of one `symbols.find` answer (and the largest `limit` it takes).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxSymbolNameChars": {
+            "description": "Longest `name` of `symbols.find`, in characters.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -426,6 +444,7 @@
           "maxHookOutputBytes",
           "maxHookStreamBytes",
           "maxOpenFiles",
+          "maxOutlineItems",
           "maxPathBytes",
           "maxPendingOpens",
           "maxRequestBytes",
@@ -438,6 +457,8 @@
           "maxSearchBytes",
           "maxSearchMatches",
           "maxSegmentBytes",
+          "maxSymbolItems",
+          "maxSymbolNameChars",
           "maxTextBytes",
           "maxTreeEntries",
           "minFetchIntervalMs",

@@ -462,6 +462,138 @@ pub struct CompletionPaths {
     pub complete: bool,
 }
 
+/// `symbols.find` parameters: where a name is declared, from the server's index of the project (parsed out of its
+/// files; nothing of the project runs). Navigation by name (D64): the index knows no types.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SymbolsFindParams {
+    pub project: ProjectId,
+    /// The name: up to `maxSymbolNameChars` characters, letters, digits, `_`, `$` or `-`, after at most one leading
+    /// `.` or `#` (a CSS class `.card`, an id `#top`).
+    pub name: String,
+    /// Only declarations whose name equals `name`, case and all (the default); `false` gives what the server's fuzzy
+    /// search found, best first.
+    #[serde(default)]
+    pub exact: Option<bool>,
+    /// Only these kinds; every kind when absent.
+    #[serde(default)]
+    #[schemars(length(min = 1))]
+    pub kinds: Option<Vec<SymbolKind>>,
+    /// At most `maxSymbolItems`; 50 when absent.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// A place in a text: 0-based line, column in UTF-16 code units (as `search.start` counts them).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextPos {
+    pub line: u32,
+    pub col: u32,
+}
+
+/// A half-open range `[start, end)` of a text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextRange {
+    pub start: TextPos,
+    pub end: TextPos,
+}
+
+/// One declaration of `symbols.find`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SymbolItem {
+    pub name: String,
+    pub kind: SymbolKind,
+    /// The class, module or type it is declared in, when the index knows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+    /// The file it is declared in, relative to the root.
+    pub path: RelPath,
+    /// Its name in that file: where a jump lands.
+    pub range: TextRange,
+}
+
+/// `symbols.find` result: every declaration found, in the server's order. Never one outside the root, under `.git`
+/// or in a file with a secret's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SymbolsFound {
+    pub items: Vec<SymbolItem>,
+    /// The server still builds the index: the name may be found later (`symbols.changed` tells when it is built).
+    pub indexing: bool,
+    /// Every match is here: the index is built, the server gave fewer than the companion asked for and nothing was
+    /// cut at `limit`.
+    pub complete: bool,
+}
+
+/// The visibility a declaration spells out (or its language's convention), when the outline knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Visibility {
+    Public,
+    Protected,
+    /// Package, module or assembly scope (Java's default, `internal`, `pub(crate)`, Go's unexported).
+    Package,
+    Private,
+}
+
+impl Visibility {
+    /// From the server's word; `None` for any other.
+    pub fn from_server(word: &str) -> Option<Self> {
+        match word {
+            "public" => Some(Self::Public),
+            "protected" => Some(Self::Protected),
+            "package" => Some(Self::Package),
+            "private" => Some(Self::Private),
+            _ => None,
+        }
+    }
+}
+
+/// One node of `symbols.outline`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OutlineItem {
+    pub name: String,
+    pub kind: SymbolKind,
+    /// What the server adds to the name (a signature), when it gives something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The whole declaration.
+    pub range: TextRange,
+    /// Its name: where a jump lands.
+    pub selection_range: TextRange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<Visibility>,
+    pub children: Vec<OutlineItem>,
+}
+
+/// `symbols.outline` result: the declarations of one file, as a tree, from its syntax (no language server runs).
+/// Empty for a file with a secret's name, a file the server finds too large to parse and a language it does not
+/// parse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SymbolsOutline {
+    pub items: Vec<OutlineItem>,
+    /// Nothing was cut at `maxOutlineItems` nodes.
+    pub complete: bool,
+}
+
+/// `symbols.status` result, and the data of the event `symbols.changed`: the state of the server's index of the
+/// project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SymbolsStatus {
+    /// The index is still being built (first scan, or files changed on disk being parsed again).
+    pub indexing: bool,
+    /// Files in the index.
+    pub files: u32,
+    /// Declarations in the index.
+    pub symbols: u32,
+}
+
 /// `search.start` parameters. The scope is always the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

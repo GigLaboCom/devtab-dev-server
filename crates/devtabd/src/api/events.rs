@@ -1,7 +1,7 @@
 //! Events (§4.7): `events.subscribe` / `events.unsubscribe`, and the translation of the server's notifications.
-//! Only `fsChanged` and `vcsChanged` are forwarded; paths become project-relative and those outside the root or
-//! under `.git` are dropped. Everything else the server sends (`indexState`, `task`, `projectTrustChanged`, …)
-//! stays inside the supervisor. Each `fsChanged` batch is also queued for the history's top-up
+//! Only `fsChanged`, `vcsChanged` and `indexState` (as `symbols.changed`, its counts only) are forwarded; paths
+//! become project-relative and those outside the root or under `.git` are dropped. Everything else the server sends
+//! (`task`, `projectTrustChanged`, …) stays inside the supervisor. Each `fsChanged` batch is also queued for the history's top-up
 //! (`snapshots::topup`); `history.gap` comes from the reconciliation (`snapshots::reconcile`).
 
 use super::{Call, params, to_value};
@@ -75,6 +75,13 @@ pub fn on_server_event(sup: &Supervisor, window: Option<&str>, event: &Value) {
             }
         }
         Some("vcsChanged") => sup.hub.publish(project, "git.changed", json!({})),
+        Some("indexState") => {
+            if let Some(data) =
+                super::symbols::changed(event).and_then(|s| serde_json::to_value(s).ok())
+            {
+                sup.hub.publish(project, "symbols.changed", data);
+            }
+        }
         _ => {}
     }
 }

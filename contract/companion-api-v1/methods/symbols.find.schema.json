@@ -1,0 +1,235 @@
+{
+  "method": "symbols.find",
+  "params": {
+    "$defs": {
+      "SymbolKind": {
+        "description": "The kind of a declaration, as the server's index names it.",
+        "oneOf": [
+          {
+            "enum": [
+              "file",
+              "module",
+              "namespace",
+              "package",
+              "class",
+              "interface",
+              "struct",
+              "enum",
+              "enum-member",
+              "trait",
+              "function",
+              "method",
+              "constructor",
+              "field",
+              "property",
+              "variable",
+              "constant",
+              "type-parameter",
+              "type-alias",
+              "macro",
+              "event",
+              "operator",
+              "key"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Any kind this companion does not know.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`symbols.find` parameters: where a name is declared, from the server's index of the project (parsed out of its\nfiles; nothing of the project runs). Navigation by name (D64): the index knows no types.",
+    "properties": {
+      "exact": {
+        "default": null,
+        "description": "Only declarations whose name equals `name`, case and all (the default); `false` gives what the server's fuzzy\nsearch found, best first.",
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "kinds": {
+        "default": null,
+        "description": "Only these kinds; every kind when absent.",
+        "items": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "minItems": 1,
+        "type": [
+          "array",
+          "null"
+        ]
+      },
+      "limit": {
+        "default": null,
+        "description": "At most `maxSymbolItems`; 50 when absent.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "name": {
+        "description": "The name: up to `maxSymbolNameChars` characters, letters, digits, `_`, `$` or `-`, after at most one leading\n`.` or `#` (a CSS class `.card`, an id `#top`).",
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "name"
+    ],
+    "title": "SymbolsFindParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "SymbolItem": {
+        "additionalProperties": false,
+        "description": "One declaration of `symbols.find`.",
+        "properties": {
+          "container": {
+            "description": "The class, module or type it is declared in, when the index knows one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/$defs/SymbolKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "description": "The file it is declared in, relative to the root.",
+            "type": "string"
+          },
+          "range": {
+            "$ref": "#/$defs/TextRange",
+            "description": "Its name in that file: where a jump lands."
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "path",
+          "range"
+        ],
+        "type": "object"
+      },
+      "SymbolKind": {
+        "description": "The kind of a declaration, as the server's index names it.",
+        "oneOf": [
+          {
+            "enum": [
+              "file",
+              "module",
+              "namespace",
+              "package",
+              "class",
+              "interface",
+              "struct",
+              "enum",
+              "enum-member",
+              "trait",
+              "function",
+              "method",
+              "constructor",
+              "field",
+              "property",
+              "variable",
+              "constant",
+              "type-parameter",
+              "type-alias",
+              "macro",
+              "event",
+              "operator",
+              "key"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Any kind this companion does not know.",
+            "type": "string"
+          }
+        ]
+      },
+      "TextPos": {
+        "additionalProperties": false,
+        "description": "A place in a text: 0-based line, column in UTF-16 code units (as `search.start` counts them).",
+        "properties": {
+          "col": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "line": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "line",
+          "col"
+        ],
+        "type": "object"
+      },
+      "TextRange": {
+        "additionalProperties": false,
+        "description": "A half-open range `[start, end)` of a text.",
+        "properties": {
+          "end": {
+            "$ref": "#/$defs/TextPos"
+          },
+          "start": {
+            "$ref": "#/$defs/TextPos"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`symbols.find` result: every declaration found, in the server's order. Never one outside the root, under `.git`\nor in a file with a secret's name.",
+    "properties": {
+      "complete": {
+        "description": "Every match is here: the index is built, the server gave fewer than the companion asked for and nothing was\ncut at `limit`.",
+        "type": "boolean"
+      },
+      "indexing": {
+        "description": "The server still builds the index: the name may be found later (`symbols.changed` tells when it is built).",
+        "type": "boolean"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/$defs/SymbolItem"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "items",
+      "indexing",
+      "complete"
+    ],
+    "title": "SymbolsFound",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "Where a name is declared, from the server's index of the project (parsed out of the files; nothing of the project runs): every declaration with its file and the range of its name; exact names by default. By name, not by type; never a declaration outside the project, under `.git` or in a secret file."
+}

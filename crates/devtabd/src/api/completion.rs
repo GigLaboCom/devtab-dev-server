@@ -5,6 +5,7 @@
 //! project (`..`, `/`) and lists secrets. Both read, in any project; their token comes from their own budget
 //! (`limits.completionsPerSecond`), and a success leaves no line in the journal (a refusal does).
 
+use super::index::{self, clean_label, declared_in, is_word};
 use super::{Call, invalid_field, params, to_value};
 use crate::policy::fold::is_git;
 use crate::policy::paths::{self, link_stays_inside, not_found};
@@ -20,36 +21,14 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 
-/// How many declarations the server is asked for: its search is fuzzy, and one name may be declared in many files,
-/// so the companion asks for more than it offers and keeps what continues the prefix, once per name.
-pub const SERVER_ASK: u32 = 500;
+/// How many declarations the server is asked for (the index's rule, shared with navigation).
+pub use index::SERVER_ASK;
 
 /// The items of an answer when the page names no `limit`.
 pub const DEFAULT_LIMIT: u32 = 50;
 
-/// The characters of a prefix of `completion.names`: those of a word in the languages the index reads (`$` of
-/// JavaScript and PHP, `-` of CSS). Never `.`, `:` or `#` inside: the server would read them as "a member of".
-fn word_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '$' | '-')
-}
-
-/// A prefix the index can be asked for: word characters, after at most one leading `.` or `#` — the index keeps a
-/// CSS class as `.card` and an id as `#top`, and the server reads a leading one as part of the name.
-fn is_prefix(prefix: &str) -> bool {
-    let word = prefix.strip_prefix(['.', '#']).unwrap_or(prefix);
-    !word.is_empty() && word.chars().all(word_char)
-}
-
 fn limit_of(limit: Option<u32>, limits: &Limits) -> Result<usize, ErrorBody> {
-    let max = limits.max_completion_items;
-    let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if limit == 0 || u64::from(limit) > max {
-        return Err(invalid_field(
-            "limit",
-            &format!("limit must be between 1 and {max}"),
-        ));
-    }
-    Ok(usize::try_from(limit).unwrap_or(usize::MAX))
+    index::limit_of(limit, DEFAULT_LIMIT, limits.max_completion_items)
 }
 
 pub fn names(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
@@ -57,7 +36,7 @@ pub fn names(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: CompletionNamesParams = params(raw)?;
     let limits = &call.sup.limits;
     let chars = p.prefix.chars().count();
-    if chars as u64 > limits.max_completion_prefix_chars || !is_prefix(&p.prefix) {
+    if chars as u64 > limits.max_completion_prefix_chars || !is_word(&p.prefix) {
         return Err(invalid_field(
             "prefix",
             &format!(
@@ -93,15 +72,10 @@ pub fn names(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             continue;
         }
         // Inside the project and not under `.git`, or not at all; never from a secret file.
-        let Some(rel) = paths::server_path_to_rel(&project.root, &m.path) else {
+        let Some(rel) = declared_in(&project.root, &secrets, &m.path) else {
             continue;
         };
-        if own.as_deref() == Some(rel.as_str())
-            || rel
-                .rsplit('/')
-                .next()
-                .is_some_and(|leaf| secrets.is_secret(leaf))
-        {
+        if own.as_deref() == Some(rel.as_str()) {
             continue;
         }
         if !seen.insert(m.name.clone()) {
@@ -110,9 +84,7 @@ pub fn names(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         items.push(NameItem {
             name: m.name,
             kind: SymbolKind::from_server(&m.kind),
-            container: m
-                .container
-                .filter(|c| !c.is_empty() && !c.chars().any(paths::is_control)),
+            container: clean_label(m.container),
             path: rel,
         });
     }
@@ -296,19 +268,5 @@ mod tests {
         assert_eq!(walk(&base, "../../.."), None);
         assert_eq!(walk(&[], "/src"), Some(vec!["src".into()]));
         assert_eq!(walk(&[], ".."), None);
-    }
-
-    #[test]
-    fn a_prefix_is_a_word_never_a_member_or_a_path() {
-        for ok in [
-            "a", "save_all", "$scope", "--gap", "Größe", "x1", ".card", "#top", ".-x",
-        ] {
-            assert!(is_prefix(ok), "{ok}");
-        }
-        for bad in [
-            "", ".", "#", "a.b", "A::b", "..x", ".#x", "#.x", "x#", "a b", "a/b", "a\u{1}", "::x",
-        ] {
-            assert!(!is_prefix(bad), "{bad}");
-        }
     }
 }

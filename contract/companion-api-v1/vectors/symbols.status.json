@@ -1,0 +1,21 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "symbols.status",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "files": 17,
+        "indexing": false,
+        "symbols": 6
+      },
+      "type": "result"
+    }
+  }
+]

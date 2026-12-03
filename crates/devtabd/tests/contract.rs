@@ -27,7 +27,8 @@ use devtab_companion_api::methods::{
     HistoryContent, HistoryFile, HistoryProject, LocationMode, LocationSummary, LogWriteResult,
     OpenFileSummary, Outgoing, PendingOpens, ProjectClass, ProjectStateResult, ProjectSummary,
     Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved, SearchDone, SearchFile,
-    ServerRunState, TreeList, UndoneCommit, Via, Written,
+    ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus, TreeList, UndoneCommit, Via,
+    Written,
 };
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
 use devtab_server_client::setup::ServerEnv;
@@ -156,6 +157,9 @@ fn check_type(method: &str, frame: &Value) {
         "files.find" => serde_json::from_value::<Vec<FoundFile>>(result).is_ok(),
         "completion.names" => serde_json::from_value::<CompletionNames>(result).is_ok(),
         "completion.paths" => serde_json::from_value::<CompletionPaths>(result).is_ok(),
+        "symbols.find" => serde_json::from_value::<SymbolsFound>(result).is_ok(),
+        "symbols.outline" => serde_json::from_value::<SymbolsOutline>(result).is_ok(),
+        "symbols.status" => serde_json::from_value::<SymbolsStatus>(result).is_ok(),
         "search.start" => serde_json::from_value::<SearchDone>(result).is_ok(),
         "git.status" => serde_json::from_value::<GitStatus>(result).is_ok(),
         "git.identity" => serde_json::from_value::<GitIdentity>(result).is_ok(),
@@ -272,8 +276,9 @@ fn contract_vectors_of_every_method() {
         Arc::new(on_event),
     );
     let mut config = Config::default();
-    // Vectors must not depend on how fast the machine is: the write rates and the free space are out of the way
-    // (their refusals have their own tests in tests/policy.rs).
+    // Vectors must not depend on how fast the machine is: the read and write rates and the free space are out of the
+    // way (their refusals have their own tests in tests/policy.rs).
+    config.limits.reads_per_second = 1000;
     config.limits.writes_per_second = 1000;
     config.limits.min_save_interval_ms = 0;
     config.limits.min_fetch_interval_ms = 0;
@@ -1019,6 +1024,56 @@ fn contract_vectors_of_every_method() {
             .push(json!({"request": request, "response": normalise(response)}));
     }
     drop(page);
+    // Navigation by name (D64), on a connection of its own, from the same files and the same built index.
+    let mut nav = connect(7);
+    let nav_calls: Vec<(&str, Value)> = vec![
+        ("symbols.status", json!({"project": PROJECT})),
+        (
+            "symbols.find",
+            json!({"project": PROJECT, "name": "complete_word"}),
+        ),
+        (
+            "symbols.find",
+            json!({"project": PROJECT, "name": "Repo", "kinds": ["class"]}),
+        ),
+        (
+            "symbols.find",
+            json!({"project": PROJECT, "name": "comp", "exact": false, "limit": 2}),
+        ),
+        (
+            "symbols.find",
+            json!({"project": PROJECT, "name": "Repo.saveAll"}),
+        ),
+        (
+            "symbols.outline",
+            json!({"project": PROJECT, "path": "src/complete.rs"}),
+        ),
+        (
+            "symbols.outline",
+            json!({"project": PROJECT, "path": "src/repo.ts"}),
+        ),
+        (
+            "symbols.outline",
+            json!({"project": PROJECT, "path": ".env"}),
+        ),
+        (
+            "symbols.outline",
+            json!({"project": PROJECT, "path": "image.bin"}),
+        ),
+        (
+            "symbols.outline",
+            json!({"project": PROJECT, "path": "../outside/secret.txt"}),
+        ),
+    ];
+    for (method, params) in nav_calls {
+        let (request, response, _) = nav.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
+    }
+    drop(nav);
     std::fs::remove_file(root.join("src/complete.rs")).unwrap();
     std::fs::remove_file(root.join("src/repo.ts")).unwrap();
     // Classes and trusted folders; `project.remove` last.

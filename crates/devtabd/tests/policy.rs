@@ -4986,7 +4986,7 @@ mod completion {
     fn sym(name: &str, kind: &str, container: Option<&str>, path: impl AsRef<Path>) -> Value {
         json!({
             "name": name, "kind": kind, "container": container, "path": path.as_ref(),
-            "relPath": "ignored", "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+            "relPath": "ignored", "range": {"start": {"line": 0, "col": 0}, "end": {"line": 0, "col": 1}},
             "score": 1, "indices": [0],
         })
     }
@@ -5435,6 +5435,543 @@ mod completion {
             "find_symbols",
         ] {
             assert_eq!(h.code(name, names("a")), "unknown-method", "{name}");
+        }
+        assert!(h.server.calls().is_empty());
+    }
+}
+
+/// Navigation by name (D64): `symbols.find`, `symbols.outline`, `symbols.status` and the event `symbols.changed`.
+/// The server's index and outline as tests script them; what the page may not read never shows.
+mod symbols {
+    use super::*;
+    use devtab_server_client::Command;
+
+    fn find(name: &str) -> Value {
+        json!({"project": PROJECT, "name": name})
+    }
+
+    fn range(line: u32, from: u32, to: u32) -> Value {
+        json!({"start": {"line": line, "col": from}, "end": {"line": line, "col": to}})
+    }
+
+    fn sym(name: &str, kind: &str, container: Option<&str>, path: impl AsRef<Path>) -> Value {
+        json!({
+            "name": name, "kind": kind, "container": container, "path": path.as_ref(),
+            "relPath": "ignored", "range": range(3, 4, 4 + u32::try_from(name.len()).unwrap()),
+            "score": 1, "indices": [0],
+        })
+    }
+
+    /// The server as a test scripts it: the index (`indexing`, the declarations `find_symbols` answers) and the
+    /// outline `doc_outline` gives for any open document.
+    fn server(h: &Harness, indexing: bool, symbols: Vec<Value>, outline: Value) {
+        let symbols = Value::Array(symbols);
+        h.server.set_answer(move |c| {
+            Ok(match c {
+                Command::IndexStatus => {
+                    json!({"indexing": indexing, "files": 7, "symbols": 70})
+                }
+                Command::FindSymbols { .. } => symbols.clone(),
+                Command::DocOpen { path } => {
+                    let text = std::fs::read_to_string(path.as_path()).unwrap_or_default();
+                    json!({"id": 41, "text": text, "version": 0, "encoding": "utf-8", "hasBom": false,
+                           "lineEnding": "lf", "large": false, "readOnly": false})
+                }
+                Command::DocOutline { doc } => {
+                    assert_eq!(*doc, 41);
+                    outline.clone()
+                }
+                Command::DocClose { .. } => Value::Null,
+                other => common::FakeServer::default_answer(other)?,
+            })
+        });
+    }
+
+    fn names_and_paths(result: &Value) -> Vec<(String, String)> {
+        result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["name"].as_str().unwrap().to_owned(),
+                    i["path"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn find_gives_every_exact_declaration_from_inside_the_project_only() {
+        let h = Harness::new("symbols-find");
+        let r = h.root.clone();
+        server(
+            &h,
+            false,
+            vec![
+                sym("save", "method", Some("Repo"), r.join("src/repo.ts")),
+                // The same name elsewhere: every declaration is given (a list to choose from).
+                sym("save", "function", Some(""), r.join("src/io.rs")),
+                // What the fuzzy search also finds: not the name.
+                sym("saveAll", "method", Some("Repo"), r.join("src/repo.ts")),
+                sym("Save", "class", None, r.join("src/ui.tsx")),
+                sym("isSaved", "function", None, r.join("src/io.rs")),
+                // Never: outside the project, under `.git`, in a secret file (by name, the person's too).
+                sym("save", "function", None, "/elsewhere/x.ts"),
+                sym("save", "function", None, r.join(".git/hooks/x.sh")),
+                sym("save", "function", None, r.join(".GIT/x.sh")),
+                sym("save", "key", None, r.join("config/.env")),
+                sym("save", "function", None, r.join("keys/id_rsa")),
+                sym("save", "somethingNew", None, r.join("src/w.ts")),
+            ],
+            json!([]),
+        );
+        let result = h.result("symbols.find", find("save"));
+        assert_eq!(
+            names_and_paths(&result),
+            [
+                ("save".to_owned(), "src/repo.ts".to_owned()),
+                ("save".to_owned(), "src/io.rs".to_owned()),
+                ("save".to_owned(), "src/w.ts".to_owned()),
+            ]
+        );
+        assert_eq!(
+            result["items"][0],
+            json!({"name": "save", "kind": "method", "container": "Repo", "path": "src/repo.ts",
+                   "range": range(3, 4, 8)})
+        );
+        // An empty container is no container; a kind the companion does not know is `unknown`.
+        assert!(result["items"][1].get("container").is_none());
+        assert_eq!(result["items"][2]["kind"], "unknown");
+        assert_eq!(result["indexing"], false);
+        assert_eq!(result["complete"], true);
+        let text = result.to_string();
+        assert!(!text.contains(h.root.to_str().unwrap()), "{text}");
+        assert!(!text.contains("elsewhere"), "{text}");
+        assert_eq!(h.server.calls(), ["index_status", "find_symbols"]);
+        // `exact: false`: what the fuzzy search found, in its order, through the same rules.
+        let fuzzy = h.result(
+            "symbols.find",
+            json!({"project": PROJECT, "name": "save", "exact": false}),
+        );
+        let names: Vec<_> = names_and_paths(&fuzzy)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(
+            names,
+            ["save", "save", "saveAll", "Save", "isSaved", "save"]
+        );
+        // Only the kinds asked for.
+        let kinds = h.result(
+            "symbols.find",
+            json!({"project": PROJECT, "name": "save", "kinds": ["method", "class"], "exact": false}),
+        );
+        let names: Vec<_> = names_and_paths(&kinds)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(names, ["save", "saveAll", "Save"]);
+    }
+
+    #[test]
+    fn find_says_while_the_index_is_built_and_when_the_answer_is_cut() {
+        let h = Harness::new("symbols-indexing");
+        let r = h.root.clone();
+        server(
+            &h,
+            true,
+            vec![sym("alpha", "function", None, r.join("src/a.rs"))],
+            json!([]),
+        );
+        let result = h.result("symbols.find", find("alpha"));
+        assert_eq!(result["items"].as_array().unwrap().len(), 1);
+        assert_eq!(result["indexing"], true);
+        assert_eq!(result["complete"], false);
+        server(
+            &h,
+            false,
+            (0..5)
+                .map(|i| sym("alpha", "function", None, r.join(format!("src/a{i}.rs"))))
+                .collect(),
+            json!([]),
+        );
+        let cut = h.result(
+            "symbols.find",
+            json!({"project": PROJECT, "name": "alpha", "limit": 3}),
+        );
+        assert_eq!(cut["items"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            (cut["indexing"].clone(), cut["complete"].clone()),
+            (json!(false), json!(false))
+        );
+        // As many answers as the companion asks for: there may be more.
+        server(
+            &h,
+            false,
+            (0..devtabd::api::index::SERVER_ASK)
+                .map(|i| sym("beta", "function", None, r.join(format!("src/b{i}.rs"))))
+                .collect(),
+            json!([]),
+        );
+        let full = h.result(
+            "symbols.find",
+            json!({"project": PROJECT, "name": "beta", "limit": 200}),
+        );
+        assert_eq!(full["items"].as_array().unwrap().len(), 200);
+        assert_eq!(full["complete"], false);
+    }
+
+    #[test]
+    fn a_css_class_or_id_is_found_with_its_leading_dot_or_hash() {
+        let h = Harness::new("symbols-css");
+        let r = h.root.clone();
+        server(
+            &h,
+            false,
+            vec![
+                sym(".card", "class", None, r.join("web/a.css")),
+                sym("card", "function", None, r.join("web/a.ts")),
+                sym("#card", "property", None, r.join("web/a.css")),
+            ],
+            json!([]),
+        );
+        for (name, path) in [
+            (".card", "web/a.css"),
+            ("card", "web/a.ts"),
+            ("#card", "web/a.css"),
+        ] {
+            assert_eq!(
+                names_and_paths(&h.result("symbols.find", find(name))),
+                [(name.to_owned(), path.to_owned())]
+            );
+        }
+    }
+
+    #[test]
+    fn find_refuses_what_is_not_a_name_and_never_reaches_the_server() {
+        let h = Harness::new("symbols-find-refused");
+        for name in [
+            "",
+            ".",
+            "a.b",
+            "A::b",
+            "Repo.save",
+            "..x",
+            "a#x",
+            "a b",
+            "a/b",
+            "a\u{1}",
+            &"x".repeat(257),
+        ] {
+            let e = h.error("symbols.find", find(name));
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{name:?}");
+            assert_eq!(e.data.unwrap()["field"], "name", "{name:?}");
+        }
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+        assert_eq!(
+            h.code("symbols.find", find(&"x".repeat(256))),
+            "ok",
+            "256 characters is the longest name"
+        );
+        h.server.clear();
+        for limit in [0, 201] {
+            let e = h.error(
+                "symbols.find",
+                json!({"project": PROJECT, "name": "a", "limit": limit}),
+            );
+            assert_eq!(e.data.unwrap()["field"], "limit");
+        }
+        let e = h.error(
+            "symbols.find",
+            json!({"project": PROJECT, "name": "a", "kinds": []}),
+        );
+        assert_eq!(e.data.unwrap()["field"], "kinds");
+        for bad in [
+            json!({"project": PROJECT, "name": "a", "kinds": ["lsp"]}),
+            json!({"project": PROJECT, "name": "a", "exact": "yes"}),
+            json!({"project": PROJECT, "name": "a", "path": "src/a.rs"}),
+            json!({"project": PROJECT, "name": "a", "filter": "types"}),
+            json!({"project": PROJECT, "query": "a"}),
+        ] {
+            assert_eq!(
+                h.code("symbols.find", bad.clone()),
+                "invalid-params",
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            h.code(
+                "symbols.find",
+                json!({"project": "p_zzzzzzzzzz", "name": "a"})
+            ),
+            "not-found"
+        );
+        assert_eq!(
+            h.code("symbols.status", json!({"project": "p_zzzzzzzzzz"})),
+            "not-found"
+        );
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    fn outline_node(name: &str, kind: &str, children: Value) -> Value {
+        json!({"name": name, "detail": "fn()", "kind": kind, "range": range(1, 0, 20),
+               "selection_range": range(1, 7, 7 + u32::try_from(name.len()).unwrap()),
+               "children": children, "visibility": "public"})
+    }
+
+    #[test]
+    fn outline_reads_the_file_as_file_read_does_and_closes_its_document() {
+        let h = Harness::new("symbols-outline");
+        server(
+            &h,
+            false,
+            vec![],
+            json!([
+                outline_node("Repo", "class", json!([outline_node("save", "method", json!([]))])),
+                {"name": "x", "kind": "somethingNew", "range": range(9, 0, 1), "selection_range": range(9, 0, 1),
+                 "children": [], "detail": "", "visibility": "friend"},
+            ]),
+        );
+        let result = h.result("symbols.outline", params("src/app.txt"));
+        assert_eq!(
+            h.server.calls(),
+            ["fs_probe", "doc_open", "doc_outline", "doc_close"]
+        );
+        assert_eq!(result["complete"], true);
+        assert_eq!(
+            result["items"][0],
+            json!({"name": "Repo", "kind": "class", "detail": "fn()", "range": range(1, 0, 20),
+                   "selectionRange": range(1, 7, 11), "visibility": "public",
+                   "children": [{"name": "save", "kind": "method", "detail": "fn()", "range": range(1, 0, 20),
+                                 "selectionRange": range(1, 7, 11), "visibility": "public", "children": []}]})
+        );
+        // A kind the companion does not know is `unknown`; an empty detail and an unknown visibility are left out.
+        assert_eq!(
+            result["items"][1],
+            json!({"name": "x", "kind": "unknown", "range": range(9, 0, 1), "selectionRange": range(9, 0, 1),
+                   "children": []})
+        );
+        // Through a symlink inside the project, as `file.read` reads it.
+        h.server.clear();
+        assert_eq!(h.code("symbols.outline", params("link-in")), "ok");
+        // The document is closed when the outline fails too.
+        h.server.set_answer(|c| match c {
+            Command::DocOpen { .. } => Ok(
+                json!({"id": 5, "text": "x", "version": 0, "encoding": "utf-8", "hasBom": false,
+                       "lineEnding": "lf", "large": false}),
+            ),
+            Command::DocOutline { .. } => Err(devtab_server_client::ServerError::Ide {
+                kind: "notFound".into(),
+                message: "no document".into(),
+            }),
+            Command::DocClose { doc } => {
+                assert_eq!(*doc, 5);
+                Ok(Value::Null)
+            }
+            other => common::FakeServer::default_answer(other),
+        });
+        h.server.clear();
+        assert_ne!(h.code("symbols.outline", params("src/app.txt")), "ok");
+        assert_eq!(
+            h.server.calls(),
+            ["fs_probe", "doc_open", "doc_outline", "doc_close"]
+        );
+    }
+
+    #[test]
+    fn outline_is_cut_at_its_limit() {
+        let h = Harness::with_config("symbols-outline-cut", |c| c.limits.max_outline_items = 3);
+        let leaves: Vec<Value> = (0..5)
+            .map(|i| outline_node(&format!("m{i}"), "method", json!([])))
+            .collect();
+        server(
+            &h,
+            false,
+            vec![],
+            json!([outline_node("A", "class", Value::Array(leaves))]),
+        );
+        let result = h.result("symbols.outline", params("src/app.txt"));
+        assert_eq!(result["complete"], false);
+        let children: Vec<_> = result["items"][0]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(children, ["m0", "m1"]);
+    }
+
+    #[test]
+    fn a_secret_file_has_no_outline_and_the_server_is_not_asked() {
+        let h = Harness::with_config("symbols-outline-secret", |c| {
+            c.secrets.names.push("*.local.ts".into());
+        });
+        std::fs::write(
+            h.root.join("src/config.local.ts"),
+            "export const token = 1;\n",
+        )
+        .unwrap();
+        server(
+            &h,
+            false,
+            vec![],
+            json!([outline_node("token", "constant", json!([]))]),
+        );
+        for path in [".env", "keys/id_rsa", "src/config.local.ts"] {
+            let result = h.result("symbols.outline", params(path));
+            assert_eq!(result, json!({"items": [], "complete": true}), "{path}");
+        }
+        assert_eq!(
+            h.code("symbols.outline", params("keys/id_rsa.missing")),
+            "not-found"
+        );
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+        // And their declarations are not found either.
+        let r = h.root.clone();
+        server(
+            &h,
+            false,
+            vec![sym(
+                "token",
+                "constant",
+                None,
+                r.join("src/config.local.ts"),
+            )],
+            json!([]),
+        );
+        assert_eq!(h.result("symbols.find", find("token"))["items"], json!([]));
+    }
+
+    #[test]
+    fn outline_refuses_what_file_read_refuses_before_any_document_opens() {
+        let h = Harness::new("symbols-outline-refused");
+        server(&h, false, vec![], json!([]));
+        for (path, code) in [
+            ("/etc/passwd", "invalid-path"),
+            ("../x", "invalid-path"),
+            ("a\\b", "invalid-path"),
+            ("src/../src/app.txt", "invalid-path"),
+            (".git/config", "protected-path"),
+            (".GIT/config", "protected-path"),
+            ("link-git", "protected-path"),
+            ("link-out", "outside-project"),
+            ("no-such.txt", "not-found"),
+            ("src", "not-found"),
+            ("", "not-found"),
+            ("image.bin", "binary"),
+            ("big.txt", "too-large"),
+        ] {
+            assert_eq!(h.code("symbols.outline", params(path)), code, "{path}");
+        }
+        assert!(
+            !h.server
+                .calls()
+                .iter()
+                .any(|c| c == "doc_open" || c == "doc_outline"),
+            "{:?}",
+            h.server.calls()
+        );
+        assert_eq!(
+            h.code(
+                "symbols.outline",
+                json!({"project": PROJECT, "path": "src/app.txt", "doc": 1})
+            ),
+            "invalid-params"
+        );
+    }
+
+    #[test]
+    fn status_and_the_event_carry_the_index_state_only_to_subscribers() {
+        let h = Harness::new("symbols-status");
+        server(&h, true, vec![], json!([]));
+        assert_eq!(
+            h.result("symbols.status", json!({"project": PROJECT})),
+            json!({"indexing": true, "files": 7, "symbols": 70})
+        );
+        assert_eq!(h.server.calls(), ["index_status"]);
+        let state = json!({"type": "indexState", "indexing": false, "files": 12, "symbols": 345});
+        // Not subscribed: nothing.
+        devtabd::api::events::on_server_event(&h.sup, Some(PROJECT), &state);
+        assert!(h.out.try_recv().is_err());
+        assert_eq!(
+            h.code("events.subscribe", json!({"project": PROJECT})),
+            "ok"
+        );
+        devtabd::api::events::on_server_event(&h.sup, Some(PROJECT), &state);
+        let ServerFrame::Event {
+            name,
+            project,
+            data,
+        } = h.recv()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (name.as_str(), project.as_deref()),
+            ("symbols.changed", Some(PROJECT))
+        );
+        assert_eq!(
+            data,
+            json!({"indexing": false, "files": 12, "symbols": 345})
+        );
+        // Another window's, and a notification without the state: nothing.
+        devtabd::api::events::on_server_event(&h.sup, Some("p_zzzzzzzzzz"), &state);
+        devtabd::api::events::on_server_event(
+            &h.sup,
+            Some(PROJECT),
+            &json!({"type": "indexState"}),
+        );
+        assert!(h.out.try_recv().is_err());
+    }
+
+    #[test]
+    fn symbols_read_in_a_view_project_while_paused_from_the_reads_budget() {
+        let h = Harness::with_config("symbols-rate", |c| {
+            c.limits.reads_per_second = 6;
+            c.limits.completions_per_second = 1_000_000;
+        });
+        server(&h, false, vec![], json!([]));
+        assert_eq!(h.code("companion.pause", json!({})), "ok");
+        assert_eq!(h.code("symbols.find", find("a")), "ok");
+        assert_eq!(h.code("symbols.outline", params("src/app.txt")), "ok");
+        assert_eq!(h.code("symbols.status", json!({"project": PROJECT})), "ok");
+        assert_eq!(h.code("companion.state", json!({})), "ok");
+        assert_eq!(h.code("symbols.find", find("a")), "ok");
+        let e = h.error("symbols.status", json!({"project": PROJECT}));
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        // A success is journaled like every read; no line names a path of the machine.
+        let lines = h.journal();
+        assert!(
+            lines.iter().any(|l| l.contains("\"symbols.outline\"")),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains(h.root.to_str().unwrap())));
+    }
+
+    #[test]
+    fn welcome_offers_the_three_and_the_event_and_nothing_precise() {
+        let h = Harness::new("symbols-offered");
+        let offered = h.sup.offered_methods();
+        for name in ["symbols.find", "symbols.outline", "symbols.status"] {
+            assert!(offered.contains(&name.to_owned()), "{name}");
+        }
+        assert!(
+            devtab_companion_api::events::event_names().contains(&"symbols.changed".to_owned())
+        );
+        for name in [
+            "symbols.goto",
+            "symbols.definition",
+            "symbols.references",
+            "symbols.workspace",
+            "lsp_goto",
+            "lsp_workspace_symbols",
+            "nav_index_definitions",
+            "find_symbols",
+            "doc_outline",
+            "index_status",
+        ] {
+            assert_eq!(h.code(name, find("a")), "unknown-method", "{name}");
         }
         assert!(h.server.calls().is_empty());
     }

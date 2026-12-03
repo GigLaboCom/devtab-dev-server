@@ -18,11 +18,13 @@ pub mod git_remote;
 pub mod git_write;
 pub mod hello;
 pub mod history;
+pub mod index;
 pub mod log;
 pub mod open_files;
 pub mod projects;
 pub mod scratch;
 pub mod search;
+pub mod symbols;
 pub mod tree;
 
 use crate::open_files::FileEntry;

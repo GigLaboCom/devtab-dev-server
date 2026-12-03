@@ -1,0 +1,153 @@
+[
+  {
+    "request": {
+      "id": 2,
+      "method": "symbols.find",
+      "params": {
+        "name": "complete_word",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "complete": true,
+        "indexing": false,
+        "items": [
+          {
+            "container": "Completer",
+            "kind": "method",
+            "name": "complete_word",
+            "path": "src/complete.rs",
+            "range": {
+              "end": {
+                "col": 24,
+                "line": 3
+              },
+              "start": {
+                "col": 11,
+                "line": 3
+              }
+            }
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "symbols.find",
+      "params": {
+        "kinds": [
+          "class"
+        ],
+        "name": "Repo",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "complete": true,
+        "indexing": false,
+        "items": [
+          {
+            "kind": "class",
+            "name": "Repo",
+            "path": "src/repo.ts",
+            "range": {
+              "end": {
+                "col": 17,
+                "line": 0
+              },
+              "start": {
+                "col": 13,
+                "line": 0
+              }
+            }
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "symbols.find",
+      "params": {
+        "exact": false,
+        "limit": 2,
+        "name": "comp",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "complete": false,
+        "indexing": false,
+        "items": [
+          {
+            "kind": "function",
+            "name": "compute",
+            "path": "src/complete.rs",
+            "range": {
+              "end": {
+                "col": 14,
+                "line": 6
+              },
+              "start": {
+                "col": 7,
+                "line": 6
+              }
+            }
+          },
+          {
+            "kind": "function",
+            "name": "completeAll",
+            "path": "src/repo.ts",
+            "range": {
+              "end": {
+                "col": 27,
+                "line": 4
+              },
+              "start": {
+                "col": 16,
+                "line": 4
+              }
+            }
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "symbols.find",
+      "params": {
+        "name": "Repo.saveAll",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "name"
+        },
+        "message": "the name must be 1 to 256 letters, digits, _, $ or -, after at most one leading . or #"
+      },
+      "id": 5,
+      "type": "error"
+    }
+  }
+]

@@ -1,0 +1,50 @@
+{
+  "method": "symbols.status",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Parameters naming a project.",
+    "properties": {
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project"
+    ],
+    "title": "ProjectParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`symbols.status` result, and the data of the event `symbols.changed`: the state of the server's index of the\nproject.",
+    "properties": {
+      "files": {
+        "description": "Files in the index.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "indexing": {
+        "description": "The index is still being built (first scan, or files changed on disk being parsed again).",
+        "type": "boolean"
+      },
+      "symbols": {
+        "description": "Declarations in the index.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "indexing",
+      "files",
+      "symbols"
+    ],
+    "title": "SymbolsStatus",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "Whether the server still builds its index of the project, and its counts; `symbols.changed` tells when it changes."
+}

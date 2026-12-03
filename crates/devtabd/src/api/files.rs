@@ -122,9 +122,15 @@ pub fn open_doc(call: &Call, abs: &AbsPath) -> Result<DocumentInfo, ErrorBody> {
     Ok(again)
 }
 
-/// Reads a regular file through the server's document layer (`fs_probe`, then `doc_open` / `doc_close`; in
-/// restricted mode opening a document starts nothing).
-pub fn read_disk(call: &Call, abs: &AbsPath) -> Result<Disk, ErrorBody> {
+/// Opens a regular file as a document of the server, as `file.read` reads it (`fs_probe`, then `doc_open`; in
+/// restricted mode opening a document starts nothing), runs `with` on it and closes it: binary files and texts above
+/// the limit are refused before the text is loaded. `with` gets the document and the file's bytes; a binary file
+/// gives `Err` with its size, and is not opened.
+pub fn with_disk_doc<T>(
+    call: &Call,
+    abs: &AbsPath,
+    with: impl FnOnce(DocumentInfo, &[u8]) -> Result<T, ErrorBody>,
+) -> Result<Result<T, u64>, ErrorBody> {
     let limits = &call.sup.limits;
     let meta = std::fs::metadata(abs.as_path()).map_err(|_| not_found())?;
     if !meta.is_file() {
@@ -137,24 +143,38 @@ pub fn read_disk(call: &Call, abs: &AbsPath) -> Result<Disk, ErrorBody> {
     let bytes = read_bytes(abs.as_path(), limits.max_text_bytes)?;
     let sniffed = usize::try_from(limits.binary_sniff_bytes).unwrap_or(usize::MAX);
     if bytes.iter().take(sniffed).any(|&b| b == 0) {
-        return Ok(Disk::Binary { size });
+        return Ok(Err(size));
     }
     let probe: Probe = call.invoke_as(&Command::FsProbe { path: abs.clone() })?;
     if probe.binary {
-        return Ok(Disk::Binary { size: probe.size });
+        return Ok(Err(probe.size));
     }
     let doc = open_doc(call, abs)?;
-    let _ = call.invoke(&Command::DocClose { doc: doc.id });
-    if doc.text.len() as u64 > limits.max_text_bytes {
-        return Err(too_large(doc.text.len() as u64, limits.max_text_bytes));
-    }
-    Ok(Disk::Text(DiskText {
-        line_ending: line_ending_of(&bytes, &doc.encoding),
-        text: doc.text,
-        encoding: doc.encoding,
-        bom: doc.has_bom,
-        large: doc.large,
-    }))
+    let id = doc.id;
+    let done = if doc.text.len() as u64 > limits.max_text_bytes {
+        Err(too_large(doc.text.len() as u64, limits.max_text_bytes))
+    } else {
+        with(doc, &bytes)
+    };
+    let _ = call.invoke(&Command::DocClose { doc: id });
+    done.map(Ok)
+}
+
+/// Reads a regular file through the server's document layer ([`with_disk_doc`]).
+pub fn read_disk(call: &Call, abs: &AbsPath) -> Result<Disk, ErrorBody> {
+    let read = with_disk_doc(call, abs, |doc, bytes| {
+        Ok(DiskText {
+            line_ending: line_ending_of(bytes, &doc.encoding),
+            text: doc.text,
+            encoding: doc.encoding,
+            bom: doc.has_bom,
+            large: doc.large,
+        })
+    })?;
+    Ok(match read {
+        Ok(text) => Disk::Text(text),
+        Err(size) => Disk::Binary { size },
+    })
 }
 
 pub fn read(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
