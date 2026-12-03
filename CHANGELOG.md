@@ -451,3 +451,22 @@
   written), `git.status.head` (the last commit, with `mine`, in a writable project), `git.status.files[].secret`
   (by the policy of `tree.list`), `git.outgoing.commits[].mine`. A push and a fetch are now the only times the
   companion uses the network ([docs/guide/fetch-pull.md](docs/guide/fetch-pull.md)).
+- Changed (macOS, D68): **the browsers' profile folders are not listed or read any more.** Since macOS 27 another
+  program may neither list nor read a protected browser's data folder (Chrome, Edge, Brave and others, by Apple's
+  list), so `devtab browser detect` and `devtab doctor` said "no profile folders" and no browser was started. Now the
+  companion looks up `Default` and `Profile 1` to `Profile 100` by name only (`lstat`), with the two folders that say
+  whether the extension is there, in every browser alike; it no longer reads `Local State` (no labels) nor the
+  extension's settings folder (no install number) on macOS. Linux and Windows are unchanged.
+- New: the profile a page claimed an opening in after the companion started the browser there is remembered
+  (`browser.json`, `started`) and started first next time while it holds the extension (`how` `started`); the order
+  is the setting, that profile, the one profile with the extension, else — on macOS — the browser started without
+  `--profile-directory`, which opens the profile it used last (`how` `last-used`; the address is then the only
+  argument; with no profile found in two browsers, none is started and the person is told to set one).
+- Changed: `devtab doctor` and `devtab browser detect` tell a data folder macOS keeps closed (a new `browser data`
+  line; `closed` and `byName` in `browser-detect`) from one with no profile, and say in one line how to choose one
+  (`devtab browser set --profile`, the folder from Profile Path on `chrome://version`). `browser-detect`'s
+  `chosen.folder` may be null (`last-used`), with the reason in the new `note`.
+- Changed (macOS, D68): a browser that is not running is started through Launch Services (`open -a <bundle> --args
+  …`) instead of directly, so that macOS charges the privacy questions of its session (camera, microphone, Downloads)
+  to the browser and not to `devtabd`; a running browser still gets the command line directly. A debug build starts
+  the executable directly unless `DEVTAB_OPENER` names a stand-in for `open`.
