@@ -93,7 +93,8 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   ask `schtasks /run` to start it (without a console window: `CREATE_NO_WINDOW`). The task runs in the person's
   session (`InteractiveToken`), never as a service in session 0: `devtabd` starts the browser on the person's desktop
   and hands it the foreground. The Native Messaging host is one manifest in the state folder, named in each browser's
-  key under `HKCU\Software\…\NativeMessagingHosts`.
+  key under `HKCU\Software\…\NativeMessagingHosts`; `install-host --remove` deletes those keys, and a
+  `NativeMessagingHosts` that writing them created once it is left empty.
 - `devtabd.exe` is a program of the Windows subsystem: the task shows no console window (a program of the console
   subsystem would get one for as long as it runs, and closing it would end the companion). From a terminal it
   attaches to the terminal's console, so `devtabd --foreground` prints there, but the shell does not wait for it:
