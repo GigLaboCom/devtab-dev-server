@@ -71,7 +71,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 /// A name git accepts as a remote's or a branch's and the companion can put on a command line as one argument.
-fn plain_name(name: &str) -> bool {
+pub(crate) fn plain_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 255
         && !name.starts_with('-')
@@ -355,7 +355,7 @@ fn ref_status(text: &str, t: &Target) -> Option<(char, String)> {
     })
 }
 
-fn names_needs_input(lower: &str) -> bool {
+pub(crate) fn names_needs_input(lower: &str) -> bool {
     [
         "terminal prompts disabled",
         "could not read username",
@@ -374,7 +374,7 @@ fn names_needs_input(lower: &str) -> bool {
     .any(|w| lower.contains(w))
 }
 
-fn names_auth(lower: &str) -> bool {
+pub(crate) fn names_auth(lower: &str) -> bool {
     [
         "authentication failed",
         "permission denied (publickey",
@@ -390,7 +390,7 @@ fn names_auth(lower: &str) -> bool {
     .any(|w| lower.contains(w))
 }
 
-fn names_network(lower: &str) -> bool {
+pub(crate) fn names_network(lower: &str) -> bool {
     [
         "could not resolve host",
         "could not resolve hostname",

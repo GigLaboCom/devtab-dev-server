@@ -1,0 +1,80 @@
+{
+  "method": "git.fetch",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.fetch` parameters.",
+    "properties": {
+      "project": {
+        "type": "string"
+      },
+      "remote": {
+        "description": "The remote to fetch, by name; without it, the remote of the current branch's upstream, else the only remote,\nelse `origin`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "project"
+    ],
+    "title": "FetchParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.fetch`: what came.",
+    "properties": {
+      "ahead": {
+        "description": "As `project.state.ahead`, after the fetch.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "behind": {
+        "description": "As `project.state.behind`, after the fetch.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "lastFetchMs": {
+        "description": "As `project.state.lastFetchMs`, after the fetch.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "received": {
+        "description": "How many of `behind` came with this fetch (`behind` after less `behind` before, at least 0).",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "remote": {
+        "description": "The remote fetched.",
+        "type": "string"
+      },
+      "upstream": {
+        "description": "The current branch's upstream (`origin/main`); null without one or on a detached HEAD.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "remote",
+      "ahead",
+      "behind",
+      "received"
+    ],
+    "title": "Fetched",
+    "type": "object"
+  },
+  "scope": "mine",
+  "summary": "Fetches one remote (the upstream's, by default) with the person's own git and credentials, only where pushes of the project are allowed already, running no hook of the project; answers how far the branch is from its upstream now and how many commits came. Cancellable."
+}

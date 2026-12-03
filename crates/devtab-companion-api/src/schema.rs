@@ -9,14 +9,14 @@ use crate::limits::Limits;
 use crate::methods::{
     ClaimParams, Claimed, ClassResult, CommitMessages, CommitOutput, CommitParams, CommitResult,
     CompanionState, CreateParams, Created, DeleteParams, Deleted, DiffParams, DiffSides, Empty,
-    EnvCaptured, FileHistory, FileParams, FilePointParams, FileRestoreParams, FileRestored,
-    FileSaveParams, FileSaved, FileText, FindParams, FoundFile, GitHunks, GitIdentity, GitStatus,
-    HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams, LocationSummary,
-    LogWriteParams, LogWriteResult, NoParams, OpenFileSummary, Outgoing, PageActivityParams,
-    PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult, ProjectSummary,
-    PushOutput, PushParams, Pushed, RenameParams, RequestAddParams, RequestAdded, RestoreParams,
-    Restored, RollbackParams, RolledBack, SaveParams, Saved, SearchDone, SearchFile, SearchParams,
-    TreeList, UndoParams, UndoneCommit, Written,
+    EnvCaptured, FetchParams, Fetched, FileHistory, FileParams, FilePointParams, FileRestoreParams,
+    FileRestored, FileSaveParams, FileSaved, FileText, FindParams, FoundFile, GitHunks,
+    GitIdentity, GitStatus, HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams,
+    LocationSummary, LogWriteParams, LogWriteResult, NoParams, OpenFileSummary, Outgoing,
+    PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult,
+    ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameParams, RequestAddParams,
+    RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack, SaveParams, Saved,
+    SearchDone, SearchFile, SearchParams, TreeList, UndoParams, UndoneCommit, Written,
 };
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
@@ -397,6 +397,26 @@ pub const METHODS: &[MethodInfo] = &[
         stream: Some(|| schema_for!(PushOutput)),
     },
     MethodInfo {
+        name: "git.fetch",
+        scope: Scope::MineProject,
+        summary: "Fetches one remote (the upstream's, by default) with the person's own git and credentials, only \
+                  where pushes of the project are allowed already, running no hook of the project; answers how far \
+                  the branch is from its upstream now and how many commits came. Cancellable.",
+        params: || schema_for!(FetchParams),
+        result: || schema_for!(Fetched),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.pull",
+        scope: Scope::MineProject,
+        summary: "Fast-forwards the current branch to its upstream as of the last fetch, when the branch has no \
+                  commits of its own and nothing on disk would be overwritten; a \"before\" copy of every file it \
+                  changes first; runs no hook; never merges or rebases. No network.",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(Pulled),
+        stream: None,
+    },
+    MethodInfo {
         name: "page.activity",
         scope: Scope::Companion,
         summary: "The page tells whether it is visible and when it last got the focus, and (`opens`) whether it claims \
@@ -534,9 +554,16 @@ pub const WRITE_METHODS: &[&str] = &[
 ];
 
 /// The methods that write with the companion's own git (and `git.rollback`, which also writes files; `git.push`,
-/// which writes to the remote). Every one needs a writable ("mine") project. Nothing trusts.
-pub const GIT_WRITE_METHODS: &[&str] =
-    &["git.commit", "git.rollback", "git.undoCommit", "git.push"];
+/// which writes to the remote; `git.fetch`, which writes the remote's branches into the repository; `git.pull`,
+/// which writes files and the branch). Every one needs a writable ("mine") project. Nothing trusts.
+pub const GIT_WRITE_METHODS: &[&str] = &[
+    "git.commit",
+    "git.rollback",
+    "git.undoCommit",
+    "git.push",
+    "git.fetch",
+    "git.pull",
+];
 
 /// The method that writes a file from its history. It needs a writable ("mine") project. Deleting the history is
 /// not a write of the page: `history.requestPurge` asks the person, who decides outside the browser.
@@ -714,6 +741,7 @@ pub fn api_markdown() -> String {
     writes_section(&mut s);
     git_section(&mut s);
     push_section(&mut s);
+    fetch_section(&mut s);
     history_section(&mut s);
     open_files_section(&mut s);
     scratch_section(&mut s);
@@ -908,9 +936,9 @@ fn push_section(s: &mut String) {
     s.push_str("## Pushing\n\n");
     s.push_str(
         "`git.outgoing` and `git.push` work only in a `mine` project. Pushing is the one thing that takes something off \
-         the machine — under the person's name, to the person's remote — and the only time the companion uses the \
-         network: through the person's git, when the page asks. Nothing is fetched before a push; \
-         `behindAtLastFetch` counts from the person's last fetch.\n\n\
+         the machine — under the person's name, to the person's remote. With `git.fetch` (see Fetching and pulling) \
+         it is the only time the companion uses the network: through the person's git, when the page asks. Nothing \
+         is fetched before a push; `behindAtLastFetch` counts from the last fetch (the page's or the person's).\n\n\
          **What goes**: the current branch, to its upstream (the upstream's remote and branch). A branch without an \
          upstream is pushed to the branch of the same name and its upstream is set (`setUpstream`), on the remote \
          `branch.<name>.pushRemote` names, else `remote.pushDefault`, else the only remote, else `origin`; when none \
@@ -954,6 +982,61 @@ fn push_section(s: &mut String) {
          `hook-failed` / `hook-tool-missing` with `hook: pre-push`. A push is never undone by the companion. The \
          journal records the branch, the remote's name, the number of commits and the outcome — never an address \
          or an output.\n\n",
+    );
+}
+
+/// The section of `docs/api.md` about fetching and pulling (D65: only when the page asks, only a fast-forward).
+fn fetch_section(s: &mut String) {
+    s.push_str(
+        "## Fetching and pulling
+
+",
+    );
+    s.push_str(
+        "`git.fetch` and `git.pull` work only in a `mine` project and answer `paused` while writing is paused. The \
+         companion never fetches on its own: only when the page asks (\"Check for new commits\"). `git.pull` then \
+         only fast-forwards; merging, rebasing and conflicts stay in the terminal.\n\n\
+         **Which remote**: the one `remote` names, else the remote of the current branch's upstream, else the only \
+         remote, else `origin`; none of these, or a name that is not a remote of the repository, is \
+         `fetch-unavailable` with `reason: no-remote`.\n\n\
+         **Only where a push may go.** A fetch has no permission of its own: it goes only to a remote the person \
+         already allowed this project to push to (`devtab push-allow`, see Pushing), at the push address allowed, \
+         and only when the remote's fetch address is on the same host as that push address (for a local path, the \
+         same address) — so the network reaches only a host the person chose for this project, and its credentials \
+         go only where they go for a push. Otherwise `fetch-unavailable` with `reason: not-allowed` and \
+         `devtab push-allow <remote>` in the project's folder as `data.command`, or `reason: address` and the fetch \
+         to run in a terminal; there is no window. One fetch per project in `limits.minFetchIntervalMs` and one git \
+         operation at a time in a project (`rate-limited`).\n\n\
+         **The run**: `git fetch --no-recurse-submodules --no-prune <remote>` — nothing is deleted, no submodule is \
+         fetched. Credentials as for a push: the person's credential helper, ssh agent and `core.sshCommand`, no \
+         question ever reaches the page (no askpass, no terminal, a session of its own). Unlike a push, no hook of \
+         the project runs (`reference-transaction` included): the hooks folder is one that cannot exist and the \
+         filters and hooks of the configuration are emptied, as for every guarded run. `limits.fetchTimeoutMs` and \
+         `cancel` stop git and everything it started. Failures are `fetch-failed` with `reason` `needs-input`, \
+         `auth`, `network`, `timeout` or `other`, the fetch to run in a terminal as `command`, and the end of git's \
+         output with credentials written `***` and the home folder `~`. The answer gives the remote, the upstream, \
+         `ahead` and `behind` as `project.state` counts them now, `received` (how many of `behind` came with this \
+         fetch) and `lastFetchMs`. Then `project.changed` with no data goes to the connections subscribed to the \
+         project: `project.state` says something new (`behind`, `lastFetchMs`).\n\n\
+         **`project.state.lastFetchMs`** is when `FETCH_HEAD` of the working tree was last written — by \
+         `git.fetch` or by the person's own fetch — read from the repository's files in any class; null when it \
+         never was.\n\n\
+         **`git.pull`** fast-forwards the current branch to its upstream's remote-tracking branch as of the last \
+         fetch: no network. It refuses, changing nothing, with `pull-unavailable` and the pull to run in a terminal \
+         as `command`, when HEAD is detached (`detached`), the branch has no upstream or it was never fetched \
+         (`no-upstream`), the branch has commits of its own the upstream does not have (`diverged`: the page offers \
+         Pull only when there are none), a merge, rebase, cherry-pick or revert is in progress (`operation`), an \
+         incoming file goes through a filter of the repository such as Git LFS (`filter`) or is a secret by its name \
+         (`secret`: the page never writes one), more files come than \
+         `limits.maxGitPaths` (`too-many-files`), or a file the fast-forward would write is not HEAD's version on \
+         disk — changed, staged, new, ignored or deleted (`local-changes`, `paths` naming at most 100). Up to date is \
+         not an error: `pulled: 0`. Before it writes, the companion keeps a \"before\" copy (\"Before pull\") of \
+         every file it will change or delete, as for every write. The fast-forward is `git merge --ff-only` of the \
+         upstream's commit with the guarded git: no hook runs (`post-merge`, `post-checkout`), no signature is \
+         verified, no stash is made. The answer counts the commits and files and gives the new HEAD; \
+         `project.changed` with no data follows, and `git.changed` and `files.changed` as for any change on disk.\n\n\
+         **The journal** records, for a fetch, the remote's name, `behind` and `received`; for a pull, the numbers \
+         of commits and files — never an address, a path or an output.\n\n",
     );
 }
 
@@ -1097,7 +1180,7 @@ fn pause_section(s: &mut String) {
         "One switch turns writing off everywhere: `devtab pause` in a terminal, or `companion.pause` from the page. \
          While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, \
          `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, \
-         `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, \
+         `git.push`, `git.fetch`, `git.pull`, `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, \
          `scratch.delete` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads \
          work as before; so do the requests to the person, making a project read-only and removing one, which only \
          take rights away or ask. A write that had already started when the pause came finishes. \
@@ -1313,7 +1396,7 @@ mod tests {
                 .iter()
                 .any(|w| m.name.contains(w));
             assert_eq!(writes, WRITE_METHODS.contains(&m.name), "{}", m.name);
-            let git_writes = ["commit", "rollback", "undo", "push"]
+            let git_writes = ["commit", "rollback", "undo", "push", "fetch", "pull"]
                 .iter()
                 .any(|w| m.name.to_ascii_lowercase().contains(w));
             assert_eq!(
@@ -1326,7 +1409,8 @@ mod tests {
                 assert_eq!(m.scope, Scope::MineProject, "{}", m.name);
             }
             for word in [
-                "restore", "trust", "amend", "stage", "discard", "reset", "force", "fetch", "pull",
+                "restore", "trust", "amend", "stage", "discard", "reset", "force", "merge",
+                "rebase",
             ] {
                 assert!(!m.name.contains(word), "{} looks like a write", m.name);
             }
@@ -1354,7 +1438,14 @@ mod tests {
     fn the_page_cannot_name_an_author_amend_sign_off_a_hooks_folder_or_where_a_push_goes() {
         // §4.1: what decides what runs is the supervisor's; the page sets only `runHooks` (§6.4), and for a push
         // nothing but what it saw — no address, refspec, force or tags (§6.9).
-        for name in ["git.commit", "git.rollback", "git.undoCommit", "git.push"] {
+        for name in [
+            "git.commit",
+            "git.rollback",
+            "git.undoCommit",
+            "git.push",
+            "git.fetch",
+            "git.pull",
+        ] {
             let m = METHODS.iter().find(|m| m.name == name).unwrap();
             let params = serde_json::to_value((m.params)()).unwrap();
             let mut names = Vec::new();

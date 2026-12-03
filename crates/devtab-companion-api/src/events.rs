@@ -28,7 +28,8 @@ pub struct GitChanged {}
 #[serde(deny_unknown_fields)]
 pub struct ServerRestarted {}
 
-/// `project.changed`: the project's class or state changed.
+/// `project.changed`: the project's class or state changed, or what `project.state` says changed after a
+/// `git.fetch` or `git.pull` of the page (no data then: read `project.state` again).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectChanged {
@@ -131,7 +132,8 @@ pub const EVENTS: &[EventInfo] = &[
     },
     EventInfo {
         name: "project.changed",
-        summary: "The project's class or state changed (for example, its folder went missing).",
+        summary: "The project's class or state changed (for example, its folder went missing), or — with no data — \
+                  what `project.state` says changed after the page's `git.fetch` or `git.pull`: read it again.",
         schema: || schemars::schema_for!(ProjectChanged),
     },
     EventInfo {

@@ -185,10 +185,14 @@ pub struct ProjectStateResult {
     /// 10 000 (10 000 means that many or more) in a walk of at most 20 000 commits: when the walk ends first, as on a
     /// branch far from its upstream, a count under 10 000 is at least what it says.
     pub ahead: u32,
-    /// Commits on the upstream's remote-tracking branch that HEAD does not have, as of the person's last fetch (the
-    /// companion never fetches); 0 without an upstream. Counted as `ahead` is: 10 000 means that many or more, and
-    /// when the walk ends first a count under it is at least what it says.
+    /// Commits on the upstream's remote-tracking branch that HEAD does not have, as of the last fetch (`git.fetch`
+    /// or the person's; the companion never fetches on its own); 0 without an upstream. Counted as `ahead` is:
+    /// 10 000 means that many or more, and when the walk ends first a count under it is at least what it says.
     pub behind: u32,
+    /// When the repository was last fetched — by `git.fetch` or by the person — as the time `FETCH_HEAD` of this
+    /// working tree was written (ms since the epoch); null when it never was. Read from the repository's files, in
+    /// any class; nothing runs. `behind` counts from that fetch.
+    pub last_fetch_ms: Option<u64>,
     pub detached: bool,
     /// Hooks present in the repository's hook folder (`pre-commit`, `commit-msg`, …).
     pub hooks: Vec<String>,
@@ -395,6 +399,11 @@ pub struct StatusFile {
     /// For a regular file that has no `diskHash` (binary, or above the text limit): SHA-256 (hex) of its bytes, so
     /// that a commit or rollback can tell it changed since it was shown. Null otherwise.
     pub disk_bytes_hash: Option<String>,
+    /// A secret by its name — the policy of `tree.list.secret` (`.env`, keys; not a template such as
+    /// `.env.example`; the person's own names too), for every kind of change, a deleted file's too. The page does
+    /// not check it for a commit by default and leaves it out of a rollback. Absent from older companions.
+    #[serde(default)]
+    pub secret: bool,
 }
 
 /// `git.status`.
@@ -410,6 +419,28 @@ pub struct GitStatus {
     pub head_undoable: bool,
     /// Why not, when `headUndoable` is false; null when it is true.
     pub head_undo_reason: Option<HeadUndoReason>,
+    /// The last commit (HEAD), for the window that undoes it: read with the companion's own git, guarded, in a
+    /// writable project only. Null in a read-only project (no git of the companion's runs there), on a branch
+    /// without commits, or when git could not tell. Absent from older companions.
+    pub head: Option<HeadCommit>,
+}
+
+/// The last commit of `git.status.head`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HeadCommit {
+    pub sha: String,
+    /// The abbreviated id, as git abbreviates it in this repository.
+    pub short: String,
+    /// The first line of the message.
+    pub summary: String,
+    /// The author's name.
+    pub author: String,
+    /// The author's time.
+    pub time_ms: u64,
+    /// The author's address is the repository's `user.email` (ASCII letters compared without case, spaces around
+    /// dropped); false without `user.email`.
+    pub mine: bool,
 }
 
 /// Why HEAD cannot be undone (`git.status.headUndoReason`). `detached`, `root`, `merge` and `pushed` are the
@@ -1012,6 +1043,10 @@ pub struct OutgoingCommit {
     pub author: String,
     /// The author's time.
     pub time_ms: u64,
+    /// The author's address is the repository's `user.email`, as `git.status.head.mine`. Absent from older
+    /// companions.
+    #[serde(default)]
+    pub mine: bool,
 }
 
 /// `git.outgoing`: what a push of the current branch would send and where — read with the companion's own git,
@@ -1038,8 +1073,8 @@ pub struct Outgoing {
     pub commits: Vec<OutgoingCommit>,
     /// There are more than the ones listed.
     pub more: bool,
-    /// Commits of the upstream the branch does not have, as of the person's last fetch (the companion does not
-    /// fetch); null without an upstream.
+    /// Commits of the upstream the branch does not have, as of the last fetch (`git.fetch` or the person's; nothing
+    /// is fetched before a push); null without an upstream.
     pub behind_at_last_fetch: Option<u32>,
     /// The person already allowed pushes of this project to this remote's address (the companion's window or
     /// `devtab push-allow`); when false, the first `git.push` asks in the companion's window, or — without a
@@ -1087,6 +1122,54 @@ pub struct Pushed {
     pub branch: String,
     /// The upstream was set by this push.
     pub set_upstream: bool,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Fetch and pull (D65): new commits of the upstream, then a fast-forward to them
+
+/// `git.fetch` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FetchParams {
+    pub project: ProjectId,
+    /// The remote to fetch, by name; without it, the remote of the current branch's upstream, else the only remote,
+    /// else `origin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+}
+
+/// `git.fetch`: what came.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Fetched {
+    /// The remote fetched.
+    pub remote: String,
+    /// The current branch's upstream (`origin/main`); null without one or on a detached HEAD.
+    pub upstream: Option<String>,
+    /// As `project.state.ahead`, after the fetch.
+    pub ahead: u32,
+    /// As `project.state.behind`, after the fetch.
+    pub behind: u32,
+    /// How many of `behind` came with this fetch (`behind` after less `behind` before, at least 0).
+    pub received: u32,
+    /// As `project.state.lastFetchMs`, after the fetch.
+    pub last_fetch_ms: Option<u64>,
+}
+
+/// `git.pull`: the fast-forward made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Pulled {
+    /// The current branch.
+    pub branch: String,
+    /// Its upstream (`origin/main`).
+    pub upstream: String,
+    /// The commits that came into the branch (0 when it had them all).
+    pub pulled: u32,
+    /// The files changed on disk.
+    pub files: u32,
+    /// HEAD now.
+    pub head_sha: String,
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -28,6 +28,46 @@
         ],
         "type": "string"
       },
+      "HeadCommit": {
+        "additionalProperties": false,
+        "description": "The last commit of `git.status.head`.",
+        "properties": {
+          "author": {
+            "description": "The author's name.",
+            "type": "string"
+          },
+          "mine": {
+            "description": "The author's address is the repository's `user.email` (ASCII letters compared without case, spaces around\ndropped); false without `user.email`.",
+            "type": "boolean"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "short": {
+            "description": "The abbreviated id, as git abbreviates it in this repository.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The first line of the message.",
+            "type": "string"
+          },
+          "timeMs": {
+            "description": "The author's time.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha",
+          "short",
+          "summary",
+          "author",
+          "timeMs",
+          "mine"
+        ],
+        "type": "object"
+      },
       "HeadUndoReason": {
         "description": "Why HEAD cannot be undone (`git.status.headUndoReason`). `detached`, `root`, `merge` and `pushed` are the\n`reason` that `git.undoCommit` answers with `undo-unavailable`.",
         "oneOf": [
@@ -96,6 +136,11 @@
               "null"
             ]
           },
+          "secret": {
+            "default": false,
+            "description": "A secret by its name — the policy of `tree.list.secret` (`.env`, keys; not a template such as\n`.env.example`; the person's own names too), for every kind of change, a deleted file's too. The page does\nnot check it for a commit by default and leaves it out of a rollback. Absent from older companions.",
+            "type": "boolean"
+          },
           "stagedOutside": {
             "description": "The index holds a version of this file other than HEAD's (staged from a terminal).",
             "type": "boolean"
@@ -132,6 +177,17 @@
           "$ref": "#/$defs/StatusFile"
         },
         "type": "array"
+      },
+      "head": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/HeadCommit"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The last commit (HEAD), for the window that undoes it: read with the companion's own git, guarded, in a\nwritable project only. Null in a read-only project (no git of the companion's runs there), on a branch\nwithout commits, or when git could not tell. Absent from older companions."
       },
       "headSha": {
         "type": [

@@ -13,6 +13,7 @@ pub mod files;
 pub mod files_write;
 pub mod git_push;
 pub mod git_read;
+pub mod git_remote;
 pub mod git_write;
 pub mod hello;
 pub mod history;

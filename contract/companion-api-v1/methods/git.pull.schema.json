@@ -1,0 +1,60 @@
+{
+  "method": "git.pull",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Parameters naming a project.",
+    "properties": {
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project"
+    ],
+    "title": "ProjectParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.pull`: the fast-forward made.",
+    "properties": {
+      "branch": {
+        "description": "The current branch.",
+        "type": "string"
+      },
+      "files": {
+        "description": "The files changed on disk.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "headSha": {
+        "description": "HEAD now.",
+        "type": "string"
+      },
+      "pulled": {
+        "description": "The commits that came into the branch (0 when it had them all).",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "upstream": {
+        "description": "Its upstream (`origin/main`).",
+        "type": "string"
+      }
+    },
+    "required": [
+      "branch",
+      "upstream",
+      "pulled",
+      "files",
+      "headSha"
+    ],
+    "title": "Pulled",
+    "type": "object"
+  },
+  "scope": "mine",
+  "summary": "Fast-forwards the current branch to its upstream as of the last fetch, when the branch has no commits of its own and nothing on disk would be overwritten; a \"before\" copy of every file it changes first; runs no hook; never merges or rebases. No network."
+}

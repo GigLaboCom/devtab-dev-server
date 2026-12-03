@@ -102,10 +102,13 @@ pub struct Supervisor {
     pub capture_limit: Mutex<Duration>,
     /// What the environment of the companion's own git takes from the supervisor itself.
     git_base: Mutex<crate::env::compose::Base>,
-    /// Projects with a git operation running (commit, rollback, undo, push): one at a time per project (§4.8).
+    /// Projects with a git operation running (commit, rollback, undo, push, fetch, pull): one at a time per project
+    /// (§4.8).
     git_busy: Mutex<std::collections::HashSet<String>>,
     /// When each project's last push started (one per `limits.minPushIntervalMs`, §4.8).
     push_started: Mutex<HashMap<String, u64>>,
+    /// When the last fetch of each project started (`limits.minFetchIntervalMs`).
+    fetch_started: Mutex<HashMap<String, u64>>,
     /// The recent commit messages of each project.
     pub messages: crate::git::messages::Messages,
     /// The files a person opened outside the projects, and the openings waiting for a page.
@@ -245,6 +248,7 @@ impl Supervisor {
             git_base: Mutex::new(git_base),
             git_busy: Mutex::new(std::collections::HashSet::new()),
             push_started: Mutex::new(HashMap::new()),
+            fetch_started: Mutex::new(HashMap::new()),
             messages,
         })
     }
@@ -356,7 +360,7 @@ impl Supervisor {
         } else {
             Err(ErrorBody::new(
                 ErrorCode::RateLimited,
-                "another commit, rollback, undo or push is running in this project",
+                "another commit, rollback, undo, push, fetch or pull is running in this project",
             )
             .with_data(serde_json::json!({"retryAfterMs": 1000})))
         }
@@ -373,6 +377,19 @@ impl Supervisor {
     /// Notes that a push of the project starts now.
     pub fn push_starts(&self, project: &str) {
         lock(&self.push_started).insert(project.to_owned(), self.clock.now_ms());
+    }
+
+    /// How long the project must still wait before its next fetch (`limits.minFetchIntervalMs`), if at all.
+    pub fn fetch_wait_ms(&self, project: &str) -> Option<u64> {
+        let last = *lock(&self.fetch_started).get(project)?;
+        let since = self.clock.now_ms().saturating_sub(last);
+        (since < self.limits.min_fetch_interval_ms)
+            .then(|| self.limits.min_fetch_interval_ms - since)
+    }
+
+    /// Notes that a fetch of the project starts now.
+    pub fn fetch_starts(&self, project: &str) {
+        lock(&self.fetch_started).insert(project.to_owned(), self.clock.now_ms());
     }
 
     /// Whether writing is paused (`companion.state.paused`). Every write path asks this one switch.

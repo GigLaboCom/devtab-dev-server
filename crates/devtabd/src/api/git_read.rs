@@ -1,8 +1,9 @@
 //! `git.status`, `git.identity`, `diff.sides`, `git.hunks` — through the server's restricted git (its guard `-c`
 //! options keep fsmonitor, hooks, external diff and text conversion off): in any class, a read runs nothing a
-//! repository's configuration names (F13). The one exception is `git.status.headUndoable` in a writable project:
-//! the check of `git.undoCommit` (`git::undo::check`), with the companion's own git, guarded, which runs nothing a
-//! repository's configuration names either; a view project runs no git of the companion's.
+//! repository's configuration names (F13). The exceptions are `git.status.headUndoable` and `git.status.head` in a
+//! writable project: the check of `git.undoCommit` (`git::undo::check`) and the last commit's `log`, with the
+//! companion's own git, guarded, which runs nothing a repository's configuration names either; a view project runs
+//! no git of the companion's.
 
 use super::files::{Disk, read_disk, too_large};
 use super::history::{Point, point_text};
@@ -11,8 +12,8 @@ use crate::policy::paths::{self, RelPath};
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::methods::{
     Change, DiffBase, DiffFlags, DiffParams, DiffSides, GitHunks, GitIdentity, GitStatus,
-    HeadUndoReason, Hunk, IndexedHunk, LineEnding, NamedBase, PathParams, ProjectParams, Side,
-    Signing, StatusFile, StatusGroup,
+    HeadCommit, HeadUndoReason, Hunk, IndexedHunk, LineEnding, NamedBase, PathParams,
+    ProjectParams, Side, Signing, StatusFile, StatusGroup,
 };
 use devtab_server_client::commands::{ConfigKey, Rev};
 use devtab_server_client::types::{BranchInfo, LineHunk, StatusEntry};
@@ -82,6 +83,8 @@ pub fn status(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let branch: BranchInfo = call.invoke_as(&Command::VcsBranchInfo {
         repo: project.abs_root.clone(),
     })?;
+    // The policy of `tree.list.secret`, by the file's name (D53).
+    let secrets = call.sup.secret_names();
     let files = entries
         .into_iter()
         .filter_map(|e| {
@@ -99,6 +102,7 @@ pub fn status(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             } else {
                 None
             };
+            let secret = secrets.is_secret(path.rsplit('/').next().unwrap_or(&path));
             Some(StatusFile {
                 disk_hash,
                 disk_bytes_hash,
@@ -114,6 +118,7 @@ pub fn status(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                     .as_deref()
                     .and_then(|r| paths::server_path_to_rel(&project.root, r)),
                 staged_outside: e.staged.is_some() && !untracked,
+                secret,
             })
         })
         .collect();
@@ -124,7 +129,20 @@ pub fn status(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         files,
         head_undoable: head_undo_reason.is_none(),
         head_undo_reason,
+        head: head_commit(call),
     })
+}
+
+/// `git.status.head`: the last commit, with the companion's own git (guarded) in a writable project only; a view
+/// project runs no git of the companion's (its row's scope is the one of `git.undoCommit`, whose window shows it).
+pub fn head_commit(call: &Call) -> Option<HeadCommit> {
+    let project = call.project().ok()?;
+    let undo = crate::policy::allowlist::rule("git.undoCommit")?;
+    if !crate::policy::classes::method_allowed(undo.scope, project.class) {
+        return None;
+    }
+    let (git, _) = call.sup.git_for(project).ok()?;
+    crate::git::outgoing::head_commit(&git).ok().flatten()
 }
 
 /// Why `git.undoCommit` of HEAD would not pass its checks now, `None` when it would: its allowlist row's scope

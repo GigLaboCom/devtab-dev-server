@@ -5,7 +5,8 @@
 //!
 //! - **full** — the person's whole configuration, as in their terminal: only `add` into the temporary index, the
 //!   commit itself, `git hook run` of `devtab doctor --commit` (filters, fsmonitor, hooks and signing run there,
-//!   as they would in a terminal) and the push (`pre-push`, `core.sshCommand`, the credential helper);
+//!   as they would in a terminal) and the push (`pre-push`, `core.sshCommand`, the credential helper); a fetch is
+//!   guarded, with the person's credentials only (`core.sshCommand`, the credential helper) and no hook;
 //! - **guarded** — everything else (`read-tree`, `apply --cached`, `write-tree`, `rev-parse`, `ls-tree`, `reset`,
 //!   `branch -r --contains`, `log` with an explicit format, `checkout` of a deleted file): with the `-c` options of
 //!   the server's restricted git and more (S12) — fsmonitor off, hooks in a folder that cannot exist, the clean,
@@ -17,14 +18,17 @@
 //! `tempindex` (the commit's index in the supervisor's own folder), `commit`, `realindex` (the person's index after a
 //! commit), `undo`, `rollback`, `errors` (git's failures as the API's codes), `messages` (recent commit messages);
 //! for a push (§6.9): `push` (where it goes, its run, its failures), `outgoing` (what it would send), `allow` (the
-//! person's permissions), `redact` (credentials out of git's output).
+//! person's permissions), `redact` (credentials out of git's output); `fetch` (the page's "Check for new commits":
+//! only where a push may go, no hook) and `pull` (a fast-forward to what was fetched, guarded) (D65).
 
 pub mod allow;
 pub mod commit;
 pub mod errors;
+pub mod fetch;
 pub mod messages;
 pub mod outgoing;
 pub mod patch;
+pub mod pull;
 pub mod push;
 pub mod realindex;
 pub mod redact;
@@ -311,6 +315,33 @@ impl Git {
         run::run(&self.program, &spec, on_output).map_err(|_| GitError::Start)
     }
 
+    /// A fetch: the guard first (no hook, filter or signature verifier the configuration names runs), with the
+    /// person's credentials (the credential helper, `core.sshCommand`, the ssh agent), in a session of its own
+    /// without a terminal, git's own messages in English (they are parsed). Nothing is added to `args` but the guard.
+    pub fn fetch_run(
+        &self,
+        args: &[String],
+        limit: Duration,
+        cancel: Option<&AtomicBool>,
+        keep: usize,
+    ) -> Result<Output, GitError> {
+        let mut all: Vec<OsString> = self.guard.clone();
+        all.extend(args.iter().map(OsString::from));
+        let env = self.env_with(None, true);
+        let spec = Spec {
+            args: all,
+            env: &env,
+            cwd: &self.root,
+            stdin: None,
+            limit,
+            cancel,
+            keep,
+            session: true,
+            clock: self.clock.as_ref(),
+        };
+        run::run(&self.program, &spec, &mut |_| {}).map_err(|_| GitError::Start)
+    }
+
     /// `rev-parse --verify -q HEAD^{commit}`: the commit HEAD names, `None` on an unborn branch.
     pub fn head(&self) -> Result<Option<String>, GitError> {
         let out = self.guarded_output(
@@ -401,6 +432,21 @@ impl Git {
         let out = self.guarded(&["rev-parse", "--absolute-git-dir"], None, None)?;
         Ok(PathBuf::from(String::from_utf8_lossy(&out).trim()))
     }
+}
+
+/// A merge, rebase, cherry-pick or revert in progress in the git folder `git_dir`: the person finishes it in a
+/// terminal.
+pub fn operation_in_progress(git_dir: &Path) -> Option<&'static str> {
+    [
+        ("MERGE_HEAD", "merge"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ]
+    .into_iter()
+    .find(|(f, _)| std::fs::symlink_metadata(git_dir.join(f)).is_ok())
+    .map(|(_, op)| op)
 }
 
 /// Splits NUL-terminated records.

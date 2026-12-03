@@ -199,6 +199,24 @@
       "since": "push"
     },
     {
+      "code": "fetch-unavailable",
+      "data": "{reason, remote, command}",
+      "description": "`git.fetch` did not start: `reason` is `no-remote` (no remote to fetch: none, several and nothing chooses one, or the one named is not a remote of the repository; `remote` is null or the name given), `not-allowed` (the person has not allowed pushes of this project to this remote's address — fetch goes only where a push may) or `address` (the remote's fetch address is on another host than the push address allowed). `command` is what to run in a terminal: `git remote -v`, `devtab push-allow <remote>` in the project's folder, or the fetch itself.",
+      "since": "fetch"
+    },
+    {
+      "code": "fetch-failed",
+      "data": "{reason, command, output}",
+      "description": "git fetched nothing: `reason` is `needs-input` (git or ssh wanted to ask something in a terminal — the companion never asks), `auth` (the remote did not accept the credentials), `network` (the remote could not be reached), `timeout` (longer than `limits.fetchTimeoutMs`: git and everything it started were stopped) or `other`. `command` is the fetch to run in a terminal; `output` as for `push-remote-rejected`.",
+      "since": "fetch"
+    },
+    {
+      "code": "pull-unavailable",
+      "data": "{reason, command, paths?}",
+      "description": "`git.pull` only fast-forwards, and did not: `reason` is `detached` (no branch), `no-upstream` (the branch has no upstream, or it was never fetched), `diverged` (the branch has commits of its own the upstream does not have: merge or rebase in a terminal), `local-changes` (files changed, new, ignored or deleted on disk that the fast-forward would overwrite; `paths` names at most 100), `operation` (a merge, rebase, cherry-pick or revert is in progress), `filter` (an incoming file goes through a filter of the repository, such as Git LFS, which the companion does not run), `secret` (an incoming file is a secret by its name: the page never writes one) or `too-many-files` (more incoming files than `limits.maxGitPaths`). Nothing was changed; `command` is the pull to run in a terminal.",
+      "since": "fetch"
+    },
+    {
       "code": "confirmation-declined",
       "data": "—",
       "description": "The person declined in the companion's window, or did not answer within 120 seconds.",
