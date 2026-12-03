@@ -184,6 +184,11 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   stopped. After the copy, not before as on Windows: macOS replaces a running program (a new file under the same
   name), and the relay's start that may come between the stop and the start must find the new `devtabd` — a stop
   before the copy was undone at once by the relay, with the old program.
+  `packaging/install-dev.sh --no-menubar` over an install with the menu bar program takes it away there too, as on
+  Linux and Windows: `devtab menubar off` of the new `devtab` (the launchd agent `dev.devtab.menubar`: the program
+  ends and does not start at login), its process ended when it was started by hand, then `DevTab.Dev Companion.app`
+  — before the companion is started again, whose `devtab start` would start the agent. The agent's file without the
+  bundle counts too: an earlier `--no-menubar` made `helpers.noindex` again without it and left the agent behind.
 - `devtab-open.exe` is a program of the Windows subsystem, so Explorer starts it without a console window. From a
   terminal it attaches to the terminal's console for its messages. A batch file and `start /wait devtab-open …`
   wait for it and give its exit code; an interactive `cmd` and PowerShell's `&` do not wait, and `cmd`'s `>`, `2>`

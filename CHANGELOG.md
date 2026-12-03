@@ -579,6 +579,11 @@
   `install-dev.ps1 -NoMenubar` does on Windows: `devtab menubar off` of the new `devtab` (the unit: the program ends
   and does not start at login), the process of `bin/devtab-menubar` ended when it was started by hand, then the file.
   The old tray went on running, and started at every login, from a program the install no longer updated.
+- macOS: `packaging/install-dev.sh --no-menubar` over an install with the menu bar program takes it away too:
+  `devtab menubar off` of the new `devtab` (the launchd agent `dev.devtab.menubar`: the program ends and does not
+  start at login), its process ended when it was started by hand, then `DevTab.Dev Companion.app`. The install made
+  `bin/helpers.noindex` again without the bundle and left the agent, which went on starting a program that was gone;
+  an install over such a leftover agent takes it away as well.
 - macOS: `packaging/install-dev.sh --no-menubar` works in a tree where the menu bar program was never built:
   `xtask assemble-apps --no-menubar` leaves its bundle out (it stopped with "devtab-menubar is not built").
 - macOS: the helpers' bundles `DevTab.Dev Open.app` and `DevTab.Dev Link.app` are signed whole (ad hoc), as
