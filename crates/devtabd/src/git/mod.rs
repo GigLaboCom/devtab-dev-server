@@ -403,18 +403,25 @@ impl Git {
         }
     }
 
-    /// The folder of the hooks git runs: `core.hooksPath` (relative to the root), else the common git folder's
+    /// The folder of the hooks git runs: `core.hooksPath` (relative to the top of the working tree, where git runs
+    /// hooks: above the root when the project is a folder inside a larger repository), else the common git folder's
     /// `hooks`.
     pub fn hooks_dir(&self) -> Result<PathBuf, GitError> {
         if let Some(value) = self.config_get("core.hooksPath", true)?
             && !value.is_empty()
         {
             let p = PathBuf::from(&value);
-            return Ok(if p.is_absolute() {
-                p
-            } else {
-                self.root.join(p)
-            });
+            if p.is_absolute() {
+                return Ok(p);
+            }
+            let out = self.guarded(&["rev-parse", "--show-toplevel"], None, None)?;
+            let top = String::from_utf8_lossy(&out)
+                .trim_end_matches(['\n', '\r'])
+                .to_owned();
+            if top.is_empty() {
+                return Err(GitError::Start);
+            }
+            return Ok(PathBuf::from(top).join(p));
         }
         let out = self.guarded(
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -522,6 +529,43 @@ mod tests {
                 "hook.lint.enabled=false"
             ]
         );
+    }
+
+    /// A relative `core.hooksPath` is git's: relative to the top of the working tree, also for the git of a project
+    /// that is a folder inside a larger repository (git runs hooks at the top).
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_hooks_path_is_from_the_top_of_the_working_tree() {
+        let dir = std::env::temp_dir().join(format!("devtab-hooks-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let top = dir.join("repo");
+        std::fs::create_dir_all(top.join("docs")).unwrap();
+        let env = vec![
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+            ("HOME".to_owned(), dir.to_string_lossy().into_owned()),
+            ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
+            ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()),
+        ];
+        let program = PathBuf::from(crate::sys::folders::DEFAULT_GIT);
+        let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock);
+        let plain = |args: &[&str]| {
+            let out = std::process::Command::new(&program)
+                .args(args)
+                .current_dir(&top)
+                .env_clear()
+                .envs(env.iter().cloned())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        plain(&["init", "-q"]);
+        plain(&["config", "core.hooksPath", ".husky"]);
+        let top = devtab_companion_api::platform::canonicalize(&top).unwrap();
+        for root in [top.clone(), top.join("docs")] {
+            let git = Git::new(program.clone(), root, env.clone(), clock.clone()).unwrap();
+            assert_eq!(git.hooks_dir().unwrap(), top.join(".husky"));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

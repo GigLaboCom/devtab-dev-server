@@ -26,6 +26,10 @@ cd ~/work/shop && git fetch origin             # the fetch address is on another
 answer — a password, a key's passphrase, a host key — stops and names the fetch to run once in your terminal. It may
 take at most 2 minutes; Cancel stops it with everything it started. One fetch per project in 10 seconds.
 
+When the project is a folder inside a larger repository, the fetch is that repository's, as `git fetch` in the
+project's folder is: how far behind and ahead, the time of the last fetch and the hooks the page shows are read from
+the repository's own `.git` above the project.
+
 ## Pull (only a fast-forward)
 
 Pull moves your branch to what the last fetch brought — `git merge --ff-only`, without the network. It is offered

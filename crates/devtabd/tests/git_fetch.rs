@@ -791,6 +791,81 @@ fn a_pull_in_a_project_inside_a_larger_repository_checks_and_copies_the_projects
 }
 
 #[test]
+fn a_fetch_and_the_state_of_a_project_inside_a_larger_repository_see_its_upstream_and_hooks() {
+    // The fixture's repository is the larger one; the project is its folder `docs`.
+    let h = Harness::mine_with("cf-fetch-nested", |c| {
+        c.projects[0].root = c.projects[0].root.join("docs");
+    });
+    h.git_isolated(true);
+    let top = h.root.clone();
+    let docs = top.join("docs");
+    let _ = std::fs::remove_file(top.join(".git/hooks/pre-commit"));
+    let other = with_upstream(&h);
+    let answer = h.admin_no_tty(AdminRequest::PushAllow { remote: None }, Some(&docs));
+    assert_eq!(h.admin_code(&answer), "ok");
+    let state = || h.result("project.state", json!({"project": PROJECT}));
+    // The upstream the push set, before any fetch.
+    let before = state();
+    assert_eq!(before["upstream"], "origin/main", "{before}");
+    assert_eq!(before["behind"], 0, "{before}");
+    assert_eq!(before["lastFetchMs"], Value::Null, "{before}");
+    // A colleague's commit: the fetch says it came, and the state says how far behind.
+    colleague_commits(
+        &other,
+        "From a colleague",
+        &[("docs/incoming.md", Some("new\n"))],
+    );
+    let fetched = result(fetch(&h));
+    assert_eq!(fetched["upstream"], "origin/main", "{fetched}");
+    assert_eq!(fetched["behind"], 1, "{fetched}");
+    assert_eq!(fetched["ahead"], 0, "{fetched}");
+    assert_eq!(fetched["received"], 1, "{fetched}");
+    assert!(fetched["lastFetchMs"].as_u64().unwrap() > 0, "{fetched}");
+    let after = state();
+    assert_eq!(after["upstream"], "origin/main", "{after}");
+    assert_eq!(after["behind"], 1, "{after}");
+    assert_eq!(after["lastFetchMs"], fetched["lastFetchMs"], "{after}");
+    // A commit of the person's own: one ahead too.
+    git_ok(&top, &["commit", "-q", "--allow-empty", "-m", "Mine"]);
+    let after = state();
+    assert_eq!(
+        (&after["ahead"], &after["behind"]),
+        (&json!(1), &json!(1)),
+        "{after}"
+    );
+    // The hooks are the repository's, in its `.git` above the project.
+    let hook = |path: &Path| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
+        common::set_mode(path, 0o755);
+    };
+    hook(&top.join(".git/hooks/pre-push"));
+    let hooks = state();
+    assert!(
+        hooks["hooks"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("pre-push")),
+        "{hooks}"
+    );
+    assert_eq!(hooks["hooksPath"], false, "{hooks}");
+    // `core.hooksPath` relative to the top of the working tree, naming a folder of the project: its hooks are the
+    // ones, and the project's writes there are marked as such.
+    git_ok(&top, &["config", "core.hooksPath", "docs/hooks"]);
+    hook(&docs.join("hooks/pre-commit"));
+    let hooks = state();
+    let names = hooks["hooks"].as_array().unwrap();
+    assert!(names.contains(&json!("pre-commit")), "{hooks}");
+    assert!(!names.contains(&json!("pre-push")), "{hooks}");
+    assert_eq!(hooks["hooksPath"], true, "{hooks}");
+    let created = h.result(
+        "file.create",
+        json!({"project": PROJECT, "path": "hooks/commit-msg", "text": "#!/bin/sh\n"}),
+    );
+    assert_eq!(created["protected"], "hooks-path", "{created}");
+}
+
+#[test]
 fn fetch_and_pull_stop_while_writing_is_paused() {
     let h = mine("cf-paused");
     let _other = with_upstream(&h);

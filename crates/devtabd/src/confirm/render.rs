@@ -295,9 +295,13 @@ pub fn push_prompt(origin: Origin, facts: &PushFacts) -> Result<Prompt, NotShown
 /// Reads, without running git, what a confirmation shows about a repository: the branch, the hooks present, and
 /// the keys of `.git/config` that name programs (`core.fsmonitor`, `core.hooksPath`, `core.sshCommand`,
 /// `filter.*`, `diff.*.textconv` / `.command`, `gpg.program` / `gpg.*.program`, `credential.helper`,
-/// `include.path`, `includeIf.*.path`).
+/// `include.path`, `includeIf.*.path`). The repository is found as git finds it (`upstream::open`): the `.git` of
+/// `root`, or of a folder above it when the project is a folder inside a larger repository.
 pub fn git_facts(root: &Path) -> Option<GitFacts> {
-    let dot_git = root.join(".git");
+    let top = crate::upstream::open(root)
+        .and_then(|repo| repo.workdir().map(Path::to_path_buf))
+        .unwrap_or_else(|| root.to_path_buf());
+    let dot_git = top.join(".git");
     let meta = std::fs::symlink_metadata(&dot_git).ok()?;
     if meta.is_file() {
         return Some(GitFacts {
@@ -419,6 +423,32 @@ mod tests {
     fn strings_from_the_repository_are_escaped() {
         assert_eq!(escape("main\u{202E}txt"), "main\\u{202e}txt");
         assert_eq!(escape(&"b".repeat(90)).chars().count(), 81);
+    }
+
+    /// A project that is a folder inside a larger repository is shown that repository's facts (its `.git` is above
+    /// the project's root). The repository is made by hand: nothing runs.
+    #[test]
+    fn the_facts_of_a_project_inside_a_larger_repository_are_its_repositorys() {
+        let dir = std::env::temp_dir().join(format!("devtab-git-facts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let top = dir.join("repo");
+        let dot_git = top.join(".git");
+        for folder in ["objects", "refs/heads", "hooks"] {
+            std::fs::create_dir_all(dot_git.join(folder)).unwrap();
+        }
+        std::fs::create_dir_all(top.join("docs")).unwrap();
+        std::fs::write(dot_git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(
+            dot_git.join("config"),
+            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tsshCommand = ssh -i key\n",
+        )
+        .unwrap();
+        let root = devtab_companion_api::platform::canonicalize(top.join("docs")).unwrap();
+        let facts = git_facts(&root).unwrap();
+        assert_eq!(facts.branch.as_deref(), Some("main"));
+        assert!(!facts.worktree);
+        assert_eq!(facts.programs, ["core.sshcommand"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
