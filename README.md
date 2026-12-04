@@ -11,8 +11,9 @@ commit what you checked, roll files back and undo the last commit — with your 
 repository's hooks as in your terminal. The companion keeps its own copies of what the server's local history misses
 (what changed while it was stopped, what a restore overwrites). Nothing is run from a read-only project. From a
 writable project the page can push the current branch to its remote with your git and credentials — the first push to
-each remote only after you allowed it (`devtab push-allow`), check for new commits there and fast-forward to them;
-pushing and that check are the only times the companion uses the network.
+each remote only after you allowed it (`devtab push-allow`), check for new commits there and fast-forward to them,
+and switch, make, rename and delete local branches; pushing and that check are the only times the companion uses the
+network.
 
 ## What it is
 
@@ -102,7 +103,8 @@ when the page pushes or checks for new commits ([docs/guide/push.md](docs/guide/
   for a password on the page: a push that needs an answer is refused with the command for your terminal, and
   credentials in addresses are shown as `***`.
 - It can check for new commits (a fetch) only on a remote it may push to, and pull only by fast-forwarding to what
-  was fetched, when nothing on disk would be overwritten; a fetch and a pull run no hook of the project. It cannot
+  was fetched, when nothing on disk would be overwritten; a fetch and a pull run no hook of the project. It switches
+  branches only when nothing on disk would be overwritten, never stashes, and runs no `post-checkout` hook. It cannot
   force a push, merge, rebase, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
