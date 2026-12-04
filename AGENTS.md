@@ -85,7 +85,8 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 - **The git history reads through the server only** (`crates/devtabd/src/api/git_history.rs`, D71): a revision from
   the page is `HEAD` or a commit's id (`Rev`), never a name or an option — branches and tags reach the page as their
   commits (`git.refs`); a path read from a revision is joined to the root as text, what is read from disk passes the
-  rules of history; a path the server answers is the project's or is counted, never named.
+  rules of history; a path the server answers is the project's or is counted, never named; the graph keeps only the
+  structure in memory (`crates/devtabd/src/graph/`), at most `maxGraphSnapshots` snapshots.
 - **Help is part of a command.** Every command and flag has help with examples, what it changes, how to undo it;
   `docs/commands.md`, `docs/api.md`, `man/` and `completions/` are generated (`cargo run -p xtask -- gen-docs`) and
   checked by `script/check`.
