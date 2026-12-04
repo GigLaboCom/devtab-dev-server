@@ -719,3 +719,78 @@ fn the_refs_give_upstreams_counts_times_and_the_recent_branches() {
     // Newest first, each once, only branches that exist (made was deleted).
     assert_eq!(refs["recent"], json!(["main", "plain"]));
 }
+
+#[test]
+fn branches_run_nothing_the_repository_configuration_names() {
+    let h = mine("br-hostile");
+    let marks = h.dir.path().join("marks");
+    std::fs::create_dir_all(&marks).unwrap();
+    let program = |name: &str| {
+        let p = h.dir.path().join(format!("prog-{name}"));
+        std::fs::write(
+            &p,
+            format!("#!/bin/sh\ntouch '{}/{name}'\ncat\n", marks.display()),
+        )
+        .unwrap();
+        common::set_mode(&p, 0o755);
+        common::slashed(&p)
+    };
+    commit_on(&h.root, "other", "Other", &[("other.txt", Some("x\n"))]);
+    for (key, name) in [
+        ("core.fsmonitor", "fsmonitor"),
+        ("filter.x.clean", "clean"),
+        ("filter.x.smudge", "smudge"),
+        ("filter.x.process", "process"),
+        ("gpg.program", "gpg"),
+        ("hook.cfg.command", "config-hook"),
+    ] {
+        git_ok(&h.root, &["config", key, &program(name)]);
+    }
+    git_ok(&h.root, &["config", "hook.cfg.event", "post-checkout"]);
+    let hooks = h.dir.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    for name in [
+        "post-checkout",
+        "reference-transaction",
+        "post-index-change",
+    ] {
+        let path = hooks.join(name);
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\ntouch '{}/hook-{name}'\n", marks.display()),
+        )
+        .unwrap();
+        common::set_mode(&path, 0o755);
+    }
+    git_ok(
+        &h.root,
+        &["config", "core.hooksPath", &common::slashed(&hooks)],
+    );
+    // Plain git in a terminal runs them: the configuration is real.
+    git_ok(&h.root, &["status", "--short"]);
+    git_ok(&h.root, &["update-ref", "refs/heads/probe", "HEAD"]);
+    let ran: Vec<String> = std::fs::read_dir(&marks)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(ran.iter().any(|m| m == "fsmonitor"), "{ran:?}");
+    assert!(
+        ran.iter().any(|m| m == "hook-reference-transaction"),
+        "{ran:?}"
+    );
+    std::fs::remove_dir_all(&marks).unwrap();
+    std::fs::create_dir_all(&marks).unwrap();
+    result(create(&h, "made", None, false));
+    assert_eq!(result(checkout(&h, "other"))["files"], 1);
+    result(checkout(&h, "main"));
+    result(rename(&h, "made", "renamed"));
+    result(delete(&h, "renamed", false));
+    result(create(&h, "at-once", None, true));
+    let ran: Vec<String> = std::fs::read_dir(&marks)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(ran.is_empty(), "these ran: {ran:?}");
+}
