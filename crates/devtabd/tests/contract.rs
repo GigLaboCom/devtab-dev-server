@@ -92,6 +92,9 @@ fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
                         json!("f_<ID>")
                     }
                     ("openedAt", Value::Number(_)) => json!(0),
+                    // A switch with `mode`: the time of its copies, the commit of the stash it kept.
+                    ("groupTimeMs", Value::Number(_)) => json!(0),
+                    ("stash", Value::String(_)) => json!("<STASH>"),
                     // Scratches: ids given by the run, versions and times of the run's files.
                     ("id", Value::String(s)) if devtab_companion_api::scratch::valid_id(&s) => {
                         json!("s_<ID>")
@@ -1147,6 +1150,105 @@ fn contract_vectors_of_every_method() {
                 .push(json!({"request": request, "response": neutral(normalise(response))}));
         }
         assert!(!root.join("side.txt").exists());
+        // Smart and Force Checkout (D78), on a branch of their own (`mode-base`, which holds `modes/a.txt`) so that
+        // main and its files stay as they are: a change in the way refused without a mode, put back with `smart`,
+        // discarded with `force`; then a change and a new file `smart` cannot put back (the stash kept). The
+        // fixture's own changes go along with every switch, untouched. Back on main after, with no branch or stash.
+        let commit_env = |args: &[&str]| {
+            let out = common::plain_git_command(&root, args)
+                .env("GIT_AUTHOR_DATE", date)
+                .env("GIT_COMMITTER_DATE", date)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        let lines = |changed: Option<(usize, &str)>| -> String {
+            (1..=12)
+                .map(|i| match changed {
+                    Some((n, text)) if n == i => format!("{text}\n"),
+                    _ => format!("mode line {i:02}\n"),
+                })
+                .collect()
+        };
+        let identity = [
+            "-c",
+            "user.name=Contract",
+            "-c",
+            "user.email=contract@example.invalid",
+        ];
+        let commit_modes = |message: &str| {
+            let mut args: Vec<&str> = identity.to_vec();
+            args.extend(["commit", "-q", "--no-verify", "-m", message, "--", "modes"]);
+            commit_env(&args);
+        };
+        plain(&root, &["switch", "-q", "-c", "mode-base"]);
+        std::fs::create_dir_all(root.join("modes")).unwrap();
+        std::fs::write(root.join("modes/a.txt"), lines(None)).unwrap();
+        plain(&root, &["add", "--", "modes"]);
+        commit_modes("Modes");
+        for (branch, changed) in [
+            ("mode-a", (10, "mode line 10 on mode-a")),
+            ("mode-b", (2, "mode line 02 on mode-b")),
+        ] {
+            plain(&root, &["switch", "-q", "-c", branch]);
+            std::fs::write(root.join("modes/a.txt"), lines(Some(changed))).unwrap();
+            if branch == "mode-b" {
+                std::fs::write(root.join("modes/new.txt"), "on mode-b\n").unwrap();
+                plain(&root, &["add", "--", "modes"]);
+            }
+            commit_modes(branch);
+            plain(&root, &["switch", "-q", "mode-base"]);
+        }
+        std::fs::write(
+            root.join("modes/a.txt"),
+            lines(Some((2, "mode line 02 changed by the person"))),
+        )
+        .unwrap();
+        let mode_calls: Vec<Value> = vec![
+            json!({"project": PROJECT, "branch": "mode-a"}),
+            json!({"project": PROJECT, "branch": "mode-a", "mode": "smart"}),
+            json!({"project": PROJECT, "branch": "mode-base", "mode": "force"}),
+        ];
+        for params in mode_calls {
+            let (request, response, _) = branches.call("git.checkout", params);
+            check_type("git.checkout", &response);
+            vectors
+                .entry("git.checkout".to_owned())
+                .or_default()
+                .push(json!({"request": request, "response": neutral(normalise(response))}));
+        }
+        std::fs::write(
+            root.join("modes/a.txt"),
+            lines(Some((2, "mode line 02 changed by the person"))),
+        )
+        .unwrap();
+        std::fs::write(root.join("modes/new.txt"), "the person's\n").unwrap();
+        let (request, response, _) = branches.call(
+            "git.checkout",
+            json!({"project": PROJECT, "branch": "mode-b", "mode": "smart"}),
+        );
+        check_type("git.checkout", &response);
+        assert_eq!(
+            response["result"]["changes"]["restored"], false,
+            "{response}"
+        );
+        vectors
+            .entry("git.checkout".to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": neutral(normalise(response))}));
+        plain(&root, &["reset", "-q", "--", "modes"]);
+        plain(&root, &["checkout", "-q", "--", "modes"]);
+        plain(&root, &["switch", "-q", "main"]);
+        plain(&root, &["stash", "drop", "-q"]);
+        plain(
+            &root,
+            &["branch", "-q", "-D", "mode-a", "mode-b", "mode-base"],
+        );
+        assert!(!root.join("modes").exists());
     }
     let mut page = connect(5);
     for params in [

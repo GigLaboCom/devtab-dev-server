@@ -73,6 +73,16 @@ fn colleague_commits(other: &Path, message: &str, files: &[(&str, Option<&str>)]
     git_ok(other, &["push", "-q", "origin", "main"]);
 }
 
+/// No copy was taken by a pull: neither a "Before pull" nor any point of `git.pull` (points of the history's own
+/// top-up may come and go).
+fn no_pull_copies(h: &Harness) -> bool {
+    !h.sup
+        .snapshots
+        .points(PROJECT)
+        .iter()
+        .any(|p| p.label == "Before pull" || p.method == "git.pull")
+}
+
 fn rev(dir: &Path, what: &str) -> Option<String> {
     let out = plain_git(dir, &["rev-parse", "--verify", "-q", what]);
     out.status
@@ -518,7 +528,7 @@ fn cancel_and_the_time_limit_stop_a_fetch_with_everything_it_started() {
 }
 
 #[test]
-fn a_pull_fast_forwards_with_a_copy_before_each_file_and_tells_the_page() {
+fn a_pull_fast_forwards_without_copies_of_committed_files_and_tells_the_page() {
     let h = mine("cf-pull");
     let other = with_upstream(&h);
     colleague_commits(
@@ -539,7 +549,6 @@ fn a_pull_fast_forwards_with_a_copy_before_each_file_and_tells_the_page() {
     assert_eq!(up["files"], 0);
     assert_eq!(allow(&h), "ok");
     assert_eq!(result(fetch(&h))["behind"], 2);
-    let old_readme = std::fs::read_to_string(h.root.join("docs/readme.md")).unwrap();
     h.result("events.subscribe", json!({"project": PROJECT}));
     let pulled = result(pull(&h));
     assert_eq!(pulled["branch"], "main");
@@ -563,25 +572,8 @@ fn a_pull_fast_forwards_with_a_copy_before_each_file_and_tells_the_page() {
             .contains("line 03 changed")
     );
     assert!(h.root.join("src/new.txt").exists());
-    // A copy before each file it wrote or deleted ("Before pull").
-    let points = h.sup.snapshots.points(PROJECT);
-    let readme = points.iter().find(|p| p.path == "docs/readme.md").unwrap();
-    assert_eq!(readme.label, "Before pull");
-    assert_eq!(
-        h.sup
-            .snapshots
-            .content(PROJECT, readme.sha256.as_deref().unwrap())
-            .unwrap(),
-        old_readme.as_bytes()
-    );
-    for path in ["crlf.txt", "incoming.txt"] {
-        assert!(
-            points
-                .iter()
-                .any(|p| p.path == path && p.label == "Before pull"),
-            "{path}"
-        );
-    }
+    // No copy of what it wrote or deleted: each was a committed version git keeps.
+    assert!(no_pull_copies(&h));
     // The journal: counts only.
     let line = h
         .journal()
@@ -690,7 +682,7 @@ fn a_pull_writes_no_secret_and_runs_no_filter() {
 }
 
 #[test]
-fn a_pull_in_a_project_inside_a_larger_repository_checks_and_copies_the_projects_own_files() {
+fn a_pull_in_a_project_inside_a_larger_repository_checks_the_projects_own_files() {
     // The fixture's repository is the larger one; the project is its folder `docs`.
     let h = Harness::mine_with("cf-pull-nested", |c| {
         c.projects[0].root = c.projects[0].root.join("docs");
@@ -744,10 +736,8 @@ fn a_pull_in_a_project_inside_a_larger_repository_checks_and_copies_the_projects
     assert_eq!(r, "pull-unavailable:local-changes", "{data}");
     assert_eq!(data["paths"], json!([]), "{data}");
     assert_eq!(data["outside"], 1, "{data}");
-    // With the change outside put away, the pull goes: a copy before each of the project's files it writes, under
-    // the project's paths, and none of the file outside.
+    // With the change outside put away, the pull goes, with no copies (what it writes is committed).
     git_ok(&top, &["checkout", "-q", "--", "src/app.txt"]);
-    let old_readme = std::fs::read_to_string(docs.join("readme.md")).unwrap();
     let pulled = result(pull(&h));
     assert_eq!(pulled["pulled"], 1);
     assert_eq!(pulled["files"], 4);
@@ -763,31 +753,7 @@ fn a_pull_in_a_project_inside_a_larger_repository_checks_and_copies_the_projects
         std::fs::read_to_string(top.join("src/app.txt")).unwrap(),
         "their app\n"
     );
-    let points = h.sup.snapshots.points(PROJECT);
-    let shown: Vec<&str> = points.iter().map(|p| p.path.as_str()).collect();
-    let readme = points
-        .iter()
-        .find(|p| p.path == "readme.md" && p.label == "Before pull")
-        .unwrap_or_else(|| panic!("no copy of readme.md: {shown:?}"));
-    assert_eq!(
-        h.sup
-            .snapshots
-            .content(PROJECT, readme.sha256.as_deref().unwrap())
-            .unwrap(),
-        old_readme.as_bytes()
-    );
-    assert!(
-        points
-            .iter()
-            .any(|p| p.path == "guide.md" && p.label == "Before pull"),
-        "{shown:?}"
-    );
-    assert!(
-        !shown
-            .iter()
-            .any(|p| p.starts_with("docs/") || p.contains("app.txt")),
-        "{shown:?}"
-    );
+    assert!(no_pull_copies(&h));
 }
 
 #[test]

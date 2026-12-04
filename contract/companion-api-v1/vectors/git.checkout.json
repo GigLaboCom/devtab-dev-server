@@ -70,5 +70,153 @@
       "id": 11,
       "type": "error"
     }
+  },
+  {
+    "request": {
+      "id": 13,
+      "method": "git.checkout",
+      "params": {
+        "branch": "mode-a",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "branch-unavailable",
+        "data": {
+          "command": "cd ~/fx/repo && git switch mode-a",
+          "outside": 0,
+          "paths": [
+            "modes/a.txt"
+          ],
+          "reason": "local-changes"
+        },
+        "message": "files that the switch would overwrite are changed, staged, new, ignored or deleted on disk; commit or discard them, or switch in a terminal"
+      },
+      "id": 13,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 14,
+      "method": "git.checkout",
+      "params": {
+        "branch": "mode-a",
+        "mode": "smart",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 14,
+      "result": {
+        "ahead": 0,
+        "behind": 0,
+        "branch": "mode-a",
+        "changes": {
+          "command": null,
+          "conflicts": [],
+          "conflictsOutside": 0,
+          "group": "Before switching mode-base → mode-a",
+          "groupTimeMs": 0,
+          "mode": "smart",
+          "outside": 0,
+          "paths": [
+            "modes/a.txt"
+          ],
+          "restored": true,
+          "stash": null
+        },
+        "created": false,
+        "files": 1,
+        "headSha": "490a79a0c25e16ec8d7483bea63df93380796563",
+        "upstream": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 15,
+      "method": "git.checkout",
+      "params": {
+        "branch": "mode-base",
+        "mode": "force",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 15,
+      "result": {
+        "ahead": 0,
+        "behind": 0,
+        "branch": "mode-base",
+        "changes": {
+          "command": null,
+          "conflicts": [],
+          "conflictsOutside": 0,
+          "group": "Before switching mode-a → mode-base",
+          "groupTimeMs": 0,
+          "mode": "force",
+          "outside": 0,
+          "paths": [
+            "modes/a.txt"
+          ],
+          "restored": false,
+          "stash": null
+        },
+        "created": false,
+        "files": 1,
+        "headSha": "a18d3b4948291a419bc32277d3356a04a3e03af8",
+        "upstream": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 16,
+      "method": "git.checkout",
+      "params": {
+        "branch": "mode-b",
+        "mode": "smart",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 16,
+      "result": {
+        "ahead": 0,
+        "behind": 0,
+        "branch": "mode-b",
+        "changes": {
+          "command": "cd ~/fx/repo && git status",
+          "conflicts": [
+            "modes/a.txt",
+            "modes/new.txt"
+          ],
+          "conflictsOutside": 0,
+          "group": "Before switching mode-base → mode-b",
+          "groupTimeMs": 0,
+          "mode": "smart",
+          "outside": 0,
+          "paths": [
+            "modes/a.txt",
+            "modes/new.txt"
+          ],
+          "restored": false,
+          "stash": "<STASH>"
+        },
+        "created": false,
+        "files": 2,
+        "headSha": "67ee68098b622a3b19a32456bce44c41b0630bbd",
+        "upstream": null
+      },
+      "type": "result"
+    }
   }
 ]

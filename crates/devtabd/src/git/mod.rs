@@ -241,7 +241,8 @@ impl Git {
         }
     }
 
-    /// The same with paths after `--`, in batches that keep the command line short.
+    /// The same with paths after `--`, in batches that keep the command line short: at most
+    /// [`PATHS_PER_RUN_BYTES`] of paths, or [`PATHS_PER_RUN`] of them, a run.
     pub fn guarded_paths(
         &self,
         args: &[&str],
@@ -249,7 +250,7 @@ impl Git {
         index: Option<&Path>,
     ) -> Result<Vec<u8>, GitError> {
         let mut out = Vec::new();
-        for batch in paths.chunks(200) {
+        for batch in path_batches(paths) {
             let mut all: Vec<&str> = args.to_vec();
             all.push("--");
             all.extend(batch.iter().map(String::as_str));
@@ -468,6 +469,31 @@ pub fn operation_in_progress(git_dir: &Path) -> Option<&'static str> {
     .map(|(_, op)| op)
 }
 
+/// Bytes of paths in one run of [`Git::guarded_paths`]: well under Windows' 32 767 characters of a command line.
+pub const PATHS_PER_RUN_BYTES: usize = 16_000;
+/// Paths in one run of [`Git::guarded_paths`].
+pub const PATHS_PER_RUN: usize = 1000;
+
+/// `paths` in batches of at most [`PATHS_PER_RUN_BYTES`] (each path counted with a separator) and
+/// [`PATHS_PER_RUN`]; a single longer path is a batch of its own.
+pub fn path_batches(paths: &[String]) -> Vec<&[String]> {
+    let mut batches = Vec::new();
+    let (mut start, mut bytes) = (0, 0);
+    for (i, p) in paths.iter().enumerate() {
+        let len = p.len() + 1;
+        if i > start && (bytes + len > PATHS_PER_RUN_BYTES || i - start >= PATHS_PER_RUN) {
+            batches.push(&paths[start..i]);
+            start = i;
+            bytes = 0;
+        }
+        bytes += len;
+    }
+    if start < paths.len() {
+        batches.push(&paths[start..]);
+    }
+    batches
+}
+
 /// Splits NUL-terminated records.
 pub fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     bytes.split(|b| *b == 0).filter(|r| !r.is_empty())
@@ -511,6 +537,28 @@ pub fn parse_entries(bytes: &[u8], ls_files: bool) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_go_in_batches_by_their_bytes_and_their_number() {
+        let short: Vec<String> = (0..2500).map(|i| format!("f{i:04}")).collect();
+        let batches = path_batches(&short);
+        assert_eq!(
+            batches.iter().map(|b| b.len()).collect::<Vec<_>>(),
+            [1000, 1000, 500]
+        );
+        let long: Vec<String> = (0..10)
+            .map(|i| format!("{i}{}", "x".repeat(3999)))
+            .collect();
+        let batches = path_batches(&long);
+        assert_eq!(
+            batches.iter().map(|b| b.len()).collect::<Vec<_>>(),
+            [3, 3, 3, 1]
+        );
+        assert_eq!(batches.concat(), long);
+        let huge = vec!["y".repeat(20_000), "z".into()];
+        assert_eq!(path_batches(&huge).len(), 2);
+        assert!(path_batches(&[]).is_empty());
+    }
 
     #[test]
     fn filters_and_config_hooks_are_emptied_whatever_their_case() {

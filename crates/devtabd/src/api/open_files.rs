@@ -419,6 +419,7 @@ pub fn history(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             size: p.size.unwrap_or(0),
             time_ms: p.time_ms,
             content: p.sha256.is_some(),
+            group: None,
         })
         .collect();
     to_value(&FileHistory { points })
@@ -517,6 +518,7 @@ mod tests {
             kind: "file".into(),
             sha256: Some("a".repeat(64)),
             size: Some(1),
+            group: None,
         };
         let s = encode_point(&p);
         assert_eq!(s, format!("f:{}@42", "a".repeat(64)));

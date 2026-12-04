@@ -665,6 +665,19 @@ pub fn record_file(
     label: &str,
     now: u64,
 ) -> Result<(), ErrorBody> {
+    record_file_in(call, project, rel, abs, label, now, None).map(|_| ())
+}
+
+/// [`record_file`] as a point of the action `group` (D77); whether the copy kept the file's content.
+pub fn record_file_in(
+    call: &Call,
+    project: &ProjectCtx,
+    rel: &str,
+    abs: &AbsPath,
+    label: &str,
+    now: u64,
+    group: Option<&str>,
+) -> Result<bool, ErrorBody> {
     let (bytes, kept) = file_before(call, abs)?;
     let size = std::fs::symlink_metadata(abs.as_path()).map_or(0, |m| m.len());
     let before = if kept {
@@ -674,8 +687,8 @@ pub fn record_file(
     };
     call.sup
         .snapshots
-        .record(&project.id, rel, label, call.rule.name, &before, now)
-        .map(|_| ())
+        .record_in(&project.id, rel, label, call.rule.name, &before, now, group)
+        .map(|_| kept)
         .map_err(|_| store_failed(call))
 }
 

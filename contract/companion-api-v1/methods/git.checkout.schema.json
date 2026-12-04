@@ -1,6 +1,23 @@
 {
   "method": "git.checkout",
   "params": {
+    "$defs": {
+      "CheckoutMode": {
+        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D78, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history), and a secret among them, a\nfilter or too many files are refused as without a mode.",
+        "oneOf": [
+          {
+            "const": "smart",
+            "description": "A stash of exactly the files in the way (`git stash push --all` of them), the switch, then the stash put\nback (`git stash pop`). What does not come back stays in the stash.",
+            "type": "string"
+          },
+          {
+            "const": "force",
+            "description": "A stash of the files in the way, the switch, then the stash dropped: the changes are discarded, kept in the\nlocal history. When a file's copy could not keep its content (binary, above `limits.maxTextBytes`, outside\nthe project) the stash is not dropped.",
+            "type": "string"
+          }
+        ]
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "description": "`git.checkout` parameters.",
@@ -8,6 +25,17 @@
       "branch": {
         "description": "The branch as `git.refs` names it: a local `feature`, or with `remote` a remote's `origin/feature`.",
         "type": "string"
+      },
+      "mode": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CheckoutMode"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "What to do with uncommitted changes to files the switch writes or deletes, as the person chose after a\nrefusal with `local-changes` (D78). Absent: refuse, as always."
       },
       "name": {
         "description": "With `remote`: the local branch's name; without it, the remote branch's name without its remote\n(`origin/feature` → `feature`).",
@@ -33,6 +61,100 @@
     "type": "object"
   },
   "result": {
+    "$defs": {
+      "CheckoutChanges": {
+        "additionalProperties": false,
+        "description": "What `git.checkout` with `mode` did with the files in the way.",
+        "properties": {
+          "command": {
+            "description": "`smart`, when not all came back: what to run in a terminal to see the conflicts and the stash (`cd … && git\nstatus`); after resolving, `git stash drop` removes the stash.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conflicts": {
+            "description": "`smart`, when not all came back: the project's files that did not come back as they were — in conflict\n(git's conflict markers in the file, unmerged in the index, as a terminal's `git stash pop` leaves them), or\nnew and ignored files the new branch has too (the branch's version on disk). At most 100.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "conflictsOutside": {
+            "description": "How many more outside the project.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "group": {
+            "description": "The local history's group of their copies (`group` of `history.project` and `history.file`, `Before\nswitching init → main`), with the time of its points; absent when none of the project's files was in the way.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "groupTimeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/$defs/CheckoutMode"
+          },
+          "outside": {
+            "description": "How many more were in the way outside the project (a project inside a larger repository): never named, no\ncopies.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "paths": {
+            "description": "The project's files that were in the way, at most 100.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "restored": {
+            "description": "`smart`: every change is back, on the new branch. False with `force`, and when not all came back.",
+            "type": "boolean"
+          },
+          "stash": {
+            "description": "The stash that still holds the changes (its commit; `stash@{0}` right after): `smart` when not all came\nback, `force` when a copy could not keep a file's content. Absent when the stash is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode",
+          "paths",
+          "outside",
+          "restored",
+          "conflicts",
+          "conflictsOutside"
+        ],
+        "type": "object"
+      },
+      "CheckoutMode": {
+        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D78, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history), and a secret among them, a\nfilter or too many files are refused as without a mode.",
+        "oneOf": [
+          {
+            "const": "smart",
+            "description": "A stash of exactly the files in the way (`git stash push --all` of them), the switch, then the stash put\nback (`git stash pop`). What does not come back stays in the stash.",
+            "type": "string"
+          },
+          {
+            "const": "force",
+            "description": "A stash of the files in the way, the switch, then the stash dropped: the changes are discarded, kept in the\nlocal history. When a file's copy could not keep its content (binary, above `limits.maxTextBytes`, outside\nthe project) the stash is not dropped.",
+            "type": "string"
+          }
+        ]
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "description": "`git.checkout`: the branch checked out.",
@@ -52,6 +174,17 @@
       "branch": {
         "description": "The local branch now checked out.",
         "type": "string"
+      },
+      "changes": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CheckoutChanges"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "With `mode`, when files were in the way: what happened to their changes. Absent otherwise."
       },
       "created": {
         "description": "A local branch tracking the remote one was made.",
@@ -87,5 +220,5 @@
     "type": "object"
   },
   "scope": "mine",
-  "summary": "Switches to a local branch, or to a remote's branch through a local branch that tracks it (made when there is none), when nothing on disk the switch would overwrite is changed; a \"before\" copy of every file it changes first; runs no hook; never stashes."
+  "summary": "Switches to a local branch, or to a remote's branch through a local branch that tracks it (made when there is none), when nothing on disk the switch would overwrite is changed (so no \"before\" copies: every file it writes is committed), or with `mode` after moving those changes aside — a stash of exactly them, put back (`smart`) or dropped (`force`), copies first; runs no hook."
 }

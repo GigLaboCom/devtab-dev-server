@@ -18,7 +18,7 @@
 //! Both run at the top of the working tree ([`Tree`]): a project may be a folder inside a larger repository, and
 //! the paths of `diff-tree`, `status`, `check-attr` and git's own refusals are the repository's. The checks cover
 //! every file the fast-forward writes, also outside the project; the page is told the project's paths and how many
-//! others there are (`outside`), and the "before" copies are of the project's files only.
+//! others there are (`outside`).
 
 use super::{Git, GitError, records};
 use crate::policy::paths;
@@ -301,23 +301,27 @@ pub(crate) fn filtered(git: &Git, paths: &[String], new: &str) -> Result<bool, G
             .chunks(3)
             .any(|f| f.len() == 3 && f[2] != b"unspecified" && f[2] != b"unset")
     };
-    if set(&git.guarded_paths(&["check-attr", "-z", "filter"], paths, None)?) {
+    // The paths on standard input, NUL after each: one run however many there are.
+    let mut input = Vec::new();
+    for p in paths {
+        input.extend_from_slice(p.as_bytes());
+        input.push(0);
+    }
+    if set(&git.guarded(
+        &["check-attr", "-z", "--stdin", "filter"],
+        None,
+        Some(input.clone()),
+    )?) {
         return Ok(true);
     }
     let source = format!("--source={new}");
-    for batch in paths.chunks(200) {
-        let mut args: Vec<&str> = vec!["check-attr", "-z", &source, "filter", "--"];
-        args.extend(batch.iter().map(String::as_str));
-        let out = git.guarded_output(&args, None, None)?;
-        if !out.ok() {
-            // An older git without `--source`: the attributes of now decided.
-            return Ok(false);
-        }
-        if set(&out.stdout) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let out = git.guarded_output(
+        &["check-attr", "-z", "--stdin", &source, "filter"],
+        None,
+        Some(input),
+    )?;
+    // An older git without `--source`: the attributes of now decided.
+    Ok(out.ok() && set(&out.stdout))
 }
 
 /// The paths among `paths` that are not HEAD's version on disk and in the index: changed, staged, new, ignored or

@@ -676,3 +676,21 @@
   confirmation shows. A relative `core.hooksPath` is taken from the top of the working tree, as git takes it, also
   for the hooks the commit's answer names and for a failed push's `pre-push`. The hooks and `core.hooksPath` of a
   project that is a linked worktree are now read from its main repository's git folder.
+- Changed: `git.checkout`, `git.createBranch` with `checkout` and `git.pull` keep no "before" copies ("Before
+  checkout", "Before pull"). They go only when every file they write or delete is HEAD's version on disk and in the
+  index, which git keeps in the commit they leave; copying each of them added nothing and made a switch of 2456 files
+  take 41 s. Their checks also run git fewer times: the filter attributes in one run each (paths on standard input),
+  the paths of `status` in batches of up to 16 000 bytes instead of 200 paths. The switch of 2456 files now takes
+  about 1.3 s.
+- Changed: `tree.list` marks a folder that holds nothing but ignored files (two levels down) as `ignored`, as `git
+  status --ignored` shows it: after a switch to a branch without a package, its folder stays on disk with only its
+  `node_modules` and looked like part of the branch. The listing itself was already the new branch's at once: the
+  server reads the disk for every `tree.list`, it keeps no tree of its own to bring up to date.
+- **Smart and Force Checkout** (D78). API (additive): `git.checkout` takes `mode` — `smart` or `force` — after a
+  refusal with `local-changes`: the files in the way get a "before" copy each (`Before checkout`), then a stash of
+  exactly those files by the guarded git, the switch, and the stash put back (`smart`) or dropped (`force`). What
+  `smart` cannot put back (a conflict, a new file the branch has too) stays in the stash, and the answer names the
+  files and gives `git status` for a terminal; `force` keeps the stash when a copy could not hold a file's content.
+  A secret, a filter or too many files are refused as without a mode. The answer's new `changes` says what happened.
+  Points of the local history get `group` (D77): the copies of one switch are one group, "Before switching init →
+  main", with one time.
