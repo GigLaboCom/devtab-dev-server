@@ -172,6 +172,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "graphLongEdgeRows": {
+            "description": "The length in rows from which an edge of the git graph is long: a row of `git.graph.rows` names the children\nat least this far above it in `longChildren` (a page draws a shorter edge from the rows around it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxBlameLines": {
             "description": "Most lines `git.blame` annotates (`too-large` above it).",
             "format": "uint64",
@@ -180,6 +186,12 @@
           },
           "maxBlockRevisions": {
             "description": "Most commits of one `git.blockHistory` answer (`truncated` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxBranchCounts": {
+            "description": "Most local branches with an upstream whose `ahead` and `behind` one `git.refs` counts (the most recently\nchanged first; null for the rest).",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -240,6 +252,48 @@
           },
           "maxGitRefs": {
             "description": "Most branches and tags together in `git.refs` (`truncated` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphCompareRows": {
+            "description": "Most rows of each side of one `git.graph.compare` answer (`totalA` and `totalB` count them all).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphContaining": {
+            "description": "Most branches of one `git.graph.containing` answer (`total` counts them all).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphListRuns": {
+            "description": "Most runs of consecutive rows in the `list` of one `git.graph.rows` (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphRowRefs": {
+            "description": "Most refs of one row of `git.graph.rows` (`refsMore` counts the rest).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphRows": {
+            "description": "Most rows of a graph snapshot (`git.graph.open`; `truncated` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphSnapshots": {
+            "description": "Most graph snapshots the companion keeps at once, for the whole supervisor; one more drops the one used\nlongest ago (`stale-snapshot`).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphWindow": {
+            "description": "Most rows one `git.graph.rows` asks: its `count`, or the numbers of its `list`.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -462,8 +516,10 @@
           "diskFloorBytes",
           "editSessionMs",
           "fetchTimeoutMs",
+          "graphLongEdgeRows",
           "maxBlameLines",
           "maxBlockRevisions",
+          "maxBranchCounts",
           "maxBrowserConnections",
           "maxChangedPaths",
           "maxCompletionItems",
@@ -474,6 +530,13 @@
           "maxGitFiles",
           "maxGitPaths",
           "maxGitRefs",
+          "maxGraphCompareRows",
+          "maxGraphContaining",
+          "maxGraphListRuns",
+          "maxGraphRowRefs",
+          "maxGraphRows",
+          "maxGraphSnapshots",
+          "maxGraphWindow",
           "maxHistoryPage",
           "maxHookOutputBytes",
           "maxHookStreamBytes",
@@ -714,6 +777,11 @@
             "type": "string"
           },
           {
+            "const": "branch-unavailable",
+            "description": "A branch was not switched to, made, renamed or deleted; nothing was changed. `reason` is `not-found` (no such local branch, remote branch or commit), `exists` (a local branch has that name; for a remote branch's checkout, one that does not track it), `clash` (the name is a folder of existing branches, or an existing branch is a folder of the name), `remote-name` (the name is a remote's branch, such as `origin/main`), `current` (the branch checked out cannot be deleted), `worktree` (the branch is checked out in another working tree), `not-merged` (the branch has commits the current branch does not have, `commits` of them, and `unmerged` was not set), `operation` (a merge, rebase, cherry-pick or revert is in progress), `local-changes` (files the switch would write or delete are changed, staged, new, ignored or deleted on disk; `paths` names at most 100 of the project's, `outside` counts the ones outside the project), `secret` (a file the switch would write is a secret by its name: the page never writes one), `filter` (such a file goes through a filter of the repository, such as Git LFS, which the companion does not run) or `too-many-files` (more files than `limits.maxGitPaths`). `command` is the same for a terminal, in the project's folder.",
+            "type": "string"
+          },
+          {
             "const": "confirmation-declined",
             "description": "The person declined in the companion's window, or did not answer within 120 seconds.",
             "type": "string"
@@ -791,6 +859,11 @@
           {
             "const": "too-many-scratches",
             "description": "A new scratch while the companion keeps `limits.maxScratches` already; nothing was made.",
+            "type": "string"
+          },
+          {
+            "const": "stale-snapshot",
+            "description": "The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again.",
             "type": "string"
           },
           {

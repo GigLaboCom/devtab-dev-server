@@ -1,0 +1,199 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "git.graph.open",
+      "params": {
+        "author": null,
+        "order": "date",
+        "path": null,
+        "project": "p_abcdefgh23",
+        "text": null
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "current": "main",
+        "detached": false,
+        "filtered": false,
+        "headRow": 0,
+        "order": "date",
+        "refs": [
+          {
+            "current": false,
+            "kind": "head",
+            "name": "HEAD",
+            "row": 0
+          },
+          {
+            "current": true,
+            "kind": "local",
+            "name": "main",
+            "row": 0
+          },
+          {
+            "current": false,
+            "kind": "tag",
+            "name": "v1.0",
+            "row": 0
+          },
+          {
+            "current": false,
+            "kind": "remote",
+            "name": "origin/main",
+            "row": 1
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "c",
+            "row": 2
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "b",
+            "row": 3
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "a",
+            "row": 4
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "long",
+            "row": 37
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "topic",
+            "row": 40
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "gh-pages",
+            "row": 43
+          },
+          {
+            "current": false,
+            "kind": "tag",
+            "name": "v0.1",
+            "row": 48
+          }
+        ],
+        "refsTruncated": false,
+        "repository": true,
+        "reused": false,
+        "rows": 49,
+        "shallow": false,
+        "snapshot": "g_<ID>",
+        "truncated": false
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "git.graph.open",
+      "params": {
+        "order": "grouped",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "current": "main",
+        "detached": false,
+        "filtered": false,
+        "headRow": 0,
+        "order": "grouped",
+        "refs": [
+          {
+            "current": false,
+            "kind": "head",
+            "name": "HEAD",
+            "row": 0
+          },
+          {
+            "current": true,
+            "kind": "local",
+            "name": "main",
+            "row": 0
+          },
+          {
+            "current": false,
+            "kind": "tag",
+            "name": "v1.0",
+            "row": 0
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "long",
+            "row": 1
+          },
+          {
+            "current": false,
+            "kind": "remote",
+            "name": "origin/main",
+            "row": 2
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "c",
+            "row": 3
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "b",
+            "row": 4
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "a",
+            "row": 5
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "topic",
+            "row": 39
+          },
+          {
+            "current": false,
+            "kind": "tag",
+            "name": "v0.1",
+            "row": 46
+          },
+          {
+            "current": false,
+            "kind": "local",
+            "name": "gh-pages",
+            "row": 47
+          }
+        ],
+        "refsTruncated": false,
+        "repository": true,
+        "reused": false,
+        "rows": 49,
+        "shallow": false,
+        "snapshot": "g_<ID>",
+        "truncated": false
+      },
+      "type": "result"
+    }
+  }
+]

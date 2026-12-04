@@ -38,8 +38,10 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `diskFloorBytes` | 2147483648 |
 | `editSessionMs` | 600000 |
 | `fetchTimeoutMs` | 120000 |
+| `graphLongEdgeRows` | 30 |
 | `maxBlameLines` | 100000 |
 | `maxBlockRevisions` | 200 |
+| `maxBranchCounts` | 50 |
 | `maxBrowserConnections` | 4 |
 | `maxChangedPaths` | 500 |
 | `maxCompletionItems` | 100 |
@@ -50,6 +52,13 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxGitFiles` | 3000 |
 | `maxGitPaths` | 5000 |
 | `maxGitRefs` | 2000 |
+| `maxGraphCompareRows` | 1000 |
+| `maxGraphContaining` | 100 |
+| `maxGraphListRuns` | 16 |
+| `maxGraphRowRefs` | 50 |
+| `maxGraphRows` | 250000 |
+| `maxGraphSnapshots` | 3 |
+| `maxGraphWindow` | 200 |
 | `maxHistoryPage` | 500 |
 | `maxHookOutputBytes` | 65536 |
 | `maxHookStreamBytes` | 1048576 |
@@ -148,6 +157,20 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 
 **You.** `mine` says the commit is the person's: its author's address is the repository's `user.email` (as `git.status.head.mine`); in `git.blame`, whose lines carry no address, the author's name is `user.name`.
 
+## Git graph
+
+`git.graph.open`, `git.graph.rows`, `git.graph.find`, `git.graph.containing` and `git.graph.compare` draw the history as a graph, in any project (`view` too), and go on while writing is paused. They read as the git history does (through the server's restricted git only) and count against `limits.readsPerSecond`.
+
+**Snapshots.** `git.graph.open` reads the structure of the whole log — HEAD, every local and remote branch and every tag, `order` `date` (by commit time) or `grouped` (what a merge brought in, right under it) — into a snapshot the companion keeps in memory: each commit's id, its parents and children as rows, its lane and colour key; no texts. A row is a commit's number in the snapshot, 0 at the top; a child is always above its parents. `text`, `author` and `path` filter as in `git.log` (`filtered: true`, as for a project inside a larger repository), and an edge across commits a filter left out is `dashed`. The companion keeps at most `limits.maxGraphSnapshots` snapshots, for every page and project together, of at most `limits.maxGraphRows` rows each (`truncated`: the oldest commits are left out, `outside` counts a row's parents below the cut). Opening the same query again while the refs are the same gives the same snapshot (`reused`); a snapshot not read for 10 minutes, the one used longest ago when one more is opened, and those of a removed project are dropped, and the companion keeps none across a restart. `cancel` stops an opening.
+
+**Rows.** `git.graph.rows` gives a window — `count` rows from `start`, at most `limits.maxGraphWindow`, with up to 30 rows above and below it — or the rows of a `list` (at most `limits.maxGraphWindow` numbers in at most `limits.maxGraphListRuns` runs of consecutive rows). A row carries what drawing it needs with its neighbours: its lane and colour key, its parents' rows, lanes and colour keys, and the children of a long edge (`longChildren`: at least `limits.graphLongEdgeRows` rows above, whose other end a window does not reach); its refs, at most `limits.maxGraphRowRefs` (`refsMore` counts the rest). Its texts come from the server's log of the same view. An answer above 2 MiB serves fewer rows of the core (`served`).
+
+**Changes.** After `git.changed`, the next `git.graph.rows` reads the refs again; when they changed, or when the server's rows are no longer the snapshot's, the snapshot is dropped and the answer is `stale-snapshot` with `reason: changed`: open it again. An unknown snapshot — dropped, another project's, from before a restart — is `stale-snapshot` with `reason: unknown`; refs that kept changing while a snapshot was built, `reason: changing`.
+
+**From memory.** `git.graph.find` (a commit's row by its id or the id's beginning), `git.graph.containing` (the branches that hold a row's commit, at most `limits.maxGraphContaining`) and `git.graph.compare` (the rows each of two rows reaches and the other does not, at most `limits.maxGraphCompareRows` a side, and their best common ancestor) ask the server nothing. `containing` and `compare` need a snapshot without a filter (`invalid-params`, `field: snapshot`): a filter can hide what a branch reaches.
+
+No answer of the graph carries a path. Branches and tags reach the page by name, as in `git.refs`, without the names that hold a control character; the page never sends one.
+
 ## Pushing
 
 `git.outgoing` and `git.push` work only in a `mine` project. Pushing is the one thing that takes something off the machine — under the person's name, to the person's remote. With `git.fetch` (see Fetching and pulling) it is the only time the companion uses the network: through the person's git, when the page asks. Nothing is fetched before a push; `behindAtLastFetch` counts from the last fetch (the page's or the person's).
@@ -177,6 +200,24 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 **`git.pull`** fast-forwards the current branch to its upstream's remote-tracking branch as of the last fetch: no network. It refuses, changing nothing, with `pull-unavailable` and the pull to run in a terminal as `command`, when HEAD is detached (`detached`), the branch has no upstream or it was never fetched (`no-upstream`), the branch has commits of its own the upstream does not have (`diverged`: the page offers Pull only when there are none), a merge, rebase, cherry-pick or revert is in progress (`operation`), an incoming file goes through a filter of the repository such as Git LFS (`filter`) or is a secret by its name (`secret`: the page never writes one), more files come than `limits.maxGitPaths` (`too-many-files`), or a file the fast-forward would write is not HEAD's version on disk — changed, staged, new, ignored or deleted (`local-changes`, `paths` naming at most 100 of the project's, `outside` counting the others). Up to date is not an error: `pulled: 0`. Before it writes, the companion keeps a "before" copy ("Before pull") of every file of the project it will change or delete, as for every write. In a project inside a larger repository the fast-forward moves the whole working tree, as in a terminal: the checks cover every file it writes, files outside the project are counted and never named, and only the project's files get a copy. The fast-forward is `git merge --ff-only` of the upstream's commit with the guarded git: no hook runs (`post-merge`, `post-checkout`), no signature is verified, no stash is made. The answer counts the commits and files and gives the new HEAD; `project.changed` with no data follows, and `git.changed` and `files.changed` as for any change on disk.
 
 **The journal** records, for a fetch, the remote's name, `behind` and `received`; for a pull, the numbers of commits and files — never an address, a path or an output.
+
+## Branches
+
+`git.refs` lists the branches in any project (see The git history). It gives each local branch its upstream as the repository's configuration names it (read by the companion from the repository's files, as `project.state` reads it: nothing runs), `ahead` and `behind` as `project.state` counts them for the current branch (for the first `limits.maxBranchCounts` local branches with an upstream that was fetched, most recently changed first; null for the rest and for remote branches), and every branch the time of its commit (`timeMs`). `recent` names the local branches HEAD was switched to, newest first, from the end of HEAD's reflog: each once, only branches that exist, at most 20.
+
+`git.checkout`, `git.createBranch`, `git.renameBranch` and `git.deleteBranch` work only in a `mine` project, answer `paused` while writing is paused, count against `limits.writesPerSecond`, and run one at a time with the project's other git operations (`rate-limited`). They use the companion's guarded git: no hook runs (`post-checkout`, `reference-transaction`), no filter, fsmonitor or submodule. They never touch a remote: deleting a remote's branch, merging and rebasing stay in the terminal.
+
+**Names.** A branch's name follows git's rules for a branch (`git check-ref-format --branch`): 1 to 255 bytes, not `HEAD` or `@`, no leading `-`, no control character, space or any of `~ ^ : ? * [ \`, no `..`, `@{` or `//`, no leading or trailing `/`, no trailing `.`, no part between slashes that starts with `.` or ends with `.lock`. A name that breaks one is `invalid-params` naming the field and the rule; no name ever reaches git as an option.
+
+**`git.checkout`** switches to a local branch, or (`remote: true`) to a remote's branch: through the local branch `name` (by default the remote branch's name without its remote), made to track the remote branch when there is none, used as it is when it tracks it already (it is not moved: pulling is `git.pull`), and refused with `exists` when it tracks something else or nothing. The branch already checked out is not an error (`files: 0`). Before the switch the companion checks what `git.pull` checks — no merge, rebase, cherry-pick or revert in progress (`operation`), at most `limits.maxGitPaths` files to write (`too-many-files`), none a secret by its name (`secret`) or going through a filter of the repository (`filter`), and each file the switch writes or deletes still HEAD's version on disk and in the index (`local-changes`, with `paths` of the project's naming at most 100 and `outside` counting those outside the project); changes to other files go along to the new branch, as in a terminal, and nothing is stashed. Then it keeps a "before" copy ("Before checkout") of every file of the project the switch will change or delete. A branch checked out in another working tree is `worktree`. The answer gives the branch, its upstream, `ahead` and `behind` after the switch, the number of files changed and the new HEAD.
+
+**`git.createBranch`** makes a branch at `from` — `HEAD` or a commit's id, a branch named by its commit from `git.refs` so that the new branch tracks nothing — and with `checkout` switches to it as `git.checkout` does. A name taken is `exists`; a name that is a folder of existing branches, or under an existing branch, is `clash`; a remote's branch's name (`origin/main`) is `remote-name`; an unknown commit is `not-found`.
+
+**`git.renameBranch`** renames a local branch, the current one too; its upstream stays. Refused with `not-found`, `exists`, `clash`, `remote-name`, `worktree` or `operation`.
+
+**`git.deleteBranch`** deletes a local branch that is not checked out (`current`, `worktree`). One with commits the current branch does not have is refused with `not-merged` and `commits`, unless `unmerged` says the person confirmed on the page. The answer gives the commit the branch was on — `git.createBranch` with it as `from` makes the branch again — its upstream and the number of commits that were not merged.
+
+Every refusal is `branch-unavailable` with `reason` and the same thing for a terminal as `command`; nothing was changed. After each change `project.changed` with no data goes to the connections subscribed to the project (read `project.state` and `git.refs` again); `git.changed` and `files.changed` follow as for any change on disk. The journal records whether a branch was made and how many files changed, or whether a deleted branch was merged — never a branch's name or a path.
 
 ## History
 
@@ -236,7 +277,7 @@ A scratch is a file of no project that the page makes, edits and deletes; the co
 
 ## Pausing writes
 
-One switch turns writing off everywhere: `devtab pause` in a terminal, or `companion.pause` from the page. While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, `git.push`, `git.fetch`, `git.pull`, `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, `scratch.delete` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads work as before; so do the requests to the person, making a project read-only and removing one, which only take rights away or ask. A write that had already started when the pause came finishes. `companion.state.paused` says whether writing is paused; `companion.paused` and `companion.resumed` tell every connection when it changes. The pause is kept across restarts of the companion. Only a person at the terminal turns writing on again (`devtab resume`); the page has no method for it. The journal records who paused (channel `browser` or `devtab`) and each resume, with who had paused and for how long.
+One switch turns writing off everywhere: `devtab pause` in a terminal, or `companion.pause` from the page. While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, `git.push`, `git.fetch`, `git.pull`, `git.checkout`, `git.createBranch`, `git.renameBranch`, `git.deleteBranch`, `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, `scratch.delete` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads work as before; so do the requests to the person, making a project read-only and removing one, which only take rights away or ask. A write that had already started when the pause came finishes. `companion.state.paused` says whether writing is paused; `companion.paused` and `companion.resumed` tell every connection when it changes. The pause is kept across restarts of the companion. Only a person at the terminal turns writing on again (`devtab resume`); the page has no method for it. The journal records who paused (channel `browser` or `devtab`) and each resume, with who had paused and for how long.
 
 ## Diagnostics from the page
 
@@ -272,7 +313,7 @@ Records are limited for the whole companion, not per connection: at most `[brows
 | `git.identity` | any project | git's user name and email and whether commits are signed. |
 | `diff.sides` | any project | Both sides of a file's diff: HEAD, the index, a commit or a history point against the disk. |
 | `git.hunks` | any project | The hunks of a file, HEAD against the disk. |
-| `git.refs` | any project | The branches and tags of the project's repository with their commits, the current branch, and the branch to compare a branch with (`main`). |
+| `git.refs` | any project | The branches and tags of the project's repository with their commits, the current branch, and the branch to compare a branch with (`main`); local branches with their upstream, how far they are from it and the time of their commit, and the branches switched to recently. |
 | `git.log` | any project | The commits of the project, a folder or a file, newest first, page by page; from one commit or from HEAD and every branch; by text of the message and by author. |
 | `git.show` | any project | One commit: its whole message and the files it changed against its first parent, with lines added and removed. |
 | `git.changes` | any project | The files that differ between two revisions — a commit and another, a commit and the files on disk (`now`), or what a branch did since it parted from another (`mergeBase`). |
@@ -280,6 +321,11 @@ Records are limited for the whole companion, not per connection: at most `[brows
 | `git.fileAt` | any project | The text of one file in a commit. |
 | `git.blame` | any project | Who wrote each line of a file — now, or in a commit — and in which commit; the lines not committed yet. |
 | `git.blockHistory` | any project | The commits that changed a block of lines of a file, newest first, with the block before and after each; `cancel` stops it. |
+| `git.graph.open` | any project | Opens a snapshot of the history's graph — HEAD, every branch and tag, by date or grouped by merge, maybe filtered by text, author or path — kept in memory, or the one kept for the same query while its refs are the same; its rows and refs. `cancel` stops it. |
+| `git.graph.rows` | any project | Rows of a graph snapshot with their lanes, edges and refs: a window with 30 rows around it, or a list of rows. |
+| `git.graph.find` | any project | The row of a commit in a graph snapshot, by its id or the id's beginning. |
+| `git.graph.containing` | any project | The branches that hold a row's commit, from a graph snapshot without a filter. |
+| `git.graph.compare` | any project | Two rows of a graph snapshot without a filter against each other: the commits each reaches and the other does not, and their best common ancestor. |
 | `history.file` | any project | The history points of one file (regular, inside the project, or gone): the server's, the companion's copies, commits; and the gaps. |
 | `history.project` | any project | The history points of the whole project, newest first, page by page; the files that are gone. |
 | `history.content` | any project | The text of one history point. |
@@ -304,6 +350,10 @@ Records are limited for the whole companion, not per connection: at most `[brows
 | `git.push` | mine project | Pushes the current branch to its upstream (or, without one, sets it) with the person's own git and credentials: never forced, never skipping `pre-push`, never tags. The first push of a project to a remote's address waits for the person's permission. Streams git's output with credentials replaced by `***` and the home folder written `~`; cancellable. Streams. |
 | `git.fetch` | mine project | Fetches one remote (the upstream's, by default) with the person's own git and credentials, only where pushes of the project are allowed already, running no hook of the project; answers how far the branch is from its upstream now and how many commits came. Cancellable. |
 | `git.pull` | mine project | Fast-forwards the current branch to its upstream as of the last fetch, when the branch has no commits of its own and nothing on disk would be overwritten; a "before" copy of every file it changes first; runs no hook; never merges or rebases. No network. |
+| `git.checkout` | mine project | Switches to a local branch, or to a remote's branch through a local branch that tracks it (made when there is none), when nothing on disk the switch would overwrite is changed; a "before" copy of every file it changes first; runs no hook; never stashes. |
+| `git.createBranch` | mine project | Makes a local branch at HEAD or at a commit, without tracking anything, and checks it out at once when asked (as `git.checkout`). |
+| `git.renameBranch` | mine project | Renames a local branch (the current one too); its upstream stays. |
+| `git.deleteBranch` | mine project | Deletes a local branch that is not checked out: one the current branch has every commit of, or any with `unmerged` after the person confirmed; answers its commit, to make it again. |
 | `page.activity` | companion | The page tells whether it is visible and when it last got the focus, and (`opens`) whether it claims scratches too; `open.requested` goes to the page with the latest focus, never to one that did not report, and for a scratch only to a page that named `scratch`. |
 | `openFile.pending` | companion | The tokens of openings waiting for a page of this extension (a page that connects later asks). |
 | `openFile.claim` | companion | Claims a token, once: the open file (its id, mode and marks), or the project's file it names. |
@@ -378,6 +428,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `fetch-unavailable` | `{reason, remote, command}` | this version | `git.fetch` did not start: `reason` is `no-remote` (no remote to fetch: none, several and nothing chooses one, or the one named is not a remote of the repository; `remote` is null or the name given), `not-allowed` (the person has not allowed pushes of this project to this remote's address — fetch goes only where a push may) or `address` (the remote's fetch address is on another host than the push address allowed). `command` is what to run in a terminal: `git remote -v`, `devtab push-allow <remote>` in the project's folder, or the fetch itself. |
 | `fetch-failed` | `{reason, command, output}` | this version | git fetched nothing: `reason` is `needs-input` (git or ssh wanted to ask something in a terminal — the companion never asks), `auth` (the remote did not accept the credentials), `network` (the remote could not be reached), `timeout` (longer than `limits.fetchTimeoutMs`: git and everything it started were stopped) or `other`. `command` is the fetch to run in a terminal; `output` as for `push-remote-rejected`. |
 | `pull-unavailable` | `{reason, command, paths?, outside?}` | this version | `git.pull` only fast-forwards, and did not: `reason` is `detached` (no branch), `no-upstream` (the branch has no upstream, or it was never fetched), `diverged` (the branch has commits of its own the upstream does not have: merge or rebase in a terminal), `local-changes` (files changed, new, ignored or deleted on disk that the fast-forward would overwrite; `paths` names at most 100 of the project's, `outside` counts the ones outside the project — a project inside a larger repository), `operation` (a merge, rebase, cherry-pick or revert is in progress), `filter` (an incoming file goes through a filter of the repository, such as Git LFS, which the companion does not run), `secret` (an incoming file is a secret by its name: the page never writes one) or `too-many-files` (more incoming files than `limits.maxGitPaths`). Nothing was changed; `command` is the pull to run in a terminal. |
+| `branch-unavailable` | `{reason, command, paths?, outside?, commits?}` | this version | A branch was not switched to, made, renamed or deleted; nothing was changed. `reason` is `not-found` (no such local branch, remote branch or commit), `exists` (a local branch has that name; for a remote branch's checkout, one that does not track it), `clash` (the name is a folder of existing branches, or an existing branch is a folder of the name), `remote-name` (the name is a remote's branch, such as `origin/main`), `current` (the branch checked out cannot be deleted), `worktree` (the branch is checked out in another working tree), `not-merged` (the branch has commits the current branch does not have, `commits` of them, and `unmerged` was not set), `operation` (a merge, rebase, cherry-pick or revert is in progress), `local-changes` (files the switch would write or delete are changed, staged, new, ignored or deleted on disk; `paths` names at most 100 of the project's, `outside` counts the ones outside the project), `secret` (a file the switch would write is a secret by its name: the page never writes one), `filter` (such a file goes through a filter of the repository, such as Git LFS, which the companion does not run) or `too-many-files` (more files than `limits.maxGitPaths`). `command` is the same for a terminal, in the project's folder. |
 | `confirmation-declined` | `—` | this version | The person declined in the companion's window, or did not answer within 120 seconds. |
 | `confirmation-unavailable` | `{reason, command}` | this version | The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`; `not-shown` — the window cannot show plainly what it would ask about, such as a remote's address with control, invisible or bidirectional characters). `command` is what the person can run in a terminal instead — for the first push of a project to a remote, with any reason, `devtab push-allow <remote>` in the project's folder, which prints the address with such characters written out. |
 | `confirmation-busy` | `—` | this version | Another confirmation is already waiting. |
@@ -394,4 +445,5 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `peer-not-allowed` | `—` | this version | The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes. |
 | `too-many-connections` | `{limit}` | this version | The supervisor already has as many browser connections as it allows. |
 | `too-many-scratches` | `{limit}` | this version | A new scratch while the companion keeps `limits.maxScratches` already; nothing was made. |
+| `stale-snapshot` | `{reason}` | this version | The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again. |
 | `internal` | `—` | this version | Anything else; details go to the supervisor's debug log only. |

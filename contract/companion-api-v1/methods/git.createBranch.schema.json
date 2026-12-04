@@ -1,0 +1,74 @@
+{
+  "method": "git.createBranch",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.createBranch` parameters.",
+    "properties": {
+      "checkout": {
+        "description": "Check the new branch out at once.",
+        "type": "boolean"
+      },
+      "from": {
+        "description": "Where it starts: `\"HEAD\"` or a commit's id (a branch by its commit from `git.refs`, so the new branch does\nnot track it); `\"HEAD\"` when absent.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "description": "The new branch's name.",
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "name",
+      "checkout"
+    ],
+    "title": "CreateBranchParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.createBranch`: the branch made.",
+    "properties": {
+      "branch": {
+        "type": "string"
+      },
+      "checkedOut": {
+        "description": "It was checked out.",
+        "type": "boolean"
+      },
+      "files": {
+        "description": "The files changed on disk (0 without `checkout`, and from HEAD).",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "headSha": {
+        "description": "HEAD now.",
+        "type": "string"
+      },
+      "sha": {
+        "description": "Its commit.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "branch",
+      "sha",
+      "checkedOut",
+      "files",
+      "headSha"
+    ],
+    "title": "BranchCreated",
+    "type": "object"
+  },
+  "scope": "mine",
+  "summary": "Makes a local branch at HEAD or at a commit, without tracking anything, and checks it out at once when asked (as `git.checkout`)."
+}

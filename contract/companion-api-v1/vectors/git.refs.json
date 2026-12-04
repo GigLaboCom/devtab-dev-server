@@ -17,6 +17,7 @@
             "name": "main",
             "remote": false,
             "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902",
+            "timeMs": 1767312000000,
             "upstream": null
           }
         ],
@@ -25,6 +26,80 @@
           "sha": "a5c8a8f38f555426b8634a56dac2a7423e9f3902"
         },
         "main": null,
+        "recent": [],
+        "repository": true,
+        "tags": [],
+        "truncated": false
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "git.refs",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "branches": [
+          {
+            "ahead": 0,
+            "behind": 0,
+            "current": true,
+            "name": "side-topic",
+            "remote": false,
+            "sha": "ae06544efc958a44879a44b86c1081053f4d95dd",
+            "timeMs": 1767657600000,
+            "upstream": "origin/side-topic"
+          },
+          {
+            "current": false,
+            "name": "origin/side-topic",
+            "remote": true,
+            "sha": "ae06544efc958a44879a44b86c1081053f4d95dd",
+            "timeMs": 1767657600000,
+            "upstream": null
+          },
+          {
+            "ahead": 0,
+            "behind": 0,
+            "current": false,
+            "name": "main",
+            "remote": false,
+            "sha": "4c93fe2d9af27779540e6779bb534590ad830dc8",
+            "timeMs": 1767571200000,
+            "upstream": "origin/main"
+          },
+          {
+            "current": false,
+            "name": "side",
+            "remote": false,
+            "sha": "4c93fe2d9af27779540e6779bb534590ad830dc8",
+            "timeMs": 1767571200000,
+            "upstream": null
+          },
+          {
+            "current": false,
+            "name": "origin/main",
+            "remote": true,
+            "sha": "4c93fe2d9af27779540e6779bb534590ad830dc8",
+            "timeMs": 1767571200000,
+            "upstream": null
+          }
+        ],
+        "head": {
+          "branch": "side-topic",
+          "sha": "ae06544efc958a44879a44b86c1081053f4d95dd"
+        },
+        "main": "main",
+        "recent": [
+          "side-topic"
+        ],
         "repository": true,
         "tags": [],
         "truncated": false

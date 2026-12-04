@@ -639,6 +639,28 @@
   `vcs_branches`, `vcs_log_refs`, `vcs_blame`, `vcs_block_history`; `vcs_log` takes the whole query. New limits:
   `maxLogPage` (200), `maxGitFiles` (3000), `maxGitRefs` (2000), `maxBlameLines` (100 000), `maxBlockRevisions`
   (200). The test of a hostile repository configuration reads through every new method.
+- **The git graph** (API, additive, announced in `welcome.methods`; in any project, from the budget of the reads, also
+  while writing is paused): `git.graph.open` — a snapshot of the history's structure (HEAD, every branch and tag, by
+  date or grouped by merge, maybe filtered by text, author or path) kept in memory, or the same one again while its
+  refs are the same (`cancel` stops it); `git.graph.rows` — a window of rows with 30 rows around it, or a list of rows,
+  each with its lane, colour key, edges, long edges' children and refs; `git.graph.find` — a commit's row;
+  `git.graph.containing` — the branches that hold a row; `git.graph.compare` — two rows against each other and their
+  best common ancestor. New error `stale-snapshot` (`reason`: `unknown`, `changed`, `changing`). New limits:
+  `graphLongEdgeRows` (30), `maxGraphRows` (250 000), `maxGraphWindow` (200), `maxGraphSnapshots` (3),
+  `maxGraphRowRefs` (50), `maxGraphCompareRows` (1000), `maxGraphContaining` (100), `maxGraphListRuns` (16). No new
+  server command.
+- **Branches** (D73, the page's menu of branches). API (additive, announced in `welcome.methods`): `git.checkout` —
+  switches to a local branch, or to a remote's branch through a local branch that tracks it (made when there is none);
+  `git.createBranch` — a branch at HEAD or at a commit, tracking nothing, checked out at once when asked;
+  `git.renameBranch`; `git.deleteBranch` — only a branch not checked out, one with commits the current branch lacks
+  only with `unmerged`, answering its commit so that it can be made again. All with the guarded git: no hook
+  (`post-checkout`, `reference-transaction`), no filter, no submodule, nothing to a remote; a switch changes nothing
+  when a file it would write is changed, new, ignored or deleted on disk (never a stash), and keeps a "before" copy
+  ("Before checkout") of every file it writes. Every name from the page follows git's rules for a branch's name. New
+  error code `branch-unavailable` (with `reason` and the same for a terminal); new limit `maxBranchCounts` (50).
+  `git.refs` now gives each local branch its upstream (the server in its restricted mode never saw it, so it was
+  always null), `ahead` and `behind`, each branch its commit time (`timeMs`), and `recent` — the branches switched to
+  lately, from HEAD's reflog ([docs/guide/branches.md](docs/guide/branches.md)).
 - Fixed: `git.pull` in a project inside a larger repository (the project a folder of the repository) took the
   repository's paths as the project's: the check of local changes looked at other files (and named a file outside the
   project, or let an ignored file of the project be overwritten), and the "before" copies were "nothing was there"

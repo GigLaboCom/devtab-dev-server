@@ -1,0 +1,74 @@
+[
+  {
+    "request": {
+      "id": 2,
+      "method": "git.checkout",
+      "params": {
+        "branch": "origin/side-topic",
+        "project": "p_abcdefgh23",
+        "remote": true
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "ahead": 0,
+        "behind": 0,
+        "branch": "side-topic",
+        "created": true,
+        "files": 1,
+        "headSha": "ae06544efc958a44879a44b86c1081053f4d95dd",
+        "upstream": "origin/side-topic"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "git.checkout",
+      "params": {
+        "branch": "main",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "ahead": 0,
+        "behind": 0,
+        "branch": "main",
+        "created": false,
+        "files": 1,
+        "headSha": "4c93fe2d9af27779540e6779bb534590ad830dc8",
+        "upstream": "origin/main"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 11,
+      "method": "git.checkout",
+      "params": {
+        "branch": "nope",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "branch-unavailable",
+        "data": {
+          "command": "cd ~/fx/repo && git switch nope",
+          "reason": "not-found"
+        },
+        "message": "there is no such branch or commit; read the branches again"
+      },
+      "id": 11,
+      "type": "error"
+    }
+  }
+]

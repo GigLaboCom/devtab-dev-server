@@ -538,6 +538,11 @@ pub fn new_scratch_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("s_", taken)
 }
 
+/// A new graph snapshot id: `g_` and 10 base32 characters.
+pub fn new_graph_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("g_", taken)
+}
+
 fn new_id(prefix: &str, taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     loop {

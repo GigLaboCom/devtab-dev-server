@@ -1,0 +1,58 @@
+{
+  "method": "git.renameBranch",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.renameBranch` parameters.",
+    "properties": {
+      "from": {
+        "description": "A local branch.",
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "to": {
+        "description": "Its new name.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "from",
+      "to"
+    ],
+    "title": "RenameBranchParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.renameBranch`: the branch under its new name.",
+    "properties": {
+      "branch": {
+        "description": "The new name.",
+        "type": "string"
+      },
+      "current": {
+        "description": "It is the branch checked out.",
+        "type": "boolean"
+      },
+      "upstream": {
+        "description": "Its upstream, kept (`origin/feature`); null without one.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "branch",
+      "current"
+    ],
+    "title": "BranchRenamed",
+    "type": "object"
+  },
+  "scope": "mine",
+  "summary": "Renames a local branch (the current one too); its upstream stays."
+}

@@ -1,0 +1,21 @@
+[
+  {
+    "request": {
+      "id": 5,
+      "method": "git.graph.find",
+      "params": {
+        "project": "p_abcdefgh23",
+        "sha": "56f2e45",
+        "snapshot": "g_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "row": 48
+      },
+      "type": "result"
+    }
+  }
+]

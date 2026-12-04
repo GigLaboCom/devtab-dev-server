@@ -48,7 +48,7 @@ pub struct Plan {
 
 /// Where the project is in its repository: git at the top of the working tree, and the way from the repository's
 /// paths to the project's — as the git history takes it (`api::git_history`): the path joined to the top, then
-/// relative to the project's root (`paths::repo_path_to_rel`).
+/// relative to the project's root (`paths::repo_path_to_rel`). The branches' writes use it too (`branch::Repo`).
 #[derive(Debug, Clone)]
 pub struct Tree {
     /// git whose working directory is the top of the working tree.
@@ -294,7 +294,7 @@ pub struct UpToDate {
 /// Whether a filter attribute applies to any of `paths`, by the attributes of the working tree now and — where git
 /// can read them from a commit (`check-attr --source`, git 2.40) — by those of `new`. `check-attr` reads attributes
 /// and runs nothing.
-fn filtered(git: &Git, paths: &[String], new: &str) -> Result<bool, GitError> {
+pub(crate) fn filtered(git: &Git, paths: &[String], new: &str) -> Result<bool, GitError> {
     let set = |out: &[u8]| {
         let fields: Vec<&[u8]> = records(out).collect();
         fields
@@ -322,7 +322,7 @@ fn filtered(git: &Git, paths: &[String], new: &str) -> Result<bool, GitError> {
 
 /// The paths among `paths` that are not HEAD's version on disk and in the index: changed, staged, new, ignored or
 /// deleted (`status` of those paths only, ignored files included).
-fn local_changes(git: &Git, paths: &[String]) -> Result<Vec<String>, GitError> {
+pub(crate) fn local_changes(git: &Git, paths: &[String]) -> Result<Vec<String>, GitError> {
     let out = git.guarded_paths(
         &[
             "status",

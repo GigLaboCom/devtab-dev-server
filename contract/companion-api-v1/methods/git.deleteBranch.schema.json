@@ -1,0 +1,64 @@
+{
+  "method": "git.deleteBranch",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.deleteBranch` parameters.",
+    "properties": {
+      "name": {
+        "description": "A local branch, not the current one.",
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "unmerged": {
+        "default": false,
+        "description": "The person confirmed on the page that a branch with commits the current branch does not have goes too.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "project",
+      "name"
+    ],
+    "title": "DeleteBranchParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.deleteBranch`: the branch deleted.",
+    "properties": {
+      "branch": {
+        "type": "string"
+      },
+      "sha": {
+        "description": "The commit it was on: `git.createBranch` with `from` this commit makes it again.",
+        "type": "string"
+      },
+      "unmerged": {
+        "description": "Its commits the current branch did not have (0: it was merged), at most 10 000.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "upstream": {
+        "description": "The upstream it tracked; null without one.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "branch",
+      "sha",
+      "unmerged"
+    ],
+    "title": "BranchDeleted",
+    "type": "object"
+  },
+  "scope": "mine",
+  "summary": "Deletes a local branch that is not checked out: one the current branch has every commit of, or any with `unmerged` after the person confirmed; answers its commit, to make it again."
+}

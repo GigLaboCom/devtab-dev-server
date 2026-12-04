@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use std::sync::PoisonError;
 use std::time::Duration;
 
-fn git_error(call: &Call, e: &GitError, what: &str) -> ErrorBody {
+pub(super) fn git_error(call: &Call, e: &GitError, what: &str) -> ErrorBody {
     tracing::warn!(
         "{}: git failed ({})",
         call.rule.name,
@@ -50,12 +50,12 @@ fn git_error(call: &Call, e: &GitError, what: &str) -> ErrorBody {
 }
 
 /// The project's folder as a word for a shell (`~/…`).
-fn folder(call: &Call, project: &ProjectCtx) -> String {
+pub(super) fn folder(call: &Call, project: &ProjectCtx) -> String {
     shell_word(&call.sup.display(&project.root))
 }
 
 /// `project.changed` with no data, to the connections subscribed to the project, after the call's answer.
-fn tell_changed(call: &Call, project: &ProjectCtx) {
+pub(super) fn tell_changed(call: &Call, project: &ProjectCtx) {
     let sup = call.sup.clone();
     let id = project.id.clone();
     call.after_reply(move || {

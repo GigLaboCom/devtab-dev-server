@@ -1,0 +1,1379 @@
+[
+  {
+    "request": {
+      "id": 3,
+      "method": "git.graph.rows",
+      "params": {
+        "count": 10,
+        "project": "p_abcdefgh23",
+        "snapshot": "g_<ID>",
+        "start": 0
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "rows": [
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 0,
+            "color": 3786608869,
+            "edgesMore": 0,
+            "lane": 6,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 2,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 1
+              },
+              {
+                "color": 3786608869,
+                "dashed": false,
+                "lane": 6,
+                "row": 37
+              }
+            ],
+            "refs": [
+              {
+                "current": false,
+                "kind": "head",
+                "name": "HEAD"
+              },
+              {
+                "current": true,
+                "kind": "local",
+                "name": "main"
+              },
+              {
+                "current": false,
+                "kind": "tag",
+                "name": "v1.0"
+              }
+            ],
+            "refsMore": 0,
+            "row": 0,
+            "sha": "bc7e6f8a83f71567382e93ce3ccbfd8c63bce114",
+            "short": "bc7e6f8a",
+            "summary": "Merge M2",
+            "timeMs": 1767228360000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 4,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 5
+              },
+              {
+                "color": 3623176564,
+                "dashed": false,
+                "lane": 3,
+                "row": 4
+              },
+              {
+                "color": 3606398945,
+                "dashed": false,
+                "lane": 4,
+                "row": 3
+              },
+              {
+                "color": 3589621326,
+                "dashed": false,
+                "lane": 5,
+                "row": 2
+              }
+            ],
+            "refs": [
+              {
+                "current": false,
+                "kind": "remote",
+                "name": "origin/main"
+              }
+            ],
+            "refsMore": 0,
+            "row": 1,
+            "sha": "545ce8c14316960a50a57635285aa4176eae3050",
+            "short": "545ce8c1",
+            "summary": "Merge O",
+            "timeMs": 1767228300000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 3589621326,
+            "edgesMore": 0,
+            "lane": 5,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 5
+              }
+            ],
+            "refs": [
+              {
+                "current": false,
+                "kind": "local",
+                "name": "c"
+              }
+            ],
+            "refsMore": 0,
+            "row": 2,
+            "sha": "a522137daaccea0d3964a7257f7a858ad3e5cf95",
+            "short": "a522137d",
+            "summary": "Commit c1",
+            "timeMs": 1767228240000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 3606398945,
+            "edgesMore": 0,
+            "lane": 4,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 5
+              }
+            ],
+            "refs": [
+              {
+                "current": false,
+                "kind": "local",
+                "name": "b"
+              }
+            ],
+            "refsMore": 0,
+            "row": 3,
+            "sha": "596cf39b7fec0868807e8c6c21a8331fc613a89d",
+            "short": "596cf39b",
+            "summary": "Commit b1",
+            "timeMs": 1767228180000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 3623176564,
+            "edgesMore": 0,
+            "lane": 3,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 5
+              }
+            ],
+            "refs": [
+              {
+                "current": false,
+                "kind": "local",
+                "name": "a"
+              }
+            ],
+            "refsMore": 0,
+            "row": 4,
+            "sha": "dcd4e6fb82b3de5b00250abf43973f63249f18fb",
+            "short": "dcd4e6fb",
+            "summary": "Commit a1",
+            "timeMs": 1767228120000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 4,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 6
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 5,
+            "sha": "b65360cb30c2fc52eac73bf39e606b11663bc42d",
+            "short": "b65360cb",
+            "summary": "Commit c37",
+            "timeMs": 1767228060000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 7
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 6,
+            "sha": "bd41147b1bb491fe14538ec9bb78bd95fc5b7fdc",
+            "short": "bd41147b",
+            "summary": "Commit c36",
+            "timeMs": 1767228000000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 8
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 7,
+            "sha": "38c8c6fa892c727532f5fa572486e4edf967b586",
+            "short": "38c8c6fa",
+            "summary": "Commit c35",
+            "timeMs": 1767227940000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 9
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 8,
+            "sha": "ce80952be43b0697fb6599202d5e00c09a805075",
+            "short": "ce80952b",
+            "summary": "Commit c34",
+            "timeMs": 1767227880000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 10
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 9,
+            "sha": "4215b01005f1188b0b0113e966ff9e94a7b5e90a",
+            "short": "4215b010",
+            "summary": "Commit c33",
+            "timeMs": 1767227820000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 11
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 10,
+            "sha": "325d76f63e4baf629ddd2964fc39101f5b4e6d5d",
+            "short": "325d76f6",
+            "summary": "Commit c32",
+            "timeMs": 1767227760000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 12
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 11,
+            "sha": "9255cfa955973f951078bdb569a98627237b829a",
+            "short": "9255cfa9",
+            "summary": "Commit c31",
+            "timeMs": 1767227700000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 13
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 12,
+            "sha": "4f3a82350906a9f72d167bc9ec8e452bb749c88d",
+            "short": "4f3a8235",
+            "summary": "Commit c30",
+            "timeMs": 1767227640000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 14
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 13,
+            "sha": "55cf0e49af368ef005e72ff4d6580f7f06510402",
+            "short": "55cf0e49",
+            "summary": "Commit c29",
+            "timeMs": 1767227580000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 15
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 14,
+            "sha": "b75dbc657d2c192a4f7e1b6a5fae5799c1ccab9f",
+            "short": "b75dbc65",
+            "summary": "Commit c28",
+            "timeMs": 1767227520000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 16
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 15,
+            "sha": "48ed1cb86e23d11d6fddc260b2b317f4efcaccef",
+            "short": "48ed1cb8",
+            "summary": "Commit c27",
+            "timeMs": 1767227460000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 17
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 16,
+            "sha": "c4674492fddb022986c36db850d700231b3cbd13",
+            "short": "c4674492",
+            "summary": "Commit c26",
+            "timeMs": 1767227400000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 18
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 17,
+            "sha": "6af17b82431c94421a88342205a54a311c9fbc95",
+            "short": "6af17b82",
+            "summary": "Commit c25",
+            "timeMs": 1767227340000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 19
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 18,
+            "sha": "8f56c584e56a855eec30ca5cf9d643f79499a294",
+            "short": "8f56c584",
+            "summary": "Commit c24",
+            "timeMs": 1767227280000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 20
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 19,
+            "sha": "4883cab2b5d71d2f158b5a645bfe0eb40375a3e5",
+            "short": "4883cab2",
+            "summary": "Commit c23",
+            "timeMs": 1767227220000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 21
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 20,
+            "sha": "26839df38ffef10e08d872cfbb6f5e2ae0f55a46",
+            "short": "26839df3",
+            "summary": "Commit c22",
+            "timeMs": 1767227160000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 22
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 21,
+            "sha": "f42425e3b08b6ce2c6dba2e5c6683188117c901b",
+            "short": "f42425e3",
+            "summary": "Commit c21",
+            "timeMs": 1767227100000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 23
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 22,
+            "sha": "8375530ea151569bbfd427788d0a6c27cec1d762",
+            "short": "8375530e",
+            "summary": "Commit c20",
+            "timeMs": 1767227040000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 24
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 23,
+            "sha": "ce007713b4b9ab00f83d9dea9af9fa1c202c208d",
+            "short": "ce007713",
+            "summary": "Commit c19",
+            "timeMs": 1767226980000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 25
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 24,
+            "sha": "d91879d0027f3bebfe83cd83ca79cc1a7b977ff4",
+            "short": "d91879d0",
+            "summary": "Commit c18",
+            "timeMs": 1767226920000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 26
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 25,
+            "sha": "7f6ac082e97b0a5866150d1a2e3276c5f52b7b2b",
+            "short": "7f6ac082",
+            "summary": "Commit c17",
+            "timeMs": 1767226860000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 27
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 26,
+            "sha": "e65679820b21af4619cb74283ae051241f152632",
+            "short": "e6567982",
+            "summary": "Commit c16",
+            "timeMs": 1767226800000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 28
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 27,
+            "sha": "2a90b6155669df3896eeba16e20818c34776a5ee",
+            "short": "2a90b615",
+            "summary": "Commit c15",
+            "timeMs": 1767226740000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 29
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 28,
+            "sha": "1151782ad07d8cc9a08117a89593b976cb86e66a",
+            "short": "1151782a",
+            "summary": "Commit c14",
+            "timeMs": 1767226680000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 30
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 29,
+            "sha": "698763ae2650ee80cf3f1f5f1e1e71a0558c1778",
+            "short": "698763ae",
+            "summary": "Commit c13",
+            "timeMs": 1767226620000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 31
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 30,
+            "sha": "4f200e52eb534b8f8d7468200fb2a5f0c160de31",
+            "short": "4f200e52",
+            "summary": "Commit c12",
+            "timeMs": 1767226560000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 32
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 31,
+            "sha": "1edee32250ba75a8170ae0767bb23abbdb78549d",
+            "short": "1edee322",
+            "summary": "Commit c11",
+            "timeMs": 1767226500000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 33
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 32,
+            "sha": "af53877a4d78cdc8e2f4a4248a547eaab5d36671",
+            "short": "af53877a",
+            "summary": "Commit c10",
+            "timeMs": 1767226440000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 34
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 33,
+            "sha": "5f3f93c00c7aa3a0a85644a738f322f544a6372f",
+            "short": "5f3f93c0",
+            "summary": "Commit c09",
+            "timeMs": 1767226380000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 35
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 34,
+            "sha": "5ec99e90dbd27eea0a23c0dcfd26378388b66e92",
+            "short": "5ec99e90",
+            "summary": "Commit c08",
+            "timeMs": 1767226320000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 36
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 35,
+            "sha": "175bed9ba99b771039de34510f73919715982acd",
+            "short": "175bed9b",
+            "summary": "Commit c07",
+            "timeMs": 1767226260000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 38
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 36,
+            "sha": "c2b80173f45855eb407f2c96fc81e74b62e8e0be",
+            "short": "c2b80173",
+            "summary": "Commit c06",
+            "timeMs": 1767226200000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 3786608869,
+            "edgesMore": 0,
+            "lane": 6,
+            "longChildren": [
+              {
+                "color": 3786608869,
+                "dashed": false,
+                "lane": 6,
+                "row": 0
+              }
+            ],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 38
+              }
+            ],
+            "refs": [
+              {
+                "current": false,
+                "kind": "local",
+                "name": "long"
+              }
+            ],
+            "refsMore": 0,
+            "row": 37,
+            "sha": "e2eb469a360e38d5f339c7c04d23c680db7641c9",
+            "short": "e2eb469a",
+            "summary": "Commit L1",
+            "timeMs": 1767226140000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 2,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 2,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 39
+              },
+              {
+                "color": 3639954183,
+                "dashed": false,
+                "lane": 2,
+                "row": 40
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 38,
+            "sha": "8f6c4ff28f9de78b31b342dc1c03ffd74e0c2c0e",
+            "short": "8f6c4ff2",
+            "summary": "Merge M1",
+            "timeMs": 1767226080000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 41
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 39,
+            "sha": "2798eca006f86f2c677bb9ef76b29851f5168d31",
+            "short": "2798eca0",
+            "summary": "Commit c05",
+            "timeMs": 1767226020000
+          }
+        ],
+        "served": 10,
+        "snapshot": "g_<ID>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "git.graph.rows",
+      "params": {
+        "list": [
+          0,
+          37,
+          38
+        ],
+        "project": "p_abcdefgh23",
+        "snapshot": "g_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "rows": [
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 0,
+            "color": 3786608869,
+            "edgesMore": 0,
+            "lane": 6,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 2,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 1
+              },
+              {
+                "color": 3786608869,
+                "dashed": false,
+                "lane": 6,
+                "row": 37
+              }
+            ],
+            "refs": [
+              {
+                "current": false,
+                "kind": "head",
+                "name": "HEAD"
+              },
+              {
+                "current": true,
+                "kind": "local",
+                "name": "main"
+              },
+              {
+                "current": false,
+                "kind": "tag",
+                "name": "v1.0"
+              }
+            ],
+            "refsMore": 0,
+            "row": 0,
+            "sha": "bc7e6f8a83f71567382e93ce3ccbfd8c63bce114",
+            "short": "bc7e6f8a",
+            "summary": "Merge M2",
+            "timeMs": 1767228360000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 1,
+            "color": 3786608869,
+            "edgesMore": 0,
+            "lane": 6,
+            "longChildren": [
+              {
+                "color": 3786608869,
+                "dashed": false,
+                "lane": 6,
+                "row": 0
+              }
+            ],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 1,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 38
+              }
+            ],
+            "refs": [
+              {
+                "current": false,
+                "kind": "local",
+                "name": "long"
+              }
+            ],
+            "refsMore": 0,
+            "row": 37,
+            "sha": "e2eb469a360e38d5f339c7c04d23c680db7641c9",
+            "short": "e2eb469a",
+            "summary": "Commit L1",
+            "timeMs": 1767226140000
+          },
+          {
+            "author": "Fixture",
+            "boundary": false,
+            "children": 2,
+            "color": 585482318,
+            "edgesMore": 0,
+            "lane": 1,
+            "longChildren": [],
+            "mine": false,
+            "onHead": true,
+            "outside": 0,
+            "parentCount": 2,
+            "parents": [
+              {
+                "color": 585482318,
+                "dashed": false,
+                "lane": 1,
+                "row": 39
+              },
+              {
+                "color": 3639954183,
+                "dashed": false,
+                "lane": 2,
+                "row": 40
+              }
+            ],
+            "refs": [],
+            "refsMore": 0,
+            "row": 38,
+            "sha": "8f6c4ff28f9de78b31b342dc1c03ffd74e0c2c0e",
+            "short": "8f6c4ff2",
+            "summary": "Merge M1",
+            "timeMs": 1767226080000
+          }
+        ],
+        "served": 3,
+        "snapshot": "g_<ID>"
+      },
+      "type": "result"
+    }
+  }
+]

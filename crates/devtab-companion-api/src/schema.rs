@@ -7,20 +7,24 @@ use crate::errors::ErrorCode;
 use crate::events::EVENTS;
 use crate::limits::Limits;
 use crate::methods::{
-    ClaimParams, Claimed, ClassResult, CommitMessages, CommitOutput, CommitParams, CommitResult,
-    CompanionState, CompletionNames, CompletionNamesParams, CompletionPaths, CompletionPathsParams,
-    CreateParams, Created, DeleteParams, Deleted, DiffParams, DiffSides, Empty, EnvCaptured,
-    FetchParams, Fetched, FileHistory, FileParams, FilePointParams, FileRestoreParams,
-    FileRestored, FileSaveParams, FileSaved, FileText, FindParams, FoundFile, GitBlame,
-    GitBlameParams, GitBlockHistory, GitBlockHistoryParams, GitChanges, GitChangesParams, GitDiff,
-    GitDiffParams, GitFileAt, GitFileAtParams, GitHunks, GitIdentity, GitLog, GitLogParams,
-    GitRefs, GitShow, GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryProject,
-    HistoryProjectParams, LocationSummary, LogWriteParams, LogWriteResult, NoParams,
-    OpenFileSummary, Outgoing, PageActivityParams, PathParams, PendingOpens, PointParams,
-    ProjectParams, ProjectStateResult, ProjectSummary, Pulled, PushOutput, PushParams, Pushed,
-    RenameParams, RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams,
-    RolledBack, SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams,
-    SymbolsFound, SymbolsOutline, SymbolsStatus, TreeList, UndoParams, UndoneCommit, Written,
+    BranchCreated, BranchDeleted, BranchRenamed, CheckedOut, CheckoutParams, ClaimParams, Claimed,
+    ClassResult, CommitMessages, CommitOutput, CommitParams, CommitResult, CompanionState,
+    CompletionNames, CompletionNamesParams, CompletionPaths, CompletionPathsParams,
+    CreateBranchParams, CreateParams, Created, DeleteBranchParams, DeleteParams, Deleted,
+    DiffParams, DiffSides, Empty, EnvCaptured, FetchParams, Fetched, FileHistory, FileParams,
+    FilePointParams, FileRestoreParams, FileRestored, FileSaveParams, FileSaved, FileText,
+    FindParams, FoundFile, GitBlame, GitBlameParams, GitBlockHistory, GitBlockHistoryParams,
+    GitChanges, GitChangesParams, GitDiff, GitDiffParams, GitFileAt, GitFileAtParams,
+    GitGraphCompare, GitGraphCompareParams, GitGraphContaining, GitGraphContainingParams,
+    GitGraphFind, GitGraphFindParams, GitGraphOpen, GitGraphOpenParams, GitGraphRows,
+    GitGraphRowsParams, GitHunks, GitIdentity, GitLog, GitLogParams, GitRefs, GitShow,
+    GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams,
+    LocationSummary, LogWriteParams, LogWriteResult, NoParams, OpenFileSummary, Outgoing,
+    PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult,
+    ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameBranchParams, RenameParams,
+    RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack,
+    SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound,
+    SymbolsOutline, SymbolsStatus, TreeList, UndoParams, UndoneCommit, Written,
 };
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
@@ -259,7 +263,8 @@ pub const METHODS: &[MethodInfo] = &[
         name: "git.refs",
         scope: Scope::AnyProject,
         summary: "The branches and tags of the project's repository with their commits, the current branch, and the \
-                  branch to compare a branch with (`main`).",
+                  branch to compare a branch with (`main`); local branches with their upstream, how far they are \
+                  from it and the time of their commit, and the branches switched to recently.",
         params: || schema_for!(ProjectParams),
         result: || schema_for!(GitRefs),
         stream: None,
@@ -323,6 +328,50 @@ pub const METHODS: &[MethodInfo] = &[
                   after each; `cancel` stops it.",
         params: || schema_for!(GitBlockHistoryParams),
         result: || schema_for!(GitBlockHistory),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.graph.open",
+        scope: Scope::AnyProject,
+        summary: "Opens a snapshot of the history's graph — HEAD, every branch and tag, by date or grouped by merge, \
+                  maybe filtered by text, author or path — kept in memory, or the one kept for the same query while \
+                  its refs are the same; its rows and refs. `cancel` stops it.",
+        params: || schema_for!(GitGraphOpenParams),
+        result: || schema_for!(GitGraphOpen),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.graph.rows",
+        scope: Scope::AnyProject,
+        summary: "Rows of a graph snapshot with their lanes, edges and refs: a window with 30 rows around it, or a \
+                  list of rows.",
+        params: || schema_for!(GitGraphRowsParams),
+        result: || schema_for!(GitGraphRows),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.graph.find",
+        scope: Scope::AnyProject,
+        summary: "The row of a commit in a graph snapshot, by its id or the id's beginning.",
+        params: || schema_for!(GitGraphFindParams),
+        result: || schema_for!(GitGraphFind),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.graph.containing",
+        scope: Scope::AnyProject,
+        summary: "The branches that hold a row's commit, from a graph snapshot without a filter.",
+        params: || schema_for!(GitGraphContainingParams),
+        result: || schema_for!(GitGraphContaining),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.graph.compare",
+        scope: Scope::AnyProject,
+        summary: "Two rows of a graph snapshot without a filter against each other: the commits each reaches and the \
+                  other does not, and their best common ancestor.",
+        params: || schema_for!(GitGraphCompareParams),
+        result: || schema_for!(GitGraphCompare),
         stream: None,
     },
     MethodInfo {
@@ -541,6 +590,42 @@ pub const METHODS: &[MethodInfo] = &[
         stream: None,
     },
     MethodInfo {
+        name: "git.checkout",
+        scope: Scope::MineProject,
+        summary: "Switches to a local branch, or to a remote's branch through a local branch that tracks it (made \
+                  when there is none), when nothing on disk the switch would overwrite is changed; a \"before\" copy \
+                  of every file it changes first; runs no hook; never stashes.",
+        params: || schema_for!(CheckoutParams),
+        result: || schema_for!(CheckedOut),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.createBranch",
+        scope: Scope::MineProject,
+        summary: "Makes a local branch at HEAD or at a commit, without tracking anything, and checks it out at once \
+                  when asked (as `git.checkout`).",
+        params: || schema_for!(CreateBranchParams),
+        result: || schema_for!(BranchCreated),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.renameBranch",
+        scope: Scope::MineProject,
+        summary: "Renames a local branch (the current one too); its upstream stays.",
+        params: || schema_for!(RenameBranchParams),
+        result: || schema_for!(BranchRenamed),
+        stream: None,
+    },
+    MethodInfo {
+        name: "git.deleteBranch",
+        scope: Scope::MineProject,
+        summary: "Deletes a local branch that is not checked out: one the current branch has every commit of, or \
+                  any with `unmerged` after the person confirmed; answers its commit, to make it again.",
+        params: || schema_for!(DeleteBranchParams),
+        result: || schema_for!(BranchDeleted),
+        stream: None,
+    },
+    MethodInfo {
         name: "page.activity",
         scope: Scope::Companion,
         summary: "The page tells whether it is visible and when it last got the focus, and (`opens`) whether it claims \
@@ -679,7 +764,9 @@ pub const WRITE_METHODS: &[&str] = &[
 
 /// The methods that write with the companion's own git (and `git.rollback`, which also writes files; `git.push`,
 /// which writes to the remote; `git.fetch`, which writes the remote's branches into the repository; `git.pull`,
-/// which writes files and the branch). Every one needs a writable ("mine") project. Nothing trusts.
+/// which writes files and the branch; `git.checkout` and `git.createBranch`, which write files and branches;
+/// `git.renameBranch` and `git.deleteBranch`, which write branches). Every one needs a writable ("mine") project.
+/// Nothing trusts.
 pub const GIT_WRITE_METHODS: &[&str] = &[
     "git.commit",
     "git.rollback",
@@ -687,6 +774,10 @@ pub const GIT_WRITE_METHODS: &[&str] = &[
     "git.push",
     "git.fetch",
     "git.pull",
+    "git.checkout",
+    "git.createBranch",
+    "git.renameBranch",
+    "git.deleteBranch",
 ];
 
 /// The method that writes a file from its history. It needs a writable ("mine") project. Deleting the history is
@@ -872,6 +963,7 @@ fn topic_sections(s: &mut String) {
     writes_section(s);
     git_section(s);
     git_history_section(s);
+    git_graph_section(s);
     push_section(s);
     history_section(s);
     open_files_section(s);
@@ -1099,6 +1191,48 @@ fn git_history_section(s: &mut String) {
     );
 }
 
+/// The section of `docs/api.md` about the git graph: snapshots, windows of rows, finding, branches, comparing.
+fn git_graph_section(s: &mut String) {
+    s.push_str("## Git graph\n\n");
+    s.push_str(
+        "`git.graph.open`, `git.graph.rows`, `git.graph.find`, `git.graph.containing` and `git.graph.compare` draw \
+         the history as a graph, in any project (`view` too), and go on while writing is paused. They read as the \
+         git history does (through the server's restricted git only) and count against `limits.readsPerSecond`.\n\n\
+         **Snapshots.** `git.graph.open` reads the structure of the whole log — HEAD, every local and remote branch \
+         and every tag, `order` `date` (by commit time) or `grouped` (what a merge brought in, right under it) — \
+         into a snapshot the companion keeps in memory: each commit's id, its parents and children as rows, its \
+         lane and colour key; no texts. A row is a commit's number in the snapshot, 0 at the top; a child is \
+         always above its parents. `text`, `author` and `path` filter as in `git.log` (`filtered: true`, as for a \
+         project inside a larger repository), and an edge across commits a filter left out is `dashed`. The \
+         companion keeps at most `limits.maxGraphSnapshots` snapshots, for every page and project together, of at \
+         most `limits.maxGraphRows` rows each (`truncated`: the oldest commits are left out, `outside` counts a \
+         row's parents below the cut). Opening the same query again while the refs are the same gives the same \
+         snapshot (`reused`); a snapshot not read for 10 minutes, the one used longest ago when one more is opened, \
+         and those of a removed project are dropped, and the companion keeps none across a restart. `cancel` stops \
+         an opening.\n\n\
+         **Rows.** `git.graph.rows` gives a window — `count` rows from `start`, at most `limits.maxGraphWindow`, \
+         with up to 30 rows above and below it — or the rows of a `list` (at most `limits.maxGraphWindow` numbers \
+         in at most `limits.maxGraphListRuns` runs of consecutive rows). A row carries what drawing it needs with \
+         its neighbours: its lane and colour key, its parents' rows, lanes and colour keys, and the children of a \
+         long edge (`longChildren`: at least `limits.graphLongEdgeRows` rows above, whose other end a window does \
+         not reach); its refs, at most `limits.maxGraphRowRefs` (`refsMore` counts the rest). Its texts come from \
+         the server's log of the same view. An answer above 2 MiB serves fewer rows of the core (`served`).\n\n\
+         **Changes.** After `git.changed`, the next `git.graph.rows` reads the refs again; when they changed, or \
+         when the server's rows are no longer the snapshot's, the snapshot is dropped and the answer is \
+         `stale-snapshot` with `reason: changed`: open it again. An unknown snapshot — dropped, another project's, \
+         from before a restart — is `stale-snapshot` with `reason: unknown`; refs that kept changing while a \
+         snapshot was built, `reason: changing`.\n\n\
+         **From memory.** `git.graph.find` (a commit's row by its id or the id's beginning), \
+         `git.graph.containing` (the branches that hold a row's commit, at most `limits.maxGraphContaining`) and \
+         `git.graph.compare` (the rows each of two rows reaches and the other does not, at most \
+         `limits.maxGraphCompareRows` a side, and their best common ancestor) ask the server nothing. \
+         `containing` and `compare` need a snapshot without a filter (`invalid-params`, `field: snapshot`): a \
+         filter can hide what a branch reaches.\n\n\
+         No answer of the graph carries a path. Branches and tags reach the page by name, as in `git.refs`, \
+         without the names that hold a control character; the page never sends one.\n\n",
+    );
+}
+
 /// The section of `docs/api.md` about pushing, then the one about fetching and pulling.
 fn push_section(s: &mut String) {
     s.push_str("## Pushing\n\n");
@@ -1152,6 +1286,7 @@ fn push_section(s: &mut String) {
          or an output.\n\n",
     );
     fetch_section(s);
+    branches_section(s);
 }
 
 /// The section of `docs/api.md` about fetching and pulling (D65: only when the page asks, only a fast-forward).
@@ -1209,6 +1344,58 @@ fn fetch_section(s: &mut String) {
          `project.changed` with no data follows, and `git.changed` and `files.changed` as for any change on disk.\n\n\
          **The journal** records, for a fetch, the remote's name, `behind` and `received`; for a pull, the numbers \
          of commits and files — never an address, a path or an output.\n\n",
+    );
+}
+
+/// The section of `docs/api.md` about branches (D73: switching, making, renaming and deleting local branches).
+fn branches_section(s: &mut String) {
+    s.push_str("## Branches\n\n");
+    s.push_str(
+        "`git.refs` lists the branches in any project (see The git history). It gives each local branch its \
+         upstream as the repository's configuration names it (read by the companion from the repository's files, as \
+         `project.state` reads it: nothing runs), `ahead` and `behind` as `project.state` counts them for the \
+         current branch (for the first `limits.maxBranchCounts` local branches with an upstream that was fetched, \
+         most recently changed first; null for the rest and for remote branches), and every branch the time of its \
+         commit (`timeMs`). `recent` names the local branches HEAD was switched to, newest first, from the end of \
+         HEAD's reflog: each once, only branches that exist, at most 20.\n\n\
+         `git.checkout`, `git.createBranch`, `git.renameBranch` and `git.deleteBranch` work only in a `mine` \
+         project, answer `paused` while writing is paused, count against `limits.writesPerSecond`, and run one at a \
+         time with the project's other git operations (`rate-limited`). They use the companion's guarded git: no \
+         hook runs (`post-checkout`, `reference-transaction`), no filter, fsmonitor or submodule. They never touch \
+         a remote: deleting a remote's branch, merging and rebasing stay in the terminal.\n\n\
+         **Names.** A branch's name follows git's rules for a branch (`git check-ref-format --branch`): 1 to 255 \
+         bytes, not `HEAD` or `@`, no leading `-`, no control character, space or any of `~ ^ : ? * [ \\`, no \
+         `..`, `@{` or `//`, no leading or trailing `/`, no trailing `.`, no part between slashes that starts with \
+         `.` or ends with `.lock`. A name that breaks one is `invalid-params` naming the field and the rule; no name \
+         ever reaches git as an option.\n\n\
+         **`git.checkout`** switches to a local branch, or (`remote: true`) to a remote's branch: through the local \
+         branch `name` (by default the remote branch's name without its remote), made to track the remote branch \
+         when there is none, used as it is when it tracks it already (it is not moved: pulling is `git.pull`), and \
+         refused with `exists` when it tracks something else or nothing. The branch already checked out is not an \
+         error (`files: 0`). Before the switch the companion checks what `git.pull` checks — no merge, rebase, \
+         cherry-pick or revert in progress (`operation`), at most `limits.maxGitPaths` files to write (`too-many-files`), \
+         none a secret by its name (`secret`) or going through a filter of the repository (`filter`), and each file \
+         the switch writes or deletes still HEAD's version on disk and in the index (`local-changes`, with `paths` \
+         of the project's naming at most 100 and `outside` counting those outside the project); changes to other \
+         files go along to the new branch, as in a terminal, and nothing is stashed. Then it keeps a \"before\" copy \
+         (\"Before checkout\") of every file of the project the switch will change or delete. A branch checked out \
+         in another working tree is `worktree`. The answer gives the branch, its upstream, `ahead` and `behind` \
+         after the switch, the number of files changed and the new HEAD.\n\n\
+         **`git.createBranch`** makes a branch at `from` — `HEAD` or a commit's id, a branch named by its commit from \
+         `git.refs` so that the new branch tracks nothing — and with `checkout` switches to it as `git.checkout` \
+         does. A name taken is `exists`; a name that is a folder of existing branches, or under an existing branch, \
+         is `clash`; a remote's branch's name (`origin/main`) is `remote-name`; an unknown commit is `not-found`.\n\n\
+         **`git.renameBranch`** renames a local branch, the current one too; its upstream stays. Refused with \
+         `not-found`, `exists`, `clash`, `remote-name`, `worktree` or `operation`.\n\n\
+         **`git.deleteBranch`** deletes a local branch that is not checked out (`current`, `worktree`). One with \
+         commits the current branch does not have is refused with `not-merged` and `commits`, unless `unmerged` \
+         says the person confirmed on the page. The answer gives the commit the branch was on — `git.createBranch` \
+         with it as `from` makes the branch again — its upstream and the number of commits that were not merged.\n\n\
+         Every refusal is `branch-unavailable` with `reason` and the same thing for a terminal as `command`; \
+         nothing was changed. After each change `project.changed` with no data goes to the connections subscribed \
+         to the project (read `project.state` and `git.refs` again); `git.changed` and `files.changed` follow as for \
+         any change on disk. The journal records whether a branch was made and how many files changed, or whether \
+         a deleted branch was merged — never a branch's name or a path.\n\n",
     );
 }
 
@@ -1356,7 +1543,8 @@ fn pause_section(s: &mut String) {
         "One switch turns writing off everywhere: `devtab pause` in a terminal, or `companion.pause` from the page. \
          While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, \
          `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, \
-         `git.push`, `git.fetch`, `git.pull`, `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, \
+         `git.push`, `git.fetch`, `git.pull`, `git.checkout`, `git.createBranch`, `git.renameBranch`, \
+         `git.deleteBranch`, `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, \
          `scratch.delete` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads \
          work as before; so do the requests to the person, making a project read-only and removing one, which only \
          take rights away or ask. A write that had already started when the pause came finishes. \
@@ -1568,13 +1756,17 @@ mod tests {
                 assert_eq!(m.scope, Scope::MineProject, "{}", m.name);
                 continue;
             }
-            let writes = ["save", "create", "delete", "rename"]
-                .iter()
-                .any(|w| m.name.contains(w));
+            // The branches' writes (D73) name what they do to a branch; they are git writes, not file writes.
+            let writes = !m.name.starts_with("git.")
+                && ["save", "create", "delete", "rename"]
+                    .iter()
+                    .any(|w| m.name.contains(w));
             assert_eq!(writes, WRITE_METHODS.contains(&m.name), "{}", m.name);
-            let git_writes = ["commit", "rollback", "undo", "push", "fetch", "pull"]
-                .iter()
-                .any(|w| m.name.to_ascii_lowercase().contains(w));
+            let git_writes = [
+                "commit", "rollback", "undo", "push", "fetch", "pull", "checkout", "branch",
+            ]
+            .iter()
+            .any(|w| m.name.to_ascii_lowercase().contains(w));
             assert_eq!(
                 git_writes,
                 GIT_WRITE_METHODS.contains(&m.name),
@@ -1621,6 +1813,10 @@ mod tests {
             "git.push",
             "git.fetch",
             "git.pull",
+            "git.checkout",
+            "git.createBranch",
+            "git.renameBranch",
+            "git.deleteBranch",
         ] {
             let m = METHODS.iter().find(|m| m.name == name).unwrap();
             let params = serde_json::to_value((m.params)()).unwrap();
@@ -1689,6 +1885,12 @@ mod tests {
                 }
                 // The `name` of `symbols.find` is a declaration's name looked up in the index, not a folder's.
                 if m.name == "symbols.find" && name == "name" {
+                    continue;
+                }
+                // The `name` of a branch's methods is a branch's name, checked by git's rules for one (D73).
+                if ["git.checkout", "git.createBranch", "git.deleteBranch"].contains(&m.name)
+                    && name == "name"
+                {
                     continue;
                 }
                 for word in ["location", "trust", "mode", "name", "folder", "writable"] {

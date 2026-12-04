@@ -218,6 +218,28 @@ pub struct LogCommit {
     /// `HEAD`, a branch's name (`main`, `origin/main`) or `tag: <name>`.
     #[serde(default)]
     pub refs: Vec<String>,
+    /// The parents in the server's view (`summaryOnly`): the real parents it has the objects of, or, with filters, the
+    /// nearest visible ancestors. Never revisions to read or compare.
+    #[serde(default)]
+    pub graph_parents: Option<Vec<String>>,
+    /// By `graph_parents`: the edge does not lead to a real parent (a filter hid what is between).
+    #[serde(default)]
+    pub graph_dashed: Vec<bool>,
+    /// A commit at the edge of a shallow clone: its real parents (`graph_parents` is empty then).
+    #[serde(default)]
+    pub graph_boundary_parents: Vec<String>,
+    /// Reachable from HEAD.
+    #[serde(default)]
+    pub on_current_branch: Option<bool>,
+    /// The committer's time, in ms since the epoch (`time_ms` is the author's).
+    #[serde(default)]
+    pub commit_time_ms: f64,
+    /// The row's place in the server's whole view, from 0 (`summaryOnly`).
+    #[serde(default)]
+    pub log_position: Option<u32>,
+    /// The length of the server's whole view (`summaryOnly`).
+    #[serde(default)]
+    pub log_total: Option<u32>,
 }
 
 /// One repository of `vcs_roots`.
@@ -259,6 +281,9 @@ pub struct Branch {
     pub upstream: Option<String>,
     #[serde(default)]
     pub commit: String,
+    /// The time of the tip's commit, in milliseconds since the epoch.
+    #[serde(default)]
+    pub last_commit_ms: f64,
 }
 
 /// One line of `vcs_blame`: an all-zero `commit` for a line not committed yet.

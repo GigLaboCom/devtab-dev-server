@@ -40,4 +40,7 @@
 18. [The git history](git-history.md) — the log, a commit and its files, two revisions compared (and what a branch did
     since it parted from `main`), blame, the history of a block of lines: what is read, what never runs, the limits.
 
+19. [Branches](branches.md) — the menu of branches: switching to a local or a remote's branch, making, renaming and
+    deleting one, what goes along and what is refused, no hook, every refusal and what to do.
+
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

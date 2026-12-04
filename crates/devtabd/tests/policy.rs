@@ -990,6 +990,178 @@ mod fetch_pull {
     }
 }
 
+/// Branches (D73): `git.checkout`, `git.createBranch`, `git.renameBranch`, `git.deleteBranch` — refused in a view
+/// project, while writing is paused, while another git operation of the project runs and over the write rate;
+/// every name that breaks git's rules for a branch's name is `invalid-params` before anything runs.
+mod branches {
+    use super::common::{Harness, PROJECT, git_ok};
+    use serde_json::{Value, json};
+
+    fn one_of_each() -> [(&'static str, Value); 4] {
+        [
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main"}),
+            ),
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "feature", "checkout": false}),
+            ),
+            (
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "main", "to": "trunk"}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "feature"}),
+            ),
+        ]
+    }
+
+    fn branches(h: &Harness) -> String {
+        let out = super::common::plain_git(&h.root, &["branch", "--format=%(refname:short)"]);
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn a_view_project_refuses_every_branch_change() {
+        let h = Harness::new("branches-view");
+        for (m, params) in one_of_each() {
+            assert_eq!(h.code(m, params.clone()), "not-mine", "{m}");
+            let mut other = params;
+            other["project"] = json!("p_zzzzzzzzzz");
+            assert_eq!(h.code(m, other), "not-found", "{m}");
+        }
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn branch_changes_while_writing_is_paused_are_refused() {
+        let h = Harness::mine("branches-paused");
+        h.git_isolated(true);
+        let before = branches(&h);
+        h.sup.set_paused(true);
+        for (m, params) in one_of_each() {
+            assert_eq!(h.code(m, params), "paused", "{m}");
+        }
+        assert_eq!(branches(&h), before);
+        h.sup.set_paused(false);
+        for (m, params) in one_of_each() {
+            assert_ne!(h.code(m, params), "paused", "{m}");
+        }
+        assert!(h.server.calls().is_empty());
+    }
+
+    #[test]
+    fn one_git_operation_per_project_at_a_time() {
+        let h = Harness::mine("branches-turn");
+        h.git_isolated(true);
+        let turn = h.sup.git_turn(PROJECT).unwrap();
+        for (m, params) in one_of_each() {
+            let e = h.error(m, params);
+            assert_eq!(e.code.as_str(), "rate-limited", "{m}");
+            assert!(e.data.unwrap()["retryAfterMs"].is_u64());
+        }
+        drop(turn);
+        assert_eq!(h.code("git.createBranch", one_of_each()[1].1.clone()), "ok");
+    }
+
+    #[test]
+    fn the_write_rate_counts_branch_changes() {
+        for (m, params) in one_of_each() {
+            let h = Harness::mine_with("branches-rate", |c| c.limits.writes_per_second = 1);
+            h.git_isolated(true);
+            let _ = h.code(m, params.clone());
+            assert_eq!(h.code(m, params), "rate-limited", "{m}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_breaks_gits_rules_is_refused_before_anything_runs() {
+        let h = Harness::mine("branches-names");
+        h.git_isolated(true);
+        let before = branches(&h);
+        let names = [
+            "", "-f", "--force", "--delete", "HEAD", "@", "a b", "a..b", "a~1", "a^", "a:b", "a?",
+            "a*", "a[b", "a\\b", "a@{1}", "a//b", "/a", "a/", "a.", ".a", "a/.b", "a.lock", "a\n",
+            "a\u{1}",
+        ];
+        for name in names {
+            let n = name.to_owned();
+            let p = |v: Value| {
+                let mut v = v;
+                v["project"] = json!(PROJECT);
+                v
+            };
+            for (method, params, field) in [
+                ("git.checkout", p(json!({"branch": n})), "branch"),
+                (
+                    "git.checkout",
+                    p(json!({"branch": "origin/main", "remote": true, "name": n})),
+                    "name",
+                ),
+                (
+                    "git.createBranch",
+                    p(json!({"name": n, "checkout": true})),
+                    "name",
+                ),
+                ("git.renameBranch", p(json!({"from": n, "to": "x"})), "from"),
+                (
+                    "git.renameBranch",
+                    p(json!({"from": "main", "to": n})),
+                    "to",
+                ),
+                ("git.deleteBranch", p(json!({"name": n})), "name"),
+            ] {
+                let e = h.error(method, params.clone());
+                assert_eq!(e.code.as_str(), "invalid-params", "{method} {params}");
+                assert_eq!(e.data.unwrap()["field"], field, "{method} {params}");
+            }
+        }
+        // A start that is not HEAD or a commit's id; a local name without `remote`; what no method takes.
+        for (method, params) in [
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "x", "from": "main", "checkout": false}),
+            ),
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "x", "from": "--all", "checkout": false}),
+            ),
+            ("git.createBranch", json!({"project": PROJECT, "name": "x"})),
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main", "name": "x"}),
+            ),
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main", "force": true}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "x", "force": true}),
+            ),
+            (
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "main", "to": "x", "unsetUpstream": true}),
+            ),
+        ] {
+            assert_eq!(h.code(method, params.clone()), "invalid-params", "{params}");
+        }
+        assert_eq!(branches(&h), before);
+        assert!(h.server.calls().is_empty());
+        // The same names a terminal's git takes are fine.
+        git_ok(&h.root, &["branch", "ok/name.1"]);
+        assert_eq!(
+            h.code(
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "ok/name.1", "to": "ok/name-2"})
+            ),
+            "ok"
+        );
+    }
+}
+
 /// Classes (§3.2, §3.3, row 4.2, gate З4): every operation on a project — add, make writable, make read-only,
 /// remove, read — for every class (not added, view, mine) from every channel (`terminal-cwd`: `devtab` in the
 /// project's folder; `terminal-other`: `devtab` elsewhere, without a terminal to confirm on; `browser`: the page,
@@ -3630,6 +3802,22 @@ mod pause {
             ),
             ("git.fetch", json!({"project": PROJECT})),
             ("git.pull", json!({"project": PROJECT})),
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main"}),
+            ),
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "paused", "checkout": true}),
+            ),
+            (
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "main", "to": "trunk"}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "main", "unmerged": true}),
+            ),
             (
                 "history.restore",
                 json!({"project": PROJECT, "path": "src/app.txt", "point": "s:zz@1:61", "currentHash": app}),
@@ -6945,5 +7133,976 @@ mod git_history {
         assert_eq!(error.code, ErrorCode::Cancelled);
         // The server's request was cancelled too.
         assert!(stopped.load(Ordering::SeqCst));
+    }
+}
+
+/// The git graph (`git.graph.*`) on a scripted server: each refusal answered before the server hears anything, the
+/// commands each method sends, what the answers carry and leave out, the cost of an opening counted in commands.
+mod git_graph {
+    use super::*;
+    use devtab_companion_api::errors::ErrorBody;
+    use devtab_server_client::Command;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    /// A snapshot id no store gave.
+    const UNKNOWN: &str = "g_aaaaaaaaaa";
+
+    /// Row n's commit id.
+    fn id(n: usize) -> String {
+        format!(
+            "{:08x}{n:032x}",
+            n.wrapping_mul(2_654_435_761) & 0xffff_ffff
+        )
+    }
+
+    /// The scripted repository: a line of `rows` commits, row 0 at the top (HEAD), and its branches; the tests change
+    /// it between calls.
+    struct Script {
+        rows: usize,
+        /// (name, remote, row).
+        branches: Vec<(String, bool, usize)>,
+        /// The current branch.
+        head: Option<String>,
+        summary: String,
+        author: String,
+        /// `vcs_log` answers another id on this row.
+        wrong: Option<usize>,
+        /// `vcs_log` waits until the cancel frame of this call was read.
+        hold_for: Option<u64>,
+    }
+
+    struct Repo {
+        commands: Arc<Mutex<Vec<Command>>>,
+        script: Arc<Mutex<Script>>,
+    }
+
+    impl Repo {
+        /// The names of the commands sent since the last `clear`.
+        fn sent(&self) -> Vec<&'static str> {
+            self.commands
+                .lock()
+                .unwrap()
+                .iter()
+                .map(Command::name)
+                .collect()
+        }
+
+        fn count(&self, name: &str) -> usize {
+            self.sent().iter().filter(|n| **n == name).count()
+        }
+
+        fn clear(&self) {
+            self.commands.lock().unwrap().clear();
+        }
+
+        fn set(&self, f: impl FnOnce(&mut Script)) {
+            f(&mut self.script.lock().unwrap());
+        }
+    }
+
+    fn commit(n: usize, s: &Script) -> Value {
+        let parents: Vec<String> = if n + 1 < s.rows {
+            vec![id(n + 1)]
+        } else {
+            Vec::new()
+        };
+        let sha = if s.wrong == Some(n) {
+            id(n + 1_000_000)
+        } else {
+            id(n)
+        };
+        let ms = 1_767_225_600_000.0 - 60_000.0 * f64::from(u32::try_from(n).unwrap());
+        json!({
+            "id": sha, "shortId": &sha[..8], "parents": parents, "graphParents": parents,
+            "author": s.author, "email": if n.is_multiple_of(2) { "me@example.invalid" } else { "other@example.invalid" },
+            "timeMs": ms, "summary": s.summary, "refs": [], "commitTimeMs": ms, "onCurrentBranch": true,
+            "logPosition": n, "logTotal": s.rows,
+        })
+    }
+
+    /// The scripted repository at `root` (the project's own, or a folder above it) with `rows` commits: `main`
+    /// (current) on row 0, `origin/main` on row 1, `feature` on row 2 and the tag `v1` on row 1. Every command is
+    /// recorded.
+    fn scripted(h: &Harness, root: PathBuf, rows: usize) -> Repo {
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let script = Arc::new(Mutex::new(Script {
+            rows,
+            branches: vec![
+                ("main".into(), false, 0),
+                ("origin/main".into(), true, 1),
+                ("feature".into(), false, 2),
+            ],
+            head: Some("main".into()),
+            summary: "A commit".into(),
+            author: "Ann".into(),
+            wrong: None,
+            hold_for: None,
+        }));
+        let (seen, s, conn) = (commands.clone(), script.clone(), h.conn.clone());
+        h.server.set_answer(move |c| {
+            seen.lock().unwrap().push(c.clone());
+            if let Command::VcsLog { .. } = c {
+                let hold = s.lock().unwrap().hold_for;
+                if let Some(call) = hold {
+                    // The server's log runs until the page's cancel frame is read (the fake server answers one
+                    // command at a time: the cancel of the server's request comes after this answer).
+                    common::wait_until("the cancel frame was never read", || {
+                        !conn.cancels.lock().unwrap().contains_key(&call)
+                    });
+                    return Ok(json!([]));
+                }
+            }
+            let s = s.lock().unwrap();
+            let head_commit = (s.rows > 0).then(|| id(0));
+            Ok(match c {
+                Command::VcsRoots => {
+                    json!([{"root": root, "head": s.head, "headCommit": head_commit}])
+                }
+                Command::VcsBranchInfo { .. } => {
+                    json!({"head": s.head, "headCommit": head_commit, "upstream": null})
+                }
+                Command::VcsBranches { .. } => Value::Array(
+                    s.branches
+                        .iter()
+                        .filter(|(_, _, row)| *row < s.rows)
+                        .map(|(name, remote, row)| {
+                            json!({"name": name, "remote": remote, "current": s.head.as_ref() == Some(name),
+                                   "upstream": null, "commit": id(*row)})
+                        })
+                        .collect(),
+                ),
+                Command::VcsLogRefs { .. } => {
+                    let mut refs = serde_json::Map::new();
+                    if s.rows > 1 {
+                        refs.insert("HEAD".into(), json!(id(0)));
+                        refs.insert("tag: v1".into(), json!(id(1)));
+                    }
+                    Value::Object(refs)
+                }
+                Command::VcsLog { query, .. } => {
+                    let from = (query.skip as usize).min(s.rows);
+                    let to = (from + query.limit as usize).min(s.rows);
+                    Value::Array((from..to).map(|n| commit(n, &s)).collect())
+                }
+                Command::VcsConfigGet { key, .. } => match key.as_str() {
+                    "user.email" => json!("me@example.invalid"),
+                    _ => Value::Null,
+                },
+                other => FakeServer::default_answer(other)?,
+            })
+        });
+        Repo { commands, script }
+    }
+
+    fn p(extra: Value) -> Value {
+        let mut v = json!({"project": PROJECT});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    }
+
+    fn open(h: &Harness, extra: Value) -> Value {
+        let mut params = p(json!({"order": "date"}));
+        for (k, x) in extra.as_object().unwrap() {
+            params[k] = x.clone();
+        }
+        h.result("git.graph.open", params)
+    }
+
+    /// A snapshot of the whole scripted repository, in the order `date`.
+    fn snapshot(h: &Harness) -> String {
+        open(h, json!({}))["snapshot"].as_str().unwrap().to_owned()
+    }
+
+    /// One call of each method of the graph after `git.graph.open`, on the snapshot `snap`.
+    fn reads(snap: &str) -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                "git.graph.rows",
+                p(json!({"snapshot": snap, "start": 0, "count": 5})),
+            ),
+            (
+                "git.graph.rows",
+                p(json!({"snapshot": snap, "list": [0, 2]})),
+            ),
+            (
+                "git.graph.find",
+                p(json!({"snapshot": snap, "sha": &id(1)[..7]})),
+            ),
+            (
+                "git.graph.containing",
+                p(json!({"snapshot": snap, "row": 2})),
+            ),
+            (
+                "git.graph.compare",
+                p(json!({"snapshot": snap, "a": 0, "b": 2})),
+            ),
+        ]
+    }
+
+    fn field(e: &ErrorBody) -> String {
+        e.data.as_ref().unwrap()["field"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The refusal of `method`: its code and `field`, and the server heard nothing.
+    fn refused(h: &Harness, repo: &Repo, method: &str, params: Value, code: &str, name: &str) {
+        repo.clear();
+        let e = h.error(method, params.clone());
+        assert_eq!(
+            (e.code.as_str(), field(&e).as_str()),
+            (code, name),
+            "{method} {params}"
+        );
+        assert!(
+            repo.sent().is_empty(),
+            "{method} {params}: {:?}",
+            repo.sent()
+        );
+    }
+
+    fn reason(e: &ErrorBody) -> &str {
+        assert_eq!(e.code, ErrorCode::StaleSnapshot, "{e:?}");
+        e.data.as_ref().unwrap()["reason"].as_str().unwrap()
+    }
+
+    #[test]
+    fn unknown_project_first() {
+        let h = Harness::new("graph-project");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let mut calls = vec![("git.graph.open", p(json!({"order": "topo", "text": ""})))];
+        calls.extend(reads(UNKNOWN));
+        for (method, mut params) in calls {
+            params["project"] = json!("p_zzzzzzzzzz");
+            assert_eq!(h.code(method, params), "not-found", "{method}");
+        }
+        assert!(repo.sent().is_empty());
+    }
+
+    #[test]
+    fn order_must_be_known() {
+        let h = Harness::new("graph-order");
+        let repo = scripted(&h, h.root.clone(), 10);
+        for order in [json!("topo"), json!("Date"), json!("")] {
+            refused(
+                &h,
+                &repo,
+                "git.graph.open",
+                p(json!({"order": order})),
+                "invalid-params",
+                "order",
+            );
+        }
+    }
+
+    #[test]
+    fn filters_are_checked() {
+        let h = Harness::new("graph-filters");
+        let repo = scripted(&h, h.root.clone(), 10);
+        for (extra, name) in [
+            (json!({"text": ""}), "text"),
+            (json!({"author": "a".repeat(201)}), "author"),
+            (json!({"text": "a\u{7}b"}), "text"),
+        ] {
+            let mut params = p(json!({"order": "date"}));
+            for (k, x) in extra.as_object().unwrap() {
+                params[k] = x.clone();
+            }
+            refused(&h, &repo, "git.graph.open", params, "invalid-params", name);
+        }
+    }
+
+    #[test]
+    fn path_rules() {
+        let h = Harness::new("graph-paths");
+        let repo = scripted(&h, h.root.clone(), 10);
+        for (path, code) in [
+            ("../x", "invalid-path"),
+            ("/etc", "invalid-path"),
+            (".git/config", "protected-path"),
+            (".GIT", "protected-path"),
+        ] {
+            repo.clear();
+            let code_now = h.code("git.graph.open", p(json!({"order": "date", "path": path})));
+            assert_eq!(code_now, code, "{path}");
+            assert!(repo.sent().is_empty(), "{path}");
+        }
+    }
+
+    #[test]
+    fn rows_needs_one_form() {
+        let h = Harness::new("graph-rows-form");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let snap = snapshot(&h);
+        for extra in [
+            json!({}),
+            json!({"start": 0, "count": 1, "list": [0]}),
+            json!({"start": 0}),
+            json!({"count": 1, "list": [0]}),
+        ] {
+            let mut params = p(json!({"snapshot": snap}));
+            for (k, x) in extra.as_object().unwrap() {
+                params[k] = x.clone();
+            }
+            refused(
+                &h,
+                &repo,
+                "git.graph.rows",
+                params,
+                "invalid-params",
+                "list",
+            );
+        }
+    }
+
+    #[test]
+    fn rows_count_bounds() {
+        let h = Harness::new("graph-rows-count");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let snap = snapshot(&h);
+        for count in [0, 201] {
+            refused(
+                &h,
+                &repo,
+                "git.graph.rows",
+                p(json!({"snapshot": snap, "start": 0, "count": count})),
+                "invalid-params",
+                "count",
+            );
+        }
+    }
+
+    #[test]
+    fn rows_list_bounds() {
+        let h = Harness::new("graph-rows-list");
+        let repo = scripted(&h, h.root.clone(), 300);
+        let snap = snapshot(&h);
+        let many: Vec<u32> = (0..201).collect();
+        let runs: Vec<u32> = (0..17).map(|k| k * 2).collect();
+        for list in [many, vec![3, 4, 3], runs, Vec::new()] {
+            refused(
+                &h,
+                &repo,
+                "git.graph.rows",
+                p(json!({"snapshot": snap, "list": list})),
+                "invalid-params",
+                "list",
+            );
+        }
+        // Sixteen runs are served.
+        let runs: Vec<u32> = (0..16).map(|k| k * 2).collect();
+        let rows = h.result("git.graph.rows", p(json!({"snapshot": snap, "list": runs})));
+        assert_eq!(rows["rows"].as_array().unwrap().len(), 16);
+        // A number outside the snapshot.
+        refused(
+            &h,
+            &repo,
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "list": [0, 300]})),
+            "invalid-params",
+            "list",
+        );
+    }
+
+    #[test]
+    fn rows_start_bounds() {
+        let h = Harness::new("graph-rows-start");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let opened = open(&h, json!({}));
+        let snap = opened["snapshot"].as_str().unwrap();
+        assert_eq!(opened["rows"], 10);
+        refused(
+            &h,
+            &repo,
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "start": 11, "count": 1})),
+            "invalid-params",
+            "start",
+        );
+        // The end itself is a window of the margin above it.
+        let rows = h.result(
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "start": 10, "count": 1})),
+        );
+        assert_eq!(rows["rows"].as_array().unwrap().len(), 10);
+        assert_eq!(rows["served"], 1);
+    }
+
+    #[test]
+    fn unknown_snapshot() {
+        let h = Harness::new("graph-unknown");
+        let repo = scripted(&h, h.root.clone(), 10);
+        snapshot(&h);
+        repo.clear();
+        for (method, params) in reads(UNKNOWN) {
+            let e = h.error(method, params);
+            assert_eq!(reason(&e), "unknown", "{method}");
+        }
+        assert!(repo.sent().is_empty(), "{:?}", repo.sent());
+    }
+
+    #[test]
+    fn other_projects_snapshot() {
+        let h = Harness::new("graph-other");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let snap = snapshot(&h);
+        let other = common::repo(h.dir.path(), "other");
+        let added = h.admin_no_tty(
+            devtab_companion_api::admin::AdminRequest::Add {
+                path: other.to_string_lossy().into_owned(),
+                write: false,
+                tty: false,
+            },
+            Some(&other),
+        );
+        assert_eq!(h.admin_code(&added), "ok", "{added:?}");
+        let b = h.id_of(&other).unwrap();
+        repo.clear();
+        for (method, mut params) in reads(&snap) {
+            params["project"] = json!(b);
+            let e = h.error(method, params);
+            assert_eq!(reason(&e), "unknown", "{method}");
+        }
+        assert!(repo.sent().is_empty(), "{:?}", repo.sent());
+        // Its own project still reads it.
+        h.result(
+            "git.graph.find",
+            p(json!({"snapshot": snap, "sha": &id(0)[..7]})),
+        );
+    }
+
+    #[test]
+    fn sha_rules() {
+        let h = Harness::new("graph-sha");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let snap = snapshot(&h);
+        for sha in ["abc12".to_owned(), "xyz1234".to_owned(), "a".repeat(65)] {
+            refused(
+                &h,
+                &repo,
+                "git.graph.find",
+                p(json!({"snapshot": snap, "sha": sha})),
+                "invalid-params",
+                "sha",
+            );
+        }
+        let found = h.result(
+            "git.graph.find",
+            p(json!({"snapshot": snap, "sha": id(3).to_ascii_uppercase()})),
+        );
+        assert_eq!(found["row"], 3);
+        let none = h.result(
+            "git.graph.find",
+            p(json!({"snapshot": snap, "sha": &id(99)[..9]})),
+        );
+        assert_eq!(none["row"], Value::Null);
+    }
+
+    #[test]
+    fn containing_needs_unfiltered() {
+        let h = Harness::new("graph-containing-filtered");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let opened = open(&h, json!({"text": "fix"}));
+        assert_eq!(opened["filtered"], true);
+        let snap = opened["snapshot"].as_str().unwrap();
+        refused(
+            &h,
+            &repo,
+            "git.graph.containing",
+            p(json!({"snapshot": snap, "row": 0})),
+            "invalid-params",
+            "snapshot",
+        );
+        // Its rows and find are served.
+        h.result("git.graph.rows", p(json!({"snapshot": snap, "list": [0]})));
+        h.result(
+            "git.graph.find",
+            p(json!({"snapshot": snap, "sha": &id(0)[..7]})),
+        );
+    }
+
+    #[test]
+    fn compare_needs_unfiltered() {
+        let h = Harness::new("graph-compare-folder");
+        let parent = h.root.parent().unwrap().to_path_buf();
+        let repo = scripted(&h, parent, 10);
+        let opened = open(&h, json!({}));
+        assert_eq!(opened["filtered"], true);
+        let snap = opened["snapshot"].as_str().unwrap();
+        refused(
+            &h,
+            &repo,
+            "git.graph.compare",
+            p(json!({"snapshot": snap, "a": 0, "b": 1})),
+            "invalid-params",
+            "snapshot",
+        );
+        refused(
+            &h,
+            &repo,
+            "git.graph.containing",
+            p(json!({"snapshot": snap, "row": 0})),
+            "invalid-params",
+            "snapshot",
+        );
+    }
+
+    #[test]
+    fn rows_of_containing_and_compare_are_the_snapshot_s() {
+        let h = Harness::new("graph-row-bounds");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let snap = snapshot(&h);
+        refused(
+            &h,
+            &repo,
+            "git.graph.containing",
+            p(json!({"snapshot": snap, "row": 10})),
+            "invalid-params",
+            "row",
+        );
+        for (a, b, name) in [(10, 0, "a"), (0, 10, "b")] {
+            refused(
+                &h,
+                &repo,
+                "git.graph.compare",
+                p(json!({"snapshot": snap, "a": a, "b": b})),
+                "invalid-params",
+                name,
+            );
+        }
+    }
+
+    #[test]
+    fn memory_methods_send_nothing() {
+        let h = Harness::new("graph-memory");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let snap = snapshot(&h);
+        repo.clear();
+        let found = h.result(
+            "git.graph.find",
+            p(json!({"snapshot": snap, "sha": &id(4)[..7]})),
+        );
+        assert_eq!(found["row"], 4);
+        let containing = h.result(
+            "git.graph.containing",
+            p(json!({"snapshot": snap, "row": 2})),
+        );
+        assert_eq!(containing["total"], 3);
+        assert_eq!(
+            containing["branches"],
+            json!([
+                {"name": "main", "kind": "local"},
+                {"name": "origin/main", "kind": "remote"},
+                {"name": "feature", "kind": "local"},
+            ])
+        );
+        let compare = h.result(
+            "git.graph.compare",
+            p(json!({"snapshot": snap, "a": 0, "b": 2})),
+        );
+        assert_eq!(
+            compare,
+            json!({"onlyA": [0, 1], "onlyB": [], "totalA": 2, "totalB": 0, "base": 2})
+        );
+        assert!(repo.sent().is_empty(), "{:?}", repo.sent());
+    }
+
+    #[test]
+    fn rows_sends_only_its_commands() {
+        let h = Harness::new("graph-rows-commands");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let snap = snapshot(&h);
+        h.sup.graphs.mark_dirty(PROJECT);
+        repo.clear();
+        h.result(
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "start": 0, "count": 3})),
+        );
+        assert_eq!(
+            repo.sent(),
+            ["vcs_branch_info", "vcs_branches", "vcs_log_refs", "vcs_log"]
+        );
+        // The refs were the same: the mark went, the next window is one `vcs_log`.
+        repo.clear();
+        h.result(
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "start": 0, "count": 3})),
+        );
+        assert_eq!(repo.sent(), ["vcs_log"]);
+    }
+
+    fn every_method_works(h: &Harness) {
+        let snap = snapshot(h);
+        for (method, params) in reads(&snap) {
+            h.result(method, params);
+        }
+    }
+
+    #[test]
+    fn view_project_reads() {
+        let h = Harness::new("graph-view");
+        let _repo = scripted(&h, h.root.clone(), 10);
+        // The harness's project is read-only.
+        assert_eq!(
+            h.code("git.commit", json!({"project": PROJECT})),
+            "not-mine"
+        );
+        every_method_works(&h);
+    }
+
+    #[test]
+    fn paused_reads() {
+        let h = Harness::new("graph-paused");
+        let _repo = scripted(&h, h.root.clone(), 10);
+        h.sup.set_paused(true);
+        every_method_works(&h);
+    }
+
+    #[test]
+    fn no_absolute_paths() {
+        let h = Harness::new("graph-paths-out");
+        let _repo = scripted(&h, h.root.clone(), 40);
+        let mut answers = vec![open(&h, json!({})), open(&h, json!({"path": "src"}))];
+        let snap = answers[0]["snapshot"].as_str().unwrap().to_owned();
+        for (method, params) in reads(&snap) {
+            answers.push(h.result(method, params));
+        }
+        let mut forbidden = vec![
+            h.dir.path().to_string_lossy().into_owned(),
+            h.home().to_string_lossy().into_owned(),
+            h.root.to_string_lossy().into_owned(),
+        ];
+        if let Some(home) = std::env::var_os("HOME").filter(|h| h.len() > 1) {
+            forbidden.push(home.to_string_lossy().into_owned());
+        }
+        for answer in answers {
+            let text = answer.to_string();
+            for f in &forbidden {
+                assert!(!text.contains(f.as_str()), "{f} in {text}");
+            }
+        }
+    }
+
+    fn names(refs: &Value) -> Vec<String> {
+        refs.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn control_characters_dropped() {
+        let h = Harness::new("graph-control");
+        let repo = scripted(&h, h.root.clone(), 10);
+        repo.set(|s| s.branches.push(("a\u{1b}b".into(), false, 0)));
+        let opened = open(&h, json!({}));
+        let snap = opened["snapshot"].as_str().unwrap();
+        assert_eq!(
+            names(&opened["refs"]),
+            ["HEAD", "main", "origin/main", "v1", "feature"]
+        );
+        let rows = h.result("git.graph.rows", p(json!({"snapshot": snap, "list": [0]})));
+        assert_eq!(names(&rows["rows"][0]["refs"]), ["HEAD", "main"]);
+        assert_eq!(rows["rows"][0]["refsMore"], 0);
+        // HEAD on such a branch: no current branch is named.
+        let h = Harness::new("graph-control-head");
+        let repo = scripted(&h, h.root.clone(), 10);
+        repo.set(|s| {
+            s.branches[0].0 = "a\u{1b}b".into();
+            s.head = Some("a\u{1b}b".into());
+        });
+        let opened = open(&h, json!({}));
+        assert_eq!(opened["current"], Value::Null);
+        assert!(!opened.to_string().contains("\\u001b"), "{opened}");
+    }
+
+    #[test]
+    fn long_texts_cut() {
+        let h = Harness::new("graph-long-texts");
+        let repo = scripted(&h, h.root.clone(), 10);
+        repo.set(|s| {
+            s.summary = "s".repeat(10_000);
+            s.author = "a".repeat(1000);
+        });
+        let snap = snapshot(&h);
+        let rows = h.result("git.graph.rows", p(json!({"snapshot": snap, "list": [0]})));
+        let row = &rows["rows"][0];
+        let summary = row["summary"].as_str().unwrap();
+        assert_eq!(summary.chars().count(), 500);
+        assert!(summary.ends_with('…'));
+        assert_eq!(row["author"].as_str().unwrap().chars().count(), 200);
+        assert_eq!(
+            (row["mine"].as_bool(), row["timeMs"].as_u64()),
+            (Some(true), Some(1_767_225_600_000))
+        );
+    }
+
+    #[test]
+    fn stale_after_refs_change() {
+        let h = Harness::new("graph-stale-refs");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let snap = snapshot(&h);
+        // A change the server told (`git.changed`), and other refs.
+        devtabd::api::events::on_server_event(
+            &h.sup,
+            Some(PROJECT),
+            &json!({"type": "vcsChanged", "root": "/"}),
+        );
+        repo.set(|s| s.branches[2].2 = 3);
+        let window = p(json!({"snapshot": snap, "start": 0, "count": 3}));
+        assert_eq!(
+            reason(&h.error("git.graph.rows", window.clone())),
+            "changed"
+        );
+        assert_eq!(reason(&h.error("git.graph.rows", window)), "unknown");
+        // Opened again, it is a new snapshot.
+        let again = open(&h, json!({}));
+        assert_ne!(again["snapshot"], json!(snap));
+        assert_eq!(again["reused"], false);
+    }
+
+    #[test]
+    fn stale_on_sha_mismatch() {
+        let h = Harness::new("graph-stale-sha");
+        let repo = scripted(&h, h.root.clone(), 10);
+        let snap = snapshot(&h);
+        repo.set(|s| s.wrong = Some(5));
+        let window = p(json!({"snapshot": snap, "start": 0, "count": 1}));
+        assert_eq!(
+            reason(&h.error("git.graph.rows", window.clone())),
+            "changed"
+        );
+        assert_eq!(reason(&h.error("git.graph.rows", window)), "unknown");
+    }
+
+    #[test]
+    fn cancel_open_reaches_server() {
+        let h = Harness::new("graph-cancel");
+        let repo = scripted(&h, h.root.clone(), 10);
+        repo.set(|s| s.hold_for = Some(77));
+        h.send(json!({"type": "call", "id": 77, "method": "git.graph.open",
+                      "params": p(json!({"order": "grouped"}))}));
+        common::wait_until("the server's log was never asked", || {
+            repo.count("vcs_log") > 0
+        });
+        h.send(json!({"type": "cancel", "id": 77}));
+        let ServerFrame::Error { id, error } = h.recv() else {
+            panic!()
+        };
+        assert_eq!(id, Some(77));
+        assert_eq!(error.code, ErrorCode::Cancelled);
+        assert_eq!(repo.count("cancel_request"), 1, "{:?}", repo.sent());
+        // Nothing was kept: the next opening builds.
+        repo.set(|s| s.hold_for = None);
+        assert_eq!(open(&h, json!({"order": "grouped"}))["reused"], false);
+    }
+
+    #[test]
+    fn open_calls() {
+        let h = Harness::new("graph-open-calls");
+        let repo = scripted(&h, h.root.clone(), 12_000);
+        let opened = open(&h, json!({}));
+        assert_eq!(opened["rows"], 12_000);
+        let sent = repo.sent();
+        assert_eq!(sent.len(), 11, "{sent:?}");
+        for (name, n) in [
+            ("vcs_roots", 1),
+            ("vcs_branch_info", 2),
+            ("vcs_branches", 2),
+            ("vcs_log_refs", 2),
+            ("vcs_config_get", 1),
+            ("vcs_log", 3),
+        ] {
+            assert_eq!(repo.count(name), n, "{name}: {sent:?}");
+        }
+    }
+
+    #[test]
+    fn reused_open_calls() {
+        let h = Harness::new("graph-reused-calls");
+        let repo = scripted(&h, h.root.clone(), 12_000);
+        let first = open(&h, json!({}));
+        repo.clear();
+        let second = open(&h, json!({}));
+        assert_eq!(second["reused"], true);
+        assert_eq!(second["snapshot"], first["snapshot"]);
+        assert_eq!(
+            repo.sent(),
+            [
+                "vcs_roots",
+                "vcs_branch_info",
+                "vcs_branches",
+                "vcs_log_refs"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_answer_of_an_opening() {
+        let h = Harness::new("graph-open-answer");
+        let _repo = scripted(&h, h.root.clone(), 10);
+        let opened = open(&h, json!({"order": "grouped"}));
+        let snap = opened["snapshot"].as_str().unwrap();
+        assert!(snap.starts_with("g_") && snap.len() == 12, "{snap}");
+        assert_eq!(
+            opened,
+            json!({
+                "repository": true, "snapshot": snap, "rows": 10, "truncated": false, "order": "grouped",
+                "filtered": false, "reused": false, "headRow": 0, "current": "main", "detached": false,
+                "shallow": false, "refsTruncated": false,
+                "refs": [
+                    {"name": "HEAD", "kind": "head", "row": 0, "current": false},
+                    {"name": "main", "kind": "local", "row": 0, "current": true},
+                    {"name": "origin/main", "kind": "remote", "row": 1, "current": false},
+                    {"name": "v1", "kind": "tag", "row": 1, "current": false},
+                    {"name": "feature", "kind": "local", "row": 2, "current": false},
+                ],
+            })
+        );
+        let rows = h.result(
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "list": [0, 9]})),
+        );
+        let parent = &rows["rows"][0]["parents"][0];
+        assert_eq!(
+            (&parent["row"], &parent["lane"], &parent["dashed"]),
+            (&json!(1), &json!(1), &json!(false))
+        );
+        assert_eq!(rows["rows"][0]["parents"].as_array().unwrap().len(), 1);
+        assert_eq!(rows["rows"][1]["parents"], json!([]));
+        assert_eq!(rows["rows"][1]["children"], 1);
+    }
+
+    #[test]
+    fn no_repository_and_an_empty_one() {
+        let h = Harness::new("graph-no-repository");
+        let repo = scripted(&h, h.root.clone(), 0);
+        h.server.set_answer({
+            let seen = repo.commands.clone();
+            move |c| {
+                seen.lock().unwrap().push(c.clone());
+                match c {
+                    Command::VcsRoots => Ok(json!([])),
+                    other => FakeServer::default_answer(other),
+                }
+            }
+        });
+        let opened = open(&h, json!({}));
+        assert_eq!(
+            opened,
+            json!({
+                "repository": false, "snapshot": null, "rows": 0, "truncated": false, "order": "date",
+                "filtered": false, "reused": false, "headRow": null, "current": null, "detached": false,
+                "shallow": false, "refs": [], "refsTruncated": false,
+            })
+        );
+        assert_eq!(repo.sent(), ["vcs_roots"]);
+
+        // A repository without a commit: no rows; a window of them is empty.
+        let h = Harness::new("graph-empty");
+        let _repo = scripted(&h, h.root.clone(), 0);
+        let opened = open(&h, json!({}));
+        assert_eq!(
+            (opened["rows"].as_u64(), &opened["headRow"]),
+            (Some(0), &Value::Null)
+        );
+        let snap = opened["snapshot"].as_str().unwrap();
+        let rows = h.result(
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "start": 0, "count": 1})),
+        );
+        assert_eq!(rows, json!({"snapshot": snap, "served": 1, "rows": []}));
+
+        // One commit: one row without edges.
+        let h = Harness::new("graph-one");
+        let _repo = scripted(&h, h.root.clone(), 1);
+        let snap = snapshot(&h);
+        let rows = h.result(
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "start": 0, "count": 1})),
+        );
+        let row = &rows["rows"][0];
+        assert_eq!(rows["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            (&row["parents"], &row["longChildren"], &row["children"]),
+            (&json!([]), &json!([]), &json!(0))
+        );
+    }
+
+    #[test]
+    fn bounds_are_the_limits_of_welcome() {
+        let h = Harness::with_config("graph-bounds", |c| {
+            c.limits.max_graph_window = 5;
+            c.limits.max_graph_list_runs = 2;
+            c.limits.max_graph_row_refs = 1;
+            c.limits.max_graph_containing = 1;
+            c.limits.max_graph_compare_rows = 1;
+            c.limits.max_graph_rows = 8;
+            c.limits.max_graph_snapshots = 1;
+        });
+        let repo = scripted(&h, h.root.clone(), 10);
+        let opened = open(&h, json!({}));
+        assert_eq!(
+            (opened["rows"].as_u64(), opened["truncated"].as_bool()),
+            (Some(8), Some(true))
+        );
+        let snap = opened["snapshot"].as_str().unwrap().to_owned();
+        refused(
+            &h,
+            &repo,
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "start": 0, "count": 6})),
+            "invalid-params",
+            "count",
+        );
+        refused(
+            &h,
+            &repo,
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "list": [0, 2, 4]})),
+            "invalid-params",
+            "list",
+        );
+        let rows = h.result(
+            "git.graph.rows",
+            p(json!({"snapshot": snap, "list": [0, 7]})),
+        );
+        assert_eq!(rows["rows"][0]["refs"].as_array().unwrap().len(), 1);
+        assert_eq!(rows["rows"][0]["refsMore"], 1);
+        // The last row's parent is below the cut.
+        assert_eq!(rows["rows"][1]["outside"], 1);
+        let containing = h.result(
+            "git.graph.containing",
+            p(json!({"snapshot": snap, "row": 2})),
+        );
+        assert_eq!(
+            (
+                containing["branches"].as_array().unwrap().len(),
+                &containing["total"]
+            ),
+            (1, &json!(3))
+        );
+        let compare = h.result(
+            "git.graph.compare",
+            p(json!({"snapshot": snap, "a": 0, "b": 5})),
+        );
+        assert_eq!(
+            (compare["onlyA"].clone(), &compare["totalA"]),
+            (json!([0]), &json!(5))
+        );
+        // One snapshot at most: another query drops the first.
+        open(&h, json!({"order": "grouped"}));
+        assert_eq!(
+            reason(&h.error(
+                "git.graph.find",
+                p(json!({"snapshot": snap, "sha": &id(0)[..7]}))
+            )),
+            "unknown"
+        );
     }
 }

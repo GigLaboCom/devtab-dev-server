@@ -70,6 +70,24 @@ pub struct Limits {
     pub max_blame_lines: u64,
     /// Most commits of one `git.blockHistory` answer (`truncated` above it).
     pub max_block_revisions: u64,
+    /// The length in rows from which an edge of the git graph is long: a row of `git.graph.rows` names the children
+    /// at least this far above it in `longChildren` (a page draws a shorter edge from the rows around it).
+    pub graph_long_edge_rows: u64,
+    /// Most rows of a graph snapshot (`git.graph.open`; `truncated` above it).
+    pub max_graph_rows: u64,
+    /// Most rows one `git.graph.rows` asks: its `count`, or the numbers of its `list`.
+    pub max_graph_window: u64,
+    /// Most graph snapshots the companion keeps at once, for the whole supervisor; one more drops the one used
+    /// longest ago (`stale-snapshot`).
+    pub max_graph_snapshots: u64,
+    /// Most refs of one row of `git.graph.rows` (`refsMore` counts the rest).
+    pub max_graph_row_refs: u64,
+    /// Most rows of each side of one `git.graph.compare` answer (`totalA` and `totalB` count them all).
+    pub max_graph_compare_rows: u64,
+    /// Most branches of one `git.graph.containing` answer (`total` counts them all).
+    pub max_graph_containing: u64,
+    /// Most runs of consecutive rows in the `list` of one `git.graph.rows` (`invalid-params` above it).
+    pub max_graph_list_runs: u64,
     /// Searches running at once on one connection.
     pub searches_per_connection: u64,
     /// Write calls per second, for the whole supervisor (`rate-limited` above it).
@@ -106,6 +124,9 @@ pub struct Limits {
     pub min_fetch_interval_ms: u64,
     /// Most paths one `git.commit` or `git.rollback` names (`invalid-params` above it).
     pub max_git_paths: u64,
+    /// Most local branches with an upstream whose `ahead` and `behind` one `git.refs` counts (the most recently
+    /// changed first; null for the rest).
+    pub max_branch_counts: u64,
     /// Most open files the companion keeps (`openFile.list`); opening one more drops the one opened longest ago,
     /// and with it the page's right to it.
     pub max_open_files: u64,
@@ -161,6 +182,14 @@ impl Default for Limits {
             max_git_refs: 2000,
             max_blame_lines: 100_000,
             max_block_revisions: 200,
+            graph_long_edge_rows: 30,
+            max_graph_rows: 250_000,
+            max_graph_window: 200,
+            max_graph_snapshots: 3,
+            max_graph_row_refs: 50,
+            max_graph_compare_rows: 1000,
+            max_graph_containing: 100,
+            max_graph_list_runs: 16,
             searches_per_connection: 1,
             writes_per_second: 10,
             min_save_interval_ms: 500,
@@ -176,6 +205,7 @@ impl Default for Limits {
             fetch_timeout_ms: 2 * 60 * 1000,
             min_fetch_interval_ms: 10_000,
             max_git_paths: 5000,
+            max_branch_counts: 50,
             max_open_files: 20,
             open_file_idle_ms: 30 * 24 * 3600 * 1000,
             open_token_ms: 2 * 60 * 1000,
