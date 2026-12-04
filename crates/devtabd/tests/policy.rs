@@ -3803,6 +3803,22 @@ mod pause {
             ("git.fetch", json!({"project": PROJECT})),
             ("git.pull", json!({"project": PROJECT})),
             (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main"}),
+            ),
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "paused", "checkout": true}),
+            ),
+            (
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "main", "to": "trunk"}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "main", "unmerged": true}),
+            ),
+            (
                 "history.restore",
                 json!({"project": PROJECT, "path": "src/app.txt", "point": "s:zz@1:61", "currentHash": app}),
             ),
