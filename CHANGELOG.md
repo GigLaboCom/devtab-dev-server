@@ -645,3 +645,12 @@
   under the repository's paths instead of the files' contents. git now runs at the top of the working tree, the
   paths are turned into the project's as the git history turns them, and `pull-unavailable` with `local-changes` adds
   `outside`: how many such files are outside the project, never named. Only the project's files get a copy.
+- Fixed: `git.fetch` and `project.state` in a project inside a larger repository (the project a folder of the
+  repository) opened the repository at the project's root and did not look above it: the fetch went, but answered
+  no upstream, nothing behind or ahead and no time of the last fetch, and `project.state` said the same and listed
+  no hooks — the page did not see that the branch was behind and offered no Pull. The supervisor now finds the
+  repository as git does, from the project's root up to the first folder holding `.git`, for the upstream, the
+  counts, `lastFetchMs`, `hooks`, `hooksPath`, the folder of `core.hooksPath` the write rules mark, and the facts a
+  confirmation shows. A relative `core.hooksPath` is taken from the top of the working tree, as git takes it, also
+  for the hooks the commit's answer names and for a failed push's `pre-push`. The hooks and `core.hooksPath` of a
+  project that is a linked worktree are now read from its main repository's git folder.
