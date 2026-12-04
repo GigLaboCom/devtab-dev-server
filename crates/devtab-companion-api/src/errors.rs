@@ -55,7 +55,7 @@ macro_rules! error_codes {
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
             /// trusted folders and confirmations), `"files"` (writing files), `"git"` (commit, rollback, undo),
-            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), `"fetch"` (fetch and pull), `"scratch"` (scratches on disk), all sent by this companion;
+            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), `"fetch"` (fetch and pull), `"scratch"` (scratches on disk), `"graph"` (the git graph), all sent by this companion;
             /// `"write"` for the part of the API not sent yet.
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
@@ -122,6 +122,7 @@ error_codes! {
     PeerNotAllowed = "peer-not-allowed", "—", "read", "The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes.";
     TooManyConnections = "too-many-connections", "{limit}", "read", "The supervisor already has as many browser connections as it allows.";
     TooManyScratches = "too-many-scratches", "{limit}", "scratch", "A new scratch while the companion keeps `limits.maxScratches` already; nothing was made.";
+    StaleSnapshot = "stale-snapshot", "{reason}", "graph", "The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again.";
     Internal = "internal", "—", "read", "Anything else; details go to the supervisor's debug log only.";
 }
 

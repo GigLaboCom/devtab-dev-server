@@ -1,0 +1,102 @@
+{
+  "method": "git.graph.containing",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.containing` parameters.",
+    "properties": {
+      "project": {
+        "type": "string"
+      },
+      "row": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "snapshot": {
+        "description": "A snapshot without a filter.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "snapshot",
+      "row"
+    ],
+    "title": "GitGraphContainingParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "GraphBranch": {
+        "additionalProperties": false,
+        "description": "A branch of `git.graph.containing`.",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/GraphRefKind",
+            "description": "`local` or `remote`."
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "GraphRefKind": {
+        "description": "What a ref of the graph is.",
+        "oneOf": [
+          {
+            "const": "head",
+            "description": "`HEAD`: the commit checked out.",
+            "type": "string"
+          },
+          {
+            "const": "local",
+            "description": "A local branch.",
+            "type": "string"
+          },
+          {
+            "const": "remote",
+            "description": "A remote branch (`origin/main`).",
+            "type": "string"
+          },
+          {
+            "const": "tag",
+            "description": "A tag, named without `tag: `.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.containing`.",
+    "properties": {
+      "branches": {
+        "description": "The branches that hold the row's commit: the current branch, `main`, `origin/main`, other local branches,\nother remote ones, each by name; at most `limits.maxGraphContaining`.",
+        "items": {
+          "$ref": "#/$defs/GraphBranch"
+        },
+        "type": "array"
+      },
+      "total": {
+        "description": "How many branches hold it.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "branches",
+      "total"
+    ],
+    "title": "GitGraphContaining",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "The branches that hold a row's commit, from a graph snapshot without a filter."
+}

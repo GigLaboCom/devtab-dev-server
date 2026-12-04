@@ -1,0 +1,223 @@
+{
+  "method": "git.graph.open",
+  "params": {
+    "$defs": {
+      "GraphOrder": {
+        "description": "The order of a graph's rows; each puts a child above its parents.",
+        "oneOf": [
+          {
+            "const": "date",
+            "description": "By commit time.",
+            "type": "string"
+          },
+          {
+            "const": "grouped",
+            "description": "What a merge brought in, right under the merge.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.open` parameters.",
+    "properties": {
+      "author": {
+        "default": null,
+        "description": "Only commits whose author's name or address holds this text (without case; 1 to 200 characters).",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "order": {
+        "$ref": "#/$defs/GraphOrder",
+        "description": "`\"date\"` or `\"grouped\"`."
+      },
+      "path": {
+        "default": null,
+        "description": "Only commits that changed this file or folder of the project (it may be gone from disk); absent or `\"\"`: the\nwhole project.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "project": {
+        "type": "string"
+      },
+      "text": {
+        "default": null,
+        "description": "Only commits whose message holds this text (without case; 1 to 200 characters); the edges between them are\ndashed where commits are left out.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "project",
+      "order"
+    ],
+    "title": "GitGraphOpenParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "GraphOrder": {
+        "description": "The order of a graph's rows; each puts a child above its parents.",
+        "oneOf": [
+          {
+            "const": "date",
+            "description": "By commit time.",
+            "type": "string"
+          },
+          {
+            "const": "grouped",
+            "description": "What a merge brought in, right under the merge.",
+            "type": "string"
+          }
+        ]
+      },
+      "GraphRefAt": {
+        "additionalProperties": false,
+        "description": "A ref of `git.graph.open`, on its row.",
+        "properties": {
+          "current": {
+            "description": "The branch checked out.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/$defs/GraphRefKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "row": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "row",
+          "current"
+        ],
+        "type": "object"
+      },
+      "GraphRefKind": {
+        "description": "What a ref of the graph is.",
+        "oneOf": [
+          {
+            "const": "head",
+            "description": "`HEAD`: the commit checked out.",
+            "type": "string"
+          },
+          {
+            "const": "local",
+            "description": "A local branch.",
+            "type": "string"
+          },
+          {
+            "const": "remote",
+            "description": "A remote branch (`origin/main`).",
+            "type": "string"
+          },
+          {
+            "const": "tag",
+            "description": "A tag, named without `tag: `.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.open`.",
+    "properties": {
+      "current": {
+        "description": "The current branch; null when HEAD is detached.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "detached": {
+        "type": "boolean"
+      },
+      "filtered": {
+        "description": "A text, an author or a path was asked, or the project is a folder inside its repository: the snapshot holds\nonly some commits.",
+        "type": "boolean"
+      },
+      "headRow": {
+        "description": "HEAD's row; null when HEAD is not in the snapshot (no commit yet, or a filter left it out).",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "order": {
+        "$ref": "#/$defs/GraphOrder"
+      },
+      "refs": {
+        "description": "The refs on the snapshot's rows, by row, within a row HEAD, the current branch, `main`, … tags last.",
+        "items": {
+          "$ref": "#/$defs/GraphRefAt"
+        },
+        "type": "array"
+      },
+      "refsTruncated": {
+        "description": "More refs than the snapshot keeps: the rest are counted in each row's `refsMore`.",
+        "type": "boolean"
+      },
+      "repository": {
+        "description": "Whether the project is in a git repository; false: no snapshot.",
+        "type": "boolean"
+      },
+      "reused": {
+        "description": "The snapshot opened before for the same query, its refs unchanged.",
+        "type": "boolean"
+      },
+      "rows": {
+        "description": "The snapshot's rows: HEAD, every local and remote branch and every tag, at most `limits.maxGraphRows`.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "shallow": {
+        "description": "Some row is at the edge of a shallow clone (`boundary`).",
+        "type": "boolean"
+      },
+      "snapshot": {
+        "description": "The snapshot's id (`g_` and 10 characters), for the other methods of the graph; null without a repository.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "truncated": {
+        "description": "The history has more commits than `limits.maxGraphRows`: the oldest are not in the snapshot.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "repository",
+      "rows",
+      "truncated",
+      "order",
+      "filtered",
+      "reused",
+      "detached",
+      "shallow",
+      "refs",
+      "refsTruncated"
+    ],
+    "title": "GitGraphOpen",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "Opens a snapshot of the history's graph — HEAD, every branch and tag, by date or grouped by merge, maybe filtered by text, author or path — kept in memory, or the one kept for the same query while its refs are the same; its rows and refs. `cancel` stops it."
+}

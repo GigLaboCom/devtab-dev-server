@@ -1,0 +1,90 @@
+{
+  "method": "git.graph.compare",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.compare` parameters.",
+    "properties": {
+      "a": {
+        "description": "A row: its commit and every commit it reaches.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "b": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "project": {
+        "type": "string"
+      },
+      "snapshot": {
+        "description": "A snapshot without a filter.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "snapshot",
+      "a",
+      "b"
+    ],
+    "title": "GitGraphCompareParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.compare`.",
+    "properties": {
+      "base": {
+        "description": "The best common ancestor: the topmost row both reach; null when they share none.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "onlyA": {
+        "description": "The rows `a` reaches and `b` does not, ascending, at most `limits.maxGraphCompareRows`.",
+        "items": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "onlyB": {
+        "description": "The rows `b` reaches and `a` does not, ascending, at most `limits.maxGraphCompareRows`.",
+        "items": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "totalA": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "totalB": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "onlyA",
+      "onlyB",
+      "totalA",
+      "totalB"
+    ],
+    "title": "GitGraphCompare",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "Two rows of a graph snapshot without a filter against each other: the commits each reaches and the other does not, and their best common ancestor."
+}

@@ -38,6 +38,7 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `diskFloorBytes` | 2147483648 |
 | `editSessionMs` | 600000 |
 | `fetchTimeoutMs` | 120000 |
+| `graphLongEdgeRows` | 30 |
 | `maxBlameLines` | 100000 |
 | `maxBlockRevisions` | 200 |
 | `maxBrowserConnections` | 4 |
@@ -50,6 +51,13 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxGitFiles` | 3000 |
 | `maxGitPaths` | 5000 |
 | `maxGitRefs` | 2000 |
+| `maxGraphCompareRows` | 1000 |
+| `maxGraphContaining` | 100 |
+| `maxGraphListRuns` | 16 |
+| `maxGraphRowRefs` | 50 |
+| `maxGraphRows` | 250000 |
+| `maxGraphSnapshots` | 3 |
+| `maxGraphWindow` | 200 |
 | `maxHistoryPage` | 500 |
 | `maxHookOutputBytes` | 65536 |
 | `maxHookStreamBytes` | 1048576 |
@@ -147,6 +155,20 @@ Writes are limited to `limits.writesPerSecond` for the whole companion and one `
 **Pages and bounds.** `git.log` gives at most `limits.maxLogPage` commits a page; `next` is counted by position, so commits made between two pages can repeat one already listed. `git.show` and `git.changes` list at most `limits.maxGitFiles` files, `git.refs` at most `limits.maxGitRefs` branches and tags, `git.blockHistory` at most `limits.maxBlockRevisions` commits (`truncated` beyond); `git.blame` of more than `limits.maxBlameLines` lines and a side of `git.diff` or `git.fileAt` above `limits.maxTextBytes` are `too-large`. `git.log` and `git.blockHistory` stop on `cancel`.
 
 **You.** `mine` says the commit is the person's: its author's address is the repository's `user.email` (as `git.status.head.mine`); in `git.blame`, whose lines carry no address, the author's name is `user.name`.
+
+## Git graph
+
+`git.graph.open`, `git.graph.rows`, `git.graph.find`, `git.graph.containing` and `git.graph.compare` draw the history as a graph, in any project (`view` too), and go on while writing is paused. They read as the git history does (through the server's restricted git only) and count against `limits.readsPerSecond`.
+
+**Snapshots.** `git.graph.open` reads the structure of the whole log — HEAD, every local and remote branch and every tag, `order` `date` (by commit time) or `grouped` (what a merge brought in, right under it) — into a snapshot the companion keeps in memory: each commit's id, its parents and children as rows, its lane and colour key; no texts. A row is a commit's number in the snapshot, 0 at the top; a child is always above its parents. `text`, `author` and `path` filter as in `git.log` (`filtered: true`, as for a project inside a larger repository), and an edge across commits a filter left out is `dashed`. The companion keeps at most `limits.maxGraphSnapshots` snapshots, for every page and project together, of at most `limits.maxGraphRows` rows each (`truncated`: the oldest commits are left out, `outside` counts a row's parents below the cut). Opening the same query again while the refs are the same gives the same snapshot (`reused`); a snapshot not read for 10 minutes, the one used longest ago when one more is opened, and those of a removed project are dropped, and the companion keeps none across a restart. `cancel` stops an opening.
+
+**Rows.** `git.graph.rows` gives a window — `count` rows from `start`, at most `limits.maxGraphWindow`, with up to 30 rows above and below it — or the rows of a `list` (at most `limits.maxGraphWindow` numbers in at most `limits.maxGraphListRuns` runs of consecutive rows). A row carries what drawing it needs with its neighbours: its lane and colour key, its parents' rows, lanes and colour keys, and the children of a long edge (`longChildren`: at least `limits.graphLongEdgeRows` rows above, whose other end a window does not reach); its refs, at most `limits.maxGraphRowRefs` (`refsMore` counts the rest). Its texts come from the server's log of the same view. An answer above 2 MiB serves fewer rows of the core (`served`).
+
+**Changes.** After `git.changed`, the next `git.graph.rows` reads the refs again; when they changed, or when the server's rows are no longer the snapshot's, the snapshot is dropped and the answer is `stale-snapshot` with `reason: changed`: open it again. An unknown snapshot — dropped, another project's, from before a restart — is `stale-snapshot` with `reason: unknown`; refs that kept changing while a snapshot was built, `reason: changing`.
+
+**From memory.** `git.graph.find` (a commit's row by its id or the id's beginning), `git.graph.containing` (the branches that hold a row's commit, at most `limits.maxGraphContaining`) and `git.graph.compare` (the rows each of two rows reaches and the other does not, at most `limits.maxGraphCompareRows` a side, and their best common ancestor) ask the server nothing. `containing` and `compare` need a snapshot without a filter (`invalid-params`, `field: snapshot`): a filter can hide what a branch reaches.
+
+No answer of the graph carries a path. Branches and tags reach the page by name, as in `git.refs`, without the names that hold a control character; the page never sends one.
 
 ## Pushing
 
@@ -280,6 +302,11 @@ Records are limited for the whole companion, not per connection: at most `[brows
 | `git.fileAt` | any project | The text of one file in a commit. |
 | `git.blame` | any project | Who wrote each line of a file — now, or in a commit — and in which commit; the lines not committed yet. |
 | `git.blockHistory` | any project | The commits that changed a block of lines of a file, newest first, with the block before and after each; `cancel` stops it. |
+| `git.graph.open` | any project | Opens a snapshot of the history's graph — HEAD, every branch and tag, by date or grouped by merge, maybe filtered by text, author or path — kept in memory, or the one kept for the same query while its refs are the same; its rows and refs. `cancel` stops it. |
+| `git.graph.rows` | any project | Rows of a graph snapshot with their lanes, edges and refs: a window with 30 rows around it, or a list of rows. |
+| `git.graph.find` | any project | The row of a commit in a graph snapshot, by its id or the id's beginning. |
+| `git.graph.containing` | any project | The branches that hold a row's commit, from a graph snapshot without a filter. |
+| `git.graph.compare` | any project | Two rows of a graph snapshot without a filter against each other: the commits each reaches and the other does not, and their best common ancestor. |
 | `history.file` | any project | The history points of one file (regular, inside the project, or gone): the server's, the companion's copies, commits; and the gaps. |
 | `history.project` | any project | The history points of the whole project, newest first, page by page; the files that are gone. |
 | `history.content` | any project | The text of one history point. |
@@ -394,4 +421,5 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `peer-not-allowed` | `—` | this version | The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes. |
 | `too-many-connections` | `{limit}` | this version | The supervisor already has as many browser connections as it allows. |
 | `too-many-scratches` | `{limit}` | this version | A new scratch while the companion keeps `limits.maxScratches` already; nothing was made. |
+| `stale-snapshot` | `{reason}` | this version | The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again. |
 | `internal` | `—` | this version | Anything else; details go to the supervisor's debug log only. |
