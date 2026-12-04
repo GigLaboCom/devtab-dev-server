@@ -172,6 +172,10 @@ impl Supervisor {
         relay_path: Option<PathBuf>,
     ) -> Arc<Self> {
         let limits = config.limits.clone();
+        let graphs = crate::graph::store::GraphStore::with_limits(
+            limits.max_graph_rows,
+            limits.max_graph_snapshots,
+        );
         let git_base = crate::env::compose::Base::from_process(&layout.home);
         let messages = crate::git::messages::Messages::new(layout.messages());
         let open_files = crate::open_files::OpenFiles::new(layout.open_files());
@@ -256,7 +260,7 @@ impl Supervisor {
             push_started: Mutex::new(HashMap::new()),
             fetch_started: Mutex::new(HashMap::new()),
             messages,
-            graphs: crate::graph::store::GraphStore::default(),
+            graphs,
         })
     }
 

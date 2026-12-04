@@ -46,8 +46,9 @@ const MAX_FILTER_CHARS: usize = 200;
 const MAIN_BRANCHES: &[&str] = &["main", "master", "origin/main", "origin/master"];
 
 /// The project's repository: its root as the server names it (for its commands) and in its canonical spelling (to
-/// turn the repository's paths into the project's).
-pub(crate) struct Repo {
+/// turn the repository's paths into the project's). A graph snapshot keeps the one it was read from.
+#[derive(Clone)]
+pub struct Repo {
     pub(crate) abs: AbsPath,
     pub(crate) root: PathBuf,
 }
@@ -175,7 +176,7 @@ pub(crate) fn config(call: &Call, repo: &Repo, key: ConfigKey) -> Option<String>
     .flatten()
 }
 
-fn ms(t: f64) -> u64 {
+pub(crate) fn ms(t: f64) -> u64 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     if t.is_finite() && t > 0.0 {
         t as u64
@@ -222,7 +223,7 @@ fn info(c: LogCommit, user_email: Option<&str>) -> CommitInfo {
 }
 
 /// Registers the call's `cancel` with the server's request, as `search.start` does.
-fn cancellable(call: &Call) -> Result<u64, ErrorBody> {
+pub(crate) fn cancellable(call: &Call) -> Result<u64, ErrorBody> {
     let request = call.sup.request_id();
     let window = call.project()?.window.clone();
     call.conn
@@ -239,11 +240,12 @@ fn cancellable(call: &Call) -> Result<u64, ErrorBody> {
     Ok(request)
 }
 
-fn cancelled() -> ErrorBody {
+pub(crate) fn cancelled() -> ErrorBody {
     ErrorBody::new(ErrorCode::Cancelled, "the call was cancelled")
 }
 
-fn filter(field: &str, value: Option<String>) -> Result<Option<String>, ErrorBody> {
+/// A `text` or `author` filter of the log: 1 to 200 characters without control characters.
+pub(crate) fn filter(field: &str, value: Option<String>) -> Result<Option<String>, ErrorBody> {
     match value {
         Some(v)
             if v.is_empty()

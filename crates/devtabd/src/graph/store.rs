@@ -3,19 +3,28 @@
 //! project and query while its refs are the same; a build runs outside the store's lock, and a second opening of
 //! the same key waits for it instead of building again. Time is the supervisor's clock, given by the caller.
 
-use super::build::{BuildError, build};
+use super::build::{BuildError, build_limited};
 use super::source::GraphSource;
-use super::{GraphQuery, MAX_GRAPH_SNAPSHOTS, SNAPSHOT_IDLE_MS, Snapshot};
+use super::{GraphQuery, MAX_GRAPH_ROWS, MAX_GRAPH_SNAPSHOTS, SNAPSHOT_IDLE_MS, Snapshot};
 use crate::state::lock;
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-#[derive(Default)]
 pub struct GraphStore {
     state: Mutex<State>,
+    /// `limits.maxGraphRows`.
+    max_rows: usize,
+    /// `limits.maxGraphSnapshots`.
+    max_snapshots: usize,
     /// Told when an opening starts to wait for a build of another (the tests' signal, instead of time).
     #[cfg(test)]
     waiting: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+}
+
+impl Default for GraphStore {
+    fn default() -> Self {
+        Self::with_limits(MAX_GRAPH_ROWS as u64, MAX_GRAPH_SNAPSHOTS as u64)
+    }
 }
 
 #[derive(Default)]
@@ -51,14 +60,14 @@ impl State {
             .retain(|e| now_ms.saturating_sub(e.last_used_ms) < SNAPSHOT_IDLE_MS);
     }
 
-    /// Keeps `snap`; past [`MAX_GRAPH_SNAPSHOTS`], the one used longest ago goes.
-    fn keep(&mut self, snap: Arc<Snapshot>, now_ms: u64) {
+    /// Keeps `snap`; past `max` snapshots, the one used longest ago goes.
+    fn keep(&mut self, snap: Arc<Snapshot>, now_ms: u64, max: usize) {
         self.snapshots.push(Entry {
             snap,
             last_used_ms: now_ms,
             dirty: false,
         });
-        while self.snapshots.len() > MAX_GRAPH_SNAPSHOTS {
+        while self.snapshots.len() > max {
             let oldest = self
                 .snapshots
                 .iter()
@@ -85,7 +94,7 @@ impl Turn<'_> {
             let mut state = lock(&self.store.state);
             state.building.remove(&self.key);
             if let Ok(snap) = outcome {
-                state.keep(snap.clone(), self.now_ms);
+                state.keep(snap.clone(), self.now_ms, self.store.max_snapshots);
             }
         }
         *lock(&self.building.outcome) = Some(outcome.clone());
@@ -121,6 +130,17 @@ fn wait(building: &Building) -> Result<Arc<Snapshot>, BuildError> {
 }
 
 impl GraphStore {
+    /// A store of snapshots of at most `max_rows` rows, at most `max_snapshots` of them (`welcome.limits`).
+    pub fn with_limits(max_rows: u64, max_snapshots: u64) -> Self {
+        Self {
+            state: Mutex::default(),
+            max_rows: usize::try_from(max_rows).unwrap_or(usize::MAX),
+            max_snapshots: usize::try_from(max_snapshots).unwrap_or(usize::MAX),
+            #[cfg(test)]
+            waiting: Mutex::default(),
+        }
+    }
+
     /// The snapshot of `query` in `project` and whether it is the one kept before (`reused`): kept while the refs
     /// are what it read; built otherwise (or the build of another opening waited for). `None` when the project is
     /// not in a repository.
@@ -157,7 +177,7 @@ impl GraphStore {
                         e.dirty = false;
                     }
                     // Dropped by another opening meanwhile: kept again.
-                    None => state.keep(snap.clone(), now_ms),
+                    None => state.keep(snap.clone(), now_ms, self.max_snapshots),
                 }
                 return Ok(Some((snap, true)));
             }
@@ -187,7 +207,7 @@ impl GraphStore {
             building,
             now_ms,
         };
-        let outcome = build(project, query, source).map(Arc::new);
+        let outcome = build_limited(project, query, source, self.max_rows).map(Arc::new);
         turn.finish(&outcome);
         outcome.map(|snap| Some((snap, false)))
     }
@@ -214,6 +234,22 @@ impl GraphStore {
                 e.dirty = true;
             }
         }
+    }
+
+    /// The refs of the snapshot `id` of `project` were read again and are what it read: the mark of a change goes.
+    pub fn checked(&self, project: &str, id: &str) {
+        for e in &mut lock(&self.state).snapshots {
+            if e.snap.id == id && e.snap.project == project {
+                e.dirty = false;
+            }
+        }
+    }
+
+    /// The history changed under the snapshot `id` of `project`: it goes.
+    pub fn discard(&self, project: &str, id: &str) {
+        lock(&self.state)
+            .snapshots
+            .retain(|e| !(e.snap.id == id && e.snap.project == project));
     }
 
     /// `project` was removed: its snapshots go.

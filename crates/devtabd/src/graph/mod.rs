@@ -10,9 +10,11 @@
 
 pub mod build;
 pub mod layout;
+pub mod read;
 pub mod source;
 pub mod store;
 
+use crate::api::git_history::Repo;
 use devtab_server_client::commands::LogOrder;
 
 /// Most rows of a snapshot: its memory stays bounded; 200 000 commits fit.
@@ -29,6 +31,18 @@ pub const SNAPSHOT_CHUNK_ROWS: usize = 5000;
 pub const SNAPSHOT_ATTEMPTS: u32 = 3;
 /// A snapshot nobody asked for this long (10 minutes) is dropped.
 pub const SNAPSHOT_IDLE_MS: u64 = 600_000;
+/// Rows above and below a window's core that `git.graph.rows` gives too: a page draws row r from rows r − 1, r and
+/// r + 1, and an edge shorter than `limits.graphLongEdgeRows` (30) reaches no farther; a longer one is told by its
+/// lower end's `longChildren`.
+pub const GRAPH_MARGIN_ROWS: u32 = 30;
+/// Most parents, and most long children, of one row of `git.graph.rows` (`edgesMore` counts the rest).
+pub const MAX_ROW_EDGES: usize = 256;
+/// The largest answer of `git.graph.rows`, in bytes of JSON: a larger one serves fewer rows.
+pub const MAX_GRAPH_ANSWER_BYTES: usize = 2 * 1024 * 1024;
+/// The longest summary of a row, in characters (a longer one is cut to one less and `…`).
+pub const MAX_SUMMARY_CHARS: usize = 500;
+/// The longest author of a row, in characters (a longer one is cut to one less and `…`).
+pub const MAX_AUTHOR_CHARS: usize = 200;
 
 /// The order of a snapshot's rows; each one puts a child above its parents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -141,6 +155,8 @@ pub struct Snapshot {
     pub shallow: bool,
     /// The server's `logTotal` when the snapshot was built.
     pub server_total: u32,
+    /// The repository the rows were read from (`None` from a source that names none: the tests' stand-in).
+    pub repo: Option<Repo>,
 }
 
 /// Bit 0 of [`Snapshot::flags`].
@@ -151,6 +167,24 @@ pub const FLAG_BOUNDARY: u8 = 2;
 impl Snapshot {
     pub fn rows(&self) -> usize {
         self.commit_time.len()
+    }
+
+    /// The id of row `row`, its `hash_len` bytes.
+    pub fn sha_bytes(&self, row: usize) -> &[u8] {
+        let len = usize::from(self.hash_len);
+        &self.shas[row * len..(row + 1) * len]
+    }
+
+    /// The id of row `row` in lowercase hexadecimal.
+    pub fn sha_hex(&self, row: usize) -> String {
+        use std::fmt::Write as _;
+        self.sha_bytes(row).iter().fold(
+            String::with_capacity(usize::from(self.hash_len) * 2),
+            |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            },
+        )
     }
 
     /// The bytes the snapshot holds on the heap: every list's capacity and the texts it keeps.
@@ -174,7 +208,11 @@ impl Snapshot {
             + opt(self.refs_seen.head_branch.as_ref())
             + opt(self.refs_seen.head_sha.as_ref());
         let refs = vec(&self.refs) + self.refs.iter().map(|r| r.name.capacity()).sum::<usize>();
+        let repo = self.repo.as_ref().map_or(0, |r| {
+            r.abs.as_path().as_os_str().len() + r.root.as_os_str().len()
+        });
         self.id.capacity()
+            + repo
             + self.project.capacity()
             + opt(self.user_email.as_ref())
             + opt(self.current.as_ref())

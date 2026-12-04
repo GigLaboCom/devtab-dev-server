@@ -42,27 +42,52 @@ pub fn build(
     query: &GraphQuery,
     source: &dyn GraphSource,
 ) -> Result<Snapshot, BuildError> {
-    build_counted(project, query, source).map(|(snapshot, _)| snapshot)
+    build_limited(project, query, source, MAX_GRAPH_ROWS)
+}
+
+/// [`build`] with at most `max_rows` rows (`limits.maxGraphRows`) instead of [`MAX_GRAPH_ROWS`].
+pub fn build_limited(
+    project: &str,
+    query: &GraphQuery,
+    source: &dyn GraphSource,
+    max_rows: usize,
+) -> Result<Snapshot, BuildError> {
+    build_counted_with(project, query, source, max_rows).map(|(snapshot, _)| snapshot)
 }
 
 /// [`build`] and the steps it took after reading: one for each row, edge and ref in each pass over them.
+#[cfg(test)]
 fn build_counted(
     project: &str,
     query: &GraphQuery,
     source: &dyn GraphSource,
 ) -> Result<(Snapshot, u64), BuildError> {
+    build_counted_with(project, query, source, MAX_GRAPH_ROWS)
+}
+
+fn build_counted_with(
+    project: &str,
+    query: &GraphQuery,
+    source: &dyn GraphSource,
+    max_rows: usize,
+) -> Result<(Snapshot, u64), BuildError> {
     let mut attempt = 1;
     loop {
         let seen = source.refs().map_err(BuildError::Source)?;
         let email = source.user_email();
-        if let Some(read) = read_rows(query, source)? {
+        if let Some(read) = read_rows(query, source, max_rows)? {
             let again = source.refs().map_err(BuildError::Source)?;
             if again == seen {
                 let filtered = query.text.is_some()
                     || query.author.is_some()
                     || query.path.is_some()
                     || source.subfolder();
-                return assemble(project, query, again, email, read, filtered);
+                return assemble(project, query, again, email, read, filtered).map(
+                    |(mut snapshot, steps)| {
+                        snapshot.repo = source.repo();
+                        (snapshot, steps)
+                    },
+                );
             }
         }
         // The refs (or the view) changed while it was read.
@@ -77,15 +102,19 @@ fn to_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// The view's rows, chunk by chunk, at most [`MAX_GRAPH_ROWS`]; `None` when its length changed while it was read.
-fn read_rows(query: &GraphQuery, source: &dyn GraphSource) -> Result<Option<Read>, BuildError> {
+/// The view's rows, chunk by chunk, at most `max_rows`; `None` when its length changed while it was read.
+fn read_rows(
+    query: &GraphQuery,
+    source: &dyn GraphSource,
+    max_rows: usize,
+) -> Result<Option<Read>, BuildError> {
     let mut rows: Vec<ServerRow> = Vec::new();
     let mut total: Option<u32> = None;
     loop {
         if source.cancelled() {
             return Err(BuildError::Cancelled);
         }
-        let limit = SNAPSHOT_CHUNK_ROWS.min(MAX_GRAPH_ROWS - rows.len());
+        let limit = SNAPSHOT_CHUNK_ROWS.min(max_rows - rows.len());
         let mut chunk = source
             .chunk(query, to_u32(rows.len()), to_u32(limit))
             .map_err(BuildError::Source)?;
@@ -98,17 +127,15 @@ fn read_rows(query: &GraphQuery, source: &dyn GraphSource) -> Result<Option<Read
         }
         let got = chunk.len();
         rows.extend(chunk);
-        if got < limit
-            || rows.len() == MAX_GRAPH_ROWS
-            || total.is_some_and(|t| t as usize == rows.len())
+        if got < limit || rows.len() == max_rows || total.is_some_and(|t| t as usize == rows.len())
         {
             break;
         }
     }
     let mut truncated = total.is_some_and(|t| t as usize > rows.len());
-    if total.is_none() && rows.len() == MAX_GRAPH_ROWS {
+    if total.is_none() && rows.len() == max_rows {
         let past = source
-            .chunk(query, to_u32(MAX_GRAPH_ROWS), 1)
+            .chunk(query, to_u32(max_rows), 1)
             .map_err(BuildError::Source)?;
         truncated = !past.is_empty();
     }
@@ -176,7 +203,7 @@ impl Ids<'_> {
 
 /// The rank of a ref among the labels of its row (`IntelliJ`'s order of labels): HEAD, the current branch, a local
 /// `main` or `master`, `origin/main` or `origin/master`, other local branches, other remote ones, tags.
-fn label_rank(r: &RowRef) -> u8 {
+pub(crate) fn label_rank(r: &RowRef) -> u8 {
     match r.kind {
         RefKind::Head => 0,
         RefKind::Local if r.current => 1,
@@ -427,6 +454,7 @@ fn assemble(
         detached,
         shallow,
         server_total: total.unwrap_or_else(|| to_u32(n)),
+        repo: None,
     };
     shrink(&mut snapshot);
     Ok((snapshot, steps))

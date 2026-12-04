@@ -12,6 +12,7 @@ pub mod conn;
 pub mod events;
 pub mod files;
 pub mod files_write;
+pub mod git_graph;
 pub mod git_history;
 pub mod git_push;
 pub mod git_read;

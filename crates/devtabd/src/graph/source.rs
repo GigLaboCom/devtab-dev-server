@@ -53,6 +53,11 @@ pub trait GraphSource {
     fn subfolder(&self) -> bool {
         false
     }
+    /// The repository the rows come from: a snapshot keeps it, so that its windows are read without finding the
+    /// repository again.
+    fn repo(&self) -> Option<Repo> {
+        None
+    }
 }
 
 /// The [`ServerRow`] of one commit of the server's answer.
@@ -155,11 +160,16 @@ pub struct ServerSource<'a> {
 impl<'a> ServerSource<'a> {
     /// The call's project's repository (`vcs_roots`); without one the source says so ([`GraphSource::repository`]).
     pub fn new(call: &'a Call, request: u64) -> Result<Self, ErrorBody> {
-        Ok(Self {
-            repo: git_history::repo(call)?,
+        Ok(Self::with_repo(call, git_history::repo(call)?, request))
+    }
+
+    /// The same, with the repository found before (`git.graph.open`) or kept by a snapshot (`git.graph.rows`).
+    pub fn with_repo(call: &'a Call, repo: Option<Repo>, request: u64) -> Self {
+        Self {
             call,
+            repo,
             request,
-        })
+        }
     }
 
     fn repo(&self) -> Result<&Repo, ErrorBody> {
@@ -196,12 +206,12 @@ impl GraphSource for ServerSource<'_> {
                 repo: repo.abs.clone(),
                 query: chunk_query(query, path, follow, skip, limit, self.request),
             },
-            |_: &ServerError| {
-                self.call
-                    .cancelled()
-                    .then(|| ErrorBody::new(ErrorCode::Cancelled, "the call was cancelled"))
-            },
+            |_: &ServerError| self.call.cancelled().then(git_history::cancelled),
         )?;
+        // A command the server finished while the call was cancelled: its answer is not read.
+        if self.call.cancelled() {
+            return Err(git_history::cancelled());
+        }
         let commits: Vec<LogCommit> = serde_json::from_value(value).map_err(|_| internal())?;
         Ok(commits.into_iter().map(row_of).collect())
     }
@@ -223,6 +233,10 @@ impl GraphSource for ServerSource<'_> {
             (Some(repo), Ok(project)) => project.root != repo.root,
             _ => false,
         }
+    }
+
+    fn repo(&self) -> Option<Repo> {
+        self.repo.clone()
     }
 }
 
@@ -256,6 +270,107 @@ pub(crate) mod fake {
             on_head: true,
             ..ServerRow::default()
         }
+    }
+
+    /// The commits of the repository of `tests/fixtures/make-graph-repo.sh` (G-REAL) in the order `date`, by name:
+    /// (name, parents, seconds after the start). Row n's id is [`sha`]`(n)`.
+    pub const G_REAL: &[(&str, &[&str], u16)] = &[
+        ("M2", &["O", "L1"], 2760),
+        ("O", &["c37", "a1", "b1", "c1"], 2700),
+        ("c1", &["c37"], 2640),
+        ("b1", &["c37"], 2580),
+        ("a1", &["c37"], 2520),
+        ("c37", &["c36"], 2460),
+        ("c36", &["c35"], 2400),
+        ("c35", &["c34"], 2340),
+        ("c34", &["c33"], 2280),
+        ("c33", &["c32"], 2220),
+        ("c32", &["c31"], 2160),
+        ("c31", &["c30"], 2100),
+        ("c30", &["c29"], 2040),
+        ("c29", &["c28"], 1980),
+        ("c28", &["c27"], 1920),
+        ("c27", &["c26"], 1860),
+        ("c26", &["c25"], 1800),
+        ("c25", &["c24"], 1740),
+        ("c24", &["c23"], 1680),
+        ("c23", &["c22"], 1620),
+        ("c22", &["c21"], 1560),
+        ("c21", &["c20"], 1500),
+        ("c20", &["c19"], 1440),
+        ("c19", &["c18"], 1380),
+        ("c18", &["c17"], 1320),
+        ("c17", &["c16"], 1260),
+        ("c16", &["c15"], 1200),
+        ("c15", &["c14"], 1140),
+        ("c14", &["c13"], 1080),
+        ("c13", &["c12"], 1020),
+        ("c12", &["c11"], 960),
+        ("c11", &["c10"], 900),
+        ("c10", &["c09"], 840),
+        ("c09", &["c08"], 780),
+        ("c08", &["c07"], 720),
+        ("c07", &["c06"], 660),
+        ("c06", &["M1"], 600),
+        ("L1", &["M1"], 540),
+        ("M1", &["c05", "f2"], 480),
+        ("c05", &["c04"], 420),
+        ("f2", &["f1"], 360),
+        ("c04", &["c03"], 300),
+        ("f1", &["c03"], 240),
+        ("p2", &["p1"], 180),
+        ("c03", &["c02"], 150),
+        ("p1", &[], 120),
+        ("c02", &["c01"], 90),
+        ("c01", &["c00"], 60),
+        ("c00", &[], 0),
+    ];
+
+    /// The row of a commit of [`G_REAL`] by its name.
+    pub fn g_real_row(name: &str) -> usize {
+        G_REAL.iter().position(|(n, _, _)| *n == name).unwrap()
+    }
+
+    /// G-REAL as the server would list it, with its refs: HEAD and `main` on `M2` (tagged `v1.0`), `origin/main` on
+    /// `O`, `a`, `b`, `c` on `a1`, `b1`, `c1`, `long` on `L1`, `topic` on `f2`, `gh-pages` on `p2`, `v0.1` on `c00`.
+    pub fn g_real() -> FakeSource {
+        let rows = G_REAL
+            .iter()
+            .enumerate()
+            .map(|(n, (name, parents, seconds))| {
+                let parents: Vec<usize> = parents.iter().map(|p| g_real_row(p)).collect();
+                ServerRow {
+                    commit_time_s: 1_767_225_600 + i64::from(*seconds),
+                    on_head: !name.starts_with('p'),
+                    short: sha(n)[..8].to_owned(),
+                    summary: format!("Commit {name}"),
+                    author: "Fixture".to_owned(),
+                    email: "fixture@example.invalid".to_owned(),
+                    time_ms: (1_767_225_600.0 + f64::from(*seconds)) * 1000.0,
+                    ..row(n, &parents)
+                }
+            })
+            .collect();
+        let at = g_real_row;
+        FakeSource::new(
+            rows,
+            refs(
+                Some("main"),
+                Some(at("M2")),
+                &[
+                    (RefKind::Local, "main", at("M2")),
+                    (RefKind::Tag, "v1.0", at("M2")),
+                    (RefKind::Remote, "origin/main", at("O")),
+                    (RefKind::Local, "a", at("a1")),
+                    (RefKind::Local, "b", at("b1")),
+                    (RefKind::Local, "c", at("c1")),
+                    (RefKind::Local, "long", at("L1")),
+                    (RefKind::Local, "topic", at("f2")),
+                    (RefKind::Local, "gh-pages", at("p2")),
+                    (RefKind::Tag, "v0.1", at("c00")),
+                ],
+            ),
+        )
     }
 
     /// A line of `rows` commits: each row's parent is the next one.
