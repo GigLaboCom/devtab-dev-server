@@ -62,12 +62,14 @@ fn refuse_operation(repo: &Repo, command: &str) -> Result<(), ErrorBody> {
 }
 
 fn refs(call: &Call, repo: &Repo) -> Result<branch::Refs, ErrorBody> {
-    branch::refs(&repo.git).map_err(|e| git_error(call, &e, "read the branches"))
+    branch::refs(&repo.tree.git).map_err(|e| git_error(call, &e, "read the branches"))
 }
 
 /// Confirms with git that `name` is a branch's name it takes (after [`check_name`]).
 fn git_accepts(call: &Call, repo: &Repo, field: &str, name: &str) -> Result<(), ErrorBody> {
-    if branch::git_accepts(&repo.git, name).map_err(|e| git_error(call, &e, "check the name"))? {
+    if branch::git_accepts(&repo.tree.git, name)
+        .map_err(|e| git_error(call, &e, "check the name"))?
+    {
         Ok(())
     } else {
         Err(invalid_field(
@@ -79,7 +81,8 @@ fn git_accepts(call: &Call, repo: &Repo, field: &str, name: &str) -> Result<(), 
 
 /// HEAD's commit, `None` on a branch without commits.
 fn head(call: &Call, repo: &Repo) -> Result<Option<String>, ErrorBody> {
-    repo.git
+    repo.tree
+        .git
         .head()
         .map_err(|e| git_error(call, &e, "read HEAD"))
 }
@@ -126,9 +129,10 @@ fn keep_before(
     let now = sup.clock.now_ms();
     for path in changed {
         // Files outside the project, and paths the API could not name, have no "before" copy (git still writes them).
-        let Some(rel) = repo.project_path(path) else {
+        let Some(rel) = repo.tree.project_path(path) else {
             continue;
         };
+        let rel = rel.as_str();
         if paths::parse(rel, &sup.limits).is_err() {
             continue;
         }
@@ -188,7 +192,7 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             return Err(branch::unavailable("not-found", &fallback, None));
         }
         let remotes =
-            branch::remotes(&repo.git).map_err(|e| git_error(call, &e, "read the remotes"))?;
+            branch::remotes(&repo.tree.git).map_err(|e| git_error(call, &e, "read the remotes"))?;
         let Some((_, on_remote)) = branch::remote_of(&remotes, &p.branch) else {
             return Err(branch::unavailable("not-found", &fallback, None));
         };
@@ -214,7 +218,7 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     };
     let old = head(call, &repo)?;
     let tracking = |files: u32, head_sha: String| {
-        let t = crate::upstream::read(&repo.git.root).unwrap_or_default();
+        let t = crate::upstream::read(&repo.tree.git.root).unwrap_or_default();
         to_value(&CheckedOut {
             branch: local.clone(),
             created: from_remote,
@@ -282,8 +286,8 @@ pub fn create_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     if refs.remotes.contains_key(&p.name) {
         return Err(branch::unavailable("remote-name", &command, None));
     }
-    let Some(sha) =
-        branch::commit_of(&repo.git, &from).map_err(|e| git_error(call, &e, "read the commit"))?
+    let Some(sha) = branch::commit_of(&repo.tree.git, &from)
+        .map_err(|e| git_error(call, &e, "read the commit"))?
     else {
         return Err(branch::unavailable("not-found", &command, None));
     };
@@ -384,7 +388,7 @@ pub fn delete_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         return Err(branch::unavailable("worktree", &command, None));
     }
     let head = head(call, &repo)?;
-    let unmerged = branch::unmerged(&repo.git, &p.name, head.as_deref())
+    let unmerged = branch::unmerged(&repo.tree.git, &p.name, head.as_deref())
         .map_err(|e| git_error(call, &e, "count the branch's commits"))?;
     if unmerged > 0 && !p.unmerged {
         return Err(branch::unavailable(

@@ -48,7 +48,7 @@ pub struct Plan {
 
 /// Where the project is in its repository: git at the top of the working tree, and the way from the repository's
 /// paths to the project's — as the git history takes it (`api::git_history`): the path joined to the top, then
-/// relative to the project's root (`paths::repo_path_to_rel`).
+/// relative to the project's root (`paths::repo_path_to_rel`). The branches' writes use it too (`branch::Repo`).
 #[derive(Debug, Clone)]
 pub struct Tree {
     /// git whose working directory is the top of the working tree.

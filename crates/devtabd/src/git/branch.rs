@@ -21,9 +21,6 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-/// Most paths of `local-changes` the page is told.
-pub const MAX_PATHS_TOLD: usize = 100;
-
 /// How far the commits of a branch the current branch lacks are counted.
 pub const MAX_COUNT: u32 = 10_000;
 
@@ -132,40 +129,14 @@ impl From<ErrorBody> for BranchError {
     }
 }
 
-/// A project's repository for its branches: git at the top of the working tree, the project's folder in it.
+/// A project's repository for its branches: git at the top of the working tree and the project's paths in it — the
+/// same working tree as a pull's ([`pull::Tree`], paths turned as the git history turns them), with its git folder.
 #[derive(Debug, Clone)]
 pub struct Repo {
-    /// git whose working directory is the top of the working tree.
-    pub git: Git,
-    /// The project's folder relative to the top, with a trailing `/` (`""` when the project is the top).
-    pub prefix: String,
+    /// git at the top of the working tree; a path of the repository as the project's.
+    pub tree: pull::Tree,
     /// The working tree's git folder.
     pub git_dir: PathBuf,
-}
-
-impl Repo {
-    /// A path of the repository as the project's, `None` outside the project.
-    pub fn project_path<'a>(&self, path: &'a str) -> Option<&'a str> {
-        path.strip_prefix(self.prefix.as_str())
-            .filter(|p| !p.is_empty())
-    }
-
-    /// The project's paths among `paths` (as the project's, at most [`MAX_PATHS_TOLD`]) and how many are outside.
-    pub fn split(&self, paths: &[String]) -> (Vec<String>, usize) {
-        let mut inside = Vec::new();
-        let mut outside = 0;
-        for p in paths {
-            match self.project_path(p) {
-                Some(p) => {
-                    if inside.len() < MAX_PATHS_TOLD {
-                        inside.push(p.to_owned());
-                    }
-                }
-                None => outside += 1,
-            }
-        }
-        (inside, outside)
-    }
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -174,27 +145,18 @@ fn text(bytes: &[u8]) -> String {
 
 /// The repository of the project whose git is `git` (rooted at the project's folder).
 pub fn open(git: &Git) -> Result<Repo, GitError> {
-    let out = git.guarded(
-        &[
-            "rev-parse",
-            "--show-toplevel",
-            "--absolute-git-dir",
-            "--show-prefix",
-        ],
-        None,
-        None,
-    )?;
-    let out = String::from_utf8_lossy(&out).into_owned();
-    let mut lines = out.lines();
-    let top = lines.next().unwrap_or_default();
-    let git_dir = lines.next().unwrap_or_default();
-    let prefix = lines.next().unwrap_or_default();
-    if top.is_empty() || git_dir.is_empty() {
+    let tree = pull::Tree::open(git)?;
+    let out = tree
+        .git
+        .guarded(&["rev-parse", "--absolute-git-dir"], None, None)?;
+    let git_dir = String::from_utf8_lossy(&out)
+        .trim_end_matches(['\n', '\r'])
+        .to_owned();
+    if git_dir.is_empty() {
         return Err(GitError::Start);
     }
     Ok(Repo {
-        git: git.at(PathBuf::from(top)),
-        prefix: prefix.to_owned(),
+        tree,
         git_dir: PathBuf::from(git_dir),
     })
 }
@@ -365,7 +327,7 @@ pub fn plan_switch(
         return Ok(Vec::new());
     }
     let listed = match old {
-        Some(old) => repo.git.guarded(
+        Some(old) => repo.tree.git.guarded(
             &[
                 "diff-tree",
                 "-r",
@@ -380,6 +342,7 @@ pub fn plan_switch(
             None,
         )?,
         None => repo
+            .tree
             .git
             .guarded(&["ls-tree", "-r", "-z", "--name-only", new], None, None)?,
     };
@@ -395,10 +358,10 @@ pub fn plan_switch(
     {
         return Err(unavailable("secret", command, None).into());
     }
-    if pull::filtered(&repo.git, &paths, new)? {
+    if pull::filtered(&repo.tree.git, &paths, new)? {
         return Err(unavailable("filter", command, None).into());
     }
-    let changed = pull::local_changes(&repo.git, &paths)?;
+    let changed = pull::local_changes(&repo.tree.git, &paths)?;
     if !changed.is_empty() {
         return Err(local_changes(repo, &changed, command).into());
     }
@@ -406,7 +369,7 @@ pub fn plan_switch(
 }
 
 fn local_changes(repo: &Repo, changed: &[String], command: &str) -> ErrorBody {
-    let (paths, outside) = repo.split(changed);
+    let (paths, outside) = repo.tree.split(changed);
     unavailable(
         "local-changes",
         command,
@@ -483,7 +446,7 @@ pub fn delete_args(name: &str) -> Vec<String> {
 /// `branch-unavailable` (or `index-locked`). `command` for the refusals.
 pub fn run(repo: &Repo, args: &[String], command: &str) -> Result<(), BranchError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = repo.git.guarded_output(&args, None, None)?;
+    let out = repo.tree.git.guarded_output(&args, None, None)?;
     if out.ok() {
         return Ok(());
     }
