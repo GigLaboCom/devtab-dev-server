@@ -197,3 +197,28 @@ impl Snapshot {
             + vec(&self.hidden_refs)
     }
 }
+
+pub struct LayoutInput<'a> {
+    pub rows: usize,
+    /// The graph parents of each row, in parent order.
+    pub parents: &'a Csr,
+    /// The children of each row, ascending.
+    pub children: &'a Csr,
+    /// Commit time, seconds.
+    pub commit_time: &'a [i64],
+    /// `rows × hash_len` bytes.
+    pub shas: &'a [u8],
+    /// 20 or 32.
+    pub hash_len: usize,
+    /// Every ref of the snapshot.
+    pub refs: &'a [RowRef],
+}
+
+pub struct Layout {
+    /// By row, at least 1.
+    pub lane: Vec<u32>,
+    /// The colour key by row.
+    pub color: Vec<u32>,
+    /// How many steps the walk took (for the tests of cost).
+    pub steps: u64,
+}

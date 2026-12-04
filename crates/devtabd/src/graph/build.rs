@@ -4,13 +4,14 @@
 //! children are lists of rows. Every step after the reading is linear in rows, edges and refs (`by_sha` is sorted
 //! once).
 
-use super::layout::{Layout, LayoutInput, layout};
+use super::layout::layout;
 use super::source::{GraphSource, ServerRow};
 use super::{
     Csr, FLAG_BOUNDARY, FLAG_ON_HEAD, GraphQuery, MAX_GRAPH_REFS, MAX_GRAPH_ROWS,
     MAX_REF_NAME_BYTES, RefKind, RefsSeen, RowRef, SNAPSHOT_ATTEMPTS, SNAPSHOT_CHUNK_ROWS,
     Snapshot,
 };
+use super::{Layout, LayoutInput};
 use devtab_companion_api::errors::ErrorBody;
 
 /// Why no snapshot was built.
