@@ -24,7 +24,8 @@ use devtab_companion_api::methods::{
     Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, CompletionNames,
     CompletionPaths, Created, CreatedVia, Deleted, DiffSides, Empty, EnvCaptured, Fetched,
     FileHistory, FileRestored, FileSaved, FileText, FoundFile, GitBlame, GitBlockHistory,
-    GitChanges, GitDiff, GitFileAt, GitHunks, GitIdentity, GitLog, GitRefs, GitShow, GitStatus,
+    GitChanges, GitDiff, GitFileAt, GitGraphCompare, GitGraphContaining, GitGraphFind,
+    GitGraphOpen, GitGraphRows, GitHunks, GitIdentity, GitLog, GitRefs, GitShow, GitStatus,
     HistoryContent, HistoryFile, HistoryProject, LocationMode, LocationSummary, LogWriteResult,
     OpenFileSummary, Outgoing, PendingOpens, ProjectClass, ProjectStateResult, ProjectSummary,
     Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved, SearchDone, SearchFile,
@@ -174,6 +175,11 @@ fn check_type(method: &str, frame: &Value) {
         "git.fileAt" => serde_json::from_value::<GitFileAt>(result).is_ok(),
         "git.blame" => serde_json::from_value::<GitBlame>(result).is_ok(),
         "git.blockHistory" => serde_json::from_value::<GitBlockHistory>(result).is_ok(),
+        "git.graph.open" => serde_json::from_value::<GitGraphOpen>(result).is_ok(),
+        "git.graph.rows" => serde_json::from_value::<GitGraphRows>(result).is_ok(),
+        "git.graph.find" => serde_json::from_value::<GitGraphFind>(result).is_ok(),
+        "git.graph.containing" => serde_json::from_value::<GitGraphContaining>(result).is_ok(),
+        "git.graph.compare" => serde_json::from_value::<GitGraphCompare>(result).is_ok(),
         "history.file" => serde_json::from_value::<HistoryFile>(result).is_ok(),
         "history.project" => serde_json::from_value::<HistoryProject>(result).is_ok(),
         "history.content" => serde_json::from_value::<HistoryContent>(result).is_ok(),
@@ -1536,7 +1542,12 @@ fn contract_vectors_of_every_method() {
             .push(json!({"event": normalise(event)}));
     }
     sup.server.stop();
+    write_or_compare(&vectors, dir.path());
+}
 
+/// Writes the vectors of a run (`DEVTAB_UPDATE_VECTORS`) or compares them with the files, one file a method or event;
+/// the run's home folder `home` is written `<HOME>`.
+fn write_or_compare(vectors: &BTreeMap<String, Vec<Value>>, home_dir: &std::path::Path) {
     let dir_out = workspace().join("contract/companion-api-v1/vectors");
     let update = std::env::var_os("DEVTAB_UPDATE_VECTORS").is_some();
     // The vectors hold paths of unix (`<HOME>/fx/repo`, `/no-such-folder/app`), taken by script/golden on macOS or
@@ -1553,8 +1564,8 @@ fn contract_vectors_of_every_method() {
     }
     let mut drift = Vec::new();
     // `project.requestAdd` takes an absolute path: the run's home folder becomes `<HOME>`.
-    let home = dir.path().to_str().unwrap().to_owned();
-    for (method, list) in &vectors {
+    let home = home_dir.to_str().unwrap().to_owned();
+    for (method, list) in vectors {
         let file = dir_out.join(format!("{method}.json"));
         let text = format!(
             "{}\n",
@@ -1562,7 +1573,7 @@ fn contract_vectors_of_every_method() {
         )
         .replace(&home, "<HOME>");
         assert!(
-            !text.contains(dir.path().to_str().unwrap()) && !text.contains("/Users/"),
+            !text.contains(home.as_str()) && !text.contains("/Users/"),
             "a machine path in the vectors of {method}"
         );
         if update {
@@ -1577,4 +1588,151 @@ fn contract_vectors_of_every_method() {
         "contract vectors drifted (script/golden writes them again):\n{}",
         drift.join("\n")
     );
+}
+
+/// A snapshot's id is random: written `g_<ID>`, in the requests as in the answers.
+fn normalise_snapshot(v: Value) -> Value {
+    match v {
+        Value::String(s) if s.len() == 12 && s.starts_with("g_") => json!("g_<ID>"),
+        Value::Object(m) => Value::Object(
+            m.into_iter()
+                .map(|(k, v)| (k, normalise_snapshot(v)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.into_iter().map(normalise_snapshot).collect()),
+        other => other,
+    }
+}
+
+/// The vectors of the git graph, taken apart from the others (their own server and supervisor, a connection of their
+/// own: the calls of the other vectors keep their numbers) on the repository of the graph
+/// (`tests/fixtures/make-graph-repo.sh`): an opening in each order, a window and a list of rows, a commit found, the
+/// branches that hold a row, two rows compared.
+#[test]
+fn contract_vectors_of_the_graph() {
+    let binary = common::test_server();
+    let dir = TempDir::new("contract-graph");
+    let out = std::process::Command::new("bash")
+        .arg(common::bash_arg(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/make-graph-repo.sh"),
+        ))
+        .arg(common::bash_arg(&dir.path().join("fx")))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "make-graph-repo.sh: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let root = dir.path().join("fx/repo").canonical().unwrap();
+    let c00 = common::git_ok(&root, &["rev-parse", "--short=7", "v0.1"])
+        .trim()
+        .to_owned();
+    let layout = Layout::for_home(dir.path());
+    devtabd::dirs::prepare(&layout).unwrap();
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let server_log = layout.logs().join("server.log");
+    let env = ServerEnv {
+        home: dir.path().to_path_buf(),
+        tmpdir: std::env::temp_dir(),
+        server_home: layout.server_home(),
+        git: Some(common::devtab_git()),
+    };
+    let manager = ServerManager::new(
+        common::stdio_server(&binary, env, server_log),
+        Arc::new(|_, _| {}),
+    );
+    let mut config = Config::default();
+    config.limits.reads_per_second = 1000;
+    config.limits.disk_floor_bytes = 0;
+    config.projects.push(ProjectEntry {
+        id: PROJECT.into(),
+        root,
+        class: ProjectClass::View,
+        via: Via::Terminal,
+        added_ms: 0,
+        env: devtabd::config::ProjectEnv::default(),
+    });
+    let server: Arc<dyn ServerApi> = manager.clone();
+    let home = layout.home.clone();
+    let sup = Supervisor::new(layout, config, server, clock, None);
+    sup.set_browser_system(Arc::new(common::NoBrowser(home)));
+    let weak = Arc::downgrade(&sup);
+    manager.set_on_ready(Box::new(move || {
+        if let Some(s) = weak.upgrade() {
+            s.server_ready();
+        }
+    }));
+    manager.start();
+    let deadline = Instant::now() + common::PATIENCE;
+    while sup.server.status().state != ServerRunState::Running
+        || sup.project_state(PROJECT) != devtab_companion_api::methods::ProjectRunState::Open
+    {
+        assert!(Instant::now() < deadline, "the server did not start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (tx, out) = mpsc::sync_channel(4096);
+    let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+    let mut run = Run {
+        sup: sup.clone(),
+        conn,
+        out,
+        next: 1,
+        events: Vec::new(),
+    };
+    let hello = json!({"type": "hello", "extension": "1.4.0", "api": [1]});
+    handle_frame(&run.sup, &run.conn, hello.to_string().as_bytes());
+    let _welcome = run.out.recv().unwrap();
+
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut record = |run: &mut Run, method: &str, params: Value| -> Value {
+        let (request, response, _) = run.call(method, params);
+        check_type(method, &response);
+        assert_eq!(response["type"], "result", "{method}: {response}");
+        vectors.entry(method.to_owned()).or_default().push(json!({
+            "request": normalise_snapshot(request),
+            "response": normalise_snapshot(normalise(response.clone())),
+        }));
+        response["result"].clone()
+    };
+    let opened = record(
+        &mut run,
+        "git.graph.open",
+        json!({"project": PROJECT, "order": "date", "text": null, "author": null, "path": null}),
+    );
+    let snap = opened["snapshot"].as_str().unwrap().to_owned();
+    record(
+        &mut run,
+        "git.graph.open",
+        json!({"project": PROJECT, "order": "grouped"}),
+    );
+    record(
+        &mut run,
+        "git.graph.rows",
+        json!({"project": PROJECT, "snapshot": snap, "start": 0, "count": 10}),
+    );
+    record(
+        &mut run,
+        "git.graph.rows",
+        json!({"project": PROJECT, "snapshot": snap, "list": [0, 37, 38]}),
+    );
+    let found = record(
+        &mut run,
+        "git.graph.find",
+        json!({"project": PROJECT, "snapshot": snap, "sha": c00}),
+    );
+    assert_eq!(found["row"], 48);
+    record(
+        &mut run,
+        "git.graph.containing",
+        json!({"project": PROJECT, "snapshot": snap, "row": 42}),
+    );
+    record(
+        &mut run,
+        "git.graph.compare",
+        json!({"project": PROJECT, "snapshot": snap, "a": 4, "b": 3}),
+    );
+    sup.server.stop();
+    write_or_compare(&vectors, dir.path());
 }

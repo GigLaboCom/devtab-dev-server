@@ -1,0 +1,30 @@
+[
+  {
+    "request": {
+      "id": 7,
+      "method": "git.graph.compare",
+      "params": {
+        "a": 4,
+        "b": 3,
+        "project": "p_abcdefgh23",
+        "snapshot": "g_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 7,
+      "result": {
+        "base": 5,
+        "onlyA": [
+          4
+        ],
+        "onlyB": [
+          3
+        ],
+        "totalA": 1,
+        "totalB": 1
+      },
+      "type": "result"
+    }
+  }
+]
