@@ -3,8 +3,9 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, completion, events, files, files_write, git_history, git_push, git_read,
-    git_remote, git_write, history, log, open_files, projects, scratch, search, symbols, tree,
+    Call, classes, completion, events, files, files_write, git_graph, git_history, git_push,
+    git_read, git_remote, git_write, history, log, open_files, projects, scratch, search, symbols,
+    tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -323,6 +324,48 @@ pub const METHODS: &[MethodRule] = &[
             "doc_close",
         ],
         git_history::block_history,
+    ),
+    // The git graph: a snapshot of the history's structure the supervisor keeps (crates/devtabd/src/graph/), read
+    // through the server's vcs_log like the log; windows of rows with their neighbourhood; nothing written, any
+    // project.
+    waiting(
+        "git.graph.open",
+        Scope::AnyProject,
+        &[
+            "vcs_roots",
+            "vcs_branch_info",
+            "vcs_branches",
+            "vcs_log_refs",
+            "vcs_log",
+            "vcs_config_get",
+            "cancel_request",
+        ],
+        git_graph::open,
+    ),
+    row(
+        "git.graph.rows",
+        Scope::AnyProject,
+        &[
+            "vcs_roots",
+            "vcs_branch_info",
+            "vcs_branches",
+            "vcs_log_refs",
+            "vcs_log",
+        ],
+        git_graph::rows,
+    ),
+    row("git.graph.find", Scope::AnyProject, &[], git_graph::find),
+    row(
+        "git.graph.containing",
+        Scope::AnyProject,
+        &[],
+        git_graph::containing,
+    ),
+    row(
+        "git.graph.compare",
+        Scope::AnyProject,
+        &[],
+        git_graph::compare,
     ),
     row(
         "history.file",
@@ -831,6 +874,47 @@ mod tests {
             "lsp_goto",
         ] {
             assert!(!Command::ALL.contains(&absent), "{absent}");
+        }
+    }
+
+    #[test]
+    fn the_graph_reads_in_any_project_and_only_open_and_rows_ask_the_server() {
+        let refs = [
+            "vcs_roots",
+            "vcs_branch_info",
+            "vcs_branches",
+            "vcs_log_refs",
+            "vcs_log",
+        ];
+        let open = rule("git.graph.open").unwrap();
+        assert!(open.waits && !open.streams);
+        assert_eq!(
+            open.commands,
+            [&refs[..], &["vcs_config_get", "cancel_request"]].concat()
+        );
+        let rows = rule("git.graph.rows").unwrap();
+        assert!(!rows.waits && !rows.streams);
+        assert_eq!(rows.commands, refs);
+        for name in [
+            "git.graph.find",
+            "git.graph.containing",
+            "git.graph.compare",
+        ] {
+            let r = rule(name).unwrap();
+            assert!(r.commands.is_empty() && !r.waits && !r.streams, "{name}");
+        }
+        for r in METHODS.iter().filter(|r| r.name.starts_with("git.graph.")) {
+            assert_eq!(r.scope, Scope::AnyProject, "{}", r.name);
+            assert!(
+                !paused_write(r.name) && !completion(r.name) && !unjournaled(r.name),
+                "{}",
+                r.name
+            );
+            assert!(
+                r.commands.iter().all(|c| !Command::WRITES.contains(c)),
+                "{}",
+                r.name
+            );
         }
     }
 

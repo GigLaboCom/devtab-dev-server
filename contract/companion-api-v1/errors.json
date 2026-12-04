@@ -313,6 +313,12 @@
       "since": "scratch"
     },
     {
+      "code": "stale-snapshot",
+      "data": "{reason}",
+      "description": "The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again.",
+      "since": "graph"
+    },
+    {
       "code": "internal",
       "data": "—",
       "description": "Anything else; details go to the supervisor's debug log only.",

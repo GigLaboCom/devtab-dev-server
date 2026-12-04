@@ -1,0 +1,47 @@
+{
+  "method": "git.graph.find",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.find` parameters.",
+    "properties": {
+      "project": {
+        "type": "string"
+      },
+      "sha": {
+        "description": "A commit's id or its beginning: 7 to 64 hexadecimal characters.",
+        "type": "string"
+      },
+      "snapshot": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "snapshot",
+      "sha"
+    ],
+    "title": "GitGraphFindParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.find`.",
+    "properties": {
+      "row": {
+        "description": "The commit's row (the topmost of several that begin so); null when the snapshot has none.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "title": "GitGraphFind",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "The row of a commit in a graph snapshot, by its id or the id's beginning."
+}

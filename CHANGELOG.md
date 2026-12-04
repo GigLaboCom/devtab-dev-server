@@ -639,3 +639,13 @@
   `vcs_branches`, `vcs_log_refs`, `vcs_blame`, `vcs_block_history`; `vcs_log` takes the whole query. New limits:
   `maxLogPage` (200), `maxGitFiles` (3000), `maxGitRefs` (2000), `maxBlameLines` (100 000), `maxBlockRevisions`
   (200). The test of a hostile repository configuration reads through every new method.
+- **The git graph** (API, additive, announced in `welcome.methods`; in any project, from the budget of the reads, also
+  while writing is paused): `git.graph.open` — a snapshot of the history's structure (HEAD, every branch and tag, by
+  date or grouped by merge, maybe filtered by text, author or path) kept in memory, or the same one again while its
+  refs are the same (`cancel` stops it); `git.graph.rows` — a window of rows with 30 rows around it, or a list of rows,
+  each with its lane, colour key, edges, long edges' children and refs; `git.graph.find` — a commit's row;
+  `git.graph.containing` — the branches that hold a row; `git.graph.compare` — two rows against each other and their
+  best common ancestor. New error `stale-snapshot` (`reason`: `unknown`, `changed`, `changing`). New limits:
+  `graphLongEdgeRows` (30), `maxGraphRows` (250 000), `maxGraphWindow` (200), `maxGraphSnapshots` (3),
+  `maxGraphRowRefs` (50), `maxGraphCompareRows` (1000), `maxGraphContaining` (100), `maxGraphListRuns` (16). No new
+  server command.

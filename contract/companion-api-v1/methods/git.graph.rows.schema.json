@@ -1,0 +1,302 @@
+{
+  "method": "git.graph.rows",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.rows` parameters: a window (`start` and `count`) or a `list` of rows, not both.",
+    "properties": {
+      "count": {
+        "default": null,
+        "description": "The window's rows, 1 to `limits.maxGraphWindow`.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "list": {
+        "default": null,
+        "description": "Rows, 1 to `limits.maxGraphWindow` different numbers, in at most `limits.maxGraphListRuns` runs of\nconsecutive rows.",
+        "items": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
+      "project": {
+        "type": "string"
+      },
+      "snapshot": {
+        "description": "The id `git.graph.open` gave.",
+        "type": "string"
+      },
+      "start": {
+        "default": null,
+        "description": "The window's first row, at most the snapshot's `rows`.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "project",
+      "snapshot"
+    ],
+    "title": "GitGraphRowsParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "GraphEdge": {
+        "additionalProperties": false,
+        "description": "An edge of a row, to another row.",
+        "properties": {
+          "color": {
+            "description": "The colour key of the row at the other end.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dashed": {
+            "description": "A filter left out the commits between the two.",
+            "type": "boolean"
+          },
+          "lane": {
+            "description": "The lane of the row at the other end (1 is the leftmost).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "row": {
+            "description": "The row at the other end.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "row",
+          "lane",
+          "color",
+          "dashed"
+        ],
+        "type": "object"
+      },
+      "GraphRef": {
+        "additionalProperties": false,
+        "description": "A ref of a row of `git.graph.rows`.",
+        "properties": {
+          "current": {
+            "description": "The branch checked out.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/$defs/GraphRefKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "current"
+        ],
+        "type": "object"
+      },
+      "GraphRefKind": {
+        "description": "What a ref of the graph is.",
+        "oneOf": [
+          {
+            "const": "head",
+            "description": "`HEAD`: the commit checked out.",
+            "type": "string"
+          },
+          {
+            "const": "local",
+            "description": "A local branch.",
+            "type": "string"
+          },
+          {
+            "const": "remote",
+            "description": "A remote branch (`origin/main`).",
+            "type": "string"
+          },
+          {
+            "const": "tag",
+            "description": "A tag, named without `tag: `.",
+            "type": "string"
+          }
+        ]
+      },
+      "GraphRow": {
+        "additionalProperties": false,
+        "description": "One row of `git.graph.rows`: the commit and what is needed to draw it.",
+        "properties": {
+          "author": {
+            "description": "The author's name; a longer one than 200 characters is cut to 199 and `…`.",
+            "type": "string"
+          },
+          "boundary": {
+            "description": "At the edge of a shallow clone.",
+            "type": "boolean"
+          },
+          "children": {
+            "description": "How many children the row has in the graph.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "color": {
+            "description": "The row's colour key: the same for the same branch from one snapshot to the next.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "edgesMore": {
+            "description": "The edges left out of `parents` and `longChildren`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lane": {
+            "description": "The row's lane, 1 or more.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "longChildren": {
+            "description": "The children at least `limits.graphLongEdgeRows` rows above, ascending (the 256 nearest).",
+            "items": {
+              "$ref": "#/$defs/GraphEdge"
+            },
+            "type": "array"
+          },
+          "mine": {
+            "description": "The author's address is the repository's `user.email`, as `git.log`'s `mine`.",
+            "type": "boolean"
+          },
+          "onHead": {
+            "description": "On HEAD's line: HEAD reaches it.",
+            "type": "boolean"
+          },
+          "outside": {
+            "description": "Parents below the cut of a truncated snapshot.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parentCount": {
+            "description": "The commit's real parents (65 535 for more).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parents": {
+            "description": "The parents in the graph, in the order of the parents (at most 256).",
+            "items": {
+              "$ref": "#/$defs/GraphEdge"
+            },
+            "type": "array"
+          },
+          "refs": {
+            "description": "The row's refs, as `git.graph.open` orders them, at most `limits.maxGraphRowRefs`.",
+            "items": {
+              "$ref": "#/$defs/GraphRef"
+            },
+            "type": "array"
+          },
+          "refsMore": {
+            "description": "The row's refs not in `refs`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "row": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha": {
+            "description": "The whole id, lowercase.",
+            "type": "string"
+          },
+          "short": {
+            "description": "The abbreviated id, as git abbreviates it in this repository.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The first line of the message; a longer one than 500 characters is cut to 499 and `…`.",
+            "type": "string"
+          },
+          "timeMs": {
+            "description": "The author's time.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "row",
+          "sha",
+          "short",
+          "summary",
+          "author",
+          "mine",
+          "timeMs",
+          "lane",
+          "color",
+          "parents",
+          "longChildren",
+          "children",
+          "parentCount",
+          "outside",
+          "boundary",
+          "onHead",
+          "refs",
+          "refsMore",
+          "edgesMore"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.graph.rows`.",
+    "properties": {
+      "rows": {
+        "description": "Ascending: a window's core and up to 30 rows above and below it, or the list's rows.",
+        "items": {
+          "$ref": "#/$defs/GraphRow"
+        },
+        "type": "array"
+      },
+      "served": {
+        "description": "The rows of the core served: `count` or the list's length, fewer when the answer would be larger than 2 MiB\n(a window's first `served` rows, a list's `served` lowest).",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "snapshot": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "snapshot",
+      "served",
+      "rows"
+    ],
+    "title": "GitGraphRows",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "Rows of a graph snapshot with their lanes, edges and refs: a window with 30 rows around it, or a list of rows."
+}

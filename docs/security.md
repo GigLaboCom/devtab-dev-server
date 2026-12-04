@@ -77,6 +77,17 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   repository is cached by the server outside the worktree, as its file history already was. Counted against the
   reads; bounded by `maxLogPage`, `maxGitFiles`, `maxGitRefs`, `maxBlameLines`, `maxBlockRevisions` and
   `maxTextBytes`.
+- **The git graph** in any project, read-only ones too (`git.graph.open`, `git.graph.rows`, `git.graph.find`,
+  `git.graph.containing`, `git.graph.compare`): the page sees the structure of the history, the commits' summaries
+  and authors and the names of branches and tags — as `git.log` and `git.refs` show them, without a name that holds a
+  control character; no path and no file is in an answer of the graph. It reads through the commands `git.refs` and
+  `git.log` send (`vcs_roots`, `vcs_branch_info`, `vcs_branches`, `vcs_log_refs`, `vcs_log`, `vcs_config_get`); the
+  page sends no branch name, range, option, server command or absolute path, only an order, the filters of
+  `git.log`, a project's path, a snapshot's id the companion gave and rows by number. A snapshot holds only
+  numbers and ids, in the supervisor's memory (never on disk), at most `maxGraphSnapshots` of at most `maxGraphRows`
+  rows; finding, containing and comparing ask the server nothing. Counted against the reads; every answer is bounded
+  (`maxGraphWindow`, `maxGraphRowRefs`, `maxGraphListRuns`, `maxGraphContaining`, `maxGraphCompareRows`, 2 MiB a
+  window).
 - **Writing files** in a writable project only: save, create, create a folder, rename (below, "Writing files").
 - **Committing** in a writable project only: commit what the page checked, roll files back, undo the last commit
   that was not pushed. A commit runs the repository's hooks, as a commit in a terminal does (below, "Committing").

@@ -171,6 +171,31 @@ pub struct LogQuery {
     pub summary_only: bool,
     /// The id of the request, for `cancel_request`.
     pub request: Option<u64>,
+    /// The order of the rows; sent only when it is not the server's default.
+    pub order: LogOrder,
+}
+
+/// The order of `vcs_log`'s rows; each one puts a child before its parents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogOrder {
+    /// The server's default (`--topo-order`): lines of history are not intermixed.
+    #[default]
+    Topo,
+    /// By commit time.
+    Date,
+    /// What a merge brought in, right under it (the server's port of `IntelliJ`'s sort).
+    Standard,
+}
+
+impl LogOrder {
+    /// The value of `order`; `None` for the default, which is not sent.
+    fn json(self) -> Option<&'static str> {
+        match self {
+            LogOrder::Topo => None,
+            LogOrder::Date => Some("date"),
+            LogOrder::Standard => Some("standard"),
+        }
+    }
 }
 
 impl LogQuery {
@@ -200,6 +225,9 @@ impl LogQuery {
         }
         if let Some(request) = self.request {
             q["request"] = json!(request);
+        }
+        if let Some(order) = self.order.json() {
+            q["order"] = json!(order);
         }
         q
     }
@@ -962,6 +990,7 @@ mod tests {
             limit: 51,
             summary_only: true,
             request: Some(9),
+            order: LogOrder::Topo,
         };
         assert_eq!(
             Command::VcsLog {
@@ -974,6 +1003,33 @@ mod tests {
                 "skip": 50, "limit": 51, "summaryOnly": true, "request": 9,
             }})
         );
+    }
+
+    #[test]
+    fn order_is_sent_only_when_not_topo() {
+        let repo = AbsPath::new(abs("/r")).unwrap();
+        let query = |order| {
+            Command::VcsLog {
+                repo: repo.clone(),
+                query: LogQuery {
+                    limit: 10,
+                    order,
+                    ..LogQuery::default()
+                },
+            }
+            .args(None)["query"]
+                .clone()
+        };
+        let topo = json!({
+            "branch": null, "path": null, "author": null, "text": null, "skip": 0, "limit": 10,
+        });
+        let mut date = topo.clone();
+        date["order"] = json!("date");
+        let mut standard = topo.clone();
+        standard["order"] = json!("standard");
+        assert_eq!(query(LogOrder::Topo), topo);
+        assert_eq!(query(LogOrder::Date), date);
+        assert_eq!(query(LogOrder::Standard), standard);
     }
 
     #[test]

@@ -172,6 +172,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "graphLongEdgeRows": {
+            "description": "The length in rows from which an edge of the git graph is long: a row of `git.graph.rows` names the children\nat least this far above it in `longChildren` (a page draws a shorter edge from the rows around it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxBlameLines": {
             "description": "Most lines `git.blame` annotates (`too-large` above it).",
             "format": "uint64",
@@ -240,6 +246,48 @@
           },
           "maxGitRefs": {
             "description": "Most branches and tags together in `git.refs` (`truncated` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphCompareRows": {
+            "description": "Most rows of each side of one `git.graph.compare` answer (`totalA` and `totalB` count them all).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphContaining": {
+            "description": "Most branches of one `git.graph.containing` answer (`total` counts them all).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphListRuns": {
+            "description": "Most runs of consecutive rows in the `list` of one `git.graph.rows` (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphRowRefs": {
+            "description": "Most refs of one row of `git.graph.rows` (`refsMore` counts the rest).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphRows": {
+            "description": "Most rows of a graph snapshot (`git.graph.open`; `truncated` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphSnapshots": {
+            "description": "Most graph snapshots the companion keeps at once, for the whole supervisor; one more drops the one used\nlongest ago (`stale-snapshot`).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxGraphWindow": {
+            "description": "Most rows one `git.graph.rows` asks: its `count`, or the numbers of its `list`.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -462,6 +510,7 @@
           "diskFloorBytes",
           "editSessionMs",
           "fetchTimeoutMs",
+          "graphLongEdgeRows",
           "maxBlameLines",
           "maxBlockRevisions",
           "maxBrowserConnections",
@@ -474,6 +523,13 @@
           "maxGitFiles",
           "maxGitPaths",
           "maxGitRefs",
+          "maxGraphCompareRows",
+          "maxGraphContaining",
+          "maxGraphListRuns",
+          "maxGraphRowRefs",
+          "maxGraphRows",
+          "maxGraphSnapshots",
+          "maxGraphWindow",
           "maxHistoryPage",
           "maxHookOutputBytes",
           "maxHookStreamBytes",
@@ -791,6 +847,11 @@
           {
             "const": "too-many-scratches",
             "description": "A new scratch while the companion keeps `limits.maxScratches` already; nothing was made.",
+            "type": "string"
+          },
+          {
+            "const": "stale-snapshot",
+            "description": "The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again.",
             "type": "string"
           },
           {

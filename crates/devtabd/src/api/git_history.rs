@@ -25,7 +25,7 @@ use devtab_companion_api::methods::{
     GitLogParams, GitRefs, GitShow, GitShowParams, GitTag, Hunk, LineEnding, ProjectParams,
     RefKind, Side,
 };
-use devtab_server_client::commands::{ConfigKey, LogQuery, Rev};
+use devtab_server_client::commands::{ConfigKey, LogOrder, LogQuery, Rev};
 use devtab_server_client::types::{
     BlameLine, BlockHistory, Branch, BranchInfo, ChangedFile, FileLineStats, LogCommit, VcsRoot,
 };
@@ -46,14 +46,15 @@ const MAX_FILTER_CHARS: usize = 200;
 const MAIN_BRANCHES: &[&str] = &["main", "master", "origin/main", "origin/master"];
 
 /// The project's repository: its root as the server names it (for its commands) and in its canonical spelling (to
-/// turn the repository's paths into the project's).
-struct Repo {
-    abs: AbsPath,
-    root: PathBuf,
+/// turn the repository's paths into the project's). A graph snapshot keeps the one it was read from.
+#[derive(Clone)]
+pub struct Repo {
+    pub(crate) abs: AbsPath,
+    pub(crate) root: PathBuf,
 }
 
 /// The repository that holds the project's root (the innermost one), or `None` when the project is not in one.
-fn repo(call: &Call) -> Result<Option<Repo>, ErrorBody> {
+pub(crate) fn repo(call: &Call) -> Result<Option<Repo>, ErrorBody> {
     let project = call.project()?;
     let roots: Vec<VcsRoot> = call.invoke_as(&Command::VcsRoots)?;
     Ok(roots
@@ -166,7 +167,7 @@ fn commit_rev(c: &LogCommit) -> Result<Rev, ErrorBody> {
     Rev::commit(&c.id).ok_or_else(internal)
 }
 
-fn config(call: &Call, repo: &Repo, key: ConfigKey) -> Option<String> {
+pub(crate) fn config(call: &Call, repo: &Repo, key: ConfigKey) -> Option<String> {
     call.invoke_as::<Option<String>>(&Command::VcsConfigGet {
         repo: repo.abs.clone(),
         key,
@@ -175,7 +176,7 @@ fn config(call: &Call, repo: &Repo, key: ConfigKey) -> Option<String> {
     .flatten()
 }
 
-fn ms(t: f64) -> u64 {
+pub(crate) fn ms(t: f64) -> u64 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     if t.is_finite() && t > 0.0 {
         t as u64
@@ -222,7 +223,7 @@ fn info(c: LogCommit, user_email: Option<&str>) -> CommitInfo {
 }
 
 /// Registers the call's `cancel` with the server's request, as `search.start` does.
-fn cancellable(call: &Call) -> Result<u64, ErrorBody> {
+pub(crate) fn cancellable(call: &Call) -> Result<u64, ErrorBody> {
     let request = call.sup.request_id();
     let window = call.project()?.window.clone();
     call.conn
@@ -239,11 +240,12 @@ fn cancellable(call: &Call) -> Result<u64, ErrorBody> {
     Ok(request)
 }
 
-fn cancelled() -> ErrorBody {
+pub(crate) fn cancelled() -> ErrorBody {
     ErrorBody::new(ErrorCode::Cancelled, "the call was cancelled")
 }
 
-fn filter(field: &str, value: Option<String>) -> Result<Option<String>, ErrorBody> {
+/// A `text` or `author` filter of the log: 1 to 200 characters without control characters.
+pub(crate) fn filter(field: &str, value: Option<String>) -> Result<Option<String>, ErrorBody> {
     match value {
         Some(v)
             if v.is_empty()
@@ -262,6 +264,54 @@ fn filter(field: &str, value: Option<String>) -> Result<Option<String>, ErrorBod
 // ---------------------------------------------------------------------------------------------------------------
 // git.refs
 
+/// The repository's HEAD, branches and tags as the server lists them, every sha lowercase; a ref whose commit is not
+/// hexadecimal or whose name holds a control character is left out. Not truncated.
+pub(crate) struct RefsRead {
+    pub(crate) head: BranchInfo,
+    pub(crate) branches: Vec<GitBranch>,
+    pub(crate) tags: Vec<GitTag>,
+}
+
+/// [`RefsRead`] of `repo`: `vcs_branch_info`, `vcs_branches`, `vcs_log_refs`.
+pub(crate) fn read_refs(call: &Call, repo: &Repo) -> Result<RefsRead, ErrorBody> {
+    let head: BranchInfo = call.invoke_as(&Command::VcsBranchInfo {
+        repo: repo.abs.clone(),
+    })?;
+    let branches: Vec<Branch> = call.invoke_as(&Command::VcsBranches {
+        repo: repo.abs.clone(),
+    })?;
+    let names: BTreeMap<String, String> = call.invoke_as(&Command::VcsLogRefs {
+        repo: repo.abs.clone(),
+    })?;
+    let hex = |s: &str| Rev::commit(s).is_some();
+    let branches = branches
+        .into_iter()
+        .filter(|b| hex(&b.commit) && !b.name.chars().any(paths::is_control))
+        .map(|b| GitBranch {
+            sha: b.commit.to_ascii_lowercase(),
+            name: b.name,
+            remote: b.remote,
+            current: b.current,
+            upstream: b.upstream,
+        })
+        .collect();
+    let tags = names
+        .into_iter()
+        .filter_map(|(name, sha)| {
+            let tag = name.strip_prefix("tag: ")?;
+            (hex(&sha) && !tag.chars().any(paths::is_control)).then(|| GitTag {
+                name: tag.to_owned(),
+                sha: sha.to_ascii_lowercase(),
+            })
+        })
+        .collect();
+    Ok(RefsRead {
+        head,
+        branches,
+        tags,
+    })
+}
+
 pub fn refs(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let _p: ProjectParams = params(raw)?;
     let Some(repo) = repo(call)? else {
@@ -277,38 +327,12 @@ pub fn refs(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             truncated: false,
         });
     };
-    let head: BranchInfo = call.invoke_as(&Command::VcsBranchInfo {
-        repo: repo.abs.clone(),
-    })?;
-    let branches: Vec<Branch> = call.invoke_as(&Command::VcsBranches {
-        repo: repo.abs.clone(),
-    })?;
-    let names: BTreeMap<String, String> = call.invoke_as(&Command::VcsLogRefs {
-        repo: repo.abs.clone(),
-    })?;
+    let RefsRead {
+        head,
+        mut branches,
+        mut tags,
+    } = read_refs(call, &repo)?;
     let limit = usize::try_from(call.sup.limits.max_git_refs).unwrap_or(usize::MAX);
-    let hex = |s: &str| Rev::commit(s).is_some();
-    let mut branches: Vec<GitBranch> = branches
-        .into_iter()
-        .filter(|b| hex(&b.commit) && !b.name.chars().any(paths::is_control))
-        .map(|b| GitBranch {
-            sha: b.commit.to_ascii_lowercase(),
-            name: b.name,
-            remote: b.remote,
-            current: b.current,
-            upstream: b.upstream,
-        })
-        .collect();
-    let mut tags: Vec<GitTag> = names
-        .into_iter()
-        .filter_map(|(name, sha)| {
-            let tag = name.strip_prefix("tag: ")?;
-            (hex(&sha) && !tag.chars().any(paths::is_control)).then(|| GitTag {
-                name: tag.to_owned(),
-                sha: sha.to_ascii_lowercase(),
-            })
-        })
-        .collect();
     let main = MAIN_BRANCHES
         .iter()
         .find(|m| branches.iter().any(|b| b.name == **m && !b.current))
@@ -345,6 +369,27 @@ fn skip_of(cursor: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
+/// The `path` and `follow` of a `vcs_log` of the project's path `rel` (`None`: the whole project).
+pub(crate) fn log_path(
+    call: &Call,
+    repo: &Repo,
+    rel: Option<&RelPath>,
+) -> Result<(Option<AbsPath>, bool), ErrorBody> {
+    let project = call.project()?;
+    Ok(match rel {
+        Some(rel) => {
+            let abs = lexical(call, rel)?;
+            // Only a file's history follows renames; whether it is one, the disk says (a path gone from disk is
+            // listed without following).
+            let file = std::fs::symlink_metadata(abs.as_path()).is_ok_and(|m| m.is_file());
+            (Some(abs), file)
+        }
+        // A project inside a larger repository: the commits that touched its folder.
+        None if project.root != repo.root => (Some(project.abs_root.clone()), false),
+        None => (None, false),
+    })
+}
+
 pub fn log(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: GitLogParams = params(raw)?;
     let max = u32::try_from(call.sup.limits.max_log_page).unwrap_or(u32::MAX);
@@ -375,19 +420,7 @@ pub fn log(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             next: None,
         });
     };
-    let project = call.project()?;
-    let (path, follow) = match &rel {
-        Some(rel) => {
-            let abs = lexical(call, rel)?;
-            // Only a file's history follows renames; whether it is one, the disk says (a path gone from disk is
-            // listed without following).
-            let file = std::fs::symlink_metadata(abs.as_path()).is_ok_and(|m| m.is_file());
-            (Some(abs), file)
-        }
-        // A project inside a larger repository: the commits that touched its folder.
-        None if project.root != repo.root => (Some(project.abs_root.clone()), false),
-        None => (None, false),
-    };
+    let (path, follow) = log_path(call, &repo, rel.as_ref())?;
     let from_commit = start.is_some();
     let request = cancellable(call)?;
     let query = LogQuery {
@@ -400,6 +433,7 @@ pub fn log(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         limit: limit + 1,
         summary_only: true,
         request: Some(request),
+        order: LogOrder::Topo,
     };
     let value = call.invoke_mapping(
         &Command::VcsLog {

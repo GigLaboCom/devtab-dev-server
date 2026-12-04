@@ -1260,6 +1260,271 @@ pub struct GitBlockHistory {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Git graph: a snapshot of the history's structure the companion keeps in memory, read in windows of rows with
+// their neighbourhood. Reads only, in any project; a row is a commit's number in the snapshot, 0 at the top.
+
+/// The order of a graph's rows; each puts a child above its parents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum GraphOrder {
+    /// By commit time.
+    Date,
+    /// What a merge brought in, right under the merge.
+    Grouped,
+}
+
+/// `git.graph.open` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitGraphOpenParams {
+    pub project: ProjectId,
+    /// `"date"` or `"grouped"`.
+    #[schemars(with = "GraphOrder")]
+    pub order: String,
+    /// Only commits whose message holds this text (without case; 1 to 200 characters); the edges between them are
+    /// dashed where commits are left out.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Only commits whose author's name or address holds this text (without case; 1 to 200 characters).
+    #[serde(default)]
+    pub author: Option<String>,
+    /// Only commits that changed this file or folder of the project (it may be gone from disk); absent or `""`: the
+    /// whole project.
+    #[serde(default)]
+    pub path: Option<RelPath>,
+}
+
+/// What a ref of the graph is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum GraphRefKind {
+    /// `HEAD`: the commit checked out.
+    Head,
+    /// A local branch.
+    Local,
+    /// A remote branch (`origin/main`).
+    Remote,
+    /// A tag, named without `tag: `.
+    Tag,
+}
+
+/// A ref of `git.graph.open`, on its row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GraphRefAt {
+    pub name: String,
+    pub kind: GraphRefKind,
+    pub row: u32,
+    /// The branch checked out.
+    pub current: bool,
+}
+
+/// `git.graph.open`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+// Each flag is what the page is told of the snapshot, on its own.
+#[allow(clippy::struct_excessive_bools)]
+pub struct GitGraphOpen {
+    /// Whether the project is in a git repository; false: no snapshot.
+    pub repository: bool,
+    /// The snapshot's id (`g_` and 10 characters), for the other methods of the graph; null without a repository.
+    pub snapshot: Option<String>,
+    /// The snapshot's rows: HEAD, every local and remote branch and every tag, at most `limits.maxGraphRows`.
+    pub rows: u32,
+    /// The history has more commits than `limits.maxGraphRows`: the oldest are not in the snapshot.
+    pub truncated: bool,
+    pub order: GraphOrder,
+    /// A text, an author or a path was asked, or the project is a folder inside its repository: the snapshot holds
+    /// only some commits.
+    pub filtered: bool,
+    /// The snapshot opened before for the same query, its refs unchanged.
+    pub reused: bool,
+    /// HEAD's row; null when HEAD is not in the snapshot (no commit yet, or a filter left it out).
+    pub head_row: Option<u32>,
+    /// The current branch; null when HEAD is detached.
+    pub current: Option<String>,
+    pub detached: bool,
+    /// Some row is at the edge of a shallow clone (`boundary`).
+    pub shallow: bool,
+    /// The refs on the snapshot's rows, by row, within a row HEAD, the current branch, `main`, … tags last.
+    pub refs: Vec<GraphRefAt>,
+    /// More refs than the snapshot keeps: the rest are counted in each row's `refsMore`.
+    pub refs_truncated: bool,
+}
+
+/// `git.graph.rows` parameters: a window (`start` and `count`) or a `list` of rows, not both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitGraphRowsParams {
+    pub project: ProjectId,
+    /// The id `git.graph.open` gave.
+    pub snapshot: String,
+    /// The window's first row, at most the snapshot's `rows`.
+    #[serde(default)]
+    pub start: Option<u32>,
+    /// The window's rows, 1 to `limits.maxGraphWindow`.
+    #[serde(default)]
+    pub count: Option<u32>,
+    /// Rows, 1 to `limits.maxGraphWindow` different numbers, in at most `limits.maxGraphListRuns` runs of
+    /// consecutive rows.
+    #[serde(default)]
+    pub list: Option<Vec<u32>>,
+}
+
+/// An edge of a row, to another row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GraphEdge {
+    /// The row at the other end.
+    pub row: u32,
+    /// The lane of the row at the other end (1 is the leftmost).
+    pub lane: u32,
+    /// The colour key of the row at the other end.
+    pub color: u32,
+    /// A filter left out the commits between the two.
+    pub dashed: bool,
+}
+
+/// A ref of a row of `git.graph.rows`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GraphRef {
+    pub name: String,
+    pub kind: GraphRefKind,
+    /// The branch checked out.
+    pub current: bool,
+}
+
+/// One row of `git.graph.rows`: the commit and what is needed to draw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GraphRow {
+    pub row: u32,
+    /// The whole id, lowercase.
+    pub sha: String,
+    /// The abbreviated id, as git abbreviates it in this repository.
+    pub short: String,
+    /// The first line of the message; a longer one than 500 characters is cut to 499 and `…`.
+    pub summary: String,
+    /// The author's name; a longer one than 200 characters is cut to 199 and `…`.
+    pub author: String,
+    /// The author's address is the repository's `user.email`, as `git.log`'s `mine`.
+    pub mine: bool,
+    /// The author's time.
+    pub time_ms: u64,
+    /// The row's lane, 1 or more.
+    pub lane: u32,
+    /// The row's colour key: the same for the same branch from one snapshot to the next.
+    pub color: u32,
+    /// The parents in the graph, in the order of the parents (at most 256).
+    pub parents: Vec<GraphEdge>,
+    /// The children at least `limits.graphLongEdgeRows` rows above, ascending (the 256 nearest).
+    pub long_children: Vec<GraphEdge>,
+    /// How many children the row has in the graph.
+    pub children: u32,
+    /// The commit's real parents (65 535 for more).
+    pub parent_count: u32,
+    /// Parents below the cut of a truncated snapshot.
+    pub outside: u32,
+    /// At the edge of a shallow clone.
+    pub boundary: bool,
+    /// On HEAD's line: HEAD reaches it.
+    pub on_head: bool,
+    /// The row's refs, as `git.graph.open` orders them, at most `limits.maxGraphRowRefs`.
+    pub refs: Vec<GraphRef>,
+    /// The row's refs not in `refs`.
+    pub refs_more: u32,
+    /// The edges left out of `parents` and `longChildren`.
+    pub edges_more: u32,
+}
+
+/// `git.graph.rows`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitGraphRows {
+    pub snapshot: String,
+    /// The rows of the core served: `count` or the list's length, fewer when the answer would be larger than 2 MiB
+    /// (a window's first `served` rows, a list's `served` lowest).
+    pub served: u32,
+    /// Ascending: a window's core and up to 30 rows above and below it, or the list's rows.
+    pub rows: Vec<GraphRow>,
+}
+
+/// `git.graph.find` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitGraphFindParams {
+    pub project: ProjectId,
+    pub snapshot: String,
+    /// A commit's id or its beginning: 7 to 64 hexadecimal characters.
+    pub sha: String,
+}
+
+/// `git.graph.find`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitGraphFind {
+    /// The commit's row (the topmost of several that begin so); null when the snapshot has none.
+    pub row: Option<u32>,
+}
+
+/// `git.graph.containing` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitGraphContainingParams {
+    pub project: ProjectId,
+    /// A snapshot without a filter.
+    pub snapshot: String,
+    pub row: u32,
+}
+
+/// A branch of `git.graph.containing`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GraphBranch {
+    pub name: String,
+    /// `local` or `remote`.
+    pub kind: GraphRefKind,
+}
+
+/// `git.graph.containing`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitGraphContaining {
+    /// The branches that hold the row's commit: the current branch, `main`, `origin/main`, other local branches,
+    /// other remote ones, each by name; at most `limits.maxGraphContaining`.
+    pub branches: Vec<GraphBranch>,
+    /// How many branches hold it.
+    pub total: u32,
+}
+
+/// `git.graph.compare` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitGraphCompareParams {
+    pub project: ProjectId,
+    /// A snapshot without a filter.
+    pub snapshot: String,
+    /// A row: its commit and every commit it reaches.
+    pub a: u32,
+    pub b: u32,
+}
+
+/// `git.graph.compare`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GitGraphCompare {
+    /// The rows `a` reaches and `b` does not, ascending, at most `limits.maxGraphCompareRows`.
+    pub only_a: Vec<u32>,
+    /// The rows `b` reaches and `a` does not, ascending, at most `limits.maxGraphCompareRows`.
+    pub only_b: Vec<u32>,
+    pub total_a: u32,
+    pub total_b: u32,
+    /// The best common ancestor: the topmost row both reach; null when they share none.
+    pub base: Option<u32>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // History
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

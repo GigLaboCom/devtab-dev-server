@@ -641,7 +641,8 @@ impl Supervisor {
     }
 
     /// `devtab remove`, `project.remove`: by id or root; the id is remembered for the root. The project is closed in
-    /// the server (`change`), then the server's index of it is deleted (`server_index`); its history stays.
+    /// the server (`change`), then the server's index of it is deleted (`server_index`) and the snapshots of its
+    /// history's graph are dropped (`graph`); its history stays.
     pub fn remove(&self, key: &str, method: &str, ctx: &Ctx<'_>) -> Result<String> {
         let id = self.find_project(key)?;
         let mut root = None;
@@ -657,6 +658,7 @@ impl Supervisor {
             }
             Ok(())
         })?;
+        self.graphs.forget(&id);
         // The project is removed even when its index cannot be deleted: `devtab history purge` deletes it later.
         if let Some(root) = root
             && let Err(e) = crate::server_index::remove(&self.layout.server_home(), &root)

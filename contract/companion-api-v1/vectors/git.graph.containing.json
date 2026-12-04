@@ -1,0 +1,51 @@
+[
+  {
+    "request": {
+      "id": 6,
+      "method": "git.graph.containing",
+      "params": {
+        "project": "p_abcdefgh23",
+        "row": 42,
+        "snapshot": "g_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 6,
+      "result": {
+        "branches": [
+          {
+            "kind": "local",
+            "name": "main"
+          },
+          {
+            "kind": "remote",
+            "name": "origin/main"
+          },
+          {
+            "kind": "local",
+            "name": "a"
+          },
+          {
+            "kind": "local",
+            "name": "b"
+          },
+          {
+            "kind": "local",
+            "name": "c"
+          },
+          {
+            "kind": "local",
+            "name": "long"
+          },
+          {
+            "kind": "local",
+            "name": "topic"
+          }
+        ],
+        "total": 7
+      },
+      "type": "result"
+    }
+  }
+]
