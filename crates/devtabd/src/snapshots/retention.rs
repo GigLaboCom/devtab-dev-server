@@ -80,6 +80,7 @@ mod tests {
             kind: "file".into(),
             sha256: Some(sha.into()),
             size: Some(1),
+            group: None,
         }
     }
 

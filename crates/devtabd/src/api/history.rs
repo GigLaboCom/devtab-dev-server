@@ -363,6 +363,7 @@ fn copy_point(p: &store::Point) -> HistoryPoint {
         size: p.size.unwrap_or(0),
         time_ms: p.time_ms,
         content: keeps_text(&Held::Copy(p)),
+        group: p.group.clone(),
     }
 }
 
@@ -401,6 +402,7 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 size: e.size,
                 time_ms: point.time_ms,
                 content: keeps_text(&Held::Server(e)),
+                group: None,
             }
         })
         .collect();
@@ -437,6 +439,7 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             size: 0,
             time_ms: point.time_ms,
             content: commit_keeps_text(call, &project.abs_root, &resolved.abs, rev),
+            group: None,
         })
     }));
     // Newest first; within one millisecond the companion's copies, then the commits child before parent, then the
@@ -585,6 +588,7 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 size: e.size,
                 time_ms: point.time_ms,
                 content: keeps_text(&Held::Server(e)),
+                group: None,
             });
         }
     }
@@ -610,6 +614,7 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             size: h.size,
             time_ms: h.time_ms,
             content: h.content,
+            group: h.group,
         });
     }
     all.retain(|pt| p.since.is_none_or(|s| pt.time_ms >= s));
@@ -812,6 +817,7 @@ mod tests {
             kind: kind.into(),
             sha256: sha.map(str::to_owned),
             size: None,
+            group: None,
         };
         assert!(keeps_text(&Held::Copy(&copy(Some("cd"), "file"))));
         // Before a write of a binary file or one above the text limit, and a moment without a file.

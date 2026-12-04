@@ -8,24 +8,31 @@
 //! and what the call needs of them (`branch-unavailable` with its reason); for a switch, its plan
 //! (`git::branch::plan_switch`, which refuses to write or delete a file with anything uncommitted) and room on
 //! disk; then git. No "before" copies: every file a switch writes or deletes is a committed version git keeps.
+//! With `mode` (D76, the person's choice after `local-changes`), the files in the way get copies, one group of the
+//! local history, and go into a stash of their own that is put back (`smart`) or dropped (`force`).
 //!
 //! After a change, `project.changed` with no data goes to the connections subscribed to the project. The journal
 //! gets whether a branch was made and how many files changed, or how many commits a deleted branch had that the
 //! current one did not — never a branch's name or a path.
 
-use super::files_write::admit;
+use super::files_write::{admit, record_file_in, store_failed};
 use super::git_remote::{folder, git_error, tell_changed};
 use super::{Call, invalid_field, params, to_value};
-use crate::git::branch::{self, BranchError, Repo, terminal};
+use crate::git::branch::{self, BranchError, Popped, Repo, terminal};
 use crate::git::{Git, operation_in_progress};
+use crate::policy::paths;
+use crate::snapshots::store::Before;
 use crate::state::{ProjectCtx, lock};
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::methods::{
-    BranchCreated, BranchDeleted, BranchRenamed, CheckedOut, CheckoutParams, CreateBranchParams,
-    DeleteBranchParams, RenameBranchParams,
+    BranchCreated, BranchDeleted, BranchRenamed, CheckedOut, CheckoutChanges, CheckoutMode,
+    CheckoutParams, CreateBranchParams, DeleteBranchParams, RenameBranchParams,
 };
 use devtab_server_client::commands::Rev;
 use serde_json::{Value, json};
+
+/// The label of the copies of the files a switch moves out of its way (`mode`, D76).
+const BEFORE: &str = "Before checkout";
 
 /// `invalid-params` naming `field` when `name` is not a branch's name.
 fn check_name(field: &str, name: &str) -> Result<(), ErrorBody> {
@@ -84,35 +91,179 @@ fn head(call: &Call, repo: &Repo) -> Result<Option<String>, ErrorBody> {
 
 /// A switch from `old` to `new`: its plan, then `args`. The number of files it changed.
 ///
-/// No "before" copies: the plan refuses a switch that would write or delete a file with anything uncommitted
-/// (`local-changes`: changed, staged, new, ignored or deleted), so every file it writes or deletes is HEAD's version
-/// on disk and in the index — git keeps it in the commit the switch leaves, and a copy would add nothing (a switch
-/// of thousands of files took tens of seconds copying them). git checks the working tree once more as it writes.
+/// No "before" copies of what it writes: the plan refuses a switch that would write or delete a file with anything
+/// uncommitted (`local-changes`: changed, staged, new, ignored or deleted), so every such file is HEAD's version on
+/// disk and in the index — git keeps it in the commit the switch leaves, and a copy would add nothing (a switch of
+/// thousands of files took tens of seconds copying them). git checks the working tree once more as it writes.
+///
+/// With a `mode` (D76), files in the way are moved aside instead of refused ([`aside`]).
 fn switch(
     call: &Call,
     project: &ProjectCtx,
     repo: &Repo,
-    old: Option<&str>,
-    new: &str,
-    args: &[String],
-    command: &str,
-) -> Result<u32, ErrorBody> {
+    to: Target<'_>,
+    mode: Option<CheckoutMode>,
+) -> Result<(u32, Option<CheckoutChanges>), ErrorBody> {
     let sup = &call.sup;
     let secrets = sup.secret_names();
-    let changed = branch::plan_switch(
+    let plan = branch::plan_switch(
         repo,
-        old,
-        new,
+        to.old,
+        to.new,
         sup.limits.max_git_paths,
         &|name| secrets.is_secret(name),
-        command,
+        mode.is_some(),
+        to.command,
     )
     .map_err(|e| branch_error(call, e))?;
-    if !changed.is_empty() {
+    if !plan.paths.is_empty() {
         admit(call, project)?;
     }
-    branch::run(repo, args, command).map_err(|e| branch_error(call, e))?;
-    Ok(u32::try_from(changed.len()).unwrap_or(u32::MAX))
+    let files = u32::try_from(plan.paths.len()).unwrap_or(u32::MAX);
+    match mode {
+        Some(mode) if !plan.in_the_way.is_empty() => {
+            let changes = aside(call, project, repo, &to, mode, &plan.in_the_way)?;
+            Ok((files, Some(changes)))
+        }
+        _ => {
+            branch::run(repo, to.args, to.command).map_err(|e| branch_error(call, e))?;
+            Ok((files, None))
+        }
+    }
+}
+
+/// Where a switch goes.
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    /// HEAD's commit now; `None` on a branch without commits.
+    old: Option<&'a str>,
+    /// The commit it goes to.
+    new: &'a str,
+    /// The arguments of git's switch.
+    args: &'a [String],
+    /// The switch for a terminal.
+    command: &'a str,
+    /// The project's folder, a shell word.
+    folder: &'a str,
+    /// The names of the history's group: the branch left (or HEAD's short commit) and the one checked out.
+    from_name: &'a str,
+    to_name: &'a str,
+}
+
+/// Smart or Force Checkout (D76): copies of the project's files in the way (one group of the local history), a
+/// stash of exactly the files in the way, the switch, then the stash put back (`smart`) or dropped (`force`; kept
+/// when a copy could not keep a file's content). A switch git refuses after the stash puts the stash back.
+fn aside(
+    call: &Call,
+    project: &ProjectCtx,
+    repo: &Repo,
+    to: &Target<'_>,
+    mode: CheckoutMode,
+    in_the_way: &[String],
+) -> Result<CheckoutChanges, ErrorBody> {
+    let group = format!("Before switching {} \u{2192} {}", to.from_name, to.to_name);
+    let (now, all_kept) = keep_before(call, project, repo, in_the_way, &group)?;
+    let (paths, outside) = repo.tree.split(in_the_way);
+    let message = format!("DevTab.Dev: {group}");
+    let stash = branch::stash_push(repo, in_the_way, &message)
+        .map_err(|e| git_error(call, &e, "stash the changes in the way"))?;
+    if let Err(e) = branch::run(repo, to.args, to.command) {
+        if let Some(sha) = &stash {
+            let _ = branch::stash_pop(repo, sha);
+        }
+        return Err(branch_error(call, e));
+    }
+    let mut changes = CheckoutChanges {
+        mode,
+        paths,
+        outside,
+        group: now.map(|_| group.clone()),
+        group_time_ms: now,
+        restored: false,
+        stash: None,
+        conflicts: Vec::new(),
+        conflicts_outside: 0,
+        command: None,
+    };
+    let Some(sha) = stash else {
+        changes.restored = mode == CheckoutMode::Smart;
+        return Ok(changes);
+    };
+    match mode {
+        CheckoutMode::Smart => match branch::stash_pop(repo, &sha)
+            .map_err(|e| git_error(call, &e, "put the changes back"))?
+        {
+            Popped::Back => changes.restored = true,
+            Popped::Kept { conflicts } => {
+                let (inside, outside) = repo.tree.split(&conflicts);
+                changes.conflicts = inside;
+                changes.conflicts_outside = outside;
+                changes.stash = Some(sha);
+                changes.command = Some(terminal::status(to.folder));
+            }
+        },
+        CheckoutMode::Force => {
+            let dropped = all_kept
+                && outside == 0
+                && branch::stash_drop(repo, &sha)
+                    .map_err(|e| git_error(call, &e, "drop the changes"))?;
+            if !dropped {
+                changes.stash = Some(sha);
+            }
+        }
+    }
+    Ok(changes)
+}
+
+/// A "before" copy, as a point of `group`, of every file of the project among `in_the_way` (paths of the
+/// repository): its bytes, or "nothing was there" for a file deleted on disk. The time of the points (`None` when
+/// none of the files is the project's) and whether every copy kept its file's content.
+fn keep_before(
+    call: &Call,
+    project: &ProjectCtx,
+    repo: &Repo,
+    in_the_way: &[String],
+    group: &str,
+) -> Result<(Option<u64>, bool), ErrorBody> {
+    let sup = &call.sup;
+    let now = sup.clock.now_ms();
+    let mut any = false;
+    let mut all_kept = true;
+    for path in in_the_way {
+        // Files outside the project, and paths the API could not name, have no copy (they are counted).
+        let Some(rel) = repo.tree.project_path(path) else {
+            continue;
+        };
+        let rel = rel.as_str();
+        if paths::parse(rel, &sup.limits).is_err() {
+            all_kept = false;
+            continue;
+        }
+        let full = project.root.join(rel);
+        match std::fs::symlink_metadata(&full) {
+            Ok(meta) if meta.file_type().is_file() => {
+                let abs = devtab_server_client::AbsPath::new(full).ok_or_else(paths::not_found)?;
+                any = true;
+                all_kept &= record_file_in(call, project, rel, &abs, BEFORE, now, Some(group))?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                any = true;
+                sup.snapshots
+                    .record_in(
+                        &project.id,
+                        rel,
+                        BEFORE,
+                        call.rule.name,
+                        &Before::Nothing,
+                        now,
+                        Some(group),
+                    )
+                    .map_err(|_| store_failed(call))?;
+            }
+            _ => all_kept = false,
+        }
+    }
+    Ok((any.then_some(now), all_kept))
 }
 
 /// `git.checkout`.
@@ -172,7 +323,7 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         (p.branch.clone(), false, command)
     };
     let old = head(call, &repo)?;
-    let tracking = |files: u32, head_sha: String| {
+    let tracking = |files: u32, head_sha: String, changes: Option<CheckoutChanges>| {
         let t = crate::upstream::read(&repo.tree.git.root).unwrap_or_default();
         to_value(&CheckedOut {
             branch: local.clone(),
@@ -182,11 +333,12 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             behind: t.behind,
             files,
             head_sha,
+            changes,
         })
     };
     if !from_remote && refs.current.as_deref() == Some(local.as_str()) {
         call.journal_detail(json!({"created": false, "files": 0}));
-        return tracking(0, old.unwrap_or_default());
+        return tracking(0, old.unwrap_or_default(), None);
     }
     refuse_operation(&repo, &command)?;
     let (new, args) = if from_remote {
@@ -202,11 +354,31 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         }
         (l.sha.clone(), branch::switch_args(&local))
     };
-    let files = switch(call, project, &repo, old.as_deref(), &new, &args, &command)?;
+    let from_name = refs.current.clone().unwrap_or_else(|| {
+        old.as_deref()
+            .map_or_else(|| "HEAD".to_owned(), |o| o.chars().take(7).collect())
+    });
+    let to = Target {
+        old: old.as_deref(),
+        new: &new,
+        args: &args,
+        command: &command,
+        folder: &folder,
+        from_name: &from_name,
+        to_name: &local,
+    };
+    let (files, changes) = switch(call, project, &repo, to, p.mode)?;
     let head_sha = head(call, &repo)?.unwrap_or(new);
-    call.journal_detail(json!({"created": from_remote, "files": files}));
+    let mut detail = json!({"created": from_remote, "files": files});
+    if let Some(c) = &changes {
+        detail["mode"] = json!(c.mode);
+        detail["inTheWay"] = json!(c.paths.len() as u64 + u64::from(c.outside));
+        detail["restored"] = json!(c.restored);
+        detail["stashKept"] = json!(c.stash.is_some());
+    }
+    call.journal_detail(detail);
     tell_changed(call, project);
-    tracking(files, head_sha)
+    tracking(files, head_sha, changes)
 }
 
 /// `git.createBranch`.
@@ -250,7 +422,16 @@ pub fn create_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let files = if p.checkout {
         let old = head(call, &repo)?;
         let args = branch::create_switch_args(&p.name, &sha);
-        switch(call, project, &repo, old.as_deref(), &sha, &args, &command)?
+        let to = Target {
+            old: old.as_deref(),
+            new: &sha,
+            args: &args,
+            command: &command,
+            folder: &folder,
+            from_name: "HEAD",
+            to_name: &p.name,
+        };
+        switch(call, project, &repo, to, None)?.0
     } else {
         branch::run(&repo, &branch::create_args(&p.name, &sha), &command)
             .map_err(|e| branch_error(call, e))?;

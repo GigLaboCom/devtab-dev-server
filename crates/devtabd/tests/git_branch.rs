@@ -764,6 +764,17 @@ fn branches_run_nothing_the_repository_configuration_names() {
         common::slashed(&p)
     };
     commit_on(&h.root, "other", "Other", &[("other.txt", Some("x\n"))]);
+    // For Smart and Force Checkout: a branch that changes a line of src/app.txt the person did not change.
+    let app_away: String = (1..=30)
+        .map(|i| {
+            if i == 25 {
+                "line 25 away\n".to_owned()
+            } else {
+                format!("line {i:02} of the app\n")
+            }
+        })
+        .collect();
+    commit_on(&h.root, "away", "Away", &[("src/app.txt", Some(&app_away))]);
     for (key, name) in [
         ("core.fsmonitor", "fsmonitor"),
         ("filter.x.clean", "clean"),
@@ -815,10 +826,334 @@ fn branches_run_nothing_the_repository_configuration_names() {
     result(rename(&h, "made", "renamed"));
     result(delete(&h, "renamed", false));
     result(create(&h, "at-once", None, true));
+    // Smart and Force Checkout: the stash, put back and dropped, runs nothing either.
+    assert_eq!(
+        result(checkout_with(&h, "away", "smart"))["changes"]["restored"],
+        true
+    );
+    assert_eq!(
+        result(checkout_with(&h, "at-once", "force"))["changes"]["stash"],
+        Value::Null
+    );
     let ran: Vec<String> = std::fs::read_dir(&marks)
         .unwrap()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     assert!(ran.is_empty(), "these ran: {ran:?}");
+}
+
+fn checkout_with(h: &Harness, branch: &str, mode: &str) -> ServerFrame {
+    call(
+        h,
+        "git.checkout",
+        json!({"project": PROJECT, "branch": branch, "mode": mode}),
+    )
+}
+
+/// The stashes, newest first: `<commit> <message>`.
+fn stashes(root: &Path) -> Vec<String> {
+    git_ok(root, &["stash", "list", "--format=%H %s"])
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A copy of a switch with `mode`: its path, group, time and content.
+type Copy = (String, Option<String>, u64, Option<Vec<u8>>);
+
+/// The companion's copies of a switch with `mode` (label "Before checkout").
+fn switch_copies(h: &Harness) -> Vec<Copy> {
+    h.sup
+        .snapshots
+        .points(PROJECT)
+        .into_iter()
+        .filter(|p| p.label == "Before checkout")
+        .map(|p| {
+            let content = p
+                .sha256
+                .as_deref()
+                .map(|sha| h.sup.snapshots.content(PROJECT, sha).unwrap());
+            (p.path, p.group, p.time_ms, content)
+        })
+        .collect()
+}
+
+#[test]
+fn smart_checkout_stashes_the_files_in_the_way_switches_and_puts_them_back() {
+    let h = mine("br-smart");
+    // A stash of the person's own, which the companion never touches.
+    std::fs::write(h.root.join("crlf.txt"), "the person's stash\n").unwrap();
+    git_ok(
+        &h.root,
+        &["stash", "push", "-q", "-m", "mine", "--", "crlf.txt"],
+    );
+    let theirs = stashes(&h.root);
+    assert_eq!(theirs.len(), 1);
+    // The branch changes a line of src/app.txt the person did not change, and a file the person did not touch.
+    let app_on_branch: String = (1..=30)
+        .map(|i| {
+            if i == 25 {
+                "line 25 on the branch\n".to_owned()
+            } else {
+                format!("line {i:02} of the app\n")
+            }
+        })
+        .collect();
+    let tip = commit_on(
+        &h.root,
+        "edit",
+        "Edit",
+        &[
+            ("src/app.txt", Some(&app_on_branch)),
+            ("docs/readme.md", Some("# Readme\n\nOn the branch.\n")),
+        ],
+    );
+    let mine_before = std::fs::read(h.root.join("src/app.txt")).unwrap();
+    // Without a mode: refused, as always.
+    let (r, data) = reason(checkout(&h, "edit"));
+    assert_eq!(r, "branch-unavailable:local-changes");
+    assert_eq!(data["paths"], json!(["src/app.txt"]));
+    // Smart: switched, the change back on the new branch, merged with the branch's.
+    let done = result(checkout_with(&h, "edit", "smart"));
+    assert_eq!(done["branch"], "edit");
+    assert_eq!(done["headSha"], tip.as_str());
+    assert_eq!(done["files"], 2);
+    let changes = &done["changes"];
+    let time = changes["groupTimeMs"].as_u64().unwrap();
+    assert_eq!(
+        changes,
+        &json!({
+            "mode": "smart", "paths": ["src/app.txt"], "outside": 0,
+            "group": "Before switching main \u{2192} edit", "groupTimeMs": time,
+            "restored": true, "stash": null, "conflicts": [], "conflictsOutside": 0, "command": null,
+        })
+    );
+    assert_eq!(current(&h.root), "edit");
+    let app = std::fs::read_to_string(h.root.join("src/app.txt")).unwrap();
+    assert!(app.contains("line 03 changed"), "{app}");
+    assert!(app.contains("line 25 on the branch"), "{app}");
+    assert!(app.contains("line 31 added at the end"), "{app}");
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("docs/readme.md")).unwrap(),
+        "# Readme\n\nOn the branch.\n"
+    );
+    // What was not in the way went along untouched; the person's stash is still theirs, and nothing else is.
+    assert!(h.root.join("src/new.txt").exists());
+    assert!(!h.root.join("gone.txt").exists());
+    assert_eq!(stashes(&h.root), theirs);
+    // One copy, of the file in the way, as a point of the switch's group; none of what the switch wrote.
+    assert_eq!(
+        switch_copies(&h),
+        [(
+            "src/app.txt".to_owned(),
+            Some("Before switching main \u{2192} edit".to_owned()),
+            time,
+            Some(mine_before)
+        )]
+    );
+    // The history gives the group.
+    let history = h.result("history.project", json!({"project": PROJECT}));
+    let point = history["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["label"] == "Before checkout")
+        .unwrap();
+    assert_eq!(point["group"], "Before switching main \u{2192} edit");
+    assert_eq!(point["timeMs"], time);
+    // The journal: the mode and counts, never a name.
+    let line = h
+        .journal()
+        .into_iter()
+        .rfind(|l| l.contains("git.checkout"))
+        .unwrap();
+    assert!(
+        line.contains("\"mode\":\"smart\"")
+            && line.contains("\"inTheWay\":1")
+            && line.contains("\"restored\":true"),
+        "{line}"
+    );
+    assert!(
+        !line.contains("edit") && !line.contains("app.txt"),
+        "{line}"
+    );
+}
+
+#[test]
+fn smart_checkout_that_cannot_put_everything_back_keeps_the_stash_and_names_the_files() {
+    let h = mine("br-smart-conflict");
+    // The branch changes the line the person changed, and adds the file the person has as a new one.
+    let app_on_branch: String = (1..=30)
+        .map(|i| {
+            if i == 3 {
+                "line 03 theirs\n".to_owned()
+            } else {
+                format!("line {i:02} of the app\n")
+            }
+        })
+        .collect();
+    commit_on(
+        &h.root,
+        "clash",
+        "Clash",
+        &[
+            ("src/app.txt", Some(&app_on_branch)),
+            ("src/new.txt", Some("theirs\n")),
+        ],
+    );
+    let app_before = std::fs::read(h.root.join("src/app.txt")).unwrap();
+    let done = result(checkout_with(&h, "clash", "smart"));
+    assert_eq!(current(&h.root), "clash");
+    let changes = &done["changes"];
+    assert_eq!(changes["restored"], false, "{changes}");
+    assert_eq!(
+        changes["paths"],
+        json!(["src/app.txt", "src/new.txt"]),
+        "{changes}"
+    );
+    assert_eq!(
+        changes["conflicts"],
+        json!(["src/app.txt", "src/new.txt"]),
+        "{changes}"
+    );
+    assert_eq!(changes["conflictsOutside"], 0);
+    assert!(
+        changes["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("&& git status"),
+        "{changes}"
+    );
+    // The stash stays, the newest one, with what did not come back.
+    let kept = stashes(&h.root);
+    assert_eq!(kept.len(), 1);
+    let sha = changes["stash"].as_str().unwrap();
+    assert!(
+        kept[0].starts_with(sha)
+            && kept[0].ends_with("DevTab.Dev: Before switching main \u{2192} clash"),
+        "{kept:?}"
+    );
+    // On disk, as a terminal's `git stash pop` leaves it: the conflict in the file, the branch's new file.
+    let app = std::fs::read_to_string(h.root.join("src/app.txt")).unwrap();
+    assert!(
+        app.contains("<<<<<<<") && app.contains("line 03 changed"),
+        "{app}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("src/new.txt")).unwrap(),
+        "theirs\n"
+    );
+    // Nothing is lost: both files' versions are copies in the local history too.
+    let copies = switch_copies(&h);
+    assert_eq!(copies.len(), 2, "{copies:?}");
+    let of = |path: &str| copies.iter().find(|c| c.0 == path).unwrap().3.clone();
+    assert_eq!(of("src/app.txt"), Some(app_before));
+    assert_eq!(of("src/new.txt"), Some(b"not yet in git\n".to_vec()));
+}
+
+#[test]
+fn force_checkout_discards_the_files_in_the_way_after_copies() {
+    let h = mine("br-force");
+    commit_on(
+        &h.root,
+        "edit",
+        "Edit",
+        &[
+            ("src/app.txt", Some("their app\n")),
+            ("gone.txt", Some("back on the branch\n")),
+            ("build/out.txt", Some("their build output\n")),
+        ],
+    );
+    let app_before = std::fs::read(h.root.join("src/app.txt")).unwrap();
+    let done = result(checkout_with(&h, "edit", "force"));
+    assert_eq!(current(&h.root), "edit");
+    let changes = &done["changes"];
+    let time = changes["groupTimeMs"].as_u64().unwrap();
+    assert_eq!(
+        changes,
+        &json!({
+            "mode": "force", "paths": ["build/out.txt", "gone.txt", "src/app.txt"], "outside": 0,
+            "group": "Before switching main \u{2192} edit", "groupTimeMs": time,
+            "restored": false, "stash": null, "conflicts": [], "conflictsOutside": 0, "command": null,
+        })
+    );
+    // The branch's versions; the changes in the way are gone, the others stay; no stash left.
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("src/app.txt")).unwrap(),
+        "their app\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("gone.txt")).unwrap(),
+        "back on the branch\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("build/out.txt")).unwrap(),
+        "their build output\n"
+    );
+    assert!(h.root.join("src/new.txt").exists());
+    assert!(stashes(&h.root).is_empty());
+    // In the local history, one group: the changed file, the deleted one (nothing was there), the ignored one.
+    let mut copies = switch_copies(&h);
+    copies.sort();
+    let group = Some("Before switching main \u{2192} edit".to_owned());
+    assert_eq!(
+        copies,
+        [
+            (
+                "build/out.txt".to_owned(),
+                group.clone(),
+                time,
+                Some(b"ignored build output\n".to_vec())
+            ),
+            ("gone.txt".to_owned(), group.clone(), time, None),
+            ("src/app.txt".to_owned(), group, time, Some(app_before)),
+        ]
+    );
+}
+
+#[test]
+fn force_checkout_keeps_the_stash_when_a_copy_cannot_keep_a_file() {
+    let h = mine("br-force-binary");
+    // A binary file changed on disk: its copy notes it without its content.
+    std::fs::write(h.root.join("image.bin"), b"MINE\x00\x01binary\x00\n").unwrap();
+    commit_on(
+        &h.root,
+        "edit",
+        "Edit",
+        &[("image.bin", Some("their image\n"))],
+    );
+    let done = result(checkout_with(&h, "edit", "force"));
+    let changes = &done["changes"];
+    assert_eq!(changes["paths"], json!(["image.bin"]));
+    let sha = changes["stash"].as_str().unwrap();
+    let kept = stashes(&h.root);
+    assert!(kept.len() == 1 && kept[0].starts_with(sha), "{kept:?}");
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("image.bin")).unwrap(),
+        "their image\n"
+    );
+    // The person's bytes are in the stash.
+    let out = plain_git(&h.root, &["show", &format!("{sha}:image.bin")]);
+    assert_eq!(out.stdout, b"MINE\x00\x01binary\x00\n");
+}
+
+#[test]
+fn a_mode_still_refuses_a_secret_and_changes_nothing() {
+    let h = mine("br-mode-secret");
+    std::fs::write(h.root.join("keys/id_rsa"), "my key\n").unwrap();
+    commit_on(&h.root, "key", "Key", &[("keys/id_rsa", Some("theirs\n"))]);
+    for mode in ["smart", "force"] {
+        assert_eq!(
+            reason(checkout_with(&h, "key", mode)).0,
+            "branch-unavailable:secret"
+        );
+    }
+    assert_eq!(current(&h.root), "main");
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("keys/id_rsa")).unwrap(),
+        "my key\n"
+    );
+    assert!(stashes(&h.root).is_empty());
+    assert!(switch_copies(&h).is_empty());
 }

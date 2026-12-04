@@ -1580,6 +1580,12 @@ pub struct HistoryPoint {
     /// deleted it). Both while the path stays as it was (a symlink there serves no point). Companions older than
     /// this field do not send it.
     pub content: bool,
+    /// The companion's points taken by one action together (D75), named as the history shows it: `Before switching
+    /// init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of
+    /// one action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the
+    /// commits'.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// `history.file`.
@@ -1621,6 +1627,12 @@ pub struct ProjectPoint {
     /// As `history.file`'s `content`: whether `history.content`, `diff.sides` and `history.restore` give the
     /// point's text (true) or answer `not-found` (false).
     pub content: bool,
+    /// The companion's points taken by one action together (D75), named as the history shows it: `Before switching
+    /// init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of
+    /// one action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the
+    /// commits'.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// `history.project`.
@@ -2144,6 +2156,55 @@ pub struct CheckoutParams {
     /// (`origin/feature` → `feature`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// What to do with uncommitted changes to files the switch writes or deletes, as the person chose after a
+    /// refusal with `local-changes` (D76). Absent: refuse, as always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<CheckoutMode>,
+}
+
+/// How `git.checkout` moves uncommitted changes out of a switch's way (D76, as Smart and Force Checkout of `IntelliJ`).
+/// Either way the files in the way get copies first (one group of the local history), and a secret among them, a
+/// filter or too many files are refused as without a mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckoutMode {
+    /// A stash of exactly the files in the way (`git stash push --all` of them), the switch, then the stash put
+    /// back (`git stash pop`). What does not come back stays in the stash.
+    Smart,
+    /// A stash of the files in the way, the switch, then the stash dropped: the changes are discarded, kept in the
+    /// local history. When a file's copy could not keep its content (binary, above `limits.maxTextBytes`, outside
+    /// the project) the stash is not dropped.
+    Force,
+}
+
+/// What `git.checkout` with `mode` did with the files in the way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckoutChanges {
+    pub mode: CheckoutMode,
+    /// The project's files that were in the way, at most 100.
+    pub paths: Vec<RelPath>,
+    /// How many more were in the way outside the project (a project inside a larger repository): never named, no
+    /// copies.
+    pub outside: u32,
+    /// The local history's group of their copies (`group` of `history.project` and `history.file`, `Before
+    /// switching init → main`), with the time of its points; absent when none of the project's files was in the way.
+    pub group: Option<String>,
+    pub group_time_ms: Option<u64>,
+    /// `smart`: every change is back, on the new branch. False with `force`, and when not all came back.
+    pub restored: bool,
+    /// The stash that still holds the changes (its commit; `stash@{0}` right after): `smart` when not all came
+    /// back, `force` when a copy could not keep a file's content. Absent when the stash is gone.
+    pub stash: Option<String>,
+    /// `smart`, when not all came back: the project's files that did not come back as they were — in conflict
+    /// (git's conflict markers in the file, unmerged in the index, as a terminal's `git stash pop` leaves them), or
+    /// new and ignored files the new branch has too (the branch's version on disk). At most 100.
+    pub conflicts: Vec<RelPath>,
+    /// How many more outside the project.
+    pub conflicts_outside: u32,
+    /// `smart`, when not all came back: what to run in a terminal to see the conflicts and the stash (`cd … && git
+    /// status`); after resolving, `git stash drop` removes the stash.
+    pub command: Option<String>,
 }
 
 /// `git.checkout`: the branch checked out.
@@ -2164,6 +2225,9 @@ pub struct CheckedOut {
     pub files: u32,
     /// HEAD now.
     pub head_sha: String,
+    /// With `mode`, when files were in the way: what happened to their changes. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<CheckoutChanges>,
 }
 
 /// `git.createBranch` parameters.

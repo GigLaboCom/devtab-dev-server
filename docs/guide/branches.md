@@ -28,7 +28,21 @@ origin/feature`); when a local `feature` already tracks it, the page just switch
 Your uncommitted changes to files the switch does not touch go along to the new branch, as in your terminal. Nothing
 is ever stashed: when a file the switch would write or delete is changed, staged, new, ignored or deleted on disk,
 the switch changes nothing and the page names the files (up to 100; files outside the project, when the project is a
-folder of a larger repository, are counted). Commit or discard them, then switch again — or switch in your terminal.
+folder of a larger repository, are counted). Commit or discard them, then switch again — or switch in your terminal,
+or choose, as in IntelliJ:
+
+- **Smart Checkout** — the companion copies those files into the [local history](history.md) (one group, "Before
+  switching main → feature"), stashes exactly those files with its own git, switches, and puts the stash back. When
+  something cannot come back — a conflict, or a new file the branch has too — the stash stays, the page names the
+  files and gives `git status` for your terminal; git's conflict markers are in the files. Resolve them, then `git
+  stash drop`.
+- **Force Checkout** — the same copies, then the switch with your changes to those files discarded. They stay in the
+  local history: restore them from there. When a copy cannot keep a file (a binary file, a file above 5 MiB), the
+  stash is kept instead of dropped, so nothing is lost.
+- **Don't Checkout** — nothing happens.
+
+A secret, a file a filter would change, or too many files are refused either way. Nothing is stashed without your
+choice, and your other changes and stashes are never touched.
 The switch keeps no copies in the [local history](history.md): it goes only when every file it writes or deletes
 is the committed version, which git keeps in the commit you leave.
 

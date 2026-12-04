@@ -13,6 +13,7 @@ The feed of a file (and of the project, page by page) merges three sources:
 |---|---|---|
 | The server's local history (`server`) | `External change`, `Saved`, `Deleted` | while the companion runs and the project is open: a change on disk (the file as it was, if it is UTF-8 text of at most 2 MiB), a save from the page (its text, with LF line ends, without a byte order mark), a deletion |
 | The companion's own copies (`companion`) | `Before save`, `Before edit`, `Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create` | before every write from the page: the bytes that were there (`Before create` has no content) |
+| | `Before checkout` | before Smart or Force Checkout: the files with changes in the switch's way, one group named "Before switching main → feature" (a plain switch keeps no copies: it writes only committed files) |
 | | `Uncommitted when added`, `Uncommitted when made writable` | when you add a project, and when you make it writable: every file with uncommitted changes (what git does not hold) |
 | | `Changed while away`, `Deleted while away` | when the companion starts again: what changed or went while it was not running (see below) |
 | | `External change` | what the server's history leaves out: in a batch of more than 400 changed files, the files from the 401st on (the server takes at most 500); files above 2 MiB (up to 5 MiB); files that are not UTF-8 |

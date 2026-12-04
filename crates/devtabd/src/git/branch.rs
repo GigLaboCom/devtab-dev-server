@@ -13,6 +13,10 @@
 //! terminal, and nothing is stashed. git checks the working tree once more as it writes; what it refuses maps to the
 //! same reasons ([`run`]). Paths are the repository's: git runs at the top of the working tree, and a project inside
 //! a larger repository names its own files and counts the others.
+//!
+//! Only when the person chose it on the page (D76), the files in the way are moved aside instead of refused: a stash
+//! of exactly those files ([`stash_push`], new and ignored ones too), the switch, then the stash put back
+//! ([`stash_pop`], Smart Checkout) or dropped (Force Checkout). Nothing else is ever stashed.
 
 use super::{Git, GitError, pull, records};
 use crate::changes::shell_word;
@@ -312,19 +316,31 @@ pub fn unmerged(git: &Git, branch: &str, head: Option<&str>) -> Result<u32, GitE
     Ok(text(&out).parse().unwrap_or(0))
 }
 
+/// What a switch writes or deletes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// Every path it writes or deletes (the repository's).
+    pub paths: Vec<String>,
+    /// Those among them that are not HEAD's version on disk and in the index — changed, staged, new, ignored or
+    /// deleted: in the way. Empty unless the plan was made with `in_the_way` allowed.
+    pub in_the_way: Vec<String>,
+}
+
 /// The paths a switch from `old` (`None` on a branch without commits) to `new` writes or deletes, when it may
-/// switch: refusals as `git.pull`'s (`too-many-files`, `secret`, `filter`, `local-changes`). `command` is the switch
-/// for a terminal.
+/// switch: refusals as `git.pull`'s (`too-many-files`, `secret`, `filter`, `local-changes`). With `allow_in_the_way`
+/// files with uncommitted changes are not refused but listed (the page's Smart or Force Checkout); a secret among
+/// them is still refused, as any secret the switch writes. `command` is the switch for a terminal.
 pub fn plan_switch(
     repo: &Repo,
     old: Option<&str>,
     new: &str,
     max_paths: u64,
     is_secret: &dyn Fn(&str) -> bool,
+    allow_in_the_way: bool,
     command: &str,
-) -> Result<Vec<String>, BranchError> {
+) -> Result<Plan, BranchError> {
     if old == Some(new) {
-        return Ok(Vec::new());
+        return Ok(Plan::default());
     }
     let listed = match old {
         Some(old) => repo.tree.git.guarded(
@@ -362,10 +378,112 @@ pub fn plan_switch(
         return Err(unavailable("filter", command, None).into());
     }
     let changed = pull::local_changes(&repo.tree.git, &paths)?;
-    if !changed.is_empty() {
+    if !changed.is_empty() && !allow_in_the_way {
         return Err(local_changes(repo, &changed, command).into());
     }
-    Ok(paths)
+    Ok(Plan {
+        paths,
+        in_the_way: changed,
+    })
+}
+
+/// The commit `refs/stash` names, `None` without a stash.
+pub fn stash_top(git: &Git) -> Result<Option<String>, GitError> {
+    let out = git.guarded_output(&["rev-parse", "-q", "--verify", "refs/stash"], None, None)?;
+    Ok(out
+        .ok()
+        .then(|| text(&out.stdout))
+        .filter(|s| !s.is_empty()))
+}
+
+/// Stashes exactly `paths` (the repository's), new and ignored files among them too, with `message`; the stash's
+/// commit, `None` when git found nothing to stash there (the changes went meanwhile: the switch checks again).
+pub fn stash_push(
+    repo: &Repo,
+    paths: &[String],
+    message: &str,
+) -> Result<Option<String>, GitError> {
+    let git = &repo.tree.git;
+    let before = stash_top(git)?;
+    let mut input = Vec::new();
+    for p in paths {
+        input.extend_from_slice(p.as_bytes());
+        input.push(0);
+    }
+    git.guarded(
+        &[
+            "stash",
+            "push",
+            "--quiet",
+            "--all",
+            "--message",
+            message,
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ],
+        None,
+        Some(input),
+    )?;
+    Ok(stash_top(git)?.filter(|now| Some(now) != before.as_ref()))
+}
+
+/// How putting a stash back went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Popped {
+    /// Every change is back; the stash is gone.
+    Back,
+    /// git could not put all of it back — files in conflict (left with git's conflict markers and in the index as
+    /// unmerged, as a terminal's `git stash pop` leaves them), or new and ignored files the new branch has too
+    /// (left as the branch has them). The stash stays.
+    Kept {
+        /// The paths (the repository's) that were not put back as they were.
+        conflicts: Vec<String>,
+    },
+}
+
+/// Puts the stash `sha` back (`git stash pop`), only while it is still the newest one.
+pub fn stash_pop(repo: &Repo, sha: &str) -> Result<Popped, GitError> {
+    let git = &repo.tree.git;
+    if stash_top(git)?.as_deref() != Some(sha) {
+        return Ok(Popped::Kept {
+            conflicts: Vec::new(),
+        });
+    }
+    let out = git.guarded_output(&["stash", "pop", "--quiet"], None, None)?;
+    if out.ok() && stash_top(git)?.as_deref() != Some(sha) {
+        return Ok(Popped::Back);
+    }
+    // In conflict, by the index; and the stash's new and ignored files, which git did not write over the branch's.
+    let mut conflicts: Vec<String> = records(&git.guarded(
+        &["diff", "--name-only", "-z", "--diff-filter=U"],
+        None,
+        None,
+    )?)
+    .map(|r| String::from_utf8_lossy(r).into_owned())
+    .collect();
+    let untracked = format!("{sha}^3");
+    let listed = git.guarded_output(
+        &["ls-tree", "-r", "-z", "--name-only", &untracked, "--"],
+        None,
+        None,
+    )?;
+    if listed.ok() {
+        conflicts.extend(records(&listed.stdout).map(|r| String::from_utf8_lossy(r).into_owned()));
+    }
+    conflicts.sort();
+    conflicts.dedup();
+    Ok(Popped::Kept { conflicts })
+}
+
+/// Drops the stash `sha`, only while it is still the newest one (`git stash drop`); whether it was dropped.
+pub fn stash_drop(repo: &Repo, sha: &str) -> Result<bool, GitError> {
+    let git = &repo.tree.git;
+    if stash_top(git)?.as_deref() != Some(sha) {
+        return Ok(false);
+    }
+    Ok(git
+        .guarded_output(&["stash", "drop", "--quiet"], None, None)?
+        .ok())
 }
 
 fn local_changes(repo: &Repo, changed: &[String], command: &str) -> ErrorBody {
@@ -483,6 +601,11 @@ pub mod terminal {
 
     pub fn switch(folder: &str, name: &str) -> String {
         format!("cd {folder} && git switch {}", shell_word(name))
+    }
+
+    /// After a stash that did not all come back: where the person sees the conflicts and the stash.
+    pub fn status(folder: &str) -> String {
+        format!("cd {folder} && git status")
     }
 
     pub fn track(folder: &str, name: &str, remote_branch: &str) -> String {

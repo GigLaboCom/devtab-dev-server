@@ -594,7 +594,8 @@ pub const METHODS: &[MethodInfo] = &[
         scope: Scope::MineProject,
         summary: "Switches to a local branch, or to a remote's branch through a local branch that tracks it (made \
                   when there is none), when nothing on disk the switch would overwrite is changed (so no \"before\" \
-                  copies: every file it writes is committed); runs no hook; never stashes.",
+                  copies: every file it writes is committed), or with `mode` after moving those changes aside — a \
+                  stash of exactly them, put back (`smart`) or dropped (`force`), copies first; runs no hook.",
         params: || schema_for!(CheckoutParams),
         result: || schema_for!(CheckedOut),
         stream: None,
@@ -1382,6 +1383,25 @@ fn branches_section(s: &mut String) {
          (a copy would add nothing, and copying thousands of files took tens of seconds). A branch checked out \
          in another working tree is `worktree`. The answer gives the branch, its upstream, `ahead` and `behind` \
          after the switch, the number of files changed and the new HEAD.\n\n\
+         **Smart and Force Checkout** (D76). After a refusal with `local-changes` the page offers the person a \
+         choice, as IntelliJ does, and calls again with `mode`; without a mode nothing is ever stashed or \
+         discarded. Every other check stays: a secret by its name, a filter or too many files are refused as \
+         without a mode, before anything is touched. With a mode, the files in the way (changed, staged, new, \
+         ignored or deleted) first get a \"before\" copy each (`Before checkout`; \"nothing was there\" for one \
+         deleted on disk), all of them one group of the local history named `Before switching <branch> → <branch>`; \
+         then the companion's guarded git stashes exactly those files (`git stash push --all` with their paths; \
+         the person's other changes and stashes are not touched) and switches. `smart` then puts the stash back \
+         (`git stash pop`): when it all comes back the stash is gone (`restored: true`); when it does not — a \
+         conflict, left with git's conflict markers and unmerged in the index as a terminal's `git stash pop` \
+         leaves it, or a new or ignored file the new branch has too — the stash stays, and the answer names the \
+         files (`conflicts`, at most 100, and `conflictsOutside`), the stash's commit (`stash`) and `command` (`cd \
+         … && git status`); after resolving, `git stash drop` removes the stash. `force` drops the stash: the \
+         changes are discarded and stay in the local history — unless a copy could not keep a file's content (a \
+         binary file, one above `limits.maxTextBytes`, a file outside the project), then the stash stays and \
+         `stash` names it. A switch git refuses after the stash puts the stash back. `changes` in the answer says \
+         all of it: `mode`, the files in the way (`paths`, `outside`), `group` and `groupTimeMs` of the copies, \
+         `restored`, `stash`, `conflicts`, `command`; the journal gets the mode, how many files were in the way, \
+         whether they came back and whether a stash stayed — never a name or a path.\n\n\
          **`git.createBranch`** makes a branch at `from` — `HEAD` or a commit's id, a branch named by its commit from \
          `git.refs` so that the new branch tracks nothing — and with `checkout` switches to it as `git.checkout` \
          does. A name taken is `exists`; a name that is a folder of existing branches, or under an existing branch, \
@@ -1410,7 +1430,8 @@ fn history_section(s: &mut String) {
          kept only while the project is open, at most 500 paths of one batch of file events, five working days and \
          512 MiB per project. `companion`: the companion's own copies of what the server does not keep — `Before \
          save`, `Before edit`, `Before rename`, `Before delete`, `Before create`, `Before rollback`, `Before restore` \
-         (the bytes before each write from the page; `Before create` without content); `Uncommitted when added` and \
+         (the bytes before each write from the page; `Before create` without content); `Before checkout` (the files \
+         a switch with `mode` moved out of its way, see Branches); `Uncommitted when added` and \
          `Uncommitted when made writable` (the files with uncommitted changes when the project was added or made \
          writable); `Changed while away` and `Deleted while away` (what changed while the companion was not \
          running, found when it started again); `External change` (what the server left out: a batch of more than \
@@ -1425,7 +1446,10 @@ fn history_section(s: &mut String) {
          `history.content`, `diff.sides` and `history.restore` give its text (`too-large` above \
          `limits.maxTextBytes`); when false they answer `not-found` — a moment the companion noted without a text \
          (`Before create`, `Deleted while away`, a write's `Before …` of a binary file or of one above the text \
-         limit), or a commit that does not hold the file (the commit that deleted it). One rule decides both. `history.content` of a companion copy has `\\n` line ends; a copy \
+         limit), or a commit that does not hold the file (the commit that deleted it). One rule decides both. \
+         `group` takes the companion's points of one action together (D75), named as the history shows it — \
+         `Before switching init → main` for the copies of a switch with `mode` — with the same `timeMs` on each; it is \
+         absent on a point of its own, and on the server's points and the commits. `history.content` of a companion copy has `\\n` line ends; a copy \
          that is not UTF-8 reads as `windows-1252`. `history.project` is newest first, at most \
          `limits.maxHistoryPage` points a page; `next` is the cursor of the next page (stable while new points \
          arrive); `since` keeps points at or after a time; `deleted` lists every file that is gone and has a point \
@@ -1892,6 +1916,11 @@ mod tests {
                 if ["git.checkout", "git.createBranch", "git.deleteBranch"].contains(&m.name)
                     && name == "name"
                 {
+                    continue;
+                }
+                // The `mode` of `git.checkout` is how changes in a switch's way are moved aside (`smart` or
+                // `force`, D76), an enumeration that names no folder and no class.
+                if m.name == "git.checkout" && name == "mode" {
                     continue;
                 }
                 for word in ["location", "trust", "mode", "name", "folder", "writable"] {
