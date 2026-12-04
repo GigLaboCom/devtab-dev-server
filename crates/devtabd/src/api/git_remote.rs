@@ -7,25 +7,23 @@
 //! permission of its own; then the guarded git with the person's credentials (`git::fetch`), its output redacted.
 //!
 //! `git.pull`, in this order: the parameters; the write rate; the project's single git turn and the one write at a
-//! time; the plan (`git::pull::plan`: `pull-unavailable` with its reason); room for the "before" copies; a "before"
-//! copy of every file of the project the fast-forward writes; the fast-forward. git runs at the top of the working
-//! tree (`git::pull::Tree`): a project inside a larger repository is checked by the repository's paths and copied
-//! and told by its own.
+//! time; the plan (`git::pull::plan`: `pull-unavailable` with its reason, `local-changes` for any file it would
+//! write that has anything uncommitted); room on disk; the fast-forward. No "before" copies: every file it writes
+//! or deletes is a committed version git keeps. git runs at the top of the working tree (`git::pull::Tree`): a
+//! project inside a larger repository is checked by the repository's paths and told by its own.
 //!
 //! Both tell the connections subscribed to the project `project.changed` (no data) after their answer: what
 //! `project.state` says changed. The journal gets the remote's name, `behind` and `received`, or the numbers of
 //! commits and files — never a path, an address or an output.
 
 use super::conn::Cancel;
-use super::files_write::{admit, record_file, store_failed};
+use super::files_write::admit;
 use super::{Call, invalid_field, params, to_value};
 use crate::changes::shell_word;
 use crate::git::fetch::{self, Choose};
 use crate::git::pull::{self, PullError};
 use crate::git::redact::{self, redact};
 use crate::git::{GitError, allow, push};
-use crate::policy::paths;
-use crate::snapshots::store::Before;
 use crate::state::{ProjectCtx, lock};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::events::ProjectChanged;
@@ -275,38 +273,9 @@ pub fn pull(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             });
         }
     };
+    // No "before" copies: the plan refuses a pull that would write or delete a file with anything uncommitted, so
+    // every file it writes or deletes is HEAD's version, kept by git in the commit the pull leaves.
     admit(call, project)?;
-    let now = sup.clock.now_ms();
-    for repo_path in &plan.paths {
-        // A file outside the project, or a path the API could not name, has no "before" copy (git still writes it).
-        let Some(path) = tree.project_path(repo_path) else {
-            continue;
-        };
-        let path = path.as_str();
-        if paths::parse(path, &sup.limits).is_err() {
-            continue;
-        }
-        let full = project.root.join(path);
-        match std::fs::symlink_metadata(&full) {
-            Ok(meta) if meta.file_type().is_file() => {
-                let abs = devtab_server_client::AbsPath::new(full).ok_or_else(paths::not_found)?;
-                record_file(call, project, path, &abs, "Before pull", now)?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                sup.snapshots
-                    .record(
-                        &project.id,
-                        path,
-                        "Before pull",
-                        call.rule.name,
-                        &Before::Nothing,
-                        now,
-                    )
-                    .map_err(|_| store_failed(call))?;
-            }
-            _ => {}
-        }
-    }
     pull::forward(&tree, &plan, &folder).map_err(|e| pull_error(call, e))?;
     let head = tree
         .git

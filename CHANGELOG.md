@@ -676,3 +676,7 @@
   confirmation shows. A relative `core.hooksPath` is taken from the top of the working tree, as git takes it, also
   for the hooks the commit's answer names and for a failed push's `pre-push`. The hooks and `core.hooksPath` of a
   project that is a linked worktree are now read from its main repository's git folder.
+- Changed: `git.checkout`, `git.createBranch` with `checkout` and `git.pull` keep no "before" copies ("Before
+  checkout", "Before pull"). They go only when every file they write or delete is HEAD's version on disk and in the
+  index, which git keeps in the commit they leave; copying each of them added nothing and made a switch of 2456 files
+  take 41 s.

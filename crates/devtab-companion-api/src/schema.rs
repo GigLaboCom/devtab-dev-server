@@ -583,8 +583,8 @@ pub const METHODS: &[MethodInfo] = &[
         name: "git.pull",
         scope: Scope::MineProject,
         summary: "Fast-forwards the current branch to its upstream as of the last fetch, when the branch has no \
-                  commits of its own and nothing on disk would be overwritten; a \"before\" copy of every file it \
-                  changes first; runs no hook; never merges or rebases. No network.",
+                  commits of its own and nothing on disk would be overwritten (so no \"before\" copies: every file it \
+                  writes is committed); runs no hook; never merges or rebases. No network.",
         params: || schema_for!(ProjectParams),
         result: || schema_for!(Pulled),
         stream: None,
@@ -593,8 +593,8 @@ pub const METHODS: &[MethodInfo] = &[
         name: "git.checkout",
         scope: Scope::MineProject,
         summary: "Switches to a local branch, or to a remote's branch through a local branch that tracks it (made \
-                  when there is none), when nothing on disk the switch would overwrite is changed; a \"before\" copy \
-                  of every file it changes first; runs no hook; never stashes.",
+                  when there is none), when nothing on disk the switch would overwrite is changed (so no \"before\" \
+                  copies: every file it writes is committed); runs no hook; never stashes.",
         params: || schema_for!(CheckoutParams),
         result: || schema_for!(CheckedOut),
         stream: None,
@@ -1334,11 +1334,11 @@ fn fetch_section(s: &mut String) {
          (`secret`: the page never writes one), more files come than \
          `limits.maxGitPaths` (`too-many-files`), or a file the fast-forward would write is not HEAD's version on \
          disk — changed, staged, new, ignored or deleted (`local-changes`, `paths` naming at most 100 of the \
-         project's, `outside` counting the others). Up to date is not an error: `pulled: 0`. Before it writes, the \
-         companion keeps a \"before\" copy (\"Before pull\") of every file of the project it will change or \
-         delete, as for every write. In a project inside a larger repository the fast-forward moves the whole \
-         working tree, as in a terminal: the checks cover every file it writes, files outside the project are \
-         counted and never named, and only the project's files get a copy. The fast-forward is `git merge --ff-only` of the \
+         project's, `outside` counting the others). Up to date is not an error: `pulled: 0`. It keeps no \"before\" \
+         copies: every file it writes or deletes is HEAD's version, which git keeps in the commit the pull leaves (a \
+         copy would add nothing, and copying thousands of files took tens of seconds). In a project inside a larger \
+         repository the fast-forward moves the whole working tree, as in a terminal: the checks cover every file it \
+         writes, files outside the project are counted and never named. The fast-forward is `git merge --ff-only` of the \
          upstream's commit with the guarded git: no hook runs (`post-merge`, `post-checkout`), no signature is \
          verified, no stash is made. The answer counts the commits and files and gives the new HEAD; \
          `project.changed` with no data follows, and `git.changed` and `files.changed` as for any change on disk.\n\n\
@@ -1377,8 +1377,9 @@ fn branches_section(s: &mut String) {
          none a secret by its name (`secret`) or going through a filter of the repository (`filter`), and each file \
          the switch writes or deletes still HEAD's version on disk and in the index (`local-changes`, with `paths` \
          of the project's naming at most 100 and `outside` counting those outside the project); changes to other \
-         files go along to the new branch, as in a terminal, and nothing is stashed. Then it keeps a \"before\" copy \
-         (\"Before checkout\") of every file of the project the switch will change or delete. A branch checked out \
+         files go along to the new branch, as in a terminal, and nothing is stashed. It keeps no \"before\" copies: \
+         every file the switch writes or deletes is HEAD's version, which git keeps in the commit the switch leaves \
+         (a copy would add nothing, and copying thousands of files took tens of seconds). A branch checked out \
          in another working tree is `worktree`. The answer gives the branch, its upstream, `ahead` and `behind` \
          after the switch, the number of files changed and the new HEAD.\n\n\
          **`git.createBranch`** makes a branch at `from` — `HEAD` or a commit's id, a branch named by its commit from \

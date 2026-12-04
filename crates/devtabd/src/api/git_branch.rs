@@ -6,20 +6,18 @@
 //! field); the write rate; the project's single git turn and the one write at a time; no merge, rebase, cherry-pick
 //! or revert in progress (but making a branch without checking it out); the branches as they are (`for-each-ref`)
 //! and what the call needs of them (`branch-unavailable` with its reason); for a switch, its plan
-//! (`git::branch::plan_switch`), room for the "before" copies and a "before" copy ("Before checkout") of every
-//! file of the project it writes or deletes; then git.
+//! (`git::branch::plan_switch`, which refuses to write or delete a file with anything uncommitted) and room on
+//! disk; then git. No "before" copies: every file a switch writes or deletes is a committed version git keeps.
 //!
 //! After a change, `project.changed` with no data goes to the connections subscribed to the project. The journal
 //! gets whether a branch was made and how many files changed, or how many commits a deleted branch had that the
 //! current one did not — never a branch's name or a path.
 
-use super::files_write::{admit, record_file, store_failed};
+use super::files_write::admit;
 use super::git_remote::{folder, git_error, tell_changed};
 use super::{Call, invalid_field, params, to_value};
 use crate::git::branch::{self, BranchError, Repo, terminal};
 use crate::git::{Git, operation_in_progress};
-use crate::policy::paths;
-use crate::snapshots::store::Before;
 use crate::state::{ProjectCtx, lock};
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::methods::{
@@ -28,9 +26,6 @@ use devtab_companion_api::methods::{
 };
 use devtab_server_client::commands::Rev;
 use serde_json::{Value, json};
-
-/// The label of the "before" copies of a switch.
-const BEFORE: &str = "Before checkout";
 
 /// `invalid-params` naming `field` when `name` is not a branch's name.
 fn check_name(field: &str, name: &str) -> Result<(), ErrorBody> {
@@ -87,8 +82,12 @@ fn head(call: &Call, repo: &Repo) -> Result<Option<String>, ErrorBody> {
         .map_err(|e| git_error(call, &e, "read HEAD"))
 }
 
-/// A switch from `old` to `new`: its plan, the "before" copies of the project's files it writes or deletes, then
-/// `args`. The number of files it changed.
+/// A switch from `old` to `new`: its plan, then `args`. The number of files it changed.
+///
+/// No "before" copies: the plan refuses a switch that would write or delete a file with anything uncommitted
+/// (`local-changes`: changed, staged, new, ignored or deleted), so every file it writes or deletes is HEAD's version
+/// on disk and in the index — git keeps it in the commit the switch leaves, and a copy would add nothing (a switch
+/// of thousands of files took tens of seconds copying them). git checks the working tree once more as it writes.
 fn switch(
     call: &Call,
     project: &ProjectCtx,
@@ -111,53 +110,9 @@ fn switch(
     .map_err(|e| branch_error(call, e))?;
     if !changed.is_empty() {
         admit(call, project)?;
-        keep_before(call, project, repo, &changed)?;
     }
     branch::run(repo, args, command).map_err(|e| branch_error(call, e))?;
     Ok(u32::try_from(changed.len()).unwrap_or(u32::MAX))
-}
-
-/// A "before" copy of every file of the project among `changed` (paths of the repository): its bytes, or "nothing
-/// was there" for a file the switch makes.
-fn keep_before(
-    call: &Call,
-    project: &ProjectCtx,
-    repo: &Repo,
-    changed: &[String],
-) -> Result<(), ErrorBody> {
-    let sup = &call.sup;
-    let now = sup.clock.now_ms();
-    for path in changed {
-        // Files outside the project, and paths the API could not name, have no "before" copy (git still writes them).
-        let Some(rel) = repo.tree.project_path(path) else {
-            continue;
-        };
-        let rel = rel.as_str();
-        if paths::parse(rel, &sup.limits).is_err() {
-            continue;
-        }
-        let full = project.root.join(rel);
-        match std::fs::symlink_metadata(&full) {
-            Ok(meta) if meta.file_type().is_file() => {
-                let abs = devtab_server_client::AbsPath::new(full).ok_or_else(paths::not_found)?;
-                record_file(call, project, rel, &abs, BEFORE, now)?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                sup.snapshots
-                    .record(
-                        &project.id,
-                        rel,
-                        BEFORE,
-                        call.rule.name,
-                        &Before::Nothing,
-                        now,
-                    )
-                    .map_err(|_| store_failed(call))?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 /// `git.checkout`.

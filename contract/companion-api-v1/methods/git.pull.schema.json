@@ -56,5 +56,5 @@
     "type": "object"
   },
   "scope": "mine",
-  "summary": "Fast-forwards the current branch to its upstream as of the last fetch, when the branch has no commits of its own and nothing on disk would be overwritten; a \"before\" copy of every file it changes first; runs no hook; never merges or rebases. No network."
+  "summary": "Fast-forwards the current branch to its upstream as of the last fetch, when the branch has no commits of its own and nothing on disk would be overwritten (so no \"before\" copies: every file it writes is committed); runs no hook; never merges or rebases. No network."
 }

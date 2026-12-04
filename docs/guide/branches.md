@@ -29,8 +29,8 @@ Your uncommitted changes to files the switch does not touch go along to the new 
 is ever stashed: when a file the switch would write or delete is changed, staged, new, ignored or deleted on disk,
 the switch changes nothing and the page names the files (up to 100; files outside the project, when the project is a
 folder of a larger repository, are counted). Commit or discard them, then switch again — or switch in your terminal.
-Before it writes, the companion keeps a copy of every file of the project the switch changes or deletes ("Before
-checkout" in the [local history](history.md)), as before every write.
+The switch keeps no copies in the [local history](history.md): it goes only when every file it writes or deletes
+is the committed version, which git keeps in the commit you leave.
 
 ## Making, renaming and deleting a branch
 

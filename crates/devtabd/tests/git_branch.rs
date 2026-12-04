@@ -115,6 +115,14 @@ fn rename(h: &Harness, from: &str, to: &str) -> ServerFrame {
     )
 }
 
+/// No copy was taken by a branch call: neither a "Before checkout" nor any point of `git.checkout` or
+/// `git.createBranch` (points of the history's own top-up may come and go).
+fn no_switch_copies(h: &Harness) -> bool {
+    !h.sup.snapshots.points(PROJECT).iter().any(|p| {
+        p.label == "Before checkout" || p.method == "git.checkout" || p.method == "git.createBranch"
+    })
+}
+
 fn rev(dir: &Path, what: &str) -> Option<String> {
     let out = plain_git(dir, &["rev-parse", "--verify", "-q", what]);
     out.status
@@ -250,24 +258,8 @@ fn a_branch_is_made_switched_to_renamed_deleted_and_made_again() {
     );
     assert!(h.root.join("src/new.txt").exists());
     assert!(!h.root.join("gone.txt").exists());
-    // A copy before each file it wrote, "nothing was there" for the new one.
-    let points = h.sup.snapshots.points(PROJECT);
-    let readme = points
-        .iter()
-        .find(|p| p.path == "docs/readme.md" && p.label == "Before checkout")
-        .unwrap();
-    assert_eq!(
-        h.sup
-            .snapshots
-            .content(PROJECT, readme.sha256.as_deref().unwrap())
-            .unwrap(),
-        old_readme.as_bytes()
-    );
-    assert!(
-        points
-            .iter()
-            .any(|p| p.path == "menu.txt" && p.label == "Before checkout")
-    );
+    // No copy of what it wrote: each was a committed version (the person's changes it carried along are not touched).
+    assert!(no_switch_copies(&h));
     // The branch already checked out: nothing to do.
     let again = result(checkout(&h, "feature/menu"));
     assert_eq!(again["files"], 0);
@@ -335,6 +327,50 @@ fn a_branch_is_made_switched_to_renamed_deleted_and_made_again() {
     }
     assert!(lines.iter().any(|l| l.contains("\"unmerged\":1")));
     assert!(lines.iter().any(|l| l.contains("\"checkedOut\":true")));
+}
+
+#[test]
+fn a_switch_of_a_clean_working_tree_keeps_no_copies() {
+    let h = mine("br-clean");
+    // Nothing uncommitted (the ignored build output is not a file of either branch).
+    git_ok(&h.root, &["stash", "-q", "--include-untracked"]);
+    assert_eq!(
+        git_ok(&h.root, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+    let main = rev(&h.root, "HEAD").unwrap();
+    let tip = commit_on(
+        &h.root,
+        "wide",
+        "Changes, adds and deletes",
+        &[
+            ("docs/readme.md", Some("# Readme\n\nOn the branch.\n")),
+            ("src/app.txt", Some("their app\n")),
+            ("added/one.txt", Some("one\n")),
+            ("added/two.txt", Some("two\n")),
+            ("gone.txt", None),
+        ],
+    );
+    let switched = result(checkout(&h, "wide"));
+    assert_eq!(switched["files"], 5);
+    assert_eq!(switched["headSha"], tip.as_str());
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("src/app.txt")).unwrap(),
+        "their app\n"
+    );
+    assert!(h.root.join("added/two.txt").exists());
+    assert!(!h.root.join("gone.txt").exists());
+    assert!(no_switch_copies(&h), "a clean switch took copies");
+    // Back, and made and checked out at once: no copies either.
+    assert_eq!(result(checkout(&h, "main"))["files"], 5);
+    assert!(
+        !h.root.join("added").exists(),
+        "git removes the emptied folder"
+    );
+    let made = result(create(&h, "wide2", Some(&tip), true));
+    assert_eq!(made["files"], 5);
+    assert_eq!(result(checkout(&h, "main"))["headSha"], main.as_str());
+    assert!(no_switch_copies(&h), "a clean switch took copies");
 }
 
 #[test]
@@ -624,7 +660,7 @@ fn a_project_inside_a_larger_repository_names_its_own_files_and_counts_the_other
     assert_eq!(r, "branch-unavailable:local-changes");
     assert_eq!(data["paths"], json!([]));
     assert_eq!(data["outside"], 1);
-    // With the change outside put away, the switch goes; the copy names the project's own path.
+    // With the change outside put away, the switch goes, with no copies (what it writes is committed).
     git_ok(&top, &["stash", "-q"]);
     let switched = result(checkout(&h, "wide"));
     assert_eq!(switched["files"], 2);
@@ -632,15 +668,7 @@ fn a_project_inside_a_larger_repository_names_its_own_files_and_counts_the_other
         std::fs::read_to_string(top.join("docs/readme.md")).unwrap(),
         "wide readme\n"
     );
-    let points = h.sup.snapshots.points(PROJECT);
-    assert!(
-        points
-            .iter()
-            .any(|p| p.path == "readme.md" && p.label == "Before checkout"),
-        "{:?}",
-        points.iter().map(|p| &p.path).collect::<Vec<_>>()
-    );
-    assert!(!points.iter().any(|p| p.path.contains("app.txt")));
+    assert!(no_switch_copies(&h));
 }
 
 #[test]

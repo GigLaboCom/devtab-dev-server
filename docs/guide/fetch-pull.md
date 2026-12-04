@@ -35,12 +35,12 @@ the repository's own `.git` above the project.
 Pull moves your branch to what the last fetch brought — `git merge --ff-only`, without the network. It is offered
 only when your branch has no commits of its own that the remote lacks; merging, rebasing and conflicts stay in your
 terminal. It runs no hook (`post-merge`, `post-checkout`) and no filter, verifies no signature and makes no stash.
-Before it writes, the companion keeps a copy of every file it changes or deletes ("Before pull" in the local
-history), as before every write.
+It keeps no copies of the files it writes: Pull goes only when each of them is the committed version, which git
+keeps in the commit you were on.
 
 When the project is a folder inside a larger repository, Pull moves the whole working tree, as `git pull` in a
 terminal does: the checks below cover every file it writes, also outside the project. The page names only the
-project's files and counts the others; only the project's files get a copy.
+project's files and counts the others.
 
 Pull changes nothing, and names the pull to run in your terminal, when:
 
