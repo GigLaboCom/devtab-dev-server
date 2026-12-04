@@ -1198,9 +1198,12 @@ fn fetch_section(s: &mut String) {
          incoming file goes through a filter of the repository such as Git LFS (`filter`) or is a secret by its name \
          (`secret`: the page never writes one), more files come than \
          `limits.maxGitPaths` (`too-many-files`), or a file the fast-forward would write is not HEAD's version on \
-         disk — changed, staged, new, ignored or deleted (`local-changes`, `paths` naming at most 100). Up to date is \
-         not an error: `pulled: 0`. Before it writes, the companion keeps a \"before\" copy (\"Before pull\") of \
-         every file it will change or delete, as for every write. The fast-forward is `git merge --ff-only` of the \
+         disk — changed, staged, new, ignored or deleted (`local-changes`, `paths` naming at most 100 of the \
+         project's, `outside` counting the others). Up to date is not an error: `pulled: 0`. Before it writes, the \
+         companion keeps a \"before\" copy (\"Before pull\") of every file of the project it will change or \
+         delete, as for every write. In a project inside a larger repository the fast-forward moves the whole \
+         working tree, as in a terminal: the checks cover every file it writes, files outside the project are \
+         counted and never named, and only the project's files get a copy. The fast-forward is `git merge --ff-only` of the \
          upstream's commit with the guarded git: no hook runs (`post-merge`, `post-checkout`), no signature is \
          verified, no stash is made. The answer counts the commits and files and gives the new HEAD; \
          `project.changed` with no data follows, and `git.changed` and `files.changed` as for any change on disk.\n\n\

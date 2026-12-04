@@ -342,6 +342,15 @@ impl Git {
         run::run(&self.program, &spec, &mut |_| {}).map_err(|_| GitError::Start)
     }
 
+    /// The same git with another working directory (the top of the working tree, for paths of the repository).
+    #[must_use]
+    pub fn at(&self, root: PathBuf) -> Self {
+        Self {
+            root,
+            ..self.clone()
+        }
+    }
+
     /// `rev-parse --verify -q HEAD^{commit}`: the commit HEAD names, `None` on an unborn branch.
     pub fn head(&self) -> Result<Option<String>, GitError> {
         let out = self.guarded_output(

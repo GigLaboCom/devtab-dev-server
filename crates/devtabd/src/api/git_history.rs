@@ -81,17 +81,7 @@ fn needs_repo(call: &Call) -> Result<Repo, ErrorBody> {
 /// A path of the repository (`a/b.txt`, as git names it) as the project's, or `None` outside the project.
 fn project_rel(call: &Call, repo: &Repo, repo_path: &str) -> Option<String> {
     let project = call.project().ok()?;
-    if repo_path.is_empty() || repo_path.starts_with('/') || repo_path.contains('\\') {
-        return None;
-    }
-    let mut abs = repo.root.clone();
-    for segment in repo_path.split('/') {
-        if matches!(segment, "" | "." | "..") {
-            return None;
-        }
-        abs.push(segment);
-    }
-    paths::server_path_to_rel(&project.root, abs.to_str()?)
+    paths::repo_path_to_rel(&repo.root, &project.root, repo_path)
 }
 
 /// The project's path as text joined to its root: for what is read from git's objects, never from the disk.

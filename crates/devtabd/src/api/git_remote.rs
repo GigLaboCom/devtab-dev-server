@@ -8,7 +8,9 @@
 //!
 //! `git.pull`, in this order: the parameters; the write rate; the project's single git turn and the one write at a
 //! time; the plan (`git::pull::plan`: `pull-unavailable` with its reason); room for the "before" copies; a "before"
-//! copy of every file the fast-forward writes; the fast-forward.
+//! copy of every file of the project the fast-forward writes; the fast-forward. git runs at the top of the working
+//! tree (`git::pull::Tree`): a project inside a larger repository is checked by the repository's paths and copied
+//! and told by its own.
 //!
 //! Both tell the connections subscribed to the project `project.changed` (no data) after their answer: what
 //! `project.state` says changed. The journal gets the remote's name, `behind` and `received`, or the numbers of
@@ -245,14 +247,20 @@ pub fn pull(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let _turn = sup.git_turn(&project.id)?;
     let _one = lock(&sup.write_lock);
     let (git, _) = sup.git_for(project)?;
-    let git_dir = git
+    let tree = pull::Tree::open(&git).map_err(|e| git_error(call, &e, "read the repository"))?;
+    let git_dir = tree
+        .git
         .git_dir()
         .map_err(|e| git_error(call, &e, "read the repository"))?;
     let folder = folder(call, project);
     let secrets = sup.secret_names();
-    let plan = match pull::plan(&git, &git_dir, &folder, sup.limits.max_git_paths, &|name| {
-        secrets.is_secret(name)
-    })
+    let plan = match pull::plan(
+        &tree,
+        &git_dir,
+        &folder,
+        sup.limits.max_git_paths,
+        &|name| secrets.is_secret(name),
+    )
     .map_err(|e| pull_error(call, e))?
     {
         Ok(plan) => plan,
@@ -269,8 +277,12 @@ pub fn pull(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     };
     admit(call, project)?;
     let now = sup.clock.now_ms();
-    for path in &plan.paths {
-        // A path the API could not name has no "before" copy (git still writes it).
+    for repo_path in &plan.paths {
+        // A file outside the project, or a path the API could not name, has no "before" copy (git still writes it).
+        let Some(path) = tree.project_path(repo_path) else {
+            continue;
+        };
+        let path = path.as_str();
         if paths::parse(path, &sup.limits).is_err() {
             continue;
         }
@@ -295,8 +307,9 @@ pub fn pull(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             _ => {}
         }
     }
-    pull::forward(&git, &plan, &folder).map_err(|e| pull_error(call, e))?;
-    let head = git
+    pull::forward(&tree, &plan, &folder).map_err(|e| pull_error(call, e))?;
+    let head = tree
+        .git
         .head()
         .ok()
         .flatten()
