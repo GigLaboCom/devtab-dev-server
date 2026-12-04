@@ -52,7 +52,7 @@
             "type": "boolean"
           },
           "ignored": {
-            "description": "Ignored by git (shown dimmed).",
+            "description": "Ignored by git (shown dimmed). Also a folder that holds nothing but ignored files, two levels down (as `git\nstatus --ignored` shows it): a package's folder left with only `node_modules` after a switch to a branch\nwithout the package.",
             "type": "boolean"
           },
           "kind": {

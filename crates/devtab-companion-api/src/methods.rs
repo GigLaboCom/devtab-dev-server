@@ -239,7 +239,9 @@ pub struct TreeEntry {
     pub kind: EntryKind,
     pub size: u64,
     pub mtime_ms: f64,
-    /// Ignored by git (shown dimmed).
+    /// Ignored by git (shown dimmed). Also a folder that holds nothing but ignored files, two levels down (as `git
+    /// status --ignored` shows it): a package's folder left with only `node_modules` after a switch to a branch
+    /// without the package.
     pub ignored: bool,
     pub hidden: bool,
     pub link: Option<LinkKind>,

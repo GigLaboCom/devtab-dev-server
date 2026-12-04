@@ -1,6 +1,8 @@
 //! `tree.list` (§4.6): one folder's entries through `fs_read_dir`. `.git` in any spelling is left out; a symlink
 //! is a leaf marked `inside` or `outside` (out of the project, into `.git`, or nowhere) and never followed here;
-//! secrets and files that run code are marked.
+//! secrets and files that run code are marked. A folder that holds nothing but ignored files is marked ignored, as
+//! `git status --ignored` shows it: a package's folder left with only its `node_modules` after a switch to a branch
+//! without the package is not shown as part of the branch.
 
 use super::{Call, internal, params, to_value};
 use crate::policy::fold::is_git;
@@ -30,6 +32,7 @@ pub fn list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let mut out = Vec::new();
     let mut skipped = 0u32;
     let mut truncated = false;
+    let mut budget = ONLY_IGNORED_READS;
     for e in entries {
         if is_git(&e.name) {
             continue;
@@ -74,12 +77,17 @@ pub fn list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         } else {
             format!("{}/{}", resolved.canonical_rel, e.name)
         };
+        let ignored = e.ignored
+            || (kind == EntryKind::Dir
+                && AbsPath::new(full.clone()).is_some_and(|abs| {
+                    holds_only_ignored(call, &abs, ONLY_IGNORED_DEPTH, &mut budget)
+                }));
         out.push(TreeEntry {
             path: rel.join(&e.name),
             kind,
             size: e.size,
             mtime_ms: e.mtime_ms,
-            ignored: e.ignored,
+            ignored,
             hidden: e.hidden,
             link,
             protected: rules.marked(&canonical_child).is_some(),
@@ -91,6 +99,41 @@ pub fn list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         entries: out,
         truncated,
         skipped_names: skipped,
+    })
+}
+
+/// Folders read in one `tree.list` to find the ones that hold nothing but ignored files; past it, a folder is shown
+/// as the server says.
+const ONLY_IGNORED_READS: u32 = 256;
+/// How deep below a listed folder those reads go (0: only its own entries).
+const ONLY_IGNORED_DEPTH: u8 = 2;
+
+/// Whether the folder `dir` holds something and all of it is ignored by git — files, folders, or folders that hold
+/// only ignored things, `depth` levels down. A symlink, a nested repository (`.git`), anything the server would
+/// not list, or the end of `budget` counts as not ignored.
+fn holds_only_ignored(call: &Call, dir: &AbsPath, depth: u8, budget: &mut u32) -> bool {
+    if *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    let Ok(entries) = call.invoke_as::<Vec<DirEntry>>(&Command::FsReadDir { path: dir.clone() })
+    else {
+        return false;
+    };
+    if entries.is_empty() {
+        return false;
+    }
+    entries.iter().all(|e| {
+        if is_git(&e.name) {
+            return false;
+        }
+        if e.ignored {
+            return true;
+        }
+        depth > 0
+            && e.kind == "dir"
+            && AbsPath::new(dir.as_path().join(&e.name))
+                .is_some_and(|sub| holds_only_ignored(call, &sub, depth - 1, budget))
     })
 }
 

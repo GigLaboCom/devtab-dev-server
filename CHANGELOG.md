@@ -682,3 +682,7 @@
   take 41 s. Their checks also run git fewer times: the filter attributes in one run each (paths on standard input),
   the paths of `status` in batches of up to 16 000 bytes instead of 200 paths. The switch of 2456 files now takes
   about 1.3 s.
+- Changed: `tree.list` marks a folder that holds nothing but ignored files (two levels down) as `ignored`, as `git
+  status --ignored` shows it: after a switch to a branch without a package, its folder stays on disk with only its
+  `node_modules` and looked like part of the branch. The listing itself was already the new branch's at once: the
+  server reads the disk for every `tree.list`, it keeps no tree of its own to bring up to date.
