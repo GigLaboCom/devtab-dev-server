@@ -345,7 +345,7 @@ D73: the page's menu of branches switches, makes, renames and deletes local bran
   ignored or deleted — git itself would overwrite an ignored file). Changes to other files go along, as in a terminal;
   nothing is stashed, nothing is forced (`--force`, `--discard-changes`, `--merge` are never built). No "before"
   copies: every file it writes or deletes is HEAD's version, kept by git. Only when the person chose Smart or Force
-  Checkout on the page (`mode`, D76) are the files in the way moved aside: a "before" copy of each first, then a
+  Checkout on the page (`mode`, D78) are the files in the way moved aside: a "before" copy of each first, then a
   stash of exactly those paths by the guarded git (no hook, no filter: a filter or a secret among them is refused
   as without a mode), the switch, and the stash put back (`smart`; what cannot come back stays in the stash) or
   dropped (`force`; kept when a copy could not hold a file's content). Nothing else is stashed or discarded. A project that is a folder

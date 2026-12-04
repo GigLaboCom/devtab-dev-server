@@ -686,11 +686,11 @@
   status --ignored` shows it: after a switch to a branch without a package, its folder stays on disk with only its
   `node_modules` and looked like part of the branch. The listing itself was already the new branch's at once: the
   server reads the disk for every `tree.list`, it keeps no tree of its own to bring up to date.
-- **Smart and Force Checkout** (D76). API (additive): `git.checkout` takes `mode` — `smart` or `force` — after a
+- **Smart and Force Checkout** (D78). API (additive): `git.checkout` takes `mode` — `smart` or `force` — after a
   refusal with `local-changes`: the files in the way get a "before" copy each (`Before checkout`), then a stash of
   exactly those files by the guarded git, the switch, and the stash put back (`smart`) or dropped (`force`). What
   `smart` cannot put back (a conflict, a new file the branch has too) stays in the stash, and the answer names the
   files and gives `git status` for a terminal; `force` keeps the stash when a copy could not hold a file's content.
   A secret, a filter or too many files are refused as without a mode. The answer's new `changes` says what happened.
-  Points of the local history get `group` (D75): the copies of one switch are one group, "Before switching init →
+  Points of the local history get `group` (D77): the copies of one switch are one group, "Before switching init →
   main", with one time.

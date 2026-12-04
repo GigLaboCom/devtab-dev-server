@@ -52,7 +52,7 @@ pub struct Point {
     pub kind: String,
     pub sha256: Option<String>,
     pub size: Option<u64>,
-    /// The action that took this point with others (D75), named as the history shows it (`Before switching init →
+    /// The action that took this point with others (D77), named as the history shows it (`Before switching init →
     /// main`): the points of one action have the same `group` and `time_ms`. Absent for a point of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -128,7 +128,7 @@ impl Store {
         self.record_in(project, path, label, method, before, now_ms, None)
     }
 
-    /// [`Store::record`] of a point of the action `group` (D75).
+    /// [`Store::record`] of a point of the action `group` (D77).
     // The point's whole description; a struct would only rename these.
     #[allow(clippy::too_many_arguments)]
     pub fn record_in(

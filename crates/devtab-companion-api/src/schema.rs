@@ -1383,7 +1383,7 @@ fn branches_section(s: &mut String) {
          (a copy would add nothing, and copying thousands of files took tens of seconds). A branch checked out \
          in another working tree is `worktree`. The answer gives the branch, its upstream, `ahead` and `behind` \
          after the switch, the number of files changed and the new HEAD.\n\n\
-         **Smart and Force Checkout** (D76). After a refusal with `local-changes` the page offers the person a \
+         **Smart and Force Checkout** (D78). After a refusal with `local-changes` the page offers the person a \
          choice, as IntelliJ does, and calls again with `mode`; without a mode nothing is ever stashed or \
          discarded. Every other check stays: a secret by its name, a filter or too many files are refused as \
          without a mode, before anything is touched. With a mode, the files in the way (changed, staged, new, \
@@ -1447,7 +1447,7 @@ fn history_section(s: &mut String) {
          `limits.maxTextBytes`); when false they answer `not-found` — a moment the companion noted without a text \
          (`Before create`, `Deleted while away`, a write's `Before …` of a binary file or of one above the text \
          limit), or a commit that does not hold the file (the commit that deleted it). One rule decides both. \
-         `group` takes the companion's points of one action together (D75), named as the history shows it — \
+         `group` takes the companion's points of one action together (D77), named as the history shows it — \
          `Before switching init → main` for the copies of a switch with `mode` — with the same `timeMs` on each; it is \
          absent on a point of its own, and on the server's points and the commits. `history.content` of a companion copy has `\\n` line ends; a copy \
          that is not UTF-8 reads as `windows-1252`. `history.project` is newest first, at most \
@@ -1919,7 +1919,7 @@ mod tests {
                     continue;
                 }
                 // The `mode` of `git.checkout` is how changes in a switch's way are moved aside (`smart` or
-                // `force`, D76), an enumeration that names no folder and no class.
+                // `force`, D78), an enumeration that names no folder and no class.
                 if m.name == "git.checkout" && name == "mode" {
                     continue;
                 }

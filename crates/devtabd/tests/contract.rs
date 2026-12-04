@@ -1150,7 +1150,7 @@ fn contract_vectors_of_every_method() {
                 .push(json!({"request": request, "response": neutral(normalise(response))}));
         }
         assert!(!root.join("side.txt").exists());
-        // Smart and Force Checkout (D76), on a branch of their own (`mode-base`, which holds `modes/a.txt`) so that
+        // Smart and Force Checkout (D78), on a branch of their own (`mode-base`, which holds `modes/a.txt`) so that
         // main and its files stay as they are: a change in the way refused without a mode, put back with `smart`,
         // discarded with `force`; then a change and a new file `smart` cannot put back (the stash kept). The
         // fixture's own changes go along with every switch, untouched. Back on main after, with no branch or stash.

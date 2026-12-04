@@ -1580,7 +1580,7 @@ pub struct HistoryPoint {
     /// deleted it). Both while the path stays as it was (a symlink there serves no point). Companions older than
     /// this field do not send it.
     pub content: bool,
-    /// The companion's points taken by one action together (D75), named as the history shows it: `Before switching
+    /// The companion's points taken by one action together (D77), named as the history shows it: `Before switching
     /// init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of
     /// one action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the
     /// commits'.
@@ -1627,7 +1627,7 @@ pub struct ProjectPoint {
     /// As `history.file`'s `content`: whether `history.content`, `diff.sides` and `history.restore` give the
     /// point's text (true) or answer `not-found` (false).
     pub content: bool,
-    /// The companion's points taken by one action together (D75), named as the history shows it: `Before switching
+    /// The companion's points taken by one action together (D77), named as the history shows it: `Before switching
     /// init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of
     /// one action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the
     /// commits'.
@@ -2157,12 +2157,12 @@ pub struct CheckoutParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// What to do with uncommitted changes to files the switch writes or deletes, as the person chose after a
-    /// refusal with `local-changes` (D76). Absent: refuse, as always.
+    /// refusal with `local-changes` (D78). Absent: refuse, as always.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<CheckoutMode>,
 }
 
-/// How `git.checkout` moves uncommitted changes out of a switch's way (D76, as Smart and Force Checkout of `IntelliJ`).
+/// How `git.checkout` moves uncommitted changes out of a switch's way (D78, as Smart and Force Checkout of `IntelliJ`).
 /// Either way the files in the way get copies first (one group of the local history), and a secret among them, a
 /// filter or too many files are refused as without a mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

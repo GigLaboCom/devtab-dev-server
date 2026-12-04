@@ -668,7 +668,7 @@ pub fn record_file(
     record_file_in(call, project, rel, abs, label, now, None).map(|_| ())
 }
 
-/// [`record_file`] as a point of the action `group` (D75); whether the copy kept the file's content.
+/// [`record_file`] as a point of the action `group` (D77); whether the copy kept the file's content.
 pub fn record_file_in(
     call: &Call,
     project: &ProjectCtx,

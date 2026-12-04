@@ -8,7 +8,7 @@
 //! and what the call needs of them (`branch-unavailable` with its reason); for a switch, its plan
 //! (`git::branch::plan_switch`, which refuses to write or delete a file with anything uncommitted) and room on
 //! disk; then git. No "before" copies: every file a switch writes or deletes is a committed version git keeps.
-//! With `mode` (D76, the person's choice after `local-changes`), the files in the way get copies, one group of the
+//! With `mode` (D78, the person's choice after `local-changes`), the files in the way get copies, one group of the
 //! local history, and go into a stash of their own that is put back (`smart`) or dropped (`force`).
 //!
 //! After a change, `project.changed` with no data goes to the connections subscribed to the project. The journal
@@ -31,7 +31,7 @@ use devtab_companion_api::methods::{
 use devtab_server_client::commands::Rev;
 use serde_json::{Value, json};
 
-/// The label of the copies of the files a switch moves out of its way (`mode`, D76).
+/// The label of the copies of the files a switch moves out of its way (`mode`, D78).
 const BEFORE: &str = "Before checkout";
 
 /// `invalid-params` naming `field` when `name` is not a branch's name.
@@ -96,7 +96,7 @@ fn head(call: &Call, repo: &Repo) -> Result<Option<String>, ErrorBody> {
 /// disk and in the index — git keeps it in the commit the switch leaves, and a copy would add nothing (a switch of
 /// thousands of files took tens of seconds copying them). git checks the working tree once more as it writes.
 ///
-/// With a `mode` (D76), files in the way are moved aside instead of refused ([`aside`]).
+/// With a `mode` (D78), files in the way are moved aside instead of refused ([`aside`]).
 fn switch(
     call: &Call,
     project: &ProjectCtx,
@@ -150,7 +150,7 @@ struct Target<'a> {
     to_name: &'a str,
 }
 
-/// Smart or Force Checkout (D76): copies of the project's files in the way (one group of the local history), a
+/// Smart or Force Checkout (D78): copies of the project's files in the way (one group of the local history), a
 /// stash of exactly the files in the way, the switch, then the stash put back (`smart`) or dropped (`force`; kept
 /// when a copy could not keep a file's content). A switch git refuses after the stash puts the stash back.
 fn aside(

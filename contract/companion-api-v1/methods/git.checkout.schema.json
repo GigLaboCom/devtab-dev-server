@@ -3,7 +3,7 @@
   "params": {
     "$defs": {
       "CheckoutMode": {
-        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D76, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history), and a secret among them, a\nfilter or too many files are refused as without a mode.",
+        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D78, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history), and a secret among them, a\nfilter or too many files are refused as without a mode.",
         "oneOf": [
           {
             "const": "smart",
@@ -35,7 +35,7 @@
             "type": "null"
           }
         ],
-        "description": "What to do with uncommitted changes to files the switch writes or deletes, as the person chose after a\nrefusal with `local-changes` (D76). Absent: refuse, as always."
+        "description": "What to do with uncommitted changes to files the switch writes or deletes, as the person chose after a\nrefusal with `local-changes` (D78). Absent: refuse, as always."
       },
       "name": {
         "description": "With `remote`: the local branch's name; without it, the remote branch's name without its remote\n(`origin/feature` → `feature`).",
@@ -140,7 +140,7 @@
         "type": "object"
       },
       "CheckoutMode": {
-        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D76, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history), and a secret among them, a\nfilter or too many files are refused as without a mode.",
+        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D78, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history), and a secret among them, a\nfilter or too many files are refused as without a mode.",
         "oneOf": [
           {
             "const": "smart",

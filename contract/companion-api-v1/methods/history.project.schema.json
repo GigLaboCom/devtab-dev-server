@@ -73,7 +73,7 @@
             "type": "boolean"
           },
           "group": {
-            "description": "The companion's points taken by one action together (D75), named as the history shows it: `Before switching\ninit → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of\none action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the\ncommits'.",
+            "description": "The companion's points taken by one action together (D77), named as the history shows it: `Before switching\ninit → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of\none action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the\ncommits'.",
             "type": [
               "string",
               "null"

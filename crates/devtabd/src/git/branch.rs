@@ -14,7 +14,7 @@
 //! same reasons ([`run`]). Paths are the repository's: git runs at the top of the working tree, and a project inside
 //! a larger repository names its own files and counts the others.
 //!
-//! Only when the person chose it on the page (D76), the files in the way are moved aside instead of refused: a stash
+//! Only when the person chose it on the page (D78), the files in the way are moved aside instead of refused: a stash
 //! of exactly those files ([`stash_push`], new and ignored ones too), the switch, then the stash put back
 //! ([`stash_pop`], Smart Checkout) or dropped (Force Checkout). Nothing else is ever stashed.
 
