@@ -8,6 +8,9 @@
 //! no environment — `gix::open::Options::isolated`), its refs and its objects. Nothing runs: no git, no hook, no
 //! filter, no program a configuration names; a view project still runs no git of the companion's.
 //!
+//! The repository is found as git finds it ([`open`]): from the project's root up to the first folder holding `.git`
+//! — the root itself, or a folder above it when the project is a folder inside a larger repository.
+//!
 //! Read on every call, never kept: a push, a fetch or `git branch --set-upstream-to` shows at the next read. The
 //! counts stop at [`LIMIT`] after a walk of a bounded number of commits, so a call costs about the same however far
 //! a branch is from its upstream.
@@ -26,9 +29,24 @@ pub struct Tracking {
     pub behind: u32,
 }
 
-/// What the repository at `root` says; `None` when it cannot be read this way (the caller keeps the server's answer).
+/// The repository of the project at `root`, found as git finds it: the first folder from `root` up that holds `.git`
+/// (a folder, or the file of a linked worktree), not across a file system's boundary — `root` itself, or a folder
+/// above it when the project is a folder inside a larger repository. Opened from its own files only
+/// (`gix::open::Options::isolated`); nothing runs. `None` when there is none or it cannot be read.
+pub fn open(root: &Path) -> Option<gix::Repository> {
+    let options = gix::discover::upwards::Options {
+        dot_git_only: true,
+        ..Default::default()
+    };
+    let (path, _) = gix::discover::upwards_opts(root, options).ok()?;
+    let (git_dir, work_tree) = path.into_repository_and_work_tree_directories();
+    gix::open_opts(work_tree.unwrap_or(git_dir), gix::open::Options::isolated()).ok()
+}
+
+/// What the repository of the project at `root` ([`open`]) says; `None` when it cannot be read this way (the caller
+/// keeps the server's answer).
 pub fn read(root: &Path) -> Option<Tracking> {
-    let repo = gix::open_opts(root, gix::open::Options::isolated()).ok()?;
+    let repo = open(root)?;
     let Some(head) = repo.head_name().ok()? else {
         return Some(Tracking::default());
     };
@@ -56,12 +74,12 @@ pub fn read(root: &Path) -> Option<Tracking> {
     })
 }
 
-/// When the working tree at `root` was last fetched: the time `FETCH_HEAD` of its own git folder (a linked worktree
-/// has its own) was written, in ms since the epoch; `None` when there is none, when it is empty (git empties it at
+/// When the working tree of the project at `root` ([`open`]) was last fetched: the time `FETCH_HEAD` of its own git
+/// folder (a linked worktree has its own) was written, in ms since the epoch; `None` when there is none, when it is empty (git empties it at
 /// the start of a fetch, so a fetch that failed leaves it empty) or it cannot be told. Only the file's metadata is
 /// read (`lstat`): nothing runs, nothing is followed.
 pub fn last_fetch_ms(root: &Path) -> Option<u64> {
-    let repo = gix::open_opts(root, gix::open::Options::isolated()).ok()?;
+    let repo = open(root)?;
     let meta = std::fs::symlink_metadata(repo.git_dir().join("FETCH_HEAD")).ok()?;
     if !meta.file_type().is_file() || meta.len() == 0 {
         return None;

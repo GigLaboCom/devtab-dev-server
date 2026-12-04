@@ -13,7 +13,7 @@ use devtab_server_client::commands::HOOK_NAMES;
 use devtab_server_client::types::BranchInfo;
 use devtab_server_client::{AbsPath, Command, Window};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn companion_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let NoParams {} = params(raw)?;
@@ -119,6 +119,24 @@ pub fn projects_list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     to_value(&list)
 }
 
+/// Where the repository of the project at `root` keeps what the supervisor reads of it, the repository found as git
+/// finds it (`upstream::open`: `root` or a folder above it, for a project inside a larger repository).
+struct Place {
+    /// The top of the working tree, canonical: `root` or a folder above it.
+    top: PathBuf,
+    /// The common git folder (the main repository's `.git` for a linked worktree): `config` and `hooks`.
+    common: PathBuf,
+}
+
+fn place(root: &Path) -> Option<Place> {
+    let repo = crate::upstream::open(root)?;
+    let top = devtab_companion_api::platform::canonicalize(repo.workdir()?).ok()?;
+    Some(Place {
+        top,
+        common: repo.common_dir().to_path_buf(),
+    })
+}
+
 /// Whether the repository's own config sets `core.hooksPath` (read by the supervisor, never by git).
 pub fn sets_hooks_path(root: &Path) -> bool {
     hooks_path_value(root).is_some()
@@ -126,7 +144,12 @@ pub fn sets_hooks_path(root: &Path) -> bool {
 
 /// The value of `core.hooksPath` in the repository's own config (read by the supervisor, never by git).
 pub fn hooks_path_value(root: &Path) -> Option<String> {
-    let config = root.join(".git").join("config");
+    hooks_path_of(&place(root)?)
+}
+
+/// The value of `core.hooksPath` in the config of the repository at `place`.
+fn hooks_path_of(place: &Place) -> Option<String> {
+    let config = place.common.join("config");
     let regular = std::fs::symlink_metadata(&config)
         .is_ok_and(|m| m.file_type().is_file() && m.len() < 1 << 20);
     if !regular {
@@ -155,28 +178,57 @@ pub fn hooks_path_value(root: &Path) -> Option<String> {
     found
 }
 
-/// The folder `core.hooksPath` names, relative to the project root, when it lies inside the project.
+/// The folder `core.hooksPath` names, relative to the project root, when it lies inside the project. A relative
+/// value is git's: relative to the top of the working tree (where git runs hooks), which is above the root when the
+/// project is a folder inside a larger repository.
 pub fn hooks_path_in_project(root: &Path) -> Option<String> {
-    let value = hooks_path_value(root)?;
+    let place = place(root)?;
+    let value = hooks_path_of(&place)?;
     let path = Path::new(&value);
-    let inner = if path.is_absolute() {
-        path.strip_prefix(root).ok()?.to_path_buf()
+    let rel = if path.is_absolute() {
+        crate::policy::paths::rel_text(path.strip_prefix(root).ok()?)?
     } else {
-        path.to_path_buf()
+        let rel = crate::policy::paths::rel_text(path)?;
+        let prefix = crate::policy::paths::rel_text(root.strip_prefix(&place.top).ok()?)?;
+        under(&prefix, &rel)?
     };
-    let rel = crate::policy::paths::rel_text(&inner)?;
     (!rel.split('/').any(|s| s == "..") && !rel.is_empty()).then_some(rel)
 }
 
+/// `rel` (relative to the top of the working tree) relative to the folder `prefix` inside it (`""` for the top),
+/// segments compared folded as the write rules compare them; `None` outside the folder or with `..`.
+fn under(prefix: &str, rel: &str) -> Option<String> {
+    let segments = |s: &str| -> Vec<String> {
+        s.split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(str::to_owned)
+            .collect()
+    };
+    let prefix = segments(prefix);
+    let rel = segments(rel);
+    if rel.iter().any(|s| s == "..") || rel.len() < prefix.len() {
+        return None;
+    }
+    let fold = crate::policy::fold::fold;
+    prefix
+        .iter()
+        .zip(&rel)
+        .all(|(p, r)| fold(p) == fold(r))
+        .then(|| rel[prefix.len()..].join("/"))
+}
+
 /// Hooks in the repository's hook folder — the folder `core.hooksPath` of the repository's own config names
-/// (relative to the root, or absolute), else `.git/hooks` — regular, executable files named after a hook (never
-/// run). The pinned server's `vcs_has_hook` answers false for every hook in restricted mode, so the supervisor
-/// looks.
+/// (relative to the top of the working tree, or absolute), else the common git folder's `hooks` — regular,
+/// executable files named after a hook (never run). The pinned server's `vcs_has_hook` answers false for every hook
+/// in restricted mode, so the supervisor looks.
 pub fn hooks_present(root: &Path) -> Vec<String> {
-    let dir = match hooks_path_value(root).filter(|v| !v.is_empty()) {
-        Some(v) if Path::new(&v).is_absolute() => std::path::PathBuf::from(v),
-        Some(v) => root.join(v),
-        None => root.join(".git").join("hooks"),
+    let Some(place) = place(root) else {
+        return Vec::new();
+    };
+    let dir = match hooks_path_of(&place).filter(|v| !v.is_empty()) {
+        Some(v) if Path::new(&v).is_absolute() => PathBuf::from(v),
+        Some(v) => place.top.join(v),
+        None => place.common.join("hooks"),
     };
     HOOK_NAMES
         .iter()
@@ -229,4 +281,30 @@ pub fn project_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             })
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hooks_path_of_the_repository_becomes_the_projects_or_nothing() {
+        assert_eq!(under("", "./tools/hooks").as_deref(), Some("tools/hooks"));
+        assert_eq!(under("docs", "docs/hooks").as_deref(), Some("hooks"));
+        assert_eq!(under("docs", "./Docs/hooks/").as_deref(), Some("hooks"));
+        assert_eq!(
+            under("a/docs", "a/docs/x/hooks").as_deref(),
+            Some("x/hooks")
+        );
+        assert_eq!(under("docs", "docs").as_deref(), Some(""));
+        for outside in [
+            ".husky",
+            "src/hooks",
+            "doc/hooks",
+            "docs/../.husky",
+            "../docs/hooks",
+        ] {
+            assert_eq!(under("docs", outside), None, "{outside:?}");
+        }
+    }
 }
