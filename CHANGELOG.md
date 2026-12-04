@@ -639,3 +639,9 @@
   `vcs_branches`, `vcs_log_refs`, `vcs_blame`, `vcs_block_history`; `vcs_log` takes the whole query. New limits:
   `maxLogPage` (200), `maxGitFiles` (3000), `maxGitRefs` (2000), `maxBlameLines` (100 000), `maxBlockRevisions`
   (200). The test of a hostile repository configuration reads through every new method.
+- Fixed: `git.pull` in a project inside a larger repository (the project a folder of the repository) took the
+  repository's paths as the project's: the check of local changes looked at other files (and named a file outside the
+  project, or let an ignored file of the project be overwritten), and the "before" copies were "nothing was there"
+  under the repository's paths instead of the files' contents. git now runs at the top of the working tree, the
+  paths are turned into the project's as the git history turns them, and `pull-unavailable` with `local-changes` adds
+  `outside`: how many such files are outside the project, never named. Only the project's files get a copy.

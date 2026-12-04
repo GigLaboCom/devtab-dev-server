@@ -302,7 +302,10 @@ D65: the page checks for new commits only when the person asks, and pulls only b
   its name (the page never writes one), no incoming file has a filter attribute (by the attributes of now and of
   what comes — the guarded git would leave Git LFS pointers), at most `limits.maxGitPaths` files come, and every
   incoming path is HEAD's version on disk and in the index (not changed, staged, new, ignored or deleted). Before it
-  writes, a "before" copy of every file it changes or deletes ("Before pull").
+  writes, a "before" copy of every file it changes or deletes ("Before pull"). git runs at the top of the working
+  tree, so these checks read the repository's paths; in a project inside a larger repository they cover the files
+  outside the project too, the page gets the project's paths and a count of the others (never their names), and only
+  the project's files get a copy.
 - **Told and journaled**: `project.changed` with no data to the subscribed connections after either; the journal has
   the remote's name, `behind` and `received`, or the numbers of commits and files — never an address, a path or an
   output.
