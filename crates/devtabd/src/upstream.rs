@@ -74,6 +74,106 @@ pub fn last_fetch_ms(root: &Path) -> Option<u64> {
     u64::try_from(since.as_millis()).ok()
 }
 
+/// One local branch's upstream and how far the branch is from it, for `git.refs`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BranchTracking {
+    /// The upstream as git names it (`origin/main`); `None` without one.
+    pub upstream: Option<String>,
+    /// (ahead, behind), each at most [`LIMIT`]; `None` when the upstream's remote-tracking branch is not there (never
+    /// fetched) or the branch was past the ones counted.
+    pub counts: Option<(u32, u32)>,
+}
+
+/// The upstreams of the local branches `names` (short names, in the order given) of the repository whose working
+/// tree is `root`, with their counts for the first `max_counts` that have an upstream that was fetched; `None` when
+/// the repository cannot be read this way. Read as [`read`] reads: the repository's own files only, nothing runs.
+pub fn branches<'a>(
+    root: &Path,
+    names: impl IntoIterator<Item = &'a str>,
+    max_counts: usize,
+) -> Option<std::collections::HashMap<String, BranchTracking>> {
+    let repo = gix::open_opts(root, gix::open::Options::isolated()).ok()?;
+    let mut out = std::collections::HashMap::new();
+    let mut counted = 0;
+    for name in names {
+        let Ok(full) = gix::refs::FullName::try_from(format!("refs/heads/{name}")) else {
+            continue;
+        };
+        let Some(tracking) = repo
+            .branch_remote_tracking_ref_name(full.as_ref(), gix::remote::Direction::Fetch)
+            .and_then(Result::ok)
+        else {
+            out.insert(name.to_owned(), BranchTracking::default());
+            continue;
+        };
+        let upstream = tracking.as_ref().shorten().to_string();
+        let mut counts = None;
+        if counted < max_counts {
+            let id = |n: &gix::refs::FullNameRef| {
+                repo.try_find_reference(n)
+                    .ok()
+                    .flatten()
+                    .and_then(|mut r| r.peel_to_id().ok().map(gix::Id::detach))
+            };
+            if let (Some(local), Some(up)) = (id(full.as_ref()), id(tracking.as_ref())) {
+                counted += 1;
+                counts = ahead_behind(&repo, local, up);
+            }
+        }
+        out.insert(
+            name.to_owned(),
+            BranchTracking {
+                upstream: Some(upstream),
+                counts,
+            },
+        );
+    }
+    Some(out)
+}
+
+/// How many entries of HEAD's reflog [`recent`] reads at most, newest first.
+const RECENT_ENTRIES: usize = 1000;
+
+/// The local branches HEAD was switched to, newest first: the `B` of each `checkout: moving from A to B` (written by
+/// `checkout` and `switch`) among the last [`RECENT_ENTRIES`] entries of HEAD's reflog, each once, only those
+/// `exists` says are branches, at most `max`. Empty when there is no reflog or the repository cannot be read this
+/// way. The reflog is read as the repository's own file, nothing runs.
+pub fn recent(root: &Path, max: usize, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let Ok(repo) = gix::open_opts(root, gix::open::Options::isolated()) else {
+        return Vec::new();
+    };
+    let Ok(head) = repo.find_reference("HEAD") else {
+        return Vec::new();
+    };
+    let mut platform = head.log_iter();
+    let Ok(Some(lines)) = platform.rev() else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for line in lines.take(RECENT_ENTRIES) {
+        let Ok(line) = line else {
+            break;
+        };
+        if let Some(to) = switched_to(&line.message.to_string())
+            && !out.iter().any(|b| b == to)
+            && exists(to)
+        {
+            out.push(to.to_owned());
+            if out.len() >= max {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The branch (or commit) a reflog message of a switch names as where HEAD went.
+fn switched_to(message: &str) -> Option<&str> {
+    let rest = message.strip_prefix("checkout: moving from ")?;
+    let (_, to) = rest.rsplit_once(" to ")?;
+    (!to.is_empty()).then_some(to)
+}
+
 /// How far `ahead` and `behind` are counted: a count stops there, and then means that many or more.
 pub const LIMIT: u32 = 10_000;
 
@@ -196,5 +296,25 @@ impl Walk {
             })
             .ok()?;
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_switch_in_the_reflog_names_where_head_went() {
+        assert_eq!(
+            switched_to("checkout: moving from main to feature/x"),
+            Some("feature/x")
+        );
+        assert_eq!(
+            switched_to("checkout: moving from feature to main"),
+            Some("main")
+        );
+        assert_eq!(switched_to("commit: Add a file"), None);
+        assert_eq!(switched_to("checkout: moving from main to "), None);
+        assert_eq!(switched_to("clone: from somewhere to here"), None);
     }
 }

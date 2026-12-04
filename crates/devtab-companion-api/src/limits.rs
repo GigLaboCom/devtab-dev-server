@@ -106,6 +106,9 @@ pub struct Limits {
     pub min_fetch_interval_ms: u64,
     /// Most paths one `git.commit` or `git.rollback` names (`invalid-params` above it).
     pub max_git_paths: u64,
+    /// Most local branches with an upstream whose `ahead` and `behind` one `git.refs` counts (the most recently
+    /// changed first; null for the rest).
+    pub max_branch_counts: u64,
     /// Most open files the companion keeps (`openFile.list`); opening one more drops the one opened longest ago,
     /// and with it the page's right to it.
     pub max_open_files: u64,
@@ -176,6 +179,7 @@ impl Default for Limits {
             fetch_timeout_ms: 2 * 60 * 1000,
             min_fetch_interval_ms: 10_000,
             max_git_paths: 5000,
+            max_branch_counts: 50,
             max_open_files: 20,
             open_file_idle_ms: 30 * 24 * 3600 * 1000,
             open_token_ms: 2 * 60 * 1000,

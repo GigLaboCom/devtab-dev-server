@@ -259,6 +259,9 @@ pub struct Branch {
     pub upstream: Option<String>,
     #[serde(default)]
     pub commit: String,
+    /// The time of the tip's commit, in milliseconds since the epoch.
+    #[serde(default)]
+    pub last_commit_ms: f64,
 }
 
 /// One line of `vcs_blame`: an all-zero `commit` for a line not committed yet.

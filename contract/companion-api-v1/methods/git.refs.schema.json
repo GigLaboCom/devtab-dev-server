@@ -21,6 +21,24 @@
         "additionalProperties": false,
         "description": "One branch of `git.refs`.",
         "properties": {
+          "ahead": {
+            "description": "Commits of the local branch its upstream's remote-tracking branch does not have (at most 10 000, as\n`project.state.ahead`); null for a remote branch, without an upstream, when the upstream was never fetched,\nor past the first `limits.maxBranchCounts` local branches with an upstream (most recently changed first).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "behind": {
+            "description": "Commits of the upstream's remote-tracking branch (as of the last fetch) the local branch does not have; null\nas for `ahead`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "current": {
             "description": "The branch checked out.",
             "type": "boolean"
@@ -36,8 +54,17 @@
             "description": "Its commit: what the page sends as `ref`, `from` or `to`.",
             "type": "string"
           },
+          "timeMs": {
+            "description": "The time of its commit (the committer's), in milliseconds since the epoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "upstream": {
-            "description": "The upstream of a local branch (`origin/main`); null without one, and for a remote branch.",
+            "description": "The upstream of a local branch (`origin/main`), read from the repository's configuration by the companion;\nnull without one, and for a remote branch.",
             "type": [
               "string",
               "null"
@@ -113,6 +140,14 @@
           "null"
         ]
       },
+      "recent": {
+        "default": [],
+        "description": "The local branches HEAD was switched to, newest first, from the end of HEAD's reflog (`checkout: moving\nfrom A to B`, written by `checkout` and `switch`): each once, only the ones that exist, at most 20; the current\nbranch too when HEAD was switched to it. The branch the person came from is the first that is not current.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "repository": {
         "description": "Whether the project is in a git repository; false: every list is empty.",
         "type": "boolean"
@@ -140,5 +175,5 @@
     "type": "object"
   },
   "scope": "project",
-  "summary": "The branches and tags of the project's repository with their commits, the current branch, and the branch to compare a branch with (`main`)."
+  "summary": "The branches and tags of the project's repository with their commits, the current branch, and the branch to compare a branch with (`main`); local branches with their upstream, how far they are from it and the time of their commit, and the branches switched to recently."
 }

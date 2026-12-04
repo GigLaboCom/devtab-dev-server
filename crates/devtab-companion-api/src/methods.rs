@@ -941,8 +941,21 @@ pub struct GitBranch {
     pub current: bool,
     /// Its commit: what the page sends as `ref`, `from` or `to`.
     pub sha: String,
-    /// The upstream of a local branch (`origin/main`); null without one, and for a remote branch.
+    /// The upstream of a local branch (`origin/main`), read from the repository's configuration by the companion;
+    /// null without one, and for a remote branch.
     pub upstream: Option<String>,
+    /// Commits of the local branch its upstream's remote-tracking branch does not have (at most 10 000, as
+    /// `project.state.ahead`); null for a remote branch, without an upstream, when the upstream was never fetched,
+    /// or past the first `limits.maxBranchCounts` local branches with an upstream (most recently changed first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<u32>,
+    /// Commits of the upstream's remote-tracking branch (as of the last fetch) the local branch does not have; null
+    /// as for `ahead`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<u32>,
+    /// The time of its commit (the committer's), in milliseconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_ms: Option<u64>,
 }
 
 /// One tag of `git.refs`.
@@ -970,6 +983,11 @@ pub struct GitRefs {
     pub main: Option<String>,
     /// More branches and tags than `limits.maxGitRefs` together: the rest are not listed.
     pub truncated: bool,
+    /// The local branches HEAD was switched to, newest first, from the end of HEAD's reflog (`checkout: moving
+    /// from A to B`, written by `checkout` and `switch`): each once, only the ones that exist, at most 20; the current
+    /// branch too when HEAD was switched to it. The branch the person came from is the first that is not current.
+    #[serde(default)]
+    pub recent: Vec<String>,
 }
 
 /// `git.log` parameters.
@@ -1840,6 +1858,123 @@ pub struct Pulled {
     pub files: u32,
     /// HEAD now.
     pub head_sha: String,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Branches (D73): switching, creating, renaming and deleting local branches with the companion's guarded git
+
+/// `git.checkout` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckoutParams {
+    pub project: ProjectId,
+    /// The branch as `git.refs` names it: a local `feature`, or with `remote` a remote's `origin/feature`.
+    pub branch: String,
+    /// `branch` is a remote's branch: switch to a local branch that tracks it, made when there is none.
+    #[serde(default)]
+    pub remote: bool,
+    /// With `remote`: the local branch's name; without it, the remote branch's name without its remote
+    /// (`origin/feature` → `feature`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// `git.checkout`: the branch checked out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckedOut {
+    /// The local branch now checked out.
+    pub branch: String,
+    /// A local branch tracking the remote one was made.
+    pub created: bool,
+    /// Its upstream (`origin/feature`); null without one.
+    pub upstream: Option<String>,
+    /// As `project.state.ahead`, after the switch.
+    pub ahead: u32,
+    /// As `project.state.behind`, after the switch.
+    pub behind: u32,
+    /// The files changed on disk (0 when the branch was already checked out).
+    pub files: u32,
+    /// HEAD now.
+    pub head_sha: String,
+}
+
+/// `git.createBranch` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateBranchParams {
+    pub project: ProjectId,
+    /// The new branch's name.
+    pub name: String,
+    /// Where it starts: `"HEAD"` or a commit's id (a branch by its commit from `git.refs`, so the new branch does
+    /// not track it); `"HEAD"` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Check the new branch out at once.
+    pub checkout: bool,
+}
+
+/// `git.createBranch`: the branch made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchCreated {
+    pub branch: String,
+    /// Its commit.
+    pub sha: String,
+    /// It was checked out.
+    pub checked_out: bool,
+    /// The files changed on disk (0 without `checkout`, and from HEAD).
+    pub files: u32,
+    /// HEAD now.
+    pub head_sha: String,
+}
+
+/// `git.renameBranch` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameBranchParams {
+    pub project: ProjectId,
+    /// A local branch.
+    pub from: String,
+    /// Its new name.
+    pub to: String,
+}
+
+/// `git.renameBranch`: the branch under its new name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchRenamed {
+    /// The new name.
+    pub branch: String,
+    /// Its upstream, kept (`origin/feature`); null without one.
+    pub upstream: Option<String>,
+    /// It is the branch checked out.
+    pub current: bool,
+}
+
+/// `git.deleteBranch` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteBranchParams {
+    pub project: ProjectId,
+    /// A local branch, not the current one.
+    pub name: String,
+    /// The person confirmed on the page that a branch with commits the current branch does not have goes too.
+    #[serde(default)]
+    pub unmerged: bool,
+}
+
+/// `git.deleteBranch`: the branch deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchDeleted {
+    pub branch: String,
+    /// The commit it was on: `git.createBranch` with `from` this commit makes it again.
+    pub sha: String,
+    /// The upstream it tracked; null without one.
+    pub upstream: Option<String>,
+    /// Its commits the current branch did not have (0: it was merged), at most 10 000.
+    pub unmerged: u32,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
