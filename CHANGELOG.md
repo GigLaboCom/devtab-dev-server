@@ -649,3 +649,15 @@
   `graphLongEdgeRows` (30), `maxGraphRows` (250 000), `maxGraphWindow` (200), `maxGraphSnapshots` (3),
   `maxGraphRowRefs` (50), `maxGraphCompareRows` (1000), `maxGraphContaining` (100), `maxGraphListRuns` (16). No new
   server command.
+- **Branches** (D73, the page's menu of branches). API (additive, announced in `welcome.methods`): `git.checkout` —
+  switches to a local branch, or to a remote's branch through a local branch that tracks it (made when there is none);
+  `git.createBranch` — a branch at HEAD or at a commit, tracking nothing, checked out at once when asked;
+  `git.renameBranch`; `git.deleteBranch` — only a branch not checked out, one with commits the current branch lacks
+  only with `unmerged`, answering its commit so that it can be made again. All with the guarded git: no hook
+  (`post-checkout`, `reference-transaction`), no filter, no submodule, nothing to a remote; a switch changes nothing
+  when a file it would write is changed, new, ignored or deleted on disk (never a stash), and keeps a "before" copy
+  ("Before checkout") of every file it writes. Every name from the page follows git's rules for a branch's name. New
+  error code `branch-unavailable` (with `reason` and the same for a terminal); new limit `maxBranchCounts` (50).
+  `git.refs` now gives each local branch its upstream (the server in its restricted mode never saw it, so it was
+  always null), `ahead` and `behind`, each branch its commit time (`timeMs`), and `recent` — the branches switched to
+  lately, from HEAD's reflog ([docs/guide/branches.md](docs/guide/branches.md)).

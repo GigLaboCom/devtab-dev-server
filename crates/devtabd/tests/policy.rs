@@ -990,6 +990,178 @@ mod fetch_pull {
     }
 }
 
+/// Branches (D73): `git.checkout`, `git.createBranch`, `git.renameBranch`, `git.deleteBranch` — refused in a view
+/// project, while writing is paused, while another git operation of the project runs and over the write rate;
+/// every name that breaks git's rules for a branch's name is `invalid-params` before anything runs.
+mod branches {
+    use super::common::{Harness, PROJECT, git_ok};
+    use serde_json::{Value, json};
+
+    fn one_of_each() -> [(&'static str, Value); 4] {
+        [
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main"}),
+            ),
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "feature", "checkout": false}),
+            ),
+            (
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "main", "to": "trunk"}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "feature"}),
+            ),
+        ]
+    }
+
+    fn branches(h: &Harness) -> String {
+        let out = super::common::plain_git(&h.root, &["branch", "--format=%(refname:short)"]);
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn a_view_project_refuses_every_branch_change() {
+        let h = Harness::new("branches-view");
+        for (m, params) in one_of_each() {
+            assert_eq!(h.code(m, params.clone()), "not-mine", "{m}");
+            let mut other = params;
+            other["project"] = json!("p_zzzzzzzzzz");
+            assert_eq!(h.code(m, other), "not-found", "{m}");
+        }
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn branch_changes_while_writing_is_paused_are_refused() {
+        let h = Harness::mine("branches-paused");
+        h.git_isolated(true);
+        let before = branches(&h);
+        h.sup.set_paused(true);
+        for (m, params) in one_of_each() {
+            assert_eq!(h.code(m, params), "paused", "{m}");
+        }
+        assert_eq!(branches(&h), before);
+        h.sup.set_paused(false);
+        for (m, params) in one_of_each() {
+            assert_ne!(h.code(m, params), "paused", "{m}");
+        }
+        assert!(h.server.calls().is_empty());
+    }
+
+    #[test]
+    fn one_git_operation_per_project_at_a_time() {
+        let h = Harness::mine("branches-turn");
+        h.git_isolated(true);
+        let turn = h.sup.git_turn(PROJECT).unwrap();
+        for (m, params) in one_of_each() {
+            let e = h.error(m, params);
+            assert_eq!(e.code.as_str(), "rate-limited", "{m}");
+            assert!(e.data.unwrap()["retryAfterMs"].is_u64());
+        }
+        drop(turn);
+        assert_eq!(h.code("git.createBranch", one_of_each()[1].1.clone()), "ok");
+    }
+
+    #[test]
+    fn the_write_rate_counts_branch_changes() {
+        for (m, params) in one_of_each() {
+            let h = Harness::mine_with("branches-rate", |c| c.limits.writes_per_second = 1);
+            h.git_isolated(true);
+            let _ = h.code(m, params.clone());
+            assert_eq!(h.code(m, params), "rate-limited", "{m}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_breaks_gits_rules_is_refused_before_anything_runs() {
+        let h = Harness::mine("branches-names");
+        h.git_isolated(true);
+        let before = branches(&h);
+        let names = [
+            "", "-f", "--force", "--delete", "HEAD", "@", "a b", "a..b", "a~1", "a^", "a:b", "a?",
+            "a*", "a[b", "a\\b", "a@{1}", "a//b", "/a", "a/", "a.", ".a", "a/.b", "a.lock", "a\n",
+            "a\u{1}",
+        ];
+        for name in names {
+            let n = name.to_owned();
+            let p = |v: Value| {
+                let mut v = v;
+                v["project"] = json!(PROJECT);
+                v
+            };
+            for (method, params, field) in [
+                ("git.checkout", p(json!({"branch": n})), "branch"),
+                (
+                    "git.checkout",
+                    p(json!({"branch": "origin/main", "remote": true, "name": n})),
+                    "name",
+                ),
+                (
+                    "git.createBranch",
+                    p(json!({"name": n, "checkout": true})),
+                    "name",
+                ),
+                ("git.renameBranch", p(json!({"from": n, "to": "x"})), "from"),
+                (
+                    "git.renameBranch",
+                    p(json!({"from": "main", "to": n})),
+                    "to",
+                ),
+                ("git.deleteBranch", p(json!({"name": n})), "name"),
+            ] {
+                let e = h.error(method, params.clone());
+                assert_eq!(e.code.as_str(), "invalid-params", "{method} {params}");
+                assert_eq!(e.data.unwrap()["field"], field, "{method} {params}");
+            }
+        }
+        // A start that is not HEAD or a commit's id; a local name without `remote`; what no method takes.
+        for (method, params) in [
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "x", "from": "main", "checkout": false}),
+            ),
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "x", "from": "--all", "checkout": false}),
+            ),
+            ("git.createBranch", json!({"project": PROJECT, "name": "x"})),
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main", "name": "x"}),
+            ),
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main", "force": true}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "x", "force": true}),
+            ),
+            (
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "main", "to": "x", "unsetUpstream": true}),
+            ),
+        ] {
+            assert_eq!(h.code(method, params.clone()), "invalid-params", "{params}");
+        }
+        assert_eq!(branches(&h), before);
+        assert!(h.server.calls().is_empty());
+        // The same names a terminal's git takes are fine.
+        git_ok(&h.root, &["branch", "ok/name.1"]);
+        assert_eq!(
+            h.code(
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "ok/name.1", "to": "ok/name-2"})
+            ),
+            "ok"
+        );
+    }
+}
+
 /// Classes (§3.2, §3.3, row 4.2, gate З4): every operation on a project — add, make writable, make read-only,
 /// remove, read — for every class (not added, view, mine) from every channel (`terminal-cwd`: `devtab` in the
 /// project's folder; `terminal-other`: `devtab` elsewhere, without a terminal to confirm on; `browser`: the page,
@@ -3630,6 +3802,22 @@ mod pause {
             ),
             ("git.fetch", json!({"project": PROJECT})),
             ("git.pull", json!({"project": PROJECT})),
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main"}),
+            ),
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "paused", "checkout": true}),
+            ),
+            (
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "main", "to": "trunk"}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "main", "unmerged": true}),
+            ),
             (
                 "history.restore",
                 json!({"project": PROJECT, "path": "src/app.txt", "point": "s:zz@1:61", "currentHash": app}),

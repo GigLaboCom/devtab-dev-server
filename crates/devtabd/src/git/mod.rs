@@ -8,7 +8,8 @@
 //!   as they would in a terminal) and the push (`pre-push`, `core.sshCommand`, the credential helper); a fetch is
 //!   guarded, with the person's credentials only (`core.sshCommand`, the credential helper) and no hook;
 //! - **guarded** — everything else (`read-tree`, `apply --cached`, `write-tree`, `rev-parse`, `ls-tree`, `reset`,
-//!   `branch -r --contains`, `log` with an explicit format, `checkout` of a deleted file): with the `-c` options of
+//!   `branch -r --contains`, `log` with an explicit format, `checkout` of a deleted file, the fast-forward of a
+//!   pull, `switch` and `branch` of the branches' changes): with the `-c` options of
 //!   the server's restricted git and more (S12) — fsmonitor off, hooks in a folder that cannot exist, the clean,
 //!   smudge and process filters and config-defined hooks the repository names emptied, every signature verifier
 //!   pointed at a program that cannot exist, no external diff, no automatic gc — so that nothing a repository's
@@ -19,9 +20,11 @@
 //! commit), `undo`, `rollback`, `errors` (git's failures as the API's codes), `messages` (recent commit messages);
 //! for a push (§6.9): `push` (where it goes, its run, its failures), `outgoing` (what it would send), `allow` (the
 //! person's permissions), `redact` (credentials out of git's output); `fetch` (the page's "Check for new commits":
-//! only where a push may go, no hook) and `pull` (a fast-forward to what was fetched, guarded) (D65).
+//! only where a push may go, no hook) and `pull` (a fast-forward to what was fetched, guarded) (D65); `branch`
+//! (switching, making, renaming and deleting local branches, guarded) (D73).
 
 pub mod allow;
+pub mod branch;
 pub mod commit;
 pub mod errors;
 pub mod fetch;
@@ -340,6 +343,15 @@ impl Git {
             clock: self.clock.as_ref(),
         };
         run::run(&self.program, &spec, &mut |_| {}).map_err(|_| GitError::Start)
+    }
+
+    /// The same git with another working directory (the top of the working tree, for paths of the repository).
+    #[must_use]
+    pub fn at(&self, root: PathBuf) -> Self {
+        Self {
+            root,
+            ..self.clone()
+        }
     }
 
     /// `rev-parse --verify -q HEAD^{commit}`: the commit HEAD names, `None` on an unborn branch.

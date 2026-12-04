@@ -21,7 +21,9 @@ everywhere else hold:
   changed files elsewhere says how many, never which, and the project's log is the commits that touched its folder.
 
 The page names a branch or a tag by its commit, which the companion gives it: nothing the page sends can be read by git
-as an option or as another name.
+as an option or as another name. With the branches the companion also gives what the restricted git cannot see: the branch
+each local branch tracks, how far it is from it, and the branches you switched to lately (HEAD's reflog) — read from
+the repository's own files, running nothing ([Branches](branches.md)).
 
 ## The graph
 

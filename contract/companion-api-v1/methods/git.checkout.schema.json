@@ -1,0 +1,91 @@
+{
+  "method": "git.checkout",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.checkout` parameters.",
+    "properties": {
+      "branch": {
+        "description": "The branch as `git.refs` names it: a local `feature`, or with `remote` a remote's `origin/feature`.",
+        "type": "string"
+      },
+      "name": {
+        "description": "With `remote`: the local branch's name; without it, the remote branch's name without its remote\n(`origin/feature` → `feature`).",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "project": {
+        "type": "string"
+      },
+      "remote": {
+        "default": false,
+        "description": "`branch` is a remote's branch: switch to a local branch that tracks it, made when there is none.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "project",
+      "branch"
+    ],
+    "title": "CheckoutParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`git.checkout`: the branch checked out.",
+    "properties": {
+      "ahead": {
+        "description": "As `project.state.ahead`, after the switch.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "behind": {
+        "description": "As `project.state.behind`, after the switch.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "branch": {
+        "description": "The local branch now checked out.",
+        "type": "string"
+      },
+      "created": {
+        "description": "A local branch tracking the remote one was made.",
+        "type": "boolean"
+      },
+      "files": {
+        "description": "The files changed on disk (0 when the branch was already checked out).",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "headSha": {
+        "description": "HEAD now.",
+        "type": "string"
+      },
+      "upstream": {
+        "description": "Its upstream (`origin/feature`); null without one.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "branch",
+      "created",
+      "ahead",
+      "behind",
+      "files",
+      "headSha"
+    ],
+    "title": "CheckedOut",
+    "type": "object"
+  },
+  "scope": "mine",
+  "summary": "Switches to a local branch, or to a remote's branch through a local branch that tracks it (made when there is none), when nothing on disk the switch would overwrite is changed; a \"before\" copy of every file it changes first; runs no hook; never stashes."
+}

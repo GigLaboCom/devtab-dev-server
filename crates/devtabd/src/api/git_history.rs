@@ -1,7 +1,9 @@
 //! The git history (D71): `git.refs`, `git.log`, `git.show`, `git.changes`, `git.diff`, `git.fileAt`, `git.blame`,
 //! `git.blockHistory` — reads only, in any project, through the server's restricted git (nothing a repository's
 //! configuration names runs: hooks, fsmonitor, filters, external diff, textconv, signature programs). The companion
-//! runs no git of its own for them.
+//! runs no git of its own for them; for `git.refs` it reads what the restricted server cannot see — each local
+//! branch's upstream, how far it is from it, the recent branches of HEAD's reflog — from the repository's own files
+//! (`crate::upstream`, gitoxide, nothing runs).
 //!
 //! What the page sends is checked before anything is asked: a revision is `HEAD` or a commit's id (7 to 64
 //! hexadecimal characters, [`Rev`]) — never a name the repository could resolve to something else, never an option;
@@ -42,6 +44,8 @@ type LineCounts = HashMap<String, (u32, u32)>;
 const DEFAULT_LOG_PAGE: u32 = 50;
 /// The longest `text` or `author` filter of `git.log`, in characters.
 const MAX_FILTER_CHARS: usize = 200;
+/// Most branches of `git.refs.recent`.
+const RECENT_BRANCHES: usize = 20;
 /// The branches `git.refs.main` is chosen from, in this order.
 const MAIN_BRANCHES: &[&str] = &["main", "master", "origin/main", "origin/master"];
 
@@ -293,6 +297,10 @@ pub(crate) fn read_refs(call: &Call, repo: &Repo) -> Result<RefsRead, ErrorBody>
             remote: b.remote,
             current: b.current,
             upstream: b.upstream,
+            ahead: None,
+            behind: None,
+            time_ms: (b.last_commit_ms.is_finite() && b.last_commit_ms > 0.0)
+                .then(|| ms(b.last_commit_ms)),
         })
         .collect();
     let tags = names
@@ -325,6 +333,7 @@ pub fn refs(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             tags: Vec::new(),
             main: None,
             truncated: false,
+            recent: Vec::new(),
         });
     };
     let RefsRead {
@@ -333,6 +342,28 @@ pub fn refs(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         mut tags,
     } = read_refs(call, &repo)?;
     let limit = usize::try_from(call.sup.limits.max_git_refs).unwrap_or(usize::MAX);
+    // The server in its restricted mode never sees `branch.<name>.remote`: the upstreams and how far each branch is
+    // from its upstream are read from the repository's own files, as `project.state` reads them (nothing runs).
+    let max_counts = usize::try_from(call.sup.limits.max_branch_counts).unwrap_or(usize::MAX);
+    if let Some(tracking) = crate::upstream::branches(
+        &repo.root,
+        branches
+            .iter()
+            .filter(|b| !b.remote)
+            .map(|b| b.name.as_str()),
+        max_counts,
+    ) {
+        for b in branches.iter_mut().filter(|b| !b.remote) {
+            if let Some(t) = tracking.get(&b.name) {
+                b.upstream.clone_from(&t.upstream);
+                b.ahead = t.counts.map(|c| c.0);
+                b.behind = t.counts.map(|c| c.1);
+            }
+        }
+    }
+    let recent = crate::upstream::recent(&repo.root, RECENT_BRANCHES, &|name| {
+        branches.iter().any(|b| !b.remote && b.name == name)
+    });
     let main = MAIN_BRANCHES
         .iter()
         .find(|m| branches.iter().any(|b| b.name == **m && !b.current))
@@ -350,6 +381,7 @@ pub fn refs(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         tags,
         main,
         truncated,
+        recent,
     })
 }
 

@@ -5,8 +5,9 @@ page is treated as the least trusted part: it may be compromised, so everything 
 supervisor `devtabd`, and everything it may do is written down here. It writes only in writable ("mine") projects:
 files, through the write policy below, after keeping a copy; and commits, rollbacks and undone commits with the
 person's own git (below, "Committing"); pushes the current branch with the person's git and credentials (below,
-"Pushing"), fetches only where a push may go and fast-forwards to what came (below, "Fetching and pulling") — a push
-and a fetch are the only times the companion uses the network.
+"Pushing"), fetches only where a push may go and fast-forwards to what came (below, "Fetching and pulling"), switches,
+makes, renames and deletes local branches (below, "Branches") — a push and a fetch are the only times the companion
+uses the network.
 
 ## Who may talk to the companion
 
@@ -319,6 +320,41 @@ D65: the page checks for new commits only when the person asks, and pulls only b
   output.
 - **Rates**: one git operation per project at a time, one fetch per project in `limits.minFetchIntervalMs` (10 s), the
   write rate; neither while writing is paused.
+
+## Branches
+
+D73: the page's menu of branches switches, makes, renames and deletes local branches; nothing goes to a remote.
+
+- **With the guarded git only** (`crates/devtabd/src/git/branch.rs`): `git switch`, `git branch` with the guard of
+  every guarded run — no hook (`post-checkout`, `reference-transaction`: the hooks folder is one that cannot exist),
+  no filter, fsmonitor off, `--no-recurse-submodules`, `--no-guess` and `checkout.guess=false` (a name never turns
+  into a remote's branch by itself). The server's own branch commands (`vcs_checkout`, `vcs_create_branch`,
+  `vcs_rename_branch`, `vcs_delete_branch`) are not in the command enum: the server still gets no write but the five
+  file writes. A test checks that a project's hooks, real in a terminal, do not run.
+- **Names**: every name from the page passes git's rules for a branch's name (`check-ref-format --branch`) in the
+  companion before anything runs (`invalid-params` naming the field and the rule), and `git check-ref-format` agrees
+  before a branch is made or renamed. Such a name never starts with `-`; every command ends its options with `--`
+  where git takes it, or takes the name as the argument of `-c`. A start (`from`) is `HEAD` or a commit's id, never
+  a name; a short id that a branch or a tag would answer instead is `not-found`. A remote's branch is named only as
+  `refs/remotes/<the branch git.refs listed>`.
+- **A switch writes files**, so it is checked as a pull is: no merge, rebase, cherry-pick or revert in progress, at
+  most `limits.maxGitPaths` files, none a secret by its name (the page never writes one), none with a filter
+  attribute, and every file it writes or deletes HEAD's version on disk and in the index (not changed, staged, new,
+  ignored or deleted — git itself would overwrite an ignored file). Changes to other files go along, as in a terminal;
+  nothing is stashed, nothing is forced (`--force`, `--discard-changes`, `--merge` are never built). Before it writes,
+  a "before" copy of every file of the project it changes or deletes ("Before checkout"). A project that is a folder
+  of a larger repository gets its own files named and the others counted.
+- **Deleting** only a local branch that is not checked out here or in another working tree; one with commits the
+  current branch lacks only with `unmerged` (the person confirmed on the page). The answer gives the commit it was on,
+  so that it can be made again. A branch checked out in another working tree is not switched to, renamed or deleted:
+  its working tree's HEAD is a file outside the project.
+- **Told and journaled**: `project.changed` with no data after each change; the journal has whether a branch was made,
+  how many files changed and how many commits a deleted branch had that the current one did not — never a branch's
+  name or a path. One git operation per project at a time, the write rate; none while writing is paused.
+- **`git.refs`** adds each local branch's upstream, `ahead` and `behind` (read with gitoxide from the repository's own
+  configuration and objects, as `project.state` — nothing runs, also in a view project), each branch's commit time
+  and the recent branches from HEAD's reflog (the end of the file, at most 1000 entries, only names of branches that
+  exist).
 
 ## Local history
 

@@ -36,7 +36,7 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   `crates/devtabd/src/line_ends.rs`) (`crates/devtab-server-client/src/commands.rs`), so they cannot be sent. The supervisor checks at start that the
   server's trust list is empty.
 - **The companion's own git** (`crates/devtabd/src/git/`) commits, rolls back, undoes, pushes, fetches and
-  fast-forwards in "mine" projects only. Only `add` into the temporary index, the commit itself, `git hook run` and
+  fast-forwards, and switches, makes, renames and deletes local branches (`git/branch.rs`), in "mine" projects only. Only `add` into the temporary index, the commit itself, `git hook run` and
   the push use the person's whole configuration; a fetch is guarded with the person's credentials only
   (`Git::fetch_run`, no hook), and goes only where a push is allowed; every other run goes through `Git::guarded`
   (nothing a repository's configuration names runs). Its environment is
@@ -86,7 +86,9 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   the page is `HEAD` or a commit's id (`Rev`), never a name or an option — branches and tags reach the page as their
   commits (`git.refs`); a path read from a revision is joined to the root as text, what is read from disk passes the
   rules of history; a path the server answers is the project's or is counted, never named; the graph keeps only the
-  structure in memory (`crates/devtabd/src/graph/`), at most `maxGraphSnapshots` snapshots.
+  structure in memory (`crates/devtabd/src/graph/`), at most `maxGraphSnapshots` snapshots. What the restricted
+  server cannot see for `git.refs` (upstreams, how far branches are from them, the recent branches of HEAD's reflog)
+  is read with gitoxide from the repository's own files, as `project.state` reads it (`upstream.rs`): nothing runs.
 - **Help is part of a command.** Every command and flag has help with examples, what it changes, how to undo it;
   `docs/commands.md`, `docs/api.md`, `man/` and `completions/` are generated (`cargo run -p xtask -- gen-docs`) and
   checked by `script/check`.

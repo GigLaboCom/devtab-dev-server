@@ -3,9 +3,9 @@
 //! a handler that tries a command outside its row gets `internal` and a line in the debug log.
 
 use crate::api::{
-    Call, classes, completion, events, files, files_write, git_graph, git_history, git_push,
-    git_read, git_remote, git_write, history, log, open_files, projects, scratch, search, symbols,
-    tree,
+    Call, classes, completion, events, files, files_write, git_branch, git_graph, git_history,
+    git_push, git_read, git_remote, git_write, history, log, open_files, projects, scratch, search,
+    symbols, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -549,6 +549,32 @@ pub const METHODS: &[MethodRule] = &[
     // The server is never asked anything.
     waiting("git.fetch", Scope::MineProject, &[], git_remote::fetch),
     row("git.pull", Scope::MineProject, &[], git_remote::pull),
+    // Branches (D73): the companion's own guarded git only — switching, making, renaming and deleting local
+    // branches; nothing goes to a remote. The server is never asked anything.
+    row(
+        "git.checkout",
+        Scope::MineProject,
+        &[],
+        git_branch::checkout,
+    ),
+    row(
+        "git.createBranch",
+        Scope::MineProject,
+        &[],
+        git_branch::create_branch,
+    ),
+    row(
+        "git.renameBranch",
+        Scope::MineProject,
+        &[],
+        git_branch::rename_branch,
+    ),
+    row(
+        "git.deleteBranch",
+        Scope::MineProject,
+        &[],
+        git_branch::delete_branch,
+    ),
     // Open files: the supervisor reads and writes the one file itself; the server is never asked anything.
     row(
         "page.activity",
@@ -605,6 +631,10 @@ pub const PAUSED_WRITES: &[&str] = &[
     "git.push",
     "git.fetch",
     "git.pull",
+    "git.checkout",
+    "git.createBranch",
+    "git.renameBranch",
+    "git.deleteBranch",
     "history.restore",
     "openFile.save",
     "openFile.restore",
@@ -708,6 +738,10 @@ mod tests {
             "git.push",
             "git.fetch",
             "git.pull",
+            "git.checkout",
+            "git.createBranch",
+            "git.renameBranch",
+            "git.deleteBranch",
             "git.messages",
             "history.file",
             "history.project",
@@ -765,6 +799,22 @@ mod tests {
         assert!(fetch.waits && !fetch.streams);
         let pull = rule("git.pull").unwrap();
         assert!(!pull.waits && !pull.streams);
+    }
+
+    #[test]
+    fn the_branches_ask_the_server_nothing_and_need_a_writable_project() {
+        for name in [
+            "git.checkout",
+            "git.createBranch",
+            "git.renameBranch",
+            "git.deleteBranch",
+        ] {
+            let r = rule(name).unwrap();
+            assert!(r.commands.is_empty(), "{name}");
+            assert_eq!(r.scope, Scope::MineProject, "{name}");
+            assert!(!r.waits && !r.streams, "{name}");
+            assert!(paused_write(name), "{name}");
+        }
     }
 
     #[test]
