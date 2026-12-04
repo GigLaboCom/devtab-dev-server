@@ -961,6 +961,41 @@ pub fn recorded_notifications() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether `systemd --user` started the supervisor as the companion's unit: `/proc/self/cgroup` names that unit's
+/// cgroup (`…/dev.devtab.companion.service`). systemd puts a unit's processes there, and a process keeps its cgroup
+/// when its parent ends: a companion started from a terminal stays in the terminal's (its scope, or the terminal's own
+/// service), also once its shell is gone and the person's `systemd --user`, the session's subreaper, has taken it in.
+/// Neither the parent's name (that subreaper is named `systemd` too) nor the environment tells it: systemd's
+/// variables reach what its units start unless a program takes them out — `$MANAGERPID` a terminal the desktop
+/// started, `$SYSTEMD_EXEC_PID` the shells of GNOME Terminal (which takes out `$INVOCATION_ID` and `$MANAGERPID`).
+/// Only this process's own file is read. A debug build (the tests) reads the file that `DEVTAB_CGROUP` names instead,
+/// when it is set.
+pub fn started_by_service_manager() -> bool {
+    let file = if cfg!(debug_assertions)
+        && let Some(file) = crate::env::inherited::var_os("DEVTAB_CGROUP").map(PathBuf::from)
+        && file.is_absolute()
+    {
+        file
+    } else {
+        PathBuf::from("/proc/self/cgroup")
+    };
+    std::fs::read_to_string(file).is_ok_and(|text| {
+        in_unit_cgroup(
+            &text,
+            &devtab_companion_api::platform::agent_file_name(devtab_companion_api::LAUNCHD_LABEL),
+        )
+    })
+}
+
+/// Whether the text of a process's `cgroup` file puts it in the cgroup of the unit `unit`: the last part of a
+/// hierarchy's path is the unit (the unified hierarchy's line `0::…`, or systemd's own of cgroup v1,
+/// `1:name=systemd:…`).
+fn in_unit_cgroup(text: &str, unit: &str) -> bool {
+    text.lines()
+        .filter_map(|line| line.splitn(3, ':').nth(2))
+        .any(|path| path.rsplit('/').next() == Some(unit))
+}
+
 /// A pipe neither end of which is close-on-exec: what the tests of [`pass_only_standard_descriptors`] hold while
 /// they start a child.
 #[cfg(test)]
@@ -982,6 +1017,38 @@ pub fn inheritable_pipe() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_cgroup_of_the_companion_s_unit_is_the_service_manager_s() {
+        let unit = "dev.devtab.companion.service";
+        let user = "/user.slice/user-1000.slice/user@1000.service";
+        // Started by its unit (the unified hierarchy; systemd's own of cgroup v1, beside the controllers').
+        assert!(in_unit_cgroup(
+            &format!("0::{user}/app.slice/{unit}\n"),
+            unit
+        ));
+        assert!(in_unit_cgroup(
+            &format!(
+                "12:cpu,cpuacct:/user.slice\n1:name=systemd:{user}/{unit}\n0::{user}/{unit}\n"
+            ),
+            unit
+        ));
+        // From a terminal: its scope, also once the shell is gone; a terminal that is a unit itself; a unit of
+        // another name, or one whose name only ends like the companion's.
+        for path in [
+            format!("{user}/app.slice/app-org.gnome.Terminal.slice/vte-spawn-0f3c.scope"),
+            format!("{user}/app.slice/app-ghostty-surface-transient-6590.scope/init.scope"),
+            format!("{user}/app.slice/app-org.gnome.Terminal.slice/gnome-terminal-server.service"),
+            format!("{user}/app.slice/run-u12.service"),
+            format!("{user}/app.slice/x{unit}"),
+            format!("{user}/app.slice/{unit}/child"),
+            "/".to_owned(),
+        ] {
+            assert!(!in_unit_cgroup(&format!("0::{path}\n"), unit), "{path}");
+        }
+        assert!(!in_unit_cgroup("", unit));
+        assert!(!in_unit_cgroup(unit, unit));
+    }
 
     #[test]
     fn browsers_are_found_only_under_the_roots_given() {

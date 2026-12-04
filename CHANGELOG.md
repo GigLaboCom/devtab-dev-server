@@ -586,6 +586,10 @@
   an install over such a leftover agent takes it away as well.
 - macOS: `packaging/install-dev.sh --no-menubar` works in a tree where the menu bar program was never built:
   `xtask assemble-apps --no-menubar` leaves its bundle out (it stopped with "devtab-menubar is not built").
+- Fixed (Linux): a companion started from a terminal that was closed afterwards (`nohup`) counted as started by
+  `systemd --user` — the person's user manager takes in a terminal's orphans, and its name was the sign — so `devtab
+  status` said so and `devtab init` would stop it and start the unit after an install. The supervisor now says the
+  service manager started it only when it runs in the cgroup of the companion's unit (`/proc/self/cgroup`).
 - macOS: the helpers' bundles `DevTab.Dev Open.app` and `DevTab.Dev Link.app` are signed whole (ad hoc), as
   `DevTab.Dev Companion.app` was: only the executable was signed, by the linker, and `codesign --verify --strict`
   refused the bundles ("code has no resources but signature indicates they must be present").

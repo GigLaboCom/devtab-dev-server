@@ -6164,8 +6164,11 @@ mod git_history {
                     {"path": "docs/new.md", "oldPath": "docs/old.md", "added": 0, "removed": 0},
                 ]),
                 Command::VcsFileAt { path, .. } => {
+                    // The path in the repository, `/` between its parts as git names it (on Windows the
+                    // supervisor's path has `\`).
                     let rel = path.as_path().strip_prefix(&project_root).unwrap();
-                    json!(format!("old text of {}\n", rel.display()))
+                    let rel: Vec<_> = rel.iter().map(|part| part.to_string_lossy()).collect();
+                    json!(format!("old text of {}\n", rel.join("/")))
                 }
                 Command::VcsDiffHunks { .. } => {
                     json!([{"oldStart": 0, "oldLines": 1, "start": 0, "lines": 1}])
