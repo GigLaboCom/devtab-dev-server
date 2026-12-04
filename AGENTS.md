@@ -111,7 +111,9 @@ Only from public registries: crates.io for Rust, the public npm registry (`regis
 read or change the global `~/.npmrc` or another registry configuration, and run every install from the project
 directory. Exact versions, at least two weeks old. The one exception is the server: OpenIDEA's repository and its
 fork of `sqlx`, git sources pinned by commit (`rev`, allowed in `deny.toml`); the server's own dependencies take the
-versions of its `Cargo.lock` at that commit (`docs/development.md`). No git hooks manager (husky, lint-staged).
+versions of its `Cargo.lock` at that commit (`docs/development.md`). GPUI (`gpui-pre*`) and gpui-kit
+(`gpui-component`) are taken at their latest, however new: a raise moves them together to the gpui-kit release that
+pins that `gpui-pre`. No git hooks manager (husky, lint-staged).
 
 ## No Agent Attribution
 
