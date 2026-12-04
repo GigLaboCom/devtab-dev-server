@@ -679,4 +679,6 @@
 - Changed: `git.checkout`, `git.createBranch` with `checkout` and `git.pull` keep no "before" copies ("Before
   checkout", "Before pull"). They go only when every file they write or delete is HEAD's version on disk and in the
   index, which git keeps in the commit they leave; copying each of them added nothing and made a switch of 2456 files
-  take 41 s.
+  take 41 s. Their checks also run git fewer times: the filter attributes in one run each (paths on standard input),
+  the paths of `status` in batches of up to 16 000 bytes instead of 200 paths. The switch of 2456 files now takes
+  about 1.3 s.
