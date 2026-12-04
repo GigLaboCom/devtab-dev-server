@@ -690,6 +690,107 @@ fn a_pull_writes_no_secret_and_runs_no_filter() {
 }
 
 #[test]
+fn a_pull_in_a_project_inside_a_larger_repository_checks_and_copies_the_projects_own_files() {
+    // The fixture's repository is the larger one; the project is its folder `docs`.
+    let h = Harness::mine_with("cf-pull-nested", |c| {
+        c.projects[0].root = c.projects[0].root.join("docs");
+    });
+    h.git_isolated(true);
+    let _ = std::fs::remove_file(h.root.join(".git/hooks/pre-commit"));
+    let top = h.root.clone();
+    let docs = top.join("docs");
+    let other = with_upstream(&h);
+    let answer = h.admin_no_tty(AdminRequest::PushAllow { remote: None }, Some(&docs));
+    assert_eq!(h.admin_code(&answer), "ok");
+    colleague_commits(
+        &other,
+        "The docs and the app",
+        &[
+            (
+                "docs/readme.md",
+                Some("# Readme\n\nChanged by a colleague.\n"),
+            ),
+            ("docs/guide.md", Some("# Guide\n")),
+            ("docs/build/notes.txt", Some("theirs\n")),
+            ("src/app.txt", Some("their app\n")),
+        ],
+    );
+    result(fetch(&h));
+    let head = rev(&top, "HEAD").unwrap();
+    // An ignored file of the project that the pull would replace is named by the project's path; the app changed
+    // on disk outside the project (the fixture's) is counted, never named.
+    std::fs::create_dir_all(docs.join("build")).unwrap();
+    std::fs::write(docs.join("build/notes.txt"), "mine, ignored\n").unwrap();
+    let (r, data) = reason(pull(&h));
+    assert_eq!(r, "pull-unavailable:local-changes", "{data}");
+    assert_eq!(data["paths"], json!(["build/notes.txt"]), "{data}");
+    assert_eq!(data["outside"], 1, "{data}");
+    assert!(
+        data["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("/docs && git pull --ff-only"),
+        "{data}"
+    );
+    assert_eq!(rev(&top, "HEAD").unwrap(), head);
+    assert_eq!(
+        std::fs::read_to_string(docs.join("build/notes.txt")).unwrap(),
+        "mine, ignored\n"
+    );
+    // Only the change outside: counted, and still nothing named. (The folder goes too: an ignored folder is
+    // listed by `status` as a whole, empty or not.)
+    std::fs::remove_dir_all(docs.join("build")).unwrap();
+    let (r, data) = reason(pull(&h));
+    assert_eq!(r, "pull-unavailable:local-changes", "{data}");
+    assert_eq!(data["paths"], json!([]), "{data}");
+    assert_eq!(data["outside"], 1, "{data}");
+    // With the change outside put away, the pull goes: a copy before each of the project's files it writes, under
+    // the project's paths, and none of the file outside.
+    git_ok(&top, &["checkout", "-q", "--", "src/app.txt"]);
+    let old_readme = std::fs::read_to_string(docs.join("readme.md")).unwrap();
+    let pulled = result(pull(&h));
+    assert_eq!(pulled["pulled"], 1);
+    assert_eq!(pulled["files"], 4);
+    assert_eq!(
+        rev(&top, "HEAD").unwrap(),
+        rev(&top, "origin/main").unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(docs.join("readme.md")).unwrap(),
+        "# Readme\n\nChanged by a colleague.\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(top.join("src/app.txt")).unwrap(),
+        "their app\n"
+    );
+    let points = h.sup.snapshots.points(PROJECT);
+    let shown: Vec<&str> = points.iter().map(|p| p.path.as_str()).collect();
+    let readme = points
+        .iter()
+        .find(|p| p.path == "readme.md" && p.label == "Before pull")
+        .unwrap_or_else(|| panic!("no copy of readme.md: {shown:?}"));
+    assert_eq!(
+        h.sup
+            .snapshots
+            .content(PROJECT, readme.sha256.as_deref().unwrap())
+            .unwrap(),
+        old_readme.as_bytes()
+    );
+    assert!(
+        points
+            .iter()
+            .any(|p| p.path == "guide.md" && p.label == "Before pull"),
+        "{shown:?}"
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|p| p.starts_with("docs/") || p.contains("app.txt")),
+        "{shown:?}"
+    );
+}
+
+#[test]
 fn fetch_and_pull_stop_while_writing_is_paused() {
     let h = mine("cf-paused");
     let _other = with_upstream(&h);
