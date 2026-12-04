@@ -1,0 +1,23 @@
+[
+  {
+    "request": {
+      "id": 5,
+      "method": "git.renameBranch",
+      "params": {
+        "from": "side",
+        "project": "p_abcdefgh23",
+        "to": "side-renamed"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "branch": "side-renamed",
+        "current": false,
+        "upstream": null
+      },
+      "type": "result"
+    }
+  }
+]

@@ -21,15 +21,15 @@ use common::Canonical as _;
 use common::{TempDir, workspace};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
-    Claimed, ClassResult, CommitMessages, CommitResult, CompanionState, CompletionNames,
-    CompletionPaths, Created, CreatedVia, Deleted, DiffSides, Empty, EnvCaptured, Fetched,
-    FileHistory, FileRestored, FileSaved, FileText, FoundFile, GitBlame, GitBlockHistory,
-    GitChanges, GitDiff, GitFileAt, GitHunks, GitIdentity, GitLog, GitRefs, GitShow, GitStatus,
-    HistoryContent, HistoryFile, HistoryProject, LocationMode, LocationSummary, LogWriteResult,
-    OpenFileSummary, Outgoing, PendingOpens, ProjectClass, ProjectStateResult, ProjectSummary,
-    Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved, SearchDone, SearchFile,
-    ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus, TreeList, UndoneCommit, Via,
-    Written,
+    BranchCreated, BranchDeleted, BranchRenamed, CheckedOut, Claimed, ClassResult, CommitMessages,
+    CommitResult, CompanionState, CompletionNames, CompletionPaths, Created, CreatedVia, Deleted,
+    DiffSides, Empty, EnvCaptured, Fetched, FileHistory, FileRestored, FileSaved, FileText,
+    FoundFile, GitBlame, GitBlockHistory, GitChanges, GitDiff, GitFileAt, GitHunks, GitIdentity,
+    GitLog, GitRefs, GitShow, GitStatus, HistoryContent, HistoryFile, HistoryProject, LocationMode,
+    LocationSummary, LogWriteResult, OpenFileSummary, Outgoing, PendingOpens, ProjectClass,
+    ProjectStateResult, ProjectSummary, Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved,
+    SearchDone, SearchFile, ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus, TreeList,
+    UndoneCommit, Via, Written,
 };
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
 use devtab_server_client::setup::ServerEnv;
@@ -195,6 +195,10 @@ fn check_type(method: &str, frame: &Value) {
         "git.push" => serde_json::from_value::<Pushed>(result).is_ok(),
         "git.fetch" => serde_json::from_value::<Fetched>(result).is_ok(),
         "git.pull" => serde_json::from_value::<Pulled>(result).is_ok(),
+        "git.checkout" => serde_json::from_value::<CheckedOut>(result).is_ok(),
+        "git.createBranch" => serde_json::from_value::<BranchCreated>(result).is_ok(),
+        "git.renameBranch" => serde_json::from_value::<BranchRenamed>(result).is_ok(),
+        "git.deleteBranch" => serde_json::from_value::<BranchDeleted>(result).is_ok(),
         "git.messages" => serde_json::from_value::<CommitMessages>(result).is_ok(),
         "history.restore" => serde_json::from_value::<Restored>(result).is_ok(),
         "history.requestPurge" => serde_json::from_value::<Empty>(result).is_ok(),
@@ -1054,6 +1058,90 @@ fn contract_vectors_of_every_method() {
             events: Vec::new(),
         }
     };
+    // Branches (D73), on a connection of its own: a branch made at HEAD; a colleague's branch, fetched by the person
+    // and checked out through a local branch that tracks it (made at a fixed time, so that the ids are the same in
+    // every run); the branches as `git.refs` gives them then; back to main; renamed and deleted; each refusal. The
+    // project is back on main with no new branch after it, so that no vector below sees them.
+    {
+        let date = "2026-01-06T00:00:00Z";
+        plain(&other, &["switch", "-q", "-c", "side-topic"]);
+        std::fs::write(other.join("side.txt"), "a colleague's side topic\n").unwrap();
+        for args in [
+            vec!["add", "side.txt"],
+            vec!["commit", "-q", "-m", "Side topic"],
+            vec!["push", "-q", "origin", "side-topic"],
+            vec!["switch", "-q", "main"],
+        ] {
+            let out = common::plain_git_command(&other, &args)
+                .env("GIT_AUTHOR_DATE", date)
+                .env("GIT_COMMITTER_DATE", date)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        plain(&root, &["fetch", "-q", "origin"]);
+        let mut branches = connect(8);
+        let branch_calls: Vec<(&str, Value)> = vec![
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "side", "checkout": false}),
+            ),
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "origin/side-topic", "remote": true}),
+            ),
+            ("git.refs", json!({"project": PROJECT})),
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "main"}),
+            ),
+            (
+                "git.renameBranch",
+                json!({"project": PROJECT, "from": "side", "to": "side-renamed"}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "side-topic"}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "side-topic", "unmerged": true}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "side-renamed"}),
+            ),
+            (
+                "git.deleteBranch",
+                json!({"project": PROJECT, "name": "main"}),
+            ),
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "origin/main", "checkout": false}),
+            ),
+            (
+                "git.checkout",
+                json!({"project": PROJECT, "branch": "nope"}),
+            ),
+            (
+                "git.createBranch",
+                json!({"project": PROJECT, "name": "-x", "checkout": true}),
+            ),
+        ];
+        for (method, params) in branch_calls {
+            let (request, response, _) = branches.call(method, params);
+            check_type(method, &response);
+            vectors
+                .entry(method.to_owned())
+                .or_default()
+                .push(json!({"request": request, "response": neutral(normalise(response))}));
+        }
+        assert!(!root.join("side.txt").exists());
+    }
     let mut page = connect(5);
     for params in [
         json!({"project": PROJECT, "from": "src/app.txt", "prefix": ""}),

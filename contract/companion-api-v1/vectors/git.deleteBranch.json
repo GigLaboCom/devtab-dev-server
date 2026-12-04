@@ -1,0 +1,92 @@
+[
+  {
+    "request": {
+      "id": 6,
+      "method": "git.deleteBranch",
+      "params": {
+        "name": "side-topic",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "branch-unavailable",
+        "data": {
+          "command": "cd ~/fx/repo && git branch -D side-topic",
+          "commits": 1,
+          "reason": "not-merged"
+        },
+        "message": "the branch has commits the current branch does not have; confirm to delete it anyway"
+      },
+      "id": 6,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 7,
+      "method": "git.deleteBranch",
+      "params": {
+        "name": "side-topic",
+        "project": "p_abcdefgh23",
+        "unmerged": true
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 7,
+      "result": {
+        "branch": "side-topic",
+        "sha": "ae06544efc958a44879a44b86c1081053f4d95dd",
+        "unmerged": 1,
+        "upstream": "origin/side-topic"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 8,
+      "method": "git.deleteBranch",
+      "params": {
+        "name": "side-renamed",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 8,
+      "result": {
+        "branch": "side-renamed",
+        "sha": "4c93fe2d9af27779540e6779bb534590ad830dc8",
+        "unmerged": 0,
+        "upstream": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 9,
+      "method": "git.deleteBranch",
+      "params": {
+        "name": "main",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "branch-unavailable",
+        "data": {
+          "command": "cd ~/fx/repo && git branch -d main",
+          "reason": "current"
+        },
+        "message": "the branch checked out cannot be deleted; check out another branch first"
+      },
+      "id": 9,
+      "type": "error"
+    }
+  }
+]

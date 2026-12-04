@@ -1,0 +1,72 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "git.createBranch",
+      "params": {
+        "checkout": false,
+        "name": "side",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "branch": "side",
+        "checkedOut": false,
+        "files": 0,
+        "headSha": "4c93fe2d9af27779540e6779bb534590ad830dc8",
+        "sha": "4c93fe2d9af27779540e6779bb534590ad830dc8"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 10,
+      "method": "git.createBranch",
+      "params": {
+        "checkout": false,
+        "name": "origin/main",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "branch-unavailable",
+        "data": {
+          "command": "cd ~/fx/repo && git branch origin/main HEAD",
+          "reason": "remote-name"
+        },
+        "message": "a remote's branch has that name, which would make the name ambiguous; choose another name"
+      },
+      "id": 10,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 12,
+      "method": "git.createBranch",
+      "params": {
+        "checkout": true,
+        "name": "-x",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "name"
+        },
+        "message": "a branch's name does not start with -"
+      },
+      "id": 12,
+      "type": "error"
+    }
+  }
+]
