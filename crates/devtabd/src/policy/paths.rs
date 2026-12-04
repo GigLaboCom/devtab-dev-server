@@ -229,6 +229,24 @@ pub fn server_path_to_rel(root: &Path, reported: &str) -> Option<String> {
     (!s.chars().any(is_control)).then_some(s)
 }
 
+/// A path of a repository as git names it (`a/b.txt`, relative to `top`, the canonical top of the working tree) as
+/// the project's (`root`, canonical, `top` itself or a folder inside it), or `None`: outside the project, under
+/// `.git`, or not a plain path (empty, absolute, `\`, `.` or `..` parts, control characters). A project inside a
+/// larger repository gets only its own paths; the caller counts the rest, never names them.
+pub fn repo_path_to_rel(top: &Path, root: &Path, repo_path: &str) -> Option<String> {
+    if repo_path.is_empty() || repo_path.starts_with('/') || repo_path.contains('\\') {
+        return None;
+    }
+    let mut abs = top.to_path_buf();
+    for segment in repo_path.split('/') {
+        if matches!(segment, "" | "." | "..") {
+            return None;
+        }
+        abs.push(segment);
+    }
+    server_path_to_rel(root, abs.to_str()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +298,35 @@ mod tests {
         assert_eq!(server_path_to_rel(root, "/r/proj/.git/config"), None);
         assert_eq!(server_path_to_rel(root, "/r/proj/sub/.GIT/x"), None);
         assert_eq!(server_path_to_rel(root, "/r/proj"), None);
+    }
+
+    #[test]
+    fn repository_paths_become_the_projects_or_nothing() {
+        let top = Path::new("/r");
+        let root = Path::new("/r/proj");
+        assert_eq!(
+            repo_path_to_rel(top, root, "proj/src/a.rs").as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            repo_path_to_rel(root, root, "src/a.rs").as_deref(),
+            Some("src/a.rs")
+        );
+        for outside in [
+            "src/a.rs",
+            "projX/a",
+            "proj",
+            "proj/.git/config",
+            "proj/../other/a",
+            "proj/./a",
+            "proj//a",
+            "/r/proj/a",
+            "proj\\a",
+            "proj/a\u{7}",
+            "",
+        ] {
+            assert_eq!(repo_path_to_rel(top, root, outside), None, "{outside:?}");
+        }
     }
 
     /// Windows: the server writes `C:/a/b` for the companion's `C:\a\b`; both name one file, and its relative path

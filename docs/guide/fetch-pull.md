@@ -34,12 +34,16 @@ terminal. It runs no hook (`post-merge`, `post-checkout`) and no filter, verifie
 Before it writes, the companion keeps a copy of every file it changes or deletes ("Before pull" in the local
 history), as before every write.
 
+When the project is a folder inside a larger repository, Pull moves the whole working tree, as `git pull` in a
+terminal does: the checks below cover every file it writes, also outside the project. The page names only the
+project's files and counts the others; only the project's files get a copy.
+
 Pull changes nothing, and names the pull to run in your terminal, when:
 
 | Reason | What it means | What to do |
 |---|---|---|
 | `diverged` | your branch has commits of its own that its upstream does not have | merge or rebase in a terminal (`git pull`) |
-| `local-changes` | a file the pull would write is changed, staged, new, ignored or deleted on disk (the page names up to 100) | commit or discard them, then Pull; or pull in a terminal |
+| `local-changes` | a file the pull would write is changed, staged, new, ignored or deleted on disk (the page names up to 100 of the project's and counts those outside it) | commit or discard them, then Pull; or pull in a terminal |
 | `no-upstream` | the branch has no upstream, or it was never fetched | Check for new commits first, or set the upstream in a terminal |
 | `detached` | HEAD is detached | check a branch out |
 | `operation` | a merge, rebase, cherry-pick or revert is in progress | finish it in a terminal |

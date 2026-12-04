@@ -661,3 +661,9 @@
   `git.refs` now gives each local branch its upstream (the server in its restricted mode never saw it, so it was
   always null), `ahead` and `behind`, each branch its commit time (`timeMs`), and `recent` — the branches switched to
   lately, from HEAD's reflog ([docs/guide/branches.md](docs/guide/branches.md)).
+- Fixed: `git.pull` in a project inside a larger repository (the project a folder of the repository) took the
+  repository's paths as the project's: the check of local changes looked at other files (and named a file outside the
+  project, or let an ignored file of the project be overwritten), and the "before" copies were "nothing was there"
+  under the repository's paths instead of the files' contents. git now runs at the top of the working tree, the
+  paths are turned into the project's as the git history turns them, and `pull-unavailable` with `local-changes` adds
+  `outside`: how many such files are outside the project, never named. Only the project's files get a copy.

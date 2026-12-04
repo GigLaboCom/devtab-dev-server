@@ -14,11 +14,17 @@
 //! `reference-transaction`; no filter) and `-c` values that keep the person's configuration from turning it into
 //! something else: no signature check (`merge.verifySignatures`), no stash (`merge.autoStash`), fast-forward only
 //! (`merge.ff`). git checks the working tree once more as it writes; what it refuses maps to the same reasons.
+//!
+//! Both run at the top of the working tree ([`Tree`]): a project may be a folder inside a larger repository, and
+//! the paths of `diff-tree`, `status`, `check-attr` and git's own refusals are the repository's. The checks cover
+//! every file the fast-forward writes, also outside the project; the page is told the project's paths and how many
+//! others there are (`outside`), and the "before" copies are of the project's files only.
 
 use super::{Git, GitError, records};
+use crate::policy::paths;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use serde_json::json;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Most paths of `local-changes` the page is told.
 pub const MAX_PATHS_TOLD: usize = 100;
@@ -36,8 +42,64 @@ pub struct Plan {
     pub new: String,
     /// The commits that come.
     pub pulled: u32,
-    /// The paths the fast-forward writes or deletes, relative to the root.
+    /// The paths the fast-forward writes or deletes, the repository's (relative to the top of the working tree).
     pub paths: Vec<String>,
+}
+
+/// Where the project is in its repository: git at the top of the working tree, and the way from the repository's
+/// paths to the project's — as the git history takes it (`api::git_history`): the path joined to the top, then
+/// relative to the project's root (`paths::repo_path_to_rel`).
+#[derive(Debug, Clone)]
+pub struct Tree {
+    /// git whose working directory is the top of the working tree.
+    pub git: Git,
+    /// The top of the working tree, canonical.
+    top: PathBuf,
+    /// The project's root, canonical: the top or a folder inside it.
+    root: PathBuf,
+}
+
+impl Tree {
+    /// The working tree of the project whose git is `git` (its working directory the project's root).
+    pub fn open(git: &Git) -> Result<Self, GitError> {
+        let out = git.guarded(&["rev-parse", "--show-toplevel"], None, None)?;
+        let top = String::from_utf8_lossy(&out)
+            .trim_end_matches(['\n', '\r'])
+            .to_owned();
+        if top.is_empty() {
+            return Err(GitError::Start);
+        }
+        let top =
+            devtab_companion_api::platform::canonicalize(&top).map_err(|_| GitError::Start)?;
+        if !git.root.starts_with(&top) {
+            return Err(GitError::Start);
+        }
+        Ok(Self {
+            git: git.at(top.clone()),
+            top,
+            root: git.root.clone(),
+        })
+    }
+
+    /// A path of the repository as the project's; `None` outside the project (or one the API cannot name).
+    pub fn project_path(&self, repo_path: &str) -> Option<String> {
+        paths::repo_path_to_rel(&self.top, &self.root, repo_path)
+    }
+
+    /// The project's paths among `repo_paths` (as the project's, at most [`MAX_PATHS_TOLD`]) and how many are not
+    /// the project's.
+    pub fn split(&self, repo_paths: &[String]) -> (Vec<String>, u32) {
+        let mut inside = Vec::new();
+        let mut outside = 0u32;
+        for p in repo_paths {
+            match self.project_path(p) {
+                Some(p) if inside.len() < MAX_PATHS_TOLD => inside.push(p),
+                Some(_) => {}
+                None => outside = outside.saturating_add(1),
+            }
+        }
+        (inside, outside)
+    }
 }
 
 /// Why [`plan`] or [`forward`] did not give a plan or a fast-forward.
@@ -70,8 +132,8 @@ pub fn terminal_command(folder: &str, reason: &str) -> String {
     }
 }
 
-/// `pull-unavailable`: nothing was changed.
-pub fn unavailable(reason: &str, folder: &str, paths: Option<Vec<String>>) -> ErrorBody {
+/// `pull-unavailable`: nothing was changed. `changes`, for `local-changes`: the project's paths and how many others.
+pub fn unavailable(reason: &str, folder: &str, changes: Option<(Vec<String>, u32)>) -> ErrorBody {
     let message = match reason {
         "detached" => {
             "HEAD is detached: there is no branch to pull into; check a branch out in a terminal"
@@ -103,9 +165,10 @@ pub fn unavailable(reason: &str, folder: &str, paths: Option<Vec<String>>) -> Er
         _ => "the branch cannot be fast-forwarded here; pull in a terminal",
     };
     let mut data = json!({"reason": reason, "command": terminal_command(folder, reason)});
-    if let Some(mut paths) = paths {
+    if let Some((mut paths, outside)) = changes {
         paths.truncate(MAX_PATHS_TOLD);
         data["paths"] = json!(paths);
+        data["outside"] = json!(outside);
     }
     ErrorBody::new(ErrorCode::PullUnavailable, message).with_data(data)
 }
@@ -123,12 +186,13 @@ fn count(git: &Git, range: &str) -> Result<u32, GitError> {
 /// nothing to do is not built: the caller answers `pulled: 0`). `folder` (a shell word) for the commands of the
 /// refusals; `is_secret` is the policy of secret names (by a file's name).
 pub fn plan(
-    git: &Git,
+    tree: &Tree,
     git_dir: &Path,
     folder: &str,
     max_paths: u64,
     is_secret: &dyn Fn(&str) -> bool,
 ) -> Result<Result<Plan, UpToDate>, PullError> {
+    let git = &tree.git;
     if super::operation_in_progress(git_dir).is_some() {
         return Err(unavailable("operation", folder, None).into());
     }
@@ -207,7 +271,7 @@ pub fn plan(
     }
     let changed = local_changes(git, &paths)?;
     if !changed.is_empty() {
-        return Err(unavailable("local-changes", folder, Some(changed)).into());
+        return Err(unavailable("local-changes", folder, Some(tree.split(&changed))).into());
     }
     Ok(Ok(Plan {
         branch,
@@ -310,10 +374,10 @@ pub fn forward_args(new: &str) -> Vec<String> {
 }
 
 /// Fast-forwards to `plan.new`; `folder` for the commands of a refusal.
-pub fn forward(git: &Git, plan: &Plan, folder: &str) -> Result<(), PullError> {
+pub fn forward(tree: &Tree, plan: &Plan, folder: &str) -> Result<(), PullError> {
     let args = forward_args(&plan.new);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = git.guarded_output(&args, None, None)?;
+    let out = tree.git.guarded_output(&args, None, None)?;
     if out.ok() {
         return Ok(());
     }
@@ -325,7 +389,7 @@ pub fn forward(git: &Git, plan: &Plan, folder: &str) -> Result<(), PullError> {
             .filter_map(|l| l.strip_prefix('\t'))
             .map(str::to_owned)
             .collect();
-        return Err(unavailable("local-changes", folder, Some(paths)).into());
+        return Err(unavailable("local-changes", folder, Some(tree.split(&paths))).into());
     }
     if lower.contains(".lock")
         && (lower.contains("file exists") || lower.contains("unable to create"))
@@ -374,10 +438,11 @@ mod tests {
         assert_eq!(data["command"], "cd ~/r && git pull");
         assert!(data.get("paths").is_none());
         let many: Vec<String> = (0..150).map(|i| format!("f{i}.txt")).collect();
-        let e = unavailable("local-changes", "~/r", Some(many));
+        let e = unavailable("local-changes", "~/r", Some((many, 3)));
         let data = e.data.unwrap();
         assert_eq!(data["command"], "cd ~/r && git pull --ff-only");
         assert_eq!(data["paths"].as_array().unwrap().len(), MAX_PATHS_TOLD);
+        assert_eq!(data["outside"], 3);
         for reason in [
             "detached",
             "no-upstream",
