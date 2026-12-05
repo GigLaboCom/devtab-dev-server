@@ -244,7 +244,8 @@ pub enum Unavailable {
     /// Nothing to start it with: on Linux no `xdg-open` in `/usr/bin` or `/usr/local/bin`, or no graphical session
     /// (neither `DISPLAY` nor `WAYLAND_DISPLAY` in the environment `devtabd` was started with).
     NoOpener,
-    /// The system has no program for the file's type (Windows: `SE_ERR_NOASSOC`).
+    /// The system has no program for the file's type (Windows: `SE_ERR_NOASSOC`; Linux: `xdg-open` exits 3, "no
+    /// method available").
     NoAssociation,
     /// It did not start, or said it failed.
     Failed,

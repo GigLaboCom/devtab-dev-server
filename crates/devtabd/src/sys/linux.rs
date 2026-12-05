@@ -775,12 +775,56 @@ fn pick_opener(
     super::find_program("xdg-open", folders).ok_or(super::Unavailable::NoOpener)
 }
 
-/// Starts `program` with its one argument, not waited for: `xdg-open`'s own exit (a type without a program, a
-/// desktop that refused) is not seen.
-fn start_opener(program: &Path, argument: &std::ffi::OsStr) -> Result<(), super::Unavailable> {
-    start_detached(program, &[argument], "opener-reaper")
-        .map(|_| ())
-        .map_err(|_| super::Unavailable::Failed)
+/// How long `xdg-open` is waited for. On the desktops it knows it hands the argument over (`gio open`, `kde-open`)
+/// and exits at once; on another it runs the program itself and exits only when that does: past this, the program
+/// counts as started.
+const OPENER_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `xdg-open`'s exit when it has no way to open its argument ("no method available"): no program for the type.
+const XDG_OPEN_IMPOSSIBLE: i32 = 3;
+
+/// What `xdg-open`'s exit says: 0 started, 3 no program for the type, anything else (a missing file, a desktop that
+/// refused, a signal) failed.
+fn opener_outcome(code: Option<i32>) -> Result<(), super::Unavailable> {
+    match code {
+        Some(0) => Ok(()),
+        Some(XDG_OPEN_IMPOSSIBLE) => Err(super::Unavailable::NoAssociation),
+        _ => Err(super::Unavailable::Failed),
+    }
+}
+
+/// Runs `program` with its one argument in a process group of its own and waits up to `patience` for its exit, as
+/// `open` is waited for on macOS: [`opener_outcome`]. Still running then, it counts as started and is reaped when it
+/// exits.
+fn run_opener(
+    program: &Path,
+    argument: &std::ffi::OsStr,
+    patience: std::time::Duration,
+) -> Result<(), super::Unavailable> {
+    let mut command = std::process::Command::new(program);
+    new_process_group(&mut command);
+    let mut child = crate::env::inherited::restore(&mut command)
+        .arg(argument)
+        .current_dir("/")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| super::Unavailable::Failed)?;
+    let (tell, exit) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("opener-reaper".into())
+        .spawn(move || {
+            let _ = tell.send(child.wait());
+        })
+        .map_err(|_| super::Unavailable::Failed)?;
+    match exit.recv_timeout(patience) {
+        Ok(Ok(status)) => opener_outcome(status.code()),
+        Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err(super::Unavailable::Failed)
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(()),
+    }
 }
 
 /// What `xdg-open` is given to show `path` in the file manager: the folder itself, or a file's folder (selecting a
@@ -797,20 +841,24 @@ fn reveal_argument(path: &Path, folder: bool) -> &Path {
 pub fn reveal(path: &Path) -> Result<(), super::Unavailable> {
     let folder = std::fs::metadata(path).is_ok_and(|m| m.is_dir());
     let program = opener("DEVTAB_REVEALER")?;
-    start_opener(&program, reveal_argument(path, folder).as_os_str())
+    run_opener(
+        &program,
+        reveal_argument(path, folder).as_os_str(),
+        OPENER_PATIENCE,
+    )
 }
 
 /// Opens an `http` or `https` address (checked by the caller) in the default browser: `xdg-open <address>`.
 pub fn open_address(url: &str) -> Result<(), super::Unavailable> {
     let program = opener("DEVTAB_URL_OPENER")?;
-    start_opener(&program, std::ffi::OsStr::new(url))
+    run_opener(&program, std::ffi::OsStr::new(url), OPENER_PATIENCE)
 }
 
 /// Hands a file (canonical, existing) to the default program for its type: `xdg-open <file>`. What runs is the
 /// desktop's choice.
 pub fn open_file(path: &Path) -> Result<(), super::Unavailable> {
     let program = opener("DEVTAB_FILE_OPENER")?;
-    start_opener(&program, path.as_os_str())
+    run_opener(&program, path.as_os_str(), OPENER_PATIENCE)
 }
 
 /// The system's entries "Open With" and links: on Linux a folder of the companion's under the person's applications
@@ -1114,6 +1162,9 @@ pub fn inheritable_pipe() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a guard against a hang, never a measure of the machine's speed.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
 
     #[test]
     fn only_the_cgroup_of_the_companion_s_unit_is_the_service_manager_s() {
@@ -1456,14 +1507,64 @@ mod tests {
         ];
         for (name, argument, expected) in cases {
             let (program, out) = stand_in(&dir, name);
-            assert_eq!(start_opener(&program, argument), Ok(()), "{name}");
+            assert_eq!(run_opener(&program, argument, PATIENCE), Ok(()), "{name}");
             assert_eq!(given(&out), [expected.to_string_lossy()], "{name}");
         }
         // A program that cannot be started: failed.
         assert_eq!(
-            start_opener(&dir.join("no-such-program"), file.as_os_str()),
+            run_opener(&dir.join("no-such-program"), file.as_os_str(), PATIENCE),
             Err(crate::sys::Unavailable::Failed)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stand-in `xdg-open` that exits with `code`.
+    fn exiting(dir: &Path, code: i32) -> PathBuf {
+        let program = dir.join(format!("exit-{code}"));
+        std::fs::write(&program, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+        crate::sys::set_mode(&program, 0o755).unwrap();
+        program
+    }
+
+    /// `xdg-open` is waited for: its exit 3 ("no method available for opening") is a type without a program, any
+    /// other failure is failed, 0 is started; one still running after the patience counts as started.
+    #[test]
+    fn xdg_open_exit_codes() {
+        use crate::sys::Unavailable::{Failed, NoAssociation};
+        let dir = std::env::temp_dir().join(format!("devtabd-xdg-exit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = std::ffi::OsStr::new("/a/b.unknown-type");
+        for (code, outcome) in [
+            (0, Ok(())),
+            (XDG_OPEN_IMPOSSIBLE, Err(NoAssociation)),
+            (1, Err(Failed)),
+            (2, Err(Failed)),
+            (4, Err(Failed)),
+            (5, Err(Failed)),
+        ] {
+            assert_eq!(
+                run_opener(&exiting(&dir, code), file, PATIENCE),
+                outcome,
+                "{code}"
+            );
+        }
+        assert_eq!(opener_outcome(None), Err(Failed), "ended by a signal");
+        // A program still running when the patience is over (none here): started. It waits for a file the test
+        // makes afterwards (or for its own folder to go), then exits with a failure nobody waits for any more.
+        let flag = dir.join("go");
+        let waits = dir.join("waits");
+        std::fs::write(
+            &waits,
+            format!(
+                "#!/bin/sh\nwhile [ ! -e '{flag}' ] && [ -e '{me}' ]; do sleep 0.05; done\nexit 4\n",
+                flag = flag.display(),
+                me = waits.display()
+            ),
+        )
+        .unwrap();
+        crate::sys::set_mode(&waits, 0o755).unwrap();
+        assert_eq!(run_opener(&waits, file, std::time::Duration::ZERO), Ok(()));
+        std::fs::write(&flag, "").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
