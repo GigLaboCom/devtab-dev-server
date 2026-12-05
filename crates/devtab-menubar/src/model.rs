@@ -1,10 +1,11 @@
 //! What the menu shows, from what the supervisor answered: the lines of state (never a project's name or a path),
-//! whether the icon is lit, which of "Pause Writing" and "Resume Writing" is offered. Words only, no system calls,
+//! whether the icon is lit, which of "Pause Writing" and "Resume Writing" is offered, the terminal's line and the
+//! positions it can be moved to (each item a `devtab terminal` command). Words only, no system calls,
 //! so that it is tested on its own. "Open File…", "New Scratch" and "Settings…" are only in the menu of the GPUI
 //! implementation, the one with windows and shortcuts (D57, D58); the alternative (`appkit`) one shows the menu it
 //! always had.
 
-use devtab_companion_api::admin::MenuBarState;
+use devtab_companion_api::admin::{MenuBarState, TerminalLine, TerminalPosition};
 
 /// What the last asking found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +31,14 @@ pub enum Action {
     NewScratch,
     Pause,
     Resume,
+    /// `devtab terminal allow`.
+    TerminalAllow,
+    /// `devtab terminal watch`.
+    TerminalWatch,
+    /// `devtab terminal off`.
+    TerminalOff,
+    /// `devtab terminal end --page`.
+    TerminalEndPage,
     OpenLogs,
     About,
     Settings,
@@ -38,12 +47,16 @@ pub enum Action {
 
 impl Action {
     /// Every choice.
-    pub const ALL: [Action; 9] = [
+    pub const ALL: [Action; 13] = [
         Action::OpenPage,
         Action::OpenFile,
         Action::NewScratch,
         Action::Pause,
         Action::Resume,
+        Action::TerminalAllow,
+        Action::TerminalWatch,
+        Action::TerminalOff,
+        Action::TerminalEndPage,
         Action::OpenLogs,
         Action::About,
         Action::Settings,
@@ -58,6 +71,10 @@ impl Action {
             Action::NewScratch => "new-scratch",
             Action::Pause => "pause",
             Action::Resume => "resume",
+            Action::TerminalAllow => "terminal-allow",
+            Action::TerminalWatch => "terminal-watch",
+            Action::TerminalOff => "terminal-off",
+            Action::TerminalEndPage => "terminal-end-page",
             Action::OpenLogs => "open-logs",
             Action::About => "about",
             Action::Settings => "settings",
@@ -77,6 +94,10 @@ impl Action {
             Action::NewScratch => "New Scratch…",
             Action::Pause => "Pause Writing",
             Action::Resume => "Resume Writing",
+            Action::TerminalAllow => "Allow the Terminal",
+            Action::TerminalWatch => "Terminal: Watch Only",
+            Action::TerminalOff => "Turn the Terminal Off",
+            Action::TerminalEndPage => "End Page Sessions",
             Action::OpenLogs => "Open Logs Folder",
             Action::About => "About DevTab.Dev Companion",
             Action::Settings => "Settings…",
@@ -132,6 +153,9 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
                 other => format!("Server {other}: run `devtab doctor`"),
             });
             lines.push(pages(s.browser_connections));
+            if let Some(t) = &s.terminal {
+                lines.push(t.words());
+            }
             if let Some(p) = &s.paused {
                 paused = true;
                 let by = if p.by == "browser" {
@@ -161,34 +185,66 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
     } else {
         Action::Pause
     };
+    let terminal = match link {
+        Link::Connected(s) => s.terminal.as_ref(),
+        _ => None,
+    };
     let tooltip = match link {
+        Link::Connected(_)
+            if terminal
+                .is_some_and(|t| t.position == TerminalPosition::Allow && t.page_sessions > 0) =>
+        {
+            let m = terminal.map_or(0, |t| t.page_sessions);
+            format!(
+                "DevTab.Dev: terminal allowed, {m} page session{}",
+                if m == 1 { "" } else { "s" }
+            )
+        }
         Link::Connected(_) if paused => "DevTab.Dev: writing paused".to_owned(),
         Link::Connected(_) => "DevTab.Dev".to_owned(),
         _ => "DevTab.Dev: the companion is not running".to_owned(),
     };
+    // A choice this implementation does not offer leaves no gap.
+    let mut items = vec![None, Some((Action::OpenPage, connected))];
+    if windows {
+        items.push(Some((Action::OpenFile, connected)));
+        items.push(Some((Action::NewScratch, connected)));
+    }
+    items.push(Some((pause, connected)));
+    if let Some(t) = terminal {
+        items.extend(terminal_items(t).into_iter().map(Some));
+    }
+    items.push(Some((Action::OpenLogs, true)));
+    items.push(None);
+    if windows {
+        items.push(Some((Action::Settings, true)));
+    }
+    items.push(Some((Action::About, true)));
+    items.push(Some((Action::Quit, true)));
     Shown {
         lines,
         connected,
-        items: [
-            None,
-            Some((Action::OpenPage, connected)),
-            windows.then_some((Action::OpenFile, connected)),
-            windows.then_some((Action::NewScratch, connected)),
-            Some((pause, connected)),
-            Some((Action::OpenLogs, true)),
-            None,
-            windows.then_some((Action::Settings, true)),
-            Some((Action::About, true)),
-            Some((Action::Quit, true)),
-        ]
-        .into_iter()
-        .enumerate()
-        // A choice this implementation does not offer leaves no gap; a separator (index 0 and 6) stays.
-        .filter(|(i, item)| item.is_some() || *i == 0 || *i == 6)
-        .map(|(_, item)| item)
-        .collect(),
+        items,
         tooltip,
     }
+}
+
+/// The terminal's items: the positions it can be moved to (the one it is in is the line of state, not an item), and
+/// "End Page Sessions", there while the terminal is on or the page has sessions, and active only while it has.
+fn terminal_items(t: &TerminalLine) -> Vec<(Action, bool)> {
+    let mut items: Vec<(Action, bool)> = [
+        (TerminalPosition::Allow, Action::TerminalAllow),
+        (TerminalPosition::Watch, Action::TerminalWatch),
+        (TerminalPosition::Off, Action::TerminalOff),
+    ]
+    .into_iter()
+    .filter(|(position, _)| *position != t.position)
+    .map(|(_, action)| (action, true))
+    .collect();
+    if t.position != TerminalPosition::Off || t.page_sessions > 0 {
+        items.push((Action::TerminalEndPage, t.page_sessions > 0));
+    }
+    items
 }
 
 #[cfg(test)]
@@ -204,7 +260,144 @@ mod tests {
             paused: None,
             problems: 0,
             notices: Vec::new(),
+            terminal: None,
         }
+    }
+
+    fn with_terminal(
+        position: TerminalPosition,
+        sessions: u32,
+        page_sessions: u32,
+    ) -> MenuBarState {
+        MenuBarState {
+            terminal: Some(TerminalLine {
+                position,
+                sessions,
+                page_sessions,
+            }),
+            ..state()
+        }
+    }
+
+    /// The terminal's items, in order, with whether each can be chosen.
+    fn terminal_items_of(s: &Shown) -> Vec<(&'static str, bool)> {
+        s.items
+            .iter()
+            .flatten()
+            .filter(|(a, _)| {
+                matches!(
+                    a,
+                    Action::TerminalAllow
+                        | Action::TerminalWatch
+                        | Action::TerminalOff
+                        | Action::TerminalEndPage
+                )
+            })
+            .map(|(a, enabled)| (a.label(), *enabled))
+            .collect()
+    }
+
+    #[test]
+    fn menu_lines() {
+        let line = |st: MenuBarState| {
+            shown(&Link::Connected(st), 0, false)
+                .lines
+                .into_iter()
+                .filter(|l| l.starts_with("Terminal"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            line(with_terminal(TerminalPosition::Allow, 2, 1)),
+            ["Terminal: allowed · 2 sessions (1 from the page)"]
+        );
+        assert_eq!(
+            line(with_terminal(TerminalPosition::Watch, 1, 0)),
+            ["Terminal: watch only · 1 session"]
+        );
+        assert_eq!(
+            line(with_terminal(TerminalPosition::Off, 0, 0)),
+            ["Terminal: off"]
+        );
+        assert!(line(state()).is_empty());
+        // After the line of pages.
+        let s = shown(
+            &Link::Connected(with_terminal(TerminalPosition::Off, 0, 0)),
+            0,
+            false,
+        );
+        assert_eq!(s.lines[2], "1 page connected");
+        assert_eq!(s.lines[3], "Terminal: off");
+    }
+
+    #[test]
+    fn menu_items() {
+        for windows in [false, true] {
+            let items =
+                |st: MenuBarState| terminal_items_of(&shown(&Link::Connected(st), 0, windows));
+            assert_eq!(
+                items(with_terminal(TerminalPosition::Allow, 2, 1)),
+                [
+                    ("Terminal: Watch Only", true),
+                    ("Turn the Terminal Off", true),
+                    ("End Page Sessions", true)
+                ]
+            );
+            assert_eq!(
+                items(with_terminal(TerminalPosition::Watch, 1, 0)),
+                [
+                    ("Allow the Terminal", true),
+                    ("Turn the Terminal Off", true),
+                    ("End Page Sessions", false)
+                ]
+            );
+            assert_eq!(
+                items(with_terminal(TerminalPosition::Off, 0, 0)),
+                [("Allow the Terminal", true), ("Terminal: Watch Only", true)]
+            );
+            assert!(items(state()).is_empty());
+        }
+        // Right after the pause's item.
+        let s = shown(
+            &Link::Connected(with_terminal(TerminalPosition::Off, 0, 0)),
+            0,
+            false,
+        );
+        let order: Vec<Action> = s.items.iter().flatten().map(|i| i.0).collect();
+        assert_eq!(
+            order,
+            [
+                Action::OpenPage,
+                Action::Pause,
+                Action::TerminalAllow,
+                Action::TerminalWatch,
+                Action::OpenLogs,
+                Action::About,
+                Action::Quit
+            ]
+        );
+        // Not running: no line and no item of the terminal.
+        assert!(terminal_items_of(&shown(&Link::NotRunning, 0, true)).is_empty());
+    }
+
+    #[test]
+    fn the_tooltip_tells_of_the_page_sessions_while_the_terminal_is_allowed() {
+        let tooltip = |st: MenuBarState| shown(&Link::Connected(st), 0, false).tooltip;
+        assert_eq!(
+            tooltip(with_terminal(TerminalPosition::Allow, 2, 1)),
+            "DevTab.Dev: terminal allowed, 1 page session"
+        );
+        assert_eq!(
+            tooltip(with_terminal(TerminalPosition::Allow, 3, 3)),
+            "DevTab.Dev: terminal allowed, 3 page sessions"
+        );
+        assert_eq!(
+            tooltip(with_terminal(TerminalPosition::Allow, 1, 0)),
+            "DevTab.Dev"
+        );
+        assert_eq!(
+            tooltip(with_terminal(TerminalPosition::Watch, 1, 0)),
+            "DevTab.Dev"
+        );
     }
 
     #[test]

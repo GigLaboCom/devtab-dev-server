@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-terminal-end 1  "devtab-terminal-end " 
+.SH NAME
+devtab\-terminal\-end \- End a session by its id, or every session the page opened (\-\-page)
+.SH SYNOPSIS
+\fBdevtab terminal end\fR [\fB\-\-page\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIID\fR] 
+.SH DESCRIPTION
+Ends one session — its id comes from `devtab terminal status` — or, with \-\-page, every session the extension\*(Aqs page opened. The programs in it are told to stop (as when a terminal\*(Aqs window closes), and stopped if they do not. The position stays as it is.
+.PP
+What changes on this machine: the sessions end.
+.PP
+To undo: an ended session does not come back; the page can open a new one while the terminal is allowed.
+.SH OPTIONS
+.TP
+\fB\-\-page\fR
+End every session the extension\*(Aqs page opened
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIID\fR]
+The session\*(Aqs id, from `devtab terminal status` (t_ and 10 letters and digits)
+.SH EXTRA
+Examples:
+  $ devtab terminal end t_k3m9q2x7aa
+  $ devtab terminal end \-\-page
+
+Exit codes: 0 done (also when there was no such session: it says so); 4 the companion is not running.

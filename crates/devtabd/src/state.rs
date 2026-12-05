@@ -8,6 +8,7 @@ use crate::journal::Journal;
 use crate::policy::classes;
 use crate::policy::limits::{RateLimiter, Slots};
 use crate::server::{ServerApi, reopen_due};
+use devtab_companion_api::admin::TerminalPosition;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
@@ -124,6 +125,11 @@ pub struct Supervisor {
     /// The pause of writing (`devtab pause`, `companion.pause`; `crate::pause`): the one switch every write looks
     /// at — the dispatcher for the methods of `PAUSED_WRITES`, any other write path through `writes_paused`.
     pause: crate::pause::Pause,
+    /// The terminal's position (`devtab terminal`, the menu bar; `crate::terminal::switch`). Changed through
+    /// [`Self::set_terminal_position`], which tells the subscribers.
+    pub terminal_switch: crate::terminal::switch::TerminalSwitch,
+    /// Who hears a change of the terminal's position, with the position before and after.
+    terminal_listeners: Mutex<Vec<TerminalListener>>,
     /// Where the browser part looks and how it starts a browser and tells the person (scripted in tests).
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
     /// The install numbers pages named, and the profiles they were found in; the profiles pages opened in after a
@@ -148,6 +154,9 @@ pub struct Supervisor {
     /// The terminal's sessions (`crate::terminal`): PTYs of the system, on the supervisor's clock; a stop ends them.
     pub terminals: crate::terminal::Terminals,
 }
+
+/// A subscriber of the terminal's position: called with the position before and after each change.
+pub type TerminalListener = Box<dyn Fn(TerminalPosition, TerminalPosition) + Send + Sync>;
 
 /// A project's git operation; the project is free again when dropped.
 pub struct GitTurn<'a> {
@@ -182,6 +191,8 @@ impl Supervisor {
         let messages = crate::git::messages::Messages::new(layout.messages());
         let open_files = crate::open_files::OpenFiles::new(layout.open_files());
         let (pause, pause_problem) = crate::pause::Pause::load(layout.pause());
+        let (terminal_switch, terminal_problem) =
+            crate::terminal::switch::TerminalSwitch::load(layout.terminal());
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone()),
             open_files,
@@ -192,6 +203,8 @@ impl Supervisor {
             ),
             scratch_events: crate::scratch_events::ScratchEvents::default(),
             pause,
+            terminal_switch,
+            terminal_listeners: Mutex::new(Vec::new()),
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),
             })),
@@ -246,7 +259,7 @@ impl Supervisor {
             server,
             hub: EventHub::default(),
             logging: OnceLock::new(),
-            problems: Mutex::new(pause_problem.into_iter().collect()),
+            problems: Mutex::new(pause_problem.into_iter().chain(terminal_problem).collect()),
             project_problems: Mutex::new(BTreeMap::new()),
             runtime: Mutex::new(HashMap::new()),
             next_request: AtomicU64::new(1),
@@ -479,6 +492,56 @@ impl Supervisor {
             self.pause_writes(crate::pause::PausedBy::Terminal);
         } else {
             let _ = self.resume_writes();
+        }
+    }
+
+    /// Hears every change of the terminal's position, with the position before and after (the sessions end, the
+    /// pages are told). A subscriber does not subscribe from inside its call.
+    pub fn on_terminal_position(
+        &self,
+        f: Box<dyn Fn(TerminalPosition, TerminalPosition) + Send + Sync>,
+    ) {
+        lock(&self.terminal_listeners).push(f);
+    }
+
+    /// Sets the terminal's position (kept across restarts) and, when it moved, tells the subscribers. A raise
+    /// (`off → watch`, `off → allow`, `watch → allow`) only when `may_raise` (`admin::may_raise_terminal` for
+    /// `admin.sock`); otherwise `Err`, and nothing changes.
+    pub fn set_terminal_position(
+        &self,
+        position: TerminalPosition,
+        by: crate::terminal::switch::SetBy,
+        may_raise: bool,
+    ) -> Result<crate::terminal::switch::Switched, crate::terminal::switch::Switched> {
+        let switched =
+            self.terminal_switch
+                .set_within(position, by, self.clock.now_ms(), may_raise)?;
+        if let Some(w) = &switched.warning {
+            tracing::warn!("{w}");
+        }
+        if switched.changed {
+            tracing::info!(
+                "terminal {} → {} by the {}",
+                switched.before.as_str(),
+                switched.after.as_str(),
+                by.as_str()
+            );
+            if switched.warning.is_none() {
+                lock(&self.problems).retain(|p| !p.starts_with("terminal.json"));
+            }
+            for f in lock(&self.terminal_listeners).iter() {
+                f(switched.before, switched.after);
+            }
+        }
+        Ok(switched)
+    }
+
+    /// The terminal in one line (the menu bar, `devtab status`).
+    pub fn terminal_line(&self) -> devtab_companion_api::admin::TerminalLine {
+        devtab_companion_api::admin::TerminalLine {
+            position: self.terminal_switch.current().position,
+            sessions: 0,
+            page_sessions: 0,
         }
     }
 

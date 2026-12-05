@@ -7,7 +7,7 @@ use crate::client::{self, Failure};
 use crate::model::{Action, Link};
 use crate::picker::Answer;
 use devtab_companion_api::admin::{
-    AdminRequest, BrowserDetected, BrowserShown, MenuBarState, Notice,
+    AdminRequest, BrowserDetected, BrowserShown, MenuBarState, Notice, TerminalPosition,
 };
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::scratch::{
@@ -126,12 +126,28 @@ pub fn refresh(layout: &Layout, shared: &Mutex<Shared>) {
     lock(shared).link = link;
 }
 
+/// `devtab terminal off|watch|allow`, with the program's own word that it comes from the menu bar (not a check: the
+/// supervisor journals it and says "set from the menu bar"; a raise still needs a process it knows is not sandboxed).
+fn terminal_set(position: TerminalPosition) -> AdminRequest {
+    AdminRequest::TerminalSet {
+        position,
+        via: Some("menu-bar".into()),
+    }
+}
+
 /// Does a choice the supervisor carries out, as `devtab` would; what went wrong becomes a notification.
 pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
     let request = match action {
         Action::OpenPage => AdminRequest::BrowserOpen,
         Action::Pause => AdminRequest::Pause,
         Action::Resume => AdminRequest::Resume,
+        Action::TerminalAllow => terminal_set(TerminalPosition::Allow),
+        Action::TerminalWatch => terminal_set(TerminalPosition::Watch),
+        Action::TerminalOff => terminal_set(TerminalPosition::Off),
+        Action::TerminalEndPage => AdminRequest::TerminalEnd {
+            session: None,
+            page: true,
+        },
         Action::Quit => AdminRequest::Stop,
         // The program's own (Open File… asks the system's window first and sends `Job::Open`; New Scratch… asks its
         // own window for the language and sends `Job::NewScratch`); never sent here.
@@ -344,6 +360,28 @@ mod tests {
         act(&layout, &shared, Action::Quit);
         assert!(lock(&shared).quit);
         assert!(lock(&shared).notices.is_empty());
+    }
+
+    #[test]
+    fn the_terminal_items_send_what_devtab_terminal_sends_with_the_word_of_the_menu_bar() {
+        assert_eq!(
+            serde_json::to_value(terminal_set(TerminalPosition::Allow)).unwrap(),
+            serde_json::json!({"command": "terminal-set", "position": "allow", "via": "menu-bar"})
+        );
+        let home = std::env::temp_dir().join(format!("dtmb-terminal-{}", std::process::id()));
+        let layout = Layout::for_home(&home);
+        let shared = Mutex::new(Shared::default());
+        for action in [
+            Action::TerminalAllow,
+            Action::TerminalWatch,
+            Action::TerminalOff,
+            Action::TerminalEndPage,
+        ] {
+            act(&layout, &shared, action);
+        }
+        let notices = std::mem::take(&mut lock(&shared).notices);
+        assert_eq!(notices.len(), 4);
+        assert!(notices.iter().all(|n| n.body.contains("`devtab start`")));
     }
 
     #[test]

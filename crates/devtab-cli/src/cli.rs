@@ -124,6 +124,8 @@ pub enum Command {
     Pause,
     #[command(about = h::RESUME_ABOUT, long_about = h::RESUME_LONG, after_long_help = h::RESUME_AFTER)]
     Resume,
+    #[command(about = h::TERMINAL_ABOUT, long_about = h::TERMINAL_LONG, after_long_help = h::TERMINAL_AFTER)]
+    Terminal(TerminalArgs),
     #[command(about = h::INSTALL_HOST_ABOUT, long_about = h::INSTALL_HOST_LONG, after_long_help = h::INSTALL_HOST_AFTER)]
     InstallHost(InstallHostArgs),
     #[command(about = h::START_ABOUT, long_about = h::START_LONG, after_long_help = h::START_AFTER)]
@@ -412,6 +414,56 @@ pub struct ScratchNewArgs {
     /// them); plain text without it
     #[arg(long, value_name = "ID")]
     pub language: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct TerminalArgs {
+    #[command(subcommand)]
+    pub command: Option<TerminalCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TerminalCommand {
+    #[command(
+        about = h::TERMINAL_STATUS_ABOUT,
+        long_about = h::TERMINAL_STATUS_LONG,
+        after_long_help = h::TERMINAL_STATUS_AFTER
+    )]
+    Status,
+    #[command(
+        about = h::TERMINAL_ALLOW_ABOUT,
+        long_about = h::TERMINAL_ALLOW_LONG,
+        after_long_help = h::TERMINAL_ALLOW_AFTER
+    )]
+    Allow,
+    #[command(
+        about = h::TERMINAL_WATCH_ABOUT,
+        long_about = h::TERMINAL_WATCH_LONG,
+        after_long_help = h::TERMINAL_WATCH_AFTER
+    )]
+    Watch,
+    #[command(
+        about = h::TERMINAL_OFF_ABOUT,
+        long_about = h::TERMINAL_OFF_LONG,
+        after_long_help = h::TERMINAL_OFF_AFTER
+    )]
+    Off,
+    #[command(
+        about = h::TERMINAL_END_ABOUT,
+        long_about = h::TERMINAL_END_LONG,
+        after_long_help = h::TERMINAL_END_AFTER
+    )]
+    End(TerminalEndArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct TerminalEndArgs {
+    /// The session's id, from `devtab terminal status` (t_ and 10 letters and digits)
+    #[arg(value_name = "ID", required_unless_present = "page")]
+    pub id: Option<String>,
+    /// End every session the extension's page opened
+    #[arg(long, conflicts_with = "id")]
+    pub page: bool,
 }
 
 #[derive(Debug, Args)]

@@ -1,0 +1,19 @@
+Turns the terminal in the extension's page off: the page opens no shell, types nothing and shows no
+session; the sessions the page opened end. It always works, from any process: it only takes rights
+away.
+
+What changes on this machine: terminal.json in the companion's state folder (the position, when and
+who set it); the sessions the page opened end.
+
+To undo: devtab terminal allow, or devtab terminal watch (the ended sessions do not come back).
+
+Usage: devtab terminal off
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab terminal off
+
+Exit codes: 0 off (or already off); 4 the companion is not running.

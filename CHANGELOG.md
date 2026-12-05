@@ -694,3 +694,9 @@
   A secret, a filter or too many files are refused as without a mode. The answer's new `changes` says what happened.
   Points of the local history get `group` (D77): the copies of one switch are one group, "Before switching init →
   main", with one time.
+- **The terminal's position** (D79): one setting, `off` (the default), `watch` or `allow`, kept in `terminal.json`.
+  New command `devtab terminal [status|allow|watch|off|end <id>|end --page]`; the menu bar's items "Allow the
+  Terminal", "Terminal: Watch Only", "Turn the Terminal Off", "End Page Sessions" and its line "Terminal: …", which
+  `devtab status` prints too. Allowing it needs a caller the system says is not sandboxed (`terminal-unsafe-peer`);
+  turning it down always works. Each change is a journal line `terminal-set` with the position before and after and
+  who asked. The page has no method for it yet, and no sessions run yet.

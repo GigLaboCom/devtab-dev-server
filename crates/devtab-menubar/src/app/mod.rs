@@ -488,7 +488,15 @@ fn chosen(
             },
             cx,
         ),
-        Action::OpenPage | Action::Pause | Action::Resume | Action::Quit => {
+        // The terminal's items too: `devtab terminal …`; a refusal comes back as a notification.
+        Action::OpenPage
+        | Action::Pause
+        | Action::Resume
+        | Action::TerminalAllow
+        | Action::TerminalWatch
+        | Action::TerminalOff
+        | Action::TerminalEndPage
+        | Action::Quit => {
             let _ = jobs.send(Job::Act(action));
         }
     }

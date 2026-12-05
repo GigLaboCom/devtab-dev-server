@@ -1,6 +1,7 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
-//! push-allow, push-forget, resume-requests, pause and resume of writing, doctor (and its dry run of a project's
+//! push-allow, push-forget, resume-requests, pause and resume of writing, the terminal's position (status, set,
+//! end; a raise only from a caller the system said is not sandboxed), doctor (and its dry run of a project's
 //! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
 //! except), the browser an opening starts (detect, set,
 //! show, open the page), what it does without a page and the system's
@@ -22,7 +23,7 @@ use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
     LineSeparator, LineSeparatorShown, LogShown, MenuBarState, Notice, OpenFileLine, PauseShown,
     PausedLine, ProjectLine, SecretFrom, SecretPattern, SecretsShown, ServerGit, ServerGitShown,
-    Status,
+    Status, TerminalPosition, TerminalShown,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use devtab_companion_api::scratch::{
@@ -236,6 +237,23 @@ pub fn handle(
             }
             Err(message) => ("resume", error("failed", message)),
         },
+        AdminRequest::TerminalStatus => {
+            ("terminal-status", ok(terminal_shown(sup, false, 0, None)))
+        }
+        AdminRequest::TerminalSet { position, via } => {
+            let (answer, detail) = terminal_set(sup, caller, *position, via.as_deref());
+            note = Some((None, None, detail));
+            ("terminal-set", answer)
+        }
+        AdminRequest::TerminalEnd { .. } => {
+            // No sessions yet: the sessions of the terminal end them.
+            let ended = 0;
+            note = Some((None, None, json!({ "ended": ended })));
+            (
+                "terminal-end",
+                ok(devtab_companion_api::admin::TerminalEnded { ended }),
+            )
+        }
         AdminRequest::Doctor => ("doctor", ok(doctor(sup))),
         AdminRequest::Journal { lines } => ("journal", ok(sup.journal.tail((*lines).min(10_000)))),
         AdminRequest::LogStatus => ("log-status", log_shown(sup, false)),
@@ -440,8 +458,11 @@ pub fn handle(
     };
     let ms = sup.clock.now_ms().saturating_sub(started);
     // The menu bar program asks every few seconds and changes nothing: not journaled (each message it takes was
-    // journaled when it was made, `browser.notify`).
-    if matches!(request, AdminRequest::MenuBar) {
+    // journaled when it was made, `browser.notify`); nor is a look at the terminal's position.
+    if matches!(
+        request,
+        AdminRequest::MenuBar | AdminRequest::TerminalStatus
+    ) {
         return answer;
     }
     match note {
@@ -746,6 +767,59 @@ fn pause_shown(paused: bool, s: crate::pause::Switched) -> PauseShown {
         changed: s.changed,
         pause: s.pause.map(paused_line),
         warning: s.warning,
+    }
+}
+
+/// The message of `terminal-unsafe-peer`: a raise of the terminal's position from a caller whose sandboxing the
+/// system cannot tell.
+pub const TERMINAL_UNSAFE_PEER: &str = "the companion cannot tell whether this process is sandboxed, so it may not allow the terminal; see devtab doctor";
+
+/// The answer of `terminal-status` and `terminal-set`: the position as it is now, whether this request moved it, the
+/// sessions it ended.
+fn terminal_shown(
+    sup: &Supervisor,
+    changed: bool,
+    ended: u32,
+    warning: Option<String>,
+) -> TerminalShown {
+    let chosen = sup.terminal_switch.current();
+    TerminalShown {
+        position: chosen.position,
+        since_ms: chosen.since_ms,
+        by: chosen.by.as_str().to_owned(),
+        changed,
+        ended,
+        sessions: Vec::new(),
+        warning,
+    }
+}
+
+/// `devtab terminal off|watch|allow` and the menu bar's items: a raise only for a caller the system said is not
+/// sandboxed (`may_raise_terminal`), a lowering always. The answer and the journal's detail (`via`: who asked, by
+/// the request's own word for the menu bar).
+fn terminal_set(
+    sup: &Supervisor,
+    caller: &AdminCaller,
+    position: TerminalPosition,
+    via: Option<&str>,
+) -> (AdminResponse, Value) {
+    use crate::terminal::switch::SetBy;
+    let by = if via == Some("menu-bar") {
+        SetBy::MenuBar
+    } else {
+        SetBy::Terminal
+    };
+    match sup.set_terminal_position(position, by, may_raise_terminal(caller)) {
+        Ok(s) => {
+            let detail = json!({"before": s.before.as_str(), "after": s.after.as_str(), "via": by.as_str(),
+                                "changed": s.changed, "kept": s.warning.is_none(), "ended": 0});
+            (ok(terminal_shown(sup, s.changed, 0, s.warning)), detail)
+        }
+        Err(s) => (
+            error("terminal-unsafe-peer", TERMINAL_UNSAFE_PEER),
+            json!({"before": s.before.as_str(), "after": s.after.as_str(), "asked": position.as_str(),
+                   "via": by.as_str(), "changed": false}),
+        ),
     }
 }
 
@@ -1236,6 +1310,7 @@ fn status(sup: &Supervisor) -> Status {
         paused: sup.pause_state().map(paused_line),
         server_git: sup.server_git().map(|g| g.way),
         browser_log: Some(crate::api::log::level_name(sup.browser_log.level()).into()),
+        terminal: Some(sup.terminal_line()),
     }
 }
 
@@ -1252,6 +1327,7 @@ fn menu_bar(sup: &Supervisor) -> MenuBarState {
             .into_iter()
             .map(|(title, body)| Notice { title, body })
             .collect(),
+        terminal: s.terminal,
     }
 }
 

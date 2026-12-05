@@ -9,6 +9,8 @@
 //! Nothing here takes a program, an argument, a variable or an absolute path from anyone: the shell is the person's
 //! by the companion's rule (`shell`), and the only folder from outside is `Start::Folder`, which the method layer
 //! builds after the policy of paths checked it. No byte of output, title, program name or path is journaled.
+//!
+//! The one setting that guards all of it — the terminal's position — is kept by `switch`.
 
 pub mod attach;
 pub mod coalesce;
@@ -17,6 +19,7 @@ pub mod pty;
 pub mod ring;
 mod session;
 pub mod shell;
+pub mod switch;
 
 #[cfg(test)]
 #[cfg(unix)]
