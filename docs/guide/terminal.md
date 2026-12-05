@@ -11,6 +11,31 @@ The extension's page can have a terminal. One setting guards it, for every proje
 
 There is no position per project: a shell can go anywhere, so the setting is one for the whole companion.
 
+## What the page can do, in detail
+
+A session lives in the companion, not in the tab: closing the tab leaves its program running, and the page shows it
+again later. A shell the page opens is your login shell (`SHELL`, else your account's), started in your home folder,
+in a folder of an added project or where another session's program is; the page never names a program, its
+arguments, a variable or a full path.
+
+| | `off` | `watch` | `allow` |
+|---|---|---|---|
+| See the position | yes | yes | yes |
+| List the sessions | no | yes, yours and the page's | yes |
+| Show a session's output (and the last 4 MiB of it) | no | yes | yes |
+| Open a shell | no | no | yes |
+| Type into a session, resize it, end it | no | no | the page's sessions only; never yours |
+| Switch the position | yes | yes | yes |
+
+Moving to `watch` stops typing in every open view; moving to `off` ends the shells the page opened and every view.
+A page in a sandbox the system cannot tell apart gets none of it, whatever the position (`devtab doctor`).
+
+Limits: at most 20 sessions at once and 8 views of one session; the last 4 MiB of each session's output are kept,
+256 KiB of an exited one, for 30 minutes (10 exited sessions at most); a shell is at most 500 columns by 300 rows.
+The page sends what you type in pieces of at most 64 KiB and may make 2000 terminal calls a second; neither counts
+against the reads of projects. A program that writes faster than the page shows waits, as in any terminal; a page
+that stops reading for 10 seconds no longer holds it up. Pausing writes (`devtab pause`) does not touch the terminal.
+
 ## Who switches it
 
 - **You, in a terminal:** `devtab terminal off`, `devtab terminal watch`, `devtab terminal allow`.
@@ -74,7 +99,9 @@ terminal.json could not be read: the terminal stays off until `devtab terminal` 
 
 The journal (`devtab journal`) has a line for each change, with the position before and after and who asked
 (`"via": "terminal"`, `"menu-bar"` or `"page"`); a refused raise is a line with the outcome `terminal-unsafe-peer`.
-Looking at the position leaves no line.
+Looking at the position leaves no line. Each shell the page opens, each end of a view and each end of a session
+(`terminal-exit` with its code, `terminal-ended` when the companion ended it: `position`, `stop` or `devtab`) is a
+line too, and so is every refusal — never what was typed or shown, a title, a program or a folder.
 
 ## Undo
 

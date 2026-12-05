@@ -48,6 +48,11 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   skipped, never an older one dropped). A history point is served or restored only under S6 (`api/history.rs`). A
   purge removes only the project's folder in `snapshots/`, the server's history folder whose `project-root` names
   the project and the server's index folder of the project (`server_index`, also removed with the project). Its background work runs on its own thread; tests run it with `Supervisor::run_history_jobs`.
+- **The terminal is the companion's own** (`crates/devtabd/src/terminal/`): sessions run on `portable-pty` in
+  `devtabd` (or in `devtab run`, mirrored); the page never names a program, a variable or an absolute path; what a
+  call may do is the position (`terminal.json`, set by the person or the page) and a peer the system said is not
+  sandboxed; the companion knows no edition — what an edition offers is the extension's; no `term_*` server command,
+  ever.
 - **No pass-through.** The browser never names a server command, a server window or an absolute path; the
   supervisor builds every command from its own types after the policy checked the arguments.
 - **Golden answers only on neutral paths** (`<ROOT>`, `<HOME>`), taken again by `script/golden` on the fixture

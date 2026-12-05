@@ -699,4 +699,13 @@
   Terminal", "Terminal: Watch Only", "Turn the Terminal Off", "End Page Sessions" and its line "Terminal: …", which
   `devtab status` prints too. Allowing it needs a caller the system says is not sandboxed (`terminal-unsafe-peer`);
   turning it down always works. Each change is a journal line `terminal-set` with the position before and after and
-  who asked. The page has no method for it yet, and no sessions run yet.
+  who asked.
+- **The terminal in the page** (D79, D81). API (additive, announced in `welcome`): methods `terminal.state`,
+  `terminal.setPosition`, `terminal.open`, `terminal.attach` (streams), `terminal.ack`, `terminal.input`,
+  `terminal.resize`, `terminal.end`; event `terminal.changed`; limits `maxTerminalSessions`, `terminalRingBytes`,
+  `terminalFrameBytes`, `terminalCreditBytes`, `maxTerminalInputBytes`, `maxTerminalColumns`, `maxTerminalRows`,
+  `maxTerminalViewers`, `terminalCallsPerSecond`; errors `terminal-not-allowed`, `terminal-unsafe-peer`,
+  `session-gone`, `session-read-only`, `too-many-sessions`, `pty-failed`. The sessions are the companion's own (the
+  person's shell in a pseudo-terminal of `devtabd`); what a call may do is the position and a caller the system says
+  is not sandboxed, checked before any handler. `devtab terminal status`, `devtab status` and the menu bar count the
+  sessions; `devtab terminal end` ends them; turning the terminal off ends the page's sessions.

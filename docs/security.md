@@ -7,13 +7,15 @@ files, through the write policy below, after keeping a copy; and commits, rollba
 person's own git (below, "Committing"); pushes the current branch with the person's git and credentials (below,
 "Pushing"), fetches only where a push may go and fast-forwards to what came (below, "Fetching and pulling"), switches,
 makes, renames and deletes local branches (below, "Branches") — a push and a fetch are the only times the companion
-uses the network.
+uses the network. While the terminal's position is `allow`, the page also has the person's own shell, and with it
+everything the person can do (below, "The terminal").
 
 ## Who may talk to the companion
 
 | Who | How | What is checked |
 |---|---|---|
 | The extension's page | Chrome starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | Chrome allows only the extension ids in the host manifest; the relay checks the origin again; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
+| The extension's page, for the terminal | the same connection | the relay must be one the system said is not sandboxed (a relay of unknown sandboxing gets no terminal method but `terminal.state`); what a call may do is the terminal's position (below, "The terminal") |
 | `devtab` in a terminal | `run/admin.sock` | same user; not sandboxed |
 | The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`, `terminal-set`, `terminal-end`) and answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
 | Finder's Open With | the helper `devtab-open` connects to `run/open.sock` | one request, "open this file"; only the helper (its executable's path in development builds); same user; not sandboxed (below, "Finder's Open With") |
@@ -101,6 +103,8 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
 - **Pausing writes:** the page may switch every write off at once (`companion.pause`), as `devtab pause` does; it
   cannot switch writing on again — only `devtab resume` in a terminal. While paused, every write answers `paused`
   before anything else is looked at; reads go on. The pause is kept in `pause.json` across restarts.
+- **The terminal:** as far as the terminal's position allows — nothing at `off`, watching at `watch`, the person's
+  shell at `allow` — and the page may set the position itself (below, "The terminal").
 - **Nothing is run when reading**, in any project. The server runs in restricted mode: no language servers, no hooks;
   its git runs with options that turn off fsmonitor, hooks, external diff and text conversion (tested on a repository
   whose configuration names programs for each, through every allowed `vcs_*` command). A project's own settings layer
@@ -627,6 +631,49 @@ for each extension and browser the profile a page claimed an opening in after th
 most 16). The journal names the browser, the attempt and how the profile was found — never a path, a profile folder
 or a label.
 
+## The terminal
+
+The page can have terminals: sessions of the companion's own (`crates/devtabd/src/terminal/`), never a command of
+the server. A session of the page is the person's login shell in a pseudo-terminal of `devtabd`; a session of the
+person is a program they started in a terminal of their own with `devtab run`, which the page may watch and never
+type into. The page never names a program, an argument, a variable or an absolute path: the shell is the person's by
+the companion's rule, its environment is the one the companion was started with, and its folder is the home folder, a
+folder of an added project (by the path rules below; a project of either class) or where another session's program
+is. No answer carries a path; session ids are `t_` and attachment ids `a_`, each with 10 base32 characters.
+
+One setting guards it, for the whole companion: the terminal's **position**.
+
+| Position | What the page can do |
+|---|---|
+| `off` (the default) | nothing but read the position: no session is listed, opened or watched; turning it off ends the page's sessions and every view |
+| `watch` | list and watch the sessions of both origins — their output, the last 4 MiB of it too — and type into none; no shell is opened |
+| `allow` | open shells, type into the page's sessions, resize and end them; watch the person's sessions, never type into them |
+
+The person sets it (`devtab terminal off|watch|allow`, the menu bar), and so does the extension's page
+(`terminal.setPosition`): the extension's page can switch the terminal on, so for a compromised page the position is
+no barrier; the companion builds no extra protection. The companion knows no edition of the extension: when the page
+offers to switch it is the extension's business. Every change is a line in the journal with who made it (`via`:
+`terminal`, `menu-bar` or `page`) and the sessions it ended. A caller whose sandboxing the system cannot tell
+(`devtab doctor`) never reaches the terminal: every method but `terminal.state` answers `terminal-unsafe-peer`, the
+state lists no session, and a raise from `admin.sock` is refused too. The dispatcher checks the peer and the position
+before any handler, from the policy's table (scopes `terminal-watch`, `terminal-input`, `terminal-switch`); every
+refusal is journaled.
+
+What a compromised page can do: at `allow`, everything the person can do in a shell, at any time, while the position
+is allow; an update of the extension with harmful code is code run on every computer with the companion allowing the
+terminal. At `watch`, read the output of every session and its last 4 MiB — what the person's `devtab run` prints,
+secrets included. At `off`, nothing (and it can set `allow` itself, above).
+
+The journal records each opening (the session, where it started: `home`, `project` with the project's id, `like`),
+each end of a view (the reason and how many bytes were sent), each end of a session (its exit code, or why the
+companion ended it: `position`, `stop`, `devtab`), each change of the position and every refusal — never a byte of
+input or output, a title, a program or a folder. A successful `terminal.state`, `terminal.ack`, `terminal.input` or
+`terminal.resize` leaves no line. The pause of writing does not touch the terminal (it is about files and git). The
+names of the environment the companion's own git never takes (`GIT_*`, `DYLD_*`, `NODE_OPTIONS`) do reach the shell:
+they are the person's, as in any terminal of theirs. Limits: 20 sessions, 8 views of one session, 2000 terminal
+calls a second apart from the reads, 64 KiB of input at a time, an output frame of 64 KiB and at most 256 KiB sent
+ahead of what a view acknowledged ([guide](guide/terminal.md)).
+
 ## Trusted folders
 
 The person names them in a terminal (`devtab trust`). A project is inside when its canonical root lies in the
@@ -664,7 +711,7 @@ environment of git is composed from it: "Committing" above.
 
 ## Limits
 
-At most 4 browser connections; 50 reads, 20 completions and 10 writes per second for the whole supervisor; one save of a file per
+At most 4 browser connections; 50 reads, 20 completions, 10 writes and 2000 calls of the terminal per second for the whole supervisor; one save of a file per
 half second; one search per connection; texts up to 5 MiB; requests up to 8 MiB; folders renamed or deleted up to
 2000 files; `symbols.find` gives at most 200 declarations, `symbols.outline` 5000 nodes; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB); at most 20 open files, 5
 openings in any ten seconds (and, counted apart, 5 links) and 8 waiting for a page, each token two minutes; at most
@@ -727,6 +774,7 @@ types, whether links are on and what they do outside the projects, the scratches
 one), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
 stopped links), `pause.json` (only while writing is paused: since when, and whether the terminal or the page paused),
+`terminal.json` (the terminal's position, since when and who set it; the sessions themselves live only in memory),
 `server-failures.json` (only once the server failed: how many times in a row, and when last),
 `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and
@@ -762,6 +810,11 @@ registrations with Launch Services.
 
 - A compromised extension page can read every added project, secrets included, and could carry what it read away
   by opening a web address.
+- The terminal: a compromised page can switch it to `allow` itself (`terminal.setPosition`) and then do everything
+  the person can do in a shell, at any time, while the position is allow; an update of the extension with harmful
+  code is code run on every computer with the companion allowing the terminal. At `watch` it reads the output of
+  every session and its last 4 MiB. The companion builds no protection beyond the position, the check of the peer
+  and the journal: the position is the permission, and the page may set it.
 - A compromised page can add every repository inside a trusted folder, writable, without asking (it can guess
   names; `locations.list` shows the folders), and then write files there.
 - A compromised page can change, in a writable project, files that run code — a hook, `.envrc`, a `lint-staged`
