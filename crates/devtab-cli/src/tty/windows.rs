@@ -88,6 +88,7 @@ pub fn size() -> Option<(u16, u16)> {
 /// Ctrl+Z.
 const SUB: u8 = 0x1a;
 
+#[allow(clippy::unnecessary_wraps)] // the same as on unix, where a terminal may have no end-of-input character
 pub fn piped(_master: &dyn portable_pty::MasterPty) -> Option<u8> {
     Some(SUB)
 }
