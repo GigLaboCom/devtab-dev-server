@@ -73,8 +73,13 @@ impl std::fmt::Display for CaptureError {
 /// The login shell to run: `SHELL` of the supervisor when it names a program, else the person's shell from the
 /// user database. Never one named by a request.
 pub fn login_shell() -> Option<PathBuf> {
-    let from_env = crate::env::inherited::var_os("SHELL").map(PathBuf::from);
-    from_env
+    login_shell_from(crate::env::inherited::var_os("SHELL"))
+}
+
+/// [`login_shell`] with `shell` as the value of `SHELL` (a terminal session's start environment, `terminal::shell`).
+pub fn login_shell_from(shell: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    shell
+        .map(PathBuf::from)
         .filter(|p| usable(p))
         .or_else(|| sys::user_shell().filter(|p| usable(p)))
 }
