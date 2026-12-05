@@ -23,7 +23,9 @@ uses the network.
 **Sandboxed processes.** A coding agent run inside a sandbox may be allowed to reach unix sockets (several common
 sandbox profiles allow them). The companion asks the system, for each connection, whether the peer is sandboxed
 (by its audit token) and refuses it. macOS offers this only through a private function; if it is missing,
-`devtab doctor` says that sandboxed processes cannot be told apart, and connections are allowed.
+`devtab doctor` says that sandboxed processes cannot be told apart, and connections are allowed. The terminal goes
+further: a connection whose sandboxing the system cannot tell may not use any terminal method but the one that reads
+the terminal's state, nor allow the terminal (`devtab doctor` says when this is so).
 
 **The relay check in development builds** compares the connecting process's executable with the relay's path. A
 process that is not sandboxed can run the relay itself — that gives it nothing it could not read anyway. In signed
@@ -776,7 +778,8 @@ registrations with Launch Services.
   check after the write, not prevented.
 - A sandbox that the system cannot recognise, and that lets unix sockets through, can reach the companion; inside the
   project it runs in, it can make that project writable without a confirmation — and `devtab open` can give the page
-  any file it can name.
+  any file it can name; where the system cannot tell whether a peer is sandboxed, it never reaches the terminal (a
+  sandbox the system answers for as no sandbox is not told apart from the person's own programs).
 - A compromised page can write an open file that runs by itself (`~/.zshrc`, a launch agent) while it is open in mode
   `edit`: marked, journaled and copied first, not refused (with `[files] executes = "read"` such files are read-only).
   Between the last look and the rename (milliseconds), a change of the open file on disk is overwritten.
