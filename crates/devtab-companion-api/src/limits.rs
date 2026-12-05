@@ -178,6 +178,9 @@ pub struct Limits {
     pub terminal_resolves_per_second: u64,
     /// Longest address of `terminal.openAddress`, in characters (`invalid-params` above it).
     pub max_terminal_address_chars: u64,
+    /// Largest image `terminal.openPath` opens for the page and `terminal.readImage` reads, in bytes (`too-large`
+    /// above it): as many as the text of a file, the answer split into `chunk` frames of `maxFrameBytes`.
+    pub max_terminal_image_bytes: u64,
 }
 
 impl Default for Limits {
@@ -257,6 +260,7 @@ impl Default for Limits {
             max_terminal_path_chars: 1024,
             terminal_resolves_per_second: 20,
             max_terminal_address_chars: 2048,
+            max_terminal_image_bytes: 5 * MIB,
         }
     }
 }

@@ -65,7 +65,7 @@ fn check_hash(field: &str, hash: &str) -> Result<(), ErrorBody> {
     }
 }
 
-fn mtime_ms(meta: &std::fs::Metadata) -> f64 {
+pub(super) fn mtime_ms(meta: &std::fs::Metadata) -> f64 {
     #[allow(clippy::cast_precision_loss)]
     let s = meta.mtime() as f64 * 1000.0;
     s + f64::from(u32::try_from(meta.mtime_nsec() / 1_000_000).unwrap_or(0))

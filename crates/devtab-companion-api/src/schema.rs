@@ -30,8 +30,8 @@ use crate::methods::{
     TerminalSetPositionParams, TerminalState, TreeList, UndoParams, UndoneCommit, Written,
 };
 use crate::methods::{
-    TerminalAddressOpened, TerminalOpenAddressParams, TerminalOpenPathParams, TerminalPathOpened,
-    TerminalPathResolved, TerminalResolvePathParams,
+    TerminalAddressOpened, TerminalImage, TerminalOpenAddressParams, TerminalOpenPathParams,
+    TerminalPathOpened, TerminalPathResolved, TerminalReadImageParams, TerminalResolvePathParams,
 };
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
@@ -868,6 +868,15 @@ pub const METHODS: &[MethodInfo] = &[
                   default browser.",
         params: || schema_for!(TerminalOpenAddressParams),
         result: || schema_for!(TerminalAddressOpened),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.readImage",
+        scope: Scope::TerminalInput,
+        summary: "The bytes of an image `terminal.openPath` opened for this connection's extension, read again from \
+                  disk: its last name, its type by its first bytes, its size and the added project it is in.",
+        params: || schema_for!(TerminalReadImageParams),
+        result: || schema_for!(TerminalImage),
         stream: None,
     },
 ];
@@ -1813,7 +1822,8 @@ fn terminal_section(s: &mut String) {
          | `terminal.input`, `terminal.resize`, `terminal.end` | `terminal-not-allowed` | `terminal-not-allowed` | \
          yes, the page's sessions only (`session-read-only` for the person's) |\n\
          | `terminal.setPosition` | yes | yes | yes |\n\
-         | `terminal.resolvePath`, `terminal.openPath` | `terminal-not-allowed` | `terminal-not-allowed` | yes |\n\
+         | `terminal.resolvePath`, `terminal.openPath`, `terminal.readImage` | `terminal-not-allowed` | \
+         `terminal-not-allowed` | yes |\n\
          | `terminal.openAddress` | `terminal-not-allowed` | yes | yes |\n\n\
          **Output.** `terminal.attach` streams a `start` frame (the attachment's id, where its output starts, the \
          size, `input`, `lead`), then `output` frames of base64 bytes from `offset`, each at most \
@@ -1862,7 +1872,23 @@ fn terminal_section(s: &mut String) {
          never fetches it. The openings of both methods count together against `limits.opensPerTenSeconds`, apart from \
          a person's openings and the links' (`rate-limited`). The journal records each opening with what it did, \
          whether it was a file or a folder and whether it was in a project, and an address's scheme — never a path, an \
-         address or a host.\n\n",
+         address or a host.\n\n\
+         **Images in the output.** At `allow` the page may also read the bytes of an image it opened from the \
+         terminal, up to `limits.maxTerminalImageBytes`, read-only — no more than `cat` in its shell; never at \
+         `watch`. An image is a file whose first 64 bytes are PNG, JPEG, GIF, WebP, AVIF, BMP or ICO — never told by \
+         its name; an SVG is text and opens in the editor. `terminal.resolvePath` marks such a file `image: true`. \
+         `editor` in `terminal.openPath` opens it as `{opened: image, image}` instead of a token, under the rules of \
+         an editor opening (outside the projects never a secret place or a file that runs by itself: `not-found`), \
+         counted with the other openings: HEIC and TIFF are `unsupported-image` with their `format`, a larger file \
+         `too-large`. The companion keeps the last 64 images opened until it restarts, each for the extension of the \
+         connection that opened it; the same file from the same extension keeps its id. `terminal.readImage` reads the \
+         file again at every call, without following a symlink in its last name and under the same rules: its last \
+         name, its type by its first bytes, its size, its time, the added project and path inside it (null outside \
+         them) and its bytes in base64, split into `chunk` frames like any long answer. An id that is not there, \
+         forgotten or another extension's is `not-found` (one answer for the three); a file gone or no longer a \
+         regular file `not-found`, larger `too-large`, no longer an image the page shows `unsupported-image` (`format: \
+         other` when neither HEIC nor TIFF). Its answers leave no line in the journal; opening an image is journaled \
+         as `kind: image`.\n\n",
     );
 }
 

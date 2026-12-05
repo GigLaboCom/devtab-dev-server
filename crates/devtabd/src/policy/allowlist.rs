@@ -662,6 +662,12 @@ pub const METHODS: &[MethodRule] = &[
         &[],
         terminal::open_address,
     ),
+    row(
+        "terminal.readImage",
+        Scope::TerminalInput,
+        &[],
+        terminal::read_image,
+    ),
 ];
 
 /// The methods that write — project files, the companion's own git, a restore from history, open files, scratches. While
@@ -715,6 +721,7 @@ pub const TERMINAL: &[&str] = &[
     "terminal.resolvePath",
     "terminal.openPath",
     "terminal.openAddress",
+    "terminal.readImage",
 ];
 
 /// Whether a method takes its token from the terminal's budget.
@@ -1092,6 +1099,7 @@ mod tests {
             "terminal.end",
             "terminal.resolvePath",
             "terminal.openPath",
+            "terminal.readImage",
         ] {
             assert_eq!(scope(name), Scope::TerminalInput, "{name}");
         }

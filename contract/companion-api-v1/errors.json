@@ -63,7 +63,7 @@
     {
       "code": "too-large",
       "data": "{size, limit}",
-      "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines).",
+      "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines; an image from a terminal above `limits.maxTerminalImageBytes`).",
       "since": "read"
     },
     {
@@ -376,6 +376,12 @@
       "code": "open-unavailable",
       "data": "{reason}",
       "description": "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type: on Windows, and on Linux when `xdg-open` has no way to open it) or `failed` (it did not start, or said it failed).",
+      "since": "terminal"
+    },
+    {
+      "code": "unsupported-image",
+      "data": "{format}",
+      "description": "An image from a terminal that Chrome does not show, by its first bytes (`format` is `heic` or `tiff`), or, for `terminal.readImage`, a file that is no longer an image the page shows (`format` is then `other` when it is neither).",
       "since": "terminal"
     },
     {

@@ -430,6 +430,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxTerminalImageBytes": {
+            "description": "Largest image `terminal.openPath` opens for the page and `terminal.readImage` reads, in bytes (`too-large`\nabove it): as many as the text of a file, the answer split into `chunk` frames of `maxFrameBytes`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxTerminalInputBytes": {
             "description": "Most bytes of one `terminal.input`, after base64 is decoded (`invalid-params` above it).",
             "format": "uint64",
@@ -631,6 +637,7 @@
           "maxSymbolNameChars",
           "maxTerminalAddressChars",
           "maxTerminalColumns",
+          "maxTerminalImageBytes",
           "maxTerminalInputBytes",
           "maxTerminalPathChars",
           "maxTerminalRows",
@@ -732,7 +739,7 @@
           },
           {
             "const": "too-large",
-            "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines).",
+            "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines; an image from a terminal above `limits.maxTerminalImageBytes`).",
             "type": "string"
           },
           {
@@ -993,6 +1000,11 @@
           {
             "const": "open-unavailable",
             "description": "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type: on Windows, and on Linux when `xdg-open` has no way to open it) or `failed` (it did not start, or said it failed).",
+            "type": "string"
+          },
+          {
+            "const": "unsupported-image",
+            "description": "An image from a terminal that Chrome does not show, by its first bytes (`format` is `heic` or `tiff`), or, for `terminal.readImage`, a file that is no longer an image the page shows (`format` is then `other` when it is neither).",
             "type": "string"
           },
           {
