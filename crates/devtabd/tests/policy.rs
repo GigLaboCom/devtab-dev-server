@@ -1464,10 +1464,8 @@ mod classes {
         let AdminResponse::Error { message, .. } = answer else {
             panic!()
         };
-        assert!(
-            message.contains("cd ") && message.contains("devtab add --write"),
-            "{message}"
-        );
+        // `cd` on unix, `pushd` on Windows, then the command.
+        assert!(message.contains(" && devtab add --write"), "{message}");
     }
 
     #[test]
