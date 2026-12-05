@@ -51,7 +51,7 @@ pub fn wait(child: &mut dyn portable_pty::Child) -> io::Result<Ended> {
             code: status
                 .signal()
                 .is_none()
-                .then(|| i32::try_from(status.exit_code()).unwrap_or(1)),
+                .then(|| i64::from(status.exit_code())),
             signal: None,
         });
     };
@@ -60,7 +60,7 @@ pub fn wait(child: &mut dyn portable_pty::Child) -> io::Result<Ended> {
             Ok(Some((_, status))) => {
                 if let Some(code) = status.exit_status() {
                     return Ok(Ended {
-                        code: Some(code),
+                        code: Some(i64::from(code)),
                         signal: None,
                     });
                 }

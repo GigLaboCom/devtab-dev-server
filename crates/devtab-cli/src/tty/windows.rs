@@ -85,11 +85,11 @@ pub fn size() -> Option<(u16, u16)> {
     (columns > 0 && rows > 0).then_some((columns, rows))
 }
 
-/// A program on Windows ends with a code (no signals): the code is all of it, bit for bit.
+/// A program on Windows ends with a code (no signals): the code is all of it, the unsigned number Windows gives.
 pub fn wait(child: &mut dyn portable_pty::Child) -> io::Result<Ended> {
     let status = child.wait()?;
     Ok(Ended {
-        code: Some(i32::from_ne_bytes(status.exit_code().to_ne_bytes())),
+        code: Some(i64::from(status.exit_code())),
         signal: None,
     })
 }

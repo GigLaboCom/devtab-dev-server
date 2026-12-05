@@ -294,6 +294,33 @@ fn mirror_feeds_the_ring() {
     assert!(!h.journal().iter().any(|l| l.contains("vim")));
 }
 
+/// A code above `i32::MAX` (Windows's `0xC000013A`) comes whole to the session, its journal line and the page; one no
+/// system gives is no code.
+#[test]
+fn exit_codes_come_whole() {
+    let h = Harness::new("mirror-codes");
+    set(&h, TerminalPosition::Watch);
+    for (sent, kept) in [
+        (json!(3_221_225_786_u64), Some(3_221_225_786)),
+        (json!(-2_147_483_648_i64), Some(-2_147_483_648)),
+        (json!(4_294_967_296_u64), None),
+        (json!(-2_147_483_649_i64), None),
+    ] {
+        let (mut devtab, session) = opened(&h);
+        devtab.send(json!({"kind": "exit", "code": sent}));
+        assert_eq!(devtab.recv(), None, "{sent}");
+        devtab.served();
+        let l = line(&h, &session).unwrap();
+        assert_eq!((l.state, l.code), ("exited", kept), "{sent}");
+        let exits = journaled(&h, "terminal-exit");
+        assert_eq!(
+            exits.last().unwrap()["detail"],
+            json!({"session": session, "code": kept}),
+            "{sent}"
+        );
+    }
+}
+
 #[test]
 fn gap_skips() {
     let h = Harness::new("mirror-gap");

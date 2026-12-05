@@ -552,6 +552,10 @@ pub struct TerminalEnded {
 /// The most raw bytes of one [`MirrorFrame::Output`].
 pub const MIRROR_DATA_BYTES: usize = 65_536;
 
+/// The exit codes a program can end with on any system: Windows's are unsigned 32-bit numbers, and a signed one
+/// (as Rust's `i32` reads it) is taken as it is.
+pub const EXIT_CODES: std::ops::RangeInclusive<i64> = -2_147_483_648..=4_294_967_295;
+
 /// The longest title of a mirror, in characters.
 pub const MIRROR_TITLE_CHARS: usize = 64;
 
@@ -571,8 +575,9 @@ pub enum MirrorFrame {
     Resize { columns: u16, rows: u16 },
     /// This many bytes of the copy were left out (its queue was full).
     Gap { bytes: u64 },
-    /// The program ended: its exit code, none when a signal ended it.
-    Exit { code: Option<i32> },
+    /// The program ended: its exit code, none when a signal ended it. 0 to 255 on macOS and Linux; on Windows the
+    /// process's exit code, an unsigned 32-bit number; anything outside [`EXIT_CODES`] counts as none.
+    Exit { code: Option<i64> },
 }
 
 /// The supervisor's one frame on a mirror, when it closes the mirror itself.
@@ -1462,6 +1467,12 @@ mod tests {
             (
                 r#"{"kind":"exit","code":null}"#,
                 MirrorFrame::Exit { code: None },
+            ),
+            (
+                r#"{"kind":"exit","code":3221225786}"#,
+                MirrorFrame::Exit {
+                    code: Some(3_221_225_786),
+                },
             ),
         ];
         for (text, frame) in frames {

@@ -20,11 +20,11 @@ use crate::state::{Supervisor, class_name, lock, state_name, via_name};
 use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
-    Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    LineSeparator, LineSeparatorShown, LogShown, MIRROR_DATA_BYTES, MenuBarState, MirrorFrame,
-    Notice, OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom, SecretPattern,
-    SecretsShown, ServerGit, ServerGitShown, Status, TerminalPosition, TerminalShown,
-    mirror_title_ok,
+    Added, AdminRequest, AdminResponse, Check, CommitCheck, EXIT_CODES, FilesForgotten,
+    FilesPolicyShown, LineSeparator, LineSeparatorShown, LogShown, MIRROR_DATA_BYTES, MenuBarState,
+    MirrorFrame, Notice, OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom,
+    SecretPattern, SecretsShown, ServerGit, ServerGitShown, Status, TerminalPosition,
+    TerminalShown, mirror_title_ok,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use devtab_companion_api::scratch::{
@@ -859,7 +859,8 @@ const MIRROR_FRAME_BYTES: usize = 1 << 20;
 
 /// `devtab run`'s mirror (`terminal-mirror`) on its own connection: the checks, the `ok` answer with the session,
 /// then the frames of `devtab` until `exit` or the end of the connection. A frame above 1 MiB or not a
-/// [`MirrorFrame`] closes the connection; a session whose mirror ends without `exit` exited with no code. When the
+/// [`MirrorFrame`] closes the connection; a session whose mirror ends without `exit`, or with a code outside
+/// [`EXIT_CODES`], exited with no code. When the
 /// companion closes the mirror (the terminal turned off, a stop), `devtab` gets one `closed` frame and the connection
 /// ends.
 pub fn terminal_mirror(
@@ -940,7 +941,8 @@ pub fn terminal_mirror(
                 rows.clamp(1, limits.max_rows),
             ),
             Ok(MirrorFrame::Gap { bytes }) => mirror.gap(bytes),
-            Ok(MirrorFrame::Exit { code }) => break code.map(i64::from),
+            // A code no system gives is no code.
+            Ok(MirrorFrame::Exit { code }) => break code.filter(|c| EXIT_CODES.contains(c)),
             Err(_) => break None,
         }
     };

@@ -34,18 +34,18 @@ pub fn size() -> Option<(u16, u16)> {
 /// How a program ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ended {
-    /// Its exit code; none when a signal ended it.
-    pub code: Option<i32>,
+    /// Its exit code; none when a signal ended it. On Windows the process's code, an unsigned 32-bit number.
+    pub code: Option<i64>,
     /// The signal's number.
     pub signal: Option<i32>,
 }
 
 impl Ended {
     /// The exit code a shell gives for it: the program's own, or 128 + the signal's number.
-    pub fn shell_code(self) -> i32 {
+    pub fn shell_code(self) -> i64 {
         match (self.code, self.signal) {
             (Some(code), _) => code,
-            (None, Some(signal)) => 128 + signal,
+            (None, Some(signal)) => 128 + i64::from(signal),
             (None, None) => 1,
         }
     }
@@ -67,5 +67,7 @@ mod tests {
         assert_eq!(ended(None, Some(15)), 143);
         assert_eq!(ended(None, Some(2)), 130);
         assert_eq!(ended(None, None), 1);
+        // Windows: the unsigned code, whole.
+        assert_eq!(ended(Some(3_221_225_786), None), 3_221_225_786);
     }
 }

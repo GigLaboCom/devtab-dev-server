@@ -25,7 +25,7 @@ pub enum Piece {
     Output(Vec<u8>),
     Resize { columns: u16, rows: u16 },
     Gap(u64),
-    Exit(Option<i32>),
+    Exit(Option<i64>),
 }
 
 impl Piece {
@@ -242,7 +242,7 @@ impl Mirror {
 
     /// The program ended: `exit` is queued after the rest, and the copy gets until it stops moving for `patience`
     /// to go out. A companion that reads nothing does not keep `devtab run` from ending.
-    pub fn finish(&self, code: Option<i32>, patience: Duration) {
+    pub fn finish(&self, code: Option<i64>, patience: Duration) {
         let shared = &self.shared;
         let mut st = shared.lock();
         if st.link != Link::Open {
