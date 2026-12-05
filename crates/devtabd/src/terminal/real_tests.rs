@@ -348,7 +348,7 @@ fn real_shell_marks_leave_the_person_s_files_alone() {
             &[
                 (
                     ".bash_profile",
-                    "printf 'person-%s\\n' profile\nPS1='p$ '\n",
+                    "printf 'person-%s\\n' profile\nPS1='p$ '\nPROMPT_COMMAND='printf \"person-%s\\n\" pc'\n",
                 ),
                 (".bashrc", "printf 'person-%s\\n' rc\n"),
             ],
@@ -414,6 +414,12 @@ fn real_shell_marks_leave_the_person_s_files_alone() {
         if program.ends_with("bash") {
             // A login bash reads its profile, not .bashrc.
             assert!(!text.contains("person-rc"), "{text:?}");
+            // The person's own PROMPT_COMMAND still runs, inside the marks: after A, before B, and after D.
+            assert!(
+                text[at("133;A")..at("133;B")].contains("person-pc"),
+                "{text:?}"
+            );
+            assert!(text[at("133;D;3")..].contains("person-pc"), "{text:?}");
         }
         // The person's files are as they were; the shell's own history is where it would be without the marks.
         let after: Vec<(PathBuf, Vec<u8>)> = files_of(&home.0)
