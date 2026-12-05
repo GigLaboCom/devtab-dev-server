@@ -112,6 +112,7 @@ mod tests {
 
     // One test: reaching the socket changes the process's current folder.
     #[test]
+    #[allow(clippy::too_many_lines)] // the requests one after another, on the one socket
     fn a_request_gets_the_answer_a_refusal_its_sentence_and_no_socket_means_not_running() {
         let home = temp_home("client");
         let layout = Layout::for_home(&home);
