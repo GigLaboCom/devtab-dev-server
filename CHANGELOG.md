@@ -776,3 +776,9 @@
   `terminal-reveal`, also `devtab terminal reveal <id>`). The companion's own scripts in `shell/` of the state folder
   mark the prompts and commands of zsh, bash, fish and PowerShell (OSC 133) without changing the person's files; new
   command `devtab shell-integration <bash|zsh|fish|pwsh>` prints the marks for the person's own start file.
+- Changed: the git commands the page and `devtab` give for a terminal (pull, fetch, push, branches, `git status`
+  after Smart Checkout) are `git -C <folder> …` instead of `cd <folder> && git …`, the same in bash, zsh, cmd and
+  PowerShell. Fixed (Windows): they quoted the folder with single quotes and changed the folder with `cd … &&`, which
+  cmd and Windows PowerShell 5.1 do not take; on Windows every command names the whole path, in double quotes, and
+  `devtab` commands go to the folder with `pushd` instead of `cd`. A name the shells of Windows cannot take in double
+  quotes (one with `"`) gives no command (`command` is null).

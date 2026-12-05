@@ -19,7 +19,6 @@
 //! ([`stash_pop`], Smart Checkout) or dropped (Force Checkout). Nothing else is ever stashed.
 
 use super::{Git, GitError, pull, records};
-use crate::changes::shell_word;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -66,9 +65,9 @@ pub fn name_problem(name: &str) -> Option<&'static str> {
     None
 }
 
-/// `branch-unavailable`: nothing was changed. `command` is the same for a terminal; `extra` adds `paths`,
-/// `outside` or `commits`.
-pub fn unavailable(reason: &str, command: &str, extra: Option<Value>) -> ErrorBody {
+/// `branch-unavailable`: nothing was changed. `command` is the same for a terminal (`null` when it could not be
+/// written for this system's shells); `extra` adds `paths`, `outside` or `commits`.
+pub fn unavailable(reason: &str, command: Option<&str>, extra: Option<Value>) -> ErrorBody {
     let message = match reason {
         "not-found" => "there is no such branch or commit; read the branches again",
         "exists" => "a local branch already has that name; choose another name",
@@ -337,7 +336,7 @@ pub fn plan_switch(
     max_paths: u64,
     is_secret: &dyn Fn(&str) -> bool,
     allow_in_the_way: bool,
-    command: &str,
+    command: Option<&str>,
 ) -> Result<Plan, BranchError> {
     if old == Some(new) {
         return Ok(Plan::default());
@@ -486,7 +485,7 @@ pub fn stash_drop(repo: &Repo, sha: &str) -> Result<bool, GitError> {
         .ok())
 }
 
-fn local_changes(repo: &Repo, changed: &[String], command: &str) -> ErrorBody {
+fn local_changes(repo: &Repo, changed: &[String], command: Option<&str>) -> ErrorBody {
     let (paths, outside) = repo.tree.split(changed);
     unavailable(
         "local-changes",
@@ -562,7 +561,7 @@ pub fn delete_args(name: &str) -> Vec<String> {
 
 /// Runs `args` with the guard at the top of the working tree; what git refuses maps to the reasons of
 /// `branch-unavailable` (or `index-locked`). `command` for the refusals.
-pub fn run(repo: &Repo, args: &[String], command: &str) -> Result<(), BranchError> {
+pub fn run(repo: &Repo, args: &[String], command: Option<&str>) -> Result<(), BranchError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = repo.tree.git.guarded_output(&args, None, None)?;
     if out.ok() {
@@ -595,54 +594,55 @@ pub fn run(repo: &Repo, args: &[String], command: &str) -> Result<(), BranchErro
     Err(GitError::Failed(Box::new(out)).into())
 }
 
-/// The commands of the refusals, for a terminal in the project's folder (`folder`, already a shell word).
+/// The commands of the refusals, for a terminal: `git -C <folder> …` in the project's folder, `None` when one cannot
+/// be written for this system's shells.
 pub mod terminal {
-    use super::shell_word;
+    use devtab_companion_api::command::{Arg, InFolder};
 
-    pub fn switch(folder: &str, name: &str) -> String {
-        format!("cd {folder} && git switch {}", shell_word(name))
+    pub fn switch(folder: &InFolder, name: &str) -> Option<String> {
+        folder.git(&[Arg::Word("switch"), Arg::Value(name)])
     }
 
     /// After a stash that did not all come back: where the person sees the conflicts and the stash.
-    pub fn status(folder: &str) -> String {
-        format!("cd {folder} && git status")
+    pub fn status(folder: &InFolder) -> Option<String> {
+        folder.git(&[Arg::Word("status")])
     }
 
-    pub fn track(folder: &str, name: &str, remote_branch: &str) -> String {
-        format!(
-            "cd {folder} && git switch --track -c {} {}",
-            shell_word(name),
-            shell_word(remote_branch)
-        )
+    pub fn track(folder: &InFolder, name: &str, remote_branch: &str) -> Option<String> {
+        folder.git(&[
+            Arg::Word("switch"),
+            Arg::Word("--track"),
+            Arg::Word("-c"),
+            Arg::Value(name),
+            Arg::Value(remote_branch),
+        ])
     }
 
-    pub fn create(folder: &str, name: &str, from: &str, checkout: bool) -> String {
+    pub fn create(folder: &InFolder, name: &str, from: &str, checkout: bool) -> Option<String> {
         if checkout {
-            format!(
-                "cd {folder} && git switch -c {} {}",
-                shell_word(name),
-                shell_word(from)
-            )
+            folder.git(&[
+                Arg::Word("switch"),
+                Arg::Word("-c"),
+                Arg::Value(name),
+                Arg::Value(from),
+            ])
         } else {
-            format!(
-                "cd {folder} && git branch {} {}",
-                shell_word(name),
-                shell_word(from)
-            )
+            folder.git(&[Arg::Word("branch"), Arg::Value(name), Arg::Value(from)])
         }
     }
 
-    pub fn rename(folder: &str, from: &str, to: &str) -> String {
-        format!(
-            "cd {folder} && git branch -m {} {}",
-            shell_word(from),
-            shell_word(to)
-        )
+    pub fn rename(folder: &InFolder, from: &str, to: &str) -> Option<String> {
+        folder.git(&[
+            Arg::Word("branch"),
+            Arg::Word("-m"),
+            Arg::Value(from),
+            Arg::Value(to),
+        ])
     }
 
-    pub fn delete(folder: &str, name: &str, unmerged: bool) -> String {
+    pub fn delete(folder: &InFolder, name: &str, unmerged: bool) -> Option<String> {
         let flag = if unmerged { "-D" } else { "-d" };
-        format!("cd {folder} && git branch {flag} {}", shell_word(name))
+        folder.git(&[Arg::Word("branch"), Arg::Word(flag), Arg::Value(name)])
     }
 }
 
@@ -760,19 +760,38 @@ mod tests {
 
     #[test]
     fn refusals_name_the_same_for_a_terminal() {
+        use devtab_companion_api::command::{Form, InFolder};
+        let folder = InFolder::new(
+            Form::Unix,
+            std::path::Path::new("/h"),
+            std::path::Path::new("/h/p"),
+        );
         let e = unavailable(
             "local-changes",
-            &terminal::switch("~/p", "feature"),
+            terminal::switch(&folder, "feature").as_deref(),
             Some(json!({"paths": ["a"], "outside": 2})),
         );
         assert_eq!(e.code, ErrorCode::BranchUnavailable);
         let d = e.data.unwrap();
-        assert_eq!(d["command"], "cd ~/p && git switch feature");
+        assert_eq!(d["command"], "git -C ~/p switch feature");
         assert_eq!(d["outside"], 2);
         assert_eq!(
-            terminal::delete("~/p", "a b", false),
-            "cd ~/p && git branch -d 'a b'"
+            terminal::delete(&folder, "a b", false).as_deref(),
+            Some("git -C ~/p branch -d 'a b'")
         );
+        // On Windows a name with `"` cannot be written for the shells: no command.
+        let windows = InFolder::new(
+            Form::Windows,
+            std::path::Path::new(r"C:\h"),
+            std::path::Path::new(r"D:\p"),
+        );
+        assert_eq!(
+            terminal::delete(&windows, "a b", false).as_deref(),
+            Some(r#"git -C D:\p branch -d "a b""#)
+        );
+        assert_eq!(terminal::switch(&windows, "say\"hi\""), None);
+        let e = unavailable("not-found", None, None);
+        assert_eq!(e.data.unwrap()["command"], Value::Null);
         for reason in [
             "not-found",
             "exists",

@@ -951,6 +951,17 @@ impl Supervisor {
         self.layout.display(path)
     }
 
+    /// The commands for a terminal in `folder` (`git -C …`, `devtab` there), in this system's form.
+    pub fn in_folder(&self, folder: &Path) -> devtab_companion_api::command::InFolder {
+        devtab_companion_api::command::InFolder::here(&self.layout.home, folder)
+    }
+
+    /// A path of this computer as a word of a command for a terminal of this system (`~/…` on unix, the whole path
+    /// on Windows); `None` when it cannot be one.
+    pub fn path_word(&self, path: &Path) -> Option<String> {
+        devtab_companion_api::command::Form::HERE.path(&self.layout.home, path)
+    }
+
     /// The effective list of secret names (built-in, plus the person's, less the exceptions), as `config.toml`
     /// holds it now: every rule that asks whether a name is a secret asks this, so a change applies at once.
     pub fn secret_names(&self) -> crate::policy::secrets::SecretNames {

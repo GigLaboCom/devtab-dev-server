@@ -55,14 +55,10 @@ fn without_a_window_the_page_gets_the_command_to_run_instead() {
     assert_eq!(e.code.as_str(), "confirmation-unavailable");
     let data = e.data.unwrap();
     assert_eq!(data["reason"], "no-window");
-    let command = data["command"].as_str().unwrap();
-    assert!(
-        command.starts_with("cd ") && command.ends_with(" && devtab add --write"),
-        "{command}"
-    );
-    assert!(
-        command.contains(&h.sup.layout.display(&h.root)),
-        "{command}"
+    assert_eq!(
+        data["command"],
+        h.devtab_command(&h.root, "add --write"),
+        "{data}"
     );
     let e = h.error("env.requestCapture", json!({}));
     assert_eq!(e.code.as_str(), "confirmation-unavailable");
@@ -70,11 +66,8 @@ fn without_a_window_the_page_gets_the_command_to_run_instead() {
     let elsewhere = repo(&h.dir.path().join("elsewhere"), "x");
     let e = h.error("project.requestAdd", json!({"path": elsewhere}));
     assert_eq!(
-        e.data.unwrap()["command"].as_str().unwrap(),
-        format!(
-            "cd {} && devtab add",
-            devtabd::changes::shell_word(&h.sup.layout.display(&elsewhere))
-        )
+        e.data.unwrap()["command"],
+        h.devtab_command(&elsewhere, "add")
     );
     assert_eq!(h.class_of(PROJECT), ("view".into(), "terminal".into()));
 }

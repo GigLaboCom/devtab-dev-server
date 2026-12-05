@@ -23,6 +23,7 @@ use crate::git::{Git, operation_in_progress};
 use crate::policy::paths;
 use crate::snapshots::store::Before;
 use crate::state::{ProjectCtx, lock};
+use devtab_companion_api::command::InFolder;
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::methods::{
     BranchCreated, BranchDeleted, BranchRenamed, CheckedOut, CheckoutChanges, CheckoutMode,
@@ -56,7 +57,7 @@ fn repository(call: &Call, project: &ProjectCtx) -> Result<(Git, Repo), ErrorBod
     Ok((git, repo))
 }
 
-fn refuse_operation(repo: &Repo, command: &str) -> Result<(), ErrorBody> {
+fn refuse_operation(repo: &Repo, command: Option<&str>) -> Result<(), ErrorBody> {
     if operation_in_progress(&repo.git_dir).is_some() {
         return Err(branch::unavailable("operation", command, None));
     }
@@ -141,10 +142,10 @@ struct Target<'a> {
     new: &'a str,
     /// The arguments of git's switch.
     args: &'a [String],
-    /// The switch for a terminal.
-    command: &'a str,
-    /// The project's folder, a shell word.
-    folder: &'a str,
+    /// The switch for a terminal; `None` when it cannot be written for this system's shells.
+    command: Option<&'a str>,
+    /// The commands for a terminal in the project's folder.
+    folder: &'a InFolder,
     /// The names of the history's group: the branch left (or HEAD's short commit) and the one checked out.
     from_name: &'a str,
     to_name: &'a str,
@@ -199,7 +200,7 @@ fn aside(
                 changes.conflicts = inside;
                 changes.conflicts_outside = outside;
                 changes.stash = Some(sha);
-                changes.command = Some(terminal::status(to.folder));
+                changes.command = terminal::status(to.folder);
             }
         },
         CheckoutMode::Force => {
@@ -295,12 +296,12 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         let command = |name: &str| terminal::track(&folder, name, &p.branch);
         let fallback = command(p.name.as_deref().unwrap_or(&p.branch));
         if !refs.remotes.contains_key(&p.branch) {
-            return Err(branch::unavailable("not-found", &fallback, None));
+            return Err(branch::unavailable("not-found", fallback.as_deref(), None));
         }
         let remotes =
             branch::remotes(&repo.tree.git).map_err(|e| git_error(call, &e, "read the remotes"))?;
         let Some((_, on_remote)) = branch::remote_of(&remotes, &p.branch) else {
-            return Err(branch::unavailable("not-found", &fallback, None));
+            return Err(branch::unavailable("not-found", fallback.as_deref(), None));
         };
         let name = p.name.clone().unwrap_or_else(|| on_remote.to_owned());
         check_name("name", &name)?;
@@ -309,7 +310,13 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 let command = terminal::switch(&folder, &name);
                 (name, false, command)
             }
-            Some(_) => return Err(branch::unavailable("exists", &command(&name), None)),
+            Some(_) => {
+                return Err(branch::unavailable(
+                    "exists",
+                    command(&name).as_deref(),
+                    None,
+                ));
+            }
             None => {
                 let command = command(&name);
                 (name, true, command)
@@ -318,7 +325,7 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     } else {
         let command = terminal::switch(&folder, &p.branch);
         if !refs.locals.contains_key(&p.branch) {
-            return Err(branch::unavailable("not-found", &command, None));
+            return Err(branch::unavailable("not-found", command.as_deref(), None));
         }
         (p.branch.clone(), false, command)
     };
@@ -340,7 +347,7 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         call.journal_detail(json!({"created": false, "files": 0}));
         return tracking(0, old.unwrap_or_default(), None);
     }
-    refuse_operation(&repo, &command)?;
+    refuse_operation(&repo, command.as_deref())?;
     let (new, args) = if from_remote {
         git_accepts(call, &repo, "name", &local)?;
         (
@@ -350,7 +357,7 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     } else {
         let l = &refs.locals[&local];
         if l.elsewhere {
-            return Err(branch::unavailable("worktree", &command, None));
+            return Err(branch::unavailable("worktree", command.as_deref(), None));
         }
         (l.sha.clone(), branch::switch_args(&local))
     };
@@ -362,7 +369,7 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         old: old.as_deref(),
         new: &new,
         args: &args,
-        command: &command,
+        command: command.as_deref(),
         folder: &folder,
         from_name: &from_name,
         to_name: &local,
@@ -401,22 +408,22 @@ pub fn create_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let folder = folder(call, project);
     let command = terminal::create(&folder, &p.name, &from, p.checkout);
     if p.checkout {
-        refuse_operation(&repo, &command)?;
+        refuse_operation(&repo, command.as_deref())?;
     }
     let refs = refs(call, &repo)?;
     if refs.locals.contains_key(&p.name) {
-        return Err(branch::unavailable("exists", &command, None));
+        return Err(branch::unavailable("exists", command.as_deref(), None));
     }
     if refs.clash(&p.name, None) {
-        return Err(branch::unavailable("clash", &command, None));
+        return Err(branch::unavailable("clash", command.as_deref(), None));
     }
     if refs.remotes.contains_key(&p.name) {
-        return Err(branch::unavailable("remote-name", &command, None));
+        return Err(branch::unavailable("remote-name", command.as_deref(), None));
     }
     let Some(sha) = branch::commit_of(&repo.tree.git, &from)
         .map_err(|e| git_error(call, &e, "read the commit"))?
     else {
-        return Err(branch::unavailable("not-found", &command, None));
+        return Err(branch::unavailable("not-found", command.as_deref(), None));
     };
     git_accepts(call, &repo, "name", &p.name)?;
     let files = if p.checkout {
@@ -426,15 +433,19 @@ pub fn create_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             old: old.as_deref(),
             new: &sha,
             args: &args,
-            command: &command,
+            command: command.as_deref(),
             folder: &folder,
             from_name: "HEAD",
             to_name: &p.name,
         };
         switch(call, project, &repo, to, None)?.0
     } else {
-        branch::run(&repo, &branch::create_args(&p.name, &sha), &command)
-            .map_err(|e| branch_error(call, e))?;
+        branch::run(
+            &repo,
+            &branch::create_args(&p.name, &sha),
+            command.as_deref(),
+        )
+        .map_err(|e| branch_error(call, e))?;
         0
     };
     let head_sha = head(call, &repo)?.unwrap_or_default();
@@ -462,10 +473,10 @@ pub fn rename_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let (_, repo) = repository(call, project)?;
     let folder = folder(call, project);
     let command = terminal::rename(&folder, &p.from, &p.to);
-    refuse_operation(&repo, &command)?;
+    refuse_operation(&repo, command.as_deref())?;
     let refs = refs(call, &repo)?;
     let Some(old) = refs.locals.get(&p.from) else {
-        return Err(branch::unavailable("not-found", &command, None));
+        return Err(branch::unavailable("not-found", command.as_deref(), None));
     };
     let current = refs.current.as_deref() == Some(p.from.as_str());
     if p.to == p.from {
@@ -477,20 +488,24 @@ pub fn rename_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         });
     }
     if refs.locals.contains_key(&p.to) {
-        return Err(branch::unavailable("exists", &command, None));
+        return Err(branch::unavailable("exists", command.as_deref(), None));
     }
     if refs.clash(&p.to, Some(&p.from)) {
-        return Err(branch::unavailable("clash", &command, None));
+        return Err(branch::unavailable("clash", command.as_deref(), None));
     }
     if refs.remotes.contains_key(&p.to) {
-        return Err(branch::unavailable("remote-name", &command, None));
+        return Err(branch::unavailable("remote-name", command.as_deref(), None));
     }
     if old.elsewhere {
-        return Err(branch::unavailable("worktree", &command, None));
+        return Err(branch::unavailable("worktree", command.as_deref(), None));
     }
     git_accepts(call, &repo, "to", &p.to)?;
-    branch::run(&repo, &branch::rename_args(&p.from, &p.to), &command)
-        .map_err(|e| branch_error(call, e))?;
+    branch::run(
+        &repo,
+        &branch::rename_args(&p.from, &p.to),
+        command.as_deref(),
+    )
+    .map_err(|e| branch_error(call, e))?;
     call.journal_detail(json!({}));
     tell_changed(call, project);
     to_value(&BranchRenamed {
@@ -512,16 +527,16 @@ pub fn delete_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let (_, repo) = repository(call, project)?;
     let folder = folder(call, project);
     let command = terminal::delete(&folder, &p.name, p.unmerged);
-    refuse_operation(&repo, &command)?;
+    refuse_operation(&repo, command.as_deref())?;
     let refs = refs(call, &repo)?;
     let Some(gone) = refs.locals.get(&p.name) else {
-        return Err(branch::unavailable("not-found", &command, None));
+        return Err(branch::unavailable("not-found", command.as_deref(), None));
     };
     if refs.current.as_deref() == Some(p.name.as_str()) {
-        return Err(branch::unavailable("current", &command, None));
+        return Err(branch::unavailable("current", command.as_deref(), None));
     }
     if gone.elsewhere {
-        return Err(branch::unavailable("worktree", &command, None));
+        return Err(branch::unavailable("worktree", command.as_deref(), None));
     }
     let head = head(call, &repo)?;
     let unmerged = branch::unmerged(&repo.tree.git, &p.name, head.as_deref())
@@ -529,11 +544,11 @@ pub fn delete_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     if unmerged > 0 && !p.unmerged {
         return Err(branch::unavailable(
             "not-merged",
-            &terminal::delete(&folder, &p.name, true),
+            terminal::delete(&folder, &p.name, true).as_deref(),
             Some(json!({"commits": unmerged})),
         ));
     }
-    branch::run(&repo, &branch::delete_args(&p.name), &command)
+    branch::run(&repo, &branch::delete_args(&p.name), command.as_deref())
         .map_err(|e| branch_error(call, e))?;
     call.journal_detail(json!({"unmerged": unmerged}));
     tell_changed(call, project);

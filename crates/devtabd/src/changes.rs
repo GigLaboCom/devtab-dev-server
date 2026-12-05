@@ -19,6 +19,7 @@ use crate::state::{Supervisor, lock};
 use devtab_companion_api::admin::{
     EnvShown, HistoryPatterns, LocationLine, ProjectEnvLine, Purged, Trusted,
 };
+use devtab_companion_api::command::Arg;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::events::ProjectChanged;
 use devtab_companion_api::methods::{CreatedVia, LocationMode, ProjectClass, Via};
@@ -142,23 +143,6 @@ fn snapshot(config: &Config) -> Snapshot {
             )
         })
         .collect()
-}
-
-/// A word for a shell: as it is when it needs no quoting, else single-quoted (`~/` kept outside the quotes).
-pub fn shell_word(s: &str) -> String {
-    let plain = |t: &str| {
-        !t.is_empty()
-            && t.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_./-+@%:,".contains(c))
-    };
-    let quote = |t: &str| format!("'{}'", t.replace('\'', "'\\''"));
-    if plain(s.trim_start_matches("~/")) {
-        return s.to_owned();
-    }
-    match s.strip_prefix("~/") {
-        Some(rest) => format!("~/{}", quote(rest)),
-        None => quote(s),
-    }
 }
 
 impl Supervisor {
@@ -293,7 +277,7 @@ impl Supervisor {
         asked: Asked,
         subject: &Subject,
         key: &str,
-        command: &str,
+        command: Option<&str>,
     ) -> Result<(bool, bool)> {
         if ctx.browser() {
             self.requests.page_may_ask(key)?;
@@ -330,7 +314,13 @@ impl Supervisor {
 
     /// Before anything about the folder is looked at: a window or terminal to ask on, the page's requests not
     /// turned off, no other confirmation waiting. The answer does not depend on the folder (S7).
-    fn gate(&self, ctx: &Ctx<'_>, command: &str) -> Result<crate::confirm::limits::Busy<'_>> {
+    /// `command`: what the person can run in a terminal instead; `None` when it cannot be written for this system's
+    /// shells.
+    fn gate(
+        &self,
+        ctx: &Ctx<'_>,
+        command: Option<&str>,
+    ) -> Result<crate::confirm::limits::Busy<'_>> {
         if !ctx.confirmer.available() {
             return Err(unavailable(ctx, command).into());
         }
@@ -445,18 +435,17 @@ impl Supervisor {
         let need = classes::write_needs(channel, mode, person, RootFacts::default());
         let mut by = channel.as_str();
         if need == Need::Confirm {
-            let command = format!(
-                "cd {} && devtab add --write",
-                shell_word(&self.display(&root))
-            );
-            let _busy = self.gate(ctx, &command)?;
+            let command = self
+                .in_folder(&root)
+                .devtab(&[Arg::Word("add"), Arg::Word("--write")]);
+            let _busy = self.gate(ctx, command.as_deref())?;
             let subject = self.subject(&root, (location_name, nested_in));
             self.ask(
                 ctx,
                 Asked::MakeWritable,
                 &subject,
                 &root.to_string_lossy(),
-                &command,
+                command.as_deref(),
             )?;
             by = "tty";
         }
@@ -523,8 +512,8 @@ impl Supervisor {
             return Err(ChangeError::Refused("no such folder".into()));
         }
         // The window. Until the gate, nothing depends on whether the folder exists.
-        let command = format!("cd {} && devtab add", shell_word(&self.display(&lexical)));
-        let _busy = self.gate(ctx, &command)?;
+        let command = self.in_folder(&lexical).devtab(&[Arg::Word("add")]);
+        let _busy = self.gate(ctx, command.as_deref())?;
         let c = canonical.ok_or_else(|| ChangeError::Refused("no such folder".into()))?;
         let root = {
             let config = lock(&self.config);
@@ -539,7 +528,7 @@ impl Supervisor {
             Asked::AddProject,
             &subject,
             &root.to_string_lossy(),
-            &command,
+            command.as_deref(),
         )?;
         let now = self.clock.now_ms();
         let id = self.change(ctx, "project.requestAdd", "dialog", |cfg| {
@@ -581,11 +570,10 @@ impl Supervisor {
         if classes::write_needs(Channel::Browser, mode, person, facts) == Need::Direct {
             return self.outcome(id, false, false);
         }
-        let command = format!(
-            "cd {} && devtab add --write",
-            shell_word(&self.display(&root))
-        );
-        let _busy = self.gate(ctx, &command)?;
+        let command = self
+            .in_folder(&root)
+            .devtab(&[Arg::Word("add"), Arg::Word("--write")]);
+        let _busy = self.gate(ctx, command.as_deref())?;
         let mut subject = self.subject(&root, (location_name, nested_in));
         let offer = self.parent_to_offer(&root);
         subject.offer_trust_parent = offer.as_ref().map(|p| self.display(p));
@@ -594,7 +582,7 @@ impl Supervisor {
             Asked::MakeWritable,
             &subject,
             &root.to_string_lossy(),
-            &command,
+            command.as_deref(),
         )?;
         self.worktree_allowed(&root)?;
         let now = self.clock.now_ms();
@@ -799,11 +787,10 @@ impl Supervisor {
         let channel = ctx.channel_for(&folder, &self.layout.home);
         let mut by = channel.as_str();
         if classes::trust_needs(channel, is_raise) == Some(Need::Confirm) {
-            let command = format!(
-                "cd {} && devtab trust .",
-                shell_word(&self.display(&folder))
-            );
-            let _busy = self.gate(ctx, &command)?;
+            let command = self
+                .in_folder(&folder)
+                .devtab(&[Arg::Word("trust"), Arg::Word(".")]);
+            let _busy = self.gate(ctx, command.as_deref())?;
             let subject = Subject {
                 display_path: self.display(&folder),
                 location_name: Some(name.clone()),
@@ -814,7 +801,7 @@ impl Supervisor {
                 Asked::TrustFolder,
                 &subject,
                 &folder.to_string_lossy(),
-                &command,
+                command.as_deref(),
             )?;
             by = "tty";
         }
@@ -974,11 +961,10 @@ impl Supervisor {
         if current {
             return Ok((id, "terminal-cwd"));
         }
-        let command = format!(
-            "cd {} && devtab env {command}",
-            shell_word(&self.display(&root))
-        );
-        let _busy = self.gate(ctx, &command)?;
+        let command = self
+            .in_folder(&root)
+            .devtab(&[Arg::Word("env"), Arg::Word(command)]);
+        let _busy = self.gate(ctx, command.as_deref())?;
         let (location_name, nested_in, _, _) = self.root_context(&root);
         let subject = self.subject(&root, (location_name, nested_in));
         self.ask(
@@ -986,7 +972,7 @@ impl Supervisor {
             Asked::ChangeEnv,
             &subject,
             &root.to_string_lossy(),
-            &command,
+            command.as_deref(),
         )?;
         Ok((id, "tty"))
     }
@@ -1134,7 +1120,7 @@ impl Supervisor {
     /// `devtab env capture` (no window: the person typed it) and `env.requestCapture` (after the window).
     pub fn capture_env(&self, ctx: &Ctx<'_>) -> Result<EnvShown> {
         if ctx.browser() {
-            let command = "devtab env capture";
+            let command = Some("devtab env capture");
             let _busy = self.gate(ctx, command)?;
             let subject = Subject {
                 display_path: "~".into(),
@@ -1220,12 +1206,15 @@ impl Supervisor {
         let (id, root, added) = self.history_project(key)?;
         let display = self.display(&root);
         if !yes || ctx.browser() {
-            let command = if ctx.browser() {
-                format!("devtab history purge {}", shell_word(&display))
-            } else {
-                format!("devtab history purge {} --yes", shell_word(&display))
-            };
-            let _busy = self.gate(ctx, &command)?;
+            let word = self.path_word(&root);
+            let command = word.map(|word| {
+                if ctx.browser() {
+                    format!("devtab history purge {word}")
+                } else {
+                    format!("devtab history purge {word} --yes")
+                }
+            });
+            let _busy = self.gate(ctx, command.as_deref())?;
             let subject = Subject {
                 display_path: display.clone(),
                 ..Subject::default()
@@ -1235,7 +1224,7 @@ impl Supervisor {
                 Asked::PurgeHistory,
                 &subject,
                 &root.to_string_lossy(),
-                &command,
+                command.as_deref(),
             )?;
         }
         let _turn = lock(&self.history_turn);
@@ -1357,17 +1346,19 @@ impl Supervisor {
 }
 
 /// `confirmation-unavailable`: for the page with the command, for the terminal in words.
-fn unavailable(ctx: &Ctx<'_>, command: &str) -> ErrorBody {
+fn unavailable(ctx: &Ctx<'_>, command: Option<&str>) -> ErrorBody {
     if ctx.browser() {
         crate::confirm::limits::unavailable("no-window", command)
     } else {
-        ErrorBody::new(
-            ErrorCode::ConfirmationUnavailable,
-            format!(
+        let message = match command {
+            Some(command) => format!(
                 "this needs your confirmation and there is no terminal to ask on; run it in your terminal: {command}"
             ),
-        )
-        .with_data(json!({"reason": "no-window", "command": command}))
+            None => "this needs your confirmation and there is no terminal to ask on; run it in your terminal"
+                .to_owned(),
+        };
+        ErrorBody::new(ErrorCode::ConfirmationUnavailable, message)
+            .with_data(json!({"reason": "no-window", "command": command}))
     }
 }
 
@@ -1498,13 +1489,6 @@ fn add_location(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn commands_for_the_person_are_quoted_for_a_shell() {
-        assert_eq!(shell_word("~/work/app"), "~/work/app");
-        assert_eq!(shell_word("~/my work/app"), "~/'my work/app'");
-        assert_eq!(shell_word("/opt/it's"), "'/opt/it'\\''s'");
-    }
 
     #[test]
     #[cfg(unix)] // unix paths; Windows has its own test below

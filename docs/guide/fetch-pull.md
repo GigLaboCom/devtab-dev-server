@@ -17,8 +17,11 @@ shows a command instead:
 
 ```sh
 cd ~/work/shop && devtab push-allow origin     # pushes, and so fetches, to origin are not allowed yet
-cd ~/work/shop && git fetch origin             # the fetch address is on another host: fetch in a terminal
+git -C ~/work/shop fetch origin                # the fetch address is on another host: fetch in a terminal
 ```
+
+On Windows the commands name the whole path in double quotes (`git -C "C:\Users\you\work\shop" fetch origin`), and
+`devtab` goes to the folder with `pushd` instead of `cd`.
 
 **What runs**: git with your credential helper, your ssh agent and `core.sshCommand` — **no hook of the project**
 (not even `reference-transaction`), no filter, nothing else a repository's configuration names. Nothing is deleted

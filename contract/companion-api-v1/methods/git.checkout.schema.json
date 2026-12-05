@@ -67,7 +67,7 @@
         "description": "What `git.checkout` with `mode` did with the files in the way.",
         "properties": {
           "command": {
-            "description": "`smart`, when not all came back: what to run in a terminal to see the conflicts and the stash (`cd … && git\nstatus`); after resolving, `git stash drop` removes the stash.",
+            "description": "`smart`, when not all came back: what to run in a terminal to see the conflicts and the stash (`git -C …\nstatus`); after resolving, `git stash drop` removes the stash. Null otherwise, and when the system's shells\ncannot take it (on Windows, a `\"` in a name): the page then shows no command.",
             "type": [
               "string",
               "null"

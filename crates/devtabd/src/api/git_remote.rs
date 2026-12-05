@@ -19,12 +19,12 @@
 use super::conn::Cancel;
 use super::files_write::admit;
 use super::{Call, invalid_field, params, to_value};
-use crate::changes::shell_word;
 use crate::git::fetch::{self, Choose};
 use crate::git::pull::{self, PullError};
 use crate::git::redact::{self, redact};
 use crate::git::{GitError, allow, push};
 use crate::state::{ProjectCtx, lock};
+use devtab_companion_api::command::{Arg, InFolder};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::events::ProjectChanged;
 use devtab_companion_api::methods::{FetchParams, Fetched, ProjectParams, Pulled};
@@ -47,9 +47,9 @@ pub(super) fn git_error(call: &Call, e: &GitError, what: &str) -> ErrorBody {
     )
 }
 
-/// The project's folder as a word for a shell (`~/…`).
-pub(super) fn folder(call: &Call, project: &ProjectCtx) -> String {
-    shell_word(&call.sup.display(&project.root))
+/// The commands for a terminal in the project's folder (`git -C …`), in this system's form.
+pub(super) fn folder(call: &Call, project: &ProjectCtx) -> InFolder {
+    call.sup.in_folder(&project.root)
 }
 
 /// `project.changed` with no data, to the connections subscribed to the project, after the call's answer.
@@ -152,7 +152,9 @@ pub fn fetch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             return Err(fetch::unavailable(
                 "no-remote",
                 p.remote.as_deref(),
-                &format!("cd {folder} && git remote -v"),
+                folder
+                    .git(&[Arg::Word("remote"), Arg::Word("-v")])
+                    .as_deref(),
             ));
         }
         Err(Choose::Git(e)) => return Err(git_error(call, &e, "read the remotes")),
@@ -164,7 +166,9 @@ pub fn fetch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         return Err(fetch::unavailable(
             "not-allowed",
             Some(&remote),
-            &format!("cd {folder} && devtab push-allow {}", shell_word(&remote)),
+            folder
+                .devtab(&[Arg::Word("push-allow"), Arg::Value(&remote)])
+                .as_deref(),
         ));
     }
     let fetch_urls =
@@ -173,7 +177,7 @@ pub fn fetch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         return Err(fetch::unavailable(
             "address",
             Some(&remote),
-            &fetch::terminal_command(&folder, &remote),
+            fetch::terminal_command(&folder, &remote).as_deref(),
         ));
     }
     if call.cancelled() {
@@ -202,7 +206,7 @@ pub fn fetch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         call.journal_detail(json!({"remote": redact(&remote), "outcome": "failed"}));
         return Err(fetch::failure(
             &out,
-            &fetch::terminal_command(&folder, &remote),
+            fetch::terminal_command(&folder, &remote).as_deref(),
             limits.max_hook_output_bytes,
             &redact::Home::new(&sup.layout.home),
         ));

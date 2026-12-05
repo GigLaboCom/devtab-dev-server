@@ -110,6 +110,11 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 `cargo deny`; the tests that need the server always run. Heavy runs (the first build, the full tests) one at a time
 on a shared machine.
 
+**Lint and format are always fixed, whoever wrote them.** When rustfmt or clippy (or Prettier on the files it covers)
+reports a problem in any file — the change's own or one an earlier commit left — fix it in the same work with the tool
+(`cargo fmt`, `cargo clippy --fix`, by hand only what the tool cannot), in a commit of its own that names it. A lint
+or format failure is never left standing or reported as someone else's.
+
 **No test depends on the machine's speed.** A test checks what happened (the result, the count, the order), never
 that it happened in time: no sleep to let something happen, no time limit as the check, no "fast enough". Time goes
 through the supervisor's clock: a `ManualClock` in a supervisor built by a test, the test clock in a file

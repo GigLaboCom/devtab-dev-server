@@ -33,7 +33,7 @@
       "error": {
         "code": "pull-unavailable",
         "data": {
-          "command": "cd ~/fx/repo && git pull --ff-only",
+          "command": "git -C ~/fx/repo pull --ff-only",
           "reason": "secret"
         },
         "message": "an incoming file is a secret by its name, and the companion never writes secrets from the page; pull in a terminal"

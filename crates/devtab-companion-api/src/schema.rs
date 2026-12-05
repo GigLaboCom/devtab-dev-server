@@ -1553,8 +1553,8 @@ fn branches_section(s: &mut String) {
          (`git stash pop`): when it all comes back the stash is gone (`restored: true`); when it does not — a \
          conflict, left with git's conflict markers and unmerged in the index as a terminal's `git stash pop` \
          leaves it, or a new or ignored file the new branch has too — the stash stays, and the answer names the \
-         files (`conflicts`, at most 100, and `conflictsOutside`), the stash's commit (`stash`) and `command` (`cd \
-         … && git status`); after resolving, `git stash drop` removes the stash. `force` drops the stash: the \
+         files (`conflicts`, at most 100, and `conflictsOutside`), the stash's commit (`stash`) and `command` (`git \
+         -C … status`); after resolving, `git stash drop` removes the stash. `force` drops the stash: the \
          changes are discarded and stay in the local history — unless a copy could not keep a file's content (a \
          binary file, one above `limits.maxTextBytes`, a file outside the project), then the stash stays and \
          `stash` names it. A switch git refuses after the stash puts the stash back. `changes` in the answer says \
@@ -2006,7 +2006,13 @@ fn reference_tables(s: &mut String) {
     for e in EVENTS {
         let _ = writeln!(s, "| `{}` | {} |", e.name, e.summary);
     }
-    s.push_str("\n## Errors\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n");
+    s.push_str(
+        "\n## Errors\n\n`command`, in every error that has it, is what the person can run in a terminal of this \
+         computer instead, written for the system's shells: git as `git -C <folder> …`; on macOS and Linux a word \
+         single-quoted when it needs it, on Windows double-quoted. It is null when a word cannot be written safely (on \
+         Windows, a `\"` in a name): the page then shows no command. Inside double quotes cmd still expands `%VAR%` \
+         and PowerShell `$name`; such names are rare, and only `\"` is refused.\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n",
+    );
     for c in ErrorCode::ALL {
         let since = if c.since() == "write" {
             "later"

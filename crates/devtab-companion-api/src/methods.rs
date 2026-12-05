@@ -2202,8 +2202,9 @@ pub struct CheckoutChanges {
     pub conflicts: Vec<RelPath>,
     /// How many more outside the project.
     pub conflicts_outside: u32,
-    /// `smart`, when not all came back: what to run in a terminal to see the conflicts and the stash (`cd … && git
-    /// status`); after resolving, `git stash drop` removes the stash.
+    /// `smart`, when not all came back: what to run in a terminal to see the conflicts and the stash (`git -C …
+    /// status`); after resolving, `git stash drop` removes the stash. Null otherwise, and when the system's shells
+    /// cannot take it (on Windows, a `"` in a name): the page then shows no command.
     pub command: Option<String>,
 }
 

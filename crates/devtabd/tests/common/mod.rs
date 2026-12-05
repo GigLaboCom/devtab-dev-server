@@ -874,6 +874,45 @@ impl Harness {
         host
     }
 
+    /// A folder as the companion's commands for a terminal write it, written here on its own: on unix `~/…` under
+    /// the harness's home or the whole path, which needs no quotes for the harness's folders; on Windows the whole
+    /// path, in double quotes unless it is all letters, digits and `_./\-:`.
+    pub fn folder_word(&self, folder: &Path) -> String {
+        if cfg!(windows) {
+            let path = folder.display().to_string();
+            if path
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_./\\-:".contains(c))
+            {
+                path
+            } else {
+                format!("\"{path}\"")
+            }
+        } else {
+            let display = self.sup.layout.display(folder);
+            assert!(
+                display
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "~_./-+@%:,".contains(c)),
+                "the harness's folder needs quotes: {display}"
+            );
+            display
+        }
+    }
+
+    /// The git command for a terminal that the companion names for `folder`: `git -C <folder> <rest>` on every
+    /// system.
+    pub fn git_command(&self, folder: &Path, rest: &str) -> String {
+        format!("git -C {} {rest}", self.folder_word(folder))
+    }
+
+    /// The `devtab` command for a terminal that runs in `folder`: `cd <folder> && devtab <rest>` on unix,
+    /// `pushd <folder> && devtab <rest>` on Windows (cmd changes the drive with `pushd`, not with `cd`).
+    pub fn devtab_command(&self, folder: &Path, rest: &str) -> String {
+        let go = if cfg!(windows) { "pushd" } else { "cd" };
+        format!("{go} {} && devtab {rest}", self.folder_word(folder))
+    }
+
     /// The effective class and via of a project, as `projects.list` says.
     pub fn class_of(&self, id: &str) -> (String, String) {
         let list = self.result("projects.list", json!({}));
