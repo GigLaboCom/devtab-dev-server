@@ -694,3 +694,9 @@
   A secret, a filter or too many files are refused as without a mode. The answer's new `changes` says what happened.
   Points of the local history get `group` (D77): the copies of one switch are one group, "Before switching init →
   main", with one time.
+- Changed: the git commands the page and `devtab` give for a terminal (pull, fetch, push, branches, `git status`
+  after Smart Checkout) are `git -C <folder> …` instead of `cd <folder> && git …`, the same in bash, zsh, cmd and
+  PowerShell. Fixed (Windows): they quoted the folder with single quotes and changed the folder with `cd … &&`, which
+  cmd and Windows PowerShell 5.1 do not take; on Windows every command names the whole path, in double quotes, and
+  `devtab` commands go to the folder with `pushd` instead of `cd`. A name the shells of Windows cannot take in double
+  quotes (one with `"`) gives no command (`command` is null).

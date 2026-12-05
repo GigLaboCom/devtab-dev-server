@@ -1464,10 +1464,8 @@ mod classes {
         let AdminResponse::Error { message, .. } = answer else {
             panic!()
         };
-        assert!(
-            message.contains("cd ") && message.contains("devtab add --write"),
-            "{message}"
-        );
+        // `cd` on unix, `pushd` on Windows, then the command.
+        assert!(message.contains(" && devtab add --write"), "{message}");
     }
 
     #[test]
@@ -4459,9 +4457,17 @@ mod secret_names {
             message(add("*.other", true)),
             "`*.other` is not one of your patterns; `devtab secrets list` shows them"
         );
+        // The pattern is quoted the way the system's shells take it.
+        let quoted = if cfg!(windows) {
+            "\"*.VAULT\""
+        } else {
+            "'*.VAULT'"
+        };
         assert_eq!(
             message(except("*.VAULT", false)),
-            "`*.VAULT` is one of your patterns; take it back first with `devtab secrets add --remove '*.VAULT'`"
+            format!(
+                "`*.VAULT` is one of your patterns; take it back first with `devtab secrets add --remove {quoted}`"
+            )
         );
         assert_eq!(code(add(".env", true)), "not-found");
         assert_eq!(code(except(".env.example", true)), "not-found");

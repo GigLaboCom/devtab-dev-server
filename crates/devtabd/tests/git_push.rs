@@ -157,8 +157,9 @@ fn the_first_push_without_a_window_names_push_allow_then_goes_and_sets_the_upstr
     let e = error(call(&h, "git.push", expect_of(&o)).0);
     assert_eq!(e.code.as_str(), "confirmation-unavailable");
     let command = e.data.as_ref().unwrap()["command"].as_str().unwrap();
-    assert!(
-        command.starts_with("cd ") && command.ends_with("&& devtab push-allow origin"),
+    assert_eq!(
+        command,
+        h.devtab_command(&h.root, "push-allow origin"),
         "{command}"
     );
     assert!(
@@ -339,8 +340,9 @@ fn an_address_the_window_cannot_show_names_push_allow_which_prints_it_written_ou
     let data = e.data.as_ref().unwrap();
     assert_eq!(data["reason"], "not-shown");
     let command = data["command"].as_str().unwrap();
-    assert!(
-        command.starts_with("cd ") && command.ends_with(" && devtab push-allow origin"),
+    assert_eq!(
+        command,
+        h.devtab_command(&h.root, "push-allow origin"),
         "the command allows, it does not push: {command}"
     );
     assert!(!command.contains("git push"), "{command}");
@@ -655,8 +657,9 @@ fn a_push_that_wants_to_ask_is_push_needs_input_and_nothing_can_ask() {
     assert_eq!(e.code.as_str(), "push-needs-input");
     let data = e.data.unwrap();
     let command = data["command"].as_str().unwrap();
-    assert!(
-        command.ends_with("&& git push --set-upstream origin main"),
+    assert_eq!(
+        command,
+        h.git_command(&h.root, "push --set-upstream origin main"),
         "{command}"
     );
     let output = data["output"].as_str().unwrap();
@@ -702,11 +705,10 @@ fn which_remote_a_branch_without_upstream_goes_to() {
     assert_eq!(e.code.as_str(), "push-remote-ambiguous");
     let data = e.data.unwrap();
     assert_eq!(data["remotes"], json!(["first", "second"]));
-    assert!(
-        data["command"]
-            .as_str()
-            .unwrap()
-            .contains("git push --set-upstream REMOTE main")
+    assert_eq!(
+        data["command"],
+        h.git_command(&h.root, "push --set-upstream REMOTE main"),
+        "{data}"
     );
     let e = error(call(
         &h,

@@ -23,6 +23,7 @@ use super::push::{host, names_auth, names_needs_input, names_network, plain_name
 use super::redact::Home;
 use super::run::{Output, Stopped};
 use super::{Git, GitError};
+use devtab_companion_api::command::{Arg, InFolder};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use serde_json::json;
 
@@ -132,16 +133,14 @@ pub fn args(remote: &str) -> Vec<String> {
     ]
 }
 
-/// The fetch to run in a terminal, in the project's folder (`folder`, already a shell word).
-pub fn terminal_command(folder: &str, remote: &str) -> String {
-    format!(
-        "cd {folder} && git fetch {}",
-        crate::changes::shell_word(remote)
-    )
+/// The fetch to run in a terminal, in the project's folder: `git -C <folder> fetch <remote>`; `None` when the folder
+/// or the remote's name cannot be written for this system's shells.
+pub fn terminal_command(folder: &InFolder, remote: &str) -> Option<String> {
+    folder.git(&[Arg::Word("fetch"), Arg::Value(remote)])
 }
 
-/// `fetch-unavailable`: nothing ran.
-pub fn unavailable(reason: &str, remote: Option<&str>, command: &str) -> ErrorBody {
+/// `fetch-unavailable`: nothing ran. `command` is `null` when it could not be written for this system's shells.
+pub fn unavailable(reason: &str, remote: Option<&str>, command: Option<&str>) -> ErrorBody {
     let message = match reason {
         "no-remote" => match remote {
             Some(r) => format!("`{r}` is not a remote of this repository; nothing was fetched"),
@@ -151,8 +150,12 @@ pub fn unavailable(reason: &str, remote: Option<&str>, command: &str) -> ErrorBo
         },
         "not-allowed" => format!(
             "fetching goes only where pushes of this project are allowed, and pushes to `{}` are not allowed yet; \
-             allow them in a terminal (`{command}`), then check again",
-            remote.unwrap_or_default()
+             allow them in a terminal ({}), then check again",
+            remote.unwrap_or_default(),
+            command.map_or_else(
+                || "`devtab push-allow <remote>` in the project's folder".to_owned(),
+                |c| format!("`{c}`")
+            )
         ),
         _ => format!(
             "the fetch address of `{}` is on another host than the push address you allowed; fetch in a terminal",
@@ -164,7 +167,7 @@ pub fn unavailable(reason: &str, remote: Option<&str>, command: &str) -> ErrorBo
 }
 
 /// A fetch that did not succeed: `fetch-failed` (or `cancelled`).
-pub fn failure(out: &Output, command: &str, limit: u64, home: &Home) -> ErrorBody {
+pub fn failure(out: &Output, command: Option<&str>, limit: u64, home: &Home) -> ErrorBody {
     let raw = String::from_utf8_lossy(&out.combined).into_owned();
     let lower = raw.to_ascii_lowercase();
     let (reason, message) = match out.stopped {
@@ -285,24 +288,27 @@ mod tests {
         ] {
             let e = failure(
                 &out(text, 128),
-                "cd ~/r && git fetch origin",
+                Some("git -C ~/r fetch origin"),
                 64 * 1024,
                 &home,
             );
             assert_eq!(e.code, ErrorCode::FetchFailed, "{text}");
             let data = e.data.unwrap();
             assert_eq!(data["reason"], reason, "{text}");
-            assert_eq!(data["command"], "cd ~/r && git fetch origin");
+            assert_eq!(data["command"], "git -C ~/r fetch origin");
             assert!(!data["output"].as_str().unwrap().contains("secret"));
         }
         let mut o = out("", 0);
         o.stopped = Some(Stopped::TimedOut);
         assert_eq!(
-            failure(&o, "x", 1024, &home).data.unwrap()["reason"],
+            failure(&o, Some("x"), 1024, &home).data.unwrap()["reason"],
             "timeout"
         );
         o.stopped = Some(Stopped::Cancelled);
-        assert_eq!(failure(&o, "x", 1024, &home).code, ErrorCode::Cancelled);
+        assert_eq!(
+            failure(&o, Some("x"), 1024, &home).code,
+            ErrorCode::Cancelled
+        );
     }
 
     #[test]
@@ -310,14 +316,22 @@ mod tests {
         let e = unavailable(
             "not-allowed",
             Some("origin"),
-            "cd ~/r && devtab push-allow origin",
+            Some("cd ~/r && devtab push-allow origin"),
         );
         assert_eq!(e.code, ErrorCode::FetchUnavailable);
         assert!(e.message.contains("devtab push-allow origin"));
         let data = e.data.unwrap();
         assert_eq!(data["reason"], "not-allowed");
         assert_eq!(data["remote"], "origin");
-        let e = unavailable("no-remote", None, "cd ~/r && git remote -v");
+        let e = unavailable("no-remote", None, Some("git -C ~/r remote -v"));
         assert_eq!(e.data.unwrap()["remote"], serde_json::Value::Null);
+        // A command that cannot be written for the system's shells: none, and the message says what to run.
+        let e = unavailable("not-allowed", Some("origin"), None);
+        assert!(
+            e.message.contains("devtab push-allow <remote>"),
+            "{}",
+            e.message
+        );
+        assert_eq!(e.data.unwrap()["command"], serde_json::Value::Null);
     }
 }

@@ -22,6 +22,7 @@
 
 use super::{Git, GitError, records};
 use crate::policy::paths;
+use devtab_companion_api::command::{Arg, InFolder};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -122,18 +123,23 @@ impl From<ErrorBody> for PullError {
     }
 }
 
-/// The pull to run in a terminal, in the project's folder (`folder`, already a shell word): `git pull --ff-only`, or
-/// for a branch that diverged `git pull` (merge or rebase, as the person chooses there).
-pub fn terminal_command(folder: &str, reason: &str) -> String {
+/// The pull to run in a terminal, in the project's folder: `git -C <folder> pull --ff-only`, or for a branch that
+/// diverged `git -C <folder> pull` (merge or rebase, as the person chooses there); `None` when the folder cannot be
+/// written for this system's shells.
+pub fn terminal_command(folder: &InFolder, reason: &str) -> Option<String> {
     if reason == "diverged" {
-        format!("cd {folder} && git pull")
+        folder.git(&[Arg::Word("pull")])
     } else {
-        format!("cd {folder} && git pull --ff-only")
+        folder.git(&[Arg::Word("pull"), Arg::Word("--ff-only")])
     }
 }
 
 /// `pull-unavailable`: nothing was changed. `changes`, for `local-changes`: the project's paths and how many others.
-pub fn unavailable(reason: &str, folder: &str, changes: Option<(Vec<String>, u32)>) -> ErrorBody {
+pub fn unavailable(
+    reason: &str,
+    folder: &InFolder,
+    changes: Option<(Vec<String>, u32)>,
+) -> ErrorBody {
     let message = match reason {
         "detached" => {
             "HEAD is detached: there is no branch to pull into; check a branch out in a terminal"
@@ -183,12 +189,12 @@ fn count(git: &Git, range: &str) -> Result<u32, GitError> {
 }
 
 /// What the fast-forward does: `Ok(None)` when the branch has every commit of its upstream already (`Plan` with
-/// nothing to do is not built: the caller answers `pulled: 0`). `folder` (a shell word) for the commands of the
+/// nothing to do is not built: the caller answers `pulled: 0`). `folder` for the commands of the
 /// refusals; `is_secret` is the policy of secret names (by a file's name).
 pub fn plan(
     tree: &Tree,
     git_dir: &Path,
-    folder: &str,
+    folder: &InFolder,
     max_paths: u64,
     is_secret: &dyn Fn(&str) -> bool,
 ) -> Result<Result<Plan, UpToDate>, PullError> {
@@ -378,7 +384,7 @@ pub fn forward_args(new: &str) -> Vec<String> {
 }
 
 /// Fast-forwards to `plan.new`; `folder` for the commands of a refusal.
-pub fn forward(tree: &Tree, plan: &Plan, folder: &str) -> Result<(), PullError> {
+pub fn forward(tree: &Tree, plan: &Plan, folder: &InFolder) -> Result<(), PullError> {
     let args = forward_args(&plan.new);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = tree.git.guarded_output(&args, None, None)?;
@@ -436,15 +442,17 @@ mod tests {
 
     #[test]
     fn refusals_name_a_pull_for_the_terminal() {
-        let e = unavailable("diverged", "~/r", None);
+        use devtab_companion_api::command::Form;
+        let folder = InFolder::new(Form::Unix, Path::new("/h"), Path::new("/h/r"));
+        let e = unavailable("diverged", &folder, None);
         assert_eq!(e.code, ErrorCode::PullUnavailable);
         let data = e.data.unwrap();
-        assert_eq!(data["command"], "cd ~/r && git pull");
+        assert_eq!(data["command"], "git -C ~/r pull");
         assert!(data.get("paths").is_none());
         let many: Vec<String> = (0..150).map(|i| format!("f{i}.txt")).collect();
-        let e = unavailable("local-changes", "~/r", Some((many, 3)));
+        let e = unavailable("local-changes", &folder, Some((many, 3)));
         let data = e.data.unwrap();
-        assert_eq!(data["command"], "cd ~/r && git pull --ff-only");
+        assert_eq!(data["command"], "git -C ~/r pull --ff-only");
         assert_eq!(data["paths"].as_array().unwrap().len(), MAX_PATHS_TOLD);
         assert_eq!(data["outside"], 3);
         for reason in [

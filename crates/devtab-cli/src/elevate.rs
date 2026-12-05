@@ -39,19 +39,10 @@ pub fn ask(lines: &[String], answer: &str) -> String {
     typed
 }
 
-/// A word for a shell: as it is when it needs no quoting, else single-quoted (`~/` kept outside the quotes).
-pub fn shell_word(s: &str) -> String {
-    let plain = |t: &str| {
-        !t.is_empty()
-            && t.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_./-+@%:,".contains(c))
-    };
-    let quote = |t: &str| format!("'{}'", t.replace('\'', "'\\''"));
-    if plain(s.trim_start_matches("~/")) {
-        return s.to_owned();
-    }
-    match s.strip_prefix("~/") {
-        Some(rest) => format!("~/{}", quote(rest)),
-        None => quote(s),
-    }
+/// A `displayPath` as a word of a command for a terminal of this system (`~/…` on unix, the whole path on
+/// Windows); `<folder>` when it cannot be written for its shells.
+pub fn path_word(layout: &devtab_companion_api::layout::Layout, display: &str) -> String {
+    devtab_companion_api::command::Form::HERE
+        .display_path(&layout.home, display)
+        .unwrap_or_else(|| "<folder>".to_owned())
 }

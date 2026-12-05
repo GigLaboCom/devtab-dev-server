@@ -13,7 +13,7 @@
       "error": {
         "code": "branch-unavailable",
         "data": {
-          "command": "cd ~/fx/repo && git branch -D side-topic",
+          "command": "git -C ~/fx/repo branch -D side-topic",
           "commits": 1,
           "reason": "not-merged"
         },
@@ -80,7 +80,7 @@
       "error": {
         "code": "branch-unavailable",
         "data": {
-          "command": "cd ~/fx/repo && git branch -d main",
+          "command": "git -C ~/fx/repo branch -d main",
           "reason": "current"
         },
         "message": "the branch checked out cannot be deleted; check out another branch first"

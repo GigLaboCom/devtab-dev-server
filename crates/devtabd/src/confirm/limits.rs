@@ -34,8 +34,8 @@ impl Drop for Busy<'_> {
     }
 }
 
-/// The command a page's `confirmation-unavailable` names.
-pub fn unavailable(reason: &str, command: &str) -> ErrorBody {
+/// The command a page's `confirmation-unavailable` names; `null` when it cannot be written for this system's shells.
+pub fn unavailable(reason: &str, command: Option<&str>) -> ErrorBody {
     let message = match reason {
         "requests-off" => {
             "the page's requests are off after three declines; run `devtab resume-requests` in a terminal"
@@ -64,7 +64,7 @@ impl RequestLimits {
     /// Before a page's request is looked at: refused while requests are off.
     pub fn page_allowed(&self) -> Result<(), ErrorBody> {
         if self.requests_off() {
-            Err(unavailable("requests-off", "devtab resume-requests"))
+            Err(unavailable("requests-off", Some("devtab resume-requests")))
         } else {
             Ok(())
         }

@@ -934,16 +934,12 @@ fn secrets(sup: &Supervisor, change: Option<(&str, bool, bool)>) -> AdminRespons
     ok(secrets_shown(&config.secrets, changed))
 }
 
-/// A pattern as the person would type it again in a shell.
+/// A pattern as the person would type it again in a terminal of this system; `<pattern>` when it cannot be written
+/// for its shells (a `"` on Windows).
 fn shell_quote(pattern: &str) -> String {
-    if pattern
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    {
-        pattern.to_owned()
-    } else {
-        format!("'{}'", pattern.replace('\'', "'\\''"))
-    }
+    devtab_companion_api::command::Form::HERE
+        .word(pattern)
+        .unwrap_or_else(|| "<pattern>".to_owned())
 }
 
 /// `devtab server git [--use devtab-git|direct]`: writes `[server] git`; this process keeps what it started with.
@@ -1065,8 +1061,7 @@ fn push_allow(
         }
         (name.to_owned(), push::urls_of(&git, name).map_err(failed)?)
     } else {
-        let folder = crate::changes::shell_word(&sup.display(&project.root));
-        match push::resolve(&git, &folder) {
+        match push::resolve(&git, &sup.in_folder(&project.root)) {
             Ok(t) => (t.remote, t.urls),
             Err(push::ResolveError::Api(e)) => {
                 return Err(ChangeError::Refused(format!(

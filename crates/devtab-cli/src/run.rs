@@ -461,7 +461,7 @@ fn trust_folder(
     }
     println!(
         "To undo: devtab untrust {}",
-        crate::elevate::shell_word(&l.display_path)
+        crate::elevate::path_word(layout, &l.display_path)
     );
     Ok(())
 }
@@ -484,7 +484,7 @@ fn untrust(layout: &Layout, a: &UntrustArgs) -> Done {
     );
     println!(
         "To undo: devtab trust {}",
-        crate::elevate::shell_word(&t.location.display_path)
+        crate::elevate::path_word(layout, &t.location.display_path)
     );
     Ok(())
 }
@@ -660,7 +660,7 @@ fn open(layout: &Layout, a: &OpenArgs) -> Done {
     if o.target == "file" {
         println!(
             "To undo: devtab files forget {}",
-            crate::elevate::shell_word(&o.display_path)
+            crate::elevate::path_word(layout, &o.display_path)
         );
     }
     Ok(())
@@ -956,16 +956,12 @@ fn secrets(layout: &Layout, a: &SecretsArgs) -> Done {
     Ok(())
 }
 
-/// A pattern as it is typed again in a shell.
+/// A pattern as it is typed again in a terminal of this system; `<pattern>` when it cannot be written for its shells
+/// (a `"` on Windows).
 fn quoted(pattern: &str) -> String {
-    if pattern
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    {
-        pattern.to_owned()
-    } else {
-        format!("'{}'", pattern.replace('\'', "'\\''"))
-    }
+    devtab_companion_api::command::Form::HERE
+        .word(pattern)
+        .unwrap_or_else(|| "<pattern>".to_owned())
 }
 
 /// What `devtab secrets` prints: after a change, what it did and how to undo it; then the list in effect.

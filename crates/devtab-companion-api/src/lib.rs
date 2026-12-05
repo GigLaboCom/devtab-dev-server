@@ -16,6 +16,7 @@
 
 pub mod admin;
 pub mod chunk;
+pub mod command;
 pub mod envelope;
 pub mod errors;
 pub mod events;
