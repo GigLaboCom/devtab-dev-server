@@ -1356,7 +1356,38 @@ fn clock_time(ms: u64) -> String {
     }
 }
 
-/// A session of `devtab terminal status`: `t_k3m9q2x7aa  page  running  zsh  120×40  started 14:06  1 view`.
+/// A time to come as the person reads it here: "18:20" today, "tomorrow 18:20", else with the date.
+fn coming_time(ms: u64) -> String {
+    use devtab_log::config::Time;
+    let Some(at) = devtab_log::record::at_ms(ms, Time::Local) else {
+        return "an unknown time".to_owned();
+    };
+    let today = devtab_log::record::now(Time::Local);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let tomorrow = devtab_log::record::at_ms(now_ms.saturating_add(86_400_000), Time::Local)
+        .unwrap_or_default();
+    match (at.get(..10), at.get(11..16)) {
+        (Some(date), Some(time)) if today.starts_with(date) => format!("today {time}"),
+        (Some(date), Some(time)) if tomorrow.starts_with(date) => format!("tomorrow {time}"),
+        (Some(date), Some(time)) => format!("{date} {time}"),
+        _ => at,
+    }
+}
+
+/// What a session of the page without a view adds to its line: `no view since 18:20 · ends tomorrow 18:20` (only
+/// the first part when it is kept until someone ends it).
+fn without_view_words(s: &TerminalSessionLine) -> Option<String> {
+    let since = clock_time(s.without_view_since_ms?);
+    Some(match s.ends_at_ms {
+        Some(end) => format!("no view since {since} · ends {}", coming_time(end)),
+        None => format!("no view since {since}"),
+    })
+}
+
+/// A session of `devtab terminal status`: `t_k3m9q2x7aa  page  running  zsh  120×40  started 14:06  1 view`, and
+/// for a session of the page without a view `0 views  no view since 18:20 · ends tomorrow 18:20`.
 fn session_line(s: &TerminalSessionLine) -> String {
     let state = match s.code {
         Some(code) => format!("{} {code}", s.state),
@@ -1367,7 +1398,7 @@ fn session_line(s: &TerminalSessionLine) -> String {
     } else {
         format!("{} views", s.viewers)
     };
-    format!(
+    let line = format!(
         "{}  {:<8}{:<9}{}  {}×{}  started {}  {views}",
         s.session,
         s.origin,
@@ -1376,10 +1407,14 @@ fn session_line(s: &TerminalSessionLine) -> String {
         s.columns,
         s.rows,
         clock_time(s.started_ms)
-    )
+    );
+    match without_view_words(s) {
+        Some(words) => format!("{line}  {words}"),
+        None => line,
+    }
 }
 
-/// `devtab terminal [status|allow|watch|off|end]`.
+/// `devtab terminal [status|allow|watch|off|lost-after|end]`.
 fn terminal(layout: &Layout, a: &TerminalArgs) -> Done {
     let set = |position: TerminalPosition| -> Result<TerminalShown, Fail> {
         parse(admin(
@@ -1394,8 +1429,25 @@ fn terminal(layout: &Layout, a: &TerminalArgs) -> Done {
         None | Some(TerminalCommand::Status) => {
             let shown: TerminalShown = parse(admin(layout, &AdminRequest::TerminalStatus)?)?;
             println!("{}", shown.sentence(&clock_time(shown.since_ms)));
+            if let Some(lost) = &shown.lost_after {
+                println!("{}", lost.sentence(&clock_time(lost.since_ms)));
+            }
             for s in &shown.sessions {
                 println!("{}", session_line(s));
+            }
+            return Ok(());
+        }
+        Some(TerminalCommand::LostAfter(l)) => {
+            let set: devtab_companion_api::admin::LostAfterSet = parse(admin(
+                layout,
+                &AdminRequest::TerminalLostAfter {
+                    after: l.after.clone(),
+                    via: None,
+                },
+            )?)?;
+            println!("{}", set.sentence());
+            if let Some(w) = &set.warning {
+                println!("Warning: {w}");
             }
             return Ok(());
         }
@@ -1425,8 +1477,16 @@ fn terminal(layout: &Layout, a: &TerminalArgs) -> Done {
                 &AdminRequest::TerminalEnd {
                     session: e.id.clone(),
                     page: e.page,
+                    without_view: e.without_view,
                 },
             )?)?;
+            if e.without_view {
+                println!(
+                    "{}",
+                    devtab_companion_api::admin::ended_without_view_words(ended.ended)
+                );
+                return Ok(());
+            }
             match &e.id {
                 Some(id) if ended.ended > 0 => println!("Ended {id}."),
                 Some(id) => println!("No session {id}."),

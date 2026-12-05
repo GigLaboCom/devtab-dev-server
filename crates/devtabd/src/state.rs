@@ -141,6 +141,9 @@ pub struct Supervisor {
     terminal_listeners: Mutex<Vec<TerminalListener>>,
     /// Held through one change of the position and what it does to the sessions.
     terminal_turn: Mutex<()>,
+    /// After how long a session of the page without a view ends (`terminal-lost.json`, `crate::terminal::lost`).
+    /// Changed through [`Self::set_terminal_lost_after`], which tells the sessions and the pages.
+    pub terminal_lost: crate::terminal::lost::LostSetting,
     /// Where the browser part looks and how it starts a browser and tells the person (scripted in tests).
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
     /// The install numbers pages named, and the profiles they were found in; the profiles pages opened in after a
@@ -223,6 +226,8 @@ impl Supervisor {
         let (pause, pause_problem) = crate::pause::Pause::load(layout.pause());
         let (terminal_switch, terminal_problem) =
             crate::terminal::switch::TerminalSwitch::load(layout.terminal());
+        let (terminal_lost, lost_problem) =
+            crate::terminal::lost::LostSetting::load(layout.terminal_lost());
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone(), &limits),
             terminal_images: crate::terminal::images::Images::default(),
@@ -241,6 +246,7 @@ impl Supervisor {
             terminal_switch,
             terminal_listeners: Mutex::new(Vec::new()),
             terminal_turn: Mutex::new(()),
+            terminal_lost,
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),
             })),
@@ -281,7 +287,13 @@ impl Supervisor {
             server,
             hub: EventHub::default(),
             logging: OnceLock::new(),
-            problems: Mutex::new(pause_problem.into_iter().chain(terminal_problem).collect()),
+            problems: Mutex::new(
+                pause_problem
+                    .into_iter()
+                    .chain(terminal_problem)
+                    .chain(lost_problem)
+                    .collect(),
+            ),
             project_problems: Mutex::new(BTreeMap::new()),
             runtime: Mutex::new(HashMap::new()),
             next_request: AtomicU64::new(1),
@@ -301,6 +313,8 @@ impl Supervisor {
             graphs,
         });
         sup.journal_terminals();
+        sup.terminals
+            .set_lost_after(sup.terminal_lost.current().lost_after);
         sup
     }
 
@@ -309,6 +323,11 @@ impl Supervisor {
         let journal = Arc::downgrade(self);
         self.terminals.on_note(Box::new(move |note| {
             if let Some(sup) = journal.upgrade() {
+                if let crate::terminal::Note::Views { .. } = note {
+                    // Not journaled; the counts stay the same, so the pages are told all the same.
+                    sup.tell_terminal_again();
+                    return;
+                }
                 sup.journal_terminal(note);
                 sup.tell_terminal();
             }
@@ -318,21 +337,32 @@ impl Supervisor {
     /// `terminal.changed` to every connection whose state differs from the last one it was told: the position and
     /// the running sessions it may see (none in `off`, none for a peer of unknown sandboxing).
     pub fn tell_terminal(&self) {
+        self.tell_terminal_with(false);
+    }
+
+    /// `terminal.changed` to every connection even when its state is the one it was told last: a session's views
+    /// went to none or from none, or the setting of sessions without a view changed (`terminal.state` says how).
+    pub fn tell_terminal_again(&self) {
+        self.tell_terminal_with(true);
+    }
+
+    fn tell_terminal_with(&self, again: bool) {
         let _told = lock(&self.terminal_told);
         let position = self.terminal_switch.current().position;
         let live = self.terminals.live_count();
-        self.hub.broadcast_changed("terminal.changed", |conn| {
-            let sessions = if position == TerminalPosition::Off || !conn.terminal_peer_known() {
-                0
-            } else {
-                live
-            };
-            serde_json::to_value(devtab_companion_api::events::TerminalChanged {
-                position,
-                sessions,
-            })
-            .unwrap_or_default()
-        });
+        self.hub
+            .broadcast_changed_with(again, "terminal.changed", |conn| {
+                let sessions = if position == TerminalPosition::Off || !conn.terminal_peer_known() {
+                    0
+                } else {
+                    live
+                };
+                serde_json::to_value(devtab_companion_api::events::TerminalChanged {
+                    position,
+                    sessions,
+                })
+                .unwrap_or_default()
+            });
     }
 
     /// The journal's line of a session's end: its program's (`terminal-exit`) or one the companion made itself
@@ -348,6 +378,15 @@ impl Supervisor {
                 "terminal-ended",
                 serde_json::json!({ "session": session, "reason": by.as_str() }),
             ),
+            Note::Lost {
+                session,
+                after_ms,
+                busy,
+            } => (
+                "terminal-lost-ended",
+                serde_json::json!({ "session": session, "afterMs": after_ms, "busy": busy }),
+            ),
+            Note::Views { .. } => return,
         };
         self.journal
             .record_detail("companion", method, None, "ok", 0, Some(detail));
@@ -597,7 +636,60 @@ impl Supervisor {
             position: self.terminal_switch.current().position,
             sessions: count(running.len()),
             page_sessions: count(running.iter().filter(|s| s.origin == "page").count()),
+            without_view: count(running.iter().filter(|s| s.without_view.is_some()).count()),
+            lost_after: Some(self.terminal_lost.current().lost_after),
         }
+    }
+
+    /// Sets after how long a session of the page without a view ends (kept across restarts); when it changed, the
+    /// sessions go by it at once and the pages are told.
+    pub fn set_terminal_lost_after(
+        &self,
+        after: crate::terminal::lost::LostAfter,
+        by: crate::terminal::switch::SetBy,
+    ) -> crate::terminal::lost::LostSwitched {
+        let switched = self.terminal_lost.set(after, by, self.clock.now_ms());
+        if let Some(w) = &switched.warning {
+            tracing::warn!("{w}");
+        }
+        if switched.changed {
+            tracing::info!(
+                "sessions without a view: {} → {} by the {}",
+                switched.before.word(),
+                switched.after.word(),
+                by.as_str()
+            );
+            if switched.warning.is_none() {
+                lock(&self.problems).retain(|p| !p.starts_with("terminal-lost.json"));
+            }
+            self.terminals.set_lost_after(after);
+            self.tell_terminal_again();
+        }
+        switched
+    }
+
+    /// The minute's look at the terminal's clocks (`maintain`, every `LOST_CHECK_MS`): the attachments of a
+    /// connection whose lease lapsed go, then the sessions without a view that ran out of time end.
+    pub fn terminal_clocks(&self) {
+        let now = self.clock.awake_ms();
+        for conn in self.hub.connections() {
+            let lapsed = lock(&conn.leases).lapsed(now);
+            self.drop_leased(lapsed);
+        }
+        self.terminals.end_ran_out();
+    }
+
+    /// Takes away attachments a lease no longer holds: their calls are cancelled (the streams end with
+    /// `cancelled`) and the registry detaches them at once. Their ids.
+    pub fn drop_leased(&self, dropped: Vec<crate::terminal::lease::Dropped>) -> Vec<String> {
+        dropped
+            .into_iter()
+            .map(|(attachment, cancel)| {
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                self.terminals.detach(&attachment);
+                attachment
+            })
+            .collect()
     }
 
     /// The Trash deletions go to, if there is one.
@@ -979,6 +1071,7 @@ impl Supervisor {
     /// (S8): then the reopening is skipped and the problem shown — and opens projects whose layer was refused once
     /// the person removed the keys.
     pub fn maintain(&self) {
+        self.terminal_clocks();
         self.journal_ended_sessions();
         self.prune_open_files();
         self.history_watching();

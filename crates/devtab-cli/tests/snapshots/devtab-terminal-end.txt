@@ -1,6 +1,7 @@
 Ends one session — its id comes from `devtab terminal status` — or, with --page, every session the
-extension's page opened. The programs in it are told to stop (as when a terminal's window closes),
-and stopped if they do not. The position stays as it is.
+extension's page opened, or, with --without-view, every session the page opened that no page shows
+now. The programs in it are told to stop (as when a terminal's window closes), and stopped if they
+do not. The position stays as it is.
 
 What changes on this machine: the sessions end.
 
@@ -14,6 +15,9 @@ Arguments:
           The session's id, from `devtab terminal status` (t_ and 10 letters and digits)
 
 Options:
+      --without-view
+          End every session the extension's page opened that no page shows now
+
       --page
           End every session the extension's page opened
 
@@ -23,6 +27,7 @@ Options:
 Examples:
   $ devtab terminal end t_k3m9q2x7aa
   $ devtab terminal end --page
+  $ devtab terminal end --without-view
 
 Exit codes: 0 done (also when there was no such session: it says so); 4 the companion is not
 running.

@@ -229,8 +229,9 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
         "devtabd {} listening",
         devtab_companion_api::COMPANION_VERSION
     );
+    // The supervisor's minute: also the look at the terminal's clocks (`LOST_CHECK_MS`).
     while !sup.stopping.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(crate::terminal::lost::LOST_CHECK_MS));
         sup.maintain();
     }
     Ok(())

@@ -2670,6 +2670,9 @@ pub struct TerminalState {
     /// The system said the caller is not sandboxed. Without that, every other terminal method answers
     /// `terminal-unsafe-peer`.
     pub peer_known: bool,
+    /// After how long a session of the page without a view ends by itself, in milliseconds (`terminal.setLostAfter`,
+    /// `devtab terminal lost-after`); null: never.
+    pub lost_after_ms: Option<u64>,
     /// Every session, by `startedMs`, then by id; empty when the position is `off` or `peerKnown` is false.
     pub sessions: Vec<TerminalSession>,
 }
@@ -2719,6 +2722,13 @@ pub struct TerminalSession {
     pub busy: bool,
     /// The offset of the output's end: how many bytes the program wrote.
     pub end: u64,
+    /// Since when a running session of the page has had no view (no attachment), in milliseconds since the epoch by
+    /// the companion's clock; null while it has one, and for the person's sessions and exited ones.
+    pub without_view_since_ms: Option<u64>,
+    /// When it ends by `lostAfterMs`, at the earliest (the companion looks once a minute, and only once it was awake
+    /// five minutes since the last view left); null while it has a view, with `lostAfterMs` null, for the person's
+    /// sessions and exited ones.
+    pub ends_at_ms: Option<u64>,
 }
 
 /// `terminal.open` parameters: the size, where the shell starts, the page's theme. The shell is the person's, by
@@ -2881,6 +2891,44 @@ pub struct TerminalResizeParams {
 pub struct TerminalResized {
     /// False when the attachment is not the lead: the size stays.
     pub applied: bool,
+}
+
+pub use crate::admin::LostAfter;
+
+/// `terminal.lease` parameters: the attachments of this connection that open pages still hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalLeaseParams {
+    /// At most `limits.maxTerminalSessions` × `limits.maxTerminalViewers` ids; an unknown id, or one of another
+    /// connection, is passed over.
+    pub attachments: Vec<String>,
+}
+
+/// `terminal.lease`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalLeased {
+    /// The attachments of this connection older than a minute that the list left out: detached now, their streams
+    /// end with `cancelled`.
+    pub dropped: Vec<String>,
+}
+
+/// `terminal.setLostAfter` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalSetLostAfterParams {
+    /// After how long a session of the page without a view ends: `15m`, `1h`, `8h`, `24h`, `1w` or `never`.
+    pub after: LostAfter,
+}
+
+/// `terminal.setLostAfter`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalLostAfterSet {
+    /// The setting now, in milliseconds; null: never.
+    pub lost_after_ms: Option<u64>,
+    /// Whether this call changed it.
+    pub changed: bool,
 }
 
 /// `terminal.end` parameters.

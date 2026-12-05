@@ -1,0 +1,47 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-terminal-lost-after 1  "devtab-terminal-lost-after " 
+.SH NAME
+devtab\-terminal\-lost\-after \- Set after how long a session the page opened ends once no page shows it: 15m, 1h, 8h, 24h, 1w or never
+.SH SYNOPSIS
+\fBdevtab terminal lost\-after\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIAFTER\fR> 
+.SH DESCRIPTION
+A shell the extension\*(Aqs page opened lives in the companion, not in the tab: when the last page that shows it closes, the session is kept — without a view — so that a page can show it again. This sets how long it is kept: 15 minutes, 1 hour, 8 hours, 24 hours (the default), 1 week, or never (until you end it). The time runs from the moment the last page stopped showing it, not from its last output, and it ends whether or not a program still runs in it; after a sleep of the computer the page gets a few minutes to come back first. Sessions you start with devtab run are never ended so. The menu bar sets it too, and so may the extension\*(Aqs page; the last one wins. `devtab terminal status` shows it and when each session without a view ends.
+.PP
+What changes on this machine: terminal\-lost.json in the companion\*(Aqs state folder (the setting, when and who set it; it stays across restarts).
+.PP
+To undo: set the one you had before (`devtab terminal status` shows it); 24h is the default.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIAFTER\fR>
+After how long: 15m, 1h, 8h, 24h (the default), 1w, or never
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+15m
+.IP \(bu 2
+1h
+.IP \(bu 2
+8h
+.IP \(bu 2
+24h
+.IP \(bu 2
+1w
+.IP \(bu 2
+never
+.RE
+.SH EXTRA
+Examples:
+  Keep them for a working day:
+  $ devtab terminal lost\-after 8h
+
+  Keep them until you end them:
+  $ devtab terminal lost\-after never
+
+Exit codes: 0 done (also when it was set so already); 2 wrong usage; 4 the companion is not running.

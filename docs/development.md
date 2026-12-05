@@ -445,6 +445,9 @@ it happened within some time, and it moves a clock instead of waiting for time t
   and against a stand-in supervisor that records the mirror's frames or reads none of them.
 - `crates/devtabd/tests/terminal_mirror.rs` — the mirror of `devtab run` on a socket pair: who may open one, the frames
   that feed a person's session, a gap, the terminal turned off, a bad frame.
+- `crates/devtabd/tests/terminal_lost.rs` — sessions without a view on the stand-in PTY and the manual clock, wall and
+  awake (`ManualClock::advance_asleep` moves only the wall): the clock from the last view, the setting from `devtab`,
+  the menu bar and the page, the lease of a connection's attachments, the limit, the fields and the journal.
 - `crates/devtabd/tests/open_with.rs` — `open.sock` on a socket pair (the one request and each refusal, the mode by
   place, `via` and the journal, the page told, the browser started), and `devtab integrate on|off|status` of both
   entries on fake roots with a scripted registrar (what is copied, which call is made, `off` undoes exactly `on`, in

@@ -49,7 +49,7 @@ mod alternative {
     use crate::worker::{self, Job, Shared};
     use crate::{TEMPLATE, TEMPLATE_SIDE};
     use devtab_companion_api::admin::Notice;
-    use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+    use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
     use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -203,6 +203,9 @@ mod alternative {
         for item in &shown.items {
             let _ = match item {
                 None => menu.append(&PredefinedMenuItem::separator()),
+                Some((Action::TerminalLostAfterMenu, enabled)) => {
+                    menu.append(&lost_after_menu(shown, *enabled))
+                }
                 Some((action, enabled)) => menu.append(&MenuItem::with_id(
                     action.id(),
                     action.label(),
@@ -212,6 +215,22 @@ mod alternative {
             };
         }
         menu
+    }
+
+    /// The submenu "End Sessions Without a View After": the setting now marked.
+    fn lost_after_menu(shown: &Shown, enabled: bool) -> Submenu {
+        let action = Action::TerminalLostAfterMenu;
+        let sub = Submenu::with_id(action.id(), action.label(), enabled);
+        for (choice, marked) in &shown.lost_after {
+            let _ = sub.append(&CheckMenuItem::with_id(
+                choice.id(),
+                choice.label(),
+                true,
+                *marked,
+                None,
+            ));
+        }
+        sub
     }
 
     /// What a click does: the program's own choices here, on the main thread (where the menu calls this); the others
@@ -231,8 +250,11 @@ mod alternative {
                     });
                 }
             }
-            // Not in this implementation's menu.
-            Action::OpenFile | Action::NewScratch | Action::Settings => {}
+            // Not in this implementation's menu; a submenu is not chosen, its choices are.
+            Action::OpenFile
+            | Action::NewScratch
+            | Action::Settings
+            | Action::TerminalLostAfterMenu => {}
             _ => {
                 let _ = jobs.send(Job::Act(action));
             }

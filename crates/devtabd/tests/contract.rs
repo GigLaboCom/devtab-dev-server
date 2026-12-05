@@ -234,6 +234,13 @@ fn check_type(method: &str, frame: &Value) {
         "terminal.open" => serde_json::from_value::<TerminalOpened>(result).is_ok(),
         "terminal.attach" => serde_json::from_value::<TerminalAttachEnd>(result).is_ok(),
         "terminal.ack" | "terminal.input" => serde_json::from_value::<Empty>(result).is_ok(),
+        "terminal.lease" => {
+            serde_json::from_value::<devtab_companion_api::methods::TerminalLeased>(result).is_ok()
+        }
+        "terminal.setLostAfter" => {
+            serde_json::from_value::<devtab_companion_api::methods::TerminalLostAfterSet>(result)
+                .is_ok()
+        }
         "terminal.resize" => serde_json::from_value::<TerminalResized>(result).is_ok(),
         "terminal.end" => serde_json::from_value::<TerminalSessionEnded>(result).is_ok(),
         "terminal.resolvePath" => serde_json::from_value::<TerminalPathResolved>(result).is_ok(),
@@ -2116,6 +2123,8 @@ fn contract_vectors_of_the_terminal() {
         .as_str()
         .unwrap()
         .to_owned();
+    // The shell had no view until the lead attached: that is told too.
+    events.push(calls.event("terminal.changed"));
     shell.push_output(b"$ ");
     common::wait_until("the output in the ring", || {
         h.sup
@@ -2390,6 +2399,74 @@ fn contract_vectors_of_the_images_in_a_terminal() {
         "terminal.readImage",
         json!({"image": "logo.png"}),
     );
+    write_or_compare(&vectors, h.dir.path());
+}
+
+/// The vectors of sessions without a view, taken apart as the terminal's are: a lease that keeps an attachment and
+/// one that drops another (its stream ends with `cancelled`), the setting from the page and a choice it does not
+/// take.
+#[test]
+fn contract_vectors_of_sessions_without_a_view() {
+    let h = common::Harness::new("contract-terminal-lost");
+    let _host = h.fake_terminals();
+    h.sup
+        .set_terminal_position(
+            devtab_companion_api::admin::TerminalPosition::Allow,
+            devtabd::terminal::switch::SetBy::Terminal,
+            true,
+        )
+        .unwrap();
+    let mut calls = Calls {
+        page: h.page(2, None),
+        next: 1,
+        held: Vec::new(),
+        events: Vec::new(),
+    };
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut record = |calls: &mut Calls, method: &str, params: Value| -> Value {
+        let (request, response, _) = calls.call(method, params);
+        check_type(method, &response);
+        vectors.entry(method.to_owned()).or_default().push(json!({
+            "request": normalise_terminal(request),
+            "response": normalise_terminal(response.clone()),
+        }));
+        response
+    };
+    let session = h
+        .sup
+        .terminals
+        .open(devtabd::terminal::Start::Home, 80, 24)
+        .unwrap()
+        .session;
+    let attachment = |calls: &mut Calls| {
+        let (id, _) = calls.send("terminal.attach", json!({"session": session}));
+        let a = calls.frame(id)["data"]["attachment"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (id, a)
+    };
+    let (_, kept) = attachment(&mut calls);
+    let (gone_call, gone) = attachment(&mut calls);
+    let none = record(
+        &mut calls,
+        "terminal.lease",
+        json!({"attachments": [kept, gone]}),
+    );
+    assert_eq!(none["result"], json!({"dropped": []}), "{none}");
+    // Two minutes on: the lease leaves the second out.
+    h.clock.advance(120_000);
+    let dropped = record(&mut calls, "terminal.lease", json!({"attachments": [kept]}));
+    assert_eq!(dropped["result"], json!({"dropped": [gone]}), "{dropped}");
+    assert_eq!(calls.frame(gone_call)["error"]["code"], "cancelled");
+    let set = record(&mut calls, "terminal.setLostAfter", json!({"after": "8h"}));
+    assert_eq!(
+        set["result"],
+        json!({"lostAfterMs": 28_800_000, "changed": true}),
+        "{set}"
+    );
+    let refused = record(&mut calls, "terminal.setLostAfter", json!({"after": "2h"}));
+    assert_eq!(refused["error"]["code"], "invalid-params", "{refused}");
     write_or_compare(&vectors, h.dir.path());
 }
 

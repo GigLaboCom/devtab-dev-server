@@ -1022,7 +1022,10 @@ fn cli_prints() {
     assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
     let out = h.devtab(&["terminal"], &h.home());
     assert!(out.status.success(), "{}", text(&out));
-    assert_eq!(text(&out), "Terminal: off (the default).\n");
+    assert_eq!(
+        text(&out),
+        "Terminal: off (the default).\nSessions without a view end after 24 hours.\n"
+    );
     let status = text(&h.devtab(&["status"], &h.home()));
     assert!(status.contains("terminal   off\n"), "{status}");
     // Raising it needs a process the system says is not sandboxed: what the system says of this test's process is
@@ -1036,7 +1039,8 @@ fn cli_prints() {
         );
         let shown = text(&h.devtab(&["terminal", "status"], &h.home()));
         assert!(
-            shown.starts_with("Terminal: allowed since ") && shown.ends_with(", set here.\n"),
+            shown.starts_with("Terminal: allowed since ")
+                && shown.ends_with(", set here.\nSessions without a view end after 24 hours.\n"),
             "{shown}"
         );
         let status = text(&h.devtab(&["status"], &h.home()));
@@ -1067,10 +1071,30 @@ fn cli_prints() {
     assert_eq!(text(&out), "Ended 0 sessions the page had opened.\n");
     let out = h.devtab(&["terminal", "end"], &h.home());
     assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    let out = h.devtab(&["terminal", "end", "--without-view"], &h.home());
+    assert_eq!(text(&out), "Ended 0 sessions that had no view.\n");
+    let out = h.devtab(&["terminal", "end", "--without-view", "--page"], &h.home());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    // Sessions without a view: the setting, in any position.
+    let out = h.devtab(&["terminal", "lost-after", "8h"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        text(&out),
+        "Sessions without a view now end after 8 hours. Change it with devtab terminal lost-after \
+         <15m|1h|8h|24h|1w|never>.\n"
+    );
+    let shown = text(&h.devtab(&["terminal", "status"], &h.home()));
+    assert!(
+        shown.contains("\nSessions without a view end after 8 hours (set here at "),
+        "{shown}"
+    );
+    let out = h.devtab(&["terminal", "lost-after", "2h"], &h.home());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
     let journal = text(&h.devtab(&["journal"], &h.home()));
     assert!(
         journal.contains(r#""method":"terminal-set""#)
             && journal.contains(r#""method":"terminal-end""#)
+            && journal.contains(r#""method":"terminal-lost-after""#)
             && !journal.contains(r#""method":"terminal-status""#),
         "{journal}"
     );

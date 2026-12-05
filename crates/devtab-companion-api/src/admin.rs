@@ -111,6 +111,14 @@ pub enum AdminRequest {
     Pause,
     /// Turn writing on again (`devtab resume`); only the command line can.
     Resume,
+    /// Sets how long a session of the page without a view is kept before it ends by itself (`devtab terminal
+    /// lost-after <15m|1h|8h|24h|1w|never>`, the menu bar's submenu): one of [`LostAfter`]'s words, else the answer
+    /// is an error. `via` as in `TerminalSet`.
+    TerminalLostAfter {
+        after: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
     /// The terminal's position and sessions (`devtab terminal status`).
     TerminalStatus,
     /// Sets the terminal's position (`devtab terminal off|watch|allow`, the menu bar). Raising it needs a caller the
@@ -121,8 +129,12 @@ pub enum AdminRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         via: Option<String>,
     },
-    /// Ends a session by its id, or every session the page opened (`devtab terminal end <id> | --page`, the menu bar).
+    /// Ends a session by its id, every session the page opened, or every session of the page without a view
+    /// (`devtab terminal end <id> | --page | --without-view`, the menu bar).
     TerminalEnd {
+        /// Only the page's sessions that have no view now.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        without_view: bool,
         #[serde(default)]
         session: Option<String>,
         #[serde(default)]
@@ -475,6 +487,112 @@ impl TerminalPosition {
     }
 }
 
+/// After how long a session of the page without a view ends by itself: the companion's setting (`devtab terminal
+/// lost-after`, the menu bar, `terminal.setLostAfter`). The words are the request's, the file's and the journal's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub enum LostAfter {
+    #[serde(rename = "15m")]
+    Minutes15,
+    #[serde(rename = "1h")]
+    Hour1,
+    #[serde(rename = "8h")]
+    Hours8,
+    /// The default.
+    #[serde(rename = "24h")]
+    Hours24,
+    #[serde(rename = "1w")]
+    Week1,
+    /// Kept until someone ends it.
+    #[serde(rename = "never")]
+    Never,
+}
+
+/// The words `devtab terminal lost-after` takes, as its usage names them.
+pub const LOST_AFTER_WORDS: &str = "15m|1h|8h|24h|1w|never";
+
+impl LostAfter {
+    /// Every choice, shortest first.
+    pub const ALL: [LostAfter; 6] = [
+        LostAfter::Minutes15,
+        LostAfter::Hour1,
+        LostAfter::Hours8,
+        LostAfter::Hours24,
+        LostAfter::Week1,
+        LostAfter::Never,
+    ];
+
+    /// The setting until someone changes it: 24 hours (the owner's decision: a night with the browser closed and a
+    /// crash of the browser are survived, what was forgotten for a day is cleared).
+    pub const DEFAULT: LostAfter = LostAfter::Hours24;
+
+    /// In milliseconds; `None` for never.
+    pub const fn ms(self) -> Option<u64> {
+        match self {
+            LostAfter::Minutes15 => Some(900_000),
+            LostAfter::Hour1 => Some(3_600_000),
+            LostAfter::Hours8 => Some(28_800_000),
+            LostAfter::Hours24 => Some(86_400_000),
+            LostAfter::Week1 => Some(604_800_000),
+            LostAfter::Never => None,
+        }
+    }
+
+    /// The word of the request, the file and the journal: `15m`, `1h`, `8h`, `24h`, `1w`, `never`.
+    pub fn word(self) -> &'static str {
+        match self {
+            LostAfter::Minutes15 => "15m",
+            LostAfter::Hour1 => "1h",
+            LostAfter::Hours8 => "8h",
+            LostAfter::Hours24 => "24h",
+            LostAfter::Week1 => "1w",
+            LostAfter::Never => "never",
+        }
+    }
+
+    /// One of the words, exactly.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.word() == text)
+    }
+
+    /// The choice of a number of milliseconds (`None`: never); `None` when no choice has it.
+    pub fn from_ms(ms: Option<u64>) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.ms() == ms)
+    }
+
+    /// The words people read in a sentence: `15 minutes`, `1 hour`, `8 hours`, `24 hours`, `1 week`, `never`.
+    pub fn words(self) -> &'static str {
+        match self {
+            LostAfter::Minutes15 => "15 minutes",
+            LostAfter::Hour1 => "1 hour",
+            LostAfter::Hours8 => "8 hours",
+            LostAfter::Hours24 => "24 hours",
+            LostAfter::Week1 => "1 week",
+            LostAfter::Never => "never",
+        }
+    }
+
+    /// The menu bar's item: `15 Minutes`, `1 Hour`, `8 Hours`, `24 Hours`, `1 Week`, `Never`.
+    pub fn label(self) -> &'static str {
+        match self {
+            LostAfter::Minutes15 => "15 Minutes",
+            LostAfter::Hour1 => "1 Hour",
+            LostAfter::Hours8 => "8 Hours",
+            LostAfter::Hours24 => "24 Hours",
+            LostAfter::Week1 => "1 Week",
+            LostAfter::Never => "Never",
+        }
+    }
+
+    /// The sentence of `devtab terminal status`: "Sessions without a view end after 24 hours." or, for never,
+    /// "Sessions without a view are kept until you end them."
+    pub fn sentence(self) -> String {
+        match self {
+            LostAfter::Never => "Sessions without a view are kept until you end them.".to_owned(),
+            other => format!("Sessions without a view end after {}.", other.words()),
+        }
+    }
+}
+
 /// "1 session", "3 sessions".
 pub fn sessions_words(n: u32) -> String {
     if n == 1 {
@@ -506,6 +624,68 @@ pub struct TerminalShown {
     /// A problem to tell the person (the position could not be kept on disk).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// When sessions without a view end, since when and who set it (absent: an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_after: Option<LostAfterShown>,
+}
+
+/// The setting of sessions without a view, as `devtab terminal status` shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LostAfterShown {
+    pub after: LostAfter,
+    /// Milliseconds since the epoch; 0 for the default.
+    pub since_ms: u64,
+    /// Who set it last: `terminal`, `menu-bar`, `page` or `default`.
+    pub by: String,
+}
+
+impl LostAfterShown {
+    /// `devtab terminal status`'s line of it, `since` the time it was set as the person reads it ("14:02"):
+    /// "Sessions without a view end after 8 hours (set by the extension's page at 14:02)."; for the default only
+    /// "Sessions without a view end after 24 hours."
+    pub fn sentence(&self, since: &str) -> String {
+        let sentence = self.after.sentence();
+        let by = match self.by.as_str() {
+            "terminal" => "here",
+            "menu-bar" => "from the menu bar",
+            "page" => "by the extension's page",
+            _ => return sentence,
+        };
+        let bare = sentence.trim_end_matches('.');
+        format!("{bare} (set {by} at {since}).")
+    }
+}
+
+/// The answer of `terminal-lost-after`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LostAfterSet {
+    pub after: LostAfter,
+    /// Whether this request changed it.
+    pub changed: bool,
+    /// A problem to tell the person (the setting could not be kept on disk).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+impl LostAfterSet {
+    /// "Sessions without a view now end after 8 hours. Change it with devtab terminal lost-after
+    /// <15m|1h|8h|24h|1w|never>."
+    pub fn sentence(&self) -> String {
+        let now = match self.after {
+            LostAfter::Never => {
+                "Sessions without a view are now kept until you end them.".to_owned()
+            }
+            other => format!("Sessions without a view now end after {}.", other.words()),
+        };
+        format!("{now} Change it with devtab terminal lost-after <{LOST_AFTER_WORDS}>.")
+    }
+}
+
+/// "Ended 3 sessions that had no view." (`devtab terminal end --without-view`, the menu bar).
+pub fn ended_without_view_words(n: u32) -> String {
+    format!("Ended {} that had no view.", sessions_words(n))
 }
 
 impl TerminalShown {
@@ -540,6 +720,12 @@ pub struct TerminalSessionLine {
     pub started_ms: u64,
     pub viewers: u32,
     pub busy: bool,
+    /// Since when a running session of the page has had no view, in milliseconds since the epoch.
+    #[serde(default)]
+    pub without_view_since_ms: Option<u64>,
+    /// When it ends by the setting of sessions without a view, at the earliest.
+    #[serde(default)]
+    pub ends_at_ms: Option<u64>,
 }
 
 /// The answer of `terminal-end`.
@@ -604,16 +790,23 @@ pub struct TerminalLine {
     pub sessions: u32,
     /// Of them, the ones the page opened.
     pub page_sessions: u32,
+    /// Of the page's, the ones with no view now.
+    #[serde(default)]
+    pub without_view: u32,
+    /// When sessions without a view end (absent: an older supervisor; the menu then marks no choice).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_after: Option<LostAfter>,
 }
 
 impl TerminalLine {
-    /// "Terminal: off", "Terminal: watch only · 1 session", "Terminal: allowed · 2 sessions (1 from the page)".
+    /// "Terminal: off", "Terminal: watch only · 1 session", "Terminal: allowed · 2 sessions (1 from the page)",
+    /// and "· 2 without a view" after it while some of the page's sessions have no view.
     pub fn words(&self) -> String {
         let sessions = match self.sessions {
             0 => "no sessions".to_owned(),
             n => sessions_words(n),
         };
-        match self.position {
+        let line = match self.position {
             TerminalPosition::Off => "Terminal: off".to_owned(),
             TerminalPosition::Watch => format!("Terminal: watch only · {sessions}"),
             TerminalPosition::Allow if self.page_sessions > 0 => format!(
@@ -621,6 +814,10 @@ impl TerminalLine {
                 self.page_sessions
             ),
             TerminalPosition::Allow => format!("Terminal: allowed · {sessions}"),
+        };
+        match self.without_view {
+            0 => line,
+            n => format!("{line} · {n} without a view"),
         }
     }
 }
@@ -1428,11 +1625,109 @@ mod tests {
             end,
             AdminRequest::TerminalEnd {
                 session: None,
-                page: true
+                page: true,
+                without_view: false,
             }
         );
         assert!(TerminalPosition::Off < TerminalPosition::Watch);
         assert!(TerminalPosition::Watch < TerminalPosition::Allow);
+    }
+
+    #[test]
+    fn sessions_without_a_view_in_requests_and_words() {
+        let lost: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-lost-after","after":"8h"}"#).unwrap();
+        assert_eq!(
+            lost,
+            AdminRequest::TerminalLostAfter {
+                after: "8h".into(),
+                via: None
+            }
+        );
+        let end: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-end","without_view":true}"#).unwrap();
+        assert_eq!(
+            end,
+            AdminRequest::TerminalEnd {
+                session: None,
+                page: false,
+                without_view: true,
+            }
+        );
+        // A request without it reads as before, and is written as before.
+        let page = AdminRequest::TerminalEnd {
+            session: None,
+            page: true,
+            without_view: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&page).unwrap(),
+            serde_json::json!({"command": "terminal-end", "session": null, "page": true})
+        );
+        // menu_lines: the line of the menu bar and `devtab status`.
+        let line = TerminalLine {
+            position: TerminalPosition::Allow,
+            sessions: 4,
+            page_sessions: 3,
+            without_view: 2,
+            lost_after: Some(LostAfter::Hours24),
+        };
+        assert_eq!(
+            line.words(),
+            "Terminal: allowed · 4 sessions (3 from the page) · 2 without a view"
+        );
+        // An older supervisor's line has neither.
+        let older: TerminalLine =
+            serde_json::from_str(r#"{"position":"watch","sessions":1,"pageSessions":1}"#).unwrap();
+        assert_eq!((older.without_view, older.lost_after), (0, None));
+        assert_eq!(older.words(), "Terminal: watch only · 1 session");
+        let shown = |after, by: &str| LostAfterShown {
+            after,
+            since_ms: 7,
+            by: by.into(),
+        };
+        assert_eq!(
+            shown(LostAfter::Hours24, "default").sentence("00:00"),
+            "Sessions without a view end after 24 hours."
+        );
+        assert_eq!(
+            shown(LostAfter::Hours8, "page").sentence("14:02"),
+            "Sessions without a view end after 8 hours (set by the extension's page at 14:02)."
+        );
+        assert_eq!(
+            shown(LostAfter::Never, "menu-bar").sentence("14:02"),
+            "Sessions without a view are kept until you end them (set from the menu bar at 14:02)."
+        );
+        let set = |after| LostAfterSet {
+            after,
+            changed: true,
+            warning: None,
+        };
+        assert_eq!(
+            set(LostAfter::Hours8).sentence(),
+            "Sessions without a view now end after 8 hours. Change it with devtab terminal lost-after \
+             <15m|1h|8h|24h|1w|never>."
+        );
+        assert_eq!(
+            set(LostAfter::Never).sentence(),
+            "Sessions without a view are now kept until you end them. Change it with devtab terminal lost-after \
+             <15m|1h|8h|24h|1w|never>."
+        );
+        assert_eq!(
+            ended_without_view_words(3),
+            "Ended 3 sessions that had no view."
+        );
+        assert_eq!(
+            LostAfter::ALL.map(LostAfter::label),
+            [
+                "15 Minutes",
+                "1 Hour",
+                "8 Hours",
+                "24 Hours",
+                "1 Week",
+                "Never"
+            ]
+        );
     }
 
     #[test]
@@ -1504,6 +1799,8 @@ mod tests {
                 position,
                 sessions,
                 page_sessions,
+                without_view: 0,
+                lost_after: None,
             }
             .words()
         };
@@ -1532,6 +1829,7 @@ mod tests {
             ended: 0,
             sessions: Vec::new(),
             warning: None,
+            lost_after: None,
         };
         assert_eq!(
             shown(TerminalPosition::Off, "default").sentence("00:00"),

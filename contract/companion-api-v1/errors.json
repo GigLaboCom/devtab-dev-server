@@ -350,8 +350,8 @@
     },
     {
       "code": "too-many-sessions",
-      "data": "{limit}",
-      "description": "As many terminal sessions (or views of one session) as the companion allows are open.",
+      "data": "{limit, withoutView}",
+      "description": "As many terminal sessions (or views of one session) as the companion allows are open. For sessions, `withoutView` counts the running sessions of the page with no view among them (they count too, and none is ended to make room); for views of one session it is absent.",
       "since": "terminal"
     },
     {

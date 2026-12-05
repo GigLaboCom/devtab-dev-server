@@ -8650,7 +8650,8 @@ mod terminal {
         }
         let e = h.error("terminal.open", home());
         assert_eq!(e.code, ErrorCode::TooManySessions);
-        assert_eq!(e.data, Some(json!({"limit": 20})));
+        // None was attached to: all 20 are without a view, and none is ended to make room.
+        assert_eq!(e.data, Some(json!({"limit": 20, "withoutView": 20})));
         assert_eq!(host.spawned().len(), 20);
     }
 

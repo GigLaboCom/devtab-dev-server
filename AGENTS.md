@@ -52,7 +52,8 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   `devtabd` (or in `devtab run`, mirrored); the page never names a program, a variable or an absolute path; what a
   call may do is the position (`terminal.json`, set by the person or the page) and a peer the system said is not
   sandboxed; the companion knows no edition — what an edition offers is the extension's; no `term_*` server command,
-  ever.
+  ever. A session of the page with no view is kept and ends after the time in `terminal-lost.json` (the person or the
+  page sets it), on the wall clock and the awake clock both (`Clock::awake_ms`; tests move them with `ManualClock`).
 - **No pass-through.** The browser never names a server command, a server window or an absolute path; the
   supervisor builds every command from its own types after the policy checked the arguments.
 - **Golden answers only on neutral paths** (`<ROOT>`, `<HOME>`), taken again by `script/golden` on the fixture

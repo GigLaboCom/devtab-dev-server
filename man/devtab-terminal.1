@@ -12,12 +12,15 @@ One setting guards the terminal in the extension\*(Aqs page, for every project a
   devtab terminal watch    watch only: the page shows the sessions you start with devtab run,
                            and types nothing
   devtab terminal allow    the page opens shells on this computer and types into them as you
+  devtab terminal lost\-after
+                           after how long a session the page opened ends once no page shows it
+                           (24 hours until you choose)
   devtab terminal status   the position, since when, who set it, and the sessions
   devtab terminal end      end one session, or every session the page opened
 .PP
 The menu bar\*(Aqs icon switches it too, and so may the extension\*(Aqs page; the extension decides when it offers that. Allowing it (`watch` or `allow` from `off`, `allow` from `watch`) needs a process the system says is not sandboxed: where it cannot tell, the companion refuses and `devtab doctor` says why. Turning it down always works. Without a command, it prints the status.
 .PP
-What changes on this machine: `off`, `watch` and `allow` write terminal.json in the companion\*(Aqs state folder (the position, when and who set it; it stays across restarts); `end` ends sessions; `status` changes nothing.
+What changes on this machine: `off`, `watch` and `allow` write terminal.json in the companion\*(Aqs state folder (the position, when and who set it; it stays across restarts); `lost\-after` writes terminal\-lost.json beside it; `end` ends sessions; `status` changes nothing.
 .PP
 To undo: set the position you had before (`devtab terminal status` shows it); `devtab terminal off` turns it off.
 .SH OPTIONS
@@ -38,8 +41,11 @@ Watch only: the page shows the sessions you start with devtab run, and types not
 devtab\-terminal\-off(1)
 Turn the terminal off: the page opens no shell and shows no session
 .TP
+devtab\-terminal\-lost\-after(1)
+Set after how long a session the page opened ends once no page shows it: 15m, 1h, 8h, 24h, 1w or never
+.TP
 devtab\-terminal\-end(1)
-End a session by its id, or every session the page opened (\-\-page)
+End a session by its id, every session the page opened (\-\-page), or the ones no page shows (\-\-without\-view)
 .TP
 devtab\-terminal\-help(1)
 Print this message or the help of the given subcommand(s)

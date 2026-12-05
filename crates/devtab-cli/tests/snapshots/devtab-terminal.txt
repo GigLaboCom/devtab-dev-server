@@ -4,6 +4,9 @@ One setting guards the terminal in the extension's page, for every project and e
   devtab terminal watch    watch only: the page shows the sessions you start with devtab run,
                            and types nothing
   devtab terminal allow    the page opens shells on this computer and types into them as you
+  devtab terminal lost-after
+                           after how long a session the page opened ends once no page shows it
+                           (24 hours until you choose)
   devtab terminal status   the position, since when, who set it, and the sessions
   devtab terminal end      end one session, or every session the page opened
 
@@ -13,8 +16,8 @@ system says is not sandboxed: where it cannot tell, the companion refuses and `d
 why. Turning it down always works. Without a command, it prints the status.
 
 What changes on this machine: `off`, `watch` and `allow` write terminal.json in the companion's
-state folder (the position, when and who set it; it stays across restarts); `end` ends sessions;
-`status` changes nothing.
+state folder (the position, when and who set it; it stays across restarts); `lost-after` writes
+terminal-lost.json beside it; `end` ends sessions; `status` changes nothing.
 
 To undo: set the position you had before (`devtab terminal status` shows it); `devtab terminal off`
 turns it off.
@@ -22,13 +25,16 @@ turns it off.
 Usage: devtab terminal [COMMAND]
 
 Commands:
-  status  Print the terminal's position, since when, who set it last, and its sessions
-  allow   Allow the terminal: the extension's page can open shells on this computer and type into
-          them as you
-  watch   Watch only: the page shows the sessions you start with devtab run, and types nothing
-  off     Turn the terminal off: the page opens no shell and shows no session
-  end     End a session by its id, or every session the page opened (--page)
-  help    Print this message or the help of the given subcommand(s)
+  status      Print the terminal's position, since when, who set it last, and its sessions
+  allow       Allow the terminal: the extension's page can open shells on this computer and type
+              into them as you
+  watch       Watch only: the page shows the sessions you start with devtab run, and types nothing
+  off         Turn the terminal off: the page opens no shell and shows no session
+  lost-after  Set after how long a session the page opened ends once no page shows it: 15m, 1h, 8h,
+              24h, 1w or never
+  end         End a session by its id, every session the page opened (--page), or the ones no page
+              shows (--without-view)
+  help        Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help

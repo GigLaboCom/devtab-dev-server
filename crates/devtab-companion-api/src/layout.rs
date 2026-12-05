@@ -126,6 +126,13 @@ impl Layout {
     pub fn pause(&self) -> PathBuf {
         self.root.join("pause.json")
     }
+    /// `terminal-lost.json`: after how long a session of the page without a view ends (`devtab terminal
+    /// lost-after`, the menu bar, `terminal.setLostAfter`), since when and who set it; absent until it is first set
+    /// (24 hours), 0600. A file of its own: an older companion reads a `terminal.json` with a field it does not
+    /// know as unreadable.
+    pub fn terminal_lost(&self) -> PathBuf {
+        self.root.join("terminal-lost.json")
+    }
     /// `terminal.json`: the terminal's position (`devtab terminal`, the menu bar), since when and who set it; absent
     /// until it is first set (the terminal is then off), 0600.
     pub fn terminal(&self) -> PathBuf {

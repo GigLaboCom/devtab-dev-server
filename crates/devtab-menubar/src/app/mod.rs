@@ -42,7 +42,7 @@ use devtab_companion_api::layout::Layout;
 use devtab_companion_api::menubar::{Hotkey, MenuBarSettings, Shortcut, ShortcutAction};
 use gpui::{App, AppContext as _, Entity, Global, QuitMode};
 use hotkey::{Registrar, Registration};
-use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::Sender;
@@ -448,6 +448,9 @@ fn menu(shown: &Shown, hints: &[(Action, Hotkey)]) -> Menu {
             None => {
                 let _ = menu.append(&PredefinedMenuItem::separator());
             }
+            Some((Action::TerminalLostAfterMenu, enabled)) => {
+                let _ = menu.append(&lost_after_menu(shown, *enabled));
+            }
             Some((action, enabled)) => {
                 let hint = hints.iter().find(|(a, _)| a == action).map(|(_, h)| *h);
                 let (label, accelerator) = system::menu_item(action.label(), hint);
@@ -460,6 +463,22 @@ fn menu(shown: &Shown, hints: &[(Action, Hotkey)]) -> Menu {
         }
     }
     menu
+}
+
+/// The submenu "End Sessions Without a View After": the setting now marked.
+fn lost_after_menu(shown: &Shown, enabled: bool) -> Submenu {
+    let action = Action::TerminalLostAfterMenu;
+    let sub = Submenu::with_id(action.id(), action.label(), enabled);
+    for (choice, marked) in &shown.lost_after {
+        let _ = sub.append(&CheckMenuItem::with_id(
+            choice.id(),
+            choice.label(),
+            true,
+            *marked,
+            None,
+        ));
+    }
+    sub
 }
 
 /// What a click does: the program's own choices here; the others go to the worker.
@@ -496,9 +515,13 @@ fn chosen(
         | Action::TerminalWatch
         | Action::TerminalOff
         | Action::TerminalEndPage
+        | Action::TerminalEndWithoutView
+        | Action::TerminalLostAfter(_)
         | Action::Quit => {
             let _ = jobs.send(Job::Act(action));
         }
+        // A submenu is not chosen; its choices are.
+        Action::TerminalLostAfterMenu => {}
     }
 }
 

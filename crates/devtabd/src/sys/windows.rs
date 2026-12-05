@@ -1589,6 +1589,18 @@ pub fn random_bytes(out: &mut [u8]) -> Option<()> {
     (status == 0).then_some(())
 }
 
+/// Milliseconds the machine has been awake since it started: the unbiased interrupt time, which leaves out the time
+/// the machine slept or hibernated (the standard library's monotonic clock, the performance counter, does not).
+pub fn awake_ms() -> u64 {
+    use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
+    let mut hundreds_of_ns: u64 = 0;
+    // SAFETY: the out pointer is to a local `u64`; the call only writes it. It fails only on a null pointer.
+    unsafe {
+        QueryUnbiasedInterruptTime(&raw mut hundreds_of_ns);
+    }
+    hundreds_of_ns / 10_000
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The system's folders, the browsers, starting a browser.
 

@@ -58,6 +58,9 @@ pub(crate) struct State {
     pub removed: bool,
     pub reader: Reader,
     pub mirror_closed: Option<MirrorClosed>,
+    /// Since when a running session of the page has had no view (`lost`): set when it opens and when its last view
+    /// leaves, taken away when one attaches. Never for a person's session.
+    pub without_view: Option<super::lost::WithoutView>,
 }
 
 /// One attachment's state in its session.
@@ -131,6 +134,7 @@ impl State {
                 Reader::Off
             },
             mirror_closed: None,
+            without_view: None,
         }
     }
 
@@ -156,6 +160,11 @@ impl State {
         for v in self.viewers.iter_mut().filter(|v| v.end.is_none()) {
             v.end = Some(end);
         }
+    }
+
+    /// How many views it has: attachments whose stream has not ended.
+    pub fn views(&self) -> usize {
+        self.viewers.iter().filter(|v| v.end.is_none()).count()
     }
 
     /// Takes an attachment away; when it led, the oldest one left leads.

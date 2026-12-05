@@ -19,6 +19,8 @@ DevTab.Dev…" (⌃⌥⌘O) and "New Scratch…" (⌃⌥⌘N), unless you choose
 | Resume Writing | shown instead while writing is paused: the same as `devtab resume` |
 | Allow the Terminal, Terminal: Watch Only, Turn the Terminal Off | the positions the terminal is not in (the one it is in is the line of state): the same as `devtab terminal allow`, `watch`, `off`. Allowing it needs a program the system says is not sandboxed; a refusal comes as a notification with the reason |
 | End Page Sessions | while the terminal is on: the same as `devtab terminal end --page`; it can be chosen while the page has sessions |
+| End Sessions Without a View | while the terminal is on: the same as `devtab terminal end --without-view`; it can be chosen while some of the page's sessions have no view ("· 2 without a view" in the line of state) |
+| End Sessions Without a View After | a submenu of 15 Minutes, 1 Hour, 8 Hours, 24 Hours, 1 Week and Never, the setting now marked: the same as `devtab terminal lost-after` ([terminal.md](terminal.md#sessions-without-a-view)) |
 | Open Logs Folder | the companion's logs folder in Finder, the one `devtab log path` prints ([logs.md](logs.md)) |
 | Settings… | the program's own settings: the shortcuts ([below](#settings)) |
 | About DevTab.Dev Companion | the version and the licences |
