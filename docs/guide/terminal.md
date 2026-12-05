@@ -78,6 +78,44 @@ Terminal: watch only · 1 session
 Terminal: allowed · 2 sessions (1 from the page)
 ```
 
+## Watching a session
+
+`devtab run` starts a program in the terminal you are in, and the page shows its screen:
+
+```sh
+devtab run -- vim notes.md
+devtab run --title build -- npm run build
+```
+
+The program runs as it would without `devtab run`: you type into it, it has your terminal's size, and `devtab run`
+ends with its exit code (128 and the signal's number when a signal ended it, as a shell says). `devtab run` keeps the
+program's pseudo terminal itself and sends the companion only a copy of what the program prints; the companion starts
+nothing, and the page can never type into it — at `watch` and at `allow` alike. Its title in the page is `--title`,
+or the program's name.
+
+The copy never holds the program up: it waits in a queue of 1 MiB, and when the page or the companion cannot keep up,
+a part of it is left out and the page starts again from what comes next. Your terminal's size is looked at four times
+a second; a new one goes to the program and to the page.
+
+When it is not shown, the program runs all the same and one line on stderr says why:
+
+```
+The terminal is off: this session is not shown in the browser (devtab terminal watch shows it).
+The companion is not running: this session is not shown in the browser.
+```
+
+When the terminal is turned off or the companion stops while it runs, the page stops showing it, the program goes
+on, and one line says so:
+
+```
+The browser no longer shows this session (the terminal was turned off).
+The browser no longer shows this session (the companion stopped).
+```
+
+`devtab terminal status` lists it as started by you (`person`); `devtab terminal end` and "End Page Sessions" do not
+end it — you end it in your terminal. The journal has a line when it starts (`terminal-mirror`) and when it ends
+(`terminal-exit` with its code), never the program, its arguments, its title or what it printed.
+
 ## Ending sessions
 
 ```sh

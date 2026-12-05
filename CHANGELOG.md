@@ -709,3 +709,9 @@
   person's shell in a pseudo-terminal of `devtabd`); what a call may do is the position and a caller the system says
   is not sandboxed, checked before any handler. `devtab terminal status`, `devtab status` and the menu bar count the
   sessions; `devtab terminal end` ends them; turning the terminal off ends the page's sessions.
+- **`devtab run`** (D79, watch only): `devtab run [--title <title>] -- <program> [args…]` runs the program in the
+  person's own terminal, in a pseudo terminal of `devtab`'s, and while the terminal is set to `watch` or `allow` sends
+  the companion a copy of its output, which the page shows as the person's session (`person`) and never types into.
+  New `admin.sock` request `terminal-mirror` (its connection stays open for the copy; journal lines `terminal-mirror`
+  and `terminal-exit`). The copy waits in a queue of 1 MiB and is left out, never waited for, when it cannot keep up;
+  with the terminal off or no companion the program runs all the same, with one line on stderr.
