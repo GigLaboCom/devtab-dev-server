@@ -536,7 +536,52 @@ pub struct Harness {
     pub out: Receiver<Vec<u8>>,
     /// The browser part's system: the harness's home and an empty applications folder, a launcher that records.
     pub browser: Arc<ScriptedBrowser>,
+    /// What a click in a terminal's output is handed to: records, opens nothing.
+    pub opener: Arc<RecordingOpener>,
     next: AtomicU64,
+}
+
+/// The system's file manager, default browser and default program for tests (`sys::Opener`): records what each was
+/// given and answers what the test set. Nothing is ever opened.
+#[derive(Default)]
+pub struct RecordingOpener {
+    /// `("reveal" | "address" | "file", the one argument)`, in order.
+    pub calls: Mutex<Vec<(&'static str, String)>>,
+    /// What every call answers; `None`: it opened.
+    pub fails: Mutex<Option<devtabd::sys::Unavailable>>,
+}
+
+impl RecordingOpener {
+    pub fn calls(&self) -> Vec<(&'static str, String)> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    pub fn fail_with(&self, why: Option<devtabd::sys::Unavailable>) {
+        *self.fails.lock().unwrap() = why;
+    }
+
+    fn record(
+        &self,
+        what: &'static str,
+        argument: String,
+    ) -> Result<(), devtabd::sys::Unavailable> {
+        self.calls.lock().unwrap().push((what, argument));
+        self.fails.lock().unwrap().map_or(Ok(()), Err)
+    }
+}
+
+impl devtabd::sys::Opener for RecordingOpener {
+    fn reveal(&self, path: &Path) -> Result<(), devtabd::sys::Unavailable> {
+        self.record("reveal", path.to_string_lossy().into_owned())
+    }
+
+    fn open_address(&self, url: &str) -> Result<(), devtabd::sys::Unavailable> {
+        self.record("address", url.to_owned())
+    }
+
+    fn open_file(&self, path: &Path) -> Result<(), devtabd::sys::Unavailable> {
+        self.record("file", path.to_string_lossy().into_owned())
+    }
 }
 
 /// What a scripted launch does: given the launch's number (from 1) and its arguments.
@@ -666,6 +711,7 @@ impl Harness {
         config.limits.completions_per_second = 1_000_000;
         config.limits.writes_per_second = 1_000_000;
         config.limits.terminal_calls_per_second = 1_000_000;
+        config.limits.terminal_resolves_per_second = 1_000_000;
         // Tests do not depend on the machine's free space; `disk-low` has its own test.
         config.limits.disk_floor_bytes = 0;
         config.projects.push(ProjectEntry {
@@ -698,6 +744,8 @@ impl Harness {
             fail: std::sync::atomic::AtomicBool::new(false),
         });
         sup.set_browser_system(browser.clone());
+        let opener = Arc::new(RecordingOpener::default());
+        sup.set_opener(opener.clone());
         let (tx, out) = mpsc::sync_channel(1024);
         let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
         let h = Self {
@@ -709,6 +757,7 @@ impl Harness {
             conn,
             out,
             browser,
+            opener,
             next: AtomicU64::new(1),
         };
         let flow = h.send(json!({"type": "hello", "extension": "test", "api": [1]}));
