@@ -222,10 +222,24 @@ impl State {
 }
 
 /// The reader of a page's session: reads at most what the gate allows, puts it into the ring; waits (without
-/// reading, so the program stops on its own writes) while the gate is closed.
+/// reading, so the program stops on its own writes) while the gate is closed. Once the session is done, a PTY that
+/// asks for it ([`Pty::read_to_close`]) is still read to its end, and what comes is dropped.
 pub(crate) fn read_loop(inner: &Arc<Inner>, session: &Arc<Session>, pty: &Arc<dyn Pty>) {
+    let mut buf = vec![0u8; inner.limits.frame_data_bytes];
+    read_while_running(inner, session, pty.as_ref(), &mut buf);
+    if pty.read_to_close() {
+        loop {
+            match pty.read(&mut buf) {
+                Ok(n) if n > 0 => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                _ => break,
+            }
+        }
+    }
+}
+
+fn read_while_running(inner: &Arc<Inner>, session: &Arc<Session>, pty: &dyn Pty, buf: &mut [u8]) {
     let limits = inner.limits;
-    let mut buf = vec![0u8; limits.frame_data_bytes];
     loop {
         let max = {
             let mut st = lock(&session.state);

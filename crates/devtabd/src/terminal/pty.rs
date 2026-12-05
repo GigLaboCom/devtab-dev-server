@@ -37,15 +37,20 @@ pub trait Pty: Send + Sync {
     fn read(&self, buf: &mut [u8]) -> io::Result<usize>;
     fn write(&self, bytes: &[u8]) -> io::Result<()>;
     fn resize(&self, columns: u16, rows: u16) -> io::Result<()>;
-    /// SIGHUP to the program's process group (Windows: close the pseudo console).
+    /// SIGHUP to the program's process group (Windows: close the pseudo console, which ends what runs in it).
     fn hang_up(&self);
-    /// SIGKILL to the group (Windows: terminate the process).
+    /// SIGKILL to the group (Windows: terminate the program).
     fn kill(&self);
     /// Waits for the program to end; its exit code, None when a signal ended it.
     fn wait(&self) -> Option<i32>;
     fn pid(&self) -> Option<u32>;
-    /// The process the terminal shows in front: on unix the PTY's foreground process group leader.
+    /// The process the terminal shows in front: on unix the PTY's foreground process group leader; Windows has none.
     fn foreground(&self) -> Option<u32>;
+    /// Whether what the PTY gives after its session closed must still be read, to its end, and dropped: a pseudo
+    /// console (Windows) closes only once its last output is read.
+    fn read_to_close(&self) -> bool {
+        false
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -56,6 +61,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// controlling terminal (so its pid is its process group's id), its environment is the request's alone
 /// (`env_clear`), and in the child, before exec, `portable-pty` closes every descriptor above 2 it finds in
 /// `/dev/fd`: the shell inherits none of the supervisor's sockets and logs (`the_shell_inherits_no_descriptor`).
+///
+/// On Windows the PTY is a pseudo console (`ConPTY`, Windows 10 1809 and later): the program is started without
+/// inheriting any handle (`CreateProcessW` with no inheritance), and what it writes reaches the reader as the pseudo
+/// console paints it again, not byte for byte. The console's output ends only when it is closed (dropping the master
+/// calls `ClosePseudoConsole`), which also ends every program attached to it: the session closes it on a hang-up
+/// and once its program ended. `portable-pty` asks it to take the cursor's place from the terminal, so its first
+/// output is a request for the cursor's position (`ESC[6n`), and on Windows 10 nothing the program writes comes out
+/// until the page's terminal answers it.
 pub struct PortablePtyHost;
 
 impl PtyHost for PortablePtyHost {
@@ -87,7 +100,7 @@ impl PtyHost for PortablePtyHost {
             pid: child.process_id(),
             killer: Mutex::new(child.clone_killer()),
             child: Mutex::new(Some(child)),
-            master: Mutex::new(pair.master),
+            master: Mutex::new(Some(pair.master)),
             reader: Mutex::new(reader),
             writer: Mutex::new(writer),
             reaped: AtomicBool::new(false),
@@ -96,7 +109,8 @@ impl PtyHost for PortablePtyHost {
 }
 
 struct PortablePty {
-    master: Mutex<Box<dyn portable_pty::MasterPty + Send>>,
+    /// The supervisor's side of the PTY; on Windows taken away (so the pseudo console closes) by `close_console`.
+    master: Mutex<Option<Box<dyn portable_pty::MasterPty + Send>>>,
     reader: Mutex<Box<dyn Read + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     child: Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>,
@@ -125,6 +139,22 @@ impl PortablePty {
         }
         groups
     }
+
+    /// Closes the pseudo console: every program attached to it ends, and it writes what it has not painted yet before
+    /// its output ends. On Windows 10 the close waits until that last output is read, so it runs on a thread of its
+    /// own and the caller does not wait. The reader may be held at the gate meanwhile: an end gives every attachment
+    /// its end first, which opens the gate, and once the session is done the reader reads on to the console's end
+    /// (`read_to_close`).
+    #[cfg(windows)]
+    fn close_console(&self) {
+        let Some(master) = lock(&self.master).take() else {
+            return;
+        };
+        // When no thread can be started, the closure — and the master with it — is dropped here: closed all the same.
+        let _ = std::thread::Builder::new()
+            .name("devtabd-term-close".to_owned())
+            .spawn(move || drop(master));
+    }
 }
 
 impl Pty for PortablePty {
@@ -145,6 +175,8 @@ impl Pty for PortablePty {
 
     fn resize(&self, columns: u16, rows: u16) -> io::Result<()> {
         lock(&self.master)
+            .as_ref()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?
             .resize(portable_pty::PtySize {
                 rows,
                 cols: columns,
@@ -164,9 +196,9 @@ impl Pty for PortablePty {
         for group in self.groups() {
             crate::sys::hangup_group(group);
         }
-        // Windows: no gentle stop yet (step 6 closes the pseudo console); the process ends.
+        // Windows has no hang-up: the pseudo console closes, which ends the programs attached to it.
         #[cfg(windows)]
-        let _ = lock(&self.killer).kill();
+        self.close_console();
     }
 
     fn kill(&self) {
@@ -180,14 +212,21 @@ impl Pty for PortablePty {
         for group in self.groups() {
             crate::sys::kill_group(group);
         }
+        // The killer holds the process's handle: its id cannot have gone to another process.
         #[cfg(windows)]
-        let _ = lock(&self.killer).kill();
+        {
+            self.close_console();
+            let _ = lock(&self.killer).kill();
+        }
     }
 
     fn wait(&self) -> Option<i32> {
         let child = lock(&self.child).take();
         let status = child.and_then(|mut c| c.wait().ok());
         self.reaped.store(true, Ordering::SeqCst);
+        // The program ended: its console's last output and then its end reach the reader.
+        #[cfg(windows)]
+        self.close_console();
         let status = status?;
         if status.signal().is_some() {
             None
@@ -204,6 +243,7 @@ impl Pty for PortablePty {
         #[cfg(unix)]
         {
             lock(&self.master)
+                .as_ref()?
                 .process_group_leader()
                 .and_then(|p| u32::try_from(p).ok())
         }
@@ -211,6 +251,10 @@ impl Pty for PortablePty {
         {
             None
         }
+    }
+
+    fn read_to_close(&self) -> bool {
+        cfg!(windows)
     }
 }
 
