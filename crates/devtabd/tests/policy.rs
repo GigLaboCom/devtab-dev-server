@@ -9201,30 +9201,44 @@ mod terminal {
     fn notify_in_watch_is_in_the_companion_s_words() {
         let (h, _host, session) = watched("term-notify-words");
         menu_bar(&h);
+        // The session's title, which the companion knows itself: `sh` here, the system's shell on Windows.
+        let sessions = h.result("terminal.state", json!({}))["sessions"].clone();
+        let program = sessions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session"] == session)
+            .unwrap()["title"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if cfg!(unix) {
+            assert_eq!(program, "sh");
+        }
         let cases = [
             (
                 json!({"kind": "waiting"}),
-                "A program in sh is waiting for you.",
+                format!("A program in {program} is waiting for you."),
             ),
             (
                 json!({"kind": "waiting", "need": "permission"}),
-                "A program in sh is waiting for a permission.",
+                format!("A program in {program} is waiting for a permission."),
             ),
             (
                 json!({"kind": "waiting", "need": "question"}),
-                "A program in sh is waiting for an answer.",
+                format!("A program in {program} is waiting for an answer."),
             ),
             (
                 json!({"kind": "waiting", "need": "auth"}),
-                "A program in sh is waiting for you to sign in.",
+                format!("A program in {program} is waiting for you to sign in."),
             ),
             (
                 json!({"kind": "finished", "seconds": 83}),
-                "A command finished in sh after 83 s.",
+                format!("A command finished in {program} after 83 s."),
             ),
             (
                 json!({"kind": "failed", "code": 2}),
-                "A command failed in sh with exit code 2.",
+                format!("A command failed in {program} with exit code 2."),
             ),
         ];
         for (extra, body) in cases {
@@ -9253,7 +9267,7 @@ mod terminal {
         );
         assert_eq!(
             terminal_notices(&h)[0]["body"],
-            "A program in sh sent a message."
+            format!("A program in {program} sent a message.")
         );
         assert_eq!(r["menuBar"], "running");
     }

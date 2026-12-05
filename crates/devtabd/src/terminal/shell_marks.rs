@@ -340,10 +340,16 @@ mod tests {
             bash.args,
             vec![OsString::from("--posix"), OsString::from("-l")]
         );
-        assert_eq!(var(&bash, "ENV"), dir.join("bash/devtab.bash").to_str());
+        assert_eq!(
+            var(&bash, "ENV"),
+            dir.join("bash").join("devtab.bash").to_str()
+        );
         assert_eq!(var(&bash, BEFORE_ENV), Some("/h/.env.sh"));
         assert_eq!(var(&bash, STARTED_BASH), Some("1"));
-        assert_eq!(var(&bash, "HISTFILE"), Some("/h/.bash_history"));
+        assert_eq!(
+            var(&bash, "HISTFILE"),
+            Path::new("/h").join(".bash_history").to_str()
+        );
         assert_eq!(var(&bash, SET_HISTFILE), Some("1"));
         let mut bash = request("/bin/bash", &[("HOME", "/h"), ("HISTFILE", "/h/hist")]);
         scripts.apply(&mut bash);
@@ -368,7 +374,10 @@ mod tests {
         assert_eq!(&pwsh.args[..3], ["-NoLogo", "-NoExit", "-Command"]);
         assert_eq!(
             pwsh.args[3],
-            OsString::from(format!(". '{}'", dir.join("pwsh/devtab.ps1").display()))
+            OsString::from(format!(
+                ". '{}'",
+                dir.join("pwsh").join("devtab.ps1").display()
+            ))
         );
     }
 
