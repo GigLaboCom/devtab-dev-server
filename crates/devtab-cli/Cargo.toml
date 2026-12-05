@@ -31,7 +31,7 @@ portable-pty.workspace = true
 
 # The person's terminal (src/tty/): raw mode and its size.
 [target.'cfg(unix)'.dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }

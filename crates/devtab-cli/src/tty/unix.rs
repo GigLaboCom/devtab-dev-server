@@ -38,6 +38,34 @@ pub fn size() -> Option<(u16, u16)> {
     (size.ws_col > 0 && size.ws_row > 0).then_some((size.ws_col, size.ws_row))
 }
 
+/// The program's terminal is opened by its name for this alone and closed again (`O_NOCTTY`: it never becomes
+/// `devtab`'s own terminal; held open, it would keep the output from ending with the program).
+pub fn piped(master: &dyn portable_pty::MasterPty) -> Option<u8> {
+    use rustix::fs::{Mode, OFlags, open};
+    use rustix::termios::{LocalModes, SpecialCodeIndex};
+    let name = master.tty_name()?;
+    let fd = open(
+        &name,
+        OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let mut modes = tcgetattr(&fd).ok()?;
+    modes.local_modes -=
+        LocalModes::ECHO | LocalModes::ECHOE | LocalModes::ECHOK | LocalModes::ECHONL;
+    tcsetattr(&fd, OptionalActions::Now, &modes).ok()?;
+    let end = modes.special_codes[SpecialCodeIndex::VEOF];
+    // Turned off (`_POSIX_VDISABLE`): 0 on Linux, 0xff on macOS.
+    (!matches!(end, 0 | 0xff)).then_some(end)
+}
+
+pub fn end_of_input(last: Option<u8>, end: u8) -> Vec<u8> {
+    match last {
+        None | Some(b'\n' | b'\r') => vec![end],
+        Some(_) => vec![end, end],
+    }
+}
+
 pub fn wait(child: &mut dyn portable_pty::Child) -> io::Result<Ended> {
     use rustix::process::{Pid, WaitOptions, waitpid};
     let pid = child
@@ -101,6 +129,34 @@ mod tests {
                 codes[I::VEOF]
             )
         )
+    }
+
+    #[test]
+    fn the_input_ends_at_a_line_s_start() {
+        assert_eq!(end_of_input(None, 4), vec![4]);
+        assert_eq!(end_of_input(Some(b'\n'), 4), vec![4]);
+        assert_eq!(end_of_input(Some(b'\r'), 4), vec![4]);
+        assert_eq!(end_of_input(Some(b'x'), 4), vec![4, 4]);
+    }
+
+    #[test]
+    fn piped_input_has_no_echo_and_an_end() {
+        use rustix::termios::LocalModes;
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        // Ctrl+D, a terminal's own.
+        assert_eq!(piped(pair.master.as_ref()), Some(4));
+        let name = pair.master.tty_name().expect("the terminal's name");
+        let terminal = std::fs::File::open(name).unwrap();
+        let local = tcgetattr(&terminal).unwrap().local_modes;
+        assert!(!local.contains(LocalModes::ECHO), "no echo");
+        assert!(local.contains(LocalModes::ICANON), "line input as it was");
     }
 
     #[test]

@@ -85,6 +85,20 @@ pub fn size() -> Option<(u16, u16)> {
     (columns > 0 && rows > 0).then_some((columns, rows))
 }
 
+/// Ctrl+Z.
+const SUB: u8 = 0x1a;
+
+pub fn piped(_master: &dyn portable_pty::MasterPty) -> Option<u8> {
+    Some(SUB)
+}
+
+pub fn end_of_input(last: Option<u8>, end: u8) -> Vec<u8> {
+    match last {
+        None | Some(b'\n' | b'\r') => vec![end, b'\r'],
+        Some(_) => vec![b'\r', end, b'\r'],
+    }
+}
+
 /// A program on Windows ends with a code (no signals): the code is all of it, the unsigned number Windows gives.
 pub fn wait(child: &mut dyn portable_pty::Child) -> io::Result<Ended> {
     let status = child.wait()?;
@@ -93,3 +107,4 @@ pub fn wait(child: &mut dyn portable_pty::Child) -> io::Result<Ended> {
         signal: None,
     })
 }
+

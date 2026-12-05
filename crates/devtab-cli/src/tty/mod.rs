@@ -31,6 +31,22 @@ pub fn size() -> Option<(u16, u16)> {
     imp::size()
 }
 
+/// Sets the program's terminal `master` for input that is not a terminal, before the program starts, and gives the
+/// character that ends that input for the program; None — the input does not end for it. Unix: no echo (what comes
+/// out is what the program writes, not the input again), line input as it was, and the terminal's end-of-input
+/// character (`VEOF`). Windows: Ctrl+Z, a console's end of input; the console echoes what comes, as it does for keys.
+pub fn piped(master: &dyn portable_pty::MasterPty) -> Option<u8> {
+    imp::piped(master)
+}
+
+/// What ends the input for the program after its last byte `last`, with `end` from [`piped`]. Unix: the end-of-input
+/// character ends a read, and a read that ends with nothing is the end: once after a line's end (or no input), twice
+/// after a line not ended (the first gives the program that line, without a line end). Windows: Ctrl+Z and Enter on
+/// a line of their own, as a person types it (a line not ended is ended first).
+pub fn end_of_input(last: Option<u8>, end: u8) -> Vec<u8> {
+    imp::end_of_input(last, end)
+}
+
 /// How a program ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ended {

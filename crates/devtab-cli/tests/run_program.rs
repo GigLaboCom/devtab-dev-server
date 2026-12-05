@@ -24,6 +24,16 @@ use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
+/// What `devtab`'s stdin is: a pipe with these bytes, then closed; `/dev/null`; a pipe that stays open until it ends.
+enum Fed {
+    Bytes(&'static [u8]),
+    Null,
+    Open,
+}
+
+/// A guard against a hang only.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -64,6 +74,46 @@ impl Home {
             .stdin(Stdio::null())
             .output()
             .unwrap()
+    }
+
+    /// `devtab` with `stdin`; a `devtab` that does not end by itself is a failure (the wait is guarded against a hang
+    /// only: `PATIENCE`).
+    fn devtab_fed(&self, args: &[&str], stdin: Fed) -> Output {
+        use std::io::Write as _;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_devtab"))
+            .args(args)
+            .env("HOME", self.home())
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(self.home())
+            .stdin(if matches!(stdin, Fed::Null) {
+                Stdio::null()
+            } else {
+                Stdio::piped()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut open = child.stdin.take();
+        if let (Fed::Bytes(input), Some(pipe)) = (&stdin, open.as_mut()) {
+            pipe.write_all(input).unwrap();
+        }
+        if !matches!(stdin, Fed::Open) {
+            drop(open.take());
+        }
+        let pid = child.id();
+        let (tx, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(child.wait_with_output());
+        });
+        let Ok(out) = done.recv_timeout(PATIENCE) else {
+            let _ = Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+            panic!("devtab did not end by itself");
+        };
+        drop(open);
+        out.unwrap()
     }
 
     /// A stand-in supervisor: `terminal-status` says `watch`; `terminal-mirror` is answered `ok`, then its frames
@@ -200,6 +250,46 @@ fn cli_titles_and_codes() {
     let seen = stand.seen();
     assert_eq!(seen.mirror.map(|m| m.0), Some("build".to_owned()));
     assert_eq!(seen.frames.last(), Some(&MirrorFrame::Exit { code: None }));
+}
+
+/// Input that is not a terminal ends for the program too, with no byte it did not have: `cat` ends by itself and
+/// gives back what came (a line not ended too; a line's end as a terminal writes it, `\r\n`), and nothing for no
+/// input or `/dev/null`.
+#[test]
+fn cli_input_ends_for_the_program() {
+    let h = Home::new("input-end");
+    for (input, want) in [
+        (Fed::Bytes(b"x"), &b"x"[..]),
+        (Fed::Bytes(b""), b""),
+        (Fed::Bytes(b"two\nlines\n"), b"two\r\nlines\r\n"),
+        (Fed::Null, b""),
+    ] {
+        let out = h.devtab_fed(&["run", "--", "cat"], input);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+        assert_eq!(out.stdout, want, "{}", text(&out));
+    }
+}
+
+/// Without a terminal on both its input and its output, `devtab run` answers a program's request for the cursor's
+/// position itself, and the request does not come out: here the program waits for the answer on an input that does
+/// not end.
+#[test]
+fn cli_answers_the_cursor_without_a_terminal() {
+    let h = Home::new("cursor");
+    let out = h.devtab_fed(
+        &[
+            "run",
+            "--",
+            "sh",
+            "-c",
+            "stty raw -echo; printf 'a\\033[6nb'; head -c 6 | od -An -tx1; stty sane",
+        ],
+        Fed::Open,
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.starts_with("ab"), "{}", text(&out));
+    assert!(stdout.contains("1b 5b 31 3b 31 52"), "{}", text(&out));
 }
 
 #[test]

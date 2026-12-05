@@ -10,6 +10,7 @@ use crate::tty;
 use devtab_companion_api::admin::{
     AdminRequest, MIRROR_TITLE_CHARS, TerminalPosition, TerminalShown, mirror_title_ok,
 };
+use devtab_companion_api::cursor::{CURSOR_ANSWER, CursorRequests};
 use devtab_companion_api::layout::Layout;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::ffi::OsStr;
@@ -88,12 +89,17 @@ pub fn run(layout: &Layout, args: &RunArgs) -> ExitCode {
     };
     let size = tty::size().unwrap_or(DEFAULT_SIZE);
     let shown = shown(layout, &say);
+    let piped = !std::io::stdin().is_terminal();
+    // A terminal answers a program's request for the cursor's position on the input it gave `devtab`: only with both
+    // on one. Without, `devtab` answers (Windows's pseudo console asks first and starts no program until told).
+    let answer_cursor = piped || !std::io::stdout().is_terminal();
     let Some(Started {
         master,
         mut child,
         from_program,
         to_program,
-    }) = start(program, rest, size)
+        end_of_input,
+    }) = start(program, rest, size, piped)
     else {
         return ExitCode::from(EXIT_NOT_STARTED);
     };
@@ -106,17 +112,26 @@ pub fn run(layout: &Layout, args: &RunArgs) -> ExitCode {
     let mirror = Arc::new(mirror);
 
     // Raw only when the input is a terminal; a pipe or a file is copied as it is.
-    let raw = std::io::stdin()
-        .is_terminal()
-        .then(tty::Raw::enter)
-        .and_then(Result::ok);
+    let raw = (!piped).then(tty::Raw::enter).and_then(Result::ok);
     say.raw.store(raw.is_some(), Ordering::SeqCst);
 
-    spawn("devtab-run-input", move || copy_input(to_program));
+    // Never dropped: portable-pty's writer sends a line end and an end of file when it goes, bytes the input did not
+    // have (the end of a person's terminal is not the program's either).
+    let to_program = Arc::new(Mutex::new(to_program));
+    std::mem::forget(Arc::clone(&to_program));
+    let answers = answer_cursor.then(|| Arc::clone(&to_program));
+    spawn("devtab-run-input", move || {
+        copy_input(&to_program, end_of_input);
+    });
     let (read_tx, read_rx) = mpsc::channel::<bool>();
     let copy = mirror.clone();
     spawn("devtab-run-output", move || {
-        copy_output(from_program, Option::as_ref(&copy), &read_tx);
+        copy_output(
+            from_program,
+            Option::as_ref(&copy),
+            answers.as_deref(),
+            &read_tx,
+        );
     });
     let done = Arc::new(AtomicBool::new(false));
     if size_known() {
@@ -203,11 +218,18 @@ struct Started {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     from_program: Box<dyn std::io::Read + Send>,
     to_program: Box<dyn std::io::Write + Send>,
+    /// For input that is not a terminal: the program's terminal's end-of-input character ([`tty::piped`]).
+    end_of_input: Option<u8>,
 }
 
 /// Starts the program as typed, in the current folder, with `devtab`'s environment and `TERM` when there is none;
-/// says on stderr why it could not.
-fn start(program: &OsStr, args: &[std::ffi::OsString], size: (u16, u16)) -> Option<Started> {
+/// says on stderr why it could not. With `piped` input, the program's terminal is set for it first.
+fn start(
+    program: &OsStr,
+    args: &[std::ffi::OsString],
+    size: (u16, u16),
+    piped: bool,
+) -> Option<Started> {
     let pty = native_pty_system()
         .openpty(PtySize {
             rows: size.1,
@@ -217,6 +239,12 @@ fn start(program: &OsStr, args: &[std::ffi::OsString], size: (u16, u16)) -> Opti
         })
         .map_err(|e| eprintln!("devtab: no pseudo terminal could be opened: {e}"))
         .ok()?;
+    // Before the program starts: what it sets on its terminal itself stays as it set it.
+    let end_of_input = if piped {
+        tty::piped(pty.master.as_ref())
+    } else {
+        None
+    };
     let mut command = CommandBuilder::new(program);
     command.args(args);
     if std::env::var_os("TERM").is_none() {
@@ -249,33 +277,65 @@ fn start(program: &OsStr, args: &[std::ffi::OsString], size: (u16, u16)) -> Opti
         child,
         from_program,
         to_program,
+        end_of_input,
     })
 }
 
 /// The program's output to stdout and to the mirror, until its terminal closes; `read` hears of each piece and, with
-/// `false`, of the end.
+/// `false`, of the end. With `answers`, the program's requests for the cursor's position are answered there and
+/// taken out of the output.
 fn copy_output(
     mut from_program: Box<dyn std::io::Read + Send>,
     mirror: Option<&Mirror>,
+    answers: Option<&ToProgram>,
     read: &mpsc::Sender<bool>,
 ) {
     let mut out = std::io::stdout().lock();
     let mut out_ok = true;
+    let mut show = |data: &[u8]| {
+        // A closed stdout stops the screen, not the program.
+        out_ok = out_ok && out.write_all(data).and_then(|()| out.flush()).is_ok();
+        if let Some(m) = mirror {
+            m.output(data);
+        }
+    };
+    let mut requests = CursorRequests::default();
     let mut buf = vec![0u8; devtab_companion_api::admin::MIRROR_DATA_BYTES];
     loop {
         match from_program.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                // A closed stdout stops the screen, not the program.
-                out_ok = out_ok && out.write_all(&buf[..n]).and_then(|()| out.flush()).is_ok();
-                if let Some(m) = mirror {
-                    m.output(&buf[..n]);
+                let Some(to_program) = answers else {
+                    show(&buf[..n]);
+                    let _ = read.send(true);
+                    continue;
+                };
+                let (data, asked) = requests.pass(&buf[..n], true);
+                if !data.is_empty() {
+                    show(&data);
+                }
+                for _ in 0..asked {
+                    let mut to_program = lock(to_program);
+                    let _ = to_program
+                        .write_all(CURSOR_ANSWER)
+                        .and_then(|()| to_program.flush());
                 }
                 let _ = read.send(true);
             }
         }
     }
+    let rest = requests.rest();
+    if !rest.is_empty() {
+        show(&rest);
+    }
     let _ = read.send(false);
+}
+
+/// The writer to the program's terminal: the input's copy and the answers to the cursor's position share it.
+type ToProgram = Mutex<Box<dyn std::io::Write + Send>>;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn spawn(name: &str, body: impl FnOnce() + Send + 'static) {
@@ -284,22 +344,29 @@ fn spawn(name: &str, body: impl FnOnce() + Send + 'static) {
         .spawn(body);
 }
 
-/// The person's keys to the program, until the input ends. The writer is never dropped: portable-pty's writer sends
-/// an end of file to the program when it goes, and the end of `devtab`'s input is not the program's.
-fn copy_input(mut to_program: Box<dyn std::io::Write + Send>) {
+/// The person's keys to the program, until the input ends. Input that is not a terminal ends for the program too:
+/// with `end`, what ends it for the program goes after the last byte ([`tty::end_of_input`]).
+fn copy_input(to_program: &ToProgram, end: Option<u8>) {
     let mut input = std::io::stdin().lock();
     let mut buf = [0u8; 8192];
-    loop {
+    let mut last = None;
+    let ended = loop {
         match input.read(&mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) | Err(_) => break true,
             Ok(n) => {
-                if to_program.write_all(&buf[..n]).is_err() {
-                    break;
+                if lock(to_program).write_all(&buf[..n]).is_err() {
+                    break false;
                 }
+                last = buf[..n].last().copied();
             }
         }
+    };
+    if let (true, Some(end)) = (ended, end) {
+        let mut to_program = lock(to_program);
+        let _ = to_program
+            .write_all(&tty::end_of_input(last, end))
+            .and_then(|()| to_program.flush());
     }
-    std::mem::forget(to_program);
 }
 
 fn size_known() -> bool {
