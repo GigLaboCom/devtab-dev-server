@@ -709,3 +709,11 @@
   person's shell in a pseudo-terminal of `devtabd`); what a call may do is the position and a caller the system says
   is not sandboxed, checked before any handler. `devtab terminal status`, `devtab status` and the menu bar count the
   sessions; `devtab terminal end` ends them; turning the terminal off ends the page's sessions.
+- **A program waits for you, a command finished.** API (additive, announced in `welcome`): method `terminal.notify`
+  (scope `terminal-watch`; the program's own words, `text`, only in `allow`) and event `terminal.reveal`; limits
+  `maxTerminalNoticeTitleChars` (64), `maxTerminalNoticeBodyChars` (240), `terminalNoticesPerMinute` (6);
+  `terminal.open` takes `shellMarks` and answers `marks` (`on`, `off`, `unsupported`). The menu bar program shows the
+  notification and a click on it lets the browser come to the front and tells the page that asked (admin request
+  `terminal-reveal`, also `devtab terminal reveal <id>`). The companion's own scripts in `shell/` of the state folder
+  mark the prompts and commands of zsh, bash, fish and PowerShell (OSC 133) without changing the person's files; new
+  command `devtab shell-integration <bash|zsh|fish|pwsh>` prints the marks for the person's own start file.

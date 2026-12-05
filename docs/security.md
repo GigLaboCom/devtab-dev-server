@@ -17,7 +17,7 @@ everything the person can do (below, "The terminal").
 | The extension's page | Chrome starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | Chrome allows only the extension ids in the host manifest; the relay checks the origin again; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
 | The extension's page, for the terminal | the same connection | the relay must be one the system said is not sandboxed (a relay of unknown sandboxing gets no terminal method but `terminal.state`); what a call may do is the terminal's position (below, "The terminal") |
 | `devtab` in a terminal | `run/admin.sock` | same user; not sandboxed |
-| The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`, `terminal-set`, `terminal-end`) and answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
+| The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`, `terminal-set`, `terminal-end`, `terminal-reveal`) and answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
 | Finder's Open With | the helper `devtab-open` connects to `run/open.sock` | one request, "open this file"; only the helper (its executable's path in development builds); same user; not sandboxed (below, "Finder's Open With") |
 | A link `devtab://file/…` (any web page, message or program) | the system starts the helper in `DevTab.Dev Link.app`, which connects to `run/open.sock` | one request, "open this link"; the same checks of the helper; the link is only a request (below, "Links") |
 | Anything else | — | there is no TCP port; the sockets are 0600 in a 0700 folder |
@@ -673,6 +673,27 @@ names of the environment the companion's own git never takes (`GIT_*`, `DYLD_*`,
 they are the person's, as in any terminal of theirs. Limits: 20 sessions, 8 views of one session, 2000 terminal
 calls a second apart from the reads, 64 KiB of input at a time, an output frame of 64 KiB and at most 256 KiB sent
 ahead of what a view acknowledged ([guide](guide/terminal.md)).
+
+**Notifications.** At `watch` and `allow` the page may ask for a system notification about a session
+(`terminal.notify`), which the menu bar program shows. By default the words are the companion's own, built from a
+kind, a need, two numbers and the session's title, which the companion reads itself — a page cannot make it say
+anything else. At `allow` the page may give a title and a text of its own, as it could type anything in a shell:
+control characters and marks of direction (which could make a notification read otherwise than it is) are taken out,
+white space joined, and the lengths bounded (`limits.maxTerminalNoticeTitleChars`,
+`limits.maxTerminalNoticeBodyChars`); a notification is plain text, never markup. What a compromised page can do with
+it: show a notification under DevTab.Dev's name that says what it wants, at `allow` — at most
+`limits.terminalNoticesPerMinute` a minute per connection and one per session every ten seconds. Nothing is kept for
+a menu bar program that is not running. A click comes back only to the connection that asked (`terminal.reveal`); the
+id is random and the companion forgets it after 64 more or a restart. The journal records the session, the kind,
+whether the page's words came and whether the menu bar program was there; the menu bar program's log does not record
+a terminal notification's words.
+
+**Shell marks.** With `shellMarks` the companion starts zsh, bash, fish or PowerShell so that they read scripts of its
+own (`shell/` in the state folder, 0700 and 0600, written again whenever they differ from this companion's) before
+the person's start files; the person's files are never written, and what was changed to get there (`ZDOTDIR`, `ENV`,
+POSIX mode, `HISTFILE`, `XDG_DATA_DIRS`) is the person's again before their files run. The page chooses no part of
+it: the shell is still the person's, the scripts are the companion's. The scripts print only the marks (OSC 133) and
+the exit code of each command.
 
 ## Trusted folders
 
