@@ -31,7 +31,7 @@ pub(crate) struct Session {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Life {
     Running,
-    Exited { code: Option<i32>, at_ms: u64 },
+    Exited { code: Option<i64>, at_ms: u64 },
 }
 
 /// The reader thread of a page's session: none (a mirror) or done, reading, or waiting at the closed gate. While

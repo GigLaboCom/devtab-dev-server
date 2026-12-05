@@ -940,7 +940,7 @@ pub fn terminal_mirror(
                 rows.clamp(1, limits.max_rows),
             ),
             Ok(MirrorFrame::Gap { bytes }) => mirror.gap(bytes),
-            Ok(MirrorFrame::Exit { code }) => break code,
+            Ok(MirrorFrame::Exit { code }) => break code.map(i64::from),
             Err(_) => break None,
         }
     };

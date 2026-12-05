@@ -2698,8 +2698,10 @@ pub struct TerminalSession {
     pub session: String,
     pub origin: SessionOrigin,
     pub state: SessionState,
-    /// The exit code, once the program exited with one.
-    pub code: Option<i32>,
+    /// The exit code, once the program exited with one: 0–255 on macOS and Linux; on Windows the process's exit code
+    /// as the system gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786).
+    #[schemars(range(min = -2_147_483_648_i64, max = 4_294_967_295_i64))]
+    pub code: Option<i64>,
     /// The name of the program in front (its file's name, at most 64 characters); for a person's session the title
     /// `devtab run` gave, or its program's name.
     #[schemars(length(max = 64))]
@@ -2820,8 +2822,10 @@ pub enum TerminalAttachPart {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TerminalAttachEnd {
     pub reason: AttachEndReason,
-    /// The exit code, when the program exited with one.
-    pub code: Option<i32>,
+    /// The exit code, when the program exited with one: 0–255 on macOS and Linux; on Windows the process's exit code
+    /// as the system gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786).
+    #[schemars(range(min = -2_147_483_648_i64, max = 4_294_967_295_i64))]
+    pub code: Option<i64>,
 }
 
 /// Why a stream of `terminal.attach` ended. A `cancel` of the call ends it with the error `cancelled` instead.

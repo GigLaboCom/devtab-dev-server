@@ -660,6 +660,17 @@ fn real_output_and_exit_windows() {
     assert!(out.all().contains("hello"), "{:?}", out.text);
 }
 
+/// An exit code above `i32::MAX` comes whole: `-1073741510` is `0xC000013A` (a console's Ctrl+C) as a signed number,
+/// and the process's exit code, unsigned, is 3221225786.
+#[cfg(windows)]
+#[test]
+fn real_large_exit_code_windows() {
+    let home = Home::new("code");
+    let pty = spawn(&home.request(&cmd(), &["/d", "/c", "exit -1073741510"], 80, 24));
+    let _answers = Output::of(&pty);
+    assert_eq!(pty.wait(), Some(3_221_225_786));
+}
+
 #[cfg(windows)]
 #[test]
 fn real_size_reaches_the_program_windows() {

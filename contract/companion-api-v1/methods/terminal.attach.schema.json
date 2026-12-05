@@ -58,8 +58,10 @@
     "description": "`terminal.attach`: the stream's end.",
     "properties": {
       "code": {
-        "description": "The exit code, when the program exited with one.",
-        "format": "int32",
+        "description": "The exit code, when the program exited with one: 0–255 on macOS and Linux; on Windows the process's exit code\nas the system gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786).",
+        "format": "int64",
+        "maximum": 4294967295,
+        "minimum": -2147483648,
         "type": [
           "integer",
           "null"

@@ -532,7 +532,8 @@ pub struct TerminalSessionLine {
     pub origin: String,
     /// `running` or `exited`.
     pub state: String,
-    pub code: Option<i32>,
+    /// The exit code: 0–255 on macOS and Linux, on Windows the process's (an unsigned 32-bit number).
+    pub code: Option<i64>,
     pub title: String,
     pub columns: u16,
     pub rows: u16,

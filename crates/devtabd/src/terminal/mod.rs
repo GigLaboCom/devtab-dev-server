@@ -256,7 +256,8 @@ impl EndReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttachEnd {
     pub reason: EndReason,
-    pub code: Option<i32>,
+    /// The exit code ([`pty::exit_code`]).
+    pub code: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,7 +281,7 @@ pub struct SessionLine {
     pub origin: &'static str,
     /// `running` or `exited`.
     pub state: &'static str,
-    pub code: Option<i32>,
+    pub code: Option<i64>,
     pub title: String,
     pub columns: u16,
     pub rows: u16,
@@ -293,7 +294,7 @@ pub struct SessionLine {
 /// What the registry tells the journal: a program's end, and an end the companion made itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Note {
-    Exited { session: String, code: Option<i32> },
+    Exited { session: String, code: Option<i64> },
     Ended { session: String, by: EndedBy },
 }
 
@@ -895,7 +896,7 @@ impl Mirror {
     }
 
     /// The program ended. Nothing for a mirror the companion closed: its session is gone already.
-    pub fn exit(&self, code: Option<i32>) {
+    pub fn exit(&self, code: Option<i64>) {
         if lock(&self.session.state).removed {
             return;
         }
@@ -1204,7 +1205,7 @@ impl Inner {
 
     /// A session's program ended: its attachments get the rest and `Exited`, its ring is cut, and the oldest exited
     /// session beyond `MAX_EXITED_KEPT` is dropped.
-    pub(crate) fn finish(&self, s: &Arc<Session>, code: Option<i32>) {
+    pub(crate) fn finish(&self, s: &Arc<Session>, code: Option<i64>) {
         let mut reg = lock(&self.registry);
         let now = self.clock.now_ms();
         {

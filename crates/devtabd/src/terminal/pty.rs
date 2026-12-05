@@ -41,8 +41,8 @@ pub trait Pty: Send + Sync {
     fn hang_up(&self);
     /// SIGKILL to the group (Windows: terminate the program).
     fn kill(&self);
-    /// Waits for the program to end; its exit code, None when a signal ended it.
-    fn wait(&self) -> Option<i32>;
+    /// Waits for the program to end; its exit code ([`exit_code`]), None when a signal ended it.
+    fn wait(&self) -> Option<i64>;
     fn pid(&self) -> Option<u32>;
     /// The process the terminal shows in front: on unix the PTY's foreground process group leader; Windows has none.
     fn foreground(&self) -> Option<u32>;
@@ -55,6 +55,16 @@ pub trait Pty: Send + Sync {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A program's exit code as the system gives it, None when a signal ended it: 0–255 on macOS and Linux; on Windows
+/// the process's exit code, an unsigned 32-bit number, kept whole (`0xC000013A`, a console's Ctrl+C, is 3221225786).
+pub fn exit_code(status: &portable_pty::ExitStatus) -> Option<i64> {
+    if status.signal().is_some() {
+        None
+    } else {
+        Some(i64::from(status.exit_code()))
+    }
 }
 
 /// PTYs of the system through `portable-pty` 0.9.0. The program starts in a session of its own with the PTY as its
@@ -220,19 +230,14 @@ impl Pty for PortablePty {
         }
     }
 
-    fn wait(&self) -> Option<i32> {
+    fn wait(&self) -> Option<i64> {
         let child = lock(&self.child).take();
         let status = child.and_then(|mut c| c.wait().ok());
         self.reaped.store(true, Ordering::SeqCst);
         // The program ended: its console's last output and then its end reach the reader.
         #[cfg(windows)]
         self.close_console();
-        let status = status?;
-        if status.signal().is_some() {
-            None
-        } else {
-            i32::try_from(status.exit_code()).ok()
-        }
+        exit_code(&status?)
     }
 
     fn pid(&self) -> Option<u32> {
@@ -327,7 +332,7 @@ struct FakeState {
     output: VecDeque<u8>,
     closed: bool,
     exited: bool,
-    code: Option<i32>,
+    code: Option<i64>,
     input: Vec<u8>,
     sizes: Vec<(u16, u16)>,
     reads: u64,
@@ -346,7 +351,7 @@ impl FakePty {
     }
 
     /// The program ends with `code` (None: a signal): its side closes after what it wrote is read.
-    pub fn exit(&self, code: Option<i32>) {
+    pub fn exit(&self, code: Option<i64>) {
         let mut s = lock(&self.state);
         s.closed = true;
         if !s.exited {
@@ -455,7 +460,7 @@ impl Pty for FakeHandle {
         self.0.exit(None);
     }
 
-    fn wait(&self) -> Option<i32> {
+    fn wait(&self) -> Option<i64> {
         let pty = &self.0;
         let mut s = lock(&pty.state);
         loop {
@@ -472,5 +477,29 @@ impl Pty for FakeHandle {
 
     fn foreground(&self) -> Option<u32> {
         lock(&self.0.state).foreground
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exit_code;
+    use portable_pty::ExitStatus;
+
+    #[test]
+    fn exit_codes_are_kept_whole() {
+        assert_eq!(exit_code(&ExitStatus::with_exit_code(0)), Some(0));
+        assert_eq!(exit_code(&ExitStatus::with_exit_code(4)), Some(4));
+        assert_eq!(exit_code(&ExitStatus::with_exit_code(255)), Some(255));
+        // Windows: an exit code above `i32::MAX` stays the system's number (a console's Ctrl+C, `0xC000013A`).
+        assert_eq!(
+            exit_code(&ExitStatus::with_exit_code(0xC000_013A)),
+            Some(3_221_225_786)
+        );
+        assert_eq!(
+            exit_code(&ExitStatus::with_exit_code(u32::MAX)),
+            Some(4_294_967_295)
+        );
+        // A signal ended it: no code.
+        assert_eq!(exit_code(&ExitStatus::with_signal("Killed")), None);
     }
 }

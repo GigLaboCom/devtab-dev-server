@@ -8956,6 +8956,34 @@ mod terminal {
         }
     }
 
+    /// An exit code above `i32::MAX` (Windows gives one: a console's Ctrl+C is `0xC000013A`) reaches the page whole,
+    /// as a number, in `terminal.state` and at the stream's end.
+    #[test]
+    fn a_large_exit_code_reaches_the_page_whole() {
+        let (h, host) = harness("term-large-code");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        host.last().unwrap().exit(Some(3_221_225_786));
+        wait_until("exited", || line(&h, &session).state == "exited");
+        let state = h.result("terminal.state", json!({}));
+        assert_eq!(
+            state["sessions"][0]["code"],
+            json!(3_221_225_786_u64),
+            "{state}"
+        );
+        let page = h.page(2, None);
+        attach(&page, 1000, &session);
+        match next(&page, 1000) {
+            ServerFrame::Result { result, .. } => {
+                assert_eq!(
+                    result,
+                    json!({"reason": "exited", "code": 3_221_225_786_u64})
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn cancel_detaches() {
         let (h, _host) = harness("term-cancel");
