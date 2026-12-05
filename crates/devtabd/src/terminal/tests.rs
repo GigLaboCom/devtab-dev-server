@@ -199,7 +199,11 @@ fn the_companion_answers_the_cursor_request_while_no_viewer_can_type() {
     // The next read comes after the answer is written.
     pty.push_output(b"!");
     b.wait_end(&id, 7);
-    assert_eq!(pty.input(), session::CURSOR_ANSWER, "answered once");
+    assert_eq!(
+        pty.input(),
+        devtab_companion_api::cursor::CURSOR_ANSWER,
+        "answered once"
+    );
     // The output goes on without the request, to a later attachment too: its terminal must not answer again.
     b.clock.advance(COALESCE_MS);
     assert_eq!(output_bytes(watching.try_next()), b"abcdef!");
