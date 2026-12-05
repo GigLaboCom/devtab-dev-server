@@ -47,7 +47,7 @@ pub trait SharedSizePolicy: Send + Sync {
     fn applies(&self, is_lead: bool) -> bool;
 }
 
-/// The default: only the lead's size applies (tmux's `window-size latest`).
+/// The default: only the lead's size applies — the attachment that typed last.
 pub struct LatestInput;
 
 impl SharedSizePolicy for LatestInput {
