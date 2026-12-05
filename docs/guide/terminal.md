@@ -36,6 +36,29 @@ The page sends what you type in pieces of at most 64 KiB and may make 2000 termi
 against the reads of projects. A program that writes faster than the page shows waits, as in any terminal; a page
 that stops reading for 10 seconds no longer holds it up. Pausing writes (`devtab pause`) does not touch the terminal.
 
+## Links
+
+While the terminal is allowed, ⌘-click (Ctrl-click on Windows and Linux) on a path or an address in a session's output
+opens it. The page asks the companion only about the text you point at; the companion finds the path itself — a full
+path, `~/…` in your home folder, or a path relative to the folder of the program in front of the session (not for a
+session you started with `devtab run`) — and tells the page whether it is there, a file or a folder, and which added
+project it is in. Never the full path; nothing inside a project's `.git`. A line and column after the path
+(`src/main.rs:12:5`, `main.rs(12)`, `main.rs(12, 5)`) take the editor there.
+
+| Clicked | What opens |
+|---|---|
+| A file of an added project | the page's editor on that project's file |
+| Another file | the page's editor, read-only; a secret (`.env`, keys, the browsers' data) or a file that runs by itself (`~/.zshrc`, launch agents, anything in `.git`) does not open — "not found", as for a missing file |
+| A folder, or "Show in" a file manager | your file manager: Finder (macOS), File Explorer (Windows), your desktop's file manager through `xdg-open` (Linux: the file's folder) |
+| A file with "Open with the default app" (a setting of the page) | the program your system opens that type of file with — your choice in Settings; for a script or a program that can be the file itself. The two refusals above hold here too |
+| An `http` or `https` address | a Chrome tab, or — a setting of the page — your system's default browser. No other kind of address opens |
+
+At `watch` nothing opens from the output (the page can copy a path). The companion starts no shell for any of it: a
+known program with one argument. At most 5 openings in ten seconds, apart from your own `devtab open`; the page may
+ask about 20 paths a second. The journal has a line for each opening — the session, what was done, a file or a
+folder, whether it is in a project — and for an address only `http` or `https`; never a path or an address. Asking
+whether a path is there leaves no line.
+
 ## Who switches it
 
 - **You, in a terminal:** `devtab terminal off`, `devtab terminal watch`, `devtab terminal allow`.
