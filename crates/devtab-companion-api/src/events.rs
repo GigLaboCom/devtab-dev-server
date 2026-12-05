@@ -104,8 +104,9 @@ pub struct ScratchChanged {
     pub language: Option<String>,
 }
 
-/// `terminal.changed`: the terminal's position changed, or a session started or ended. Read `terminal.state`
-/// again; a title or `busy` changing is not told.
+/// `terminal.changed`: the terminal's position changed, a session started or ended, a session's views went to none
+/// or from none, or the setting of sessions without a view changed. Read `terminal.state` again; a title or `busy`
+/// changing is not told.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TerminalChanged {
@@ -199,7 +200,10 @@ pub const EVENTS: &[EventInfo] = &[
         name: "terminal.changed",
         summary: "Sent to every connection (`project` null): the terminal's position changed (`devtab terminal`, the \
                   menu bar, `terminal.setPosition`), or a session started or ended; `sessions` counts the running \
-                  ones this connection may see. The same state is not sent twice in a row. Read `terminal.state` \
+                  ones this connection may see. The same state is not sent twice in a row, except after a session's \
+                  views went to none or from none, or a change of the setting of sessions without a view \
+                  (`terminal.setLostAfter`, `devtab terminal lost-after`): those are sent even when `position` and \
+                  `sessions` stay. Read `terminal.state` \
                   again for the sessions.",
         schema: || schemars::schema_for!(TerminalChanged),
     },

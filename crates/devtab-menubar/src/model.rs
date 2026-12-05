@@ -274,6 +274,8 @@ mod tests {
                 position,
                 sessions,
                 page_sessions,
+                without_view: 0,
+                lost_after: None,
             }),
             ..state()
         }

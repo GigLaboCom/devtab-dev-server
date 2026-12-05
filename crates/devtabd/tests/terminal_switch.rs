@@ -190,6 +190,7 @@ fn journal_line_of_set() {
         AdminRequest::TerminalEnd {
             session: None,
             page: true,
+            without_view: false,
         },
         None,
     ));
@@ -205,13 +206,13 @@ fn status_and_the_menu_bar_show_the_terminal() {
     let status = result(ask(&h.sup, AdminRequest::Status, Some(false)));
     assert_eq!(
         status["terminal"],
-        json!({"position": "off", "sessions": 0, "pageSessions": 0})
+        json!({"position": "off", "sessions": 0, "pageSessions": 0, "withoutView": 0, "lostAfter": "24h"})
     );
     result(ask(&h.sup, set(TerminalPosition::Allow), Some(false)));
     let menu = result(ask(&h.sup, AdminRequest::MenuBar, Some(false)));
     assert_eq!(
         menu["terminal"],
-        json!({"position": "allow", "sessions": 0, "pageSessions": 0})
+        json!({"position": "allow", "sessions": 0, "pageSessions": 0, "withoutView": 0, "lostAfter": "24h"})
     );
     assert!(lines(&h, "menu-bar").is_empty());
 }
@@ -225,6 +226,7 @@ fn end(session: Option<&str>, page: bool) -> AdminRequest {
     AdminRequest::TerminalEnd {
         session: session.map(str::to_owned),
         page,
+        without_view: false,
     }
 }
 
@@ -342,11 +344,14 @@ fn status_shows_the_sessions() {
     assert_eq!(
         of(&page),
         &json!({"session": page, "origin": "page", "state": "running", "code": null, "title": opened.title,
-                "columns": 80, "rows": 24, "startedMs": h.clock.now_ms(), "viewers": 0, "busy": false})
+                "columns": 80, "rows": 24, "startedMs": h.clock.now_ms(), "viewers": 0, "busy": false,
+                // Never attached to: without a view since it started, to end a day later.
+                "withoutViewSinceMs": h.clock.now_ms(), "endsAtMs": h.clock.now_ms() + 86_400_000})
     );
     assert_eq!(of(mirror.id())["origin"], "person");
     assert_eq!(of(mirror.id())["title"], "make");
-    let both = json!({"position": "allow", "sessions": 2, "pageSessions": 1});
+    let both = json!({"position": "allow", "sessions": 2, "pageSessions": 1, "withoutView": 1,
+                      "lostAfter": "24h"});
     assert_eq!(
         result(ask(&h.sup, AdminRequest::Status, Some(false)))["terminal"],
         both
@@ -371,7 +376,7 @@ fn status_shows_the_sessions() {
     );
     assert_eq!(
         result(ask(&h.sup, AdminRequest::Status, Some(false)))["terminal"],
-        json!({"position": "allow", "sessions": 1, "pageSessions": 1})
+        json!({"position": "allow", "sessions": 1, "pageSessions": 1, "withoutView": 1, "lostAfter": "24h"})
     );
 }
 

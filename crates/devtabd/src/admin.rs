@@ -238,6 +238,11 @@ pub fn handle(
             }
             Err(message) => ("resume", error("failed", message)),
         },
+        AdminRequest::TerminalLostAfter { after, via } => {
+            let (answer, detail) = terminal_lost_after(sup, after, via.as_deref());
+            note = Some((None, None, detail));
+            ("terminal-lost-after", answer)
+        }
         AdminRequest::TerminalStatus => {
             ("terminal-status", ok(terminal_shown(sup, false, 0, None)))
         }
@@ -246,13 +251,31 @@ pub fn handle(
             note = Some((None, None, detail));
             ("terminal-set", answer)
         }
-        AdminRequest::TerminalEnd { session, page } => {
-            let answer = terminal_end(sup, session.as_deref(), *page);
+        AdminRequest::TerminalEnd {
+            session,
+            page,
+            without_view,
+        } => {
+            let answer = if *without_view {
+                Ok(sup
+                    .terminals
+                    .end_without_view(crate::terminal::EndedBy::Devtab))
+            } else {
+                terminal_end(sup, session.as_deref(), *page)
+            };
             let ended = match &answer {
                 Ok(n) => json!(n),
                 Err(_) => json!(0),
             };
-            note = Some((None, None, json!({ "ended": ended })));
+            note = Some((
+                None,
+                None,
+                if *without_view {
+                    json!({ "ended": ended, "withoutView": true })
+                } else {
+                    json!({ "ended": ended })
+                },
+            ));
             match answer {
                 Ok(ended) => (
                     "terminal-end",
@@ -813,8 +836,11 @@ fn terminal_shown(
             started_ms: s.started_ms,
             viewers: s.viewers,
             busy: s.busy,
+            without_view_since_ms: s.without_view.map(|w| w.since_wall_ms),
+            ends_at_ms: s.ends_at_ms,
         })
         .collect();
+    let lost = sup.terminal_lost.current();
     TerminalShown {
         position: chosen.position,
         since_ms: chosen.since_ms,
@@ -823,7 +849,46 @@ fn terminal_shown(
         ended,
         sessions,
         warning,
+        lost_after: Some(devtab_companion_api::admin::LostAfterShown {
+            after: lost.lost_after,
+            since_ms: lost.since_ms,
+            by: lost.by.as_str().to_owned(),
+        }),
     }
+}
+
+/// `devtab terminal lost-after <15m|1h|8h|24h|1w|never>` and the menu bar's submenu: anyone may change it (it
+/// guards nothing; the page may too). The answer and the journal's detail (`via` as in `terminal-set`).
+fn terminal_lost_after(sup: &Supervisor, after: &str, via: Option<&str>) -> (AdminResponse, Value) {
+    use crate::terminal::switch::SetBy;
+    let by = if via == Some("menu-bar") {
+        SetBy::MenuBar
+    } else {
+        SetBy::Terminal
+    };
+    let Some(choice) = crate::terminal::lost::LostAfter::parse(after) else {
+        return (
+            error(
+                "invalid-params",
+                format!(
+                    "sessions without a view end after one of {}",
+                    devtab_companion_api::admin::LOST_AFTER_WORDS.replace('|', ", ")
+                ),
+            ),
+            json!({"via": by.as_str(), "changed": false}),
+        );
+    };
+    let s = sup.set_terminal_lost_after(choice, by);
+    let detail = json!({"before": s.before.word(), "after": s.after.word(), "via": by.as_str(),
+                        "changed": s.changed, "kept": s.warning.is_none()});
+    (
+        ok(devtab_companion_api::admin::LostAfterSet {
+            after: s.after,
+            changed: s.changed,
+            warning: s.warning,
+        }),
+        detail,
+    )
 }
 
 /// The message of `session-read-only` on `admin.sock`.
@@ -981,7 +1046,7 @@ fn open_mirror(
     sup.terminals
         .add_mirror(title.to_owned(), columns, rows)
         .map_err(|e| match e {
-            TermError::TooMany { limit } => error(
+            TermError::TooMany { limit, .. } => error(
                 "too-many-sessions",
                 format!("the companion already shows {limit} terminal sessions, its limit"),
             ),

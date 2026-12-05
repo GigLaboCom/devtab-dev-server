@@ -1425,6 +1425,7 @@ fn terminal(layout: &Layout, a: &TerminalArgs) -> Done {
                 &AdminRequest::TerminalEnd {
                     session: e.id.clone(),
                     page: e.page,
+                    without_view: false,
                 },
             )?)?;
             match &e.id {

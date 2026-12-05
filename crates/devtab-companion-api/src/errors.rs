@@ -128,7 +128,7 @@ error_codes! {
     TerminalUnsafePeer = "terminal-unsafe-peer", "—", "terminal", "The companion cannot tell that the caller is not sandboxed, so no terminal method is open to it (`devtab doctor`).";
     SessionGone = "session-gone", "{session} or {attachment}", "terminal", "No such terminal session or attachment: it ended, was dropped, or the companion restarted.";
     SessionReadOnly = "session-read-only", "{session}", "terminal", "The session was started in a terminal with `devtab run`: the page may watch it, not type into, resize or end it.";
-    TooManySessions = "too-many-sessions", "{limit}", "terminal", "As many terminal sessions (or views of one session) as the companion allows are open.";
+    TooManySessions = "too-many-sessions", "{limit, withoutView}", "terminal", "As many terminal sessions (or views of one session) as the companion allows are open. For sessions, `withoutView` counts the running sessions of the page with no view among them (they count too, and none is ended to make room); for views of one session it is absent.";
     PtyFailed = "pty-failed", "{reason}", "terminal", "The pseudo-terminal could not be opened (`open`) or the shell could not start (`spawn`).";
     Internal = "internal", "—", "read", "Anything else; details go to the supervisor's debug log only.";
 }

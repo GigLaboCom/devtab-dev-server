@@ -147,6 +147,7 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         Action::TerminalEndPage => AdminRequest::TerminalEnd {
             session: None,
             page: true,
+            without_view: false,
         },
         Action::Quit => AdminRequest::Stop,
         // The program's own (Open File… asks the system's window first and sends `Job::Open`; New Scratch… asks its

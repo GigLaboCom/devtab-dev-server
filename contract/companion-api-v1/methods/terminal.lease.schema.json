@@ -1,0 +1,43 @@
+{
+  "method": "terminal.lease",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.lease` parameters: the attachments of this connection that open pages still hold.",
+    "properties": {
+      "attachments": {
+        "description": "At most `limits.maxTerminalSessions` × `limits.maxTerminalViewers` ids; an unknown id, or one of another\nconnection, is passed over.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "attachments"
+    ],
+    "title": "TerminalLeaseParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.lease`.",
+    "properties": {
+      "dropped": {
+        "description": "The attachments of this connection older than a minute that the list left out: detached now, their streams\nend with `cancelled`.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "dropped"
+    ],
+    "title": "TerminalLeased",
+    "type": "object"
+  },
+  "scope": "terminal-watch",
+  "summary": "The attachments of this connection that open pages still hold, once a minute: one older than a minute the list leaves out is detached (its stream ends with `cancelled`); after a first lease, three minutes without one detach every attachment of the connection."
+}

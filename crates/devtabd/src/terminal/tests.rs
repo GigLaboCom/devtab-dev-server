@@ -298,8 +298,12 @@ fn exit_drains_and_ends() {
     let (id, pty) = b.open();
     let notes = Arc::new(Mutex::new(Vec::new()));
     let seen = notes.clone();
-    b.terminals
-        .on_note(Box::new(move |n| lock(&seen).push(n.clone())));
+    // The first view's note (`Views`, told to the pages, never journaled) is not this test's.
+    b.terminals.on_note(Box::new(move |n| {
+        if !matches!(n, Note::Views { .. }) {
+            lock(&seen).push(n.clone());
+        }
+    }));
     let att = b.terminals.attach(&id, None, true).unwrap();
     pty.push_output(b"0123456789");
     pty.exit(Some(3));
@@ -421,14 +425,21 @@ fn limits() {
     let ids: Vec<String> = (0..20).map(|_| b.open().0).collect();
     assert_eq!(
         b.terminals.open(Start::Home, 80, 24).map(|_| ()),
-        Err(TermError::TooMany { limit: 20 })
+        // None of them was attached to: all 20 are without a view, and none is ended to make room.
+        Err(TermError::TooMany {
+            limit: 20,
+            without_view: Some(20)
+        })
     );
     let views: Vec<Attachment> = (0..8)
         .map(|_| b.terminals.attach(&ids[0], None, true).unwrap())
         .collect();
     assert_eq!(
         b.terminals.attach(&ids[0], None, true).map(|_| ()),
-        Err(TermError::TooMany { limit: 8 })
+        Err(TermError::TooMany {
+            limit: 8,
+            without_view: None
+        })
     );
     drop(views);
     assert!(

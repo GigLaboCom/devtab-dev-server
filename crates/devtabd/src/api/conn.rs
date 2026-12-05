@@ -37,6 +37,8 @@ pub struct Conn {
     pub peer_sandboxed: Option<bool>,
     /// The data of the last event of each name told by [`EventHub::broadcast_changed`].
     told: Mutex<HashMap<String, Value>>,
+    /// The terminal's attachments of this connection and its last `terminal.lease` (`crate::terminal::lease`).
+    pub leases: Mutex<crate::terminal::lease::Leases>,
 }
 
 /// A page's `page.activity`.
@@ -83,6 +85,7 @@ impl Conn {
             activity: Mutex::new(None),
             peer_sandboxed,
             told: Mutex::new(HashMap::new()),
+            leases: Mutex::new(crate::terminal::lease::Leases::default()),
         }
     }
 
@@ -200,6 +203,12 @@ impl EventHub {
     /// An event about the companion whose data depends on the connection (`data`), to every connection that finished
     /// the handshake and was not told the same data last time.
     pub fn broadcast_changed(&self, name: &str, data: impl Fn(&Conn) -> Value) {
+        self.broadcast_changed_with(false, name, data);
+    }
+
+    /// [`Self::broadcast_changed`]; `again`: also to a connection told the same data last time (what changed is not
+    /// in the data).
+    pub fn broadcast_changed_with(&self, again: bool, name: &str, data: impl Fn(&Conn) -> Value) {
         for conn in self
             .live()
             .into_iter()
@@ -207,7 +216,7 @@ impl EventHub {
         {
             let data = data(&conn);
             let mut told = lock(&conn.told);
-            if told.get(name) == Some(&data) {
+            if !again && told.get(name) == Some(&data) {
                 continue;
             }
             let frame = ServerFrame::Event {
@@ -229,6 +238,11 @@ impl EventHub {
 
     pub fn count(&self) -> usize {
         self.live().len()
+    }
+
+    /// Every live connection (the minute's look at the terminal's leases).
+    pub fn connections(&self) -> Vec<Arc<Conn>> {
+        self.live()
     }
 
     /// The connection an opening goes to: of the pages that reported `page.activity` through a relay that named

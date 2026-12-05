@@ -335,7 +335,7 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "`terminal.changed`: the terminal's position changed, or a session started or ended. Read `terminal.state`\nagain; a title or `busy` changing is not told.",
+      "description": "`terminal.changed`: the terminal's position changed, a session started or ended, a session's views went to none\nor from none, or the setting of sessions without a view changed. Read `terminal.state` again; a title or `busy`\nchanging is not told.",
       "properties": {
         "position": {
           "$ref": "#/$defs/TerminalPosition",
@@ -355,6 +355,6 @@
       "title": "TerminalChanged",
       "type": "object"
     },
-    "summary": "Sent to every connection (`project` null): the terminal's position changed (`devtab terminal`, the menu bar, `terminal.setPosition`), or a session started or ended; `sessions` counts the running ones this connection may see. The same state is not sent twice in a row. Read `terminal.state` again for the sessions."
+    "summary": "Sent to every connection (`project` null): the terminal's position changed (`devtab terminal`, the menu bar, `terminal.setPosition`), or a session started or ended; `sessions` counts the running ones this connection may see. The same state is not sent twice in a row, except after a session's views went to none or from none, or a change of the setting of sessions without a view (`terminal.setLostAfter`, `devtab terminal lost-after`): those are sent even when `position` and `sessions` stay. Read `terminal.state` again for the sessions."
   }
 }

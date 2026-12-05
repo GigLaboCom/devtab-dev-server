@@ -379,6 +379,7 @@ fn end_page_leaves_person() {
         AdminRequest::TerminalEnd {
             session: None,
             page: true,
+            without_view: false,
         },
         None,
     );

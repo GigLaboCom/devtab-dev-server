@@ -45,11 +45,23 @@ pub fn term_error(e: TermError) -> ErrorBody {
              or ended from the page",
         )
         .with_data(json!({ "session": session })),
-        TermError::TooMany { limit } => ErrorBody::new(
+        TermError::TooMany {
+            limit,
+            without_view: None,
+        } => ErrorBody::new(
             ErrorCode::TooManySessions,
-            "as many terminal sessions (or views of one session) as the companion allows are open",
+            "as many views of this terminal session as the companion allows are open",
         )
         .with_data(json!({ "limit": limit })),
+        TermError::TooMany {
+            limit,
+            without_view: Some(without_view),
+        } => ErrorBody::new(
+            ErrorCode::TooManySessions,
+            "as many terminal sessions as the companion allows are open; end the ones without a view that are not \
+             needed",
+        )
+        .with_data(json!({ "limit": limit, "withoutView": without_view })),
         TermError::PtyFailed(stage) => {
             let (reason, message) = match stage {
                 PtyStage::Open => ("open", "the pseudo-terminal could not be opened"),
@@ -124,6 +136,8 @@ fn session(line: SessionLine) -> TerminalSession {
         viewers: line.viewers,
         busy: line.busy,
         end: line.end,
+        without_view_since_ms: line.without_view.map(|w| w.since_wall_ms),
+        ends_at_ms: line.ends_at_ms,
     }
 }
 
@@ -142,6 +156,7 @@ pub fn state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         position: chosen.position,
         position_since_ms: chosen.since_ms,
         peer_known,
+        lost_after_ms: call.sup.terminal_lost.current().lost_after.ms(),
         sessions,
     })
 }
@@ -281,6 +296,8 @@ pub fn attach(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .terminals
         .attach(&p.session, p.from, input)
         .map_err(term_error)?;
+    // In the connection's book of leases while the stream lasts (`terminal.lease`).
+    let _held = Held::new(call, &attachment.id);
     let mut bytes = 0u64;
     let end = loop {
         match attachment.next(&call.cancel) {
@@ -316,6 +333,41 @@ pub fn attach(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     })
 }
 
+/// An attachment in its connection's book of leases, until dropped.
+struct Held<'a> {
+    call: &'a Call,
+    attachment: String,
+}
+
+impl<'a> Held<'a> {
+    fn new(call: &'a Call, attachment: &str) -> Self {
+        call.conn
+            .leases
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .hold(
+                attachment.to_owned(),
+                call.sup.clock.awake_ms(),
+                call.cancel.clone(),
+            );
+        Self {
+            call,
+            attachment: attachment.to_owned(),
+        }
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.call
+            .conn
+            .leases
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .release(&self.attachment);
+    }
+}
+
 /// `terminal.ack`: credit for more output.
 pub fn ack(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: TerminalAckParams = params(raw)?;
@@ -325,6 +377,55 @@ pub fn ack(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .map_err(term_error)?;
     call.journal_skip();
     to_value(&Empty {})
+}
+
+/// `terminal.lease`: the attachments of this connection that open pages still hold; one older than
+/// `LEASE_INTERVAL_MS` that the list leaves out is detached (its stream ends with `cancelled`).
+pub fn lease(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: devtab_companion_api::methods::TerminalLeaseParams = params(raw)?;
+    let limits = &call.sup.limits;
+    let most = limits
+        .max_terminal_sessions
+        .saturating_mul(limits.max_terminal_viewers);
+    if u64::try_from(p.attachments.len()).unwrap_or(u64::MAX) > most {
+        return Err(invalid_field(
+            "attachments",
+            "at most limits.maxTerminalSessions × limits.maxTerminalViewers attachments",
+        ));
+    }
+    let now = call.sup.clock.awake_ms();
+    let dropped = call
+        .conn
+        .leases
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .lease(&p.attachments, now);
+    let dropped = call.sup.drop_leased(dropped);
+    call.journal_skip();
+    to_value(&devtab_companion_api::methods::TerminalLeased { dropped })
+}
+
+/// `terminal.setLostAfter`: the path of `devtab terminal lost-after` (`terminal-lost.json`, `terminal.changed`), by
+/// the page, in any position: the setting guards nothing (a page that may keep a shell may keep a view open).
+pub fn set_lost_after(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let words: Vec<&str> = crate::terminal::lost::LostAfter::ALL
+        .iter()
+        .map(|a| a.word())
+        .collect();
+    let p: devtab_companion_api::methods::TerminalSetLostAfterParams =
+        params_with_choices(raw, &[("after", &words, false)])?;
+    let s = call.sup.set_terminal_lost_after(p.after, SetBy::Page);
+    call.journal_detail(json!({
+        "before": s.before.word(),
+        "after": s.after.word(),
+        "via": "page",
+        "changed": s.changed,
+        "kept": s.warning.is_none(),
+    }));
+    to_value(&devtab_companion_api::methods::TerminalLostAfterSet {
+        lost_after_ms: call.sup.terminal_lost.current().lost_after.ms(),
+        changed: s.changed,
+    })
 }
 
 /// `terminal.input`: bytes typed into a page's session.

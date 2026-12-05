@@ -635,6 +635,15 @@ pub const METHODS: &[MethodRule] = &[
         handler: terminal::attach,
     },
     row("terminal.ack", Scope::TerminalWatch, &[], terminal::ack),
+    // The leases of the page's background part: they only take this connection's own attachments away.
+    row("terminal.lease", Scope::TerminalWatch, &[], terminal::lease),
+    // The setting of sessions without a view, in any position, as the position itself (D80, D81).
+    row(
+        "terminal.setLostAfter",
+        Scope::TerminalSwitch,
+        &[],
+        terminal::set_lost_after,
+    ),
     row("terminal.input", Scope::TerminalInput, &[], terminal::input),
     row(
         "terminal.resize",
@@ -690,6 +699,8 @@ pub const TERMINAL: &[&str] = &[
     "terminal.open",
     "terminal.attach",
     "terminal.ack",
+    "terminal.lease",
+    "terminal.setLostAfter",
     "terminal.input",
     "terminal.resize",
     "terminal.end",
@@ -1073,6 +1084,9 @@ mod tests {
                 r.name
             );
         }
+        // Sessions without a view: the lease watches, the setting switches.
+        assert_eq!(scope("terminal.lease"), Scope::TerminalWatch);
+        assert_eq!(scope("terminal.setLostAfter"), Scope::TerminalSwitch);
     }
 
     #[test]

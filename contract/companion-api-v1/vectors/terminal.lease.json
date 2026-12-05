@@ -1,0 +1,43 @@
+[
+  {
+    "request": {
+      "id": 3,
+      "method": "terminal.lease",
+      "params": {
+        "attachments": [
+          "a_<ID>",
+          "a_<ID>"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "dropped": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "terminal.lease",
+      "params": {
+        "attachments": [
+          "a_<ID>"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "dropped": [
+          "a_<ID>"
+        ]
+      },
+      "type": "result"
+    }
+  }
+]

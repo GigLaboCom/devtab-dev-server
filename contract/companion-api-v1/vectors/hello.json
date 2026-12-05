@@ -177,6 +177,8 @@
         "terminal.open",
         "terminal.attach",
         "terminal.ack",
+        "terminal.lease",
+        "terminal.setLostAfter",
         "terminal.input",
         "terminal.resize",
         "terminal.end"
@@ -365,6 +367,8 @@
         "terminal.open",
         "terminal.attach",
         "terminal.ack",
+        "terminal.lease",
+        "terminal.setLostAfter",
         "terminal.input",
         "terminal.resize",
         "terminal.end"
@@ -592,6 +596,8 @@
         "terminal.open",
         "terminal.attach",
         "terminal.ack",
+        "terminal.lease",
+        "terminal.setLostAfter",
         "terminal.input",
         "terminal.resize",
         "terminal.end"

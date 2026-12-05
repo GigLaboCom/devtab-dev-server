@@ -813,6 +813,26 @@ pub const METHODS: &[MethodInfo] = &[
         stream: None,
     },
     MethodInfo {
+        name: "terminal.lease",
+        scope: Scope::TerminalWatch,
+        summary: "The attachments of this connection that open pages still hold, once a minute: one older than a \
+                  minute the list leaves out is detached (its stream ends with `cancelled`); after a first lease, \
+                  three minutes without one detach every attachment of the connection.",
+        params: || schema_for!(crate::methods::TerminalLeaseParams),
+        result: || schema_for!(crate::methods::TerminalLeased),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.setLostAfter",
+        scope: Scope::TerminalSwitch,
+        summary: "Sets after how long a session of the page without a view ends by itself (`15m` to `1w`, or \
+                  `never`), the way `devtab terminal lost-after` does: kept in the companion's file, told as \
+                  `terminal.changed`, journaled.",
+        params: || schema_for!(crate::methods::TerminalSetLostAfterParams),
+        result: || schema_for!(crate::methods::TerminalLostAfterSet),
+        stream: None,
+    },
+    MethodInfo {
         name: "terminal.input",
         scope: Scope::TerminalInput,
         summary: "Types into a page's session through an attachment, which becomes the lead.",
@@ -1798,6 +1818,24 @@ fn terminal_section(s: &mut String) {
          most `limits.maxTerminalSessions` sessions run at once and at most `limits.maxTerminalViewers` attachments \
          of one session (`too-many-sessions`). Every terminal method counts against `limits.terminalCallsPerSecond`, \
          apart from the reads.\n\n\
+         **Sessions without a view.** A view is an open stream of `terminal.attach`. A running session of the page \
+         with no view left is kept, to be attached to again: `withoutViewSinceMs` in `terminal.state` says since \
+         when (the last view's end, not the last output), and `endsAtMs` when it ends by itself after `lostAfterMs` \
+         (`15m`, `1h`, `8h`, `24h` — the default — `1w`, or null for never). It ends whether or not a program runs in \
+         it, only once the companion was also awake five minutes since the last view left (after a sleep of the \
+         machine the page reconnects first); the companion looks once a minute. A session of the person and a \
+         session with a view never end so. The person sets `lostAfterMs` with `devtab terminal lost-after` or the \
+         menu bar, the page with `terminal.setLostAfter` (scope `terminal-switch`: any position, like \
+         `terminal.setPosition`); the last one wins. The sessions without a view count against \
+         `limits.maxTerminalSessions`: `too-many-sessions` of `terminal.open` carries `data.withoutView`, how many \
+         of the running sessions have no view, and nothing is ended to make room. A stream stays a view while its \
+         page holds it; where the extension cannot tell a closed page by its stream, it sends `terminal.lease` \
+         (scope `terminal-watch`) once a minute with the attachments of this connection that open pages hold: one \
+         older than a minute that it leaves out is detached, and after a first lease, three minutes of the \
+         companion's awake clock without one detach every attachment of the connection. `terminal.changed` is sent \
+         also when a session's views go to none or from none and when `lostAfterMs` changes. A successful \
+         `terminal.lease` leaves no line in the journal; `terminal.setLostAfter` and each end by the setting \
+         (`terminal-lost-ended`) leave one.\n\n\
          **Told and journaled.** `terminal.changed` goes to every connection when the position changes or a session \
          starts or ends. The journal records each opening, each end of a stream, each end of a session, each change \
          of the position and every refusal — never a byte of input or output, a title, a program or a path; a \

@@ -80,6 +80,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "endsAtMs": {
+            "description": "When it ends by `lostAfterMs`, at the earliest (the companion looks once a minute, and only once it was awake\nfive minutes since the last view left); null while it has a view, with `lostAfterMs` null, for the person's\nsessions and exited ones.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "origin": {
             "$ref": "#/$defs/SessionOrigin"
           },
@@ -113,6 +122,15 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "withoutViewSinceMs": {
+            "description": "Since when a running session of the page has had no view (no attachment), in milliseconds since the epoch by\nthe companion's clock; null while it has one, and for the person's sessions and exited ones.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -134,6 +152,15 @@
     "additionalProperties": false,
     "description": "`terminal.state`: the position and the sessions.",
     "properties": {
+      "lostAfterMs": {
+        "description": "After how long a session of the page without a view ends by itself, in milliseconds (`terminal.setLostAfter`,\n`devtab terminal lost-after`); null: never.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
       "peerKnown": {
         "description": "The system said the caller is not sandboxed. Without that, every other terminal method answers\n`terminal-unsafe-peer`.",
         "type": "boolean"

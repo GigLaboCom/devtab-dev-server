@@ -10,7 +10,9 @@
 //! by the companion's rule (`shell`), and the only folder from outside is `Start::Folder`, which the method layer
 //! builds after the policy of paths checked it. No byte of output, title, program name or path is journaled.
 //!
-//! The one setting that guards all of it — the terminal's position — is kept by `switch`.
+//! The one setting that guards all of it — the terminal's position — is kept by `switch`. A running session of the
+//! page with no view left is kept until the setting of `lost` ends it; `lease` takes away the views of pages that
+//! are gone.
 
 pub mod attach;
 pub mod coalesce;
@@ -20,6 +22,9 @@ pub mod ring;
 mod session;
 pub mod shell;
 pub mod switch;
+
+pub mod lease;
+pub mod lost;
 
 #[cfg(test)]
 #[cfg(unix)]
@@ -31,6 +36,7 @@ pub use attach::Attachment;
 
 use crate::clock::Clock;
 use devtab_companion_api::admin::TerminalPosition;
+use lost::{LostAfter, LostPolicy, WallAndAwake, WithoutView};
 use policy::{EndOnOff, LatestInput, PositionPolicy, SharedSizePolicy};
 use pty::{Pty, PtyHost, PtyRequest, PtyStage};
 use session::{DROPPED, Life, Session, State};
@@ -175,6 +181,9 @@ pub enum TermError {
     ReadOnly(String),
     TooMany {
         limit: u32,
+        /// For sessions: how many of the running ones are the page's without a view (they count too). `None` for
+        /// views of one session.
+        without_view: Option<u32>,
     },
     PtyFailed(PtyStage),
     Invalid {
@@ -187,7 +196,7 @@ impl std::fmt::Display for TermError {
         match self {
             TermError::SessionGone(id) => write!(f, "{id} is gone"),
             TermError::ReadOnly(id) => write!(f, "{id} is read-only"),
-            TermError::TooMany { limit } => write!(f, "too many (the limit is {limit})"),
+            TermError::TooMany { limit, .. } => write!(f, "too many (the limit is {limit})"),
             TermError::PtyFailed(PtyStage::Open) => {
                 f.write_str("the pseudo terminal could not be opened")
             }
@@ -289,13 +298,35 @@ pub struct SessionLine {
     pub viewers: u32,
     pub busy: bool,
     pub end: u64,
+    /// Since when a running session of the page has had no view; `None` while it has one, for a person's session,
+    /// an exited one or one that is ending.
+    pub without_view: Option<WithoutView>,
+    /// When it ends by the setting of sessions without a view, at the earliest (`None`: never, or not without a view).
+    pub ends_at_ms: Option<u64>,
 }
 
-/// What the registry tells the journal: a program's end, and an end the companion made itself.
+/// What the registry tells the journal and the pages: a program's end, an end the companion made itself, a session
+/// without a view that ran out of time, a running session whose views went to none or from none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Note {
-    Exited { session: String, code: Option<i32> },
-    Ended { session: String, by: EndedBy },
+    Exited {
+        session: String,
+        code: Option<i32>,
+    },
+    Ended {
+        session: String,
+        by: EndedBy,
+    },
+    /// Ended by the setting of sessions without a view (`after_ms`); whether a program other than the shell ran.
+    Lost {
+        session: String,
+        after_ms: u64,
+        busy: bool,
+    },
+    /// Its views went to none, or from none (not journaled; the pages are told).
+    Views {
+        session: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,6 +374,22 @@ pub(crate) struct Inner {
 struct Registry {
     sessions: Vec<Arc<Session>>,
     attachments: HashMap<String, Arc<Session>>,
+    /// After how long a session without a view ends (the supervisor's setting; `None`: the default, 24 hours).
+    lost_after: Option<LostAfter>,
+    /// When it has waited long enough (`None`: [`WallAndAwake`]).
+    lost_policy: Option<Arc<dyn LostPolicy>>,
+}
+
+impl Registry {
+    fn lost_after(&self) -> LostAfter {
+        self.lost_after.unwrap_or(LostAfter::DEFAULT)
+    }
+
+    fn lost_policy(&self) -> Arc<dyn LostPolicy> {
+        self.lost_policy
+            .clone()
+            .unwrap_or_else(|| Arc::new(WallAndAwake))
+    }
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -490,6 +537,7 @@ impl Terminals {
         if st.viewers.len() >= inner.limits.max_viewers as usize {
             return Err(TermError::TooMany {
                 limit: inner.limits.max_viewers,
+                without_view: None,
             });
         }
         let (start, end) = (st.ring.start(), st.ring.end());
@@ -522,6 +570,9 @@ impl Terminals {
             input,
             lead,
         };
+        // A running session that had no view has one now.
+        let first_view = st.running() && !st.ending && st.views() == 0;
+        st.without_view = None;
         st.viewers.push(session::Viewer {
             id: id.clone(),
             sent: from,
@@ -535,6 +586,12 @@ impl Terminals {
         s.changed.notify_all();
         drop(st);
         reg.attachments.insert(id.clone(), s.clone());
+        drop(reg);
+        if first_view {
+            inner.note(&Note::Views {
+                session: s.id.clone(),
+            });
+        }
         Ok(Attachment {
             id,
             inner: inner.clone(),
@@ -705,7 +762,14 @@ impl Terminals {
         let inner = &self.inner;
         let mut reg = lock(&inner.registry);
         inner.prune(&mut reg);
+        let (after, policy) = (reg.lost_after(), reg.lost_policy());
+        let (now, awake) = (inner.clock.now_ms(), inner.clock.awake_ms());
         let mut lines: Vec<SessionLine> = reg.sessions.iter().map(|s| line(s)).collect();
+        for l in &mut lines {
+            l.ends_at_ms = l
+                .without_view
+                .and_then(|w| policy.ends_at(&w, after, now, awake));
+        }
         lines.sort_by(|a, b| {
             a.started_ms
                 .cmp(&b.started_ms)
@@ -765,6 +829,90 @@ impl Terminals {
             });
         }
         u32::try_from(ended.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The setting of sessions without a view (the supervisor's, from `terminal-lost.json`).
+    pub fn set_lost_after(&self, after: LostAfter) {
+        lock(&self.inner.registry).lost_after = Some(after);
+    }
+
+    pub fn lost_after(&self) -> LostAfter {
+        lock(&self.inner.registry).lost_after()
+    }
+
+    /// When a session without a view has waited long enough (the default: [`WallAndAwake`]).
+    pub fn set_lost_policy(&self, policy: Arc<dyn LostPolicy>) {
+        lock(&self.inner.registry).lost_policy = Some(policy);
+    }
+
+    /// Ends every running session of the page that has no view now, asked `by` someone other than the page; how
+    /// many.
+    pub fn end_without_view(&self, by: EndedBy) -> u32 {
+        let inner = &self.inner;
+        let mut reg = lock(&inner.registry);
+        inner.prune(&mut reg);
+        let lost: Vec<Arc<Session>> = reg
+            .sessions
+            .iter()
+            .filter(|s| s.origin == Origin::Page && without_a_view(&lock(&s.state)))
+            .cloned()
+            .collect();
+        let ended: Vec<String> = lost
+            .iter()
+            .filter(|s| inner.end_session(s, EndReason::Ended))
+            .map(|s| s.id.clone())
+            .collect();
+        drop(reg);
+        for session in &ended {
+            inner.note(&Note::Ended {
+                session: session.clone(),
+                by,
+            });
+        }
+        u32::try_from(ended.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The minute's look at the clocks of the sessions without a view: each that ran out of time by the setting
+    /// ends, as `terminal.end` ends it, whether a program runs in it or not (the owner's decision); the journal hears
+    /// of it. The ids ended, each with whether a program other than the shell ran.
+    pub fn end_ran_out(&self) -> Vec<(String, bool)> {
+        let inner = &self.inner;
+        let mut reg = lock(&inner.registry);
+        inner.prune(&mut reg);
+        let (after, policy) = (reg.lost_after(), reg.lost_policy());
+        let Some(after_ms) = after.ms() else {
+            return Vec::new();
+        };
+        let (now, awake) = (inner.clock.now_ms(), inner.clock.awake_ms());
+        let due: Vec<Arc<Session>> = reg
+            .sessions
+            .iter()
+            .filter(|s| {
+                let st = lock(&s.state);
+                s.origin == Origin::Page
+                    && without_a_view(&st)
+                    && st
+                        .without_view
+                        .is_some_and(|w| policy.ran_out(&w, after, now, awake))
+            })
+            .cloned()
+            .collect();
+        let mut ended = Vec::new();
+        for s in due {
+            let was_busy = s.pty.as_ref().is_some_and(|p| busy(p.as_ref()));
+            if inner.end_session(&s, EndReason::Ended) {
+                ended.push((s.id.clone(), was_busy));
+            }
+        }
+        drop(reg);
+        for (session, busy) in &ended {
+            inner.note(&Note::Lost {
+                session: session.clone(),
+                after_ms,
+                busy: *busy,
+            });
+        }
+        ended
     }
 
     /// The supervisor stops: every program hung up, then killed without waiting; the mirrors closed.
@@ -935,6 +1083,21 @@ fn live(reg: &Registry) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
+/// Whether a session runs, is not being ended, and has no view (the person's sessions are left out by the callers).
+fn without_a_view(st: &State) -> bool {
+    st.running() && !st.ending && st.views() == 0
+}
+
+/// The running sessions of the page without a view.
+fn lost_count(reg: &Registry) -> u32 {
+    let n = reg
+        .sessions
+        .iter()
+        .filter(|s| s.origin == Origin::Page && without_a_view(&lock(&s.state)))
+        .count();
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
 /// One of `config`'s makers of ids.
 type MakeId = fn(&dyn Fn(&str) -> bool) -> std::io::Result<String>;
 
@@ -1030,6 +1193,12 @@ fn line(s: &Session) -> SessionLine {
             .unwrap_or(u32::MAX),
         busy,
         end: st.ring.end(),
+        without_view: if s.origin == Origin::Page && without_a_view(&st) {
+            st.without_view
+        } else {
+            None
+        },
+        ends_at_ms: None,
     }
 }
 
@@ -1069,13 +1238,24 @@ impl Inner {
         Ok(())
     }
 
+    /// Room for one more session; the sessions without a view count too, and none is ended to make room (the
+    /// seam of the limit: refuse, saying how many have no view; the other way would end the oldest of them).
     fn check_room(&self, reg: &Registry) -> Result<(), TermError> {
         if live(reg) >= self.limits.max_terminal_sessions {
             return Err(TermError::TooMany {
                 limit: self.limits.max_terminal_sessions,
+                without_view: Some(lost_count(reg)),
             });
         }
         Ok(())
+    }
+
+    /// Now, on both clocks: since when a session that loses its last view now has had none.
+    fn without_view_now(&self) -> WithoutView {
+        WithoutView {
+            since_wall_ms: self.clock.now_ms(),
+            since_awake_ms: self.clock.awake_ms(),
+        }
     }
 
     /// Drops the exited sessions kept longer than `EXITED_KEEP_MS`.
@@ -1134,6 +1314,8 @@ impl Inner {
                 return Err(TermError::PtyFailed(PtyStage::Spawn));
             }
         }
+        // No view yet: should the page never attach, the session's clock runs from its start.
+        lock(&session.state).without_view = Some(self.without_view_now());
         reg.sessions.push(session);
         Ok(Opened { session: id, title })
     }
@@ -1146,14 +1328,29 @@ impl Inner {
             .ok_or_else(|| TermError::SessionGone(attachment.to_owned()))
     }
 
+    /// Takes an attachment away. When it was the last view of a running session, the session is without a view
+    /// from now (its clock starts, for a session of the page) and the pages are told.
     pub(crate) fn detach(&self, attachment: &str) {
         let s = lock(&self.registry).attachments.remove(attachment);
-        if let Some(s) = s {
-            let mut st = lock(&s.state);
-            if st.remove_viewer(attachment) {
-                s.changed.notify_all();
-            }
+        let Some(s) = s else {
+            return;
+        };
+        let mut st = lock(&s.state);
+        if !st.remove_viewer(attachment) {
+            return;
         }
+        s.changed.notify_all();
+        let last = !st.ending && st.running() && st.views() == 0;
+        if !last {
+            return;
+        }
+        if s.origin == Origin::Page {
+            st.without_view = Some(self.without_view_now());
+        }
+        drop(st);
+        self.note(&Note::Views {
+            session: s.id.clone(),
+        });
     }
 
     pub(crate) fn forget_attachment(&self, attachment: &str) {

@@ -264,6 +264,7 @@ mod tests {
             ended: 0,
             sessions: Vec::new(),
             warning: None,
+            lost_after: None,
         };
         assert!(
             shown
