@@ -2183,7 +2183,16 @@ fn contract_vectors_of_the_terminal() {
         "terminal.open",
         json!({"columns": 80, "rows": 24, "start": {"kind": "home"}, "shellMarks": true}),
     );
-    assert_eq!(marked["result"]["marks"], "unsupported", "{marked}");
+    // sh has no way to be marked; on Windows the shell is the system's: PowerShell (on) or cmd (unsupported).
+    let can_be: &[&str] = if cfg!(windows) {
+        &["on", "unsupported"]
+    } else {
+        &["unsupported"]
+    };
+    assert!(
+        can_be.contains(&marked["result"]["marks"].as_str().unwrap_or_default()),
+        "{marked}"
+    );
     vectors.insert(
         "terminal.changed".into(),
         events
