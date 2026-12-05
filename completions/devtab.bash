@@ -88,6 +88,9 @@ _devtab() {
             devtab,resume-requests)
                 cmd="devtab__subcmd__resume__subcmd__requests"
                 ;;
+            devtab,run)
+                cmd="devtab__subcmd__run"
+                ;;
             devtab,scratch)
                 cmd="devtab__subcmd__scratch"
                 ;;
@@ -270,6 +273,9 @@ _devtab() {
                 ;;
             devtab__subcmd__help,resume-requests)
                 cmd="devtab__subcmd__help__subcmd__resume__subcmd__requests"
+                ;;
+            devtab__subcmd__help,run)
+                cmd="devtab__subcmd__help__subcmd__run"
                 ;;
             devtab__subcmd__help,scratch)
                 cmd="devtab__subcmd__help__subcmd__scratch"
@@ -674,7 +680,7 @@ _devtab() {
 
     case "${cmd}" in
         devtab)
-            opts="-h -V --help --version init add read-only remove list trust untrust push-allow push-forget env history open files scratch secrets browser integrate menubar server status doctor journal log resume-requests pause resume terminal install-host start stop about completions help"
+            opts="-h -V --help --version init add read-only remove list trust untrust push-allow push-forget env history open files scratch secrets browser integrate menubar server status doctor journal log resume-requests pause resume terminal run install-host start stop about completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1210,7 +1216,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help)
-            opts="init add read-only remove list trust untrust push-allow push-forget env history open files scratch secrets browser integrate menubar server status doctor journal log resume-requests pause resume terminal install-host start stop about completions help"
+            opts="init add read-only remove list trust untrust push-allow push-forget env history open files scratch secrets browser integrate menubar server status doctor journal log resume-requests pause resume terminal run install-host start stop about completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1924,6 +1930,20 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__resume__subcmd__requests)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__run)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -3132,6 +3152,24 @@ _devtab() {
                 return 0
             fi
             case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__run)
+            opts="-h --title --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --title)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;

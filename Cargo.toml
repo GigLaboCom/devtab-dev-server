@@ -93,6 +93,9 @@ ide-workspace = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc0801
 # (MIT), at the version Cargo.lock already holds through the server.
 ide-terminal = { git = "https://github.com/l0ng-ai/openidea", rev = "bf36cc08019a1be78c151245c67dcd872a9c37b5" }
 portable-pty = "=0.9.0"
+# `devtab run` (crates/devtab-cli/src/tty/unix.rs): the person's terminal in raw mode, its size, and the program's end
+# with its signal — without `unsafe`. The version and features Cargo.lock already holds through the server.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "termios", "process"] }
 # What the server's start-up uses besides it, at the versions of the server's Cargo.lock.
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "io-util", "io-std"] }
 tokio-util = { version = "=0.7.20", features = ["io-util", "rt"] }
@@ -145,8 +148,9 @@ resvg = { version = "=0.50.0", default-features = false }
 # src/sys/linux.rs, src/sys/windows.rs with its modules src/sys/windows/; on Windows also the supervisor's own console
 # and stderr), devtab-open and devtab-menubar, which allow it in their Cocoa modules (src/cocoa.rs; devtab-open also
 # in src/windows.rs, its console and foreground on Windows; the menu bar program also in its Win32 module,
-# src/win32.rs), and devtab-fds, the sweep of descriptors devtabd and devtab-git share (src/macos.rs, src/linux.rs,
-# src/windows.rs); each other crate root forbids it again.
+# src/win32.rs), devtab-fds, the sweep of descriptors devtabd and devtab-git share (src/macos.rs, src/linux.rs,
+# src/windows.rs), and devtab-cli in the console of `devtab run` on Windows (src/tty/windows.rs); each other crate
+# root forbids it again.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

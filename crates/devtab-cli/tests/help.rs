@@ -223,6 +223,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "remove",
         "resume",
         "resume-requests",
+        "run",
         "scratch",
         "secrets",
         "server",

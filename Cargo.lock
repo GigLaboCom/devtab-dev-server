@@ -2099,9 +2099,12 @@ dependencies = [
  "devtab-fds",
  "devtab-log",
  "devtab-server-client",
+ "portable-pty",
+ "rustix",
  "serde",
  "serde_json",
  "toml 1.2.1+spec-1.1.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

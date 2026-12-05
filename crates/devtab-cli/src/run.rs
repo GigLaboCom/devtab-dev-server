@@ -162,6 +162,8 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Pause => pause(&layout),
         Command::Resume => resume(&layout),
         Command::Terminal(a) => terminal(&layout, &a),
+        // Ends with the program's own exit code.
+        Command::Run(a) => return crate::program::run(&layout, &a),
         Command::Status(a) => status(&layout, &a),
         Command::Doctor(a) => doctor(&layout, &a),
         Command::Journal(a) => journal(&layout, &a),
