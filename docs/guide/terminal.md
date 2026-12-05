@@ -1,0 +1,81 @@
+# The terminal's position
+
+The extension's page can have a terminal. One setting guards it, for every project and every page — its
+**position**:
+
+| Position | What the page can do |
+|---|---|
+| `off` | nothing: no terminal. **The default**, until you choose another |
+| `watch` (watch only) | show the sessions you start yourself with `devtab run`; it types nothing into them and opens no shell |
+| `allow` | open shells on this computer, as you, and type into them — anything you could type in a terminal of your own, in any folder |
+
+There is no position per project: a shell can go anywhere, so the setting is one for the whole companion.
+
+## Who switches it
+
+- **You, in a terminal:** `devtab terminal off`, `devtab terminal watch`, `devtab terminal allow`.
+- **You, in the menu bar:** the items "Allow the Terminal", "Terminal: Watch Only" and "Turn the Terminal Off" — each
+  sends what the command sends ([menu-bar.md](menu-bar.md)).
+- **The extension's page** can switch it too; the extension decides when it offers that.
+
+Allowing it — `watch` or `allow` from `off`, `allow` from `watch` — needs a program the system says is not sandboxed.
+Where the system cannot tell (`devtab doctor`, the line "terminal"), the companion refuses:
+
+```
+devtab: the companion cannot tell whether this process is sandboxed, so it may not allow the terminal; see devtab doctor
+```
+
+and the position stays. Turning it down — to `off`, or from `allow` to `watch` — always works, from anywhere: it only
+takes rights away.
+
+## What it says
+
+```sh
+devtab terminal            # the same as devtab terminal status
+```
+
+```
+Terminal: off (the default).
+Terminal: allowed since 14:05, set here.
+Terminal: watch only since 09:12, set from the menu bar.
+Terminal: allowed since 2026-12-04 18:30, set by the extension's page.
+```
+
+The first line is the position, since when, and who set it last: `here` (`devtab terminal`), `from the menu bar`, or
+`by the extension's page`. One line per session follows, with its id, who started it, whether it runs, its title, its
+size, when it started and how many pages show it — never a folder, a command or its arguments.
+
+`devtab status` and the menu bar show the same in one line:
+
+```
+Terminal: off
+Terminal: watch only · 1 session
+Terminal: allowed · 2 sessions (1 from the page)
+```
+
+## Ending sessions
+
+```sh
+devtab terminal end t_k3m9q2x7aa   # one session, by the id devtab terminal status shows
+devtab terminal end --page         # every session the page opened
+```
+
+The menu bar's "End Page Sessions" is the second; it can be chosen while the page has sessions.
+
+## Where it is kept
+
+In `terminal.json` in the companion's state folder (0600): the position, since when and who set it — nothing else.
+It stays across restarts of the companion and the computer. Without the file the terminal is off. A file that cannot
+be read keeps it off too, and `devtab status` and `devtab doctor` say:
+
+```
+terminal.json could not be read: the terminal stays off until `devtab terminal` sets it
+```
+
+The journal (`devtab journal`) has a line for each change, with the position before and after and who asked
+(`"via": "terminal"`, `"menu-bar"` or `"page"`); a refused raise is a line with the outcome `terminal-unsafe-peer`.
+Looking at the position leaves no line.
+
+## Undo
+
+Set the position you had before; `devtab terminal off` turns the terminal off and ends the sessions the page opened.

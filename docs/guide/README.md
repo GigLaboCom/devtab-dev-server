@@ -43,4 +43,7 @@
 19. [Branches](branches.md) — the menu of branches: switching to a local or a remote's branch, making, renaming and
     deleting one, what goes along and what is refused, no hook, every refusal and what to do.
 
+20. [The terminal's position](terminal.md) — off, watch only or allowed: what the page can do in each, who switches it
+    (`devtab terminal`, the menu bar, the page), why allowing it may be refused, where it is kept, who set it last.
+
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.
