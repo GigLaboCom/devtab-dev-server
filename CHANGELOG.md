@@ -731,8 +731,9 @@
   (twice after a line not ended); on Windows each line ends with Enter, whether the pipe's lines end in `\n` or `\r\n`,
   and Ctrl+Z and Enter on a line of their own follow. `printf 'x' | devtab run -- cat` prints `x` and ends. Without a
   terminal on both its input and its output, `devtab run` answers a program's request for the cursor's position itself
-  and takes it out of the output: on Windows a `devtab run` without a console started nothing. The exit code the page
-  gets is whole (on Windows above 2147483647).
+  and takes it out of the output: on Windows a `devtab run` without a console started nothing. The exit code is whole
+  on Windows, above 2147483647 too: the page gets it, and `devtab run` itself ends with it, as `%ERRORLEVEL%` and
+  `$LASTEXITCODE` show a program's code (on macOS and Linux a code is a byte, and a signal 128 and its number).
 - **Links in the terminal's output.** API (additive, announced in `welcome`): methods `terminal.resolvePath` (whether a
   path the page read in a session's output is there, a file or a folder, the line and column, the added project and
   the path inside it; never an absolute path), `terminal.openPath` (`editor`: a project's file, or another file

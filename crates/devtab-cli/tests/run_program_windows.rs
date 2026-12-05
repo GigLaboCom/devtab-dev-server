@@ -1,7 +1,7 @@
 //! `devtab run` on Windows when its stdin is not a console, against a temporary `HOME` without a companion: the program
 //! starts (`devtab` answers the pseudo console's request for the cursor's position, which no terminal of its own
-//! would), gets the end of its input (Ctrl+Z and Enter) and ends, and `devtab` ends with the low byte of the program's
-//! code. The programs are `cmd /d /c echo`, `cmd /d /c exit` and `findstr` only.
+//! would), gets the end of its input (Ctrl+Z and Enter) and ends, and `devtab` ends with the program's whole code. The
+//! programs are `cmd /d /c echo`, `cmd /d /c exit` and `findstr` only.
 
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code
@@ -145,8 +145,18 @@ fn cli_input_lines_may_end_in_a_line_feed_windows() {
 }
 
 #[test]
-fn cli_ends_with_the_low_byte_of_the_program_s_code_windows() {
-    // 0xC000013A, a console's Ctrl+C; the page gets it whole, `devtab` its low byte.
+fn cli_ends_with_the_program_s_whole_code_windows() {
+    // 0xC000013A (3221225786), a console's Ctrl+C, which `cmd` takes as the signed -1073741510: `devtab` ends with all
+    // of it, as the page gets it, not its low byte.
     let (status, out) = devtab_run("code", &["cmd", "/d", "/c", "exit -1073741510"], None);
-    assert_eq!(status.code(), Some(0x3a), "{out:?}");
+    assert_eq!(
+        status.code(),
+        Some(0xC000_013A_u32.cast_signed()),
+        "{out:?}"
+    );
+    // A code that fits in a byte, and one just above it.
+    let (status, out) = devtab_run("small", &["cmd", "/d", "/c", "exit 3"], None);
+    assert_eq!(status.code(), Some(3), "{out:?}");
+    let (status, out) = devtab_run("byte", &["cmd", "/d", "/c", "exit 256"], None);
+    assert_eq!(status.code(), Some(256), "{out:?}");
 }

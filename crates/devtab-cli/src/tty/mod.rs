@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::io;
+use std::process::ExitCode;
 
 #[cfg(unix)]
 mod unix;
@@ -73,6 +74,13 @@ impl Ended {
             (None, None) => 1,
         }
     }
+}
+
+/// How `devtab run` itself ends, given the code a shell gives for the program's end ([`Ended::shell_code`]): on macOS
+/// and Linux its low byte, all a process's exit status holds there; on Windows the whole code, as `ExitProcess` takes
+/// it (`%ERRORLEVEL%` and `$LASTEXITCODE` show it as the program left it).
+pub fn exit(code: i64) -> ExitCode {
+    imp::exit(code)
 }
 
 /// Waits for the program to end.

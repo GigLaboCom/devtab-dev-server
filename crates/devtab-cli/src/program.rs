@@ -158,9 +158,8 @@ pub fn run(layout: &Layout, args: &RunArgs) -> ExitCode {
         m.finish(code, Duration::from_millis(MIRROR_FLUSH_MS));
     }
     drop(raw);
-    // `devtab`'s own code is the low byte (what a unix shell keeps; `std` exits with no wider one on Windows, where
-    // the mirror carries the whole code).
-    ExitCode::from(u8::try_from(shell_code.rem_euclid(256)).unwrap_or(1))
+    // `devtab` ends with the program's code: its low byte on macOS and Linux, the whole code on Windows.
+    tty::exit(shell_code)
 }
 
 /// Whether the terminal shows sessions: off, or no companion, says so on stderr and runs the program without a mirror.

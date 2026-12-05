@@ -118,6 +118,16 @@ pub fn end_of_input(last: Option<u8>, end: u8) -> Vec<u8> {
     }
 }
 
+/// The whole code, an unsigned 32-bit number. `std`'s `ExitCode` holds a byte, so a larger code ends the process here
+/// (`devtab run` asks last, after its console is set back), `std` handing `ExitProcess` the same 32 bits. Anything
+/// outside an unsigned 32-bit number is 1.
+pub fn exit(code: i64) -> std::process::ExitCode {
+    match u8::try_from(code) {
+        Ok(byte) => std::process::ExitCode::from(byte),
+        Err(_) => std::process::exit(u32::try_from(code).unwrap_or(1).cast_signed()),
+    }
+}
+
 /// A program on Windows ends with a code (no signals): the code is all of it, the unsigned number Windows gives.
 pub fn wait(child: &mut dyn portable_pty::Child) -> io::Result<Ended> {
     let status = child.wait()?;

@@ -71,6 +71,11 @@ pub fn end_of_input(last: Option<u8>, end: u8) -> Vec<u8> {
     }
 }
 
+/// The low byte: what a unix process's exit status holds (a code of 256 is 0 there too).
+pub fn exit(code: i64) -> std::process::ExitCode {
+    std::process::ExitCode::from(u8::try_from(code.rem_euclid(256)).unwrap_or(1))
+}
+
 pub fn wait(child: &mut dyn portable_pty::Child) -> io::Result<Ended> {
     use rustix::process::{Pid, WaitOptions, waitpid};
     let pid = child
