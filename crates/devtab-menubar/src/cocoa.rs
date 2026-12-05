@@ -15,28 +15,34 @@
 //! and may change it in System Settings → Notifications. When the system does not know the bundle, the centre raises
 //! an exception: it is caught, and the program goes on without notifications.
 //!
-//! The one module of the program with `unsafe`: defining the delegate class, the delayed call of the next look, and
-//! reading an `NSError` the system hands to a block.
+//! A click on a terminal's notification reaches the delegate of the notification centre (`Clicks`), which sends the
+//! worker `Job::Reveal` with the terminal's notification the clicked one was posted for.
+//!
+//! The one module of the program with `unsafe`: defining the delegate classes, the delayed call of the next look,
+//! reading an `NSError` the system hands to a block, and the framework's constant for a click on a notification.
 
 #![allow(unsafe_code)]
 
+use crate::worker::{Job, RevealTags};
 use block2::RcBlock;
 use devtab_companion_api::admin::Notice;
-use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2::runtime::{Bool, NSObjectProtocol};
-use objc2::sel;
+use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
+use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSModalResponse, NSModalResponseOK, NSOpenPanel,
     NSRunningApplication, NSWindowCollectionBehavior, NSWorkspace,
 };
-use objc2_foundation::{NSBundle, NSError, NSString, NSURL};
+use objc2_foundation::{NSBundle, NSError, NSObject, NSString, NSURL};
 use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
-    UNUserNotificationCenter,
+    UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationDefaultActionIdentifier,
+    UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
 use std::cell::Cell;
 use std::path::Path;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, PoisonError};
 
 #[cfg(feature = "appkit")]
 pub use alternative::run;
@@ -67,6 +73,7 @@ mod alternative {
 
     struct Ivars {
         shared: Arc<Mutex<Shared>>,
+        jobs: Sender<Job>,
         tray: RefCell<Option<TrayIcon>>,
         shown: RefCell<Option<Shown>>,
         notifier: RefCell<Option<Notifier>>,
@@ -96,7 +103,7 @@ mod alternative {
         unsafe impl NSApplicationDelegate for Delegate {
             #[unsafe(method(applicationDidFinishLaunching:))]
             fn did_finish_launching(&self, _notification: &NSNotification) {
-                *self.ivars().notifier.borrow_mut() = Notifier::new();
+                *self.ivars().notifier.borrow_mut() = Notifier::new(self.ivars().jobs.clone());
                 self.look();
                 self.again();
             }
@@ -104,9 +111,14 @@ mod alternative {
     );
 
     impl Delegate {
-        fn new(mtm: MainThreadMarker, shared: Arc<Mutex<Shared>>) -> Retained<Self> {
+        fn new(
+            mtm: MainThreadMarker,
+            shared: Arc<Mutex<Shared>>,
+            jobs: Sender<Job>,
+        ) -> Retained<Self> {
             let this = Self::alloc(mtm).set_ivars(Ivars {
                 shared,
+                jobs,
                 tray: RefCell::new(None),
                 shown: RefCell::new(None),
                 notifier: RefCell::new(None),
@@ -139,6 +151,10 @@ mod alternative {
             for notice in &notices {
                 match self.ivars().notifier.borrow().as_ref() {
                     Some(n) => n.post(notice),
+                    // A terminal's notification without its words: they may be a program's own.
+                    None if notice.reveal.is_some() => crate::say!(
+                        "devtab-menubar: a terminal's notification (not shown outside the application bundle)"
+                    ),
                     None => crate::say!(
                         "devtab-menubar: a notification (not shown outside the application bundle): {}: {}",
                         notice.title,
@@ -247,6 +263,7 @@ mod alternative {
         };
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (jobs, received) = std::sync::mpsc::channel::<Job>();
+        let clicks = jobs.clone();
         let logs: PathBuf = layout.logs();
         {
             let shared = shared.clone();
@@ -263,7 +280,7 @@ mod alternative {
         let application = NSApplication::sharedApplication(mtm);
         // In the bundle `LSUIElement` already says so; run bare (development), this keeps it out of the Dock.
         application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-        let delegate = Delegate::new(mtm, shared);
+        let delegate = Delegate::new(mtm, shared, clicks);
         application.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         application.run();
         ExitCode::SUCCESS
@@ -277,6 +294,63 @@ pub use crate::now_ms;
 pub struct Notifier {
     center: Retained<UNUserNotificationCenter>,
     next: Cell<u64>,
+    tags: Arc<Mutex<RevealTags>>,
+    /// The centre's delegate, kept: the centre holds it weakly.
+    _clicks: Retained<Clicks>,
+}
+
+/// What the delegate of the notification centre needs for a click: which terminal's notification each posted one
+/// was, and the worker.
+struct ClickIvars {
+    tags: Arc<Mutex<RevealTags>>,
+    jobs: Sender<Job>,
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no subclassing requirements, and `Clicks` does not implement `Drop`.
+    #[unsafe(super = NSObject)]
+    #[name = "DevTabMenuBarNotificationClicks"]
+    #[ivars = ClickIvars]
+    struct Clicks;
+
+    // SAFETY: `NSObjectProtocol` has no safety requirements.
+    unsafe impl NSObjectProtocol for Clicks {}
+
+    // SAFETY: `UNUserNotificationCenterDelegate` has no safety requirements; the signature matches the protocol's
+    // method.
+    unsafe impl UNUserNotificationCenterDelegate for Clicks {
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn did_receive(
+            &self,
+            _center: &UNUserNotificationCenter,
+            response: &UNNotificationResponse,
+            completion: &block2::DynBlock<dyn Fn()>,
+        ) {
+            // SAFETY: a constant string of the framework, there for the life of the program.
+            let body = unsafe { UNNotificationDefaultActionIdentifier };
+            if response.actionIdentifier().isEqualToString(body) {
+                let tag = response.notification().request().identifier().to_string();
+                let notice = self
+                    .ivars()
+                    .tags
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .notice_of(&tag);
+                if let Some(notice) = notice {
+                    let _ = self.ivars().jobs.send(Job::Reveal(notice));
+                }
+            }
+            completion.call(());
+        }
+    }
+);
+
+impl Clicks {
+    fn new(tags: Arc<Mutex<RevealTags>>, jobs: Sender<Job>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(ClickIvars { tags, jobs });
+        // SAFETY: `init` of `NSObject` has this signature.
+        unsafe { msg_send![super(this), init] }
+    }
 }
 
 /// An `NSError` the system handed to a block, in words ("" for none).
@@ -292,7 +366,7 @@ fn described(error: *mut NSError) -> String {
 impl Notifier {
     /// The notification centre of this bundle, authorization asked; `None` outside an application bundle, where the
     /// centre would raise an exception.
-    pub fn new() -> Option<Self> {
+    pub fn new(jobs: Sender<Job>) -> Option<Self> {
         let bundle = NSBundle::mainBundle();
         let in_bundle = bundle.bundleIdentifier().is_some()
             && Path::new(&bundle.bundlePath().to_string())
@@ -331,9 +405,14 @@ impl Notifier {
             UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
             &answered,
         );
+        let tags = Arc::new(Mutex::new(RevealTags::default()));
+        let clicks = Clicks::new(tags.clone(), jobs);
+        center.setDelegate(Some(ProtocolObject::from_ref(&*clicks)));
         Some(Self {
             center,
             next: Cell::new(0),
+            tags,
+            _clicks: clicks,
         })
     }
 
@@ -343,7 +422,14 @@ impl Notifier {
         content.setBody(&NSString::from_str(&notice.body));
         let n = self.next.get();
         self.next.set(n + 1);
-        let id = NSString::from_str(&format!("dev.devtab.menubar.{}.{n}", std::process::id()));
+        let tag = format!("dev.devtab.menubar.{}.{n}", std::process::id());
+        if let Some(reveal) = &notice.reveal {
+            self.tags
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remember(tag.clone(), reveal.clone());
+        }
+        let id = NSString::from_str(&tag);
         let request =
             UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
         let done = RcBlock::new(|error: *mut NSError| {

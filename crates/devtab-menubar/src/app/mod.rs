@@ -275,7 +275,7 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
             let bar = std::rc::Rc::new(std::cell::RefCell::new(Bar {
                 tray: None,
                 drawn: None,
-                notifier: Notifier::new(cx),
+                notifier: Notifier::new(cx, jobs.clone()),
             }));
 
             // The looks.
@@ -371,20 +371,20 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
         return true;
     }
     for notice in &notices {
-        // Always in the log too: the system drops a notification silently when they are off.
+        // Always in the log too: the system drops a notification silently when they are off. A terminal's
+        // notification is noted without its words: they may be a program's own.
+        let words = if notice.reveal.is_some() {
+            "a terminal's (its words are not logged)".to_owned()
+        } else {
+            format!("{}: {}", notice.title, notice.body)
+        };
         match &bar.notifier {
             Some(n) => {
-                crate::say!(
-                    "devtab-menubar: notification: {}: {}",
-                    notice.title,
-                    notice.body
-                );
+                crate::say!("devtab-menubar: notification: {words}");
                 n.post(notice, cx);
             }
             None => crate::say!(
-                "devtab-menubar: a notification (not shown outside the application bundle): {}: {}",
-                notice.title,
-                notice.body
+                "devtab-menubar: a notification (not shown outside the application bundle): {words}"
             ),
         }
     }
