@@ -1,0 +1,39 @@
+{
+  "method": "terminal.openAddress",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.openAddress` parameters.",
+    "properties": {
+      "url": {
+        "description": "An `http` or `https` address with a host: 1 to `limits.maxTerminalAddressChars` characters, no control\ncharacter and no space.",
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "title": "TerminalOpenAddressParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.openAddress`: the system's default browser was given the address.",
+    "properties": {
+      "opened": {
+        "const": true,
+        "description": "Always true.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "opened"
+    ],
+    "title": "TerminalAddressOpened",
+    "type": "object"
+  },
+  "scope": "terminal-input",
+  "summary": "Opens an `http` or `https` address the person clicked in a session's output in the system's default browser."
+}

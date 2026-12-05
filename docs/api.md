@@ -79,8 +79,10 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxSegmentBytes` | 255 |
 | `maxSymbolItems` | 200 |
 | `maxSymbolNameChars` | 256 |
+| `maxTerminalAddressChars` | 2048 |
 | `maxTerminalColumns` | 500 |
 | `maxTerminalInputBytes` | 65536 |
+| `maxTerminalPathChars` | 1024 |
 | `maxTerminalRows` | 300 |
 | `maxTerminalSessions` | 20 |
 | `maxTerminalViewers` | 8 |
@@ -101,6 +103,7 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `terminalCallsPerSecond` | 2000 |
 | `terminalCreditBytes` | 262144 |
 | `terminalFrameBytes` | 65536 |
+| `terminalResolvesPerSecond` | 20 |
 | `terminalRingBytes` | 4194304 |
 | `writesPerSecond` | 10 |
 
@@ -314,12 +317,15 @@ The companion keeps terminal sessions of its own: a session of the page (`origin
 | `terminal.ack` | `terminal-not-allowed` | yes | yes |
 | `terminal.input`, `terminal.resize`, `terminal.end` | `terminal-not-allowed` | `terminal-not-allowed` | yes, the page's sessions only (`session-read-only` for the person's) |
 | `terminal.setPosition` | yes | yes | yes |
+| `terminal.resolvePath`, `terminal.openPath`, `terminal.openAddress` | `terminal-not-allowed` | `terminal-not-allowed` | yes |
 
 **Output.** `terminal.attach` streams a `start` frame (the attachment's id, where its output starts, the size, `input`, `lead`), then `output` frames of base64 bytes from `offset`, each at most `limits.terminalFrameBytes` before base64; small pieces that come within a few milliseconds go as one frame. The companion keeps the last `limits.terminalRingBytes` of a session's output: `from` older than that starts at the oldest kept, with `truncated: true`; no `from`, the same without it; beyond the end, `invalid-params`. An attachment is sent at most `limits.terminalCreditBytes` ahead of what it acknowledged with `terminal.ack`; while every attachment's credit is used up, the companion stops reading the program, which then waits on its own writes. An attachment that holds the program up for more than ten seconds is told `lagging` and no longer waited for; output it missed is a `skip` frame (reset the screen, go on from `to`). The stream ends with the result `{reason, code}`: `exited` (the program exited), `ended` (the session was ended), `position` (the position became `off`), `dropped` (the companion dropped the exited session); a `cancel` ends it with `cancelled`, and a closed connection the same.
 
 **Input and size.** `terminal.input` takes base64 of 1 to `limits.maxTerminalInputBytes` bytes; the attachment that typed last leads the size: `terminal.resize` from another one answers `applied: false`. Columns are 2 to `limits.maxTerminalColumns`, rows 1 to `limits.maxTerminalRows` (`invalid-params`). At most `limits.maxTerminalSessions` sessions run at once and at most `limits.maxTerminalViewers` attachments of one session (`too-many-sessions`). Every terminal method counts against `limits.terminalCallsPerSecond`, apart from the reads.
 
 **Told and journaled.** `terminal.changed` goes to every connection when the position changes or a session starts or ends. The journal records each opening, each end of a stream, each end of a session, each change of the position and every refusal — never a byte of input or output, a title, a program or a path; a successful `terminal.state`, `terminal.ack`, `terminal.input` or `terminal.resize` leaves no line. The pause of writing does not touch the terminal.
+
+**Links in the output.** The page finds paths and addresses in a session's output itself; at `allow` the companion checks a path and opens what the person clicked — no more than the person's shell can, and never at `watch`. The page sends the text it read on the screen: 1 to `limits.maxTerminalPathChars` characters, no control character (`invalid-params` with `field: text`), an absolute path, `~/…` (the home folder of the companion's sessions) or a path relative to the folder of the session's program in front (the person's sessions have none: `no-directory`), then perhaps a line and column, `:12`, `:12:5`, `(12)` or `(12,5)`, counted from 1. `terminal.resolvePath` answers whether it is a file or a folder, the line and column, and the added project and path inside it (null outside the projects and inside `.git`) — never an absolute path; it counts against `limits.terminalResolvesPerSecond` on top of the terminal's own budget, and its answers leave no line in the journal. `terminal.openPath` resolves the text again: `editor` makes an opening for a page of the connection's extension (`openFile.claim` takes its token; no `open.requested`, no browser started) — a file of an added project as that project's file at the line and column, another file as an open file of its own, read-only, `via: terminal-page`, except a secret place or a file that runs by itself (`not-found`, the answer of a missing file); `reveal` shows the path in the system's file manager (`reveal-unavailable`); `system` hands a file to the system's default program for its type — the system decides what runs, the person chose it in the page's settings — under the same two refusals, for a file of a project too (`.git` runs by itself), and the file does not become an open file (`open-unavailable`). A folder is always shown as with `reveal`. `terminal.openAddress` opens an `http` or `https` address with a host, 1 to `limits.maxTerminalAddressChars` characters without a space or a control character (every other scheme: `invalid-params` with `field: url`), in the system's default browser (`browser-unavailable`); the companion never fetches it. The openings of both methods count together against `limits.opensPerTenSeconds`, apart from a person's openings and the links' (`rate-limited`). The journal records each opening with what it did, whether it was a file or a folder and whether it was in a project, and an address's scheme — never a path, an address or a host.
 
 ## Methods
 
@@ -409,6 +415,9 @@ The companion keeps terminal sessions of its own: a session of the page (`origin
 | `terminal.input` | terminal (allow) | Types into a page's session through an attachment, which becomes the lead. |
 | `terminal.resize` | terminal (allow) | A new size from an attachment: applied when it is the lead. |
 | `terminal.end` | terminal (allow) | Ends a page's session: a hang-up, then a kill if its program is still there; an exited one's record goes. |
+| `terminal.resolvePath` | terminal (allow) | Whether a path the page read in a session's output is there: a file or a folder, the line and column it named, and the added project it is in; never an absolute path. A relative path starts where the session's program in front is. |
+| `terminal.openPath` | terminal (allow) | Opens a path the person clicked in a session's output: a file in the page's editor (outside the projects read-only), the path in the system's file manager, or a file with the system's default program for its type. |
+| `terminal.openAddress` | terminal (allow) | Opens an `http` or `https` address the person clicked in a session's output in the system's default browser. |
 
 A method not in this table is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
 
@@ -493,4 +502,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `session-read-only` | `{session}` | this version | The session was started in a terminal with `devtab run`: the page may watch it, not type into, resize or end it. |
 | `too-many-sessions` | `{limit}` | this version | As many terminal sessions (or views of one session) as the companion allows are open. |
 | `pty-failed` | `{reason}` | this version | The pseudo-terminal could not be opened (`open`) or the shell could not start (`spawn`). |
+| `reveal-unavailable` | `{reason}` | this version | `terminal.openPath` could not show the path in the system's file manager: `reason` is `no-file-manager` (none found: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start). |
+| `browser-unavailable` | `{reason}` | this version | `terminal.openAddress` could not open the address in the system's default browser: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start). |
+| `open-unavailable` | `{reason}` | this version | `terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type, on Windows) or `failed` (it did not start). |
 | `internal` | `—` | this version | Anything else; details go to the supervisor's debug log only. |

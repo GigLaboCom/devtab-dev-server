@@ -29,6 +29,10 @@ use crate::methods::{
     TerminalPositionSet, TerminalResizeParams, TerminalResized, TerminalSessionEnded,
     TerminalSetPositionParams, TerminalState, TreeList, UndoParams, UndoneCommit, Written,
 };
+use crate::methods::{
+    TerminalAddressOpened, TerminalOpenAddressParams, TerminalOpenPathParams, TerminalPathOpened,
+    TerminalPathResolved, TerminalResolvePathParams,
+};
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
 };
@@ -835,6 +839,35 @@ pub const METHODS: &[MethodInfo] = &[
                   record goes.",
         params: || schema_for!(TerminalEndParams),
         result: || schema_for!(TerminalSessionEnded),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.resolvePath",
+        scope: Scope::TerminalInput,
+        summary: "Whether a path the page read in a session's output is there: a file or a folder, the line and column \
+                  it named, and the added project it is in; never an absolute path. A relative path starts where the \
+                  session's program in front is.",
+        params: || schema_for!(TerminalResolvePathParams),
+        result: || schema_for!(TerminalPathResolved),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.openPath",
+        scope: Scope::TerminalInput,
+        summary: "Opens a path the person clicked in a session's output: a file in the page's editor (outside the \
+                  projects read-only), the path in the system's file manager, or a file with the system's default \
+                  program for its type.",
+        params: || schema_for!(TerminalOpenPathParams),
+        result: || schema_for!(TerminalPathOpened),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.openAddress",
+        scope: Scope::TerminalInput,
+        summary: "Opens an `http` or `https` address the person clicked in a session's output in the system's \
+                  default browser.",
+        params: || schema_for!(TerminalOpenAddressParams),
+        result: || schema_for!(TerminalAddressOpened),
         stream: None,
     },
 ];
@@ -1779,7 +1812,9 @@ fn terminal_section(s: &mut String) {
          | `terminal.ack` | `terminal-not-allowed` | yes | yes |\n\
          | `terminal.input`, `terminal.resize`, `terminal.end` | `terminal-not-allowed` | `terminal-not-allowed` | \
          yes, the page's sessions only (`session-read-only` for the person's) |\n\
-         | `terminal.setPosition` | yes | yes | yes |\n\n\
+         | `terminal.setPosition` | yes | yes | yes |\n\
+         | `terminal.resolvePath`, `terminal.openPath`, `terminal.openAddress` | `terminal-not-allowed` | \
+         `terminal-not-allowed` | yes |\n\n\
          **Output.** `terminal.attach` streams a `start` frame (the attachment's id, where its output starts, the \
          size, `input`, `lead`), then `output` frames of base64 bytes from `offset`, each at most \
          `limits.terminalFrameBytes` before base64; small pieces that come within a few milliseconds go as one frame. \
@@ -1802,7 +1837,31 @@ fn terminal_section(s: &mut String) {
          starts or ends. The journal records each opening, each end of a stream, each end of a session, each change \
          of the position and every refusal — never a byte of input or output, a title, a program or a path; a \
          successful `terminal.state`, `terminal.ack`, `terminal.input` or `terminal.resize` leaves no line. The pause \
-         of writing does not touch the terminal.\n\n",
+         of writing does not touch the terminal.\n\n\
+         **Links in the output.** The page finds paths and addresses in a session's output itself; at `allow` the \
+         companion checks a path and opens what the person clicked — no more than the person's shell can, and never \
+         at `watch`. The page sends the text it read on the screen: 1 to `limits.maxTerminalPathChars` characters, \
+         no control character (`invalid-params` with `field: text`), an absolute path, `~/…` (the home folder of \
+         the companion's sessions) or a path relative to the folder of the session's program in front (the person's \
+         sessions have none: `no-directory`), then perhaps a line and column, `:12`, `:12:5`, `(12)` or `(12,5)`, \
+         counted from 1. `terminal.resolvePath` answers whether it is a file or a folder, the line and column, and \
+         the added project and path inside it (null outside the projects and inside `.git`) — never an absolute \
+         path; it counts against `limits.terminalResolvesPerSecond` on top of the terminal's own budget, and its \
+         answers leave no line in the journal. `terminal.openPath` resolves the text again: `editor` makes an \
+         opening for a page of the connection's extension (`openFile.claim` takes its token; no `open.requested`, \
+         no browser started) — a file of an added project as that project's file at the line and column, another \
+         file as an open file of its own, read-only, `via: terminal-page`, except a secret place or a file that runs \
+         by itself (`not-found`, the answer of a missing file); `reveal` shows the path in the system's file manager \
+         (`reveal-unavailable`); `system` hands a file to the system's default program for its type — the system \
+         decides what runs, the person chose it in the page's settings — under the same two refusals, for a file of \
+         a project too (`.git` runs by itself), and the file does not become an open file (`open-unavailable`). A \
+         folder is always shown as with `reveal`. `terminal.openAddress` opens an `http` or `https` address with a \
+         host, 1 to `limits.maxTerminalAddressChars` characters without a space or a control character (every other \
+         scheme: `invalid-params` with `field: url`), in the system's default browser (`browser-unavailable`); the \
+         companion never fetches it. The openings of both methods count together against \
+         `limits.opensPerTenSeconds`, apart from a person's openings and the links' (`rate-limited`). The journal \
+         records each opening with what it did, whether it was a file or a folder and whether it was in a project, \
+         and an address's scheme — never a path, an address or a host.\n\n",
     );
 }
 

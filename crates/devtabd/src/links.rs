@@ -17,6 +17,8 @@
 //!   at a time, at most `limits.maxPendingOpens` openings waiting.
 //!
 //! Nothing in a link runs anything: it names a file and a place in it, and the supervisor builds everything else.
+//! A link still runs nothing; a click in the terminal at `allow` may, by the person's setting (`terminal.openPath`
+//! with `system`: the system's default program for the file's type).
 
 use crate::confirm::render::{self, Subject};
 use crate::confirm::{Asked, Origin, Outcome, Request};
@@ -96,7 +98,7 @@ impl Supervisor {
         }
         let now = self.clock.now_ms();
         self.prune_open_files();
-        self.room_for_an_opening(now, true)
+        self.room_for_an_opening(now, crate::open_files::Counted::Link, true)
             .map_err(|e| refused(e.code.as_str(), e.message, "flow"))?;
         let home = devtab_companion_api::platform::canonicalize(&self.layout.home)
             .unwrap_or(self.layout.home.clone());

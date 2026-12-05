@@ -72,8 +72,10 @@
         "maxSegmentBytes": 255,
         "maxSymbolItems": 200,
         "maxSymbolNameChars": 256,
+        "maxTerminalAddressChars": 2048,
         "maxTerminalColumns": 500,
         "maxTerminalInputBytes": 65536,
+        "maxTerminalPathChars": 1024,
         "maxTerminalRows": 300,
         "maxTerminalSessions": 20,
         "maxTerminalViewers": 8,
@@ -94,6 +96,7 @@
         "terminalCallsPerSecond": 2000,
         "terminalCreditBytes": 262144,
         "terminalFrameBytes": 65536,
+        "terminalResolvesPerSecond": 20,
         "terminalRingBytes": 4194304,
         "writesPerSecond": 1000
       },
@@ -179,7 +182,10 @@
         "terminal.ack",
         "terminal.input",
         "terminal.resize",
-        "terminal.end"
+        "terminal.end",
+        "terminal.resolvePath",
+        "terminal.openPath",
+        "terminal.openAddress"
       ],
       "platform": "macos",
       "server": "0.1.44",
@@ -260,8 +266,10 @@
         "maxSegmentBytes": 255,
         "maxSymbolItems": 200,
         "maxSymbolNameChars": 256,
+        "maxTerminalAddressChars": 2048,
         "maxTerminalColumns": 500,
         "maxTerminalInputBytes": 65536,
+        "maxTerminalPathChars": 1024,
         "maxTerminalRows": 300,
         "maxTerminalSessions": 20,
         "maxTerminalViewers": 8,
@@ -282,6 +290,7 @@
         "terminalCallsPerSecond": 2000,
         "terminalCreditBytes": 262144,
         "terminalFrameBytes": 65536,
+        "terminalResolvesPerSecond": 20,
         "terminalRingBytes": 4194304,
         "writesPerSecond": 1000
       },
@@ -367,7 +376,10 @@
         "terminal.ack",
         "terminal.input",
         "terminal.resize",
-        "terminal.end"
+        "terminal.end",
+        "terminal.resolvePath",
+        "terminal.openPath",
+        "terminal.openAddress"
       ],
       "platform": "macos",
       "server": "0.1.44",
@@ -487,8 +499,10 @@
         "maxSegmentBytes": 255,
         "maxSymbolItems": 200,
         "maxSymbolNameChars": 256,
+        "maxTerminalAddressChars": 2048,
         "maxTerminalColumns": 500,
         "maxTerminalInputBytes": 65536,
+        "maxTerminalPathChars": 1024,
         "maxTerminalRows": 300,
         "maxTerminalSessions": 20,
         "maxTerminalViewers": 8,
@@ -509,6 +523,7 @@
         "terminalCallsPerSecond": 2000,
         "terminalCreditBytes": 262144,
         "terminalFrameBytes": 65536,
+        "terminalResolvesPerSecond": 20,
         "terminalRingBytes": 4194304,
         "writesPerSecond": 1000
       },
@@ -594,7 +609,10 @@
         "terminal.ack",
         "terminal.input",
         "terminal.resize",
-        "terminal.end"
+        "terminal.end",
+        "terminal.resolvePath",
+        "terminal.openPath",
+        "terminal.openAddress"
       ],
       "platform": "macos",
       "server": "0.1.44",

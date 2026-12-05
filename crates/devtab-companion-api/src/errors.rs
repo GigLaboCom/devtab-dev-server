@@ -130,6 +130,9 @@ error_codes! {
     SessionReadOnly = "session-read-only", "{session}", "terminal", "The session was started in a terminal with `devtab run`: the page may watch it, not type into, resize or end it.";
     TooManySessions = "too-many-sessions", "{limit}", "terminal", "As many terminal sessions (or views of one session) as the companion allows are open.";
     PtyFailed = "pty-failed", "{reason}", "terminal", "The pseudo-terminal could not be opened (`open`) or the shell could not start (`spawn`).";
+    RevealUnavailable = "reveal-unavailable", "{reason}", "terminal", "`terminal.openPath` could not show the path in the system's file manager: `reason` is `no-file-manager` (none found: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).";
+    BrowserUnavailable = "browser-unavailable", "{reason}", "terminal", "`terminal.openAddress` could not open the address in the system's default browser: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).";
+    OpenUnavailable = "open-unavailable", "{reason}", "terminal", "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type, on Windows) or `failed` (it did not start).";
     Internal = "internal", "—", "read", "Anything else; details go to the supervisor's debug log only.";
 }
 

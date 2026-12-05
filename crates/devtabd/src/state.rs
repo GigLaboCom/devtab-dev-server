@@ -63,6 +63,11 @@ pub struct Supervisor {
     pub writes: RateLimiter,
     /// The terminal's methods (`terminal.*`), apart from the reads (`limits.terminalCallsPerSecond`).
     pub terminal_calls: RateLimiter,
+    /// `terminal.resolvePath`, on top of the terminal's own budget (`limits.terminalResolvesPerSecond`).
+    pub terminal_resolves: RateLimiter,
+    /// What a click in a terminal's output is handed to: the system's file manager, default browser and default
+    /// program (`sys::SystemOpener`); a recording one in tests.
+    opener: Mutex<Arc<dyn crate::sys::Opener>>,
     /// Held while `terminal.changed` is worked out and sent, so that the connections get the states in order.
     terminal_told: Mutex<()>,
     /// One write at a time: the check of a file and the server's write of it are not interleaved with another
@@ -180,6 +185,23 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The intake of the page's diagnostics (`log.write`), which writes the projects' roots as their ids.
+fn browser_intake(layout: &Layout, config: &Config) -> devtab_log::browser::Intake {
+    let intake = devtab_log::browser::Intake::new(
+        &layout.logs(),
+        crate::logging::opener(),
+        devtab_log::redact::Home::new(&layout.home),
+    );
+    intake.set_projects(
+        config
+            .projects
+            .iter()
+            .map(|p| (p.root.to_string_lossy().into_owned(), p.id.clone()))
+            .collect(),
+    );
+    intake
+}
+
 impl Supervisor {
     pub fn new(
         layout: Layout,
@@ -202,6 +224,8 @@ impl Supervisor {
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone(), &limits),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
+            terminal_resolves: RateLimiter::new(limits.terminal_resolves_per_second, clock.clone()),
+            opener: Mutex::new(Arc::new(crate::sys::SystemOpener)),
             terminal_told: Mutex::new(()),
             open_files,
             scratches: crate::scratches::Scratches::at(
@@ -228,21 +252,7 @@ impl Supervisor {
             integration_system: Mutex::new(Arc::new(crate::integration::RealIntegration {
                 home: layout.home.clone(),
             })),
-            browser_log: {
-                let intake = devtab_log::browser::Intake::new(
-                    &layout.logs(),
-                    crate::logging::opener(),
-                    devtab_log::redact::Home::new(&layout.home),
-                );
-                intake.set_projects(
-                    config
-                        .projects
-                        .iter()
-                        .map(|p| (p.root.to_string_lossy().into_owned(), p.id.clone()))
-                        .collect(),
-                );
-                intake
-            },
+            browser_log: browser_intake(&layout, &config),
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
             completions: RateLimiter::new(limits.completions_per_second, clock.clone()),
@@ -595,6 +605,15 @@ impl Supervisor {
     /// Replaces it (tests: a scripted one; a test build has no system Trash to start with, `sys::trash`).
     pub fn set_trash(&self, trash: Option<Arc<dyn crate::sys::Trash>>) {
         *lock(&self.trash) = trash;
+    }
+
+    /// What a click in a terminal's output is handed to (a test's records what it was given and opens nothing).
+    pub fn set_opener(&self, opener: Arc<dyn crate::sys::Opener>) {
+        *lock(&self.opener) = opener;
+    }
+
+    pub fn opener(&self) -> Arc<dyn crate::sys::Opener> {
+        lock(&self.opener).clone()
     }
 
     /// `companion.state.deletePolicy`: `trash` when there is a Trash to delete to (`delete = "trash"` is the only

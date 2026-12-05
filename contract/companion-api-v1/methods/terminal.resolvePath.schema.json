@@ -1,0 +1,149 @@
+{
+  "method": "terminal.resolvePath",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.resolvePath` parameters: a session and the text the page read under the pointer.",
+    "properties": {
+      "session": {
+        "type": "string"
+      },
+      "text": {
+        "description": "1 to `limits.maxTerminalPathChars` characters, no control character: an absolute path, `~/…` (the home folder\nof the companion's sessions) or a path relative to the folder of the program in front of the session; after\nit a line and column may follow — `:12`, `:12:5`, `(12)`, `(12,5)`, counted from 1.",
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "session",
+      "text"
+    ],
+    "title": "TerminalResolvePathParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "TerminalPathFound": {
+        "additionalProperties": false,
+        "description": "A path that is there: a file or a folder.",
+        "properties": {
+          "column": {
+            "description": "The column the text named, counted from 1.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "found": {
+            "const": true,
+            "description": "Always true.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/$defs/TerminalPathKind"
+          },
+          "line": {
+            "description": "The line the text named, counted from 1.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TerminalPathPlace"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The added project the path is in, and the path inside it; null outside the projects and inside `.git`."
+          }
+        },
+        "required": [
+          "found",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "TerminalPathKind": {
+        "description": "What a path names.",
+        "enum": [
+          "file",
+          "folder"
+        ],
+        "type": "string"
+      },
+      "TerminalPathMissing": {
+        "additionalProperties": false,
+        "description": "A path that is not there, or cannot be told.",
+        "properties": {
+          "found": {
+            "const": false,
+            "description": "Always false.",
+            "type": "boolean"
+          },
+          "reason": {
+            "$ref": "#/$defs/TerminalPathMissingReason"
+          }
+        },
+        "required": [
+          "found",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "TerminalPathMissingReason": {
+        "description": "Why a path was not found.",
+        "oneOf": [
+          {
+            "const": "missing",
+            "description": "No file or folder there (a device or a socket counts as none).",
+            "type": "string"
+          },
+          {
+            "const": "no-directory",
+            "description": "A relative path, and the companion cannot tell the folder it starts in: the session is the person's (`devtab\nrun`), or the folder of its program in front cannot be read.",
+            "type": "string"
+          }
+        ]
+      },
+      "TerminalPathPlace": {
+        "additionalProperties": false,
+        "description": "Where a path is: an added project and the path inside it.",
+        "properties": {
+          "path": {
+            "description": "The path inside the project (`\"\"` for its root).",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "$ref": "#/$defs/TerminalPathFound"
+      },
+      {
+        "$ref": "#/$defs/TerminalPathMissing"
+      }
+    ],
+    "description": "`terminal.resolvePath`: whether the path is there. Never an absolute path.",
+    "title": "TerminalPathResolved"
+  },
+  "scope": "terminal-input",
+  "summary": "Whether a path the page read in a session's output is there: a file or a folder, the line and column it named, and the added project it is in; never an absolute path. A relative path starts where the session's program in front is."
+}

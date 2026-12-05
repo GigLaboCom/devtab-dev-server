@@ -643,6 +643,24 @@ pub const METHODS: &[MethodRule] = &[
         terminal::resize,
     ),
     row("terminal.end", Scope::TerminalInput, &[], terminal::end),
+    row(
+        "terminal.resolvePath",
+        Scope::TerminalInput,
+        &[],
+        terminal::resolve_path,
+    ),
+    row(
+        "terminal.openPath",
+        Scope::TerminalInput,
+        &[],
+        terminal::open_path,
+    ),
+    row(
+        "terminal.openAddress",
+        Scope::TerminalInput,
+        &[],
+        terminal::open_address,
+    ),
 ];
 
 /// The methods that write — project files, the companion's own git, a restore from history, open files, scratches. While
@@ -693,11 +711,23 @@ pub const TERMINAL: &[&str] = &[
     "terminal.input",
     "terminal.resize",
     "terminal.end",
+    "terminal.resolvePath",
+    "terminal.openPath",
+    "terminal.openAddress",
 ];
 
 /// Whether a method takes its token from the terminal's budget.
 pub fn terminal_budget(name: &str) -> bool {
     TERMINAL.contains(&name)
+}
+
+/// The methods counted against `limits.terminalResolvesPerSecond` as well, on top of the terminal's budget: the
+/// page asks whether a path is there while the pointer rests on it with the modifier held.
+pub const RESOLVES: &[&str] = &["terminal.resolvePath"];
+
+/// Whether a method takes a token of the resolves' budget too.
+pub fn resolve_budget(name: &str) -> bool {
+    RESOLVES.contains(&name)
 }
 
 /// The methods the journal of actions never records, whatever the outcome: the page's diagnostics, which would
@@ -1059,8 +1089,20 @@ mod tests {
             "terminal.input",
             "terminal.resize",
             "terminal.end",
+            "terminal.resolvePath",
+            "terminal.openPath",
+            "terminal.openAddress",
         ] {
             assert_eq!(scope(name), Scope::TerminalInput, "{name}");
+        }
+        // Only the question whether a path is there has a budget of its own besides.
+        for r in METHODS {
+            assert_eq!(
+                resolve_budget(r.name),
+                r.name == "terminal.resolvePath",
+                "{}",
+                r.name
+            );
         }
         // No other method takes a terminal scope.
         for r in METHODS.iter().filter(|r| !r.name.starts_with("terminal.")) {
