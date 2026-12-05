@@ -1171,6 +1171,11 @@ impl Page {
         serde_json::from_slice(&bytes).unwrap()
     }
 
+    /// The next frame as it was sent.
+    pub fn recv_raw(&self) -> Vec<u8> {
+        self.out.recv_timeout(PATIENCE).expect("a frame")
+    }
+
     /// One call's final frame; events that came meanwhile are dropped.
     pub fn call(&self, method: &str, params: Value) -> ServerFrame {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
@@ -1447,4 +1452,63 @@ pub fn hostile(dir: &Path, root: &Path, marks: &Path) {
         root,
         &["update-ref", "refs/remotes/origin/main", parent.trim()],
     );
+}
+
+/// A PNG of `width` × `height` RGBA pixels made here (nothing read from outside the test): each pixel `[x, y, seed,
+/// 255]`, the image data in stored (uncompressed) deflate blocks, every checksum right.
+pub fn png(width: u32, height: u32, seed: u8) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+        out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(data);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for y in 0..height {
+        raw.push(0); // no filter
+        for x in 0..width {
+            let low = |n: u32| n.to_le_bytes()[0];
+            raw.extend_from_slice(&[low(x), low(y), seed, 255]);
+        }
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let mut pieces = raw.chunks(65_535).peekable();
+    while let Some(piece) = pieces.next() {
+        zlib.push(u8::from(pieces.peek().is_none()));
+        let len = u16::try_from(piece.len()).unwrap();
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(piece);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = Vec::new();
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]); // 8 bits, RGBA, deflate, adaptive filters, no interlace
+    chunk(&mut out, *b"IHDR", &header);
+    chunk(&mut out, *b"IDAT", &zlib);
+    chunk(&mut out, *b"IEND", &[]);
+    out
 }
