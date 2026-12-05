@@ -9384,6 +9384,8 @@ mod terminal {
         set(&h, TerminalPosition::Allow);
         h.result("terminal.end", json!({"session": session}));
         assert_eq!(h.code("terminal.notify", params(&session)), "ok");
+        h.clock.advance(devtabd::terminal::EXITED_KEEP_MS + 1);
+        assert_eq!(h.code("terminal.notify", params(&session)), "session-gone");
         let outcomes: Vec<String> = journaled(&h, "terminal.notify")
             .iter()
             .map(|l| l["outcome"].as_str().unwrap().to_owned())
@@ -9402,6 +9404,7 @@ mod terminal {
                 "invalid-params",
                 "session-gone",
                 "ok",
+                "session-gone",
             ]
         );
     }
