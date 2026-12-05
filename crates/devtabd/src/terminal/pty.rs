@@ -85,7 +85,6 @@ impl PtyHost for PortablePtyHost {
         let writer = pair.master.take_writer().map_err(|_| PtyStage::Open)?;
         Ok(Box::new(PortablePty {
             pid: child.process_id(),
-            #[cfg(windows)]
             killer: Mutex::new(child.clone_killer()),
             child: Mutex::new(Some(child)),
             master: Mutex::new(pair.master),
@@ -101,7 +100,6 @@ struct PortablePty {
     reader: Mutex<Box<dyn Read + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     child: Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>,
-    #[cfg(windows)]
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
     pid: Option<u32>,
     /// Set once the program was waited for: its pid may belong to another process from then on.
@@ -157,6 +155,11 @@ impl Pty for PortablePty {
     }
 
     fn hang_up(&self) {
+        // The program itself too: right after the start it may not have made its own group yet.
+        #[cfg(unix)]
+        if !self.reaped.load(Ordering::SeqCst) {
+            let _ = lock(&self.killer).kill();
+        }
         #[cfg(unix)]
         for group in self.groups() {
             crate::sys::hangup_group(group);
@@ -167,6 +170,12 @@ impl Pty for PortablePty {
     }
 
     fn kill(&self) {
+        #[cfg(unix)]
+        if !self.reaped.load(Ordering::SeqCst)
+            && let Some(pid) = self.pid.and_then(|p| i32::try_from(p).ok())
+        {
+            crate::sys::kill_process(pid);
+        }
         #[cfg(unix)]
         for group in self.groups() {
             crate::sys::kill_group(group);
