@@ -135,6 +135,14 @@ fn terminal_set(position: TerminalPosition) -> AdminRequest {
     }
 }
 
+/// `devtab terminal lost-after <after>`, with the menu bar's word as in [`terminal_set`].
+fn terminal_lost_after(after: devtab_companion_api::admin::LostAfter) -> AdminRequest {
+    AdminRequest::TerminalLostAfter {
+        after: after.word().to_owned(),
+        via: Some("menu-bar".into()),
+    }
+}
+
 /// Does a choice the supervisor carries out, as `devtab` would; what went wrong becomes a notification.
 pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
     let request = match action {
@@ -149,6 +157,12 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
             page: true,
             without_view: false,
         },
+        Action::TerminalEndWithoutView => AdminRequest::TerminalEnd {
+            session: None,
+            page: false,
+            without_view: true,
+        },
+        Action::TerminalLostAfter(after) => terminal_lost_after(after),
         Action::Quit => AdminRequest::Stop,
         // The program's own (Open File… asks the system's window first and sends `Job::Open`; New Scratch… asks its
         // own window for the language and sends `Job::NewScratch`); never sent here.
@@ -156,7 +170,8 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         | Action::NewScratch
         | Action::OpenLogs
         | Action::About
-        | Action::Settings => return,
+        | Action::Settings
+        | Action::TerminalLostAfterMenu => return,
     };
     match client::ask(layout, &request) {
         Ok(_) => {}
@@ -372,16 +387,25 @@ mod tests {
         let home = std::env::temp_dir().join(format!("dtmb-terminal-{}", std::process::id()));
         let layout = Layout::for_home(&home);
         let shared = Mutex::new(Shared::default());
+        assert_eq!(
+            serde_json::to_value(terminal_lost_after(
+                devtab_companion_api::admin::LostAfter::Hours8
+            ))
+            .unwrap(),
+            serde_json::json!({"command": "terminal-lost-after", "after": "8h", "via": "menu-bar"})
+        );
         for action in [
             Action::TerminalAllow,
             Action::TerminalWatch,
             Action::TerminalOff,
             Action::TerminalEndPage,
+            Action::TerminalEndWithoutView,
+            Action::TerminalLostAfter(devtab_companion_api::admin::LostAfter::Never),
         ] {
             act(&layout, &shared, action);
         }
         let notices = std::mem::take(&mut lock(&shared).notices);
-        assert_eq!(notices.len(), 4);
+        assert_eq!(notices.len(), 6);
         assert!(notices.iter().all(|n| n.body.contains("`devtab start`")));
     }
 

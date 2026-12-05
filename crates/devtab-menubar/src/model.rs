@@ -1,11 +1,12 @@
 //! What the menu shows, from what the supervisor answered: the lines of state (never a project's name or a path),
 //! whether the icon is lit, which of "Pause Writing" and "Resume Writing" is offered, the terminal's line and the
-//! positions it can be moved to (each item a `devtab terminal` command). Words only, no system calls,
+//! positions it can be moved to, the end of its sessions and the submenu of sessions without a view (each item a
+//! `devtab terminal` command). Words only, no system calls,
 //! so that it is tested on its own. "Open File…", "New Scratch" and "Settings…" are only in the menu of the GPUI
 //! implementation, the one with windows and shortcuts (D57, D58); the alternative (`appkit`) one shows the menu it
 //! always had.
 
-use devtab_companion_api::admin::{MenuBarState, TerminalLine, TerminalPosition};
+use devtab_companion_api::admin::{LostAfter, MenuBarState, TerminalLine, TerminalPosition};
 
 /// What the last asking found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +40,12 @@ pub enum Action {
     TerminalOff,
     /// `devtab terminal end --page`.
     TerminalEndPage,
+    /// `devtab terminal end --without-view`.
+    TerminalEndWithoutView,
+    /// The submenu "End Sessions Without a View After": its choices are [`Shown::lost_after`]; never sent.
+    TerminalLostAfterMenu,
+    /// `devtab terminal lost-after <after>`.
+    TerminalLostAfter(LostAfter),
     OpenLogs,
     About,
     Settings,
@@ -47,7 +54,7 @@ pub enum Action {
 
 impl Action {
     /// Every choice.
-    pub const ALL: [Action; 13] = [
+    pub const ALL: [Action; 21] = [
         Action::OpenPage,
         Action::OpenFile,
         Action::NewScratch,
@@ -57,6 +64,14 @@ impl Action {
         Action::TerminalWatch,
         Action::TerminalOff,
         Action::TerminalEndPage,
+        Action::TerminalEndWithoutView,
+        Action::TerminalLostAfterMenu,
+        Action::TerminalLostAfter(LostAfter::Minutes15),
+        Action::TerminalLostAfter(LostAfter::Hour1),
+        Action::TerminalLostAfter(LostAfter::Hours8),
+        Action::TerminalLostAfter(LostAfter::Hours24),
+        Action::TerminalLostAfter(LostAfter::Week1),
+        Action::TerminalLostAfter(LostAfter::Never),
         Action::OpenLogs,
         Action::About,
         Action::Settings,
@@ -75,6 +90,16 @@ impl Action {
             Action::TerminalWatch => "terminal-watch",
             Action::TerminalOff => "terminal-off",
             Action::TerminalEndPage => "terminal-end-page",
+            Action::TerminalEndWithoutView => "terminal-end-without-view",
+            Action::TerminalLostAfterMenu => "terminal-lost-after",
+            Action::TerminalLostAfter(after) => match after {
+                LostAfter::Minutes15 => "terminal-lost-after-15m",
+                LostAfter::Hour1 => "terminal-lost-after-1h",
+                LostAfter::Hours8 => "terminal-lost-after-8h",
+                LostAfter::Hours24 => "terminal-lost-after-24h",
+                LostAfter::Week1 => "terminal-lost-after-1w",
+                LostAfter::Never => "terminal-lost-after-never",
+            },
             Action::OpenLogs => "open-logs",
             Action::About => "about",
             Action::Settings => "settings",
@@ -98,6 +123,9 @@ impl Action {
             Action::TerminalWatch => "Terminal: Watch Only",
             Action::TerminalOff => "Turn the Terminal Off",
             Action::TerminalEndPage => "End Page Sessions",
+            Action::TerminalEndWithoutView => "End Sessions Without a View",
+            Action::TerminalLostAfterMenu => "End Sessions Without a View After",
+            Action::TerminalLostAfter(after) => after.label(),
             Action::OpenLogs => "Open Logs Folder",
             Action::About => "About DevTab.Dev Companion",
             Action::Settings => "Settings…",
@@ -114,7 +142,11 @@ pub struct Shown {
     /// The icon is lit: the supervisor answers. Otherwise it is dimmed.
     pub connected: bool,
     /// The choices, in order, each with whether it can be chosen now; `None` is a separator.
+    /// [`Action::TerminalLostAfterMenu`] is the submenu of [`Shown::lost_after`].
     pub items: Vec<Option<(Action, bool)>>,
+    /// The choices of the submenu "End Sessions Without a View After", each with whether it is the setting now
+    /// (marked); empty without the submenu.
+    pub lost_after: Vec<(Action, bool)>,
     /// The icon's tooltip.
     pub tooltip: String,
 }
@@ -211,8 +243,17 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
         items.push(Some((Action::NewScratch, connected)));
     }
     items.push(Some((pause, connected)));
+    let mut lost_after = Vec::new();
     if let Some(t) = terminal {
         items.extend(terminal_items(t).into_iter().map(Some));
+        // An older supervisor does not say the setting: no submenu.
+        if let Some(now) = t.lost_after {
+            items.push(Some((Action::TerminalLostAfterMenu, true)));
+            lost_after = LostAfter::ALL
+                .into_iter()
+                .map(|a| (Action::TerminalLostAfter(a), a == now))
+                .collect();
+        }
     }
     items.push(Some((Action::OpenLogs, true)));
     items.push(None);
@@ -225,12 +266,14 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
         lines,
         connected,
         items,
+        lost_after,
         tooltip,
     }
 }
 
-/// The terminal's items: the positions it can be moved to (the one it is in is the line of state, not an item), and
-/// "End Page Sessions", there while the terminal is on or the page has sessions, and active only while it has.
+/// The terminal's items: the positions it can be moved to (the one it is in is the line of state, not an item),
+/// "End Page Sessions", there while the terminal is on or the page has sessions, and active only while it has, and
+/// "End Sessions Without a View" the same for the page's sessions that no page shows.
 fn terminal_items(t: &TerminalLine) -> Vec<(Action, bool)> {
     let mut items: Vec<(Action, bool)> = [
         (TerminalPosition::Allow, Action::TerminalAllow),
@@ -243,6 +286,9 @@ fn terminal_items(t: &TerminalLine) -> Vec<(Action, bool)> {
     .collect();
     if t.position != TerminalPosition::Off || t.page_sessions > 0 {
         items.push((Action::TerminalEndPage, t.page_sessions > 0));
+    }
+    if t.position != TerminalPosition::Off || t.without_view > 0 {
+        items.push((Action::TerminalEndWithoutView, t.without_view > 0));
     }
     items
 }
@@ -276,6 +322,25 @@ mod tests {
                 page_sessions,
                 without_view: 0,
                 lost_after: None,
+            }),
+            ..state()
+        }
+    }
+
+    fn with_lost(
+        position: TerminalPosition,
+        sessions: u32,
+        page_sessions: u32,
+        without_view: u32,
+        lost_after: LostAfter,
+    ) -> MenuBarState {
+        MenuBarState {
+            terminal: Some(TerminalLine {
+                position,
+                sessions,
+                page_sessions,
+                without_view,
+                lost_after: Some(lost_after),
             }),
             ..state()
         }
@@ -329,6 +394,91 @@ mod tests {
         );
         assert_eq!(s.lines[2], "1 page connected");
         assert_eq!(s.lines[3], "Terminal: off");
+    }
+
+    #[test]
+    fn menu_lines_of_sessions_without_a_view() {
+        for windows in [false, true] {
+            let s = shown(
+                &Link::Connected(with_lost(
+                    TerminalPosition::Allow,
+                    4,
+                    3,
+                    2,
+                    LostAfter::Hours24,
+                )),
+                0,
+                windows,
+            );
+            assert!(
+                s.lines.contains(
+                    &"Terminal: allowed · 4 sessions (3 from the page) · 2 without a view".into()
+                ),
+                "{:?}",
+                s.lines
+            );
+            let items: Vec<(Action, bool)> = s.items.iter().flatten().copied().collect();
+            assert!(items.contains(&(Action::TerminalEndWithoutView, true)));
+            // The submenu comes right after it, its choice now marked.
+            let at = items
+                .iter()
+                .position(|i| i.0 == Action::TerminalEndWithoutView)
+                .unwrap();
+            assert_eq!(items[at + 1], (Action::TerminalLostAfterMenu, true));
+            assert_eq!(
+                s.lost_after
+                    .iter()
+                    .map(|(a, marked)| (a.label(), *marked))
+                    .collect::<Vec<_>>(),
+                [
+                    ("15 Minutes", false),
+                    ("1 Hour", false),
+                    ("8 Hours", false),
+                    ("24 Hours", true),
+                    ("1 Week", false),
+                    ("Never", false)
+                ]
+            );
+        }
+        // None without a view: the item is there and not active; in `off` with none, not there.
+        let items = |st: MenuBarState| -> Vec<(Action, bool)> {
+            shown(&Link::Connected(st), 0, false)
+                .items
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        assert!(
+            items(with_lost(
+                TerminalPosition::Watch,
+                1,
+                1,
+                0,
+                LostAfter::Never
+            ))
+            .contains(&(Action::TerminalEndWithoutView, false))
+        );
+        let off = items(with_lost(TerminalPosition::Off, 0, 0, 0, LostAfter::Hour1));
+        assert!(!off.iter().any(|i| i.0 == Action::TerminalEndWithoutView));
+        assert!(off.contains(&(Action::TerminalLostAfterMenu, true)));
+        // An older supervisor: no submenu.
+        let older = shown(
+            &Link::Connected(with_terminal(TerminalPosition::Allow, 1, 1)),
+            0,
+            false,
+        );
+        assert!(older.lost_after.is_empty());
+        assert!(
+            !older
+                .items
+                .iter()
+                .flatten()
+                .any(|i| i.0 == Action::TerminalLostAfterMenu)
+        );
+        // Every choice's id leads back to it.
+        for a in Action::ALL {
+            assert_eq!(Action::from_id(a.id()), Some(a), "{}", a.id());
+        }
     }
 
     #[test]
