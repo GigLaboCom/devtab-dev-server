@@ -642,13 +642,13 @@ pub const METHODS: &[MethodRule] = &[
         &[],
         terminal::resize,
     ),
-    row("terminal.end", Scope::TerminalInput, &[], terminal::end),
     row(
         "terminal.notify",
         Scope::TerminalWatch,
         &[],
         terminal::notify,
     ),
+    row("terminal.end", Scope::TerminalInput, &[], terminal::end),
 ];
 
 /// The methods that write — project files, the companion's own git, a restore from history, open files, scratches. While
@@ -698,8 +698,8 @@ pub const TERMINAL: &[&str] = &[
     "terminal.ack",
     "terminal.input",
     "terminal.resize",
-    "terminal.end",
     "terminal.notify",
+    "terminal.end",
 ];
 
 /// Whether a method takes its token from the terminal's budget.

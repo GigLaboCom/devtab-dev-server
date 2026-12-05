@@ -183,8 +183,8 @@
         "terminal.ack",
         "terminal.input",
         "terminal.resize",
-        "terminal.end",
-        "terminal.notify"
+        "terminal.notify",
+        "terminal.end"
       ],
       "platform": "macos",
       "server": "0.1.44",
@@ -376,8 +376,8 @@
         "terminal.ack",
         "terminal.input",
         "terminal.resize",
-        "terminal.end",
-        "terminal.notify"
+        "terminal.notify",
+        "terminal.end"
       ],
       "platform": "macos",
       "server": "0.1.44",
@@ -608,8 +608,8 @@
         "terminal.ack",
         "terminal.input",
         "terminal.resize",
-        "terminal.end",
-        "terminal.notify"
+        "terminal.notify",
+        "terminal.end"
       ],
       "platform": "macos",
       "server": "0.1.44",
