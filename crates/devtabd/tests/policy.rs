@@ -9423,9 +9423,11 @@ mod terminal {
                 Some(json!({"session": "t_aaaaaaaaaa"}))
             )
         );
-        // An ended session the registry still keeps may be told about; one dropped is gone.
+        // An ended session the registry still keeps may be told about; one dropped is gone. The registry counts its
+        // keeping from the program's end, which its own thread records: the clock moves only after it did.
         set(&h, TerminalPosition::Allow);
         h.result("terminal.end", json!({"session": session}));
+        wait_until("exited", || line(&h, &session).state == "exited");
         assert_eq!(h.code("terminal.notify", params(&session)), "ok");
         h.clock.advance(devtabd::terminal::EXITED_KEEP_MS + 1);
         assert_eq!(h.code("terminal.notify", params(&session)), "session-gone");
