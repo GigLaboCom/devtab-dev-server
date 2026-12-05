@@ -818,6 +818,44 @@ pub fn has_child_processes(pid: u32) -> bool {
     !children_of(pid).is_empty()
 }
 
+/// The processes `pid` started that still run (see [`has_child_processes`]): which a terminal test watches end.
+#[cfg(test)]
+pub fn child_processes(pid: u32) -> Vec<u32> {
+    children_of(pid)
+}
+
+/// A process a test watches, held open by a handle of its own so its id cannot go to another process meanwhile.
+#[cfg(test)]
+pub struct WatchedProcess(OwnedHandle);
+
+#[cfg(test)]
+impl WatchedProcess {
+    /// A process that runs now; `None` when it ended already or cannot be opened.
+    pub fn of(pid: u32) -> Option<Self> {
+        use windows_sys::Win32::System::Threading::{PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};
+        open_process(
+            pid,
+            PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+        )
+        .map(Self)
+    }
+
+    /// Whether it ended.
+    pub fn ended(&self) -> bool {
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+        // SAFETY: an open process handle with the right to wait on it; a wait of no time.
+        unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+    }
+
+    /// Ends it, if it still runs: a test leaves no process of its own behind, whatever it found.
+    pub fn end(&self) {
+        use windows_sys::Win32::System::Threading::TerminateProcess;
+        // SAFETY: an open process handle with the right to terminate it.
+        unsafe { TerminateProcess(self.0.as_raw_handle(), 1) };
+    }
+}
+
 /// The system's name in `welcome.platform`.
 pub const PLATFORM: &str = "windows";
 

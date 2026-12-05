@@ -93,6 +93,8 @@ pub use imp::has_child_processes;
 pub use imp::inheritable_pipe;
 #[cfg(unix)]
 pub use imp::kill_process;
+#[cfg(all(test, target_os = "windows"))]
+pub use imp::{WatchedProcess, child_processes};
 
 use std::path::Path;
 use std::sync::Arc;

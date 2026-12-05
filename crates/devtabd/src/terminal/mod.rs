@@ -22,7 +22,6 @@ pub mod shell;
 pub mod switch;
 
 #[cfg(test)]
-#[cfg(unix)]
 mod real_tests;
 #[cfg(test)]
 mod tests;
