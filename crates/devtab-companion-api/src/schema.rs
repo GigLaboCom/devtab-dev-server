@@ -1791,7 +1791,14 @@ fn terminal_section(s: &mut String) {
          told `lagging` and no longer waited for; output it missed is a `skip` frame (reset the screen, go on from \
          `to`). The stream ends with the result `{reason, code}`: `exited` (the program exited), `ended` (the \
          session was ended), `position` (the position became `off`), `dropped` (the companion dropped the exited \
-         session); a `cancel` ends it with `cancelled`, and a closed connection the same.\n\n\
+         session); a `cancel` ends it with `cancelled`, and a closed connection the same. `code` is the exit code: \
+         0 to 255 on macOS and Linux; on Windows the process's exit code as the system gives it, an unsigned 32-bit \
+         number (`0xC000013A`, a console's Ctrl+C, is 3221225786).\n\n\
+         **The cursor's position.** A program's request for the cursor's position (`CSI 6 n`; Windows's pseudo \
+         console sends one first and shows nothing until it is answered) is answered by the page's terminal while an \
+         attachment that can type is there: the request comes in `output` like any byte. While none is, the \
+         companion answers it itself with the first row and column, as tmux does, and takes it out of the output: an \
+         attachment that comes later never gets a request that was answered.\n\n\
          **Input and size.** `terminal.input` takes base64 of 1 to `limits.maxTerminalInputBytes` bytes; the \
          attachment that typed last leads the size: `terminal.resize` from another one answers `applied: false`. \
          Columns are 2 to `limits.maxTerminalColumns`, rows 1 to `limits.maxTerminalRows` (`invalid-params`). At \

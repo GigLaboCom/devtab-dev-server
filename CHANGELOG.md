@@ -721,3 +721,8 @@
   companion's process ends without stopping. A session is busy when its shell runs another program (a child process
   that still runs); its title stays the shell's name. The guide says what differs on Linux and Windows
   ([guide/terminal.md](docs/guide/terminal.md#on-linux-and-windows)).
+- The terminal's sessions answer a program's request for the cursor's position (`CSI 6 n`) themselves while no page
+  that can type shows them, as tmux does, and take it out of the output, so that a page that comes later does not
+  answer it again: Windows's pseudo console asks first and showed nothing of a session no page had attached to yet.
+  An exit code comes whole: on Windows a code above 2147483647 (`0xC000013A` is 3221225786) was no code at all
+  (`terminal.state`, the end of `terminal.attach`, `devtab terminal status`, the journal).
