@@ -660,6 +660,49 @@ fn real_output_and_exit_windows() {
     assert!(out.all().contains("hello"), "{:?}", out.text);
 }
 
+/// No page attached: the companion answers the pseudo console's request for the cursor's position, so what the
+/// program writes comes out (Windows 10 shows nothing before the answer), and a page that attaches later does not get
+/// the request to answer again.
+#[cfg(windows)]
+#[test]
+fn real_output_without_a_viewer_windows() {
+    let home = Home::new("alone");
+    let (terminals, clock) = registry(&home);
+    let id = terminals
+        .open_request(&home.request(&cmd(), &["/d", "/c", "echo hello& exit /b 4"], 80, 24))
+        .unwrap()
+        .session;
+    terminals.wait_state(&id, "exited", |st| matches!(st.life, Life::Exited { .. }));
+    let line = terminals
+        .list()
+        .into_iter()
+        .find(|l| l.session == id)
+        .unwrap();
+    assert_eq!(line.code, Some(4));
+    let att = terminals.attach(&id, None, true).unwrap();
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + PATIENCE;
+    let end = loop {
+        assert!(Instant::now() < deadline, "the output");
+        match att.try_next() {
+            Some(AttachStep::Part(AttachPart::Output { data, .. })) => seen.extend(data),
+            Some(AttachStep::Part(_)) => {}
+            Some(AttachStep::End(end)) => break end,
+            None => clock.advance(COALESCE_MS),
+        }
+    };
+    assert_eq!(
+        end,
+        AttachEnd {
+            reason: EndReason::Exited,
+            code: Some(4)
+        }
+    );
+    let text = String::from_utf8_lossy(&seen);
+    assert!(text.contains("hello"), "{text:?}");
+    assert!(!asks_for_the_cursor(&seen), "{text:?}");
+}
+
 /// An exit code above `i32::MAX` comes whole: `-1073741510` is `0xC000013A` (a console's Ctrl+C) as a signed number,
 /// and the process's exit code, unsigned, is 3221225786.
 #[cfg(windows)]

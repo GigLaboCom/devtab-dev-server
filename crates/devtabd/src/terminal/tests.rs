@@ -176,6 +176,53 @@ fn no_viewer_reads_freely() {
     });
 }
 
+/// The bytes of the next output frame.
+fn output_bytes(step: Option<AttachStep>) -> Vec<u8> {
+    match part(step) {
+        AttachPart::Output { data, .. } => data,
+        other => panic!("output, not {other:?}"),
+    }
+}
+
+#[test]
+fn the_companion_answers_the_cursor_request_while_no_viewer_can_type() {
+    let b = bench();
+    let (id, pty) = b.open();
+    // An attachment that only watches cannot answer: it does not count.
+    let watching = b.terminals.attach(&id, None, false).unwrap();
+    started(&watching);
+    // The request comes cut between two reads.
+    pty.push_output(b"abc\x1b[");
+    b.wait_end(&id, 3);
+    pty.push_output(b"6ndef");
+    b.wait_end(&id, 6);
+    // The next read comes after the answer is written.
+    pty.push_output(b"!");
+    b.wait_end(&id, 7);
+    assert_eq!(pty.input(), session::CURSOR_ANSWER, "answered once");
+    // The output goes on without the request, to a later attachment too: its terminal must not answer again.
+    b.clock.advance(COALESCE_MS);
+    assert_eq!(output_bytes(watching.try_next()), b"abcdef!");
+    let late = b.terminals.attach(&id, None, true).unwrap();
+    started(&late);
+    assert_eq!(output_bytes(late.try_next()), b"abcdef!");
+}
+
+#[test]
+fn a_viewer_that_can_type_answers_the_cursor_request_itself() {
+    let b = bench();
+    let (id, pty) = b.open();
+    let att = b.terminals.attach(&id, None, true).unwrap();
+    started(&att);
+    pty.push_output(b"\x1b[6n");
+    b.wait_end(&id, 4);
+    pty.push_output(b"!");
+    b.wait_end(&id, 5);
+    assert!(pty.input().is_empty(), "the companion stays silent");
+    b.clock.advance(COALESCE_MS);
+    assert_eq!(output_bytes(att.try_next()), b"\x1b[6n!");
+}
+
 #[test]
 fn a_stalled_viewer_lags() {
     let b = bench();
