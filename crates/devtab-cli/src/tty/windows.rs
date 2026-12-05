@@ -108,3 +108,190 @@ pub fn wait(child: &mut dyn portable_pty::Child) -> io::Result<Ended> {
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::io::{Read as _, Write as _};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// The variable that makes [`console_helper`] run.
+    const HELPER: &str = "DEVTAB_TEST_TTY_HELPER";
+    /// A guard against a hang only.
+    const PATIENCE: Duration = Duration::from_secs(120);
+
+    /// The helper of `raw_mode_restores`: in a pseudo console of its own (a console without a window), the modes of
+    /// its input and output before, in and after raw mode, and the console's size; once a line comes, the size again.
+    #[test]
+    #[ignore = "a process of its own for raw_mode_restores, which starts it"]
+    fn console_helper() {
+        if std::env::var_os(HELPER).is_none() {
+            return;
+        }
+        let input = std_handle(STD_INPUT_HANDLE).expect("a console input");
+        let output = std_handle(STD_OUTPUT_HANDLE).expect("a console output");
+        let modes = || (mode_of(input).unwrap(), mode_of(output).unwrap());
+        let before = modes();
+        let raw = Raw::enter().unwrap();
+        let during = modes();
+        drop(raw);
+        let after = modes();
+        let (columns, rows) = size().unwrap();
+        println!(
+            "modes {} {} {} {} {} {} size {columns} {rows} end",
+            before.0, before.1, during.0, during.1, after.0, after.1
+        );
+        std::io::stdout().flush().unwrap();
+        let _ = std::io::stdin().read_line(&mut String::new());
+        let (columns, rows) = size().unwrap();
+        println!("resized {columns} {rows} end");
+        std::io::stdout().flush().unwrap();
+    }
+
+    /// Text without the pseudo console's escape sequences.
+    fn visible(bytes: &[u8]) -> String {
+        let text = String::from_utf8_lossy(bytes);
+        let mut out = String::new();
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            if c != '\u{1b}' {
+                out.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('[') => {
+                    for n in chars.by_ref() {
+                        if ('@'..='~').contains(&n) {
+                            break;
+                        }
+                    }
+                }
+                // To BEL or ESC \.
+                Some(']') => {
+                    let mut last = ' ';
+                    for n in chars.by_ref() {
+                        if n == '\u{7}' || (last == '\u{1b}' && n == '\\') {
+                            break;
+                        }
+                        last = n;
+                    }
+                }
+                _ => {}
+            }
+            out.push(' ');
+        }
+        out
+    }
+
+    /// The numbers between `word` and `end` on the helper's output.
+    fn numbers(text: &str, word: &str) -> Option<Vec<u32>> {
+        let start = text.find(word)? + word.len();
+        let rest = &text[start..];
+        let stop = rest.find("end")?;
+        rest[..stop]
+            .split_whitespace()
+            .filter(|w| *w != "size")
+            .map(|w| w.parse().ok())
+            .collect()
+    }
+
+    #[test]
+    fn the_input_ends_with_ctrl_z_on_a_line_of_its_own() {
+        assert_eq!(end_of_input(None, SUB), b"\x1a\r");
+        assert_eq!(end_of_input(Some(b'\n'), SUB), b"\x1a\r");
+        assert_eq!(end_of_input(Some(b'x'), SUB), b"\r\x1a\r");
+    }
+
+    #[test]
+    fn raw_mode_restores() {
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 30,
+                cols: 160,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        let mut command = CommandBuilder::new(std::env::current_exe().unwrap());
+        command.args([
+            "--exact",
+            "tty::windows::tests::console_helper",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ]);
+        command.env(HELPER, "1");
+        let mut child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut writer = pair.master.take_writer().unwrap();
+        let (tx, chunks) = mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let deadline = Instant::now() + PATIENCE;
+        let mut seen = Vec::new();
+        // Answers the pseudo console's request for the cursor's position, as a terminal does, until `word` comes.
+        let until = |word: &str, seen: &mut Vec<u8>, writer: &mut dyn std::io::Write| loop {
+            if let Some(found) = numbers(&visible(seen), word) {
+                return found;
+            }
+            assert!(Instant::now() < deadline, "{word} in {:?}", visible(seen));
+            if let Ok(chunk) = chunks.recv_timeout(Duration::from_millis(100)) {
+                if chunk.windows(4).any(|w| w == b"\x1b[6n") {
+                    writer.write_all(b"\x1b[1;1R").unwrap();
+                }
+                seen.extend(chunk);
+            }
+        };
+        let found = until("modes", &mut seen, &mut *writer);
+        let [
+            before_in,
+            before_out,
+            during_in,
+            during_out,
+            after_in,
+            after_out,
+            columns,
+            rows,
+        ] = found[..]
+        else {
+            panic!("{found:?}");
+        };
+        assert_eq!(
+            during_in & (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT),
+            0,
+            "raw: no line input, no echo, Ctrl+C to the program"
+        );
+        assert_ne!(
+            during_in & ENABLE_VIRTUAL_TERMINAL_INPUT,
+            0,
+            "keys as sequences"
+        );
+        assert_ne!(during_out & ENABLE_VIRTUAL_TERMINAL_PROCESSING, 0);
+        assert_eq!(
+            (after_in, after_out),
+            (before_in, before_out),
+            "the modes come back"
+        );
+        assert_eq!((columns, rows), (160, 30), "the console's size");
+        pair.master
+            .resize(PtySize {
+                rows: 40,
+                cols: 132,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        writer.write_all(b"\r").unwrap();
+        let resized = until("resized", &mut seen, &mut *writer);
+        assert_eq!(resized, vec![132, 40], "the new size");
+        assert!(child.wait().unwrap().success());
+    }
+}
