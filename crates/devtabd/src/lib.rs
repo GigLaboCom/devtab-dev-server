@@ -42,6 +42,7 @@ pub mod snapshots;
 pub mod sockets;
 pub mod state;
 pub mod sys;
+pub mod terminal;
 pub mod upstream;
 
 use crate::clock::Clock;

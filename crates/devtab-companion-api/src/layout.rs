@@ -126,6 +126,11 @@ impl Layout {
     pub fn pause(&self) -> PathBuf {
         self.root.join("pause.json")
     }
+    /// `terminal.json`: the terminal's position (`devtab terminal`, the menu bar), since when and who set it; absent
+    /// until it is first set (the terminal is then off), 0600.
+    pub fn terminal(&self) -> PathBuf {
+        self.root.join("terminal.json")
+    }
     /// `server-failures.json`: how many times in a row the server inside the supervisor failed and when it last did,
     /// for the pause before the next supervisor starts it; absent until it first fails, 0600.
     pub fn server_failures(&self) -> PathBuf {

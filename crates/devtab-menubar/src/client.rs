@@ -154,6 +154,28 @@ mod tests {
             server.join().unwrap(),
             serde_json::json!({"command": "scratch-new", "open": true, "language": "python"})
         );
+        // A refusal of a choice of the menu (a raise of the terminal from a process the supervisor cannot tell) is
+        // posted as a notification with the supervisor's sentence.
+        std::fs::remove_file(layout.admin_socket()).unwrap();
+        let server = one_answer(
+            &layout,
+            AdminResponse::Error {
+                code: "terminal-unsafe-peer".into(),
+                message: "the companion cannot tell whether this process is sandboxed".into(),
+            },
+        );
+        let shared = std::sync::Mutex::new(crate::worker::Shared::default());
+        crate::worker::act(&layout, &shared, crate::model::Action::TerminalAllow);
+        assert_eq!(
+            server.join().unwrap(),
+            serde_json::json!({"command": "terminal-set", "position": "allow", "via": "menu-bar"})
+        );
+        let notices = std::mem::take(&mut crate::worker::lock(&shared).notices);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(
+            notices[0].body,
+            "the companion cannot tell whether this process is sandboxed"
+        );
         // Out of the folder first: Windows removes no folder that is a process's current one.
         std::env::set_current_dir(std::env::temp_dir()).unwrap();
         let _ = std::fs::remove_dir_all(&home);

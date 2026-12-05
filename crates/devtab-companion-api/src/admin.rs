@@ -111,6 +111,23 @@ pub enum AdminRequest {
     Pause,
     /// Turn writing on again (`devtab resume`); only the command line can.
     Resume,
+    /// The terminal's position and sessions (`devtab terminal status`).
+    TerminalStatus,
+    /// Sets the terminal's position (`devtab terminal off|watch|allow`, the menu bar). Raising it needs a caller the
+    /// system said is not sandboxed. `via` is `menu-bar` from the menu bar program: its own word, not a check (as
+    /// `tty` in `Add` is `devtab`'s), so that the journal and `devtab terminal status` say who set it.
+    TerminalSet {
+        position: TerminalPosition,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
+    /// Ends a session by its id, or every session the page opened (`devtab terminal end <id> | --page`, the menu bar).
+    TerminalEnd {
+        #[serde(default)]
+        session: Option<String>,
+        #[serde(default)]
+        page: bool,
+    },
     /// Open a file for the extension's page (`path` absolute, as typed; the supervisor canonicalises it): writable
     /// unless `read_only` or the rules of places say otherwise; a file inside an added project opens as that
     /// project's file. `line` and `column` are 0-based.
@@ -353,6 +370,9 @@ pub struct Status {
     /// The most detail taken from the page's diagnostics (`log.write`), or `off` (absent: an older supervisor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_log: Option<String>,
+    /// The terminal's position and its sessions, as the menu bar shows them (absent: an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<TerminalLine>,
 }
 
 /// `menu-bar`: what the menu bar program shows. Counts and words only: the menu is on the screen, where a project's
@@ -375,6 +395,10 @@ pub struct MenuBarState {
     /// application bundle, and the supervisor is a bare executable, so the menu bar program posts them.
     #[serde(default)]
     pub notices: Vec<Notice>,
+    /// The terminal's position and how many sessions run (absent: an older supervisor; the menu then has no line
+    /// and no item of the terminal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<TerminalLine>,
 }
 
 /// A message for the person, to post as a system notification.
@@ -407,6 +431,144 @@ pub struct PauseShown {
     /// A problem to tell the person (the pause could not be kept on disk).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+}
+
+/// The terminal's position: the one setting that guards it. The order is the width of the rights:
+/// `Off < Watch < Allow`; a move to a wider one is a raise.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPosition {
+    /// No terminal.
+    Off,
+    /// Watch only: the page shows the sessions the person started in a terminal of their own, and types nothing.
+    Watch,
+    /// The page opens shells and types into them.
+    Allow,
+}
+
+impl TerminalPosition {
+    /// The word of the request and the journal: `off`, `watch`, `allow`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TerminalPosition::Off => "off",
+            TerminalPosition::Watch => "watch",
+            TerminalPosition::Allow => "allow",
+        }
+    }
+
+    /// The words people read: `off`, `watch only`, `allowed`.
+    pub fn words(self) -> &'static str {
+        match self {
+            TerminalPosition::Off => "off",
+            TerminalPosition::Watch => "watch only",
+            TerminalPosition::Allow => "allowed",
+        }
+    }
+}
+
+/// "1 session", "3 sessions".
+pub fn sessions_words(n: u32) -> String {
+    if n == 1 {
+        "1 session".to_owned()
+    } else {
+        format!("{n} sessions")
+    }
+}
+
+/// "Ended 2 sessions the page had opened." (`devtab terminal off`, `devtab terminal end --page`).
+pub fn ended_words(n: u32) -> String {
+    format!("Ended {} the page had opened.", sessions_words(n))
+}
+
+/// The answer of `terminal-status` and `terminal-set`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalShown {
+    pub position: TerminalPosition,
+    /// Milliseconds since the epoch; 0 for the default.
+    pub since_ms: u64,
+    /// Who set it last: `terminal`, `menu-bar`, `page` or `default`.
+    pub by: String,
+    /// Whether this request moved it.
+    pub changed: bool,
+    /// Sessions this change ended.
+    pub ended: u32,
+    pub sessions: Vec<TerminalSessionLine>,
+    /// A problem to tell the person (the position could not be kept on disk).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+impl TerminalShown {
+    /// `devtab terminal status`'s first line, `since` the time it was set as the person reads it ("14:05").
+    pub fn sentence(&self, since: &str) -> String {
+        let words = self.position.words();
+        let by = match self.by.as_str() {
+            "terminal" => "here",
+            "menu-bar" => "from the menu bar",
+            "page" => "by the extension's page",
+            _ => return format!("Terminal: {words} (the default)."),
+        };
+        format!("Terminal: {words} since {since}, set {by}.")
+    }
+}
+
+/// A session of `terminal-status`: never a path or an argument.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalSessionLine {
+    /// `t_` and 10 base32 characters.
+    pub session: String,
+    /// `page` or `terminal`.
+    pub origin: String,
+    /// `running` or `exited`.
+    pub state: String,
+    pub code: Option<i32>,
+    pub title: String,
+    pub columns: u16,
+    pub rows: u16,
+    pub started_ms: u64,
+    pub viewers: u32,
+    pub busy: bool,
+}
+
+/// The answer of `terminal-end`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalEnded {
+    pub ended: u32,
+}
+
+/// The terminal in one line, for the menu bar and `devtab status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalLine {
+    pub position: TerminalPosition,
+    /// Sessions running.
+    pub sessions: u32,
+    /// Of them, the ones the page opened.
+    pub page_sessions: u32,
+}
+
+impl TerminalLine {
+    /// "Terminal: off", "Terminal: watch only · 1 session", "Terminal: allowed · 2 sessions (1 from the page)".
+    pub fn words(&self) -> String {
+        let sessions = match self.sessions {
+            0 => "no sessions".to_owned(),
+            n => sessions_words(n),
+        };
+        match self.position {
+            TerminalPosition::Off => "Terminal: off".to_owned(),
+            TerminalPosition::Watch => format!("Terminal: watch only · {sessions}"),
+            TerminalPosition::Allow if self.page_sessions > 0 => format!(
+                "Terminal: allowed · {sessions} ({} from the page)",
+                self.page_sessions
+            ),
+            TerminalPosition::Allow => format!("Terminal: allowed · {sessions}"),
+        }
+    }
 }
 
 /// One project of `list`.
@@ -1179,5 +1341,99 @@ mod tests {
         let languages: AdminRequest =
             serde_json::from_str(r#"{"command":"scratch-languages"}"#).unwrap();
         assert_eq!(languages, AdminRequest::ScratchLanguages);
+    }
+
+    #[test]
+    fn the_terminal_requests_read_as_devtab_and_the_menu_bar_send_them() {
+        let set: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-set","position":"allow"}"#).unwrap();
+        assert_eq!(
+            set,
+            AdminRequest::TerminalSet {
+                position: TerminalPosition::Allow,
+                via: None
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&set).unwrap(),
+            serde_json::json!({"command": "terminal-set", "position": "allow"})
+        );
+        let from_menu: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-set","position":"off","via":"menu-bar"}"#)
+                .unwrap();
+        assert_eq!(
+            from_menu,
+            AdminRequest::TerminalSet {
+                position: TerminalPosition::Off,
+                via: Some("menu-bar".into())
+            }
+        );
+        let end: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-end","page":true}"#).unwrap();
+        assert_eq!(
+            end,
+            AdminRequest::TerminalEnd {
+                session: None,
+                page: true
+            }
+        );
+        assert!(TerminalPosition::Off < TerminalPosition::Watch);
+        assert!(TerminalPosition::Watch < TerminalPosition::Allow);
+    }
+
+    #[test]
+    fn the_terminal_in_words() {
+        let line = |position, sessions, page_sessions| {
+            TerminalLine {
+                position,
+                sessions,
+                page_sessions,
+            }
+            .words()
+        };
+        assert_eq!(
+            line(TerminalPosition::Allow, 2, 1),
+            "Terminal: allowed · 2 sessions (1 from the page)"
+        );
+        assert_eq!(
+            line(TerminalPosition::Allow, 0, 0),
+            "Terminal: allowed · no sessions"
+        );
+        assert_eq!(
+            line(TerminalPosition::Allow, 1, 0),
+            "Terminal: allowed · 1 session"
+        );
+        assert_eq!(
+            line(TerminalPosition::Watch, 1, 0),
+            "Terminal: watch only · 1 session"
+        );
+        assert_eq!(line(TerminalPosition::Off, 0, 0), "Terminal: off");
+        let shown = |position, by: &str| TerminalShown {
+            position,
+            since_ms: 7,
+            by: by.into(),
+            changed: false,
+            ended: 0,
+            sessions: Vec::new(),
+            warning: None,
+        };
+        assert_eq!(
+            shown(TerminalPosition::Off, "default").sentence("00:00"),
+            "Terminal: off (the default)."
+        );
+        assert_eq!(
+            shown(TerminalPosition::Allow, "terminal").sentence("14:05"),
+            "Terminal: allowed since 14:05, set here."
+        );
+        assert_eq!(
+            shown(TerminalPosition::Watch, "menu-bar").sentence("14:05"),
+            "Terminal: watch only since 14:05, set from the menu bar."
+        );
+        assert_eq!(
+            shown(TerminalPosition::Watch, "page").sentence("14:05"),
+            "Terminal: watch only since 14:05, set by the extension's page."
+        );
+        assert_eq!(ended_words(1), "Ended 1 session the page had opened.");
+        assert_eq!(ended_words(3), "Ended 3 sessions the page had opened.");
     }
 }
