@@ -74,6 +74,7 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab terminal allow`](#devtab-terminal-allow)
   - [`devtab terminal watch`](#devtab-terminal-watch)
   - [`devtab terminal off`](#devtab-terminal-off)
+  - [`devtab terminal lost-after`](#devtab-terminal-lost-after)
   - [`devtab terminal end`](#devtab-terminal-end)
 - [`devtab run`](#devtab-run)
 - [`devtab install-host`](#devtab-install-host)
@@ -128,7 +129,7 @@ Commands by group:
                     server line-separator
   Menu bar:         menubar on, menubar off, menubar status
   Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end,
-                    run
+                    terminal lost-after, run
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
   Shell:            completions
@@ -2932,6 +2933,9 @@ One setting guards the terminal in the extension's page, for every project and e
   devtab terminal watch    watch only: the page shows the sessions you start with devtab run,
                            and types nothing
   devtab terminal allow    the page opens shells on this computer and types into them as you
+  devtab terminal lost-after
+                           after how long a session the page opened ends once no page shows it
+                           (24 hours until you choose)
   devtab terminal status   the position, since when, who set it, and the sessions
   devtab terminal end      end one session, or every session the page opened
 
@@ -2941,8 +2945,8 @@ system says is not sandboxed: where it cannot tell, the companion refuses and `d
 why. Turning it down always works. Without a command, it prints the status.
 
 What changes on this machine: `off`, `watch` and `allow` write terminal.json in the companion's
-state folder (the position, when and who set it; it stays across restarts); `end` ends sessions;
-`status` changes nothing.
+state folder (the position, when and who set it; it stays across restarts); `lost-after` writes
+terminal-lost.json beside it; `end` ends sessions; `status` changes nothing.
 
 To undo: set the position you had before (`devtab terminal status` shows it); `devtab terminal off`
 turns it off.
@@ -2950,13 +2954,16 @@ turns it off.
 Usage: devtab terminal [COMMAND]
 
 Commands:
-  status  Print the terminal's position, since when, who set it last, and its sessions
-  allow   Allow the terminal: the extension's page can open shells on this computer and type into
-          them as you
-  watch   Watch only: the page shows the sessions you start with devtab run, and types nothing
-  off     Turn the terminal off: the page opens no shell and shows no session
-  end     End a session by its id, or every session the page opened (--page)
-  help    Print this message or the help of the given subcommand(s)
+  status      Print the terminal's position, since when, who set it last, and its sessions
+  allow       Allow the terminal: the extension's page can open shells on this computer and type
+              into them as you
+  watch       Watch only: the page shows the sessions you start with devtab run, and types nothing
+  off         Turn the terminal off: the page opens no shell and shows no session
+  lost-after  Set after how long a session the page opened ends once no page shows it: 15m, 1h, 8h,
+              24h, 1w or never
+  end         End a session by its id, every session the page opened (--page), or the ones no page
+              shows (--without-view)
+  help        Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -2981,8 +2988,11 @@ Exit codes: 0 done; 3 refused (a process whose sandboxing the system cannot tell
 ```text
 Prints the position — off, watch only or allowed — since when and who set it last: here (`devtab
 terminal`), from the menu bar, or by the extension's page; `off (the default)` when nobody has set
-it yet. Then one line per session: its id, who started it (the page, or you with devtab run),
-whether it runs, its title, its size, when it started and how many pages show it. Changes nothing.
+it yet. The next line says after how long a session the page opened ends once no page shows it
+(`devtab terminal lost-after`), and who set that. Then one line per session: its id, who started it
+(the page, or you with devtab run), whether it runs, its title, its size, when it started and how
+many pages show it; for a session of the page that no page shows, since when and when it ends.
+Changes nothing.
 
 Usage: devtab terminal status
 
@@ -3072,12 +3082,52 @@ Examples:
 Exit codes: 0 off (or already off); 4 the companion is not running.
 ```
 
+### devtab terminal lost-after
+
+```text
+A shell the extension's page opened lives in the companion, not in the tab: when the last page that
+shows it closes, the session is kept — without a view — so that a page can show it again. This sets
+how long it is kept: 15 minutes, 1 hour, 8 hours, 24 hours (the default), 1 week, or never (until
+you end it). The time runs from the moment the last page stopped showing it, not from its last
+output, and it ends whether or not a program still runs in it; after a sleep of the computer the
+page gets a few minutes to come back first. Sessions you start with devtab run are never ended so.
+The menu bar sets it too, and so may the extension's page; the last one wins. `devtab terminal
+status` shows it and when each session without a view ends.
+
+What changes on this machine: terminal-lost.json in the companion's state folder (the setting, when
+and who set it; it stays across restarts).
+
+To undo: set the one you had before (`devtab terminal status` shows it); 24h is the default.
+
+Usage: devtab terminal lost-after <AFTER>
+
+Arguments:
+  <AFTER>
+          After how long: 15m, 1h, 8h, 24h (the default), 1w, or never
+          
+          [possible values: 15m, 1h, 8h, 24h, 1w, never]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Keep them for a working day:
+  $ devtab terminal lost-after 8h
+
+  Keep them until you end them:
+  $ devtab terminal lost-after never
+
+Exit codes: 0 done (also when it was set so already); 2 wrong usage; 4 the companion is not running.
+```
+
 ### devtab terminal end
 
 ```text
 Ends one session — its id comes from `devtab terminal status` — or, with --page, every session the
-extension's page opened. The programs in it are told to stop (as when a terminal's window closes),
-and stopped if they do not. The position stays as it is.
+extension's page opened, or, with --without-view, every session the page opened that no page shows
+now. The programs in it are told to stop (as when a terminal's window closes), and stopped if they
+do not. The position stays as it is.
 
 What changes on this machine: the sessions end.
 
@@ -3091,6 +3141,9 @@ Arguments:
           The session's id, from `devtab terminal status` (t_ and 10 letters and digits)
 
 Options:
+      --without-view
+          End every session the extension's page opened that no page shows now
+
       --page
           End every session the extension's page opened
 
@@ -3100,6 +3153,7 @@ Options:
 Examples:
   $ devtab terminal end t_k3m9q2x7aa
   $ devtab terminal end --page
+  $ devtab terminal end --without-view
 
 Exit codes: 0 done (also when there was no such session: it says so); 4 the companion is not
 running.

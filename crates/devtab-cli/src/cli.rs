@@ -451,6 +451,12 @@ pub enum TerminalCommand {
     )]
     Off,
     #[command(
+        about = h::TERMINAL_LOST_AFTER_ABOUT,
+        long_about = h::TERMINAL_LOST_AFTER_LONG,
+        after_long_help = h::TERMINAL_LOST_AFTER_AFTER
+    )]
+    LostAfter(TerminalLostAfterArgs),
+    #[command(
         about = h::TERMINAL_END_ABOUT,
         long_about = h::TERMINAL_END_LONG,
         after_long_help = h::TERMINAL_END_AFTER
@@ -459,10 +465,20 @@ pub enum TerminalCommand {
 }
 
 #[derive(Debug, Args)]
+pub struct TerminalLostAfterArgs {
+    /// After how long: 15m, 1h, 8h, 24h (the default), 1w, or never
+    #[arg(value_name = "AFTER", value_parser = ["15m", "1h", "8h", "24h", "1w", "never"])]
+    pub after: String,
+}
+
+#[derive(Debug, Args)]
 pub struct TerminalEndArgs {
     /// The session's id, from `devtab terminal status` (t_ and 10 letters and digits)
-    #[arg(value_name = "ID", required_unless_present = "page")]
+    #[arg(value_name = "ID", required_unless_present_any = ["page", "without_view"])]
     pub id: Option<String>,
+    /// End every session the extension's page opened that no page shows now
+    #[arg(long, conflicts_with_all = ["id", "page"])]
+    pub without_view: bool,
     /// End every session the extension's page opened
     #[arg(long, conflicts_with = "id")]
     pub page: bool,

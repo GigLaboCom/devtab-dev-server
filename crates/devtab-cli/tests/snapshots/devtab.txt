@@ -41,7 +41,7 @@ Commands by group:
                     server line-separator
   Menu bar:         menubar on, menubar off, menubar status
   Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end,
-                    run
+                    terminal lost-after, run
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
   Shell:            completions

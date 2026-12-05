@@ -1,0 +1,34 @@
+A shell the extension's page opened lives in the companion, not in the tab: when the last page that
+shows it closes, the session is kept — without a view — so that a page can show it again. This sets
+how long it is kept: 15 minutes, 1 hour, 8 hours, 24 hours (the default), 1 week, or never (until
+you end it). The time runs from the moment the last page stopped showing it, not from its last
+output, and it ends whether or not a program still runs in it; after a sleep of the computer the
+page gets a few minutes to come back first. Sessions you start with devtab run are never ended so.
+The menu bar sets it too, and so may the extension's page; the last one wins. `devtab terminal
+status` shows it and when each session without a view ends.
+
+What changes on this machine: terminal-lost.json in the companion's state folder (the setting, when
+and who set it; it stays across restarts).
+
+To undo: set the one you had before (`devtab terminal status` shows it); 24h is the default.
+
+Usage: devtab terminal lost-after <AFTER>
+
+Arguments:
+  <AFTER>
+          After how long: 15m, 1h, 8h, 24h (the default), 1w, or never
+          
+          [possible values: 15m, 1h, 8h, 24h, 1w, never]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Keep them for a working day:
+  $ devtab terminal lost-after 8h
+
+  Keep them until you end them:
+  $ devtab terminal lost-after never
+
+Exit codes: 0 done (also when it was set so already); 2 wrong usage; 4 the companion is not running.
