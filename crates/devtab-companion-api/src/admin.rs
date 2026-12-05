@@ -128,6 +128,13 @@ pub enum AdminRequest {
         #[serde(default)]
         page: bool,
     },
+    /// Opens the mirror of a session started with `devtab run`: after the `ok` answer the connection stays open and
+    /// carries [`MirrorFrame`] frames from devtab and, once, a [`MirrorClosed`] frame from the supervisor.
+    TerminalMirror {
+        title: String,
+        columns: u16,
+        rows: u16,
+    },
     /// Open a file for the extension's page (`path` absolute, as typed; the supervisor canonicalises it): writable
     /// unless `read_only` or the rules of places say otherwise; a file inside an added project opens as that
     /// project's file. `line` and `column` are 0-based.
@@ -539,6 +546,47 @@ pub struct TerminalSessionLine {
 #[serde(rename_all = "camelCase")]
 pub struct TerminalEnded {
     pub ended: u32,
+}
+
+/// The most raw bytes of one [`MirrorFrame::Output`].
+pub const MIRROR_DATA_BYTES: usize = 65_536;
+
+/// The longest title of a mirror, in characters.
+pub const MIRROR_TITLE_CHARS: usize = 64;
+
+/// Whether `title` may name a mirror: 1 to [`MIRROR_TITLE_CHARS`] characters, none of them a control character.
+pub fn mirror_title_ok(title: &str) -> bool {
+    let n = title.chars().count();
+    (1..=MIRROR_TITLE_CHARS).contains(&n) && !title.chars().any(char::is_control)
+}
+
+/// A frame of `devtab run` on its mirror, after the `ok` answer of `terminal-mirror`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum MirrorFrame {
+    /// The program's output, base64, at most [`MIRROR_DATA_BYTES`] raw bytes.
+    Output { data: String },
+    /// The person's terminal has this size now.
+    Resize { columns: u16, rows: u16 },
+    /// This many bytes of the copy were left out (its queue was full).
+    Gap { bytes: u64 },
+    /// The program ended: its exit code, none when a signal ended it.
+    Exit { code: Option<i32> },
+}
+
+/// The supervisor's one frame on a mirror, when it closes the mirror itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum MirrorClosed {
+    /// `reason`: `position` (the terminal was turned off) or `ended` (the companion stops).
+    Closed { reason: String },
+}
+
+/// The answer of `terminal-mirror`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorOpened {
+    pub session: String,
 }
 
 /// The terminal in one line, for the menu bar and `devtab status`.
@@ -1379,6 +1427,62 @@ mod tests {
         );
         assert!(TerminalPosition::Off < TerminalPosition::Watch);
         assert!(TerminalPosition::Watch < TerminalPosition::Allow);
+    }
+
+    #[test]
+    fn the_mirror_speaks_its_own_frames() {
+        let open: AdminRequest = serde_json::from_str(
+            r#"{"command":"terminal-mirror","title":"vim","columns":120,"rows":40}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            open,
+            AdminRequest::TerminalMirror {
+                title: "vim".into(),
+                columns: 120,
+                rows: 40
+            }
+        );
+        let frames = [
+            (
+                r#"{"kind":"output","data":"aGk="}"#,
+                MirrorFrame::Output {
+                    data: "aGk=".into(),
+                },
+            ),
+            (
+                r#"{"kind":"resize","columns":100,"rows":30}"#,
+                MirrorFrame::Resize {
+                    columns: 100,
+                    rows: 30,
+                },
+            ),
+            (r#"{"kind":"gap","bytes":5}"#, MirrorFrame::Gap { bytes: 5 }),
+            (
+                r#"{"kind":"exit","code":null}"#,
+                MirrorFrame::Exit { code: None },
+            ),
+        ];
+        for (text, frame) in frames {
+            assert_eq!(serde_json::from_str::<MirrorFrame>(text).unwrap(), frame);
+            assert_eq!(serde_json::to_string(&frame).unwrap(), text);
+        }
+        for bad in [
+            r#"{"kind":"input","data":"aGk="}"#,
+            r#"{"kind":"exit","code":0,"more":1}"#,
+        ] {
+            assert!(serde_json::from_str::<MirrorFrame>(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            serde_json::to_string(&MirrorClosed::Closed {
+                reason: "position".into()
+            })
+            .unwrap(),
+            r#"{"kind":"closed","reason":"position"}"#
+        );
+        assert!(mirror_title_ok("vim") && mirror_title_ok(&"x".repeat(64)));
+        assert!(!mirror_title_ok("") && !mirror_title_ok(&"x".repeat(65)));
+        assert!(!mirror_title_ok("a\u{1b}b"));
     }
 
     #[test]

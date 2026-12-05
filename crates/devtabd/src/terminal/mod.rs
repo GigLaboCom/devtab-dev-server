@@ -895,13 +895,30 @@ impl Mirror {
         }
     }
 
+    /// The program ended. Nothing for a mirror the companion closed: its session is gone already.
     pub fn exit(&self, code: Option<i32>) {
+        if lock(&self.session.state).removed {
+            return;
+        }
         self.inner.finish(&self.session, code);
     }
 
     /// Whether the companion closed it, and why.
     pub fn closed(&self) -> Option<MirrorClosed> {
         lock(&self.session.state).mirror_closed
+    }
+
+    /// Waits until the companion closes the mirror (why) or its session ends otherwise (`None`).
+    pub fn wait_closed(&self) -> Option<MirrorClosed> {
+        let mut st = lock(&self.session.state);
+        while st.mirror_closed.is_none() && st.life == Life::Running && !st.removed {
+            st = self
+                .session
+                .changed
+                .wait(st)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        st.mirror_closed
     }
 }
 
