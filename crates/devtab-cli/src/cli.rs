@@ -126,6 +126,8 @@ pub enum Command {
     Resume,
     #[command(about = h::TERMINAL_ABOUT, long_about = h::TERMINAL_LONG, after_long_help = h::TERMINAL_AFTER)]
     Terminal(TerminalArgs),
+    #[command(about = h::RUN_ABOUT, long_about = h::RUN_LONG, after_long_help = h::RUN_AFTER)]
+    Run(RunArgs),
     #[command(about = h::INSTALL_HOST_ABOUT, long_about = h::INSTALL_HOST_LONG, after_long_help = h::INSTALL_HOST_AFTER)]
     InstallHost(InstallHostArgs),
     #[command(about = h::START_ABOUT, long_about = h::START_LONG, after_long_help = h::START_AFTER)]
@@ -464,6 +466,16 @@ pub struct TerminalEndArgs {
     /// End every session the extension's page opened
     #[arg(long, conflicts_with = "id")]
     pub page: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    /// The session's title in the browser, 1 to 64 characters; without it, the program's name
+    #[arg(long, value_name = "TITLE")]
+    pub title: Option<String>,
+    /// The program and its arguments, after --, as you would type them without devtab run
+    #[arg(value_name = "PROGRAM", last = true, required = true)]
+    pub command: Vec<std::ffi::OsString>,
 }
 
 #[derive(Debug, Args)]

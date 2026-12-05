@@ -1062,6 +1062,14 @@ esac
     ;;
 esac
 ;;
+(run)
+_arguments "${_arguments_options[@]}" : \
+'--title=[The session'\''s title in the browser, 1 to 64 characters; without it, the program'\''s name]:TITLE:_default' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'*::command -- The program and its arguments, after --, as you would type them without devtab run:_default' \
+&& ret=0
+;;
 (install-host)
 _arguments "${_arguments_options[@]}" : \
 '--extension-id=[The development extension'\''s id\: 32 letters a–p, as chrome\://extensions shows it]:ID:_default' \
@@ -1523,6 +1531,10 @@ _arguments "${_arguments_options[@]}" : \
     ;;
 esac
 ;;
+(run)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (install-host)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -1586,6 +1598,7 @@ _devtab_commands() {
 'pause:Switch writing off everywhere\: the page keeps reading, but writes nothing until \`devtab resume\`' \
 'resume:Switch writing on again after \`devtab pause\` or the page paused it' \
 'terminal:The terminal in the extension'\''s page\: off, watch only, or allowed; who set it and the sessions' \
+'run:Run a program in this terminal and show its screen in the extension'\''s page, which never types into it' \
 'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
 'start:Start the companion through launchd' \
 'stop:Stop the companion and its server' \
@@ -1834,6 +1847,7 @@ _devtab__subcmd__help_commands() {
 'pause:Switch writing off everywhere\: the page keeps reading, but writes nothing until \`devtab resume\`' \
 'resume:Switch writing on again after \`devtab pause\` or the page paused it' \
 'terminal:The terminal in the extension'\''s page\: off, watch only, or allowed; who set it and the sessions' \
+'run:Run a program in this terminal and show its screen in the extension'\''s page, which never types into it' \
 'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
 'start:Start the companion through launchd' \
 'stop:Stop the companion and its server' \
@@ -2131,6 +2145,11 @@ _devtab__subcmd__help__subcmd__resume_commands() {
 _devtab__subcmd__help__subcmd__resume-requests_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help resume-requests commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__run_commands] )) ||
+_devtab__subcmd__help__subcmd__run_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help run commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__scratch_commands] )) ||
 _devtab__subcmd__help__subcmd__scratch_commands() {
@@ -2604,6 +2623,11 @@ _devtab__subcmd__resume_commands() {
 _devtab__subcmd__resume-requests_commands() {
     local commands; commands=()
     _describe -t commands 'devtab resume-requests commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__run_commands] )) ||
+_devtab__subcmd__run_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab run commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__scratch_commands] )) ||
 _devtab__subcmd__scratch_commands() {

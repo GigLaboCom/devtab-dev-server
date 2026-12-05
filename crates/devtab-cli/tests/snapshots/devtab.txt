@@ -40,7 +40,8 @@ Commands by group:
   Running:          start, stop, status, pause, resume, resume-requests, server git,
                     server line-separator
   Menu bar:         menubar on, menubar off, menubar status
-  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end
+  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end,
+                    run
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
   Shell:            completions
@@ -92,6 +93,8 @@ Commands:
   resume           Switch writing on again after `devtab pause` or the page paused it
   terminal         The terminal in the extension's page: off, watch only, or allowed; who set it and
                    the sessions
+  run              Run a program in this terminal and show its screen in the extension's page, which
+                   never types into it
   install-host     Register the companion with the browsers (Native Messaging host manifests)
   start            Start the companion through launchd
   stop             Stop the companion and its server

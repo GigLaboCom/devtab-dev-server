@@ -43,7 +43,8 @@ Commands by group:
   Running:          start, stop, status, pause, resume, resume-requests, server git,
                     server line-separator
   Menu bar:         menubar on, menubar off, menubar status
-  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end
+  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end,
+                    run
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
   Shell:            completions
@@ -557,6 +558,37 @@ Examples:
 
 Exit codes: 0 done; 3 refused (a process whose sandboxing the system cannot tell may not allow it); 4 the \
 companion is not running.";
+
+pub const RUN_ABOUT: &str = "Run a program in this terminal and show its screen in the extension's page, which never types into it";
+
+pub const RUN_LONG: &str = "\
+Runs the program here, in this terminal, as it runs without devtab: you type into it, it has this terminal's size, \
+it ends as it would, and devtab run ends with its exit code. Everything after -- is the program and its arguments, \
+as you would type them.
+
+It also shows the program's screen in the browser while the terminal is set to watch or allow; the page can never \
+type into it. devtab run keeps the program's pseudo terminal itself and sends the companion only a copy of what the \
+program prints; when the copy cannot keep up, a part of it is left out — the program never waits for the browser. \
+With the terminal off, or without the companion, the program runs all the same and one line on stderr says that it \
+is not shown. When the terminal is turned off or the companion stops, the browser stops showing it, one line says \
+so, and the program goes on.
+
+What changes on this machine: nothing is written. While the program runs, the companion keeps the last 4 MiB of its \
+output in memory, and the last 256 KiB for 30 minutes after; the journal has a line when it starts and when it ends, never the \
+program, its arguments, its title or its output.
+
+To undo: end the program as you would anyway; `devtab terminal off` stops showing every session.";
+
+pub const RUN_AFTER: &str = "\
+Examples:
+  Edit a file and watch it in the browser:
+  $ devtab run -- vim notes.md
+
+  A build, under a title of its own:
+  $ devtab run --title build -- npm run build
+
+Exit codes: the program's own (128 and the signal's number when a signal ended it); 2 wrong usage; 127 the program \
+could not be started.";
 
 pub const TERMINAL_STATUS_ABOUT: &str =
     "Print the terminal's position, since when, who set it last, and its sessions";
