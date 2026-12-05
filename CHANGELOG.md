@@ -715,3 +715,9 @@
   New `admin.sock` request `terminal-mirror` (its connection stays open for the copy; journal lines `terminal-mirror`
   and `terminal-exit`). The copy waits in a queue of 1 MiB and is left out, never waited for, when it cannot keep up;
   with the terminal off or no companion the program runs all the same, with one line on stderr.
+- Fixed (Windows): the terminal's sessions. A session's pseudo console (ConPTY) closes when the session is ended and
+  once its shell exited, which ends every program in it — before, an ended session's pseudo console stayed open with
+  its reading thread, and an end terminated the shell alone, not what it had started. Windows closes them too when the
+  companion's process ends without stopping. A session is busy when its shell runs another program (a child process
+  that still runs); its title stays the shell's name. The guide says what differs on Linux and Windows
+  ([guide/terminal.md](docs/guide/terminal.md#on-linux-and-windows)).

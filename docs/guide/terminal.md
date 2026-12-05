@@ -141,6 +141,21 @@ Looking at the position leaves no line. Each shell the page opens, each end of a
 (`terminal-exit` with its code, `terminal-ended` when the companion ended it: `position`, `stop` or `devtab`) is a
 line too, and so is every refusal — never what was typed or shown, a title, a program or a folder.
 
+## On Linux and Windows
+
+The same position, sessions and limits on every system; what differs:
+
+| | macOS and Linux | Windows |
+|---|---|---|
+| The shell | your login shell: `SHELL` of the environment the companion was started with, else your account's, else `/bin/sh`; `zsh`, `bash`, `sh`, `fish`, `ksh`, `dash`, `tcsh` and `csh` start as login shells (`-l`) | PowerShell 7 (`pwsh`) when it is on `PATH`, else Windows PowerShell, else `cmd` (`COMSPEC`), without arguments. Git Bash and WSL are not started: there is no choice of shell yet |
+| Its environment | the one the companion was started with — on Linux the short one of `systemd --user`, which the login shell completes from `/etc/profile` and `~/.profile` | the one the companion was started with; the home folder is its `USERPROFILE`, and PowerShell 7 gets `POWERSHELL_UPDATECHECK=Off` unless you set it |
+| The title | the program in front (`vim`, `make`) | the shell's name: Windows has no program in front |
+| Busy | a program other than the shell is in front | the shell started a program that still runs — one left running in the background counts too |
+| What the page shows | what the programs wrote | what the pseudo console (ConPTY, Windows 10 1809 and later) painted: Windows draws the programs' output again itself, so a full-screen program arrives repainted, not byte for byte. The companion sets no variable for any program to make up for it |
+| A new session where another one is | the folder of the other session's program in front | the folder of the other session's shell: `cd` in `cmd` moves it, PowerShell's `cd` (`Set-Location`) does not |
+| Ending a session | a hang-up (SIGHUP) to its programs; those still running 1.5 s later are killed | its pseudo console closes, which ends every program in it; a shell still running 1.5 s later is terminated |
+| When the companion stops | it hangs up every session, then kills what is left | the same; and when its process ends without stopping (a crash), Windows closes its pseudo consoles, which ends their programs |
+
 ## Undo
 
 Set the position you had before; `devtab terminal off` turns the terminal off and ends the sessions the page opened.
