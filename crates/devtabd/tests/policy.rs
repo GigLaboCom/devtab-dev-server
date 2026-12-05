@@ -8805,7 +8805,7 @@ mod terminal {
         );
         assert_eq!(
             journaled(&h, "terminal.open")[0]["detail"],
-            json!({"session": session, "start": "home"})
+            json!({"session": session, "start": "home", "marks": "off"})
         );
         assert_eq!(
             journaled(&h, "terminal.setPosition")[0]["outcome"],
@@ -9123,5 +9123,600 @@ mod terminal {
         }
         assert_eq!(got, TOTAL);
         assert!(frames <= 17, "{frames} frames");
+    }
+
+    // ---- terminal.notify, terminal-reveal (a click on the notification), shell marks ----
+
+    fn menu_bar(h: &Harness) -> Value {
+        match h.admin_no_tty(AdminRequest::MenuBar, None) {
+            AdminResponse::Ok { result } => result,
+            other => panic!("menu-bar: {other:?}"),
+        }
+    }
+
+    /// The terminal's notifications the menu bar program takes now (those with an id to reveal).
+    fn terminal_notices(h: &Harness) -> Vec<Value> {
+        menu_bar(h)["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n.get("reveal").is_some())
+            .cloned()
+            .collect()
+    }
+
+    fn reveal(h: &Harness, notice: &str) -> Value {
+        match h.admin_no_tty(
+            AdminRequest::TerminalReveal {
+                notice: notice.to_owned(),
+            },
+            None,
+        ) {
+            AdminResponse::Ok { result } => result,
+            other => panic!("terminal-reveal: {other:?}"),
+        }
+    }
+
+    /// The `terminal.reveal` events waiting on a page now (other frames are dropped).
+    fn reveals(page: &Page) -> Vec<Value> {
+        let mut found = Vec::new();
+        while let Some(frame) = page.waiting() {
+            if let ServerFrame::Event {
+                name,
+                data,
+                project,
+            } = frame
+                && name == "terminal.reveal"
+            {
+                assert_eq!(project, None);
+                found.push(data);
+            }
+        }
+        found
+    }
+
+    fn notice_id(v: &Value) -> String {
+        let id = v["notice"].as_str().unwrap().to_owned();
+        assert!(
+            id.len() == 12
+                && id.starts_with("n_")
+                && id[2..]
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || ('2'..='7').contains(&c)),
+            "{id}"
+        );
+        id
+    }
+
+    /// A session opened in `allow`, then the position `watch`.
+    fn watched(label: &str) -> (Harness, Arc<FakePtyHost>, String) {
+        let (h, host) = harness(label);
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        set(&h, TerminalPosition::Watch);
+        (h, host, session)
+    }
+
+    #[test]
+    fn notify_in_watch_is_in_the_companion_s_words() {
+        let (h, _host, session) = watched("term-notify-words");
+        menu_bar(&h);
+        let cases = [
+            (
+                json!({"kind": "waiting"}),
+                "A program in sh is waiting for you.",
+            ),
+            (
+                json!({"kind": "waiting", "need": "permission"}),
+                "A program in sh is waiting for a permission.",
+            ),
+            (
+                json!({"kind": "waiting", "need": "question"}),
+                "A program in sh is waiting for an answer.",
+            ),
+            (
+                json!({"kind": "waiting", "need": "auth"}),
+                "A program in sh is waiting for you to sign in.",
+            ),
+            (
+                json!({"kind": "finished", "seconds": 83}),
+                "A command finished in sh after 83 s.",
+            ),
+            (
+                json!({"kind": "failed", "code": 2}),
+                "A command failed in sh with exit code 2.",
+            ),
+        ];
+        for (extra, body) in cases {
+            // The menu bar program asks every few seconds.
+            menu_bar(&h);
+            let mut params = extra.clone();
+            params["session"] = json!(session);
+            let r = h.result("terminal.notify", params);
+            assert_eq!(r["menuBar"], "running", "{extra}");
+            let id = notice_id(&r);
+            assert_eq!(
+                terminal_notices(&h),
+                vec![json!({"title": "Terminal", "body": body, "reveal": id})],
+                "{extra}"
+            );
+            // Taken once.
+            assert!(terminal_notices(&h).is_empty());
+            h.clock.advance(10_000);
+        }
+        // A minute after the first, a seventh goes.
+        h.clock.advance(1);
+        menu_bar(&h);
+        let r = h.result(
+            "terminal.notify",
+            json!({"session": session, "kind": "message"}),
+        );
+        assert_eq!(
+            terminal_notices(&h)[0]["body"],
+            "A program in sh sent a message."
+        );
+        assert_eq!(r["menuBar"], "running");
+    }
+
+    #[test]
+    fn notify_with_the_program_s_words_needs_allow_and_cleans_them() {
+        let (h, _host, session) = watched("term-notify-text");
+        menu_bar(&h);
+        let with_text = |title: &str, body: &str| json!({"session": session, "kind": "message", "text": {"title": title, "body": body}});
+        assert_eq!(
+            not_allowed(&h.error("terminal.notify", with_text("Build", "done"))),
+            (
+                "terminal-not-allowed".to_owned(),
+                json!({"position": "watch", "needs": "allow"})
+            )
+        );
+        assert!(terminal_notices(&h).is_empty());
+        set(&h, TerminalPosition::Allow);
+        let r = h.result(
+            "terminal.notify",
+            with_text("Build\u{1b}[31m", "a\u{202e}b\n\n\tc  "),
+        );
+        let id = notice_id(&r);
+        assert_eq!(
+            terminal_notices(&h),
+            vec![json!({"title": "Build[31m", "body": "ab c", "reveal": id})]
+        );
+        // The limits are of what is left after cleaning; nothing left is refused.
+        let field = |e: ErrorBody| {
+            assert_eq!(e.code, ErrorCode::InvalidParams);
+            e.data.unwrap()["field"].as_str().unwrap().to_owned()
+        };
+        let long_title = "t".repeat(65);
+        let long_body = "b".repeat(241);
+        for (title, body, want) in [
+            (long_title.as_str(), "x", "text.title"),
+            ("x", long_body.as_str(), "text.body"),
+            ("\u{7} \n\u{200f}", "x", "text.title"),
+            ("x", " \u{1b}\u{9b} ", "text.body"),
+        ] {
+            assert_eq!(
+                field(h.error("terminal.notify", with_text(title, body))),
+                want
+            );
+        }
+        let spaced = format!("{}\n\n\n", "t".repeat(64));
+        h.clock.advance(10_000);
+        assert_eq!(
+            h.code(
+                "terminal.notify",
+                with_text(&spaced, &format!("\u{1b}{}", "b".repeat(240)))
+            ),
+            "ok"
+        );
+        // The refusals took nothing of the connection's minute: two went out.
+        assert_eq!(
+            journaled(&h, "terminal.notify")
+                .iter()
+                .filter(|l| l["outcome"] == "ok")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn notify_refusals() {
+        let (h, _host) = harness("term-notify-refused");
+        let params = |session: &str| json!({"session": session, "kind": "finished"});
+        assert_eq!(
+            not_allowed(&h.error("terminal.notify", params("t_aaaaaaaaaa"))),
+            (
+                "terminal-not-allowed".to_owned(),
+                json!({"position": "off", "needs": "watch"})
+            )
+        );
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        set(&h, TerminalPosition::Watch);
+        let unknown = h.page_with_peer(2, None);
+        let e = unknown.error("terminal.notify", params(&session));
+        assert_eq!((e.code, e.data), (ErrorCode::TerminalUnsafePeer, None));
+        let sandboxed = h.page_with_peer(3, Some(true));
+        assert_eq!(
+            sandboxed.code("terminal.notify", params(&session)),
+            "terminal-unsafe-peer"
+        );
+        let field = |p: Value| {
+            let e = h.error("terminal.notify", p);
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{e:?}");
+            e.data.unwrap_or_default()["field"].clone()
+        };
+        assert_eq!(field(json!({"session": session, "kind": "done"})), "kind");
+        assert_eq!(
+            field(json!({"session": session, "kind": "waiting", "need": "coffee"})),
+            "need"
+        );
+        assert_eq!(
+            field(json!({"session": session, "kind": "finished", "need": "question"})),
+            "need"
+        );
+        assert_eq!(
+            field(json!({"session": session, "kind": "finished", "seconds": 604_801})),
+            "seconds"
+        );
+        assert_eq!(
+            h.code(
+                "terminal.notify",
+                json!({"session": session, "kind": "finished", "seconds": -1})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code(
+                "terminal.notify",
+                json!({"session": session, "kind": "message", "program": "/bin/sh"})
+            ),
+            "invalid-params"
+        );
+        let gone = h.error("terminal.notify", params("t_aaaaaaaaaa"));
+        assert_eq!(
+            (gone.code, gone.data),
+            (
+                ErrorCode::SessionGone,
+                Some(json!({"session": "t_aaaaaaaaaa"}))
+            )
+        );
+        // An ended session the registry still keeps may be told about; one dropped is gone.
+        set(&h, TerminalPosition::Allow);
+        h.result("terminal.end", json!({"session": session}));
+        assert_eq!(h.code("terminal.notify", params(&session)), "ok");
+        let outcomes: Vec<String> = journaled(&h, "terminal.notify")
+            .iter()
+            .map(|l| l["outcome"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                "terminal-not-allowed",
+                "terminal-unsafe-peer",
+                "terminal-unsafe-peer",
+                "invalid-params",
+                "invalid-params",
+                "invalid-params",
+                "invalid-params",
+                "invalid-params",
+                "invalid-params",
+                "session-gone",
+                "ok",
+            ]
+        );
+    }
+
+    #[test]
+    fn notify_is_counted_per_connection_and_per_session() {
+        let (h, _host) = harness("term-notify-rate");
+        set(&h, TerminalPosition::Allow);
+        let (one, two) = (open(&h), open(&h));
+        set(&h, TerminalPosition::Watch);
+        let notify = |session: &str| json!({"session": session, "kind": "waiting"});
+        let wait = |e: ErrorBody| {
+            assert_eq!(e.code, ErrorCode::RateLimited);
+            e.data.unwrap()["retryAfterMs"].as_u64().unwrap()
+        };
+        assert_eq!(h.code("terminal.notify", notify(&one)), "ok");
+        assert_eq!(h.code("terminal.notify", notify(&two)), "ok");
+        // One session's are ten seconds apart, whoever asks.
+        h.clock.advance(4_000);
+        assert_eq!(wait(h.error("terminal.notify", notify(&one))), 6_000);
+        let page = h.page(2, None);
+        assert_eq!(wait(page.error("terminal.notify", notify(&two))), 6_000);
+        h.clock.advance(6_000);
+        for _ in 0..2 {
+            assert_eq!(h.code("terminal.notify", notify(&one)), "ok");
+            assert_eq!(h.code("terminal.notify", notify(&two)), "ok");
+            h.clock.advance(10_000);
+        }
+        // Six in this minute: the connection waits until the first two are a minute old; another connection not.
+        assert_eq!(wait(h.error("terminal.notify", notify(&one))), 30_000);
+        assert_eq!(page.code("terminal.notify", notify(&one)), "ok");
+        h.clock.advance(30_000);
+        assert_eq!(h.code("terminal.notify", notify(&two)), "ok");
+        let limited = journaled(&h, "terminal.notify")
+            .iter()
+            .filter(|l| l["outcome"] == "rate-limited")
+            .count();
+        assert_eq!(limited, 3);
+    }
+
+    #[test]
+    fn notify_without_the_menu_bar_keeps_nothing() {
+        let (h, _host, session) = watched("term-notify-absent");
+        let notify = json!({"session": session, "kind": "finished"});
+        let r = h.result("terminal.notify", notify.clone());
+        assert_eq!(r["menuBar"], "absent");
+        let absent = notice_id(&r);
+        assert!(terminal_notices(&h).is_empty(), "not kept for later");
+        assert_eq!(reveal(&h, &absent), json!({"revealed": false}));
+        // The menu bar program asked; ten seconds later it is gone.
+        h.clock.advance(10_000);
+        menu_bar(&h);
+        h.clock.advance(10_000);
+        assert_eq!(
+            h.result("terminal.notify", notify.clone())["menuBar"],
+            "absent"
+        );
+        // One it did not take in thirty seconds is dropped.
+        h.clock.advance(10_000);
+        menu_bar(&h);
+        assert_eq!(
+            h.result("terminal.notify", notify.clone())["menuBar"],
+            "running"
+        );
+        h.clock.advance(30_000);
+        assert!(terminal_notices(&h).is_empty());
+    }
+
+    #[test]
+    fn notify_journals_no_word_and_no_number() {
+        let (h, _host, session) = watched("term-notify-journal");
+        menu_bar(&h);
+        h.result(
+            "terminal.notify",
+            json!({"session": session, "kind": "failed", "code": 731, "seconds": 9_517}),
+        );
+        set(&h, TerminalPosition::Allow);
+        h.clock.advance(10_000);
+        menu_bar(&h);
+        h.result(
+            "terminal.notify",
+            json!({"session": session, "kind": "waiting", "need": "auth",
+                   "text": {"title": "Secret-Title", "body": "Secret-Body"}}),
+        );
+        let lines = journaled(&h, "terminal.notify");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["channel"], "browser");
+        assert_eq!(
+            lines[0]["detail"],
+            json!({"session": session, "kind": "failed", "text": false, "menuBar": "running"})
+        );
+        assert_eq!(
+            lines[1]["detail"],
+            json!({"session": session, "kind": "waiting", "text": true, "menuBar": "running"})
+        );
+        let all = h.journal().join("\n");
+        for word in ["Secret", "731", "9517", "auth", "Terminal", "A program"] {
+            assert!(!all.contains(word), "{word} in the journal");
+        }
+    }
+
+    #[test]
+    fn a_click_tells_only_the_page_that_asked() {
+        let (h, _host, session) = watched("term-reveal");
+        let asking = h.page(2, None);
+        let other = h.page(3, None);
+        menu_bar(&h);
+        let r = asking.result(
+            "terminal.notify",
+            json!({"session": session, "kind": "waiting"}),
+        );
+        let id = notice_id(&r);
+        assert_eq!(terminal_notices(&h)[0]["reveal"], json!(id));
+        reveals(&asking);
+        reveals(&other);
+        assert_eq!(reveal(&h, &id), json!({"revealed": true}));
+        assert_eq!(
+            reveals(&asking),
+            vec![json!({"session": session, "notice": id})]
+        );
+        assert!(reveals(&other).is_empty());
+        // A second click tells it again; an unknown id tells no one.
+        assert_eq!(reveal(&h, &id), json!({"revealed": true}));
+        assert_eq!(reveals(&asking).len(), 1);
+        assert_eq!(reveal(&h, "n_aaaaaaaaaa"), json!({"revealed": false}));
+        assert_eq!(reveal(&h, "not an id"), json!({"revealed": false}));
+        // The page that asked is gone.
+        drop(asking);
+        assert_eq!(reveal(&h, &id), json!({"revealed": false}));
+        assert!(reveals(&other).is_empty());
+        let lines: Vec<Value> = h
+            .journal()
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["method"] == "terminal-reveal")
+            .collect();
+        assert_eq!(lines.len(), 5);
+        assert_eq!(lines[0]["channel"], "devtab");
+        assert_eq!(lines[0]["detail"], json!({"revealed": true}));
+        assert_eq!(lines[4]["detail"], json!({"revealed": false}));
+        assert!(!h.journal().join("\n").contains(&id), "no id journaled");
+    }
+
+    /// A file named like a shell, executable, which nothing runs: the fake PTYs only record the request.
+    fn shell_named(h: &Harness, name: &str) -> std::path::PathBuf {
+        let dir = h.home().parent().unwrap().join("shells");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    fn with_shell(h: &Harness, shell: &std::path::Path, extra: &[(&str, &str)]) {
+        let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
+            ("HOME".into(), h.home().into_os_string()),
+            ("SHELL".into(), shell.as_os_str().to_owned()),
+        ];
+        vars.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
+        h.sup
+            .terminals
+            .set_launch(devtabd::terminal::shell::Launch { vars });
+    }
+
+    fn marked(h: &Harness, marks: Option<bool>) -> Value {
+        let mut params = home();
+        if let Some(marks) = marks {
+            params["shellMarks"] = json!(marks);
+        }
+        h.result("terminal.open", params)
+    }
+
+    fn var(request: &devtabd::terminal::pty::PtyRequest, name: &str) -> Option<String> {
+        request
+            .env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.to_string_lossy().into_owned())
+    }
+
+    /// Every file of the person's home folder with its bytes (the companion's state folder, which is in it, left out).
+    fn person_files(h: &Harness) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut folders = vec![h.home()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.starts_with(&h.sup.layout.root) {
+                    continue;
+                }
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    out.push((path.clone(), std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn shell_marks_for_zsh_and_bash_are_the_companion_s_files_only() {
+        let (h, host) = harness("term-marks");
+        set(&h, TerminalPosition::Allow);
+        let home = h.home();
+        std::fs::write(home.join(".zshrc"), "PS1='%# '\n").unwrap();
+        std::fs::write(home.join(".bashrc"), "PS1='$ '\n").unwrap();
+        let person = person_files(&h);
+        assert_eq!(person.len(), 2);
+        let state = h.sup.layout.shell();
+
+        let zsh = shell_named(&h, "zsh");
+        let theirs = home.join(".config/zsh").to_string_lossy().into_owned();
+        with_shell(&h, &zsh, &[("ZDOTDIR", &theirs)]);
+        let r = marked(&h, Some(true));
+        assert_eq!(r["marks"], "on");
+        let request = host.last().unwrap().request.clone();
+        assert_eq!(request.program, zsh);
+        assert_eq!(request.args, ["-l"]);
+        assert_eq!(
+            var(&request, "ZDOTDIR"),
+            Some(state.join("zsh").to_string_lossy().into_owned())
+        );
+        assert_eq!(var(&request, "DEVTAB_SHELL_ZDOTDIR"), Some(theirs));
+        assert_eq!(var(&request, "TERM_PROGRAM").as_deref(), Some("DevTab.Dev"));
+        assert!(state.join("zsh/.zshenv").is_file());
+        assert!(state.join("zsh/devtab.zsh").is_file());
+
+        with_shell(
+            &h,
+            std::path::Path::new("/bin/bash"),
+            &[("ENV", "/etc/theirs.sh")],
+        );
+        let r = marked(&h, Some(true));
+        assert_eq!(r["marks"], "on");
+        let request = host.last().unwrap().request.clone();
+        assert_eq!(request.args, ["--posix", "-l"]);
+        assert_eq!(
+            var(&request, "ENV"),
+            Some(
+                state
+                    .join("bash/devtab.bash")
+                    .to_string_lossy()
+                    .into_owned()
+            )
+        );
+        assert_eq!(
+            var(&request, "DEVTAB_SHELL_ENV").as_deref(),
+            Some("/etc/theirs.sh")
+        );
+        assert_eq!(var(&request, "DEVTAB_SHELL_BASH").as_deref(), Some("1"));
+        let history = home.join(".bash_history").to_string_lossy().into_owned();
+        assert_eq!(var(&request, "HISTFILE"), Some(history));
+
+        for fish_or_pwsh in ["fish", "pwsh"] {
+            with_shell(&h, &shell_named(&h, fish_or_pwsh), &[]);
+            assert_eq!(marked(&h, Some(true))["marks"], "on", "{fish_or_pwsh}");
+        }
+        // Nothing of the person's changed or was added.
+        assert_eq!(person_files(&h), person);
+        let lines = journaled(&h, "terminal.open");
+        assert_eq!(lines[0]["detail"]["marks"], "on");
+        assert_eq!(lines.len(), 4);
+    }
+
+    #[test]
+    fn shell_marks_off_or_unsupported_leave_the_shell_as_it_was() {
+        let (h, host) = harness("term-marks-off");
+        set(&h, TerminalPosition::Allow);
+        // sh has no way without the person's files.
+        let r = marked(&h, Some(true));
+        assert_eq!(r["marks"], "unsupported");
+        let plain = host.last().unwrap().request.clone();
+        assert_eq!(plain.args, ["-l"]);
+        assert_eq!(var(&plain, "ENV"), None);
+        // Not asked: off, and the same request.
+        for asked in [None, Some(false)] {
+            let r = marked(&h, asked);
+            assert_eq!(r["marks"], "off", "{asked:?}");
+            assert_eq!(host.last().unwrap().request, plain);
+        }
+        with_shell(&h, std::path::Path::new("/bin/bash"), &[]);
+        let bash_plain = {
+            marked(&h, None);
+            host.last().unwrap().request.clone()
+        };
+        assert_eq!(bash_plain.args, ["-l"]);
+        assert_eq!(var(&bash_plain, "ENV"), None);
+        assert!(
+            !h.sup.layout.shell().exists(),
+            "nothing written until asked"
+        );
+        let marks: Vec<Value> = journaled(&h, "terminal.open")
+            .iter()
+            .map(|l| l["detail"]["marks"].clone())
+            .collect();
+        assert_eq!(marks, ["unsupported", "off", "off", "off"]);
+    }
+
+    #[test]
+    fn shell_marks_the_companion_cannot_write_are_off() {
+        let (h, host) = harness("term-marks-blocked");
+        set(&h, TerminalPosition::Allow);
+        // A file where the companion's folder would be.
+        std::fs::write(h.sup.layout.shell(), "").unwrap();
+        with_shell(&h, std::path::Path::new("/bin/bash"), &[]);
+        assert_eq!(marked(&h, Some(true))["marks"], "off");
+        let request = host.last().unwrap().request.clone();
+        assert_eq!(request.args, ["-l"]);
+        assert_eq!(var(&request, "ENV"), None);
     }
 }

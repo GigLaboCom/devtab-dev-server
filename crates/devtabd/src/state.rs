@@ -159,6 +159,8 @@ pub struct Supervisor {
     pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
     /// The terminal's sessions (`crate::terminal`): PTYs of the system, on the supervisor's clock; a stop ends them.
     pub terminals: crate::terminal::Terminals,
+    /// The terminal's system notifications (`terminal.notify`), waiting for the menu bar program.
+    pub notices: crate::terminal::notice::Notices,
 }
 
 /// A subscriber of the terminal's position: called with the position before and after each change.
@@ -200,7 +202,17 @@ impl Supervisor {
         let (terminal_switch, terminal_problem) =
             crate::terminal::switch::TerminalSwitch::load(layout.terminal());
         let sup = Arc::new(Self {
-            terminals: crate::terminal::Terminals::system(clock.clone(), &limits),
+            terminals: {
+                let terminals = crate::terminal::Terminals::system(clock.clone(), &limits);
+                terminals.set_shell_marks(Arc::new(
+                    crate::terminal::shell_marks::CompanionScripts::new(layout.shell()),
+                ));
+                terminals
+            },
+            notices: crate::terminal::notice::Notices::new(
+                clock.clone(),
+                crate::terminal::notice::NoticeLimits::from_limits(&limits),
+            ),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
             terminal_told: Mutex::new(()),
             open_files,

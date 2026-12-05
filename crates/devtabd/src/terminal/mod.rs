@@ -14,11 +14,13 @@
 
 pub mod attach;
 pub mod coalesce;
+pub mod notice;
 pub mod policy;
 pub mod pty;
 pub mod ring;
 mod session;
 pub mod shell;
+pub mod shell_marks;
 pub mod switch;
 
 #[cfg(test)]
@@ -165,6 +167,8 @@ pub enum Start {
 pub struct Opened {
     pub session: String,
     pub title: String,
+    /// Whether the shell marks its prompts and commands (`shell_marks`).
+    pub marks: devtab_companion_api::methods::ShellMarksState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -335,6 +339,8 @@ pub(crate) struct Inner {
     position: Mutex<Arc<dyn PositionPolicy>>,
     size: Mutex<Arc<dyn SharedSizePolicy>>,
     notes: Mutex<Option<NoteSink>>,
+    /// How a page's shell is made to mark its prompts when the page asks (`shell_marks`).
+    shell_marks: Mutex<Arc<dyn shell_marks::ShellMarks>>,
     /// Steps of the acknowledgements (`ack_is_constant_work`).
     ack_steps: AtomicU64,
 }
@@ -367,6 +373,7 @@ impl Terminals {
                 position: Mutex::new(Arc::new(EndOnOff)),
                 size: Mutex::new(Arc::new(LatestInput)),
                 notes: Mutex::new(None),
+                shell_marks: Mutex::new(Arc::new(shell_marks::NoMarks)),
                 ack_steps: AtomicU64::new(0),
             }),
         }
@@ -403,6 +410,11 @@ impl Terminals {
         *lock(&self.inner.size) = policy;
     }
 
+    /// How a page's shell marks its prompts (the supervisor's: the companion's scripts in its state folder).
+    pub fn set_shell_marks(&self, marks: Arc<dyn shell_marks::ShellMarks>) {
+        *lock(&self.inner.shell_marks) = marks;
+    }
+
     /// Who hears of a program's end and of an end the companion made itself (the journal).
     pub fn on_note(&self, sink: Box<dyn Fn(&Note) + Send + Sync>) {
         *lock(&self.inner.notes) = Some(Arc::from(sink));
@@ -410,34 +422,49 @@ impl Terminals {
 
     /// Opens the person's shell in a new PTY.
     pub fn open(&self, start: Start, columns: u16, rows: u16) -> Result<Opened, TermError> {
-        self.open_with(start, columns, rows, None)
+        self.open_with(start, columns, rows, None, false)
     }
 
-    /// [`Terminals::open`] with the page's theme, for `COLORFGBG`.
+    /// [`Terminals::open`] with the page's theme, for `COLORFGBG`, and with the shell's marks when `shell_marks`.
     pub fn open_with(
         &self,
         start: Start,
         columns: u16,
         rows: u16,
         background: Option<Background>,
+        shell_marks: bool,
     ) -> Result<Opened, TermError> {
         let inner = &self.inner;
         inner.check_size(columns, rows)?;
         let launch = lock(&inner.launch).clone();
+        let cwd = {
+            let mut reg = lock(&inner.registry);
+            inner.prune(&mut reg);
+            inner.check_room(&reg)?;
+            match start {
+                Start::Home => launch.home(),
+                Start::Folder(folder) => folder,
+                Start::Like(id) => {
+                    let other = find(&reg, &id).ok_or(TermError::SessionGone(id))?;
+                    front_cwd(&other).unwrap_or_else(|| launch.home())
+                }
+            }
+        };
+        let mut request = shell::shell_request_in(&launch, cwd, columns, rows, background);
+        let title = shell::shell_name(&request.program);
+        // The scripts are written, when they must be, outside the registry's lock.
+        let marks = if shell_marks {
+            let way = lock(&inner.shell_marks).clone();
+            way.apply(&mut request)
+        } else {
+            devtab_companion_api::methods::ShellMarksState::Off
+        };
         let mut reg = lock(&inner.registry);
         inner.prune(&mut reg);
         inner.check_room(&reg)?;
-        let cwd = match start {
-            Start::Home => launch.home(),
-            Start::Folder(folder) => folder,
-            Start::Like(id) => {
-                let other = find(&reg, &id).ok_or(TermError::SessionGone(id))?;
-                front_cwd(&other).unwrap_or_else(|| launch.home())
-            }
-        };
-        let request = shell::shell_request_in(&launch, cwd, columns, rows, background);
-        let title = shell::shell_name(&request.program);
-        inner.spawn_page(&mut reg, &request, title)
+        let mut opened = inner.spawn_page(&mut reg, &request, title)?;
+        opened.marks = marks;
+        Ok(opened)
     }
 
     /// Runs `request` as a page's session: the tests' programs (`head`, `sh -c …`); the product opens only shells.
@@ -712,6 +739,13 @@ impl Terminals {
                 .then_with(|| a.session.cmp(&b.session))
         });
         lines
+    }
+
+    /// One session's line, while the registry has it (running, or ended and not yet dropped).
+    pub fn line_of(&self, session: &str) -> Option<SessionLine> {
+        let mut reg = lock(&self.inner.registry);
+        self.inner.prune(&mut reg);
+        find(&reg, session).map(|s| line(&s))
     }
 
     /// Sessions running, of both origins.
@@ -1118,7 +1152,11 @@ impl Inner {
             }
         }
         reg.sessions.push(session);
-        Ok(Opened { session: id, title })
+        Ok(Opened {
+            session: id,
+            title,
+            marks: devtab_companion_api::methods::ShellMarksState::Off,
+        })
     }
 
     fn session_of(&self, attachment: &str) -> Result<Arc<Session>, TermError> {

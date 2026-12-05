@@ -116,6 +116,19 @@ pub struct TerminalChanged {
     pub sessions: u32,
 }
 
+/// `terminal.reveal`: the person clicked the system notification this connection asked for with `terminal.notify`;
+/// bring the session's terminal in front.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalReveal {
+    /// The session the notification was about.
+    #[schemars(regex(pattern = r"^t_[a-z2-7]{10}$"))]
+    pub session: String,
+    /// The notification's id, as `terminal.notify` answered it.
+    #[schemars(regex(pattern = r"^n_[a-z2-7]{10}$"))]
+    pub notice: String,
+}
+
 /// The events this companion sends: name, what it means, and the schema of its data.
 pub struct EventInfo {
     pub name: &'static str,
@@ -202,6 +215,13 @@ pub const EVENTS: &[EventInfo] = &[
                   ones this connection may see. The same state is not sent twice in a row. Read `terminal.state` \
                   again for the sessions.",
         schema: || schemars::schema_for!(TerminalChanged),
+    },
+    EventInfo {
+        name: "terminal.reveal",
+        summary: "Sent to one connection (`project` null): the person clicked the system notification it asked for \
+                  with `terminal.notify` (the companion's menu bar program, which first let the browser come in \
+                  front); bring the tab of `session` in front and select it.",
+        schema: || schemars::schema_for!(TerminalReveal),
     },
 ];
 

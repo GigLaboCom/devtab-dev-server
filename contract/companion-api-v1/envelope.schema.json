@@ -430,6 +430,18 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxTerminalNoticeBodyChars": {
+            "description": "Longest text of such a notification (`text.body`), in characters after cleaning (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalNoticeTitleChars": {
+            "description": "Longest title of a system notification a page asks for with `terminal.notify` (`text.title`), in characters\nafter the companion cleaned it (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxTerminalRows": {
             "description": "Most rows of a terminal session (`invalid-params` above it).",
             "format": "uint64",
@@ -550,6 +562,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "terminalNoticesPerMinute": {
+            "description": "System notifications one connection may ask for with `terminal.notify` in any minute (`rate-limited` above\nit); one session's are at least ten seconds apart besides.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "terminalRingBytes": {
             "description": "The output a terminal session keeps for an attachment, in bytes: the last ones (`terminal.attach` from an\nolder offset starts at the oldest kept, `truncated`).",
             "format": "uint64",
@@ -613,6 +631,8 @@
           "maxSymbolNameChars",
           "maxTerminalColumns",
           "maxTerminalInputBytes",
+          "maxTerminalNoticeBodyChars",
+          "maxTerminalNoticeTitleChars",
           "maxTerminalRows",
           "maxTerminalSessions",
           "maxTerminalViewers",
@@ -633,6 +653,7 @@
           "terminalCallsPerSecond",
           "terminalCreditBytes",
           "terminalFrameBytes",
+          "terminalNoticesPerMinute",
           "terminalRingBytes",
           "writesPerSecond"
         ],

@@ -128,6 +128,10 @@ pub enum AdminRequest {
         #[serde(default)]
         page: bool,
     },
+    /// The person clicked a system notification a page asked for with `terminal.notify` (`notice`: its id, `n_` and
+    /// 10 base32 characters): the page that asked is told `terminal.reveal`, to bring its terminal in front
+    /// (`devtab terminal reveal`, the menu bar). `revealed` is false when that page is gone or the id is unknown.
+    TerminalReveal { notice: String },
     /// Open a file for the extension's page (`path` absolute, as typed; the supervisor canonicalises it): writable
     /// unless `read_only` or the rules of places say otherwise; a file inside an added project opens as that
     /// project's file. `line` and `column` are 0-based.
@@ -407,6 +411,10 @@ pub struct MenuBarState {
 pub struct Notice {
     pub title: String,
     pub body: String,
+    /// A terminal's notification (`terminal.notify`): its id, which a click sends back with `terminal-reveal` so
+    /// that the page that asked brings its terminal in front. The supervisor's own messages have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reveal: Option<String>,
 }
 
 /// Since when writing is paused, and by whom.
@@ -539,6 +547,13 @@ pub struct TerminalSessionLine {
 #[serde(rename_all = "camelCase")]
 pub struct TerminalEnded {
     pub ended: u32,
+}
+
+/// The answer of `terminal-reveal`: whether the page that asked for the notification was told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalRevealed {
+    pub revealed: bool,
 }
 
 /// The terminal in one line, for the menu bar and `devtab status`.
@@ -1379,6 +1394,35 @@ mod tests {
         );
         assert!(TerminalPosition::Off < TerminalPosition::Watch);
         assert!(TerminalPosition::Watch < TerminalPosition::Allow);
+        let reveal: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-reveal","notice":"n_q2x7aak3m9"}"#)
+                .unwrap();
+        assert_eq!(
+            reveal,
+            AdminRequest::TerminalReveal {
+                notice: "n_q2x7aak3m9".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_notice_of_the_supervisor_has_no_reveal_and_a_terminal_s_has_its_id() {
+        let own = Notice {
+            title: "DevTab.Dev".into(),
+            body: "a message".into(),
+            reveal: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&own).unwrap(),
+            serde_json::json!({"title": "DevTab.Dev", "body": "a message"})
+        );
+        // An older supervisor's notice reads as one without it.
+        let older: Notice = serde_json::from_str(r#"{"title":"t","body":"b"}"#).unwrap();
+        assert_eq!(older.reveal, None);
+        let terminal: Notice =
+            serde_json::from_str(r#"{"title":"Terminal","body":"b","reveal":"n_q2x7aak3m9"}"#)
+                .unwrap();
+        assert_eq!(terminal.reveal.as_deref(), Some("n_q2x7aak3m9"));
     }
 
     #[test]

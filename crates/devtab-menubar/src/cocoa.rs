@@ -228,6 +228,7 @@ mod alternative {
                     worker::lock(shared).notices.push(Notice {
                         title: "DevTab.Dev".into(),
                         body: "The companion has written no logs yet.".into(),
+                        reveal: None,
                     });
                 }
             }

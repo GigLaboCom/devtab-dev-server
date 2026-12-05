@@ -170,6 +170,14 @@ pub struct Limits {
     /// Calls of `terminal.*` per second, for the whole supervisor (`rate-limited` above it). Counted apart from
     /// `readsPerSecond`: acknowledgements and typing never eat the reads of projects.
     pub terminal_calls_per_second: u64,
+    /// Longest title of a system notification a page asks for with `terminal.notify` (`text.title`), in characters
+    /// after the companion cleaned it (`invalid-params` above it).
+    pub max_terminal_notice_title_chars: u64,
+    /// Longest text of such a notification (`text.body`), in characters after cleaning (`invalid-params` above it).
+    pub max_terminal_notice_body_chars: u64,
+    /// System notifications one connection may ask for with `terminal.notify` in any minute (`rate-limited` above
+    /// it); one session's are at least ten seconds apart besides.
+    pub terminal_notices_per_minute: u64,
 }
 
 impl Default for Limits {
@@ -246,6 +254,9 @@ impl Default for Limits {
             max_terminal_rows: 300,
             max_terminal_viewers: 8,
             terminal_calls_per_second: 2000,
+            max_terminal_notice_title_chars: 64,
+            max_terminal_notice_body_chars: 240,
+            terminal_notices_per_minute: 6,
         }
     }
 }

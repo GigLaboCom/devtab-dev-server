@@ -260,6 +260,14 @@ pub fn handle(
                 Err(answer) => ("terminal-end", answer),
             }
         }
+        AdminRequest::TerminalReveal { notice } => {
+            let revealed = terminal_reveal(sup, notice);
+            note = Some((None, None, json!({ "revealed": revealed })));
+            (
+                "terminal-reveal",
+                ok(devtab_companion_api::admin::TerminalRevealed { revealed }),
+            )
+        }
         AdminRequest::Doctor => ("doctor", ok(doctor(sup))),
         AdminRequest::Journal { lines } => ("journal", ok(sup.journal.tail((*lines).min(10_000)))),
         AdminRequest::LogStatus => ("log-status", log_shown(sup, false)),
@@ -1365,18 +1373,40 @@ fn status(sup: &Supervisor) -> Status {
 /// `menu-bar`: the state in words and counts, and the messages for the person since the last asking (`sys::notify`).
 fn menu_bar(sup: &Supervisor) -> MenuBarState {
     let s = status(sup);
+    // The menu bar program is there: a terminal's notification is kept for it from now on.
+    sup.notices.menu_bar_asked();
+    let mut notices: Vec<Notice> = sys::take_notifications()
+        .into_iter()
+        .map(|(title, body)| Notice {
+            title,
+            body,
+            reveal: None,
+        })
+        .collect();
+    notices.extend(sup.notices.take());
     MenuBarState {
         companion: s.companion,
         server_state: s.server_state,
         browser_connections: s.browser_connections,
         paused: s.paused,
         problems: s.problems.len(),
-        notices: sys::take_notifications()
-            .into_iter()
-            .map(|(title, body)| Notice { title, body })
-            .collect(),
+        notices,
         terminal: s.terminal,
     }
+}
+
+/// A click on a terminal's notification: the connection that asked for it is told `terminal.reveal` (only it).
+/// False when that connection closed, the id is unknown or older than the ids the companion remembers, or the
+/// connection's queue is full.
+fn terminal_reveal(sup: &Supervisor, notice: &str) -> bool {
+    let Some((session, conn)) = sup.notices.reveal(notice) else {
+        return false;
+    };
+    conn.send_event(&devtab_companion_api::envelope::ServerFrame::Event {
+        name: "terminal.reveal".to_owned(),
+        project: None,
+        data: json!({ "session": session, "notice": notice }),
+    })
 }
 
 fn list(sup: &Supervisor) -> Vec<ProjectLine> {

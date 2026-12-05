@@ -104,6 +104,7 @@ fn tell(shared: &Mutex<Shared>, body: String) {
     lock(shared).notices.push(Notice {
         title: "DevTab.Dev".into(),
         body,
+        reveal: None,
     });
 }
 

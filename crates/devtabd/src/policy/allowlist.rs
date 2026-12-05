@@ -643,6 +643,12 @@ pub const METHODS: &[MethodRule] = &[
         terminal::resize,
     ),
     row("terminal.end", Scope::TerminalInput, &[], terminal::end),
+    row(
+        "terminal.notify",
+        Scope::TerminalWatch,
+        &[],
+        terminal::notify,
+    ),
 ];
 
 /// The methods that write — project files, the companion's own git, a restore from history, open files, scratches. While
@@ -693,6 +699,7 @@ pub const TERMINAL: &[&str] = &[
     "terminal.input",
     "terminal.resize",
     "terminal.end",
+    "terminal.notify",
 ];
 
 /// Whether a method takes its token from the terminal's budget.
@@ -1051,7 +1058,7 @@ mod tests {
         let scope = |name: &str| rule(name).unwrap().scope;
         assert_eq!(scope("terminal.state"), Scope::Companion);
         assert_eq!(scope("terminal.setPosition"), Scope::TerminalSwitch);
-        for name in ["terminal.attach", "terminal.ack"] {
+        for name in ["terminal.attach", "terminal.ack", "terminal.notify"] {
             assert_eq!(scope(name), Scope::TerminalWatch, "{name}");
         }
         for name in [

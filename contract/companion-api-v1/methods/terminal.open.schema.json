@@ -102,6 +102,11 @@
         "minimum": 1,
         "type": "integer"
       },
+      "shellMarks": {
+        "default": false,
+        "description": "Let the companion mark the shell's prompts and commands (OSC 133), so that the page can tell when a command\nfinishes: zsh, bash, fish and PowerShell, without changing the person's files. False when left out.",
+        "type": "boolean"
+      },
       "start": {
         "$ref": "#/$defs/TerminalStart"
       }
@@ -115,10 +120,25 @@
     "type": "object"
   },
   "result": {
+    "$defs": {
+      "ShellMarksState": {
+        "description": "Whether a shell marks its prompts and commands.",
+        "enum": [
+          "on",
+          "off",
+          "unsupported"
+        ],
+        "type": "string"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "description": "`terminal.open`.",
     "properties": {
+      "marks": {
+        "$ref": "#/$defs/ShellMarksState",
+        "description": "Whether the shell marks its prompts and commands: `on`; `off` (not asked, or the companion could not write\nits scripts); `unsupported` (a shell the companion cannot mark without the person's files: sh, dash, ksh,\ntcsh, csh, cmd)."
+      },
       "session": {
         "pattern": "^t_[a-z2-7]{10}$",
         "type": "string"
@@ -130,7 +150,8 @@
     },
     "required": [
       "session",
-      "title"
+      "title",
+      "marks"
     ],
     "title": "TerminalOpened",
     "type": "object"

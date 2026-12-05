@@ -6,6 +6,7 @@
 
 use super::{Call, invalid_field, params, to_value};
 use crate::policy::paths::{self, not_found};
+use crate::terminal::notice::{self, NoticeEvent};
 use crate::terminal::pty::PtyStage;
 use crate::terminal::shell::Background;
 use crate::terminal::switch::SetBy;
@@ -14,11 +15,11 @@ use devtab_companion_api::admin::TerminalPosition;
 use devtab_companion_api::base64;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{
-    AttachEndReason, Empty, NoParams, SessionOrigin, SessionState, TerminalAckParams,
+    AttachEndReason, Empty, NoParams, NoticeKind, SessionOrigin, SessionState, TerminalAckParams,
     TerminalAttachEnd, TerminalAttachParams, TerminalAttachPart, TerminalBackground,
-    TerminalEndParams, TerminalInputParams, TerminalOpenParams, TerminalOpened,
-    TerminalPositionSet, TerminalResizeParams, TerminalResized, TerminalSession,
-    TerminalSessionEnded, TerminalSetPositionParams, TerminalStart, TerminalState,
+    TerminalEndParams, TerminalInputParams, TerminalNotified, TerminalNotifyParams,
+    TerminalOpenParams, TerminalOpened, TerminalPositionSet, TerminalResizeParams, TerminalResized,
+    TerminalSession, TerminalSessionEnded, TerminalSetPositionParams, TerminalStart, TerminalState,
 };
 use serde_json::{Value, json};
 use std::sync::PoisonError;
@@ -205,14 +206,122 @@ pub fn open(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     });
     let opened = sup
         .terminals
-        .open_with(start, columns, rows, background)
+        .open_with(start, columns, rows, background, p.shell_marks)
         .map_err(term_error)?;
-    call.journal_detail(json!({"session": opened.session, "start": kind}));
+    call.journal_detail(json!({
+        "session": opened.session,
+        "start": kind,
+        "marks": opened.marks.as_str(),
+    }));
     let told = sup.clone();
     call.after_reply(move || told.tell_terminal());
     to_value(&TerminalOpened {
         session: opened.session,
         title: opened.title,
+        marks: opened.marks,
+    })
+}
+
+/// The longest run of a command `seconds` may say: a week.
+pub const MAX_NOTICE_SECONDS: u32 = 604_800;
+
+/// `terminal.notify`: a system notification about a session, through the menu bar program. The companion's own
+/// words by default; the program's (`text`) only in `allow`, cleaned and bounded. Counted per connection and per
+/// session; journaled without a word or a number.
+pub fn notify(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalNotifyParams = params_with_choices(
+        raw,
+        &[
+            ("kind", &["waiting", "finished", "failed", "message"], false),
+            ("need", &["permission", "question", "auth"], true),
+        ],
+    )?;
+    if p.need.is_some() && p.kind != NoticeKind::Waiting {
+        return Err(invalid_field(
+            "need",
+            "only a waiting program needs something (`kind: waiting`)",
+        ));
+    }
+    if p.seconds.is_some_and(|s| s > MAX_NOTICE_SECONDS) {
+        return Err(invalid_field("seconds", "at most 604800 (a week)"));
+    }
+    let sup = &call.sup;
+    let limits = sup.notices.limits();
+    let own = match &p.text {
+        None => None,
+        Some(text) => {
+            let position = sup.terminal_switch.current().position;
+            if position < TerminalPosition::Allow {
+                return Err(ErrorBody::new(
+                    ErrorCode::TerminalNotAllowed,
+                    format!(
+                        "the terminal's position on this computer is `{}`; a notification in the program's own words                          (`text`) needs `allow`, without `text` the companion words it. `devtab terminal` sets it",
+                        position.as_str()
+                    ),
+                )
+                .with_data(json!({"position": position.as_str(), "needs": "allow"})));
+            }
+            let title = notice::clean(&text.title);
+            let body = notice::clean(&text.body);
+            for (field, value, max) in [
+                ("text.title", &title, limits.title_chars),
+                ("text.body", &body, limits.body_chars),
+            ] {
+                if value.is_empty() {
+                    return Err(invalid_field(
+                        field,
+                        "nothing is left once control characters and white space are taken out",
+                    ));
+                }
+                if value.chars().count() > max {
+                    return Err(invalid_field(
+                        field,
+                        &format!("at most {max} characters once cleaned"),
+                    ));
+                }
+            }
+            Some((title, body))
+        }
+    };
+    let Some(line) = sup.terminals.line_of(&p.session) else {
+        return Err(term_error(TermError::SessionGone(p.session)));
+    };
+    let with_text = own.is_some();
+    let (title, body) = own.unwrap_or_else(|| {
+        let program = notice::clean(&line.title);
+        let program = if program.is_empty() {
+            notice::UNNAMED_PROGRAM.to_owned()
+        } else {
+            program
+        };
+        sup.notices.words(&NoticeEvent {
+            kind: p.kind,
+            need: p.need,
+            seconds: p.seconds,
+            code: p.code,
+            program: &program,
+        })
+    });
+    let posted = sup
+        .notices
+        .post(&call.conn, &line.session, title, body)
+        .map_err(|wait| {
+            ErrorBody::new(
+                ErrorCode::RateLimited,
+                "too many notifications: a connection may ask for `limits.terminalNoticesPerMinute` in a minute, \
+                 one session's are ten seconds apart",
+            )
+            .with_data(json!({"retryAfterMs": wait}))
+        })?;
+    call.journal_detail(json!({
+        "session": line.session,
+        "kind": p.kind.as_str(),
+        "text": with_text,
+        "menuBar": posted.menu_bar.as_str(),
+    }));
+    to_value(&TerminalNotified {
+        notice: posted.notice,
+        menu_bar: posted.menu_bar,
     })
 }
 

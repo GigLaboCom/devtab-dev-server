@@ -506,6 +506,7 @@ fn tell(shared: &Mutex<Shared>, body: &str) {
     worker::lock(shared).notices.push(Notice {
         title: "DevTab.Dev".into(),
         body: body.into(),
+        reveal: None,
     });
 }
 
