@@ -715,3 +715,15 @@
   New `admin.sock` request `terminal-mirror` (its connection stays open for the copy; journal lines `terminal-mirror`
   and `terminal-exit`). The copy waits in a queue of 1 MiB and is left out, never waited for, when it cannot keep up;
   with the terminal off or no companion the program runs all the same, with one line on stderr.
+- **Sessions without a view**: a shell the page opened is kept while no page shows it and ends by itself after a time
+  counted from its last view — 24 hours by default; `devtab terminal lost-after <15m|1h|8h|24h|1w|never>`, the menu
+  bar's submenu "End Sessions Without a View After" and the page's `terminal.setLostAfter` set it (kept in
+  `terminal-lost.json`). It ends whether or not a program runs in it, only once the companion was also awake five
+  minutes since the last view left; the person's sessions never end so. `devtab terminal end --without-view` and the
+  menu bar's "End Sessions Without a View" end them at once; `devtab terminal status` shows the setting and, per
+  session, since when it has no view and when it ends; `devtab status` and the menu bar count them. API (additive):
+  `terminal.lease` (the background part names the attachments its pages hold; one left out is detached),
+  `terminal.setLostAfter`; `terminal.state.lostAfterMs`, `withoutViewSinceMs` and `endsAtMs` of each session;
+  `terminal.changed` also when a session's views go to none or from none and when the setting changes;
+  `too-many-sessions.data.withoutView`. `admin.sock`: `terminal-lost-after`, `terminal-end` with `without_view`.
+  Journal lines `terminal-lost-after`, `terminal-lost-ended`.

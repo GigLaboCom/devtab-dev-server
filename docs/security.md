@@ -680,6 +680,21 @@ they are the person's, as in any terminal of theirs. Limits: 20 sessions, 8 view
 calls a second apart from the reads, 64 KiB of input at a time, an output frame of 64 KiB and at most 256 KiB sent
 ahead of what a view acknowledged ([guide](guide/terminal.md)).
 
+A session of the page with no view left — no open stream of `terminal.attach` — is kept, to be attached to again,
+and ends by itself after a time the companion keeps in `terminal-lost.json` (24 hours by default, 15 minutes to a
+week, or never), counted from its last view's end on the wall clock and only once the companion was also awake five
+minutes since then; whether a program runs in it does not matter. A session with a view, and a session of the person,
+never end so. The person sets the time (`devtab terminal lost-after`, the menu bar) and so does the page
+(`terminal.setLostAfter`, in any position, from a caller the system says is not sandboxed); the companion knows no
+edition, and the time guards nothing: a page that may keep a shell may keep a view open as well (D80). Where the
+extension cannot tell a closed page by its stream, its background part sends `terminal.lease` once a minute with the
+attachments its open pages hold: one older than a minute that it leaves out is detached, and a connection that leased
+once and then sent none for three minutes of the awake clock loses every attachment — only its own; an id of another
+connection is passed over. The sessions without a view count against the 20 sessions: `terminal.open` is refused with
+`withoutView` in its data, and nothing is ended to make room. The journal has a line for each change of the time
+(`terminal-lost-after` with who made it) and each end by it (`terminal-lost-ended`: the session, the time, whether a
+program ran — no title); a successful lease leaves none.
+
 ## Trusted folders
 
 The person names them in a terminal (`devtab trust`). A project is inside when its canonical root lies in the
@@ -781,6 +796,7 @@ one), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
 stopped links), `pause.json` (only while writing is paused: since when, and whether the terminal or the page paused),
 `terminal.json` (the terminal's position, since when and who set it; the sessions themselves live only in memory),
+`terminal-lost.json` (after how long a session of the page without a view ends, since when and who set it),
 `server-failures.json` (only once the server failed: how many times in a row, and when last),
 `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and

@@ -116,19 +116,60 @@ The browser no longer shows this session (the companion stopped).
 end it — you end it in your terminal. The journal has a line when it starts (`terminal-mirror`) and when it ends
 (`terminal-exit` with its code), never the program, its arguments, its title or what it printed.
 
+## Sessions without a view
+
+A shell the page opened keeps running when no page shows it any more — a closed tab, a closed panel, a browser that
+crashed — so that a page can show it again. Such a session is **without a view**. It ends by itself after a time you
+choose, counted from the moment the last page stopped showing it (not from its last output):
+
+```sh
+devtab terminal lost-after 8h      # 15m, 1h, 8h, 24h (the default), 1w or never
+```
+
+```
+Sessions without a view now end after 8 hours. Change it with devtab terminal lost-after <15m|1h|8h|24h|1w|never>.
+```
+
+It ends whether or not a program still runs in it: a build that runs for a day with nobody looking is the exception,
+and the page shows when each such session ends. After a sleep of the computer the page gets five minutes to come back
+before any of them ends; the companion looks once a minute. A page that is only hidden, or a tab the browser froze,
+still shows its sessions: they are not without a view. Your own sessions (`devtab run`) never end so.
+
+`devtab terminal status` says the setting and, for each session without a view, since when and when it ends:
+
+```
+Terminal: allowed since 14:05, set here.
+Sessions without a view end after 24 hours.
+t_k3m9q2x7aa  page    running  zsh  120×40  started 09:12  0 views  no view since 18:20 · ends tomorrow 18:20
+```
+
+When someone set it, the second line says who and when ("Sessions without a view end after 8 hours (set by the
+extension's page at 14:02)."); with `never`, "Sessions without a view are kept until you end them." `devtab status`
+and the menu bar count them: `Terminal: allowed · 4 sessions (3 from the page) · 2 without a view`.
+
+The menu bar's submenu "End Sessions Without a View After" sets the same, and so may the extension's page; the last
+one wins, and the journal says who (`terminal-lost-after`, with `"via": "terminal"`, `"menu-bar"` or `"page"`). The
+sessions without a view count against the 20 sessions: when they are full, the page cannot open another until you end
+some — the companion never ends one by itself to make room.
+
 ## Ending sessions
 
 ```sh
 devtab terminal end t_k3m9q2x7aa   # one session, by the id devtab terminal status shows
 devtab terminal end --page         # every session the page opened
+devtab terminal end --without-view # every session the page opened that no page shows
 ```
 
-The menu bar's "End Page Sessions" is the second; it can be chosen while the page has sessions.
+The menu bar's "End Page Sessions" is the second, "End Sessions Without a View" the third; each can be chosen while
+there are such sessions.
 
 ## Where it is kept
 
 In `terminal.json` in the companion's state folder (0600): the position, since when and who set it — nothing else.
-It stays across restarts of the companion and the computer. Without the file the terminal is off. A file that cannot
+The time after which sessions without a view end is in `terminal-lost.json` beside it (0600; without it, 24 hours;
+one that cannot be read means 24 hours too, and `devtab status` says "terminal-lost.json could not be read: sessions
+without a view end after 24 hours"). Both stay across restarts of the companion and the computer; the sessions
+themselves do not. Without the file the terminal is off. A file that cannot
 be read keeps it off too, and `devtab status` and `devtab doctor` say:
 
 ```
@@ -138,9 +179,11 @@ terminal.json could not be read: the terminal stays off until `devtab terminal` 
 The journal (`devtab journal`) has a line for each change, with the position before and after and who asked
 (`"via": "terminal"`, `"menu-bar"` or `"page"`); a refused raise is a line with the outcome `terminal-unsafe-peer`.
 Looking at the position leaves no line. Each shell the page opens, each end of a view and each end of a session
-(`terminal-exit` with its code, `terminal-ended` when the companion ended it: `position`, `stop` or `devtab`) is a
-line too, and so is every refusal — never what was typed or shown, a title, a program or a folder.
+(`terminal-exit` with its code, `terminal-ended` when the companion ended it: `position`, `stop` or `devtab`;
+`terminal-lost-ended` when it was without a view for too long, with the setting and whether a program ran) is a line
+too, and so is every refusal — never what was typed or shown, a title, a program or a folder.
 
 ## Undo
 
 Set the position you had before; `devtab terminal off` turns the terminal off and ends the sessions the page opened.
+`devtab terminal lost-after 24h` puts the time of sessions without a view back to the default.
