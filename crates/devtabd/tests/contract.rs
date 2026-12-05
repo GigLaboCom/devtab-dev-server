@@ -355,7 +355,7 @@ fn contract_vectors_of_every_method() {
     }));
     // A page connected before the server is ready: told `server.restarted` when it is.
     let (early_tx, early_out) = mpsc::sync_channel(64);
-    let early = Arc::new(Conn::new(3, early_tx, 900 * 1024));
+    let early = Arc::new(Conn::new(3, early_tx, 900 * 1024, Some(false)));
     handle_frame(
         &sup,
         &early,
@@ -407,7 +407,7 @@ fn contract_vectors_of_every_method() {
     });
 
     let (tx, out) = mpsc::sync_channel(4096);
-    let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+    let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
     let mut run = Run {
         sup: sup.clone(),
         conn,
@@ -434,7 +434,7 @@ fn contract_vectors_of_every_method() {
     // A page that names its install number (optional, additive): the same welcome.
     {
         let (tx, out) = mpsc::sync_channel(64);
-        let conn = Arc::new(Conn::new(2, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(2, tx, 900 * 1024, Some(false)));
         handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
         let hello = json!({"type": "hello", "extension": "1.5.0", "api": [1],
                            "install": "7c9e6679-7425-40de-944b-e07fc1f90ae7"});
@@ -449,7 +449,7 @@ fn contract_vectors_of_every_method() {
     // keeps the list for the menu bar's New Scratch….
     {
         let (tx, out) = mpsc::sync_channel(64);
-        let conn = Arc::new(Conn::new(3, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(3, tx, 900 * 1024, Some(false)));
         handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
         let hello = json!({"type": "hello", "extension": "1.6.0", "api": [1],
         "install": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
@@ -573,7 +573,7 @@ fn contract_vectors_of_every_method() {
     // fixture's two commits (the second changed docs/readme.md), and the files on disk as the fixture left them.
     {
         let (tx, out) = mpsc::sync_channel(4096);
-        let conn = Arc::new(Conn::new(8, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(8, tx, 900 * 1024, Some(false)));
         handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
         handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
         let _welcome = out.recv().unwrap();
@@ -962,6 +962,7 @@ fn contract_vectors_of_every_method() {
         &devtab_companion_api::admin::AdminRequest::PushAllow { remote: None },
         &devtabd::admin::AdminCaller {
             cwd: Some(root.clone()),
+            sandboxed: Some(false),
         },
         &devtabd::confirm::UnavailableConfirmer,
     );
@@ -1055,7 +1056,7 @@ fn contract_vectors_of_every_method() {
     // other vector sees them — waited for in the index itself (the server's watcher picks them up), not for a while.
     let connect = |n: u64| {
         let (tx, out) = mpsc::sync_channel(4096);
-        let conn = Arc::new(Conn::new(n, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(n, tx, 900 * 1024, Some(false)));
         handle_frame(&sup, &conn, relay.to_string().as_bytes());
         handle_frame(&sup, &conn, hello.to_string().as_bytes());
         let _welcome = out.recv().unwrap();
@@ -1427,7 +1428,10 @@ fn contract_vectors_of_every_method() {
                 column: None,
                 read_only: false,
             },
-            &devtabd::admin::AdminCaller { cwd: None },
+            &devtabd::admin::AdminCaller {
+                cwd: None,
+                sandboxed: Some(false),
+            },
             &no_terminal,
         );
         assert!(
@@ -1566,7 +1570,10 @@ fn contract_vectors_of_every_method() {
     let resumed = devtabd::admin::handle(
         &sup,
         &devtab_companion_api::admin::AdminRequest::Resume,
-        &devtabd::admin::AdminCaller { cwd: None },
+        &devtabd::admin::AdminCaller {
+            cwd: None,
+            sandboxed: Some(false),
+        },
         &no_terminal,
     );
     assert!(
@@ -1863,7 +1870,7 @@ fn contract_vectors_of_the_graph() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let (tx, out) = mpsc::sync_channel(4096);
-    let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+    let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
     let mut run = Run {
         sup: sup.clone(),
         conn,

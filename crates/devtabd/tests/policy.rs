@@ -52,7 +52,12 @@ fn all_path_methods() -> impl Iterator<Item = &'static str> {
 fn the_first_frame_must_be_hello() {
     let h = Harness::new("hello");
     let (tx, rx) = std::sync::mpsc::sync_channel(16);
-    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(9, tx, 900 * 1024));
+    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(
+        9,
+        tx,
+        900 * 1024,
+        Some(false),
+    ));
     let flow = devtabd::api::handle_frame(
         &h.sup,
         &conn,
@@ -70,7 +75,12 @@ fn the_first_frame_must_be_hello() {
 fn an_unsupported_api_version_is_refused_with_the_supported_list() {
     let h = Harness::new("version");
     let (tx, rx) = std::sync::mpsc::sync_channel(16);
-    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(9, tx, 900 * 1024));
+    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(
+        9,
+        tx,
+        900 * 1024,
+        Some(false),
+    ));
     let flow = devtabd::api::handle_frame(
         &h.sup,
         &conn,
@@ -83,6 +93,46 @@ fn an_unsupported_api_version_is_refused_with_the_supported_list() {
     };
     assert_eq!(error.code, ErrorCode::UnsupportedVersion);
     assert_eq!(error.data.unwrap()["supported"], json!([1]));
+}
+
+/// `browser.sock`'s handler, on a real socket whose peer is this test (named as the relay), keeps what the system
+/// said about the peer's sandbox in the connection: the terminal asks it (S2).
+#[test]
+fn sockets_pass_the_peer_through() {
+    use devtab_companion_api::frames::{read_frame, write_frame};
+    use devtabd::sys::UnixStream;
+    let h = Harness::with_relay("peer-through", std::env::current_exe().unwrap());
+    let (mut client, server) = UnixStream::pair().unwrap();
+    let sup = h.sup.clone();
+    let handler = std::thread::spawn(move || devtabd::sockets::browser(&sup, server, 7));
+    for frame in [
+        json!({"type": "relay", "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"}),
+        json!({"type": "hello", "extension": "test", "api": [1]}),
+        json!({"type": "call", "id": 1, "method": "page.activity", "params": {"visible": true, "focusedAt": 1}}),
+    ] {
+        write_frame(&mut client, frame.to_string().as_bytes(), 1 << 20).unwrap();
+    }
+    loop {
+        let bytes = read_frame(&mut client, 1 << 20).unwrap().expect("a frame");
+        match serde_json::from_slice(&bytes).unwrap() {
+            ServerFrame::Result { id: 1, .. } => break,
+            ServerFrame::Error { error, .. } => panic!("{error:?}"),
+            _ => {}
+        }
+    }
+    let conn = h.sup.hub.pick_for_open_among(&[]).expect("the connection");
+    assert_eq!(conn.id, 7);
+    let (probe, _other) = UnixStream::pair().unwrap();
+    let this_process = devtabd::sys::sandboxed(devtabd::sys::peer_cred(&probe).unwrap().token);
+    assert_ne!(this_process, Some(true));
+    assert_eq!(conn.peer_sandboxed, this_process);
+    assert_eq!(
+        conn.terminal_peer_known(),
+        devtabd::peer::terminal_allowed(this_process)
+    );
+    drop(conn);
+    let _ = client.shutdown(std::net::Shutdown::Write);
+    handler.join().unwrap();
 }
 
 #[test]
@@ -417,7 +467,12 @@ fn reads_are_rate_limited_for_the_whole_supervisor() {
     assert!(error.data.unwrap()["retryAfterMs"].as_u64().unwrap() > 0);
     // A second connection shares the same budget.
     let (tx, _rx) = std::sync::mpsc::sync_channel(16);
-    let other = std::sync::Arc::new(devtabd::api::conn::Conn::new(2, tx, 900 * 1024));
+    let other = std::sync::Arc::new(devtabd::api::conn::Conn::new(
+        2,
+        tx,
+        900 * 1024,
+        Some(false),
+    ));
     devtabd::api::handle_frame(
         &h.sup,
         &other,
@@ -4086,7 +4141,7 @@ mod pause {
             Some(devtabd::pause::PausedBy::Browser)
         );
         let (tx, out) = std::sync::mpsc::sync_channel(64);
-        let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
         let send = |frame: Value| {
             handle_frame(&sup, &conn, frame.to_string().as_bytes());
             serde_json::from_slice::<Value>(&out.recv().unwrap()).unwrap()
@@ -4104,7 +4159,10 @@ mod pause {
         let answer = devtabd::admin::handle(
             &sup,
             &AdminRequest::Resume,
-            &devtabd::admin::AdminCaller { cwd: None },
+            &devtabd::admin::AdminCaller {
+                cwd: None,
+                sandboxed: Some(false),
+            },
             &none,
         );
         assert!(matches!(answer, AdminResponse::Ok { .. }), "{answer:?}");

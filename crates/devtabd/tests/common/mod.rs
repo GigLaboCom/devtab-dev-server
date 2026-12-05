@@ -646,6 +646,15 @@ impl Harness {
 
     /// A harness whose configuration `change` adjusts (the rate limits and the disk floor out of the way first).
     pub fn with_config(label: &str, change: impl FnOnce(&mut Config)) -> Self {
+        Self::build(label, change, None)
+    }
+
+    /// A harness whose `browser.sock` accepts `relay` as the relay (the harness's own supervisor has none).
+    pub fn with_relay(label: &str, relay: PathBuf) -> Self {
+        Self::build(label, |_| {}, Some(relay))
+    }
+
+    fn build(label: &str, change: impl FnOnce(&mut Config), relay: Option<PathBuf>) -> Self {
         let dir = TempDir::new(label);
         let root = fixture(dir.path());
         let home = dir.path().join("home");
@@ -670,7 +679,7 @@ impl Harness {
         let server = FakeServer::new();
         let clock = Arc::new(ManualClock::at(1_000_000));
         let dyn_clock: Arc<dyn Clock> = clock.clone();
-        let sup = Supervisor::new(layout, config, server.clone(), dyn_clock, None);
+        let sup = Supervisor::new(layout, config, server.clone(), dyn_clock, relay);
         // Never the machine's browsers: the harness's home and an applications folder of its own.
         let apps = dir.path().join("Applications");
         std::fs::create_dir_all(&apps).unwrap();
@@ -689,7 +698,7 @@ impl Harness {
         });
         sup.set_browser_system(browser.clone());
         let (tx, out) = mpsc::sync_channel(1024);
-        let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
         let h = Self {
             dir,
             root,
@@ -771,6 +780,7 @@ impl Harness {
             &request,
             &devtabd::admin::AdminCaller {
                 cwd: cwd.map(Path::to_path_buf),
+                sandboxed: Some(false),
             },
             confirmer,
         )
@@ -1015,7 +1025,7 @@ impl Harness {
     /// The same, with its own `hello` frame.
     pub fn page_with(&self, id: u64, origin: Option<&str>, hello: Value) -> Page {
         let (tx, out) = mpsc::sync_channel(1024);
-        let conn = Arc::new(Conn::new(id, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(id, tx, 900 * 1024, Some(false)));
         if let Some(origin) = origin {
             let relay = json!({"type": "relay", "origin": origin}).to_string();
             assert_eq!(

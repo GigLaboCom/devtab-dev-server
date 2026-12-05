@@ -128,25 +128,28 @@ fn refuse_frame(
 /// One browser connection (through the relay).
 pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
     let out_max = usize::try_from(sup.limits.relay_max_out_bytes).unwrap_or(1 << 20);
-    if let Err(refusal) = peer::check(&stream, Role::Browser, sup.relay_path.as_slice()) {
-        tracing::warn!("browser.sock refused {}", refusal.as_str());
-        sup.journal.record(
-            "browser",
-            "connect",
-            None,
-            ErrorCode::PeerNotAllowed.as_str(),
-            0,
-        );
-        refuse_frame(
-            &mut stream,
-            ErrorCode::PeerNotAllowed,
-            "this process may not use the browser socket",
-            None,
-            out_max,
-        );
-        crate::sys::end_refused(&mut stream);
-        return;
-    }
+    let peer = match peer::check(&stream, Role::Browser, sup.relay_path.as_slice()) {
+        Ok(peer) => peer,
+        Err(refusal) => {
+            tracing::warn!("browser.sock refused {}", refusal.as_str());
+            sup.journal.record(
+                "browser",
+                "connect",
+                None,
+                ErrorCode::PeerNotAllowed.as_str(),
+                0,
+            );
+            refuse_frame(
+                &mut stream,
+                ErrorCode::PeerNotAllowed,
+                "this process may not use the browser socket",
+                None,
+                out_max,
+            );
+            crate::sys::end_refused(&mut stream);
+            return;
+        }
+    };
     let Some(_slot) = sup.browser_slots.try_take() else {
         sup.journal.record(
             "browser",
@@ -179,7 +182,7 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
             }
         });
     let frame_max = usize::try_from(sup.limits.max_frame_bytes).unwrap_or(900 * 1024);
-    let conn = Arc::new(Conn::new(id, tx, frame_max));
+    let conn = Arc::new(Conn::new(id, tx, frame_max, peer.sandboxed));
     let in_max = usize::try_from(sup.limits.max_request_bytes).unwrap_or(8 << 20);
     loop {
         match read_frame(&mut stream, in_max) {
@@ -275,6 +278,7 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
             let tty = says_tty && sys::has_controlling_tty(peer.pid) == Some(true);
             let caller = admin::AdminCaller {
                 cwd: sys::process_cwd(peer.pid),
+                sandboxed: peer.sandboxed,
             };
             let answer = match stream.try_clone() {
                 Ok(question_stream) => {

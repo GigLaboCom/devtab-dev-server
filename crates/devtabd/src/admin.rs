@@ -73,6 +73,14 @@ pub fn run_state_name(state: ServerRunState) -> &'static str {
 pub struct AdminCaller {
     /// Its current folder.
     pub cwd: Option<PathBuf>,
+    /// Whether it is sandboxed, as `peer::check` found it (`None`: the system cannot tell).
+    pub sandboxed: Option<bool>,
+}
+
+/// Whether this caller may widen the terminal's position (`off → watch`, `off → allow`, `watch → allow`): only one
+/// the system said is not sandboxed (`peer::terminal_allowed`). Narrowing it is always allowed.
+pub fn may_raise_terminal(caller: &AdminCaller) -> bool {
+    crate::peer::terminal_allowed(caller.sandboxed)
 }
 
 fn added(sup: &Supervisor, o: &ProjectOutcome) -> Added {
@@ -1378,6 +1386,34 @@ fn log_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
     }
 }
 
+/// `devtab doctor`'s lines about sandboxed peers, from whether the system can tell them (`available`): the sockets,
+/// and the terminal, which a peer of unknown sandboxing never reaches (`peer::terminal_allowed`).
+fn sandbox_checks(available: bool, checks: &mut Vec<Check>) {
+    if available {
+        checks.push(check(
+            "ok",
+            "sandbox detection",
+            "sandboxed processes are refused on every socket",
+        ));
+        checks.push(check(
+            "ok",
+            "terminal",
+            "the terminal can be allowed: sandboxed processes are told apart and refused",
+        ));
+    } else {
+        checks.push(check(
+            "warn",
+            "sandbox detection",
+            "unavailable on this system: sandboxed processes cannot be told apart",
+        ));
+        checks.push(check(
+            "warn",
+            "terminal",
+            "the terminal cannot be allowed on this system: sandboxed processes cannot be told apart",
+        ));
+    }
+}
+
 fn doctor(sup: &Supervisor) -> Vec<Check> {
     let mut checks = Vec::new();
     let layout = &sup.layout;
@@ -1432,19 +1468,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
             "not checked: the server is not running",
         )),
     }
-    if sys::sandbox_detection_available() {
-        checks.push(check(
-            "ok",
-            "sandbox detection",
-            "sandboxed processes are refused on every socket",
-        ));
-    } else {
-        checks.push(check(
-            "warn",
-            "sandbox detection",
-            "unavailable on this system: sandboxed processes cannot be told apart",
-        ));
-    }
+    sandbox_checks(sys::sandbox_detection_available(), &mut checks);
     match &sup.relay_path {
         Some(p) => checks.push(check(
             "warn",
@@ -1759,4 +1783,58 @@ fn started_by_service_manager() -> bool {
 #[cfg(target_os = "linux")]
 fn started_by_service_manager() -> bool {
     sys::started_by_service_manager()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admin_caller_keeps_its_peer() {
+        let unknown = AdminCaller {
+            sandboxed: None,
+            ..AdminCaller::default()
+        };
+        assert!(!may_raise_terminal(&unknown));
+        let known = AdminCaller {
+            sandboxed: Some(false),
+            ..AdminCaller::default()
+        };
+        assert!(may_raise_terminal(&known));
+        let sandboxed = AdminCaller {
+            sandboxed: Some(true),
+            ..AdminCaller::default()
+        };
+        assert!(!may_raise_terminal(&sandboxed));
+    }
+
+    #[test]
+    fn doctor_says_whether_the_terminal_can_be_allowed() {
+        let terminal = |available: bool| {
+            let mut checks = Vec::new();
+            sandbox_checks(available, &mut checks);
+            let lines: Vec<Check> = checks
+                .into_iter()
+                .filter(|c| c.name == "terminal")
+                .collect();
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            (lines[0].level.clone(), lines[0].detail.clone())
+        };
+        assert_eq!(
+            terminal(true),
+            (
+                "ok".to_owned(),
+                "the terminal can be allowed: sandboxed processes are told apart and refused"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            terminal(false),
+            (
+                "warn".to_owned(),
+                "the terminal cannot be allowed on this system: sandboxed processes cannot be told apart"
+                    .to_owned()
+            )
+        );
+    }
 }

@@ -346,6 +346,7 @@ fn the_terminal_s_question_travels_as_confirm_frames() {
                     },
                     &devtabd::admin::AdminCaller {
                         cwd: Some(elsewhere),
+                        sandboxed: Some(false),
                     },
                     &tty,
                 );

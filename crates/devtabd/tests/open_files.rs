@@ -984,7 +984,12 @@ fn the_journal_says_how_each_opening_came_and_never_names_a_path() {
 fn the_capability_is_announced_and_only_reported_pages_are_chosen() {
     let h = harness("open-announce");
     let (tx, out) = std::sync::mpsc::sync_channel(16);
-    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(3, tx, 900 * 1024));
+    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(
+        3,
+        tx,
+        900 * 1024,
+        Some(false),
+    ));
     devtabd::api::handle_frame(
         &h.sup,
         &conn,

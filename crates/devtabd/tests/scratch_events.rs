@@ -302,7 +302,10 @@ fn scratch_new_on_a_thread(h: &Harness) -> std::thread::JoinHandle<AdminResponse
                 open: true,
                 language: Some("rust".into()),
             },
-            &devtabd::admin::AdminCaller { cwd: None },
+            &devtabd::admin::AdminCaller {
+                cwd: None,
+                sandboxed: Some(false),
+            },
             &none,
         )
     })
@@ -455,7 +458,10 @@ fn devtab_scratch_open_goes_to_the_page_the_same_way() {
         devtabd::admin::handle(
             &sup,
             &AdminRequest::ScratchOpen { scratch },
-            &devtabd::admin::AdminCaller { cwd: None },
+            &devtabd::admin::AdminCaller {
+                cwd: None,
+                sandboxed: Some(false),
+            },
             &none,
         )
     });

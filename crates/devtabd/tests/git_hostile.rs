@@ -93,7 +93,7 @@ fn a_view_project_s_reads_run_nothing_its_repository_configuration_names() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let (tx, out) = mpsc::sync_channel(4096);
-    let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+    let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
     handle_frame(
         &sup,
         &conn,
