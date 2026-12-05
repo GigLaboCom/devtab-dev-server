@@ -15,15 +15,16 @@
 //! and may change it in System Settings → Notifications. When the system does not know the bundle, the centre raises
 //! an exception: it is caught, and the program goes on without notifications.
 //!
-//! A click on a terminal's notification reaches the delegate of the notification centre (`Clicks`), which sends the
-//! worker `Job::Reveal` with the terminal's notification the clicked one was posted for.
+//! A terminal's notification carries the id of the companion's in its `userInfo` (`{"notice": "n_…"}`), so a click
+//! on one posted before the program restarted still names it; the delegate of the notification centre (`Clicks`)
+//! sends the worker `Job::Reveal` with it.
 //!
 //! The one module of the program with `unsafe`: defining the delegate classes, the delayed call of the next look,
 //! reading an `NSError` the system hands to a block, and the framework's constant for a click on a notification.
 
 #![allow(unsafe_code)]
 
-use crate::worker::{Job, RevealTags};
+use crate::worker::Job;
 use block2::RcBlock;
 use devtab_companion_api::admin::Notice;
 use objc2::rc::Retained;
@@ -33,7 +34,7 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSModalResponse, NSModalResponseOK, NSOpenPanel,
     NSRunningApplication, NSWindowCollectionBehavior, NSWorkspace,
 };
-use objc2_foundation::{NSBundle, NSError, NSObject, NSString, NSURL};
+use objc2_foundation::{NSBundle, NSDictionary, NSError, NSObject, NSString, NSURL, ns_string};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationDefaultActionIdentifier,
     UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
@@ -42,7 +43,6 @@ use objc2_user_notifications::{
 use std::cell::Cell;
 use std::path::Path;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, PoisonError};
 
 #[cfg(feature = "appkit")]
 pub use alternative::run;
@@ -294,15 +294,17 @@ pub use crate::now_ms;
 pub struct Notifier {
     center: Retained<UNUserNotificationCenter>,
     next: Cell<u64>,
-    tags: Arc<Mutex<RevealTags>>,
     /// The centre's delegate, kept: the centre holds it weakly.
     _clicks: Retained<Clicks>,
 }
 
-/// What the delegate of the notification centre needs for a click: which terminal's notification each posted one
-/// was, and the worker.
+/// The key of `userInfo` with the id of the companion's notification a terminal's one shows.
+fn notice_key() -> &'static NSString {
+    ns_string!("notice")
+}
+
+/// What the delegate of the notification centre needs for a click: the worker.
 struct ClickIvars {
-    tags: Arc<Mutex<RevealTags>>,
     jobs: Sender<Job>,
 }
 
@@ -329,15 +331,12 @@ define_class!(
             // SAFETY: a constant string of the framework, there for the life of the program.
             let body = unsafe { UNNotificationDefaultActionIdentifier };
             if response.actionIdentifier().isEqualToString(body) {
-                let tag = response.notification().request().identifier().to_string();
-                let notice = self
-                    .ivars()
-                    .tags
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .notice_of(&tag);
+                let info = response.notification().request().content().userInfo();
+                let notice = info
+                    .objectForKey(notice_key())
+                    .and_then(|value| value.downcast::<NSString>().ok());
                 if let Some(notice) = notice {
-                    let _ = self.ivars().jobs.send(Job::Reveal(notice));
+                    let _ = self.ivars().jobs.send(Job::Reveal(notice.to_string()));
                 }
             }
             completion.call(());
@@ -346,8 +345,8 @@ define_class!(
 );
 
 impl Clicks {
-    fn new(tags: Arc<Mutex<RevealTags>>, jobs: Sender<Job>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(ClickIvars { tags, jobs });
+    fn new(jobs: Sender<Job>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(ClickIvars { jobs });
         // SAFETY: `init` of `NSObject` has this signature.
         unsafe { msg_send![super(this), init] }
     }
@@ -405,13 +404,11 @@ impl Notifier {
             UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
             &answered,
         );
-        let tags = Arc::new(Mutex::new(RevealTags::default()));
-        let clicks = Clicks::new(tags.clone(), jobs);
+        let clicks = Clicks::new(jobs);
         center.setDelegate(Some(ProtocolObject::from_ref(&*clicks)));
         Some(Self {
             center,
             next: Cell::new(0),
-            tags,
             _clicks: clicks,
         })
     }
@@ -422,14 +419,13 @@ impl Notifier {
         content.setBody(&NSString::from_str(&notice.body));
         let n = self.next.get();
         self.next.set(n + 1);
-        let tag = format!("dev.devtab.menubar.{}.{n}", std::process::id());
         if let Some(reveal) = &notice.reveal {
-            self.tags
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remember(tag.clone(), reveal.clone());
+            let info: Retained<NSDictionary<NSString, NSString>> =
+                NSDictionary::from_slices(&[notice_key()], &[&*NSString::from_str(reveal)]);
+            // SAFETY: a dictionary of strings is a valid `userInfo` (property-list types only).
+            unsafe { content.setUserInfo(info.cast_unchecked()) };
         }
-        let id = NSString::from_str(&tag);
+        let id = NSString::from_str(&format!("dev.devtab.menubar.{}.{n}", std::process::id()));
         let request =
             UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
         let done = RcBlock::new(|error: *mut NSError| {

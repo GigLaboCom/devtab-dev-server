@@ -48,8 +48,9 @@ pub enum Job {
 /// The notifications of terminals the system may still answer a click on, at most (the latest).
 pub const MAX_REVEAL_TAGS: usize = 64;
 
-/// Which terminal's notification each posted notification is: the system answers a click with the tag the program
-/// gave the notification, never with its words.
+/// Which terminal's notification each posted notification is: GPUI (Linux, Windows) answers a click with the tag the
+/// program gave the notification, never with its words; kept in memory, so a click after a restart names nothing. On
+/// macOS the id rides in the notification itself (`cocoa.rs`).
 #[derive(Debug, Default)]
 pub struct RevealTags {
     tags: VecDeque<(String, String)>,
