@@ -226,7 +226,7 @@ pub fn environment(
 }
 
 /// Whether two variable names are one: Windows ignores their case.
-fn same_name(name: &OsStr, other: &str) -> bool {
+pub(crate) fn same_name(name: &OsStr, other: &str) -> bool {
     if cfg!(windows) {
         name.eq_ignore_ascii_case(other)
     } else {

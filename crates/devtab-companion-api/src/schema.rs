@@ -25,9 +25,10 @@ use crate::methods::{
     RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack,
     SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound,
     SymbolsOutline, SymbolsStatus, TerminalAckParams, TerminalAttachEnd, TerminalAttachParams,
-    TerminalAttachPart, TerminalEndParams, TerminalInputParams, TerminalOpenParams, TerminalOpened,
-    TerminalPositionSet, TerminalResizeParams, TerminalResized, TerminalSessionEnded,
-    TerminalSetPositionParams, TerminalState, TreeList, UndoParams, UndoneCommit, Written,
+    TerminalAttachPart, TerminalEndParams, TerminalInputParams, TerminalNotified,
+    TerminalNotifyParams, TerminalOpenParams, TerminalOpened, TerminalPositionSet,
+    TerminalResizeParams, TerminalResized, TerminalSessionEnded, TerminalSetPositionParams,
+    TerminalState, TreeList, UndoParams, UndoneCommit, Written,
 };
 use crate::methods::{
     TerminalAddressOpened, TerminalImage, TerminalOpenAddressParams, TerminalOpenPathParams,
@@ -850,6 +851,16 @@ pub const METHODS: &[MethodInfo] = &[
         summary: "A new size from an attachment: applied when it is the lead.",
         params: || schema_for!(TerminalResizeParams),
         result: || schema_for!(TerminalResized),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.notify",
+        scope: Scope::TerminalWatch,
+        summary: "A system notification about a session through the companion's menu bar program: the companion's \
+                  own words by default, the program's (`text`) only in `allow`; a click comes back as \
+                  `terminal.reveal`. Counted per connection and per session.",
+        params: || schema_for!(TerminalNotifyParams),
+        result: || schema_for!(TerminalNotified),
         stream: None,
     },
     MethodInfo {
@@ -1839,6 +1850,8 @@ fn terminal_section(s: &mut String) {
          | `terminal.open` | `terminal-not-allowed` | `terminal-not-allowed` | yes |\n\
          | `terminal.attach` | `terminal-not-allowed` | yes, `input: false` | yes; `input: true` for the page's sessions |\n\
          | `terminal.ack` | `terminal-not-allowed` | yes | yes |\n\
+         | `terminal.notify` | `terminal-not-allowed` | yes, in the companion's words | yes; the program's words \
+         too (`text`) |\n\
          | `terminal.input`, `terminal.resize`, `terminal.end` | `terminal-not-allowed` | `terminal-not-allowed` | \
          yes, the page's sessions only (`session-read-only` for the person's) |\n\
          | `terminal.setPosition` | yes | yes | yes |\n\
@@ -1888,6 +1901,33 @@ fn terminal_section(s: &mut String) {
          also when a session's views go to none or from none and when `lostAfterMs` changes. A successful \
          `terminal.lease` leaves no line in the journal; `terminal.setLostAfter` and each end by the setting \
          (`terminal-lost-ended`) leave one.\n\n\
+         **Shell marks.** `terminal.open` with `shellMarks: true` lets the companion mark the shell's prompts and \
+         commands (OSC 133: `A` a prompt starts, `B` it ends, `C` a command starts, `D;<code>` it ended) — the only \
+         way the page can tell that a command finished. The person's own files are never changed: the companion \
+         writes scripts of its own into its state folder (`shell/`) and starts zsh with `ZDOTDIR` there, bash in \
+         POSIX mode with `ENV` naming its script, fish with its folder first in `XDG_DATA_DIRS`, and PowerShell \
+         with a command after the person's profile; each script gives the person's setting back and reads the \
+         person's files as the shell would. The answer's `marks` says `on`, `off` (not asked, or the scripts could \
+         not be written) or `unsupported` (sh, dash, ksh, tcsh, csh, cmd: no way without the person's files). The \
+         person can add the same marks to their own start file instead: `devtab shell-integration \
+         <bash|zsh|fish|pwsh>` prints them, and they do nothing outside DevTab.Dev's terminal.\n\n\
+         **Notifications.** `terminal.notify` asks for a system notification about a session — a program waits \
+         (`waiting`, with `need`), a command finished or failed (`seconds`, `code`), a program sent a message — \
+         which the companion's menu bar program shows. Without `text` the companion words it itself, in English, \
+         from `kind`, the numbers and the session's title (the name of the program in front, which the companion \
+         knows itself): no word of the page or of the program. `text` is the program's own title and text, taken \
+         only in `allow` (in `watch`: `terminal-not-allowed`), cleaned (control characters and marks of direction \
+         out, every run of white space one space, the ends trimmed) and then at most \
+         `limits.maxTerminalNoticeTitleChars` and `limits.maxTerminalNoticeBodyChars` characters, neither empty \
+         (`invalid-params` with `text.title` or `text.body`). A connection may ask for \
+         `limits.terminalNoticesPerMinute` in any minute, and one session's notifications are at least ten seconds \
+         apart (`rate-limited`). The answer's `menuBar` is `running` when the menu bar program asked the companion \
+         within the last ten seconds (it asks every three); `absent` otherwise, and then the notification is not \
+         kept for later. A click on the notification lets the browser come in front, then the connection that \
+         asked is sent `terminal.reveal` with the session and the notification's id; the companion remembers the \
+         last 64 ids until it restarts. The journal's line says the session, `kind`, whether `text` came and \
+         `menuBar` — never the title, the text, `need` or the numbers. The companion knows no edition: what offers \
+         notifications is the extension's.\n\n\
          **Told and journaled.** `terminal.changed` goes to every connection when the position changes or a session \
          starts or ends. The journal records each opening, each end of a stream, each end of a session, each change \
          of the position and every refusal — never a byte of input or output, a title, a program or a path; a \

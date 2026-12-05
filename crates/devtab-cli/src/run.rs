@@ -173,6 +173,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Stop => stop(&layout),
         Command::About(a) => about(&layout, &a),
         Command::Completions(a) => completions(&a),
+        Command::ShellIntegration(a) => shell_integration(&a),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -1491,6 +1492,26 @@ fn terminal(layout: &Layout, a: &TerminalArgs) -> Done {
                 Some(id) if ended.ended > 0 => println!("Ended {id}."),
                 Some(id) => println!("No session {id}."),
                 None => println!("{}", devtab_companion_api::admin::ended_words(ended.ended)),
+            }
+            return Ok(());
+        }
+        Some(TerminalCommand::Reveal(r)) => {
+            let shown: devtab_companion_api::admin::TerminalRevealed = parse(admin(
+                layout,
+                &AdminRequest::TerminalReveal {
+                    notice: r.id.clone(),
+                },
+            )?)?;
+            if shown.revealed {
+                println!(
+                    "Told the page to bring the terminal of {} to the front.",
+                    r.id
+                );
+            } else {
+                println!(
+                    "No page waits for {}: it closed, or the notification is older than the companion remembers.",
+                    r.id
+                );
             }
             return Ok(());
         }
@@ -3058,6 +3079,19 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
             layout.display(&layout.bin().join("licenses/openidea-server"))
         );
     }
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)] // every command returns `Done`
+fn shell_integration(a: &crate::cli::ShellIntegrationArgs) -> Done {
+    use devtab_companion_api::shell_marks::MarkedShell as Marks;
+    let shell = match a.shell {
+        crate::cli::MarkedShell::Bash => Marks::Bash,
+        crate::cli::MarkedShell::Zsh => Marks::Zsh,
+        crate::cli::MarkedShell::Fish => Marks::Fish,
+        crate::cli::MarkedShell::Pwsh => Marks::Pwsh,
+    };
+    print!("{}", shell.marks());
     Ok(())
 }
 

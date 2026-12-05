@@ -767,3 +767,11 @@
   `terminal.changed` also when a session's views go to none or from none and when the setting changes;
   `too-many-sessions.data.withoutView`. `admin.sock`: `terminal-lost-after`, `terminal-end` with `without_view`.
   Journal lines `terminal-lost-after`, `terminal-lost-ended`.
+- **A program waits for you, a command finished.** API (additive, announced in `welcome`): method `terminal.notify`
+  (scope `terminal-watch`; the program's own words, `text`, only in `allow`) and event `terminal.reveal`; limits
+  `maxTerminalNoticeTitleChars` (64), `maxTerminalNoticeBodyChars` (240), `terminalNoticesPerMinute` (6);
+  `terminal.open` takes `shellMarks` and answers `marks` (`on`, `off`, `unsupported`). The menu bar program shows the
+  notification and a click on it lets the browser come to the front and tells the page that asked (admin request
+  `terminal-reveal`, also `devtab terminal reveal <id>`). The companion's own scripts in `shell/` of the state folder
+  mark the prompts and commands of zsh, bash, fish and PowerShell (OSC 133) without changing the person's files; new
+  command `devtab shell-integration <bash|zsh|fish|pwsh>` prints the marks for the person's own start file.

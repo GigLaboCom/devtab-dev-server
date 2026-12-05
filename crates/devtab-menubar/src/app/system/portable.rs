@@ -3,29 +3,51 @@
 //! Windows), the logs folder in the file manager — and the program's own about window.
 
 use super::Chosen;
+use crate::worker::{Job, RevealTags};
 use devtab_companion_api::admin::Notice;
 use gpui::{App, PathPromptOptions, SharedString, SystemNotification, Window};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
+use std::rc::Rc;
+use std::sync::mpsc::Sender;
 
-/// The system's notifications through GPUI, under the name the program gave itself at start (`started`).
+/// The system's notifications through GPUI, under the name the program gave itself at start (`started`). A click on
+/// a terminal's notification (its body: no button is offered) goes to the worker as [`Job::Reveal`].
 pub struct Notifier {
     next: Cell<u64>,
+    tags: Rc<RefCell<RevealTags>>,
 }
 
 impl Notifier {
     /// Always one: GPUI drops a notification it cannot deliver (no notification daemon on Linux, notifications
     /// turned off for the program on Windows) and logs why.
     #[allow(clippy::unnecessary_wraps)] // macOS has none outside the bundle
-    pub fn new(_cx: &mut App) -> Option<Self> {
-        Some(Self { next: Cell::new(0) })
+    pub fn new(cx: &mut App, jobs: Sender<Job>) -> Option<Self> {
+        let tags = Rc::new(RefCell::new(RevealTags::default()));
+        let clicked = tags.clone();
+        cx.on_system_notification_response(move |response, _cx| {
+            if response.action_id.is_some() {
+                return;
+            }
+            if let Some(notice) = clicked.borrow().notice_of(&response.tag) {
+                let _ = jobs.send(Job::Reveal(notice));
+            }
+        });
+        Some(Self {
+            next: Cell::new(0),
+            tags,
+        })
     }
 
     pub fn post(&self, notice: &Notice, cx: &App) {
         let n = self.next.get();
         self.next.set(n + 1);
+        let tag = format!("dev.devtab.menubar.{}.{n}", std::process::id());
+        if let Some(id) = &notice.reveal {
+            self.tags.borrow_mut().remember(tag.clone(), id.clone());
+        }
         cx.show_system_notification(SystemNotification {
-            tag: SharedString::from(format!("dev.devtab.menubar.{}.{n}", std::process::id())),
+            tag: SharedString::from(tag),
             title: SharedString::from(notice.title.clone()),
             body: SharedString::from(notice.body.clone()),
             actions: Vec::new(),

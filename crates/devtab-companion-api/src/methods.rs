@@ -2746,6 +2746,10 @@ pub struct TerminalOpenParams {
     /// The page's theme: the shell's `COLORFGBG` follows it; without it the shell gets none.
     #[serde(default)]
     pub background: Option<TerminalBackground>,
+    /// Let the companion mark the shell's prompts and commands (OSC 133), so that the page can tell when a command
+    /// finishes: zsh, bash, fish and PowerShell, without changing the person's files. False when left out.
+    #[serde(default)]
+    pub shell_marks: bool,
 }
 
 /// Where a shell starts.
@@ -2784,6 +2788,29 @@ pub struct TerminalOpened {
     pub session: String,
     /// The shell's name.
     pub title: String,
+    /// Whether the shell marks its prompts and commands: `on`; `off` (not asked, or the companion could not write
+    /// its scripts); `unsupported` (a shell the companion cannot mark without the person's files: sh, dash, ksh,
+    /// tcsh, csh, cmd).
+    pub marks: ShellMarksState,
+}
+
+/// Whether a shell marks its prompts and commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShellMarksState {
+    On,
+    Off,
+    Unsupported,
+}
+
+impl ShellMarksState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShellMarksState::On => "on",
+            ShellMarksState::Off => "off",
+            ShellMarksState::Unsupported => "unsupported",
+        }
+    }
 }
 
 /// `terminal.attach` parameters.
@@ -2944,6 +2971,104 @@ pub struct TerminalEndParams {
 pub struct TerminalSessionEnded {
     /// False when the session had exited already: its record is gone now.
     pub ended: bool,
+}
+
+/// `terminal.notify` parameters: what happened in a session, for a system notification through the companion's menu
+/// bar program. Without `text` the companion words it itself from `kind`, the numbers and the session's title;
+/// `text` is the program's own words, taken only when the position is `allow`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalNotifyParams {
+    #[schemars(regex(pattern = r"^t_[a-z2-7]{10}$"))]
+    pub session: String,
+    pub kind: NoticeKind,
+    /// What a waiting program needs (only with `waiting`).
+    #[serde(default)]
+    pub need: Option<NoticeNeed>,
+    /// How long the command ran, in whole seconds: 0 to 604800.
+    #[serde(default)]
+    #[schemars(range(max = 604_800))]
+    pub seconds: Option<u32>,
+    /// The command's exit code.
+    #[serde(default)]
+    pub code: Option<i32>,
+    /// The program's own title and text (position `allow` only), cleaned by the companion: control characters and
+    /// marks of direction taken out, every run of white space one space; then 1 to
+    /// `limits.maxTerminalNoticeTitleChars` and 1 to `limits.maxTerminalNoticeBodyChars` characters. Plain text,
+    /// never markup.
+    #[serde(default)]
+    pub text: Option<TerminalNoticeText>,
+}
+
+/// What happened in a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoticeKind {
+    /// A program waits for the person.
+    Waiting,
+    /// A command finished.
+    Finished,
+    /// A command failed.
+    Failed,
+    /// A program sent a message.
+    Message,
+}
+
+impl NoticeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NoticeKind::Waiting => "waiting",
+            NoticeKind::Finished => "finished",
+            NoticeKind::Failed => "failed",
+            NoticeKind::Message => "message",
+        }
+    }
+}
+
+/// What a waiting program needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoticeNeed {
+    Permission,
+    Question,
+    Auth,
+}
+
+/// A program's own words for a notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalNoticeText {
+    pub title: String,
+    pub body: String,
+}
+
+/// `terminal.notify`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalNotified {
+    /// The notification's id, `n_` and 10 base32 characters: a click on it comes back as `terminal.reveal`.
+    #[schemars(regex(pattern = r"^n_[a-z2-7]{10}$"))]
+    pub notice: String,
+    /// `running`: the menu bar program asked the companion within the last ten seconds and shows the notification
+    /// within a few seconds. `absent`: it is not running, and the notification is not kept for it.
+    pub menu_bar: MenuBarPresence,
+}
+
+/// Whether the companion's menu bar program is there to show a notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MenuBarPresence {
+    Running,
+    Absent,
+}
+
+impl MenuBarPresence {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MenuBarPresence::Running => "running",
+            MenuBarPresence::Absent => "absent",
+        }
+    }
 }
 
 /// `terminal.setPosition` parameters.

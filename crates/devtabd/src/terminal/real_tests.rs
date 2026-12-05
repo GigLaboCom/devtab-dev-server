@@ -1,12 +1,15 @@
 //! The registry and the PTY seam with the system's PTYs, on each system with its own harmless local programs: on
-//! macOS and Linux `sh -c`, `printf`, `stty`, `head`, `sleep`, `env`, `ls`, with `/bin/sh` as the shell; on Windows
-//! `cmd /c echo`, `powershell -NoProfile -Command …` and `ping` of the loopback address, with the shell the companion
-//! chooses there, started without the person's profile. Each program gets a temporary home folder. A wait for a real
-//! program polls with a guard against a hang only.
+//! macOS and Linux `sh -c`, `printf`, `stty`, `head`, `sleep`, `env`, `ls`, with `/bin/sh` as the shell (bash and zsh
+//! for the companion's marks, with start files of the test's own); on Windows `cmd /c echo`, `powershell -NoProfile
+//! -Command …` and `ping` of the loopback address, with the shell the companion chooses there, started without the
+//! person's profile. Each program gets a temporary home folder. A wait for a real program polls with a guard against a
+//! hang only.
 //!
 //! A test whose program differs on Windows has the same name there with the suffix `_windows`. Not on Windows:
 //! `the_shell_inherits_no_descriptor` (a child gets no handle at all: the pseudo console's programs are started
-//! without inheritance) and `real_shell_path_is_the_start_environment_s` (the shell there takes no login start-up).
+//! without inheritance), `real_shell_path_is_the_start_environment_s` (the shell there takes no login start-up) and
+//! `real_shell_marks_leave_the_person_s_files_alone` (bash and zsh; PowerShell's marks are tested in
+//! `tests/policy.rs`).
 
 use super::pty::{PortablePtyHost, PtyHost};
 use super::*;
@@ -504,6 +507,120 @@ fn real_end_leaves_nothing() {
         shells.iter().all(|&pid| !crate::sys::group_alive(pid))
     });
     assert_eq!(terminals.live_count(), 0);
+}
+
+/// Every file of a folder with its bytes.
+#[cfg(unix)]
+fn files_of(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out: Vec<(PathBuf, Vec<u8>)> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| (e.path(), std::fs::read(e.path()).unwrap()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// The companion's marks in a real bash (and zsh, where the system has it): the person's files are read as the shell
+/// reads them and stay as they were, the shell marks the prompt and a command's end with its code, and what the
+/// companion changed to get there is given back.
+#[cfg(unix)]
+#[test]
+fn real_shell_marks_leave_the_person_s_files_alone() {
+    // The shell, the person's start files, a line one of them prints, the shell's own history file.
+    type Shell<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a str);
+    let shells: [Shell<'_>; 2] = [
+        (
+            "/bin/bash",
+            &[
+                (
+                    ".bash_profile",
+                    "printf 'person-%s\\n' profile\nPS1='p$ '\nPROMPT_COMMAND='printf \"person-%s\\n\" pc'\n",
+                ),
+                (".bashrc", "printf 'person-%s\\n' rc\n"),
+            ],
+            "person-profile",
+            ".bash_history",
+        ),
+        (
+            "/bin/zsh",
+            &[
+                (".zshenv", "printf 'person-%s\\n' zshenv\n"),
+                (".zshrc", "printf 'person-%s\\n' zshrc\nPS1='z%# '\n"),
+            ],
+            "person-zshrc",
+            ".zsh_history",
+        ),
+    ];
+    let mut ran = 0;
+    for (program, files, marker, history) in shells {
+        if !Path::new(program).exists() {
+            continue;
+        }
+        ran += 1;
+        let home = Home::new("marks");
+        let state = Home::new("marks-state");
+        for (name, text) in files {
+            std::fs::write(home.0.join(name), text).unwrap();
+        }
+        let before = files_of(&home.0);
+        let launch = Launch {
+            vars: vec![
+                ("SHELL".into(), program.into()),
+                ("HOME".into(), home.0.clone().into_os_string()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
+        };
+        let mut request = shell::shell_request_in(&launch, home.0.clone(), 80, 24, None);
+        let scripts = shell_marks::CompanionScripts::new(state.0.join("shell"));
+        assert_eq!(
+            shell_marks::ShellMarks::apply(&scripts, &mut request),
+            devtab_companion_api::methods::ShellMarksState::On,
+            "{program}"
+        );
+        let pty = spawn(&request);
+        let mut out = Output::of(&pty);
+        out.until("133;B");
+        pty.write(b"sh -c 'exit 3'\n").unwrap();
+        out.until("133;D;3");
+        // What the companion changed is the person's again: no ENV, ZDOTDIR or HISTFILE of its own exported.
+        pty.write(b"printf '[%s|%s|%s]\\n' \"${ENV-none}\" \"${ZDOTDIR-none}\" \"$(sh -c 'printf %s \"${HISTFILE-none}\"')\"\n")
+            .unwrap();
+        out.until("[none|none|none]");
+        pty.write(b"exit\n").unwrap();
+        let text = out.all().to_owned();
+        assert_eq!(pty.wait(), Some(0), "{program}: {text:?}");
+        let at = |what: &str| {
+            text.find(what)
+                .unwrap_or_else(|| panic!("{program}: {what} in {text:?}"))
+        };
+        assert!(at(marker) < at("133;A"), "{program}: {text:?}");
+        assert!(at("133;A") < at("133;B"), "{program}: {text:?}");
+        assert!(at("133;B") < at("133;C"), "{program}: {text:?}");
+        assert!(at("133;C") < at("133;D;3"), "{program}: {text:?}");
+        if program.ends_with("bash") {
+            // A login bash reads its profile, not .bashrc.
+            assert!(!text.contains("person-rc"), "{text:?}");
+            // The person's own PROMPT_COMMAND still runs, inside the marks: after A, before B, and after D.
+            assert!(
+                text[at("133;A")..at("133;B")].contains("person-pc"),
+                "{text:?}"
+            );
+            assert!(text[at("133;D;3")..].contains("person-pc"), "{text:?}");
+        }
+        // The person's files are as they were; the shell's own history is where it would be without the marks.
+        let after: Vec<(PathBuf, Vec<u8>)> = files_of(&home.0)
+            .into_iter()
+            .filter(|(p, _)| !p.ends_with(history))
+            .collect();
+        assert_eq!(after, before, "{program}");
+        assert!(!home.0.join(".sh_history").exists(), "{program}");
+    }
+    assert!(
+        ran >= 1,
+        "bash is there on every unix the companion runs on"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------------------------

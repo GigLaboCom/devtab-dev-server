@@ -1,0 +1,25 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-terminal-reveal 1  "devtab-terminal-reveal " 
+.SH NAME
+devtab\-terminal\-reveal \- Tell the page that asked for a terminal\*(Aqs notification to bring that terminal to the front
+.SH SYNOPSIS
+\fBdevtab terminal reveal\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIID\fR> 
+.SH DESCRIPTION
+The extension\*(Aqs page may ask the companion for a system notification about one of its terminal sessions — a program waits for you, a command finished — which the menu bar program shows. A click on it runs this: the page that asked is told to bring the session\*(Aqs tab to the front. The menu bar program lets the browser come to the front first; this command does not. The companion remembers the last 64 notifications until it restarts; for an older one, or when that page has closed, it says so and nothing happens.
+.PP
+What changes on this machine: nothing; the page shows the terminal.
+.PP
+To undo: nothing to undo.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIID\fR>
+The notification\*(Aqs id (n_ and 10 letters and digits), as the menu bar program sends it on a click
+.SH EXTRA
+Examples:
+  $ devtab terminal reveal n_q2x7aak3m9
+
+Exit codes: 0 done (also when no page waits for that notification: it says so); 4 the companion is not running.

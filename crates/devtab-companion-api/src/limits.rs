@@ -181,6 +181,14 @@ pub struct Limits {
     /// Largest image `terminal.openPath` opens for the page and `terminal.readImage` reads, in bytes (`too-large`
     /// above it): as many as the text of a file, the answer split into `chunk` frames of `maxFrameBytes`.
     pub max_terminal_image_bytes: u64,
+    /// Longest title of a system notification a page asks for with `terminal.notify` (`text.title`), in characters
+    /// after the companion cleaned it (`invalid-params` above it).
+    pub max_terminal_notice_title_chars: u64,
+    /// Longest text of such a notification (`text.body`), in characters after cleaning (`invalid-params` above it).
+    pub max_terminal_notice_body_chars: u64,
+    /// System notifications one connection may ask for with `terminal.notify` in any minute (`rate-limited` above
+    /// it); one session's are at least ten seconds apart besides.
+    pub terminal_notices_per_minute: u64,
 }
 
 impl Default for Limits {
@@ -261,6 +269,9 @@ impl Default for Limits {
             terminal_resolves_per_second: 20,
             max_terminal_address_chars: 2048,
             max_terminal_image_bytes: 5 * MIB,
+            max_terminal_notice_title_chars: 64,
+            max_terminal_notice_body_chars: 240,
+            terminal_notices_per_minute: 6,
         }
     }
 }

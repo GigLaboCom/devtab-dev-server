@@ -26,6 +26,8 @@ arguments, a variable or a full path.
 | Open a shell | no | no | yes |
 | Type into a session, resize it, end it | no | no | the page's sessions only; never yours |
 | Open a link in a session's output (below) | no | an address only | yes |
+| A notification about a session, in the companion's words | no | yes | yes |
+| A notification in the program's own words | no | no | yes |
 | Switch the position | yes | yes | yes |
 
 Moving to `watch` stops typing in every open view; moving to `off` ends the shells the page opened and every view.
@@ -73,6 +75,51 @@ script). HEIC and TIFF images do not open: Chrome cannot show them. An image lar
 "Show in" your file manager still works for both, and so does "Open with the default app". The same refusals hold as
 for any file outside your projects: a secret or a file that runs by itself is "not found". Opening an image leaves a
 line in the journal (without its path); showing and reloading it leave none.
+
+## Notifications
+
+The page may ask the companion for a system notification about a session — a program waits for you (for a
+permission, an answer, a sign-in), a command finished or failed — so that you hear of it in another window. The menu
+bar program shows it ([menu-bar.md](menu-bar.md)); without the menu bar program running there is none, and nothing
+is kept for later. A click on it brings the browser to the front, and the page shows that session's tab;
+`devtab terminal reveal <id>` does the same from a terminal, without the browser.
+
+The words are the companion's own, in English, with the name of the program in front of the session:
+
+| What happened | The notification |
+|---|---|
+| A program waits | Terminal — A program in zsh is waiting for you. (… for a permission. / … for an answer. / … for you to sign in.) |
+| A command finished | Terminal — A command finished in zsh after 83 s. |
+| A command failed | Terminal — A command failed in zsh with exit code 2. |
+| A program sent a message | Terminal — A program in zsh sent a message. |
+
+Only at `allow` may the page give the program's own title and text instead: control characters and marks of
+direction are taken out, every run of white space is one space, and then at most 64 characters of title and 240 of
+text are taken. A page may ask for 6 notifications a minute, and one session's are at least 10 seconds apart. The
+journal says which session, what kind, whether the program's words came and whether the menu bar was there — never
+the words or the numbers.
+
+## Shell integration
+
+The page knows when a command finished only when the shell marks its prompts and commands (the escape sequences
+OSC 133). When the page asks, the companion starts zsh, bash, fish and PowerShell so that they mark them, without
+changing your files: it writes scripts of its own into `shell/` in its state folder, and the shell reads them before
+your start files, which it then reads as always (zsh: `ZDOTDIR` points there for a moment; bash: started in POSIX
+mode with `ENV` naming the companion's script, which reads your profile, or your `.bashrc`, as bash would; fish: the
+companion's folder first in `XDG_DATA_DIRS`; PowerShell: a command after your profile). What the companion changed
+to get there is yours again before your files run. sh, dash, ksh, tcsh, csh and cmd have no such way and are left
+as they are.
+
+If your prompt is built in a way the marks miss, or you start shells yourself (`devtab run`), add the marks to your
+own start file instead:
+
+```sh
+eval "$(devtab shell-integration zsh)"     # at the end of ~/.zshrc (bash: ~/.bashrc)
+devtab shell-integration fish | source      # in ~/.config/fish/config.fish
+devtab shell-integration pwsh | Out-String | Invoke-Expression   # in $PROFILE
+```
+
+They do nothing outside DevTab.Dev's terminal and nothing a second time in one shell.
 
 ## Who switches it
 
@@ -223,10 +270,11 @@ terminal.json could not be read: the terminal stays off until `devtab terminal` 
 
 The journal (`devtab journal`) has a line for each change, with the position before and after and who asked
 (`"via": "terminal"`, `"menu-bar"` or `"page"`); a refused raise is a line with the outcome `terminal-unsafe-peer`.
-Looking at the position leaves no line. Each shell the page opens, each end of a view and each end of a session
-(`terminal-exit` with its code, `terminal-ended` when the companion ended it: `position`, `stop` or `devtab`;
-`terminal-lost-ended` when it was without a view for too long, with the setting and whether a program ran) is a line
-too, and so is every refusal — never what was typed or shown, a title, a program or a folder.
+Looking at the position leaves no line. Each shell the page opens (with whether its prompts are marked), each end of a
+view, each end of a session (`terminal-exit` with its code, `terminal-ended` when the companion ended it: `position`,
+`stop` or `devtab`; `terminal-lost-ended` when it was without a view for too long, with the setting and whether a
+program ran), each notification and each click on one (`terminal-reveal`) is a line too, and so is every refusal —
+never what was typed or shown, a title, a notification's words, a program or a folder.
 
 ## On Linux and Windows
 

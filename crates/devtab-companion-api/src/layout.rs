@@ -138,6 +138,12 @@ impl Layout {
     pub fn terminal(&self) -> PathBuf {
         self.root.join("terminal.json")
     }
+    /// `shell/`: the companion's own scripts that mark the prompts of the shells it starts when the page asks
+    /// (`terminal.open` with `shellMarks`), written again when they differ (0700, files 0600). The person's files are
+    /// never changed.
+    pub fn shell(&self) -> PathBuf {
+        self.root.join("shell")
+    }
     /// `server-failures.json`: how many times in a row the server inside the supervisor failed and when it last did,
     /// for the pause before the next supervisor starts it; absent until it first fails, 0600.
     pub fn server_failures(&self) -> PathBuf {

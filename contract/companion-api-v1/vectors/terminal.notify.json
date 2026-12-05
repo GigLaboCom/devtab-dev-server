@@ -1,0 +1,68 @@
+[
+  {
+    "request": {
+      "id": 13,
+      "method": "terminal.notify",
+      "params": {
+        "kind": "finished",
+        "seconds": 83,
+        "session": "t_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 13,
+      "result": {
+        "menuBar": "absent",
+        "notice": "n_<ID>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 14,
+      "method": "terminal.notify",
+      "params": {
+        "kind": "waiting",
+        "need": "question",
+        "session": "t_<ID>",
+        "text": {
+          "body": "Continue with the rollout?",
+          "title": "Deploy"
+        }
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 14,
+      "result": {
+        "menuBar": "running",
+        "notice": "n_<ID>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 15,
+      "method": "terminal.notify",
+      "params": {
+        "kind": "message",
+        "session": "t_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "rate-limited",
+        "data": {
+          "retryAfterMs": 10000
+        },
+        "message": "too many notifications: a connection may ask for `limits.terminalNoticesPerMinute` in a minute, one session's are ten seconds apart"
+      },
+      "id": 15,
+      "type": "error"
+    }
+  }
+]

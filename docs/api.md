@@ -83,6 +83,8 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxTerminalColumns` | 500 |
 | `maxTerminalImageBytes` | 5242880 |
 | `maxTerminalInputBytes` | 65536 |
+| `maxTerminalNoticeBodyChars` | 240 |
+| `maxTerminalNoticeTitleChars` | 64 |
 | `maxTerminalPathChars` | 1024 |
 | `maxTerminalRows` | 300 |
 | `maxTerminalSessions` | 20 |
@@ -104,6 +106,7 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `terminalCallsPerSecond` | 2000 |
 | `terminalCreditBytes` | 262144 |
 | `terminalFrameBytes` | 65536 |
+| `terminalNoticesPerMinute` | 6 |
 | `terminalResolvesPerSecond` | 20 |
 | `terminalRingBytes` | 4194304 |
 | `writesPerSecond` | 10 |
@@ -316,6 +319,7 @@ The companion keeps terminal sessions of its own: a session of the page (`origin
 | `terminal.open` | `terminal-not-allowed` | `terminal-not-allowed` | yes |
 | `terminal.attach` | `terminal-not-allowed` | yes, `input: false` | yes; `input: true` for the page's sessions |
 | `terminal.ack` | `terminal-not-allowed` | yes | yes |
+| `terminal.notify` | `terminal-not-allowed` | yes, in the companion's words | yes; the program's words too (`text`) |
 | `terminal.input`, `terminal.resize`, `terminal.end` | `terminal-not-allowed` | `terminal-not-allowed` | yes, the page's sessions only (`session-read-only` for the person's) |
 | `terminal.setPosition` | yes | yes | yes |
 | `terminal.resolvePath`, `terminal.openPath`, `terminal.readImage` | `terminal-not-allowed` | `terminal-not-allowed` | yes |
@@ -328,6 +332,10 @@ The companion keeps terminal sessions of its own: a session of the page (`origin
 **Input and size.** `terminal.input` takes base64 of 1 to `limits.maxTerminalInputBytes` bytes; the attachment that typed last leads the size: `terminal.resize` from another one answers `applied: false`. Columns are 2 to `limits.maxTerminalColumns`, rows 1 to `limits.maxTerminalRows` (`invalid-params`). At most `limits.maxTerminalSessions` sessions run at once and at most `limits.maxTerminalViewers` attachments of one session (`too-many-sessions`). Every terminal method counts against `limits.terminalCallsPerSecond`, apart from the reads.
 
 **Sessions without a view.** A view is an open stream of `terminal.attach`. A running session of the page with no view left is kept, to be attached to again: `withoutViewSinceMs` in `terminal.state` says since when (the last view's end, not the last output), and `endsAtMs` when it ends by itself after `lostAfterMs` (`15m`, `1h`, `8h`, `24h` — the default — `1w`, or null for never). It ends whether or not a program runs in it, only once the companion was also awake five minutes since the last view left (after a sleep of the machine the page reconnects first); the companion looks once a minute. A session of the person and a session with a view never end so. The person sets `lostAfterMs` with `devtab terminal lost-after` or the menu bar, the page with `terminal.setLostAfter` (scope `terminal-switch`: any position, like `terminal.setPosition`); the last one wins. The sessions without a view count against `limits.maxTerminalSessions`: `too-many-sessions` of `terminal.open` carries `data.withoutView`, how many of the running sessions have no view, and nothing is ended to make room. A stream stays a view while its page holds it; where the extension cannot tell a closed page by its stream, it sends `terminal.lease` (scope `terminal-watch`) once a minute with the attachments of this connection that open pages hold: one older than a minute that it leaves out is detached, and after a first lease, three minutes of the companion's awake clock without one detach every attachment of the connection. `terminal.changed` is sent also when a session's views go to none or from none and when `lostAfterMs` changes. A successful `terminal.lease` leaves no line in the journal; `terminal.setLostAfter` and each end by the setting (`terminal-lost-ended`) leave one.
+
+**Shell marks.** `terminal.open` with `shellMarks: true` lets the companion mark the shell's prompts and commands (OSC 133: `A` a prompt starts, `B` it ends, `C` a command starts, `D;<code>` it ended) — the only way the page can tell that a command finished. The person's own files are never changed: the companion writes scripts of its own into its state folder (`shell/`) and starts zsh with `ZDOTDIR` there, bash in POSIX mode with `ENV` naming its script, fish with its folder first in `XDG_DATA_DIRS`, and PowerShell with a command after the person's profile; each script gives the person's setting back and reads the person's files as the shell would. The answer's `marks` says `on`, `off` (not asked, or the scripts could not be written) or `unsupported` (sh, dash, ksh, tcsh, csh, cmd: no way without the person's files). The person can add the same marks to their own start file instead: `devtab shell-integration <bash|zsh|fish|pwsh>` prints them, and they do nothing outside DevTab.Dev's terminal.
+
+**Notifications.** `terminal.notify` asks for a system notification about a session — a program waits (`waiting`, with `need`), a command finished or failed (`seconds`, `code`), a program sent a message — which the companion's menu bar program shows. Without `text` the companion words it itself, in English, from `kind`, the numbers and the session's title (the name of the program in front, which the companion knows itself): no word of the page or of the program. `text` is the program's own title and text, taken only in `allow` (in `watch`: `terminal-not-allowed`), cleaned (control characters and marks of direction out, every run of white space one space, the ends trimmed) and then at most `limits.maxTerminalNoticeTitleChars` and `limits.maxTerminalNoticeBodyChars` characters, neither empty (`invalid-params` with `text.title` or `text.body`). A connection may ask for `limits.terminalNoticesPerMinute` in any minute, and one session's notifications are at least ten seconds apart (`rate-limited`). The answer's `menuBar` is `running` when the menu bar program asked the companion within the last ten seconds (it asks every three); `absent` otherwise, and then the notification is not kept for later. A click on the notification lets the browser come in front, then the connection that asked is sent `terminal.reveal` with the session and the notification's id; the companion remembers the last 64 ids until it restarts. The journal's line says the session, `kind`, whether `text` came and `menuBar` — never the title, the text, `need` or the numbers. The companion knows no edition: what offers notifications is the extension's.
 
 **Told and journaled.** `terminal.changed` goes to every connection when the position changes or a session starts or ends. The journal records each opening, each end of a stream, each end of a session, each change of the position and every refusal — never a byte of input or output, a title, a program or a path; a successful `terminal.state`, `terminal.ack`, `terminal.input` or `terminal.resize` leaves no line. The pause of writing does not touch the terminal.
 
@@ -424,6 +432,7 @@ The companion keeps terminal sessions of its own: a session of the page (`origin
 | `terminal.setLostAfter` | terminal (any position) | Sets after how long a session of the page without a view ends by itself (`15m` to `1w`, or `never`), the way `devtab terminal lost-after` does: kept in the companion's file, told as `terminal.changed`, journaled. |
 | `terminal.input` | terminal (allow) | Types into a page's session through an attachment, which becomes the lead. |
 | `terminal.resize` | terminal (allow) | A new size from an attachment: applied when it is the lead. |
+| `terminal.notify` | terminal (watch or allow) | A system notification about a session through the companion's menu bar program: the companion's own words by default, the program's (`text`) only in `allow`; a click comes back as `terminal.reveal`. Counted per connection and per session. |
 | `terminal.end` | terminal (allow) | Ends a page's session: a hang-up, then a kill if its program is still there; an exited one's record goes. |
 | `terminal.resolvePath` | terminal (allow) | Whether a path the page read in a session's output is there: a file or a folder, the line and column it named, and the added project it is in; never an absolute path. A relative path starts where the session's program in front is. |
 | `terminal.openPath` | terminal (allow) | Opens a path the person clicked in a session's output: a file in the page's editor (outside the projects read-only), the path in the system's file manager, or a file with the system's default program for its type. |
@@ -448,6 +457,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `companion.resumed` | Sent to every connection (`project` null): writing is on again (`devtab resume` in a terminal). |
 | `scratch.changed` | Sent to every connection (`project` null): a scratch on disk was made, written, renamed or deleted — by a page (the one that wrote it too), from the terminal or the menu bar, by a change of the scratches' folder, or outside the page in the folder; read it again when `version` changed, drop it when `deleted`. The same state is not sent twice. Its name in `welcome.events` tells the page it need not ask `scratch.list` on a timer. |
 | `terminal.changed` | Sent to every connection (`project` null): the terminal's position changed (`devtab terminal`, the menu bar, `terminal.setPosition`), or a session started or ended; `sessions` counts the running ones this connection may see. The same state is not sent twice in a row, except after a session's views went to none or from none, or a change of the setting of sessions without a view (`terminal.setLostAfter`, `devtab terminal lost-after`): those are sent even when `position` and `sessions` stay. Read `terminal.state` again for the sessions. |
+| `terminal.reveal` | Sent to one connection (`project` null): the person clicked the system notification it asked for with `terminal.notify` (the companion's menu bar program, which first let the browser come in front); bring the tab of `session` in front and select it. |
 
 ## Errors
 

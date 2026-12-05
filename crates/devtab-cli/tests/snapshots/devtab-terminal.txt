@@ -9,6 +9,8 @@ One setting guards the terminal in the extension's page, for every project and e
                            (24 hours until you choose)
   devtab terminal status   the position, since when, who set it, and the sessions
   devtab terminal end      end one session, or every session the page opened
+  devtab terminal reveal   bring the terminal of a notification to the front (the menu bar does it
+                           on a click)
 
 The menu bar's icon switches it too, and so may the extension's page; the extension decides when it
 offers that. Allowing it (`watch` or `allow` from `off`, `allow` from `watch`) needs a process the
@@ -34,6 +36,8 @@ Commands:
               24h, 1w or never
   end         End a session by its id, every session the page opened (--page), or the ones no page
               shows (--without-view)
+  reveal      Tell the page that asked for a terminal's notification to bring that terminal to the
+              front
   help        Print this message or the help of the given subcommand(s)
 
 Options:

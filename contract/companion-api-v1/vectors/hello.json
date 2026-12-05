@@ -22,7 +22,8 @@
         "companion.paused",
         "companion.resumed",
         "scratch.changed",
-        "terminal.changed"
+        "terminal.changed",
+        "terminal.reveal"
       ],
       "limits": {
         "binarySniffBytes": 8192,
@@ -76,6 +77,8 @@
         "maxTerminalColumns": 500,
         "maxTerminalImageBytes": 5242880,
         "maxTerminalInputBytes": 65536,
+        "maxTerminalNoticeBodyChars": 240,
+        "maxTerminalNoticeTitleChars": 64,
         "maxTerminalPathChars": 1024,
         "maxTerminalRows": 300,
         "maxTerminalSessions": 20,
@@ -97,6 +100,7 @@
         "terminalCallsPerSecond": 2000,
         "terminalCreditBytes": 262144,
         "terminalFrameBytes": 65536,
+        "terminalNoticesPerMinute": 6,
         "terminalResolvesPerSecond": 20,
         "terminalRingBytes": 4194304,
         "writesPerSecond": 1000
@@ -185,6 +189,7 @@
         "terminal.setLostAfter",
         "terminal.input",
         "terminal.resize",
+        "terminal.notify",
         "terminal.end",
         "terminal.resolvePath",
         "terminal.openPath",
@@ -220,7 +225,8 @@
         "companion.paused",
         "companion.resumed",
         "scratch.changed",
-        "terminal.changed"
+        "terminal.changed",
+        "terminal.reveal"
       ],
       "limits": {
         "binarySniffBytes": 8192,
@@ -274,6 +280,8 @@
         "maxTerminalColumns": 500,
         "maxTerminalImageBytes": 5242880,
         "maxTerminalInputBytes": 65536,
+        "maxTerminalNoticeBodyChars": 240,
+        "maxTerminalNoticeTitleChars": 64,
         "maxTerminalPathChars": 1024,
         "maxTerminalRows": 300,
         "maxTerminalSessions": 20,
@@ -295,6 +303,7 @@
         "terminalCallsPerSecond": 2000,
         "terminalCreditBytes": 262144,
         "terminalFrameBytes": 65536,
+        "terminalNoticesPerMinute": 6,
         "terminalResolvesPerSecond": 20,
         "terminalRingBytes": 4194304,
         "writesPerSecond": 1000
@@ -383,6 +392,7 @@
         "terminal.setLostAfter",
         "terminal.input",
         "terminal.resize",
+        "terminal.notify",
         "terminal.end",
         "terminal.resolvePath",
         "terminal.openPath",
@@ -457,7 +467,8 @@
         "companion.paused",
         "companion.resumed",
         "scratch.changed",
-        "terminal.changed"
+        "terminal.changed",
+        "terminal.reveal"
       ],
       "limits": {
         "binarySniffBytes": 8192,
@@ -511,6 +522,8 @@
         "maxTerminalColumns": 500,
         "maxTerminalImageBytes": 5242880,
         "maxTerminalInputBytes": 65536,
+        "maxTerminalNoticeBodyChars": 240,
+        "maxTerminalNoticeTitleChars": 64,
         "maxTerminalPathChars": 1024,
         "maxTerminalRows": 300,
         "maxTerminalSessions": 20,
@@ -532,6 +545,7 @@
         "terminalCallsPerSecond": 2000,
         "terminalCreditBytes": 262144,
         "terminalFrameBytes": 65536,
+        "terminalNoticesPerMinute": 6,
         "terminalResolvesPerSecond": 20,
         "terminalRingBytes": 4194304,
         "writesPerSecond": 1000
@@ -620,6 +634,7 @@
         "terminal.setLostAfter",
         "terminal.input",
         "terminal.resize",
+        "terminal.notify",
         "terminal.end",
         "terminal.resolvePath",
         "terminal.openPath",

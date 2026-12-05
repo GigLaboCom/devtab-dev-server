@@ -17,6 +17,8 @@ One setting guards the terminal in the extension\*(Aqs page, for every project a
                            (24 hours until you choose)
   devtab terminal status   the position, since when, who set it, and the sessions
   devtab terminal end      end one session, or every session the page opened
+  devtab terminal reveal   bring the terminal of a notification to the front (the menu bar does it
+                           on a click)
 .PP
 The menu bar\*(Aqs icon switches it too, and so may the extension\*(Aqs page; the extension decides when it offers that. Allowing it (`watch` or `allow` from `off`, `allow` from `watch`) needs a process the system says is not sandboxed: where it cannot tell, the companion refuses and `devtab doctor` says why. Turning it down always works. Without a command, it prints the status.
 .PP
@@ -46,6 +48,9 @@ Set after how long a session the page opened ends once no page shows it: 15m, 1h
 .TP
 devtab\-terminal\-end(1)
 End a session by its id, every session the page opened (\-\-page), or the ones no page shows (\-\-without\-view)
+.TP
+devtab\-terminal\-reveal(1)
+Tell the page that asked for a terminal\*(Aqs notification to bring that terminal to the front
 .TP
 devtab\-terminal\-help(1)
 Print this message or the help of the given subcommand(s)

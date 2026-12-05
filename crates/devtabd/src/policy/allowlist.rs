@@ -651,6 +651,12 @@ pub const METHODS: &[MethodRule] = &[
         &[],
         terminal::resize,
     ),
+    row(
+        "terminal.notify",
+        Scope::TerminalWatch,
+        &[],
+        terminal::notify,
+    ),
     row("terminal.end", Scope::TerminalInput, &[], terminal::end),
     row(
         "terminal.resolvePath",
@@ -728,6 +734,7 @@ pub const TERMINAL: &[&str] = &[
     "terminal.setLostAfter",
     "terminal.input",
     "terminal.resize",
+    "terminal.notify",
     "terminal.end",
     "terminal.resolvePath",
     "terminal.openPath",
@@ -1100,7 +1107,12 @@ mod tests {
         let scope = |name: &str| rule(name).unwrap().scope;
         assert_eq!(scope("terminal.state"), Scope::Companion);
         assert_eq!(scope("terminal.setPosition"), Scope::TerminalSwitch);
-        for name in ["terminal.attach", "terminal.ack", "terminal.openAddress"] {
+        for name in [
+            "terminal.attach",
+            "terminal.ack",
+            "terminal.openAddress",
+            "terminal.notify",
+        ] {
             assert_eq!(scope(name), Scope::TerminalWatch, "{name}");
         }
         for name in [

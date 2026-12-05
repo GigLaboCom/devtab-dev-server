@@ -30,8 +30,8 @@ use devtab_companion_api::methods::{
     LocationSummary, LogWriteResult, OpenFileSummary, Outgoing, PendingOpens, ProjectClass,
     ProjectStateResult, ProjectSummary, Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved,
     SearchDone, SearchFile, ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus,
-    TerminalAddressOpened, TerminalAttachEnd, TerminalAttachPart, TerminalImage, TerminalOpened,
-    TerminalPathOpened, TerminalPathResolved, TerminalPositionSet, TerminalResized,
+    TerminalAddressOpened, TerminalAttachEnd, TerminalAttachPart, TerminalImage, TerminalNotified,
+    TerminalOpened, TerminalPathOpened, TerminalPathResolved, TerminalPositionSet, TerminalResized,
     TerminalSessionEnded, TerminalState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
@@ -247,6 +247,7 @@ fn check_type(method: &str, frame: &Value) {
         "terminal.openPath" => serde_json::from_value::<TerminalPathOpened>(result).is_ok(),
         "terminal.openAddress" => serde_json::from_value::<TerminalAddressOpened>(result).is_ok(),
         "terminal.readImage" => serde_json::from_value::<TerminalImage>(result).is_ok(),
+        "terminal.notify" => serde_json::from_value::<TerminalNotified>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -1954,10 +1955,14 @@ fn contract_vectors_of_the_graph() {
     write_or_compare(&vectors, dir.path());
 }
 
-/// Session and attachment ids are random: written `t_<ID>` and `a_<ID>`, in the requests as in the answers.
+/// Session, attachment and notification ids are random: written `t_<ID>`, `a_<ID>` and `n_<ID>`, in the requests as
+/// in the answers.
 fn normalise_terminal(v: Value) -> Value {
     match v {
-        Value::String(s) if s.len() == 12 && (s.starts_with("t_") || s.starts_with("a_")) => {
+        Value::String(s)
+            if s.len() == 12
+                && (s.starts_with("t_") || s.starts_with("a_") || s.starts_with("n_")) =>
+        {
             json!(format!("{}<ID>", &s[..2]))
         }
         Value::Object(m) => Value::Object(
@@ -2156,14 +2161,62 @@ fn contract_vectors_of_the_terminal() {
         "terminal.resize",
         json!({"attachment": other, "columns": 90, "rows": 20}),
     );
+    // A notification in the companion's words while the menu bar program is not running; one in the program's own
+    // words once it asked; one too soon after it; and a click on the second, which comes back to this connection.
+    record(
+        &mut calls,
+        "terminal.notify",
+        json!({"session": session, "kind": "finished", "seconds": 83}),
+    );
+    h.clock.advance(10_000);
+    let _ = h.admin_no_tty(devtab_companion_api::admin::AdminRequest::MenuBar, None);
+    let notified = record(
+        &mut calls,
+        "terminal.notify",
+        json!({"session": session, "kind": "waiting", "need": "question",
+               "text": {"title": "Deploy", "body": "Continue with the rollout?"}}),
+    );
+    assert_eq!(notified["result"]["menuBar"], "running", "{notified}");
+    let too_soon = record(
+        &mut calls,
+        "terminal.notify",
+        json!({"session": session, "kind": "message"}),
+    );
+    assert_eq!(too_soon["error"]["code"], "rate-limited", "{too_soon}");
+    let notice = notified["result"]["notice"].as_str().unwrap().to_owned();
+    let _ = h.admin_no_tty(
+        devtab_companion_api::admin::AdminRequest::TerminalReveal { notice },
+        None,
+    );
+    let reveal = calls.event("terminal.reveal");
     record(&mut calls, "terminal.end", json!({"session": session}));
     events.push(calls.event("terminal.changed"));
+    // A shell the companion cannot mark without the person's files (the stand-in's is `/bin/sh`).
+    let marked = record(
+        &mut calls,
+        "terminal.open",
+        json!({"columns": 80, "rows": 24, "start": {"kind": "home"}, "shellMarks": true}),
+    );
+    // sh has no way to be marked; on Windows the shell is the system's: PowerShell (on) or cmd (unsupported).
+    let can_be: &[&str] = if cfg!(windows) {
+        &["on", "unsupported"]
+    } else {
+        &["unsupported"]
+    };
+    assert!(
+        can_be.contains(&marked["result"]["marks"].as_str().unwrap_or_default()),
+        "{marked}"
+    );
     vectors.insert(
         "terminal.changed".into(),
         events
             .into_iter()
             .map(|e| json!({"event": normalise_terminal(e)}))
             .collect(),
+    );
+    vectors.insert(
+        "terminal.reveal".into(),
+        vec![json!({"event": normalise_terminal(reveal)})],
     );
     write_or_compare(&vectors, h.dir.path());
 }

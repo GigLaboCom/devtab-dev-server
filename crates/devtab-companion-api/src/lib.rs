@@ -30,6 +30,7 @@ pub mod open;
 pub mod platform;
 pub mod schema;
 pub mod scratch;
+pub mod shell_marks;
 pub mod test_clock;
 
 /// The API version this companion speaks (`hello.api` lists what the extension speaks).

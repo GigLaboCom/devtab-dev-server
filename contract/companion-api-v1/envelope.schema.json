@@ -442,6 +442,18 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxTerminalNoticeBodyChars": {
+            "description": "Longest text of such a notification (`text.body`), in characters after cleaning (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalNoticeTitleChars": {
+            "description": "Longest title of a system notification a page asks for with `terminal.notify` (`text.title`), in characters\nafter the companion cleaned it (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxTerminalPathChars": {
             "description": "Longest text of `terminal.resolvePath` and `terminal.openPath`, in characters (`invalid-params` above it): a\nlonger text in a terminal's output is not a link.",
             "format": "uint64",
@@ -568,6 +580,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "terminalNoticesPerMinute": {
+            "description": "System notifications one connection may ask for with `terminal.notify` in any minute (`rate-limited` above\nit); one session's are at least ten seconds apart besides.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "terminalResolvesPerSecond": {
             "description": "Calls of `terminal.resolvePath` per second, for the whole supervisor (`rate-limited` above it). Counted on top\nof `terminalCallsPerSecond`: the page asks only when the pointer rests on a path with the gesture's key held.",
             "format": "uint64",
@@ -639,6 +657,8 @@
           "maxTerminalColumns",
           "maxTerminalImageBytes",
           "maxTerminalInputBytes",
+          "maxTerminalNoticeBodyChars",
+          "maxTerminalNoticeTitleChars",
           "maxTerminalPathChars",
           "maxTerminalRows",
           "maxTerminalSessions",
@@ -660,6 +680,7 @@
           "terminalCallsPerSecond",
           "terminalCreditBytes",
           "terminalFrameBytes",
+          "terminalNoticesPerMinute",
           "terminalResolvesPerSecond",
           "terminalRingBytes",
           "writesPerSecond"

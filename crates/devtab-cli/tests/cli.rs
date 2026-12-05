@@ -1340,6 +1340,34 @@ fn about_and_completions() {
     assert!(text(&zsh).contains("#compdef devtab"));
 }
 
+/// The marks of each shell, printed whole for the person's start file, with no companion running and nothing
+/// written; the click of a notification needs the companion.
+#[test]
+fn shell_integration_prints_the_marks_and_reveal_needs_the_companion() {
+    use devtab_companion_api::shell_marks::MarkedShell;
+    let h = Home::new("marks");
+    let listing = || {
+        let mut names: Vec<_> = std::fs::read_dir(h.home())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = listing();
+    for shell in MarkedShell::ALL {
+        let out = h.devtab(&["shell-integration", shell.name()], &h.home());
+        assert!(out.status.success(), "{}", text(&out));
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), shell.marks());
+    }
+    let unknown = h.devtab(&["shell-integration", "tcsh"], &h.home());
+    assert_eq!(unknown.status.code(), Some(2), "{}", text(&unknown));
+    assert_eq!(listing(), before, "nothing written");
+    let reveal = h.devtab(&["terminal", "reveal", "n_q2x7aak3m9"], &h.home());
+    assert_eq!(reveal.status.code(), Some(4), "{}", text(&reveal));
+}
+
 /// The debug log end to end: a real devtabd writes JSON Lines; `devtab log level` writes logging.toml with its
 /// comments kept and the running companion takes it at once; a broken file keeps the setting before it and is named
 /// by `status` and `doctor`; `tail` shows records as text; `clear` deletes the logs, not the journal.

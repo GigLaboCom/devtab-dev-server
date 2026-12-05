@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 13,
+      "id": 16,
       "method": "terminal.end",
       "params": {
         "session": "t_<ID>"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 13,
+      "id": 16,
       "result": {
         "ended": true
       },

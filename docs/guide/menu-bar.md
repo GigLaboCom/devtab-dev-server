@@ -133,6 +133,11 @@ send notifications; you can change the answer in System Settings → Notificatio
 Without the menu bar program (`devtab menubar off`) the messages are not shown; each is still a line `browser.notify`
 in `devtab journal`.
 
+The extension's page may also ask for a notification about one of its terminal sessions — a program waits for you, a
+command finished ([terminal.md](terminal.md), "Notifications"). A click on it lets the browser come to the front and
+sends what `devtab terminal reveal` sends: the page that asked shows that session's tab. The program's log has a line
+for each such notification, without its words.
+
 ## On and off
 
 ```sh

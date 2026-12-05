@@ -29,10 +29,10 @@ Commands by group:
                     server line\-separator
   Menu bar:         menubar on, menubar off, menubar status
   Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end,
-                    terminal lost\-after, run
+                    terminal lost\-after, terminal reveal, run
   Diagnosing:       doctor (\-\-commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
-  Shell:            completions
+  Shell:            completions, shell\-integration
 .PP
 Documentation: docs/guide/ in the companion\*(Aqs repository; `devtab help <command>` for each command.
 .SH OPTIONS
@@ -142,6 +142,9 @@ Print versions, licences, and the pinned server\*(Aqs notices
 .TP
 devtab\-completions(1)
 Print shell completions for devtab
+.TP
+devtab\-shell\-integration(1)
+Print the marks of prompts and commands for your shell\*(Aqs start file (DevTab.Dev\*(Aqs terminal)
 .TP
 devtab\-help(1)
 Print this message or the help of the given subcommand(s)

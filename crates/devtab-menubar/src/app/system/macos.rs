@@ -34,12 +34,13 @@ pub fn asked_to_quit() -> bool {
     false
 }
 
-/// The system's notifications, from the application bundle (`None` run bare: they are printed then).
+/// The system's notifications, from the application bundle (`None` run bare: they are printed then). A click on a
+/// terminal's notification goes to the worker as `Job::Reveal`.
 pub struct Notifier(cocoa::Notifier);
 
 impl Notifier {
-    pub fn new(_cx: &mut App) -> Option<Self> {
-        cocoa::Notifier::new().map(Self)
+    pub fn new(_cx: &mut App, jobs: std::sync::mpsc::Sender<crate::worker::Job>) -> Option<Self> {
+        cocoa::Notifier::new(jobs).map(Self)
     }
 
     pub fn post(&self, notice: &Notice, _cx: &App) {

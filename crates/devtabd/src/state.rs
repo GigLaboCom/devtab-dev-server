@@ -169,6 +169,8 @@ pub struct Supervisor {
     pub terminals: crate::terminal::Terminals,
     /// The images `terminal.openPath` opened for pages (`terminal.readImage`), until the companion restarts.
     pub terminal_images: crate::terminal::images::Images,
+    /// The terminal's system notifications (`terminal.notify`), waiting for the menu bar program.
+    pub notices: crate::terminal::notice::Notices,
 }
 
 /// A subscriber of the terminal's position: called with the position before and after each change.
@@ -229,8 +231,9 @@ impl Supervisor {
         let (terminal_lost, lost_problem) =
             crate::terminal::lost::LostSetting::load(layout.terminal_lost());
         let sup = Arc::new(Self {
-            terminals: crate::terminal::Terminals::system(clock.clone(), &limits),
+            terminals: crate::terminal::Terminals::system(clock.clone(), &limits, layout.shell()),
             terminal_images: crate::terminal::images::Images::default(),
+            notices: crate::terminal::notice::Notices::system(clock.clone(), &limits),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
             terminal_resolves: RateLimiter::new(limits.terminal_resolves_per_second, clock.clone()),
             opener: Mutex::new(Arc::new(crate::sys::SystemOpener)),
