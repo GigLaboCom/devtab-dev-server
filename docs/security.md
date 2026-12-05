@@ -633,13 +633,14 @@ or a label.
 
 ## The terminal
 
-The page can have terminals: sessions of the companion's own (`crates/devtabd/src/terminal/`), never a command of
-the server. A session of the page is the person's login shell in a pseudo-terminal of `devtabd`; a session of the
-person is a program they started in a terminal of their own with `devtab run`, which the page may watch and never
-type into. The page never names a program, an argument, a variable or an absolute path: the shell is the person's by
-the companion's rule, its environment is the one the companion was started with, and its folder is the home folder, a
-folder of an added project (by the path rules below; a project of either class) or where another session's program
-is. No answer carries a path; session ids are `t_` and attachment ids `a_`, each with 10 base32 characters.
+The page can have terminals: sessions of the companion's own (`crates/devtabd/src/terminal/`), never a command of the
+server. A session of the page is the person's shell (their login shell; on Windows PowerShell, else `cmd`) in a
+pseudo-terminal of `devtabd`; a session of the person is a program they started in a terminal of their own with
+`devtab run`, which the page may watch and never type into. The page never names a program, an argument, a variable or
+an absolute path: the shell is the person's by the companion's rule, its environment is the one the companion was
+started with, and its folder is the home folder, a folder of an added project (by the path rules below; a project of
+either class) or where another session's program is. No answer carries a path; session ids are `t_` and attachment ids
+`a_`, each with 10 base32 characters.
 
 One setting guards it, for the whole companion: the terminal's **position**.
 
