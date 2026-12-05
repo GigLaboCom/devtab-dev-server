@@ -1882,8 +1882,16 @@ fn terminal_section(s: &mut String) {
          Columns are 2 to `limits.maxTerminalColumns`, rows 1 to `limits.maxTerminalRows` (`invalid-params`). At \
          most `limits.maxTerminalSessions` sessions run at once and at most `limits.maxTerminalViewers` attachments \
          of one session (`too-many-sessions`). Every terminal method counts against `limits.terminalCallsPerSecond`, \
-         apart from the reads.\n\n\
-         **Sessions without a view.** A view is an open stream of `terminal.attach`. A running session of the page \
+         apart from the reads.\n\n",
+    );
+    terminal_kept_told_and_opened(s);
+}
+
+/// The part of the terminal's section of `docs/api.md` after its sessions and streams: sessions without a view, the
+/// shell's marks, notifications, what is journaled, and the links and images in the output.
+fn terminal_kept_told_and_opened(s: &mut String) {
+    s.push_str(
+        "**Sessions without a view.** A view is an open stream of `terminal.attach`. A running session of the page \
          with no view left is kept, to be attached to again: `withoutViewSinceMs` in `terminal.state` says since \
          when (the last view's end, not the last output), and `endsAtMs` when it ends by itself after `lostAfterMs` \
          (`15m`, `1h`, `8h`, `24h` — the default — `1w`, or null for never). It ends whether or not a program runs in \
