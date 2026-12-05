@@ -9,7 +9,7 @@
 | `crates/devtab-server` | the server inside the companion: OpenIDEA's `ide-host` at the pinned commit, started by the companion's own code on a thread and a runtime of its own over an in-memory channel (`start`, `serve`); `devtab-server-stdio`, a development helper never packaged, runs the same start-up over stdio for the tests; the golden answers and the EditorConfig probe (`tests/`) |
 | `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server inside it (`src/server.rs`), its own git (`src/git/`), the environment of git and the one it was started with (`src/env/`), the terminal's sessions (`src/terminal/`: the PTY seam, the shell and its environment, the ring of output, coalescing, credits and limits), journal, its debug log (`src/logging.rs`) |
 | `crates/devtab-host` | the Native Messaging relay |
-| `crates/devtab-cli` | `devtab` (help texts in `src/help/`); started by its second name `devtab-git`, the server's git (`src/server_git.rs`) |
+| `crates/devtab-cli` | `devtab` (help texts in `src/help/`); `devtab run` (`src/program.rs`, its mirror `src/mirror.rs`, the person's terminal `src/tty/`); started by its second name `devtab-git`, the server's git (`src/server_git.rs`) |
 | `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
 | `crates/devtab-log` | the logs, the same on every system: `logging.toml` (read leniently, written with its comments kept), filter directives, the record (JSON Lines or text), the cleaning of values, the rotating files with a budget, the one `tracing` subscriber of `devtabd` (reloadable), reading the logs for `devtab log`; the caller opens the files (0600 through `devtabd`'s `dirs`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
@@ -437,6 +437,10 @@ it happened within some time, and it moves a clock instead of waiting for time t
   (`DEVTAB_UPDATE_SNAPSHOTS=1` writes them).
 - `crates/devtab-cli/tests/cli.rs` — `devtab` against a temporary `HOME`, a stand-in `launchctl` and a stand-in
   login shell.
+- `crates/devtab-cli/tests/run_program.rs` — `devtab run` with `sh -c` and `printf`/`head` only: without a companion,
+  and against a stand-in supervisor that records the mirror's frames or reads none of them.
+- `crates/devtabd/tests/terminal_mirror.rs` — the mirror of `devtab run` on a socket pair: who may open one, the frames
+  that feed a person's session, a gap, the terminal turned off, a bad frame.
 - `crates/devtabd/tests/open_with.rs` — `open.sock` on a socket pair (the one request and each refusal, the mode by
   place, `via` and the journal, the page told, the browser started), and `devtab integrate on|off|status` of both
   entries on fake roots with a scripted registrar (what is copied, which call is made, `off` undoes exactly `on`, in

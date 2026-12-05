@@ -659,6 +659,12 @@ state lists no session, and a raise from `admin.sock` is refused too. The dispat
 before any handler, from the policy's table (scopes `terminal-watch`, `terminal-input`, `terminal-switch`); every
 refusal is journaled.
 
+devtab run keeps the program's PTY itself; the page can never type into it. The mirror on `admin.sock`
+(`terminal-mirror`) carries the program's output to the companion and nothing back but one `closed` frame; it needs
+the position `watch` or `allow` and a caller the system says is not sandboxed, and a frame that is not the mirror's
+ends it. Its copy waits in a queue of 1 MiB in `devtab run`; what does not fit is left out, so the person's terminal
+never waits for the browser.
+
 What a compromised page can do: at `allow`, everything the person can do in a shell, at any time, while the position
 is allow; an update of the extension with harmful code is code run on every computer with the companion allowing the
 terminal. At `watch`, read the output of every session and its last 4 MiB — what the person's `devtab run` prints,
