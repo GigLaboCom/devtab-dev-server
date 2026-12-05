@@ -1415,7 +1415,7 @@ fn session_line(s: &TerminalSessionLine) -> String {
     }
 }
 
-/// `devtab terminal [status|allow|watch|off|lost-after|end]`.
+/// `devtab terminal [status|allow|watch|off|lost-after|end|reveal]`.
 fn terminal(layout: &Layout, a: &TerminalArgs) -> Done {
     let set = |position: TerminalPosition| -> Result<TerminalShown, Fail> {
         parse(admin(
@@ -1495,32 +1495,35 @@ fn terminal(layout: &Layout, a: &TerminalArgs) -> Done {
             }
             return Ok(());
         }
-        Some(TerminalCommand::Reveal(r)) => {
-            let shown: devtab_companion_api::admin::TerminalRevealed = parse(admin(
-                layout,
-                &AdminRequest::TerminalReveal {
-                    notice: r.id.clone(),
-                },
-            )?)?;
-            if shown.revealed {
-                println!(
-                    "Told the page to bring the terminal of {} to the front.",
-                    r.id
-                );
-            } else {
-                println!(
-                    "No page waits for {}: it closed, or the notification is older than the companion remembers.",
-                    r.id
-                );
-            }
-            return Ok(());
-        }
+        Some(TerminalCommand::Reveal(r)) => return terminal_reveal(layout, r),
     };
     if shown.ended > 0 {
         println!("{}", devtab_companion_api::admin::ended_words(shown.ended));
     }
     if let Some(w) = &shown.warning {
         println!("Warning: {w}");
+    }
+    Ok(())
+}
+
+/// `devtab terminal reveal <id>`.
+fn terminal_reveal(layout: &Layout, r: &crate::cli::TerminalRevealArgs) -> Done {
+    let shown: devtab_companion_api::admin::TerminalRevealed = parse(admin(
+        layout,
+        &AdminRequest::TerminalReveal {
+            notice: r.id.clone(),
+        },
+    )?)?;
+    if shown.revealed {
+        println!(
+            "Told the page to bring the terminal of {} to the front.",
+            r.id
+        );
+    } else {
+        println!(
+            "No page waits for {}: it closed, or the notification is older than the companion remembers.",
+            r.id
+        );
     }
     Ok(())
 }
