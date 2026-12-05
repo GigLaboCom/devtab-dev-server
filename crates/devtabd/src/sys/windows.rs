@@ -1779,7 +1779,7 @@ fn shell_open(target: &OsStr, folder: Option<&Path>) -> Result<(), super::Unavai
             verb.as_ptr(),
             target.as_ptr(),
             std::ptr::null(),
-            folder.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
+            folder.as_ref().map_or(std::ptr::null(), Vec::as_ptr),
             SW_SHOWNORMAL,
         )
     };
