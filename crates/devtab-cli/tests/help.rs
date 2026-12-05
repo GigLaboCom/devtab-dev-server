@@ -226,6 +226,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "scratch",
         "secrets",
         "server",
+        "shell-integration",
         "start",
         "status",
         "stop",
@@ -280,7 +281,8 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "terminal allow",
             "terminal watch",
             "terminal off",
-            "terminal end"
+            "terminal end",
+            "terminal reveal"
         ]
     );
 }

@@ -75,11 +75,13 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab terminal watch`](#devtab-terminal-watch)
   - [`devtab terminal off`](#devtab-terminal-off)
   - [`devtab terminal end`](#devtab-terminal-end)
+  - [`devtab terminal reveal`](#devtab-terminal-reveal)
 - [`devtab install-host`](#devtab-install-host)
 - [`devtab start`](#devtab-start)
 - [`devtab stop`](#devtab-stop)
 - [`devtab about`](#devtab-about)
 - [`devtab completions`](#devtab-completions)
+- [`devtab shell-integration`](#devtab-shell-integration)
 
 ## devtab
 
@@ -126,64 +128,68 @@ Commands by group:
   Running:          start, stop, status, pause, resume, resume-requests, server git,
                     server line-separator
   Menu bar:         menubar on, menubar off, menubar status
-  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end
+  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end,
+                    terminal reveal
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
-  Shell:            completions
+  Shell:            completions, shell-integration
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.
 
 Usage: devtab <COMMAND>
 
 Commands:
-  init             Set up the companion once: start its background agent and connect it to the
-                   browser
-  add              Add a project: read-only, or writable with --write; the current folder by default
-  read-only        Make a project read-only ("view") at once
-  remove           Remove a project from the companion (nothing in the project is touched)
-  list             List the projects with their class, state and folder
-  trust            Trust a folder: projects added inside it are writable without asking; or list
-                   trusted folders
-  untrust          Stop trusting a folder; projects writable only through it become read-only
-  push-allow       Let the page push the project of the current folder to a remote (the first push
-                   needs it)
-  push-forget      Forget the page's permissions to push the project of the current folder
-  env              The environment git and its hooks run with: capture it, show it, add folders and
-                   variables
-  history          The local history of your projects: delete a project's, choose what the
-                   companion's copies leave out
-  open             Open one file on the extension's Projects page, writable unless a rule makes it
-                   read-only
-  files            The files you opened with `devtab open`: list them, forget them, choose whether
-                   files that run by themselves are writable
-  scratch          The scratches the page keeps on disk: make one and open the page on it, list
-                   them, find or change their folder
-  secrets          Which file names are secrets: the built-in list, your own patterns, and names
-                   that are not secrets
-  browser          The browser `devtab open` starts when no DevTab.Dev page is open: find it, set
-                   it, show it
-  integrate        How the companion meets your system: Finder's Open With, links devtab://, and
-                   what happens when no DevTab.Dev page is open
-  menubar          The companion's icon in the menu bar (the tray on Linux and Windows): its state,
-                   Open DevTab.Dev, open a file, pause, the logs, settings, notifications
-  server           The OpenIDEA server inside the companion: how it runs git, the line ends of new
-                   files
-  status           Show whether the companion and its server run, and how many projects it has
-  doctor           Check the installation and the running companion, and say what to fix
-  journal          Print the companion's action journal (no paths, no contents)
-  log              The companion's debug log: its levels, its lines, its files
-  resume-requests  Accept the page's requests for confirmation again after three declines
-  pause            Switch writing off everywhere: the page keeps reading, but writes nothing until
-                   `devtab resume`
-  resume           Switch writing on again after `devtab pause` or the page paused it
-  terminal         The terminal in the extension's page: off, watch only, or allowed; who set it and
-                   the sessions
-  install-host     Register the companion with the browsers (Native Messaging host manifests)
-  start            Start the companion through launchd
-  stop             Stop the companion and its server
-  about            Print versions, licences, and the pinned server's notices
-  completions      Print shell completions for devtab
-  help             Print this message or the help of the given subcommand(s)
+  init               Set up the companion once: start its background agent and connect it to the
+                     browser
+  add                Add a project: read-only, or writable with --write; the current folder by
+                     default
+  read-only          Make a project read-only ("view") at once
+  remove             Remove a project from the companion (nothing in the project is touched)
+  list               List the projects with their class, state and folder
+  trust              Trust a folder: projects added inside it are writable without asking; or list
+                     trusted folders
+  untrust            Stop trusting a folder; projects writable only through it become read-only
+  push-allow         Let the page push the project of the current folder to a remote (the first push
+                     needs it)
+  push-forget        Forget the page's permissions to push the project of the current folder
+  env                The environment git and its hooks run with: capture it, show it, add folders
+                     and variables
+  history            The local history of your projects: delete a project's, choose what the
+                     companion's copies leave out
+  open               Open one file on the extension's Projects page, writable unless a rule makes it
+                     read-only
+  files              The files you opened with `devtab open`: list them, forget them, choose whether
+                     files that run by themselves are writable
+  scratch            The scratches the page keeps on disk: make one and open the page on it, list
+                     them, find or change their folder
+  secrets            Which file names are secrets: the built-in list, your own patterns, and names
+                     that are not secrets
+  browser            The browser `devtab open` starts when no DevTab.Dev page is open: find it, set
+                     it, show it
+  integrate          How the companion meets your system: Finder's Open With, links devtab://, and
+                     what happens when no DevTab.Dev page is open
+  menubar            The companion's icon in the menu bar (the tray on Linux and Windows): its
+                     state, Open DevTab.Dev, open a file, pause, the logs, settings, notifications
+  server             The OpenIDEA server inside the companion: how it runs git, the line ends of new
+                     files
+  status             Show whether the companion and its server run, and how many projects it has
+  doctor             Check the installation and the running companion, and say what to fix
+  journal            Print the companion's action journal (no paths, no contents)
+  log                The companion's debug log: its levels, its lines, its files
+  resume-requests    Accept the page's requests for confirmation again after three declines
+  pause              Switch writing off everywhere: the page keeps reading, but writes nothing until
+                     `devtab resume`
+  resume             Switch writing on again after `devtab pause` or the page paused it
+  terminal           The terminal in the extension's page: off, watch only, or allowed; who set it
+                     and the sessions
+  install-host       Register the companion with the browsers (Native Messaging host manifests)
+  start              Start the companion through launchd
+  stop               Stop the companion and its server
+  about              Print versions, licences, and the pinned server's notices
+  completions        Print shell completions for devtab
+  shell-integration  Print the marks of prompts and commands for your shell's start file
+                     (DevTab.Dev's terminal)
+  help               Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -2930,6 +2936,8 @@ One setting guards the terminal in the extension's page, for every project and e
   devtab terminal allow    the page opens shells on this computer and types into them as you
   devtab terminal status   the position, since when, who set it, and the sessions
   devtab terminal end      end one session, or every session the page opened
+  devtab terminal reveal   bring the terminal of a notification to the front (the menu bar does it
+                           on a click)
 
 The menu bar's icon switches it too, and so may the extension's page; the extension decides when it
 offers that. Allowing it (`watch` or `allow` from `off`, `allow` from `watch`) needs a process the
@@ -2952,6 +2960,7 @@ Commands:
   watch   Watch only: the page shows the sessions you start with devtab run, and types nothing
   off     Turn the terminal off: the page opens no shell and shows no session
   end     End a session by its id, or every session the page opened (--page)
+  reveal  Tell the page that asked for a terminal's notification to bring that terminal to the front
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3099,6 +3108,38 @@ Examples:
 
 Exit codes: 0 done (also when there was no such session: it says so); 4 the companion is not
 running.
+```
+
+### devtab terminal reveal
+
+```text
+The extension's page may ask the companion for a system notification about one of its terminal
+sessions — a program waits for you, a command finished — which the menu bar program shows. A click
+on it runs this: the page that asked is told to bring the session's tab to the front. The menu bar
+program lets the browser come to the front first; this command does not. The companion remembers the
+last 64 notifications until it restarts; for an older one, or when that page has closed, it says so
+and nothing happens.
+
+What changes on this machine: nothing; the page shows the terminal.
+
+To undo: nothing to undo.
+
+Usage: devtab terminal reveal <ID>
+
+Arguments:
+  <ID>
+          The notification's id (n_ and 10 letters and digits), as the menu bar program sends it on
+          a click
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab terminal reveal n_q2x7aak3m9
+
+Exit codes: 0 done (also when no page waits for that notification: it says so); 4 the companion is
+not running.
 ```
 
 ## devtab install-host
@@ -3264,6 +3305,53 @@ Options:
 Examples:
   $ devtab completions zsh > ~/.zfunc/_devtab
   $ devtab completions fish > ~/.config/fish/completions/devtab.fish
+
+Exit codes: 0.
+```
+
+## devtab shell-integration
+
+```text
+Prints a script for bash, zsh, fish or PowerShell that marks each prompt and each command in the
+terminal of the extension's page (OSC 133), so that the page can tell when a command finished and
+with which exit code. The companion adds the same marks itself to the shells the page opens when the
+page asks, without your files; add them to your start file instead when you start shells yourself
+(devtab run), or when your start files change the prompt in a way the companion's marks miss. The
+script does nothing outside DevTab.Dev's terminal (TERM_PROGRAM=DevTab.Dev), nothing a second time
+in one shell, and writes no file. Nothing is written by the command itself.
+
+  bash, at the end of ~/.bashrc:
+    eval "$(devtab shell-integration bash)"
+  zsh, at the end of ~/.zshrc:
+    eval "$(devtab shell-integration zsh)"
+  fish, in ~/.config/fish/config.fish:
+    devtab shell-integration fish | source
+  PowerShell, in $PROFILE:
+    devtab shell-integration pwsh | Out-String | Invoke-Expression
+
+What changes on this machine: nothing; your start file, when you add the line.
+
+To undo: remove the line from your start file.
+
+Usage: devtab shell-integration <SHELL>
+
+Arguments:
+  <SHELL>
+          The shell to print the marks for
+
+          Possible values:
+          - bash
+          - zsh
+          - fish
+          - pwsh: PowerShell (pwsh, and Windows PowerShell)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ echo 'eval "$(devtab shell-integration zsh)"' >> ~/.zshrc
+  $ devtab shell-integration bash
 
 Exit codes: 0.
 ```

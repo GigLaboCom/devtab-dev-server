@@ -43,10 +43,11 @@ Commands by group:
   Running:          start, stop, status, pause, resume, resume-requests, server git,
                     server line-separator
   Menu bar:         menubar on, menubar off, menubar status
-  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end
+  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end,
+                    terminal reveal
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
-  Shell:            completions
+  Shell:            completions, shell-integration
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.";
 
@@ -533,6 +534,8 @@ One setting guards the terminal in the extension's page, for every project and e
   devtab terminal allow    the page opens shells on this computer and types into them as you
   devtab terminal status   the position, since when, who set it, and the sessions
   devtab terminal end      end one session, or every session the page opened
+  devtab terminal reveal   bring the terminal of a notification to the front (the menu bar does it
+                           on a click)
 
 The menu bar's icon switches it too, and so may the extension's page; the extension decides when it offers that. \
 Allowing it (`watch` or `allow` from `off`, `allow` from `watch`) needs a process the system says is not sandboxed: \
@@ -648,6 +651,58 @@ Examples:
   $ devtab terminal end --page
 
 Exit codes: 0 done (also when there was no such session: it says so); 4 the companion is not running.";
+
+pub const TERMINAL_REVEAL_ABOUT: &str =
+    "Tell the page that asked for a terminal's notification to bring that terminal to the front";
+
+pub const TERMINAL_REVEAL_LONG: &str = "\
+The extension's page may ask the companion for a system notification about one of its terminal sessions — a program \
+waits for you, a command finished — which the menu bar program shows. A click on it runs this: the page that asked \
+is told to bring the session's tab to the front. The menu bar program lets the browser come to the front first; \
+this command does not. The companion remembers the last 64 notifications until it restarts; for an older one, or \
+when that page has closed, it says so and nothing happens.
+
+What changes on this machine: nothing; the page shows the terminal.
+
+To undo: nothing to undo.";
+
+pub const TERMINAL_REVEAL_AFTER: &str = "\
+Examples:
+  $ devtab terminal reveal n_q2x7aak3m9
+
+Exit codes: 0 done (also when no page waits for that notification: it says so); 4 the companion is not running.";
+
+pub const SHELL_INTEGRATION_ABOUT: &str =
+    "Print the marks of prompts and commands for your shell's start file (DevTab.Dev's terminal)";
+
+pub const SHELL_INTEGRATION_LONG: &str = "\
+Prints a script for bash, zsh, fish or PowerShell that marks each prompt and each command in the terminal of the \
+extension's page (OSC 133), so that the page can tell when a command finished and with which exit code. The \
+companion adds the same marks itself to the shells the page opens when the page asks, without your files; add \
+them to your start file instead when you start shells yourself (devtab run), or when your start files change the \
+prompt in a way the companion's marks miss. The script does nothing outside DevTab.Dev's terminal \
+(TERM_PROGRAM=DevTab.Dev), nothing a second time in one shell, and writes no file. Nothing is written by the \
+command itself.
+
+  bash, at the end of ~/.bashrc:
+    eval \"$(devtab shell-integration bash)\"
+  zsh, at the end of ~/.zshrc:
+    eval \"$(devtab shell-integration zsh)\"
+  fish, in ~/.config/fish/config.fish:
+    devtab shell-integration fish | source
+  PowerShell, in $PROFILE:
+    devtab shell-integration pwsh | Out-String | Invoke-Expression
+
+What changes on this machine: nothing; your start file, when you add the line.
+
+To undo: remove the line from your start file.";
+
+pub const SHELL_INTEGRATION_AFTER: &str = "\
+Examples:
+  $ echo 'eval \"$(devtab shell-integration zsh)\"' >> ~/.zshrc
+  $ devtab shell-integration bash
+
+Exit codes: 0.";
 
 pub const REMOVE_ABOUT: &str =
     "Remove a project from the companion (nothing in the project is touched)";

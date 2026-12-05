@@ -1,0 +1,27 @@
+The extension's page may ask the companion for a system notification about one of its terminal
+sessions — a program waits for you, a command finished — which the menu bar program shows. A click
+on it runs this: the page that asked is told to bring the session's tab to the front. The menu bar
+program lets the browser come to the front first; this command does not. The companion remembers the
+last 64 notifications until it restarts; for an older one, or when that page has closed, it says so
+and nothing happens.
+
+What changes on this machine: nothing; the page shows the terminal.
+
+To undo: nothing to undo.
+
+Usage: devtab terminal reveal <ID>
+
+Arguments:
+  <ID>
+          The notification's id (n_ and 10 letters and digits), as the menu bar program sends it on
+          a click
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab terminal reveal n_q2x7aak3m9
+
+Exit codes: 0 done (also when no page waits for that notification: it says so); 4 the companion is
+not running.

@@ -136,6 +136,12 @@ pub enum Command {
     About(AboutArgs),
     #[command(about = h::COMPLETIONS_ABOUT, long_about = h::COMPLETIONS_LONG, after_long_help = h::COMPLETIONS_AFTER)]
     Completions(CompletionsArgs),
+    #[command(
+        about = h::SHELL_INTEGRATION_ABOUT,
+        long_about = h::SHELL_INTEGRATION_LONG,
+        after_long_help = h::SHELL_INTEGRATION_AFTER
+    )]
+    ShellIntegration(ShellIntegrationArgs),
 }
 
 // Help texts name chrome://extensions as people type it.
@@ -454,6 +460,19 @@ pub enum TerminalCommand {
         after_long_help = h::TERMINAL_END_AFTER
     )]
     End(TerminalEndArgs),
+    #[command(
+        about = h::TERMINAL_REVEAL_ABOUT,
+        long_about = h::TERMINAL_REVEAL_LONG,
+        after_long_help = h::TERMINAL_REVEAL_AFTER
+    )]
+    Reveal(TerminalRevealArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct TerminalRevealArgs {
+    /// The notification's id (n_ and 10 letters and digits), as the menu bar program sends it on a click
+    #[arg(value_name = "ID")]
+    pub id: String,
 }
 
 #[derive(Debug, Args)]
@@ -985,6 +1004,23 @@ pub struct CompletionsArgs {
     /// The shell to print completions for
     #[arg(value_enum, value_name = "SHELL")]
     pub shell: Shell,
+}
+
+/// A shell `devtab shell-integration` prints the marks of.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum MarkedShell {
+    Bash,
+    Zsh,
+    Fish,
+    /// PowerShell (pwsh, and Windows PowerShell)
+    Pwsh,
+}
+
+#[derive(Debug, Args)]
+pub struct ShellIntegrationArgs {
+    /// The shell to print the marks for
+    #[arg(value_enum, value_name = "SHELL")]
+    pub shell: MarkedShell,
 }
 
 /// The command tree, for help, documents and completions.

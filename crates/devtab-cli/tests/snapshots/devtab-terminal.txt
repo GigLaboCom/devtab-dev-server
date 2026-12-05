@@ -6,6 +6,8 @@ One setting guards the terminal in the extension's page, for every project and e
   devtab terminal allow    the page opens shells on this computer and types into them as you
   devtab terminal status   the position, since when, who set it, and the sessions
   devtab terminal end      end one session, or every session the page opened
+  devtab terminal reveal   bring the terminal of a notification to the front (the menu bar does it
+                           on a click)
 
 The menu bar's icon switches it too, and so may the extension's page; the extension decides when it
 offers that. Allowing it (`watch` or `allow` from `off`, `allow` from `watch`) needs a process the
@@ -28,6 +30,7 @@ Commands:
   watch   Watch only: the page shows the sessions you start with devtab run, and types nothing
   off     Turn the terminal off: the page opens no shell and shows no session
   end     End a session by its id, or every session the page opened (--page)
+  reveal  Tell the page that asked for a terminal's notification to bring that terminal to the front
   help    Print this message or the help of the given subcommand(s)
 
 Options:
