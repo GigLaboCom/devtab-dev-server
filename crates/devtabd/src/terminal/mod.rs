@@ -489,6 +489,7 @@ impl Terminals {
 
     /// Runs `request` as a page's session: the tests' programs (`head`, `sh -c …`); the product opens only shells.
     #[cfg(test)]
+    #[cfg_attr(not(unix), allow(dead_code))] // only `real_tests` call it, and they run on unix
     pub(crate) fn open_request(&self, request: &PtyRequest) -> Result<Opened, TermError> {
         let mut reg = lock(&self.inner.registry);
         self.inner.check_room(&reg)?;
@@ -971,6 +972,7 @@ impl Terminals {
 
     /// A page's session's program and the process in front of it.
     #[cfg(test)]
+    #[cfg_attr(not(unix), allow(dead_code))] // only `real_tests` call it, and they run on unix
     pub(crate) fn pids(&self, session: &str) -> (Option<u32>, Option<u32>) {
         let s = find(&lock(&self.inner.registry), session).expect("the session");
         s.pty
