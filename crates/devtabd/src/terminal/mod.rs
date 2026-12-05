@@ -1034,7 +1034,11 @@ fn line(s: &Session) -> SessionLine {
 }
 
 /// The name of the program in front: its executable's file name without control characters, at most 64 characters.
+/// None on Windows, which has no process in front: there the title stays the shell's name.
 fn front_title(pty: &dyn Pty) -> Option<String> {
+    if cfg!(windows) {
+        return None;
+    }
     let path = crate::sys::process_path(front_pid(pty)?)?;
     let title: String = path
         .file_name()?
@@ -1046,9 +1050,17 @@ fn front_title(pty: &dyn Pty) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-/// Whether a program other than the session's own is in front (unix; Windows tells it otherwise, later).
+/// Whether the session's program runs another: on unix a process group other than the program's is in front; on
+/// Windows, which has no foreground group, the shell has a child process that still runs.
 fn busy(pty: &dyn Pty) -> bool {
-    cfg!(unix) && matches!((pty.foreground(), pty.pid()), (Some(front), Some(own)) if front != own)
+    #[cfg(unix)]
+    {
+        matches!((pty.foreground(), pty.pid()), (Some(front), Some(own)) if front != own)
+    }
+    #[cfg(windows)]
+    {
+        pty.pid().is_some_and(crate::sys::has_child_processes)
+    }
 }
 
 impl Inner {

@@ -16,6 +16,7 @@
 //! | `user_shell` | the person's login shell from the user database |
 //! | `new_process_group`, `new_session`, `term_group`, `kill_group`, `group_alive` | the process group of a child the supervisor starts: made at spawn (or a session of its own, without a terminal), stopped (SIGTERM, then SIGKILL), gone or not |
 //! | `hangup_group`, `kill_process` (unix) | SIGHUP to a terminal session's process group (its terminal hung up); SIGKILL to its program alone |
+//! | `has_child_processes` (Windows) | whether a terminal session's shell runs another program: Windows has no foreground process group |
 //! | `pass_only_standard_descriptors` | a child the supervisor starts gets descriptors 0–2 and nothing else, whatever another thread is opening (`new_process_group` and `new_session` include it) |
 //! | `is_local_volume`, `case_sensitive`, `free_bytes` | about the volume of a path |
 //! | `open_read_nofollow` | opens a file for reading without following a symlink in its last component |
@@ -86,6 +87,8 @@ pub use imp::{
     thread_count, uid, user_shell,
 };
 
+#[cfg(target_os = "windows")]
+pub use imp::has_child_processes;
 #[cfg(test)]
 pub use imp::inheritable_pipe;
 #[cfg(unix)]

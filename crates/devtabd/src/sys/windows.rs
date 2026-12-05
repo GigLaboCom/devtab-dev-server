@@ -16,6 +16,8 @@
 //! - the children it starts (git, the hooks git runs, a login shell) each go into a job object of their own
 //!   (`CreateJobObjectW`, `AssignProcessToJobObject` while the child is suspended), with kill-on-close: stopping
 //!   ends the whole job (`TerminateJobObject`), and nothing of it outlives the supervisor;
+//! - whether a terminal session's shell runs a program: it has a child process (a snapshot of the system's processes,
+//!   `CreateToolhelp32Snapshot`, each child started after the shell: `GetProcessTimes`);
 //! - whether a volume is local (`GetDriveTypeW` of its root), case-sensitive (the folder's own flag,
 //!   `FileCaseSensitiveInfo`), its free space (`GetDiskFreeSpaceExW`); a file's identity (the volume's serial number
 //!   and the file's index, `GetFileInformationByHandle`);
@@ -49,7 +51,7 @@ use std::process::{Child, Command};
 use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_SUCCESS, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
+    ERROR_ACCESS_DENIED, ERROR_SUCCESS, FILETIME, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
 };
 use windows_sys::Win32::Networking::WinSock::{
     AF_UNIX, INVALID_SOCKET, SIO_AF_UNIX_GETPEERPID, SOCK_STREAM, SOCKADDR, SOCKADDR_UN,
@@ -95,9 +97,9 @@ use windows_sys::Win32::System::SystemServices::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-    GetCurrentProcess, GetCurrentProcessId, IsWow64Process2, OpenProcess, OpenProcessToken,
-    PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_VM_READ, QueryFullProcessImageNameW, ResumeThread,
+    GetCurrentProcess, GetCurrentProcessId, GetProcessTimes, IsWow64Process2, OpenProcess,
+    OpenProcessToken, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW, ResumeThread,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
     DRIVE_NO_ROOT_DIR, DRIVE_REMOTE, DRIVE_UNKNOWN,
@@ -714,20 +716,29 @@ pub fn replace_environment(vars: &[(&str, String)]) -> bool {
     true
 }
 
-/// Whether the process was started by the Task Scheduler: its parent is the scheduler's service host
-/// (`svchost.exe`, or `taskhostw.exe` / `taskeng.exe`), by the snapshot of the system's processes.
-pub fn started_by_service_manager() -> bool {
+/// One process of a snapshot of the system's processes.
+struct ProcessEntry {
+    pid: u32,
+    /// The process that started it, as the system recorded it then: that process may have ended and its id been
+    /// given to another since.
+    parent: u32,
+    /// Its executable's file name, in lower case.
+    name: String,
+}
+
+/// Every process of the system at this moment (`CreateToolhelp32Snapshot`); none when no snapshot could be taken.
+fn processes() -> Vec<ProcessEntry> {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
     // SAFETY: plain call; the handle is checked and owned.
     let Some(snapshot) = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-        return false;
+        return Vec::new();
     };
     // SAFETY: plain data; zeroed is a valid value, its size set below.
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = u32::try_from(size_of::<PROCESSENTRY32W>()).unwrap_or(0);
-    let mut processes: Vec<(u32, u32, String)> = Vec::new();
+    let mut all = Vec::new();
     // SAFETY: a snapshot handle and a writable entry with its size set.
     let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &raw mut entry) } != 0;
     while more {
@@ -736,28 +747,75 @@ pub fn started_by_service_manager() -> bool {
             .iter()
             .position(|&c| c == 0)
             .unwrap_or(entry.szExeFile.len());
-        processes.push((
-            entry.th32ProcessID,
-            entry.th32ParentProcessID,
-            String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase(),
-        ));
+        all.push(ProcessEntry {
+            pid: entry.th32ProcessID,
+            parent: entry.th32ParentProcessID,
+            name: String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase(),
+        });
         // SAFETY: as above.
         more = unsafe { Process32NextW(snapshot.as_raw_handle(), &raw mut entry) } != 0;
     }
+    all
+}
+
+/// Whether the process was started by the Task Scheduler: its parent is the scheduler's service host
+/// (`svchost.exe`, or `taskhostw.exe` / `taskeng.exe`), by the snapshot of the system's processes.
+pub fn started_by_service_manager() -> bool {
+    let all = processes();
     // SAFETY: the process id of this process.
     let me = unsafe { GetCurrentProcessId() };
-    let parent = processes
-        .iter()
-        .find(|(pid, _, _)| *pid == me)
-        .map(|(_, parent, _)| *parent);
+    let parent = all.iter().find(|p| p.pid == me).map(|p| p.parent);
     parent
-        .and_then(|parent| processes.iter().find(|(pid, _, _)| *pid == parent))
-        .is_some_and(|(_, _, name)| {
+        .and_then(|parent| all.iter().find(|p| p.pid == parent))
+        .is_some_and(|p| {
             matches!(
-                name.as_str(),
+                p.name.as_str(),
                 "svchost.exe" | "taskhostw.exe" | "taskeng.exe"
             )
         })
+}
+
+/// When a process started (`GetProcessTimes`), in the system's units of 100 ns; `None` when it cannot be opened.
+fn started_at(pid: u32) -> Option<u64> {
+    let process = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: a process handle with the right to query it and four writable times.
+    let ok = unsafe {
+        GetProcessTimes(
+            process.as_raw_handle(),
+            &raw mut created,
+            &raw mut exited,
+            &raw mut kernel,
+            &raw mut user,
+        )
+    };
+    (ok != 0).then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+/// The processes `pid` started that still run: those the snapshot names it the parent of and that started after it.
+/// Windows gives an ended process's id to another, so an older process whose own parent ended can name an id that is
+/// now `pid`'s; one that cannot be opened (another user's, an elevated one) still counts. None when `pid` cannot be
+/// opened.
+fn children_of(pid: u32) -> Vec<u32> {
+    let Some(born) = started_at(pid) else {
+        return Vec::new();
+    };
+    processes()
+        .into_iter()
+        .filter(|p| p.parent == pid && p.pid != pid)
+        .filter(|p| started_at(p.pid).is_none_or(|t| t >= born))
+        .map(|p| p.pid)
+        .collect()
+}
+
+/// Whether a process — a terminal session's shell — has started another that still runs. Windows has no foreground
+/// process group to tell what the terminal shows in front, so a shell with a child is a busy one (`terminal`).
+pub fn has_child_processes(pid: u32) -> bool {
+    !children_of(pid).is_empty()
 }
 
 /// The system's name in `welcome.platform`.
