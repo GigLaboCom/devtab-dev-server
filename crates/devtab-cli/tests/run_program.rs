@@ -42,10 +42,11 @@ fn workspace() -> PathBuf {
 }
 
 /// A temporary home, and a short folder for the stand-in's socket (a socket's path holds 104 bytes; the state folder's
-/// `run/admin.sock` is a link to it).
+/// `run/admin.sock` is a link to it); with [`Home::still_clock`], the test clock `devtab` gets.
 struct Home {
     dir: PathBuf,
     socket_dir: PathBuf,
+    clock: Option<PathBuf>,
 }
 
 impl Home {
@@ -58,19 +59,42 @@ impl Home {
         let socket_dir = std::env::temp_dir().join(format!("dtr-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&socket_dir);
         std::fs::create_dir_all(&socket_dir).unwrap();
-        Self { dir, socket_dir }
+        Self {
+            dir,
+            socket_dir,
+            clock: None,
+        }
+    }
+
+    /// A test clock that stands still (`DEVTAB_TEST_CLOCK`): `devtab run`'s waits after the program's end then end only
+    /// by what they wait for, whatever the machine's speed.
+    fn still_clock(mut self) -> Self {
+        let clock = self.dir.join("clock");
+        devtab_companion_api::test_clock::write(&clock, "1764806400000").unwrap();
+        self.clock = Some(clock);
+        self
     }
 
     fn home(&self) -> PathBuf {
         self.dir.join("home")
     }
 
-    fn devtab(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_devtab"))
-            .args(args)
+    /// `devtab` with the variables of this home: `HOME`, a short `PATH`, the test clock if there is one.
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_devtab"));
+        command
             .env("HOME", self.home())
             .env("PATH", "/usr/bin:/bin")
-            .current_dir(self.home())
+            .current_dir(self.home());
+        if let Some(clock) = &self.clock {
+            command.env(devtab_companion_api::test_clock::VAR, clock);
+        }
+        command
+    }
+
+    fn devtab(&self, args: &[&str]) -> Output {
+        self.command()
+            .args(args)
             .stdin(Stdio::null())
             .output()
             .unwrap()
@@ -80,11 +104,9 @@ impl Home {
     /// only: `PATIENCE`).
     fn devtab_fed(&self, args: &[&str], stdin: Fed) -> Output {
         use std::io::Write as _;
-        let mut child = Command::new(env!("CARGO_BIN_EXE_devtab"))
+        let mut child = self
+            .command()
             .args(args)
-            .env("HOME", self.home())
-            .env("PATH", "/usr/bin:/bin")
-            .current_dir(self.home())
             .stdin(if matches!(stdin, Fed::Null) {
                 Stdio::null()
             } else {
@@ -214,11 +236,13 @@ fn cli_runs_without_companion() {
     );
 }
 
+/// On a clock that stands still: the output reaches the screen and the companion because `devtab run` waits for the
+/// program's terminal to close and for the end to be sent, not for a time.
 #[test]
 fn cli_mirrors() {
-    let h = Home::new("mirrors");
+    let h = Home::new("mirrors").still_clock();
     let stand = h.supervisor(true);
-    let out = h.devtab(&["run", "--", "sh", "-c", "printf hello"]);
+    let out = h.devtab_fed(&["run", "--", "sh", "-c", "printf hello"], Fed::Null);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     assert_eq!(out.stdout, b"hello", "{}", text(&out));
     assert!(out.stderr.is_empty(), "{}", text(&out));

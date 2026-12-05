@@ -366,9 +366,11 @@ it happened within some time, and it moves a clock instead of waiting for time t
   claim, the time limits of git, hooks and the login shell. A supervisor built in a test runs on a `ManualClock`
   that moves only when the test says;
 - the tests that run the real programs (the probe's isolated companion, `crates/devtabd/tests/e2e_*.rs`, the relay's
-  tests) give a debug build a clock in a file, `DEVTAB_TEST_CLOCK` (`devtab_companion_api::test_clock`: a still time,
-  or the system clock ahead by some milliseconds); a release build never reads it. The server's panic on purpose
-  (`DEVTAB_TEST_PANIC_MS`) is timed on that clock;
+  tests, `devtab run`'s) give a debug build a clock in a file, `DEVTAB_TEST_CLOCK` (`devtab_companion_api::test_clock`:
+  a still time, or the system clock ahead by some milliseconds); a release build never reads it. The server's panic on
+  purpose (`DEVTAB_TEST_PANIC_MS`) is timed on that clock, and so are `devtab run`'s waits after the program's end
+  for its output and for the copy to reach the companion: on a still clock they end only when the program's terminal
+  closed and the end was sent;
 - a wait for something that must come polls for it with a guard only against a hang, `PATIENCE` (120 s: the
   tests' `common` modules, the probe's `port::PATIENCE`), never a shorter one;
 - what the server does in the background is waited for by its own word, not by the moment of asking: it indexes an

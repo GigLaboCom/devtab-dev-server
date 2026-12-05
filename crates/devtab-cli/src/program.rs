@@ -4,7 +4,7 @@
 //! shows it. The companion starts nothing and can type nothing: there is no way back from it but `closed`.
 
 use crate::cli::RunArgs;
-use crate::mirror::{Lost, Mirror, NotOpened};
+use crate::mirror::{Lost, Mirror, NotOpened, WAIT_SLICE_MS, WaitClock};
 use crate::run::{EXIT_NOT_RUNNING, admin};
 use crate::tty;
 use devtab_companion_api::admin::{
@@ -25,9 +25,9 @@ use std::time::Duration;
 /// How often `devtab run` compares its terminal's size (no signal handler).
 pub const SIZE_POLL_MS: u64 = 250;
 /// After the program's end, its output is read until its terminal closes, or until nothing came for this long (a
-/// program it started in the background may keep the terminal open).
+/// program it started in the background may keep the terminal open), on the [`WaitClock`].
 const EXIT_DRAIN_MS: u64 = 1_000;
-/// After the program's end, the copy gets this long without moving to reach the companion.
+/// After the program's end, the copy gets this long without moving to reach the companion, on the [`WaitClock`].
 const MIRROR_FLUSH_MS: u64 = 1_000;
 /// The size when stdout is not a terminal.
 const DEFAULT_SIZE: (u16, u16) = (80, 24);
@@ -149,13 +149,25 @@ pub fn run(layout: &Layout, args: &RunArgs) -> ExitCode {
     let ended = tty::wait(child.as_mut());
     done.store(true, Ordering::SeqCst);
     // What the program wrote before its end is still on its way.
-    while let Ok(true) = read_rx.recv_timeout(Duration::from_millis(EXIT_DRAIN_MS)) {}
+    let clock = WaitClock::from_env();
+    let mut quiet_since = clock.now_ms();
+    loop {
+        match read_rx.recv_timeout(Duration::from_millis(WAIT_SLICE_MS)) {
+            Ok(true) => quiet_since = clock.now_ms(),
+            Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if clock.now_ms().saturating_sub(quiet_since) >= EXIT_DRAIN_MS {
+                    break;
+                }
+            }
+        }
+    }
     let (code, shell_code) = match ended {
         Ok(ended) => (ended.code, ended.shell_code()),
         Err(_) => (None, 1),
     };
     if let Some(m) = Option::as_ref(&mirror) {
-        m.finish(code, Duration::from_millis(MIRROR_FLUSH_MS));
+        m.finish(code, MIRROR_FLUSH_MS, &clock);
     }
     drop(raw);
     // `devtab` ends with the program's code: its low byte on macOS and Linux, the whole code on Windows.

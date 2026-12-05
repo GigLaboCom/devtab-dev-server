@@ -9,15 +9,39 @@ use devtab_companion_api::admin::{
 };
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, Layout, connect_in};
+use devtab_companion_api::test_clock;
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The queue of the copy to the companion; when it is full, the copy is left out, the terminal does not wait.
 pub const MIRROR_QUEUE_BYTES: usize = 1_048_576;
 
 /// The largest frame either way.
 const MAX_FRAME_BYTES: usize = 1 << 20;
+
+/// How often a wait on [`WaitClock`] looks at its time again.
+pub const WAIT_SLICE_MS: u64 = 50;
+
+/// The clock of `devtab run`'s waits after the program's end: the system's, or in a debug build the test clock's
+/// (`DEVTAB_TEST_CLOCK`, `devtab_companion_api::test_clock`). A test that holds it still has those waits end only by
+/// what they wait for — the program's terminal closed, the end sent to the companion — never by how long a slow
+/// machine took.
+#[derive(Debug, Clone)]
+pub struct WaitClock(Option<PathBuf>);
+
+impl WaitClock {
+    pub fn from_env() -> Self {
+        Self(test_clock::file_of(std::env::var_os(test_clock::VAR)))
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        self.0
+            .as_deref()
+            .map_or_else(test_clock::system_ms, test_clock::read)
+    }
+}
 
 /// One piece of the copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,9 +264,9 @@ impl Mirror {
         }
     }
 
-    /// The program ended: `exit` is queued after the rest, and the copy gets until it stops moving for `patience`
-    /// to go out. A companion that reads nothing does not keep `devtab run` from ending.
-    pub fn finish(&self, code: Option<i64>, patience: Duration) {
+    /// The program ended: `exit` is queued after the rest, and the copy gets until it stops moving for `patience_ms`
+    /// of `clock` to go out. A companion that reads nothing does not keep `devtab run` from ending.
+    pub fn finish(&self, code: Option<i64>, patience_ms: u64, clock: &WaitClock) {
         let shared = &self.shared;
         let mut st = shared.lock();
         if st.link != Link::Open {
@@ -252,19 +276,18 @@ impl Mirror {
         st.link = Link::Finishing;
         shared.changed.notify_all();
         let mut seen = st.written;
-        let mut moved = Instant::now();
+        let mut moved = clock.now_ms();
         while st.link == Link::Finishing {
-            let left = patience.saturating_sub(moved.elapsed());
-            if left.is_zero() {
+            if clock.now_ms().saturating_sub(moved) >= patience_ms {
                 break;
             }
             st = shared
                 .changed
-                .wait_timeout(st, left)
+                .wait_timeout(st, Duration::from_millis(WAIT_SLICE_MS))
                 .map_or_else(|e| e.into_inner().0, |(g, _)| g);
             if st.written != seen {
                 seen = st.written;
-                moved = Instant::now();
+                moved = clock.now_ms();
             }
         }
     }

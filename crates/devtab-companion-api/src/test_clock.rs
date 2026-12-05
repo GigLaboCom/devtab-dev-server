@@ -1,5 +1,6 @@
-//! A test's clock in a file, for the debug builds of `devtabd` and `devtab-host` when `DEVTAB_TEST_CLOCK` names one
-//! (an absolute path): the tests that run the real programs move their time themselves instead of waiting for it.
+//! A test's clock in a file, for the debug builds of `devtabd`, `devtab-host` and `devtab` (`devtab run`'s waits after
+//! the program's end) when `DEVTAB_TEST_CLOCK` names one (an absolute path): the tests that run the real programs move
+//! their time themselves instead of waiting for it.
 //! The file holds one line:
 //!
 //! - `<ms>` — the time is that, milliseconds since the Unix epoch, and stays there until the file says otherwise;
