@@ -43,6 +43,7 @@ Commands by group:
   Running:          start, stop, status, pause, resume, resume-requests, server git,
                     server line-separator
   Menu bar:         menubar on, menubar off, menubar status
+  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
   Shell:            completions
@@ -520,6 +521,133 @@ Examples:
 
 Exit codes: 0 writing is on (or was not paused); 1 the pause could not be ended (the message says why); 4 the \
 companion is not running.";
+
+pub const TERMINAL_ABOUT: &str = "The terminal in the extension's page: off, watch only, or allowed; who set it and the sessions";
+
+pub const TERMINAL_LONG: &str = "\
+One setting guards the terminal in the extension's page, for every project and every page:
+
+  devtab terminal off      no terminal (the default until you choose)
+  devtab terminal watch    watch only: the page shows the sessions you start with devtab run,
+                           and types nothing
+  devtab terminal allow    the page opens shells on this computer and types into them as you
+  devtab terminal status   the position, since when, who set it, and the sessions
+  devtab terminal end      end one session, or every session the page opened
+
+The menu bar's icon switches it too, and so may the extension's page; the extension decides when it offers that. \
+Allowing it (`watch` or `allow` from `off`, `allow` from `watch`) needs a process the system says is not sandboxed: \
+where it cannot tell, the companion refuses and `devtab doctor` says why. Turning it down always works. Without a \
+command, it prints the status.
+
+What changes on this machine: `off`, `watch` and `allow` write terminal.json in the companion's state folder (the \
+position, when and who set it; it stays across restarts); `end` ends sessions; `status` changes nothing.
+
+To undo: set the position you had before (`devtab terminal status` shows it); `devtab terminal off` turns it off.";
+
+pub const TERMINAL_AFTER: &str = "\
+Examples:
+  Where it stands and who set it:
+  $ devtab terminal
+
+  Let the page open shells:
+  $ devtab terminal allow
+
+  Turn it off again:
+  $ devtab terminal off
+
+Exit codes: 0 done; 3 refused (a process whose sandboxing the system cannot tell may not allow it); 4 the \
+companion is not running.";
+
+pub const TERMINAL_STATUS_ABOUT: &str =
+    "Print the terminal's position, since when, who set it last, and its sessions";
+
+pub const TERMINAL_STATUS_LONG: &str = "\
+Prints the position — off, watch only or allowed — since when and who set it last: here (`devtab terminal`), from \
+the menu bar, or by the extension's page; `off (the default)` when nobody has set it yet. Then one line per session: \
+its id, who started it (the page, or you with devtab run), whether it runs, its title, its size, when it started and \
+how many pages show it. Changes nothing.";
+
+pub const TERMINAL_STATUS_AFTER: &str = "\
+Examples:
+  $ devtab terminal status
+  $ devtab terminal
+
+Exit codes: 0 done; 4 the companion is not running.";
+
+pub const TERMINAL_ALLOW_ABOUT: &str = "Allow the terminal: the extension's page can open shells on this computer and type into them as you";
+
+pub const TERMINAL_ALLOW_LONG: &str = "\
+Allows the terminal in the extension's page: it can open shells on this computer, as you, and type into them — \
+anything you could type in a terminal of your own, in any folder. The page also shows the sessions you start with \
+devtab run. Only a process the system says is not sandboxed may allow it: where the system cannot tell, the \
+companion refuses (exit code 3) and `devtab doctor` says why.
+
+What changes on this machine: terminal.json in the companion's state folder (the position, when and who set it).
+
+To undo: devtab terminal off (it also ends the sessions the page opened), or devtab terminal watch.";
+
+pub const TERMINAL_ALLOW_AFTER: &str = "\
+Examples:
+  $ devtab terminal allow
+
+Exit codes: 0 allowed (or already allowed); 3 refused (a process whose sandboxing the system cannot tell); 4 the \
+companion is not running.";
+
+pub const TERMINAL_WATCH_ABOUT: &str =
+    "Watch only: the page shows the sessions you start with devtab run, and types nothing";
+
+pub const TERMINAL_WATCH_LONG: &str = "\
+Sets the terminal to watch only: the extension's page shows the sessions you start yourself with devtab run, and \
+types nothing into them; it opens no shell. From `allow` it ends the shells the page opened. From `off` it needs a \
+process the system says is not sandboxed, as `allow` does.
+
+What changes on this machine: terminal.json in the companion's state folder (the position, when and who set it).
+
+To undo: devtab terminal off, or devtab terminal allow.";
+
+pub const TERMINAL_WATCH_AFTER: &str = "\
+Examples:
+  $ devtab terminal watch
+
+Exit codes: 0 done (or already watch only); 3 refused (a process whose sandboxing the system cannot tell); 4 the \
+companion is not running.";
+
+pub const TERMINAL_OFF_ABOUT: &str =
+    "Turn the terminal off: the page opens no shell and shows no session";
+
+pub const TERMINAL_OFF_LONG: &str = "\
+Turns the terminal in the extension's page off: the page opens no shell, types nothing and shows no session; the \
+sessions the page opened end. It always works, from any process: it only takes rights away.
+
+What changes on this machine: terminal.json in the companion's state folder (the position, when and who set it); \
+the sessions the page opened end.
+
+To undo: devtab terminal allow, or devtab terminal watch (the ended sessions do not come back).";
+
+pub const TERMINAL_OFF_AFTER: &str = "\
+Examples:
+  $ devtab terminal off
+
+Exit codes: 0 off (or already off); 4 the companion is not running.";
+
+pub const TERMINAL_END_ABOUT: &str =
+    "End a session by its id, or every session the page opened (--page)";
+
+pub const TERMINAL_END_LONG: &str = "\
+Ends one session — its id comes from `devtab terminal status` — or, with --page, every session the extension's page \
+opened. The programs in it are told to stop (as when a terminal's window closes), and stopped if they do not. The \
+position stays as it is.
+
+What changes on this machine: the sessions end.
+
+To undo: an ended session does not come back; the page can open a new one while the terminal is allowed.";
+
+pub const TERMINAL_END_AFTER: &str = "\
+Examples:
+  $ devtab terminal end t_k3m9q2x7aa
+  $ devtab terminal end --page
+
+Exit codes: 0 done (also when there was no such session: it says so); 4 the companion is not running.";
 
 pub const REMOVE_ABOUT: &str =
     "Remove a project from the companion (nothing in the project is touched)";

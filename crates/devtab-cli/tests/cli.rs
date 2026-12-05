@@ -1017,6 +1017,66 @@ fn pause_and_resume_from_the_command_line() {
 }
 
 #[test]
+fn cli_prints() {
+    let h = Home::new("terminal");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let out = h.devtab(&["terminal"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(text(&out), "Terminal: off (the default).\n");
+    let status = text(&h.devtab(&["status"], &h.home()));
+    assert!(status.contains("terminal   off\n"), "{status}");
+    // Raising it needs a process the system says is not sandboxed: what the system says of this test's process is
+    // its own answer, so each outcome is checked for what it must print.
+    let out = h.devtab(&["terminal", "allow"], &h.home());
+    if out.status.success() {
+        assert_eq!(
+            text(&out),
+            "Terminal: allowed. The extension's page can now open shells on this computer and type into them as \
+             you. Turn it off with devtab terminal off.\n"
+        );
+        let shown = text(&h.devtab(&["terminal", "status"], &h.home()));
+        assert!(
+            shown.starts_with("Terminal: allowed since ") && shown.ends_with(", set here.\n"),
+            "{shown}"
+        );
+        let status = text(&h.devtab(&["status"], &h.home()));
+        assert!(
+            status.contains("terminal   allowed · no sessions\n"),
+            "{status}"
+        );
+        let watch = h.devtab(&["terminal", "watch"], &h.home());
+        assert_eq!(
+            text(&watch),
+            "Terminal: watch only. The page shows sessions you start with devtab run, and types nothing.\n"
+        );
+    } else {
+        assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+        assert_eq!(
+            text(&out),
+            "devtab: the companion cannot tell whether this process is sandboxed, so it may not allow the \
+             terminal; see devtab doctor\n"
+        );
+    }
+    let out = h.devtab(&["terminal", "off"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(text(&out), "Terminal: off.\n");
+    let out = h.devtab(&["terminal", "end", "t_k3m9q2x7aa"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(text(&out), "No session t_k3m9q2x7aa.\n");
+    let out = h.devtab(&["terminal", "end", "--page"], &h.home());
+    assert_eq!(text(&out), "Ended 0 sessions the page had opened.\n");
+    let out = h.devtab(&["terminal", "end"], &h.home());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    let journal = text(&h.devtab(&["journal"], &h.home()));
+    assert!(
+        journal.contains(r#""method":"terminal-set""#)
+            && journal.contains(r#""method":"terminal-end""#)
+            && !journal.contains(r#""method":"terminal-status""#),
+        "{journal}"
+    );
+}
+
+#[test]
 fn scratches_from_the_command_line() {
     let h = Home::new("scratch");
     // The folder is known without the companion; the rest needs it.

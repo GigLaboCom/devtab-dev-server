@@ -1,0 +1,21 @@
+Allows the terminal in the extension's page: it can open shells on this computer, as you, and type
+into them — anything you could type in a terminal of your own, in any folder. The page also shows
+the sessions you start with devtab run. Only a process the system says is not sandboxed may allow
+it: where the system cannot tell, the companion refuses (exit code 3) and `devtab doctor` says why.
+
+What changes on this machine: terminal.json in the companion's state folder (the position, when and
+who set it).
+
+To undo: devtab terminal off (it also ends the sessions the page opened), or devtab terminal watch.
+
+Usage: devtab terminal allow
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab terminal allow
+
+Exit codes: 0 allowed (or already allowed); 3 refused (a process whose sandboxing the system cannot
+tell); 4 the companion is not running.

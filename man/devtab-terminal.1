@@ -1,0 +1,57 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-terminal 1  "devtab-terminal " 
+.SH NAME
+devtab\-terminal \- The terminal in the extension\*(Aqs page: off, watch only, or allowed; who set it and the sessions
+.SH SYNOPSIS
+\fBdevtab terminal\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIsubcommands\fR]
+.SH DESCRIPTION
+One setting guards the terminal in the extension\*(Aqs page, for every project and every page:
+.PP
+  devtab terminal off      no terminal (the default until you choose)
+  devtab terminal watch    watch only: the page shows the sessions you start with devtab run,
+                           and types nothing
+  devtab terminal allow    the page opens shells on this computer and types into them as you
+  devtab terminal status   the position, since when, who set it, and the sessions
+  devtab terminal end      end one session, or every session the page opened
+.PP
+The menu bar\*(Aqs icon switches it too, and so may the extension\*(Aqs page; the extension decides when it offers that. Allowing it (`watch` or `allow` from `off`, `allow` from `watch`) needs a process the system says is not sandboxed: where it cannot tell, the companion refuses and `devtab doctor` says why. Turning it down always works. Without a command, it prints the status.
+.PP
+What changes on this machine: `off`, `watch` and `allow` write terminal.json in the companion\*(Aqs state folder (the position, when and who set it; it stays across restarts); `end` ends sessions; `status` changes nothing.
+.PP
+To undo: set the position you had before (`devtab terminal status` shows it); `devtab terminal off` turns it off.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH SUBCOMMANDS
+.TP
+devtab\-terminal\-status(1)
+Print the terminal\*(Aqs position, since when, who set it last, and its sessions
+.TP
+devtab\-terminal\-allow(1)
+Allow the terminal: the extension\*(Aqs page can open shells on this computer and type into them as you
+.TP
+devtab\-terminal\-watch(1)
+Watch only: the page shows the sessions you start with devtab run, and types nothing
+.TP
+devtab\-terminal\-off(1)
+Turn the terminal off: the page opens no shell and shows no session
+.TP
+devtab\-terminal\-end(1)
+End a session by its id, or every session the page opened (\-\-page)
+.TP
+devtab\-terminal\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH EXTRA
+Examples:
+  Where it stands and who set it:
+  $ devtab terminal
+
+  Let the page open shells:
+  $ devtab terminal allow
+
+  Turn it off again:
+  $ devtab terminal off
+
+Exit codes: 0 done; 3 refused (a process whose sandboxing the system cannot tell may not allow it); 4 the companion is not running.

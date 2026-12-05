@@ -972,6 +972,96 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(terminal)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+":: :_devtab__subcmd__terminal_commands" \
+"*::: :->terminal" \
+&& ret=0
+
+    case $state in
+    (terminal)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-terminal-command-$line[1]:"
+        case $line[1] in
+            (status)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(allow)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(watch)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(off)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(end)
+_arguments "${_arguments_options[@]}" : \
+'()--page[End every session the extension'\''s page opened]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::id -- The session'\''s id, from `devtab terminal status` (t_ and 10 letters and digits):_default' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__terminal__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-terminal-help-command-$line[1]:"
+        case $line[1] in
+            (status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(allow)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(watch)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(off)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(end)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+;;
 (install-host)
 _arguments "${_arguments_options[@]}" : \
 '--extension-id=[The development extension'\''s id\: 32 letters a–p, as chrome\://extensions shows it]:ID:_default' \
@@ -1397,6 +1487,42 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(terminal)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help__subcmd__terminal_commands" \
+"*::: :->terminal" \
+&& ret=0
+
+    case $state in
+    (terminal)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-terminal-command-$line[1]:"
+        case $line[1] in
+            (status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(allow)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(watch)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(off)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(end)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
 (install-host)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -1459,6 +1585,7 @@ _devtab_commands() {
 'resume-requests:Accept the page'\''s requests for confirmation again after three declines' \
 'pause:Switch writing off everywhere\: the page keeps reading, but writes nothing until \`devtab resume\`' \
 'resume:Switch writing on again after \`devtab pause\` or the page paused it' \
+'terminal:The terminal in the extension'\''s page\: off, watch only, or allowed; who set it and the sessions' \
 'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
 'start:Start the companion through launchd' \
 'stop:Stop the companion and its server' \
@@ -1706,6 +1833,7 @@ _devtab__subcmd__help_commands() {
 'resume-requests:Accept the page'\''s requests for confirmation again after three declines' \
 'pause:Switch writing off everywhere\: the page keeps reading, but writes nothing until \`devtab resume\`' \
 'resume:Switch writing on again after \`devtab pause\` or the page paused it' \
+'terminal:The terminal in the extension'\''s page\: off, watch only, or allowed; who set it and the sessions' \
 'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
 'start:Start the companion through launchd' \
 'stop:Stop the companion and its server' \
@@ -2102,6 +2230,42 @@ _devtab__subcmd__help__subcmd__status_commands() {
 _devtab__subcmd__help__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help stop commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__terminal_commands] )) ||
+_devtab__subcmd__help__subcmd__terminal_commands() {
+    local commands; commands=(
+'status:Print the terminal'\''s position, since when, who set it last, and its sessions' \
+'allow:Allow the terminal\: the extension'\''s page can open shells on this computer and type into them as you' \
+'watch:Watch only\: the page shows the sessions you start with devtab run, and types nothing' \
+'off:Turn the terminal off\: the page opens no shell and shows no session' \
+'end:End a session by its id, or every session the page opened (--page)' \
+    )
+    _describe -t commands 'devtab help terminal commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__terminal__subcmd__allow_commands] )) ||
+_devtab__subcmd__help__subcmd__terminal__subcmd__allow_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help terminal allow commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__terminal__subcmd__end_commands] )) ||
+_devtab__subcmd__help__subcmd__terminal__subcmd__end_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help terminal end commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__terminal__subcmd__off_commands] )) ||
+_devtab__subcmd__help__subcmd__terminal__subcmd__off_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help terminal off commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__terminal__subcmd__status_commands] )) ||
+_devtab__subcmd__help__subcmd__terminal__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help terminal status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__terminal__subcmd__watch_commands] )) ||
+_devtab__subcmd__help__subcmd__terminal__subcmd__watch_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help terminal watch commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__trust_commands] )) ||
 _devtab__subcmd__help__subcmd__trust_commands() {
@@ -2644,6 +2808,85 @@ _devtab__subcmd__status_commands() {
 _devtab__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'devtab stop commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal_commands] )) ||
+_devtab__subcmd__terminal_commands() {
+    local commands; commands=(
+'status:Print the terminal'\''s position, since when, who set it last, and its sessions' \
+'allow:Allow the terminal\: the extension'\''s page can open shells on this computer and type into them as you' \
+'watch:Watch only\: the page shows the sessions you start with devtab run, and types nothing' \
+'off:Turn the terminal off\: the page opens no shell and shows no session' \
+'end:End a session by its id, or every session the page opened (--page)' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab terminal commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__allow_commands] )) ||
+_devtab__subcmd__terminal__subcmd__allow_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal allow commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__end_commands] )) ||
+_devtab__subcmd__terminal__subcmd__end_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal end commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__help_commands] )) ||
+_devtab__subcmd__terminal__subcmd__help_commands() {
+    local commands; commands=(
+'status:Print the terminal'\''s position, since when, who set it last, and its sessions' \
+'allow:Allow the terminal\: the extension'\''s page can open shells on this computer and type into them as you' \
+'watch:Watch only\: the page shows the sessions you start with devtab run, and types nothing' \
+'off:Turn the terminal off\: the page opens no shell and shows no session' \
+'end:End a session by its id, or every session the page opened (--page)' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab terminal help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__help__subcmd__allow_commands] )) ||
+_devtab__subcmd__terminal__subcmd__help__subcmd__allow_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal help allow commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__help__subcmd__end_commands] )) ||
+_devtab__subcmd__terminal__subcmd__help__subcmd__end_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal help end commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__terminal__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__help__subcmd__off_commands] )) ||
+_devtab__subcmd__terminal__subcmd__help__subcmd__off_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal help off commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__help__subcmd__status_commands] )) ||
+_devtab__subcmd__terminal__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal help status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__help__subcmd__watch_commands] )) ||
+_devtab__subcmd__terminal__subcmd__help__subcmd__watch_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal help watch commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__off_commands] )) ||
+_devtab__subcmd__terminal__subcmd__off_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal off commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__status_commands] )) ||
+_devtab__subcmd__terminal__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__terminal__subcmd__watch_commands] )) ||
+_devtab__subcmd__terminal__subcmd__watch_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab terminal watch commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__trust_commands] )) ||
 _devtab__subcmd__trust_commands() {
