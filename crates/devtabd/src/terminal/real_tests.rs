@@ -340,7 +340,9 @@ fn files_of(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 /// companion changed to get there is given back.
 #[test]
 fn real_shell_marks_leave_the_person_s_files_alone() {
-    let shells: [(&str, &[(&str, &str)], &str, &str); 2] = [
+    // The shell, the person's start files, a line one of them prints, the shell's own history file.
+    type Shell<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a str);
+    let shells: [Shell<'_>; 2] = [
         (
             "/bin/bash",
             &[

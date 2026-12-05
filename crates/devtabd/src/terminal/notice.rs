@@ -171,6 +171,11 @@ impl Notices {
         }
     }
 
+    /// The supervisor's: on its clock, with the limits it announces.
+    pub fn system(clock: Arc<dyn Clock>, limits: &Limits) -> Self {
+        Self::new(clock, NoticeLimits::from_limits(limits))
+    }
+
     pub fn limits(&self) -> NoticeLimits {
         self.limits
     }
@@ -190,7 +195,7 @@ impl Notices {
         lock(&self.state).menu_bar_seen = Some(self.clock.now_ms());
     }
 
-    fn menu_bar_running(&self, st: &State, now: u64) -> bool {
+    fn menu_bar_running(st: &State, now: u64) -> bool {
         st.menu_bar_seen
             .is_some_and(|seen| now.saturating_sub(seen) < MENU_BAR_SEEN_MS)
     }
@@ -234,7 +239,7 @@ impl Notices {
         st.by_conn.entry(conn.id).or_default().push_back(now);
         st.by_session.insert(session.to_owned(), now);
         let notice = new_notice_id(&st);
-        if !self.menu_bar_running(&st, now) {
+        if !Self::menu_bar_running(&st, now) {
             return Ok(Posted {
                 notice,
                 menu_bar: MenuBarPresence::Absent,

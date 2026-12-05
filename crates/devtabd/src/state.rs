@@ -202,17 +202,8 @@ impl Supervisor {
         let (terminal_switch, terminal_problem) =
             crate::terminal::switch::TerminalSwitch::load(layout.terminal());
         let sup = Arc::new(Self {
-            terminals: {
-                let terminals = crate::terminal::Terminals::system(clock.clone(), &limits);
-                terminals.set_shell_marks(Arc::new(
-                    crate::terminal::shell_marks::CompanionScripts::new(layout.shell()),
-                ));
-                terminals
-            },
-            notices: crate::terminal::notice::Notices::new(
-                clock.clone(),
-                crate::terminal::notice::NoticeLimits::from_limits(&limits),
-            ),
+            terminals: crate::terminal::Terminals::system(clock.clone(), &limits, layout.shell()),
+            notices: crate::terminal::notice::Notices::system(clock.clone(), &limits),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
             terminal_told: Mutex::new(()),
             open_files,

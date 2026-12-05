@@ -379,13 +379,20 @@ impl Terminals {
         }
     }
 
-    /// The supervisor's registry: the system's PTYs, the limits it announces.
-    pub fn system(clock: Arc<dyn Clock>, limits: &devtab_companion_api::limits::Limits) -> Self {
-        Self::new(
+    /// The supervisor's registry: the system's PTYs, the limits it announces, the shell's marks from the companion's
+    /// scripts in `shell_dir` (`Layout::shell`).
+    pub fn system(
+        clock: Arc<dyn Clock>,
+        limits: &devtab_companion_api::limits::Limits,
+        shell_dir: PathBuf,
+    ) -> Self {
+        let terminals = Self::new(
             Arc::new(pty::PortablePtyHost),
             clock,
             TerminalLimits::from_limits(limits),
-        )
+        );
+        terminals.set_shell_marks(Arc::new(shell_marks::CompanionScripts::new(shell_dir)));
+        terminals
     }
 
     pub fn limits(&self) -> TerminalLimits {
