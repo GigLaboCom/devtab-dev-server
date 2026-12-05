@@ -655,9 +655,10 @@ pub const METHODS: &[MethodRule] = &[
         &[],
         terminal::open_path,
     ),
+    // An address opens on a click at `watch` too, as in other terminals: the browser shows it, nothing runs.
     row(
         "terminal.openAddress",
-        Scope::TerminalInput,
+        Scope::TerminalWatch,
         &[],
         terminal::open_address,
     ),
@@ -1081,7 +1082,7 @@ mod tests {
         let scope = |name: &str| rule(name).unwrap().scope;
         assert_eq!(scope("terminal.state"), Scope::Companion);
         assert_eq!(scope("terminal.setPosition"), Scope::TerminalSwitch);
-        for name in ["terminal.attach", "terminal.ack"] {
+        for name in ["terminal.attach", "terminal.ack", "terminal.openAddress"] {
             assert_eq!(scope(name), Scope::TerminalWatch, "{name}");
         }
         for name in [
@@ -1091,7 +1092,6 @@ mod tests {
             "terminal.end",
             "terminal.resolvePath",
             "terminal.openPath",
-            "terminal.openAddress",
         ] {
             assert_eq!(scope(name), Scope::TerminalInput, "{name}");
         }

@@ -34,6 +34,6 @@
     "title": "TerminalAddressOpened",
     "type": "object"
   },
-  "scope": "terminal-input",
+  "scope": "terminal-watch",
   "summary": "Opens an `http` or `https` address the person clicked in a session's output in the system's default browser."
 }

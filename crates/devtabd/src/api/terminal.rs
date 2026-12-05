@@ -3,7 +3,8 @@
 //! before any handler here (`api::refused_by_terminal`); a handler checks the parameters, builds every value the
 //! sessions take from its own types (a folder only after the policy of paths), and answers without a path. No
 //! server command, ever. At `allow` the page may also ask about a path it read in a session's output and open what
-//! the person clicked there (`resolve_path`, `open_path`, `open_address`): the companion takes the text apart
+//! the person clicked there (`resolve_path`, `open_path`; an address with `open_address` at `watch` too, as a click
+//! on a link in other terminals): the companion takes the text apart
 //! (`terminal::paths`), finds the path itself and hands it to the editor, the file manager, the system's default
 //! program or browser (`sys::Opener`) — never a shell.
 
@@ -650,7 +651,7 @@ pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
 }
 
 /// `terminal.openAddress`: an `http` or `https` address the person clicked, opened in the system's default browser
-/// (the page opens a Chrome tab itself). The journal has its scheme, never the address or its host.
+/// (the page opens a Chrome tab itself); at `watch` too (scope `terminal-watch`). The journal has its scheme, never the address or its host.
 pub fn open_address(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: TerminalOpenAddressParams = params(raw)?;
     let sup = &call.sup;

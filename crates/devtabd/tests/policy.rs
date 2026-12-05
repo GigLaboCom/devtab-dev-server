@@ -9376,11 +9376,20 @@ mod terminal_links {
         for position in [TerminalPosition::Off, TerminalPosition::Watch] {
             set(&h, position);
             for (method, params) in calls(&session, &file) {
+                // An address needs only `watch` (`address_positions`).
+                let needs = if method == "terminal.openAddress" {
+                    if position == TerminalPosition::Watch {
+                        continue;
+                    }
+                    "watch"
+                } else {
+                    "allow"
+                };
                 assert_eq!(
                     code_and_data(&h.error(method, params)),
                     (
                         "terminal-not-allowed".to_owned(),
-                        json!({"position": position.as_str(), "needs": "allow"})
+                        json!({"position": position.as_str(), "needs": needs})
                     ),
                     "{method} at {position:?}"
                 );
@@ -9388,7 +9397,12 @@ mod terminal_links {
         }
         for method in METHODS {
             let lines = journaled(&h, method);
-            assert_eq!(lines.len(), 2, "{method}");
+            let refused = if method == "terminal.openAddress" {
+                1
+            } else {
+                2
+            };
+            assert_eq!(lines.len(), refused, "{method}");
             assert!(lines.iter().all(|l| l["outcome"] == "terminal-not-allowed"));
         }
         assert_eq!(host.spawned().len(), 1, "only the session of the harness");
@@ -9953,20 +9967,49 @@ mod terminal_links {
         assert_eq!(h.opener.calls(), vec![("address", longest)]);
     }
 
+    /// An address opens at `watch` too (a click on a link does in other terminals); at `off` nothing does.
     #[test]
     fn address_positions() {
-        let (h, _host, _session) = harness("tl-address-positions");
-        for position in [TerminalPosition::Off, TerminalPosition::Watch] {
-            set(&h, position);
+        let (h, _host, session) = harness("tl-address-positions");
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        set(&h, TerminalPosition::Off);
+        assert_eq!(
+            code_and_data(&h.error("terminal.openAddress", address("https://example.com/"))),
+            (
+                "terminal-not-allowed".into(),
+                json!({"position": "off", "needs": "watch"})
+            )
+        );
+        assert!(h.opener.calls().is_empty());
+        set(&h, TerminalPosition::Watch);
+        assert_eq!(
+            h.result("terminal.openAddress", address("https://example.com/a")),
+            json!({ "opened": true })
+        );
+        assert_eq!(
+            h.opener.calls(),
+            vec![("address", "https://example.com/a".to_owned())]
+        );
+        // A path still needs `allow`, whatever the action.
+        for action in ["editor", "reveal", "system"] {
             assert_eq!(
-                code_and_data(&h.error("terminal.openAddress", address("https://example.com/"))),
+                code_and_data(&h.error("terminal.openPath", open_path(&session, &file, action))),
                 (
                     "terminal-not-allowed".into(),
-                    json!({"position": position.as_str(), "needs": "allow"})
-                )
+                    json!({"position": "watch", "needs": "allow"})
+                ),
+                "{action}"
             );
         }
-        assert!(h.opener.calls().is_empty());
+        let journaled = journaled(&h, "terminal.openAddress");
+        assert_eq!(
+            journaled
+                .iter()
+                .map(|l| l["outcome"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["terminal-not-allowed", "ok"]
+        );
+        assert_eq!(h.opener.calls().len(), 1);
     }
 
     #[test]
