@@ -28,6 +28,7 @@ ruzstd.workspace = true
 gix.workspace = true
 ide-workspace.workspace = true
 notify.workspace = true
+portable-pty.workspace = true
 
 # One server inside the test's own process, started as `devtabd` starts it: its own `main`, no other thread.
 
@@ -65,6 +66,8 @@ windows = { workspace = true, features = [
   "Win32_UI_Shell",
 ] }
 windows-core.workspace = true
+# The shell of a terminal session on Windows (`terminal/shell.rs`).
+ide-terminal.workspace = true
 [[test]]
 name = "server_in_process"
 harness = false

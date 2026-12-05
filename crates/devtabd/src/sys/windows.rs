@@ -586,6 +586,12 @@ pub fn term_group(pgid: i32) {
     kill_group(pgid);
 }
 
+/// A hang-up of a group: Windows has none, the job ends as [`kill_group`] ends it (a terminal session's pseudo console
+/// is closed by the session itself).
+pub fn hangup_group(pgid: i32) {
+    kill_group(pgid);
+}
+
 /// Ends every process of the job of a child the supervisor started.
 pub fn kill_group(pgid: i32) {
     let all = jobs();

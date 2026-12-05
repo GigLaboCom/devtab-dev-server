@@ -500,6 +500,23 @@ pub fn kill_group(pgid: i32) {
     }
 }
 
+/// Sends SIGKILL to one process: a terminal session's program right after it was started, before it made its own
+/// session (and group), which a signal to the group would miss.
+pub fn kill_process(pid: i32) {
+    if pid > 1 {
+        // SAFETY: `kill` of one positive pid; it only returns an error when there is none.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+}
+
+/// Sends SIGHUP to a process group: a terminal session's program and the one in front of it (the terminal hung up).
+pub fn hangup_group(pgid: i32) {
+    if pgid > 1 {
+        // SAFETY: as in `kill_group`.
+        unsafe { libc::kill(-pgid, libc::SIGHUP) };
+    }
+}
+
 /// Sends SIGTERM to a process group the supervisor started: git removes its lock files when it gets it.
 pub fn term_group(pgid: i32) {
     if pgid > 1 {

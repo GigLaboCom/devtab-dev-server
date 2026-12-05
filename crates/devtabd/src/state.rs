@@ -145,6 +145,8 @@ pub struct Supervisor {
     line_ends_windows: std::sync::atomic::AtomicBool,
     /// Where the integration part looks and its registrar (scripted in tests).
     pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
+    /// The terminal's sessions (`crate::terminal`): PTYs of the system, on the supervisor's clock; a stop ends them.
+    pub terminals: crate::terminal::Terminals,
 }
 
 /// A project's git operation; the project is free again when dropped.
@@ -180,7 +182,8 @@ impl Supervisor {
         let messages = crate::git::messages::Messages::new(layout.messages());
         let open_files = crate::open_files::OpenFiles::new(layout.open_files());
         let (pause, pause_problem) = crate::pause::Pause::load(layout.pause());
-        Arc::new(Self {
+        let sup = Arc::new(Self {
+            terminals: crate::terminal::Terminals::system(clock.clone()),
             open_files,
             scratches: crate::scratches::Scratches::at(
                 layout.scratches(),
@@ -261,7 +264,37 @@ impl Supervisor {
             fetch_started: Mutex::new(HashMap::new()),
             messages,
             graphs,
-        })
+        });
+        sup.journal_terminals();
+        sup
+    }
+
+    /// The terminal's sessions tell the journal of their ends.
+    fn journal_terminals(self: &Arc<Self>) {
+        let journal = Arc::downgrade(self);
+        self.terminals.on_note(Box::new(move |note| {
+            if let Some(sup) = journal.upgrade() {
+                sup.journal_terminal(note);
+            }
+        }));
+    }
+
+    /// The journal's line of a session's end: its program's (`terminal-exit`) or one the companion made itself
+    /// (`terminal-ended`). Only the session's id, the code and the reason: never a title, a program or a path.
+    fn journal_terminal(&self, note: &crate::terminal::Note) {
+        use crate::terminal::Note;
+        let (method, detail) = match note {
+            Note::Exited { session, code } => (
+                "terminal-exit",
+                serde_json::json!({ "session": session, "code": code }),
+            ),
+            Note::Ended { session, by } => (
+                "terminal-ended",
+                serde_json::json!({ "session": session, "reason": by.as_str() }),
+            ),
+        };
+        self.journal
+            .record_detail("companion", method, None, "ok", 0, Some(detail));
     }
 
     /// Sets the helper executables `open.sock` accepts (besides the placed ones; tests: the test's own executable).

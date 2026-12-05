@@ -42,6 +42,7 @@ pub mod snapshots;
 pub mod sockets;
 pub mod state;
 pub mod sys;
+pub mod terminal;
 pub mod upstream;
 
 use crate::clock::Clock;
@@ -252,11 +253,12 @@ fn start_logging(layout: &Layout, echo: bool) -> Option<Arc<logging::Logging>> {
     logging
 }
 
-/// A clean stop: the history notes when the companion stopped watching each project, the server's input closed
-/// and waited for, the sockets removed, the process ended.
+/// A clean stop: the terminal's sessions ended, the history notes when the companion stopped watching each project,
+/// the server's input closed and waited for, the sockets removed, the process ended.
 pub fn shutdown(sup: &Supervisor) -> ! {
     sup.stopping.store(true, Ordering::SeqCst);
     tracing::info!("stopping");
+    sup.terminals.stop_all();
     sup.history_watching();
     sup.server.stop();
     sockets::remove(&sup.layout);
@@ -267,7 +269,8 @@ pub fn shutdown(sup: &Supervisor) -> ! {
 /// has a clean server. The journal and the debug log say why (never a path or the server's own words), the history
 /// notes when the companion stopped watching each project, the sockets are removed, and the process ends with
 /// [`EXIT_SERVER_FAILED`]; the system's service manager (autostart: launchd, systemd, the Task Scheduler) or the relay
-/// (the next page) starts it again. The server is not waited for: it may be the thing that hangs.
+/// (the next page) starts it again. The terminal's sessions end with it. The server is not waited for: it may be the
+/// thing that hangs.
 pub fn fail(sup: &Supervisor, failure: Failure) -> ! {
     sup.stopping.store(true, Ordering::SeqCst);
     tracing::warn!(
@@ -277,6 +280,7 @@ pub fn fail(sup: &Supervisor, failure: Failure) -> ! {
     );
     sup.journal
         .record("companion", "stop", None, failure.code(), 0);
+    sup.terminals.stop_all();
     sup.history_watching();
     sockets::remove(&sup.layout);
     std::process::exit(i32::from(EXIT_SERVER_FAILED));

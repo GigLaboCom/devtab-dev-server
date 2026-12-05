@@ -1147,6 +1147,18 @@ pub struct FilesPolicyShown {
     pub changed: bool,
 }
 
+/// The terminal's position (D79): no terminal, watch only, or the page opens shells and types. The order is the
+/// width of the rights: `Off < Watch < Allow`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPosition {
+    Off,
+    Watch,
+    Allow,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
