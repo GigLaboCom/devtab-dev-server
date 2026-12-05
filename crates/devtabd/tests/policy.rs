@@ -9452,6 +9452,45 @@ mod terminal {
         );
     }
 
+    /// A failed command's code is any exit code a session can have: on Windows an unsigned 32-bit number
+    /// (`0xC000013A` is 3221225786), or the same as a signed one; beyond that it is refused, as `code`.
+    #[test]
+    fn notify_takes_the_exit_codes_of_every_system() {
+        let (h, _host, session) = watched("term-notify-code");
+        let program = h.result("terminal.state", json!({}))["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session"] == session)
+            .unwrap()["title"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for code in [3_221_225_786_i64, 4_294_967_295, -2_147_483_648] {
+            menu_bar(&h);
+            let r = h.result(
+                "terminal.notify",
+                json!({"session": session, "kind": "failed", "code": code}),
+            );
+            assert_eq!(r["menuBar"], "running", "{code}");
+            assert_eq!(
+                terminal_notices(&h)[0]["body"],
+                format!("A command failed in {program} with exit code {code}."),
+                "{code}"
+            );
+            h.clock.advance(10_000);
+        }
+        for code in [4_294_967_296_i64, -2_147_483_649] {
+            let e = h.error(
+                "terminal.notify",
+                json!({"session": session, "kind": "failed", "code": code}),
+            );
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{code}");
+            assert_eq!(e.data.unwrap()["field"], "code", "{code}");
+        }
+        assert!(terminal_notices(&h).is_empty());
+    }
+
     #[test]
     fn notify_is_counted_per_connection_and_per_session() {
         let (h, _host) = harness("term-notify-rate");

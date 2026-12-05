@@ -25,7 +25,7 @@ use crate::terminal::pty::PtyStage;
 use crate::terminal::shell::Background;
 use crate::terminal::switch::SetBy;
 use crate::terminal::{AttachPart, AttachStep, EndReason, SessionLine, Start, TermError};
-use devtab_companion_api::admin::TerminalPosition;
+use devtab_companion_api::admin::{EXIT_CODES, TerminalPosition};
 use devtab_companion_api::base64;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{
@@ -279,6 +279,12 @@ pub fn notify(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     }
     if p.seconds.is_some_and(|s| s > MAX_NOTICE_SECONDS) {
         return Err(invalid_field("seconds", "at most 604800 (a week)"));
+    }
+    if p.code.is_some_and(|c| !EXIT_CODES.contains(&c)) {
+        return Err(invalid_field(
+            "code",
+            "an exit code: -2147483648 to 4294967295 (Windows's codes are unsigned 32-bit numbers)",
+        ));
     }
     let sup = &call.sup;
     let limits = sup.notices.limits();

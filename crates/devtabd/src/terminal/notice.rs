@@ -38,7 +38,7 @@ pub struct NoticeEvent<'a> {
     pub kind: NoticeKind,
     pub need: Option<NoticeNeed>,
     pub seconds: Option<u32>,
-    pub code: Option<i32>,
+    pub code: Option<i64>,
     /// The session's title: the name of the program in front (cleaned).
     pub program: &'a str,
 }

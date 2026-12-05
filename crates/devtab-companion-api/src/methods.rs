@@ -2989,9 +2989,12 @@ pub struct TerminalNotifyParams {
     #[serde(default)]
     #[schemars(range(max = 604_800))]
     pub seconds: Option<u32>,
-    /// The command's exit code.
+    /// The command's exit code, as a session's: 0–255 on macOS and Linux; on Windows the process's exit code as the
+    /// system gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786), or as a signed
+    /// one reads it.
     #[serde(default)]
-    pub code: Option<i32>,
+    #[schemars(range(min = -2_147_483_648_i64, max = 4_294_967_295_i64))]
+    pub code: Option<i64>,
     /// The program's own title and text (position `allow` only), cleaned by the companion: control characters and
     /// marks of direction taken out, every run of white space one space; then 1 to
     /// `limits.maxTerminalNoticeTitleChars` and 1 to `limits.maxTerminalNoticeBodyChars` characters. Plain text,

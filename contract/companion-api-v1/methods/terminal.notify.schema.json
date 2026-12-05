@@ -60,8 +60,10 @@
     "properties": {
       "code": {
         "default": null,
-        "description": "The command's exit code.",
-        "format": "int32",
+        "description": "The command's exit code, as a session's: 0–255 on macOS and Linux; on Windows the process's exit code as the\nsystem gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786), or as a signed\none reads it.",
+        "format": "int64",
+        "maximum": 4294967295,
+        "minimum": -2147483648,
         "type": [
           "integer",
           "null"
