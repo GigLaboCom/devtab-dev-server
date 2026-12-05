@@ -95,9 +95,10 @@ or the program's name.
 
 When the input of `devtab run` is not a terminal (a pipe, a file, `< /dev/null`), the program gets that input and then
 its end, as from Ctrl+D on macOS and Linux (where its terminal does not echo it) and Ctrl+Z and Enter on Windows (where
-the console shows it as typed): `printf 'x' | devtab run -- cat` prints `x` and ends. Without a terminal on both its
-input and its output, `devtab run` answers a program's question where the cursor is itself, as the companion does for a
-session no page that can type shows (Windows's pseudo console asks it first and starts nothing until it is told).
+the console shows it as typed, each line ended with Enter): `printf 'x' | devtab run -- cat` prints `x` and ends.
+Without a terminal on both its input and its output, `devtab run` answers a program's question where the cursor is
+itself, as the companion does for a session no page that can type shows (Windows's pseudo console asks it first and
+starts nothing until it is told).
 
 The copy never holds the program up: it waits in a queue of 1 MiB, and when the page or the companion cannot keep up,
 a part of it is left out and the page starts again from what comes next. Your terminal's size is looked at four times
@@ -162,7 +163,7 @@ The same position, sessions and limits on every system; what differs:
 | An exit code | 0 to 255 | the process's exit code as Windows gives it, up to 4294967295 (`0xC000013A`, a console's Ctrl+C, is 3221225786) |
 | Ending a session | a hang-up (SIGHUP) to its programs; those still running 1.5 s later are killed | its pseudo console closes, which ends every program in it; a shell still running 1.5 s later is terminated |
 | When the companion stops | it hangs up every session, then kills what is left | the same; and when its process ends without stopping (a crash), Windows closes its pseudo consoles, which ends their programs |
-| `devtab run` | raw mode and the size through the terminal's settings; a program a signal ended gives 128 and the signal's number; input that is not a terminal ends with the terminal's end-of-input character, and its terminal does not echo it | raw mode and the size through the console's modes and window; no signals: `devtab run` ends with the low byte of the program's code, and the page gets it whole; input that is not a console ends with Ctrl+Z and Enter, and the console shows it as typed |
+| `devtab run` | raw mode and the size through the terminal's settings; a program a signal ended gives 128 and the signal's number; input that is not a terminal ends with the terminal's end-of-input character, and its terminal does not echo it | raw mode and the size through the console's modes and window; no signals: `devtab run` ends with the low byte of the program's code, and the page gets it whole; input that is not a console is typed into it, each line ended with Enter (a pipe's `\n` or `\r\n`), and ends with Ctrl+Z and Enter; the console shows it as typed |
 
 ## Undo
 

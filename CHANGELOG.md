@@ -728,7 +728,8 @@
   (`terminal.state`, the end of `terminal.attach`, `devtab terminal status`, the journal).
 - `devtab run`: input that is not a terminal (a pipe, a file) ends for the program too, with no byte it did not have: on
   macOS and Linux its terminal does not echo that input, and the terminal's end-of-input character follows the last byte
-  (twice after a line not ended); on Windows Ctrl+Z and Enter on a line of their own. `printf 'x' | devtab run -- cat`
-  prints `x` and ends. Without a terminal on both its input and its output, `devtab run` answers a program's request for
-  the cursor's position itself and takes it out of the output: on Windows a `devtab run` without a console started
-  nothing. The exit code the page gets is whole (on Windows above 2147483647).
+  (twice after a line not ended); on Windows each line ends with Enter, whether the pipe's lines end in `\n` or `\r\n`,
+  and Ctrl+Z and Enter on a line of their own follow. `printf 'x' | devtab run -- cat` prints `x` and ends. Without a
+  terminal on both its input and its output, `devtab run` answers a program's request for the cursor's position itself
+  and takes it out of the output: on Windows a `devtab run` without a console started nothing. The exit code the page
+  gets is whole (on Windows above 2147483647).
