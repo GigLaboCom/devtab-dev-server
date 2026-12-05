@@ -1,0 +1,270 @@
+{
+  "method": "terminal.attach",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.attach` parameters.",
+    "properties": {
+      "from": {
+        "default": null,
+        "description": "The offset to start from: none or older than what is kept — the oldest kept (`truncated` when older);\nbeyond `end` — `invalid-params`.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "session": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "session"
+    ],
+    "title": "TerminalAttachParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "AttachEndReason": {
+        "description": "Why a stream of `terminal.attach` ended. A `cancel` of the call ends it with the error `cancelled` instead.",
+        "oneOf": [
+          {
+            "const": "exited",
+            "description": "The program exited.",
+            "type": "string"
+          },
+          {
+            "const": "ended",
+            "description": "The session was ended: `terminal.end`, `devtab terminal end`, the menu bar, a stop of the companion.",
+            "type": "string"
+          },
+          {
+            "const": "position",
+            "description": "The position became `off`.",
+            "type": "string"
+          },
+          {
+            "const": "dropped",
+            "description": "The companion dropped the exited session (too many kept, or kept long enough).",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.attach`: the stream's end.",
+    "properties": {
+      "code": {
+        "description": "The exit code, when the program exited with one.",
+        "format": "int32",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "reason": {
+        "$ref": "#/$defs/AttachEndReason"
+      }
+    },
+    "required": [
+      "reason"
+    ],
+    "title": "TerminalAttachEnd",
+    "type": "object"
+  },
+  "scope": "terminal-watch",
+  "stream": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "One `stream` frame of `terminal.attach`.",
+    "oneOf": [
+      {
+        "additionalProperties": false,
+        "description": "The first frame: the attachment's id (for `terminal.ack`, `terminal.input`, `terminal.resize`), where its\noutput starts, the size, whether it may type and whether it leads the size.",
+        "properties": {
+          "attachment": {
+            "pattern": "^a_[a-z2-7]{10}$",
+            "type": "string"
+          },
+          "columns": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "end": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "from": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "input": {
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "start",
+            "type": "string"
+          },
+          "lead": {
+            "type": "boolean"
+          },
+          "rows": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "attachment",
+          "session",
+          "from",
+          "end",
+          "truncated",
+          "columns",
+          "rows",
+          "input",
+          "lead"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "Output from `offset`: base64 of at most `limits.terminalFrameBytes` bytes. Acknowledge it with `terminal.ack`:\nno more than `limits.terminalCreditBytes` are sent ahead of what was acknowledged.",
+        "properties": {
+          "data": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "output",
+            "type": "string"
+          },
+          "offset": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "offset",
+          "data"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "The size changed (the lead attachment's, or the person's terminal).",
+        "properties": {
+          "columns": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "const": "resize",
+            "type": "string"
+          },
+          "rows": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "columns",
+          "rows"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "The position changed: typing is allowed now, or not.",
+        "properties": {
+          "input": {
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "input",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "input"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "This attachment became the lead (it typed last), or stopped being it.",
+        "properties": {
+          "kind": {
+            "const": "lead",
+            "type": "string"
+          },
+          "lead": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "lead"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "Its credit ran out for longer than the companion waits: the program no longer waits for this attachment.",
+        "properties": {
+          "kind": {
+            "const": "lagging",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "The output before `to` left what is kept: reset the screen and go on from `to`.",
+        "properties": {
+          "kind": {
+            "const": "skip",
+            "type": "string"
+          },
+          "to": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "to"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "TerminalAttachPart"
+  },
+  "summary": "Attaches to a session: a `start` frame, then its output from `from` in `output` frames within the credit, changes of size, input and lead, until the session ends; cancellable (the attachment goes)."
+}

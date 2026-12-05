@@ -61,6 +61,10 @@ pub struct Supervisor {
     pub completions: RateLimiter,
     /// Writes, for the whole supervisor (§4.8, S16).
     pub writes: RateLimiter,
+    /// The terminal's methods (`terminal.*`), apart from the reads (`limits.terminalCallsPerSecond`).
+    pub terminal_calls: RateLimiter,
+    /// Held while `terminal.changed` is worked out and sent, so that the connections get the states in order.
+    terminal_told: Mutex<()>,
     /// One write at a time: the check of a file and the server's write of it are not interleaved with another
     /// write.
     pub write_lock: Mutex<()>,
@@ -196,7 +200,9 @@ impl Supervisor {
         let (terminal_switch, terminal_problem) =
             crate::terminal::switch::TerminalSwitch::load(layout.terminal());
         let sup = Arc::new(Self {
-            terminals: crate::terminal::Terminals::system(clock.clone()),
+            terminals: crate::terminal::Terminals::system(clock.clone(), &limits),
+            terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
+            terminal_told: Mutex::new(()),
             open_files,
             scratches: crate::scratches::Scratches::at(
                 layout.scratches(),
@@ -285,14 +291,35 @@ impl Supervisor {
         sup
     }
 
-    /// The terminal's sessions tell the journal of their ends.
+    /// The terminal's sessions tell the journal of their ends, and the pages (`terminal.changed`).
     fn journal_terminals(self: &Arc<Self>) {
         let journal = Arc::downgrade(self);
         self.terminals.on_note(Box::new(move |note| {
             if let Some(sup) = journal.upgrade() {
                 sup.journal_terminal(note);
+                sup.tell_terminal();
             }
         }));
+    }
+
+    /// `terminal.changed` to every connection whose state differs from the last one it was told: the position and
+    /// the running sessions it may see (none in `off`, none for a peer of unknown sandboxing).
+    pub fn tell_terminal(&self) {
+        let _told = lock(&self.terminal_told);
+        let position = self.terminal_switch.current().position;
+        let live = self.terminals.live_count();
+        self.hub.broadcast_changed("terminal.changed", |conn| {
+            let sessions = if position == TerminalPosition::Off || !conn.terminal_peer_known() {
+                0
+            } else {
+                live
+            };
+            serde_json::to_value(devtab_companion_api::events::TerminalChanged {
+                position,
+                sessions,
+            })
+            .unwrap_or_default()
+        });
     }
 
     /// The journal's line of a session's end: its program's (`terminal-exit`) or one the companion made itself
@@ -539,6 +566,7 @@ impl Supervisor {
             for f in lock(&self.terminal_listeners).iter() {
                 f(switched.before, switched.after);
             }
+            self.tell_terminal();
         }
         Ok(switched)
     }

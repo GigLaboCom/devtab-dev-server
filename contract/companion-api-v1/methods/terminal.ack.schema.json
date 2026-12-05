@@ -1,0 +1,34 @@
+{
+  "method": "terminal.ack",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.ack` parameters.",
+    "properties": {
+      "attachment": {
+        "type": "string"
+      },
+      "bytes": {
+        "description": "1 to what was sent and not acknowledged yet.",
+        "format": "uint64",
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "attachment",
+      "bytes"
+    ],
+    "title": "TerminalAckParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "An empty result.",
+    "title": "Empty",
+    "type": "object"
+  },
+  "scope": "terminal-watch",
+  "summary": "Acknowledges bytes of output an attachment was sent: the credit for more."
+}

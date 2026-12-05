@@ -112,6 +112,30 @@ impl Default for TerminalLimits {
     }
 }
 
+impl TerminalLimits {
+    /// The limits `welcome.limits` announces (the supervisor's configuration), the others the constants'.
+    pub fn from_limits(limits: &devtab_companion_api::limits::Limits) -> Self {
+        let defaults = Self::default();
+        let u32_of = |v: u64, d: u32| u32::try_from(v).unwrap_or(d);
+        let usize_of = |v: u64, d: usize| usize::try_from(v).unwrap_or(d);
+        let u16_of = |v: u64, d: u16| u16::try_from(v).unwrap_or(d);
+        Self {
+            max_terminal_sessions: u32_of(
+                limits.max_terminal_sessions,
+                defaults.max_terminal_sessions,
+            ),
+            ring_bytes: usize_of(limits.terminal_ring_bytes, defaults.ring_bytes),
+            frame_data_bytes: usize_of(limits.terminal_frame_bytes, defaults.frame_data_bytes),
+            credit_window_bytes: limits.terminal_credit_bytes,
+            max_input_bytes: usize_of(limits.max_terminal_input_bytes, defaults.max_input_bytes),
+            max_columns: u16_of(limits.max_terminal_columns, defaults.max_columns),
+            max_rows: u16_of(limits.max_terminal_rows, defaults.max_rows),
+            max_viewers: u32_of(limits.max_terminal_viewers, defaults.max_viewers),
+            ..defaults
+        }
+    }
+}
+
 /// Whose a session is: a shell opened for the page, or the mirror of a `devtab run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -348,12 +372,12 @@ impl Terminals {
         }
     }
 
-    /// The supervisor's registry: the system's PTYs, the constants' limits.
-    pub fn system(clock: Arc<dyn Clock>) -> Self {
+    /// The supervisor's registry: the system's PTYs, the limits it announces.
+    pub fn system(clock: Arc<dyn Clock>, limits: &devtab_companion_api::limits::Limits) -> Self {
         Self::new(
             Arc::new(pty::PortablePtyHost),
             clock,
-            TerminalLimits::default(),
+            TerminalLimits::from_limits(limits),
         )
     }
 

@@ -24,7 +24,10 @@ use crate::methods::{
     ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameBranchParams, RenameParams,
     RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack,
     SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound,
-    SymbolsOutline, SymbolsStatus, TreeList, UndoParams, UndoneCommit, Written,
+    SymbolsOutline, SymbolsStatus, TerminalAckParams, TerminalAttachEnd, TerminalAttachParams,
+    TerminalAttachPart, TerminalEndParams, TerminalInputParams, TerminalOpenParams, TerminalOpened,
+    TerminalPositionSet, TerminalResizeParams, TerminalResized, TerminalSessionEnded,
+    TerminalSetPositionParams, TerminalState, TreeList, UndoParams, UndoneCommit, Written,
 };
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
@@ -47,6 +50,13 @@ pub enum Scope {
     File,
     /// An open file in mode `edit` only; one in mode `read` answers `not-editable`.
     EditFile,
+    /// The terminal, watching: a caller the system said is not sandboxed (else `terminal-unsafe-peer`) and the
+    /// position `watch` or `allow` (else `terminal-not-allowed`).
+    TerminalWatch,
+    /// The terminal, typing: such a caller and the position `allow`.
+    TerminalInput,
+    /// The terminal's switch: such a caller, in any position.
+    TerminalSwitch,
 }
 
 impl Scope {
@@ -58,6 +68,9 @@ impl Scope {
             Scope::MineProject => "mine",
             Scope::File => "file",
             Scope::EditFile => "file-edit",
+            Scope::TerminalWatch => "terminal-watch",
+            Scope::TerminalInput => "terminal-input",
+            Scope::TerminalSwitch => "terminal-switch",
         }
     }
 
@@ -69,6 +82,9 @@ impl Scope {
             Scope::MineProject => "mine project",
             Scope::File => "open file",
             Scope::EditFile => "open file, edit",
+            Scope::TerminalWatch => "terminal (watch or allow)",
+            Scope::TerminalInput => "terminal (allow)",
+            Scope::TerminalSwitch => "terminal (any position)",
         }
     }
 }
@@ -752,6 +768,75 @@ pub const METHODS: &[MethodInfo] = &[
         result: || schema_for!(Empty),
         stream: None,
     },
+    MethodInfo {
+        name: "terminal.state",
+        scope: Scope::Companion,
+        summary: "The terminal's position, whether the companion knows the caller is not sandboxed, and every session \
+                  of both origins (none when the position is `off` or the caller's sandboxing is unknown).",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(TerminalState),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.setPosition",
+        scope: Scope::TerminalSwitch,
+        summary: "Sets the terminal's position (`off`, `watch`, `allow`) the way `devtab terminal` does: kept in the \
+                  companion's file, told as `terminal.changed`, journaled; `off` ends the page's sessions.",
+        params: || schema_for!(TerminalSetPositionParams),
+        result: || schema_for!(TerminalPositionSet),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.open",
+        scope: Scope::TerminalInput,
+        summary: "Opens the person's shell in a new session, in the home folder, a project's folder or where another \
+                  session's program is; the companion chooses the shell and its environment.",
+        params: || schema_for!(TerminalOpenParams),
+        result: || schema_for!(TerminalOpened),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.attach",
+        scope: Scope::TerminalWatch,
+        summary: "Attaches to a session: a `start` frame, then its output from `from` in `output` frames within the \
+                  credit, changes of size, input and lead, until the session ends; cancellable (the attachment goes).",
+        params: || schema_for!(TerminalAttachParams),
+        result: || schema_for!(TerminalAttachEnd),
+        stream: Some(|| schema_for!(TerminalAttachPart)),
+    },
+    MethodInfo {
+        name: "terminal.ack",
+        scope: Scope::TerminalWatch,
+        summary: "Acknowledges bytes of output an attachment was sent: the credit for more.",
+        params: || schema_for!(TerminalAckParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.input",
+        scope: Scope::TerminalInput,
+        summary: "Types into a page's session through an attachment, which becomes the lead.",
+        params: || schema_for!(TerminalInputParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.resize",
+        scope: Scope::TerminalInput,
+        summary: "A new size from an attachment: applied when it is the lead.",
+        params: || schema_for!(TerminalResizeParams),
+        result: || schema_for!(TerminalResized),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.end",
+        scope: Scope::TerminalInput,
+        summary: "Ends a page's session: a hang-up, then a kill if its program is still there; an exited one's \
+                  record goes.",
+        params: || schema_for!(TerminalEndParams),
+        result: || schema_for!(TerminalSessionEnded),
+        stream: None,
+    },
 ];
 
 /// The methods that write files to a project. Every one needs a writable ("mine") project.
@@ -971,6 +1056,7 @@ fn topic_sections(s: &mut String) {
     scratch_section(s);
     pause_section(s);
     log_section(s);
+    terminal_section(s);
 }
 
 /// The section of `docs/api.md` about the limits: every one, as `welcome.limits` announces them, with its default.
@@ -1663,6 +1749,60 @@ fn log_section(s: &mut String) {
          own budget (`[browser] max_bytes`, 8 MiB by default), inside the budget of the logs folder, and never \
          pushes out the companion's own log. What was dropped is said once a minute in the companion's own log, \
          not record by record.\n\n",
+    );
+}
+
+/// The section of `docs/api.md` about the terminal (`terminal.*`).
+fn terminal_section(s: &mut String) {
+    s.push_str("## Terminal\n\n");
+    s.push_str(
+        "The companion keeps terminal sessions of its own: a session of the page (`origin: page`) is the person's \
+         shell in a pseudo-terminal of the companion, opened by `terminal.open`; a session of the person (`origin: \
+         person`) is a program they started in a terminal of their own with `devtab run`, which the page may watch \
+         and never type into. A session lives on when the page that opened it closes: a page attaches to it again. \
+         The page never names a program, an argument, a variable or an absolute path, and no answer carries a path. \
+         Session ids are `t_` and attachment ids `a_`, each followed by 10 base32 characters.\n\n\
+         **Position.** One setting of the companion guards every method: the terminal's position, `off` (the \
+         default), `watch` or `allow`. The person sets it with `devtab terminal off|watch|allow` or the menu bar, \
+         the page with `terminal.setPosition`; each change is kept across restarts and journaled with who made it. \
+         The companion knows no edition of the extension. Before any handler, a terminal method of scope \
+         `terminal-watch`, `terminal-input` or `terminal-switch` needs a caller the system said is not sandboxed \
+         (else `terminal-unsafe-peer`), and the first two the position: `watch` or `allow` for `terminal-watch`, \
+         `allow` for `terminal-input` (else `terminal-not-allowed` with `data.position` and `data.needs`). \
+         `terminal.state` is open to every caller; with the position `off` or a caller of unknown sandboxing it \
+         lists no session. A move to `watch` turns typing off in every stream (an `input` frame); `off` ends the \
+         page's sessions and every stream (`reason: position`).\n\n\
+         | Method | `off` | `watch` | `allow` |\n|---|---|---|---|\n\
+         | `terminal.state` | the position, no sessions | sessions of both origins | the same |\n\
+         | `terminal.open` | `terminal-not-allowed` | `terminal-not-allowed` | yes |\n\
+         | `terminal.attach` | `terminal-not-allowed` | yes, `input: false` | yes; `input: true` for the page's sessions |\n\
+         | `terminal.ack` | `terminal-not-allowed` | yes | yes |\n\
+         | `terminal.input`, `terminal.resize`, `terminal.end` | `terminal-not-allowed` | `terminal-not-allowed` | \
+         yes, the page's sessions only (`session-read-only` for the person's) |\n\
+         | `terminal.setPosition` | yes | yes | yes |\n\n\
+         **Output.** `terminal.attach` streams a `start` frame (the attachment's id, where its output starts, the \
+         size, `input`, `lead`), then `output` frames of base64 bytes from `offset`, each at most \
+         `limits.terminalFrameBytes` before base64; small pieces that come within a few milliseconds go as one frame. \
+         The companion keeps the last `limits.terminalRingBytes` of a session's output: `from` older than that \
+         starts at the oldest kept, with `truncated: true`; no `from`, the same without it; beyond the end, \
+         `invalid-params`. An attachment is sent at most `limits.terminalCreditBytes` ahead of what it acknowledged \
+         with `terminal.ack`; while every attachment's credit is used up, the companion stops reading the program, \
+         which then waits on its own writes. An attachment that holds the program up for more than ten seconds is \
+         told `lagging` and no longer waited for; output it missed is a `skip` frame (reset the screen, go on from \
+         `to`). The stream ends with the result `{reason, code}`: `exited` (the program exited), `ended` (the \
+         session was ended), `position` (the position became `off`), `dropped` (the companion dropped the exited \
+         session); a `cancel` ends it with `cancelled`, and a closed connection the same.\n\n\
+         **Input and size.** `terminal.input` takes base64 of 1 to `limits.maxTerminalInputBytes` bytes; the \
+         attachment that typed last leads the size: `terminal.resize` from another one answers `applied: false`. \
+         Columns are 2 to `limits.maxTerminalColumns`, rows 1 to `limits.maxTerminalRows` (`invalid-params`). At \
+         most `limits.maxTerminalSessions` sessions run at once and at most `limits.maxTerminalViewers` attachments \
+         of one session (`too-many-sessions`). Every terminal method counts against `limits.terminalCallsPerSecond`, \
+         apart from the reads.\n\n\
+         **Told and journaled.** `terminal.changed` goes to every connection when the position changes or a session \
+         starts or ends. The journal records each opening, each end of a stream, each end of a session, each change \
+         of the position and every refusal — never a byte of input or output, a title, a program or a path; a \
+         successful `terminal.state`, `terminal.ack`, `terminal.input` or `terminal.resize` leaves no line. The pause \
+         of writing does not touch the terminal.\n\n",
     );
 }
 

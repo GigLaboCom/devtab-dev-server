@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod admin;
+pub mod base64;
 pub mod chunk;
 pub mod envelope;
 pub mod errors;

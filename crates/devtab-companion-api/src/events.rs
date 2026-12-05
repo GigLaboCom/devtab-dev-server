@@ -104,6 +104,18 @@ pub struct ScratchChanged {
     pub language: Option<String>,
 }
 
+/// `terminal.changed`: the terminal's position changed, or a session started or ended. Read `terminal.state`
+/// again; a title or `busy` changing is not told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalChanged {
+    /// The position now.
+    pub position: crate::admin::TerminalPosition,
+    /// Sessions running that this connection may see: 0 when the position is `off` or the companion cannot tell
+    /// that the caller is not sandboxed.
+    pub sessions: u32,
+}
+
 /// The events this companion sends: name, what it means, and the schema of its data.
 pub struct EventInfo {
     pub name: &'static str,
@@ -182,6 +194,14 @@ pub const EVENTS: &[EventInfo] = &[
                   when `deleted`. The same state is not sent twice. Its name in `welcome.events` tells the page it \
                   need not ask `scratch.list` on a timer.",
         schema: || schemars::schema_for!(ScratchChanged),
+    },
+    EventInfo {
+        name: "terminal.changed",
+        summary: "Sent to every connection (`project` null): the terminal's position changed (`devtab terminal`, the \
+                  menu bar, `terminal.setPosition`), or a session started or ended; `sessions` counts the running \
+                  ones this connection may see. The same state is not sent twice in a row. Read `terminal.state` \
+                  again for the sessions.",
+        schema: || schemars::schema_for!(TerminalChanged),
     },
 ];
 

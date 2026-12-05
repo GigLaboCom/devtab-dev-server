@@ -35,6 +35,8 @@ pub struct Conn {
     /// Whether the relay on the other end of `browser.sock` is sandboxed, as `peer::check` found it (`None`: the
     /// system cannot tell).
     pub peer_sandboxed: Option<bool>,
+    /// The data of the last event of each name told by [`EventHub::broadcast_changed`].
+    told: Mutex<HashMap<String, Value>>,
 }
 
 /// A page's `page.activity`.
@@ -80,6 +82,7 @@ impl Conn {
             origin: OnceLock::new(),
             activity: Mutex::new(None),
             peer_sandboxed,
+            told: Mutex::new(HashMap::new()),
         }
     }
 
@@ -124,6 +127,19 @@ impl Conn {
                 Ok(()) => true,
                 Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
             })
+    }
+
+    /// The connection closed: every call it still runs is told to stop (a stream of `terminal.attach` takes its
+    /// attachment away); the server's requests among them, to cancel there too.
+    pub fn stop_calls(&self) -> Vec<(u64, Window)> {
+        let calls: Vec<Cancel> = lock(&self.cancels).drain().map(|(_, c)| c).collect();
+        calls
+            .into_iter()
+            .filter_map(|cancel| {
+                cancel.flag.store(true, Ordering::SeqCst);
+                cancel.server
+            })
+            .collect()
     }
 
     /// Whether the page said it claims scratches (`page.activity.opens`).
@@ -178,6 +194,30 @@ impl EventHub {
             .filter(|c| c.greeted.load(Ordering::SeqCst))
         {
             conn.send_event(&frame);
+        }
+    }
+
+    /// An event about the companion whose data depends on the connection (`data`), to every connection that finished
+    /// the handshake and was not told the same data last time.
+    pub fn broadcast_changed(&self, name: &str, data: impl Fn(&Conn) -> Value) {
+        for conn in self
+            .live()
+            .into_iter()
+            .filter(|c| c.greeted.load(Ordering::SeqCst))
+        {
+            let data = data(&conn);
+            let mut told = lock(&conn.told);
+            if told.get(name) == Some(&data) {
+                continue;
+            }
+            let frame = ServerFrame::Event {
+                name: name.to_owned(),
+                project: None,
+                data: data.clone(),
+            };
+            if conn.send_event(&frame) {
+                told.insert(name.to_owned(), data);
+            }
         }
     }
 

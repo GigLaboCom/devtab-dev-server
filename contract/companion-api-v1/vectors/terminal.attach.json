@@ -1,0 +1,49 @@
+[
+  {
+    "request": {
+      "id": 6,
+      "method": "terminal.attach",
+      "params": {
+        "session": "t_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 6,
+      "result": {
+        "code": 0,
+        "reason": "exited"
+      },
+      "type": "result"
+    },
+    "stream": [
+      {
+        "data": {
+          "attachment": "a_<ID>",
+          "columns": 80,
+          "end": 7,
+          "from": 0,
+          "input": true,
+          "kind": "start",
+          "lead": true,
+          "rows": 24,
+          "session": "t_<ID>",
+          "truncated": false
+        },
+        "id": 6,
+        "seq": 0,
+        "type": "stream"
+      },
+      {
+        "data": {
+          "data": "aGVsbG8NCg==",
+          "kind": "output",
+          "offset": 0
+        },
+        "id": 6,
+        "seq": 1,
+        "type": "stream"
+      }
+    ]
+  }
+]

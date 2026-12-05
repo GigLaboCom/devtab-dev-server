@@ -665,6 +665,7 @@ impl Harness {
         config.limits.reads_per_second = 1_000_000;
         config.limits.completions_per_second = 1_000_000;
         config.limits.writes_per_second = 1_000_000;
+        config.limits.terminal_calls_per_second = 1_000_000;
         // Tests do not depend on the machine's free space; `disk-low` has its own test.
         config.limits.disk_floor_bytes = 0;
         config.projects.push(ProjectEntry {
@@ -807,8 +808,8 @@ impl Harness {
         self.dir.path().join("home")
     }
 
-    /// The terminal's sessions on the stand-in PTY: no program ever starts. Their shell is `/bin/sh` of the
-    /// harness's home (only its name is used: the stand-in runs nothing).
+    /// The terminal's sessions on the stand-in PTY: no program ever starts. Their shell is `/bin/sh` (on Windows the
+    /// system's), their home the harness's; only the shell's name is used: the stand-in runs nothing.
     pub fn fake_terminals(&self) -> Arc<devtabd::terminal::pty::FakePtyHost> {
         let host = devtabd::terminal::pty::FakePtyHost::new();
         self.sup.terminals.set_pty_host(host.clone());
@@ -817,6 +818,7 @@ impl Harness {
             .set_launch(devtabd::terminal::shell::Launch {
                 vars: vec![
                     ("HOME".into(), self.home().into_os_string()),
+                    ("USERPROFILE".into(), self.home().into_os_string()),
                     ("SHELL".into(), "/bin/sh".into()),
                 ],
             });
@@ -1040,8 +1042,28 @@ impl Harness {
 
     /// The same, with its own `hello` frame.
     pub fn page_with(&self, id: u64, origin: Option<&str>, hello: Value) -> Page {
+        self.page_of(id, origin, hello, Some(false))
+    }
+
+    /// A page whose relay the system judged `sandboxed` (`None`: the system cannot tell).
+    pub fn page_with_peer(&self, id: u64, sandboxed: Option<bool>) -> Page {
+        self.page_of(
+            id,
+            None,
+            json!({"type": "hello", "extension": "test", "api": [1]}),
+            sandboxed,
+        )
+    }
+
+    fn page_of(
+        &self,
+        id: u64,
+        origin: Option<&str>,
+        hello: Value,
+        sandboxed: Option<bool>,
+    ) -> Page {
         let (tx, out) = mpsc::sync_channel(1024);
-        let conn = Arc::new(Conn::new(id, tx, 900 * 1024, Some(false)));
+        let conn = Arc::new(Conn::new(id, tx, 900 * 1024, sandboxed));
         if let Some(origin) = origin {
             let relay = json!({"type": "relay", "origin": origin}).to_string();
             assert_eq!(

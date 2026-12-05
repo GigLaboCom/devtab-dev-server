@@ -1,0 +1,32 @@
+{
+  "method": "terminal.input",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.input` parameters.",
+    "properties": {
+      "attachment": {
+        "type": "string"
+      },
+      "data": {
+        "description": "Base64 of 1 to `limits.maxTerminalInputBytes` bytes. The attachment becomes the lead.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "attachment",
+      "data"
+    ],
+    "title": "TerminalInputParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "An empty result.",
+    "title": "Empty",
+    "type": "object"
+  },
+  "scope": "terminal-input",
+  "summary": "Types into a page's session through an attachment, which becomes the lead."
+}

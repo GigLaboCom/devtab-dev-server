@@ -1,0 +1,22 @@
+[
+  {
+    "request": {
+      "id": 3,
+      "method": "terminal.setPosition",
+      "params": {
+        "position": "allow"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "changed": true,
+        "ended": 0,
+        "position": "allow",
+        "positionSinceMs": 1000000
+      },
+      "type": "result"
+    }
+  }
+]

@@ -69,6 +69,11 @@ impl Contract {
         self.methods.get(method)?.get("params")
     }
 
+    /// Who may call a method, as the contract names it (`project`, `mine`, `terminal-input`, …).
+    pub fn scope(&self, method: &str) -> Option<&str> {
+        self.methods.get(method)?.get("scope")?.as_str()
+    }
+
     /// Differences of a call's result from its schema; `None` when the contract has no such method.
     pub fn check_result(&self, method: &str, value: &Value) -> Option<Vec<String>> {
         self.check_part(method, "result", value)

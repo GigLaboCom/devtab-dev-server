@@ -21,7 +21,8 @@
         "open.requested",
         "companion.paused",
         "companion.resumed",
-        "scratch.changed"
+        "scratch.changed",
+        "terminal.changed"
       ],
       "limits": {
         "binarySniffBytes": 8192,
@@ -71,6 +72,11 @@
         "maxSegmentBytes": 255,
         "maxSymbolItems": 200,
         "maxSymbolNameChars": 256,
+        "maxTerminalColumns": 500,
+        "maxTerminalInputBytes": 65536,
+        "maxTerminalRows": 300,
+        "maxTerminalSessions": 20,
+        "maxTerminalViewers": 8,
         "maxTextBytes": 5242880,
         "maxTreeEntries": 5000,
         "minFetchIntervalMs": 0,
@@ -85,6 +91,10 @@
         "relayMaxOutBytes": 1048576,
         "searchesPerConnection": 1,
         "snapshotBudgetBytes": 2147483648,
+        "terminalCallsPerSecond": 2000,
+        "terminalCreditBytes": 262144,
+        "terminalFrameBytes": 65536,
+        "terminalRingBytes": 4194304,
         "writesPerSecond": 1000
       },
       "methods": [
@@ -161,7 +171,15 @@
         "scratch.read",
         "scratch.write",
         "scratch.rename",
-        "scratch.delete"
+        "scratch.delete",
+        "terminal.state",
+        "terminal.setPosition",
+        "terminal.open",
+        "terminal.attach",
+        "terminal.ack",
+        "terminal.input",
+        "terminal.resize",
+        "terminal.end"
       ],
       "platform": "macos",
       "server": "0.1.44",
@@ -191,7 +209,8 @@
         "open.requested",
         "companion.paused",
         "companion.resumed",
-        "scratch.changed"
+        "scratch.changed",
+        "terminal.changed"
       ],
       "limits": {
         "binarySniffBytes": 8192,
@@ -241,6 +260,11 @@
         "maxSegmentBytes": 255,
         "maxSymbolItems": 200,
         "maxSymbolNameChars": 256,
+        "maxTerminalColumns": 500,
+        "maxTerminalInputBytes": 65536,
+        "maxTerminalRows": 300,
+        "maxTerminalSessions": 20,
+        "maxTerminalViewers": 8,
         "maxTextBytes": 5242880,
         "maxTreeEntries": 5000,
         "minFetchIntervalMs": 0,
@@ -255,6 +279,10 @@
         "relayMaxOutBytes": 1048576,
         "searchesPerConnection": 1,
         "snapshotBudgetBytes": 2147483648,
+        "terminalCallsPerSecond": 2000,
+        "terminalCreditBytes": 262144,
+        "terminalFrameBytes": 65536,
+        "terminalRingBytes": 4194304,
         "writesPerSecond": 1000
       },
       "methods": [
@@ -331,7 +359,15 @@
         "scratch.read",
         "scratch.write",
         "scratch.rename",
-        "scratch.delete"
+        "scratch.delete",
+        "terminal.state",
+        "terminal.setPosition",
+        "terminal.open",
+        "terminal.attach",
+        "terminal.ack",
+        "terminal.input",
+        "terminal.resize",
+        "terminal.end"
       ],
       "platform": "macos",
       "server": "0.1.44",
@@ -400,7 +436,8 @@
         "open.requested",
         "companion.paused",
         "companion.resumed",
-        "scratch.changed"
+        "scratch.changed",
+        "terminal.changed"
       ],
       "limits": {
         "binarySniffBytes": 8192,
@@ -450,6 +487,11 @@
         "maxSegmentBytes": 255,
         "maxSymbolItems": 200,
         "maxSymbolNameChars": 256,
+        "maxTerminalColumns": 500,
+        "maxTerminalInputBytes": 65536,
+        "maxTerminalRows": 300,
+        "maxTerminalSessions": 20,
+        "maxTerminalViewers": 8,
         "maxTextBytes": 5242880,
         "maxTreeEntries": 5000,
         "minFetchIntervalMs": 0,
@@ -464,6 +506,10 @@
         "relayMaxOutBytes": 1048576,
         "searchesPerConnection": 1,
         "snapshotBudgetBytes": 2147483648,
+        "terminalCallsPerSecond": 2000,
+        "terminalCreditBytes": 262144,
+        "terminalFrameBytes": 65536,
+        "terminalRingBytes": 4194304,
         "writesPerSecond": 1000
       },
       "methods": [
@@ -540,7 +586,15 @@
         "scratch.read",
         "scratch.write",
         "scratch.rename",
-        "scratch.delete"
+        "scratch.delete",
+        "terminal.state",
+        "terminal.setPosition",
+        "terminal.open",
+        "terminal.attach",
+        "terminal.ack",
+        "terminal.input",
+        "terminal.resize",
+        "terminal.end"
       ],
       "platform": "macos",
       "server": "0.1.44",

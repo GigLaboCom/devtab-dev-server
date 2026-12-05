@@ -79,6 +79,11 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxSegmentBytes` | 255 |
 | `maxSymbolItems` | 200 |
 | `maxSymbolNameChars` | 256 |
+| `maxTerminalColumns` | 500 |
+| `maxTerminalInputBytes` | 65536 |
+| `maxTerminalRows` | 300 |
+| `maxTerminalSessions` | 20 |
+| `maxTerminalViewers` | 8 |
 | `maxTextBytes` | 5242880 |
 | `maxTreeEntries` | 5000 |
 | `minFetchIntervalMs` | 10000 |
@@ -93,6 +98,10 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `relayMaxOutBytes` | 1048576 |
 | `searchesPerConnection` | 1 |
 | `snapshotBudgetBytes` | 2147483648 |
+| `terminalCallsPerSecond` | 2000 |
+| `terminalCreditBytes` | 262144 |
+| `terminalFrameBytes` | 65536 |
+| `terminalRingBytes` | 4194304 |
 | `writesPerSecond` | 10 |
 
 ## Paths
@@ -291,6 +300,27 @@ The companion writes the records to `logs/browser.log` only — never to its own
 
 Records are limited for the whole companion, not per connection: at most `[browser] records_per_minute` (600 by default) for all pages together. A batch that finds no room answers `rate-limited` with `data.retryAfterMs` and nothing written; one that finds room for part of it writes that part, drops the rest and says when to send again in `retryAfterMs`. Below `limits.diskFloorBytes` of free space on the volume of the companion's state nothing is written (`disk-low`). `browser.log` rotates by itself within its own budget (`[browser] max_bytes`, 8 MiB by default), inside the budget of the logs folder, and never pushes out the companion's own log. What was dropped is said once a minute in the companion's own log, not record by record.
 
+## Terminal
+
+The companion keeps terminal sessions of its own: a session of the page (`origin: page`) is the person's shell in a pseudo-terminal of the companion, opened by `terminal.open`; a session of the person (`origin: person`) is a program they started in a terminal of their own with `devtab run`, which the page may watch and never type into. A session lives on when the page that opened it closes: a page attaches to it again. The page never names a program, an argument, a variable or an absolute path, and no answer carries a path. Session ids are `t_` and attachment ids `a_`, each followed by 10 base32 characters.
+
+**Position.** One setting of the companion guards every method: the terminal's position, `off` (the default), `watch` or `allow`. The person sets it with `devtab terminal off|watch|allow` or the menu bar, the page with `terminal.setPosition`; each change is kept across restarts and journaled with who made it. The companion knows no edition of the extension. Before any handler, a terminal method of scope `terminal-watch`, `terminal-input` or `terminal-switch` needs a caller the system said is not sandboxed (else `terminal-unsafe-peer`), and the first two the position: `watch` or `allow` for `terminal-watch`, `allow` for `terminal-input` (else `terminal-not-allowed` with `data.position` and `data.needs`). `terminal.state` is open to every caller; with the position `off` or a caller of unknown sandboxing it lists no session. A move to `watch` turns typing off in every stream (an `input` frame); `off` ends the page's sessions and every stream (`reason: position`).
+
+| Method | `off` | `watch` | `allow` |
+|---|---|---|---|
+| `terminal.state` | the position, no sessions | sessions of both origins | the same |
+| `terminal.open` | `terminal-not-allowed` | `terminal-not-allowed` | yes |
+| `terminal.attach` | `terminal-not-allowed` | yes, `input: false` | yes; `input: true` for the page's sessions |
+| `terminal.ack` | `terminal-not-allowed` | yes | yes |
+| `terminal.input`, `terminal.resize`, `terminal.end` | `terminal-not-allowed` | `terminal-not-allowed` | yes, the page's sessions only (`session-read-only` for the person's) |
+| `terminal.setPosition` | yes | yes | yes |
+
+**Output.** `terminal.attach` streams a `start` frame (the attachment's id, where its output starts, the size, `input`, `lead`), then `output` frames of base64 bytes from `offset`, each at most `limits.terminalFrameBytes` before base64; small pieces that come within a few milliseconds go as one frame. The companion keeps the last `limits.terminalRingBytes` of a session's output: `from` older than that starts at the oldest kept, with `truncated: true`; no `from`, the same without it; beyond the end, `invalid-params`. An attachment is sent at most `limits.terminalCreditBytes` ahead of what it acknowledged with `terminal.ack`; while every attachment's credit is used up, the companion stops reading the program, which then waits on its own writes. An attachment that holds the program up for more than ten seconds is told `lagging` and no longer waited for; output it missed is a `skip` frame (reset the screen, go on from `to`). The stream ends with the result `{reason, code}`: `exited` (the program exited), `ended` (the session was ended), `position` (the position became `off`), `dropped` (the companion dropped the exited session); a `cancel` ends it with `cancelled`, and a closed connection the same.
+
+**Input and size.** `terminal.input` takes base64 of 1 to `limits.maxTerminalInputBytes` bytes; the attachment that typed last leads the size: `terminal.resize` from another one answers `applied: false`. Columns are 2 to `limits.maxTerminalColumns`, rows 1 to `limits.maxTerminalRows` (`invalid-params`). At most `limits.maxTerminalSessions` sessions run at once and at most `limits.maxTerminalViewers` attachments of one session (`too-many-sessions`). Every terminal method counts against `limits.terminalCallsPerSecond`, apart from the reads.
+
+**Told and journaled.** `terminal.changed` goes to every connection when the position changes or a session starts or ends. The journal records each opening, each end of a stream, each end of a session, each change of the position and every refusal — never a byte of input or output, a title, a program or a path; a successful `terminal.state`, `terminal.ack`, `terminal.input` or `terminal.resize` leaves no line. The pause of writing does not touch the terminal.
+
 ## Methods
 
 | Method | Scope | What it does |
@@ -371,6 +401,14 @@ Records are limited for the whole companion, not per connection: at most `[brows
 | `scratch.write` | companion | Without `id`, makes a scratch (`name`, `language`, `text`); with `id`, writes its new text if it is still the version `baseVersion` names (else `conflict`), and a `name` or `language` given. Atomic; the answer is the scratch as `scratch.list` gives it. |
 | `scratch.rename` | companion | Gives a scratch a new name, and a new language when one is given; its text and version stay. |
 | `scratch.delete` | companion | Deletes a scratch: it leaves the list at once, and its file is kept in the companion's folder of deleted scratches for a while (see Scratches). |
+| `terminal.state` | companion | The terminal's position, whether the companion knows the caller is not sandboxed, and every session of both origins (none when the position is `off` or the caller's sandboxing is unknown). |
+| `terminal.setPosition` | terminal (any position) | Sets the terminal's position (`off`, `watch`, `allow`) the way `devtab terminal` does: kept in the companion's file, told as `terminal.changed`, journaled; `off` ends the page's sessions. |
+| `terminal.open` | terminal (allow) | Opens the person's shell in a new session, in the home folder, a project's folder or where another session's program is; the companion chooses the shell and its environment. |
+| `terminal.attach` | terminal (watch or allow) | Attaches to a session: a `start` frame, then its output from `from` in `output` frames within the credit, changes of size, input and lead, until the session ends; cancellable (the attachment goes). Streams. |
+| `terminal.ack` | terminal (watch or allow) | Acknowledges bytes of output an attachment was sent: the credit for more. |
+| `terminal.input` | terminal (allow) | Types into a page's session through an attachment, which becomes the lead. |
+| `terminal.resize` | terminal (allow) | A new size from an attachment: applied when it is the lead. |
+| `terminal.end` | terminal (allow) | Ends a page's session: a hang-up, then a kill if its program is still there; an exited one's record goes. |
 
 A method not in this table is answered with `unknown-method`; `welcome.methods` lists the methods a companion offers. Parameters and results: `contract/companion-api-v1/methods/<method>.schema.json`.
 
@@ -389,6 +427,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `companion.paused` | Sent to every connection (`project` null): writing was paused (`devtab pause` or `companion.pause`); every write answers `paused` until `devtab resume`. |
 | `companion.resumed` | Sent to every connection (`project` null): writing is on again (`devtab resume` in a terminal). |
 | `scratch.changed` | Sent to every connection (`project` null): a scratch on disk was made, written, renamed or deleted — by a page (the one that wrote it too), from the terminal or the menu bar, by a change of the scratches' folder, or outside the page in the folder; read it again when `version` changed, drop it when `deleted`. The same state is not sent twice. Its name in `welcome.events` tells the page it need not ask `scratch.list` on a timer. |
+| `terminal.changed` | Sent to every connection (`project` null): the terminal's position changed (`devtab terminal`, the menu bar, `terminal.setPosition`), or a session started or ended; `sessions` counts the running ones this connection may see. The same state is not sent twice in a row. Read `terminal.state` again for the sessions. |
 
 ## Errors
 
@@ -448,4 +487,10 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `too-many-connections` | `{limit}` | this version | The supervisor already has as many browser connections as it allows. |
 | `too-many-scratches` | `{limit}` | this version | A new scratch while the companion keeps `limits.maxScratches` already; nothing was made. |
 | `stale-snapshot` | `{reason}` | this version | The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again. |
+| `terminal-not-allowed` | `{position, needs}` | this version | The terminal's position on this computer does not allow the call: `position` is the current one, `needs` the least it takes (`devtab terminal`). |
+| `terminal-unsafe-peer` | `—` | this version | The companion cannot tell that the caller is not sandboxed, so no terminal method is open to it (`devtab doctor`). |
+| `session-gone` | `{session} or {attachment}` | this version | No such terminal session or attachment: it ended, was dropped, or the companion restarted. |
+| `session-read-only` | `{session}` | this version | The session was started in a terminal with `devtab run`: the page may watch it, not type into, resize or end it. |
+| `too-many-sessions` | `{limit}` | this version | As many terminal sessions (or views of one session) as the companion allows are open. |
+| `pty-failed` | `{reason}` | this version | The pseudo-terminal could not be opened (`open`) or the shell could not start (`spawn`). |
 | `internal` | `—` | this version | Anything else; details go to the supervisor's debug log only. |

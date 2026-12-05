@@ -1,6 +1,7 @@
 //! The browser's API (§4): the handshake, then calls dispatched through the allowlist. Order of checks for every
 //! call: the method is in the allowlist and offered now (`log.write` only while the person accepts the page's
-//! records); the supervisor-wide rate; the project exists (and its class allows the
+//! records); the supervisor-wide rate; for a terminal method, a peer the system said is not sandboxed and the
+//! terminal's position (`refused_by_terminal`); the project exists (and its class allows the
 //! method), or the open file exists (and its mode allows the method); for a write (`allowlist::PAUSED_WRITES`),
 //! writing is not paused — all before the parameters' paths are looked at and before any server command. The relay's own frame naming the extension's origin is taken only as the very
 //! first frame of a connection.
@@ -28,6 +29,7 @@ pub mod projects;
 pub mod scratch;
 pub mod search;
 pub mod symbols;
+pub mod terminal;
 pub mod tree;
 
 use crate::open_files::FileEntry;
@@ -69,6 +71,8 @@ struct JournalNote {
     skip: bool,
     /// The open file the line names (a claim names the file it gave).
     file: Option<String>,
+    /// The project the line names when the method found it among its parameters (`terminal.open`).
+    project: Option<String>,
 }
 
 /// Parses parameters strictly; the error names the offending field when serde does.
@@ -156,6 +160,14 @@ impl Call {
             .file = Some(id.to_owned());
     }
 
+    /// The project the call's line in the journal names, when the method found it among its parameters.
+    pub fn journal_project(&self, id: &str) {
+        self.journal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .project = Some(id.to_owned());
+    }
+
     /// Runs `f` once the call's answer is queued: an event about what the call did reaches its own page after the
     /// answer.
     pub fn after_reply(&self, f: impl FnOnce() + Send + 'static) {
@@ -215,7 +227,9 @@ impl Call {
         self.sup.journal.record_detail(
             "browser",
             self.rule.name,
-            self.project.as_ref().map(|p| p.id.as_str()),
+            note.project
+                .as_deref()
+                .or(self.project.as_ref().map(|p| p.id.as_str())),
             outcome,
             ms,
             note.detail,
@@ -353,13 +367,16 @@ fn cancel(sup: &Arc<Supervisor>, conn: &Conn, id: u64) {
 }
 
 /// A token of the call's budget: completion has one of its own, so that a person typing never starves the page's
-/// reads, nor they the editor.
-fn take_token(sup: &Supervisor, method: &str) -> Result<(), ErrorBody> {
-    if allowlist::completion(method) {
-        sup.completions.take()
+/// reads, nor they the editor; so has the terminal. Then, for a terminal method, the terminal's rule.
+fn admit(sup: &Supervisor, conn: &Conn, rule: &MethodRule) -> Result<(), ErrorBody> {
+    if allowlist::completion(rule.name) {
+        sup.completions.take()?;
+    } else if allowlist::terminal_budget(rule.name) {
+        sup.terminal_calls.take()?;
     } else {
-        sup.reads.take()
+        sup.reads.take()?;
     }
+    refused_by_terminal(sup, conn, rule.scope)
 }
 
 fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: Value) {
@@ -395,7 +412,7 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
             sup.clock.now_ms().saturating_sub(started),
         );
     };
-    if let Err(e) = take_token(sup, rule.name) {
+    if let Err(e) = admit(sup, conn, rule) {
         finish(None, e.code.as_str());
         send_error(conn, Some(id), e);
         return;
@@ -467,6 +484,44 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
     call.run_after();
 }
 
+/// The terminal's rule, before any handler (D79): every method of a terminal scope needs a peer the system said is
+/// not sandboxed (`terminal-unsafe-peer`); `TerminalWatch` the position `watch` or `allow`, `TerminalInput` the
+/// position `allow` (`terminal-not-allowed`); `TerminalSwitch` takes any position.
+fn refused_by_terminal(sup: &Supervisor, conn: &Conn, scope: Scope) -> Result<(), ErrorBody> {
+    use devtab_companion_api::admin::TerminalPosition;
+    let needs = match scope {
+        Scope::TerminalWatch => TerminalPosition::Watch,
+        Scope::TerminalInput => TerminalPosition::Allow,
+        Scope::TerminalSwitch => TerminalPosition::Off,
+        _ => return Ok(()),
+    };
+    if !conn.terminal_peer_known() {
+        return Err(ErrorBody::new(
+            ErrorCode::TerminalUnsafePeer,
+            "the companion cannot tell that this caller is not sandboxed, so no terminal method is open to it; see \
+             `devtab doctor`",
+        ));
+    }
+    let position = sup.terminal_switch.current().position;
+    if position < needs {
+        return Err(ErrorBody::new(
+            ErrorCode::TerminalNotAllowed,
+            format!(
+                "the terminal's position on this computer is `{}`; this needs `{}`{}. `devtab terminal` sets it",
+                position.as_str(),
+                needs.as_str(),
+                if needs == TerminalPosition::Watch {
+                    " or `allow`"
+                } else {
+                    ""
+                }
+            ),
+        )
+        .with_data(json!({"position": position.as_str(), "needs": needs.as_str()})));
+    }
+    Ok(())
+}
+
 /// A write while writing is paused (`allowlist::PAUSED_WRITES`): answered `paused`, with its line in the journal
 /// (the project or the open file it named). True when refused.
 fn refused_while_paused(call: &Call, started: u64) -> bool {
@@ -506,7 +561,15 @@ fn project_of(
     rule: &MethodRule,
     params: &Value,
 ) -> Result<Option<ProjectCtx>, (Option<String>, ErrorBody)> {
-    if matches!(rule.scope, Scope::Companion | Scope::File | Scope::EditFile) {
+    if matches!(
+        rule.scope,
+        Scope::Companion
+            | Scope::File
+            | Scope::EditFile
+            | Scope::TerminalWatch
+            | Scope::TerminalInput
+            | Scope::TerminalSwitch
+    ) {
         return Ok(None);
     }
     let Some(pid) = params.get("project").and_then(Value::as_str) else {

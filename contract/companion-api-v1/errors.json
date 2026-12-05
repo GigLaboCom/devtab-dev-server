@@ -325,6 +325,42 @@
       "since": "graph"
     },
     {
+      "code": "terminal-not-allowed",
+      "data": "{position, needs}",
+      "description": "The terminal's position on this computer does not allow the call: `position` is the current one, `needs` the least it takes (`devtab terminal`).",
+      "since": "terminal"
+    },
+    {
+      "code": "terminal-unsafe-peer",
+      "data": "—",
+      "description": "The companion cannot tell that the caller is not sandboxed, so no terminal method is open to it (`devtab doctor`).",
+      "since": "terminal"
+    },
+    {
+      "code": "session-gone",
+      "data": "{session} or {attachment}",
+      "description": "No such terminal session or attachment: it ended, was dropped, or the companion restarted.",
+      "since": "terminal"
+    },
+    {
+      "code": "session-read-only",
+      "data": "{session}",
+      "description": "The session was started in a terminal with `devtab run`: the page may watch it, not type into, resize or end it.",
+      "since": "terminal"
+    },
+    {
+      "code": "too-many-sessions",
+      "data": "{limit}",
+      "description": "As many terminal sessions (or views of one session) as the companion allows are open.",
+      "since": "terminal"
+    },
+    {
+      "code": "pty-failed",
+      "data": "{reason}",
+      "description": "The pseudo-terminal could not be opened (`open`) or the shell could not start (`spawn`).",
+      "since": "terminal"
+    },
+    {
       "code": "internal",
       "data": "—",
       "description": "Anything else; details go to the supervisor's debug log only.",

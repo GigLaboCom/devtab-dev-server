@@ -208,18 +208,11 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
         }
     }
     // Stop what this connection still runs, let its queued frames go out, then close.
-    for (_, cancel) in conn
-        .cancels
-        .lock()
-        .map_or_default(|mut c| c.drain().collect::<Vec<_>>())
-    {
-        cancel.flag.store(true, Ordering::SeqCst);
-        if let Some((request, window)) = cancel.server {
-            let _ = sup.server.invoke(
-                &window,
-                &devtab_server_client::Command::CancelRequest { request },
-            );
-        }
+    for (request, window) in conn.stop_calls() {
+        let _ = sup.server.invoke(
+            &window,
+            &devtab_server_client::Command::CancelRequest { request },
+        );
     }
     drop(conn);
     if let Ok(handle) = writer_thread {

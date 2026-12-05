@@ -1,0 +1,35 @@
+[
+  {
+    "event": {
+      "data": {
+        "position": "allow",
+        "sessions": 0
+      },
+      "name": "terminal.changed",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "position": "allow",
+        "sessions": 1
+      },
+      "name": "terminal.changed",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "position": "allow",
+        "sessions": 0
+      },
+      "name": "terminal.changed",
+      "project": null,
+      "type": "event"
+    }
+  }
+]

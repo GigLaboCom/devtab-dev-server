@@ -331,7 +331,9 @@ fn status_shows_the_sessions() {
     let h = Harness::new("term-status-sessions");
     h.fake_terminals();
     result(ask(&h.sup, set(TerminalPosition::Allow), Some(false)));
-    let page = open_page(&h);
+    // The shell's name: `sh` here, the system's shell on Windows.
+    let opened = h.sup.terminals.open(Start::Home, 80, 24).unwrap();
+    let page = opened.session;
     let mirror = h.sup.terminals.add_mirror("make".into(), 100, 30).unwrap();
     let status = result(ask(&h.sup, AdminRequest::TerminalStatus, None));
     let sessions = status["sessions"].as_array().unwrap();
@@ -339,7 +341,7 @@ fn status_shows_the_sessions() {
     let of = |id: &str| sessions.iter().find(|s| s["session"] == id).unwrap();
     assert_eq!(
         of(&page),
-        &json!({"session": page, "origin": "page", "state": "running", "code": null, "title": "sh",
+        &json!({"session": page, "origin": "page", "state": "running", "code": null, "title": opened.title,
                 "columns": 80, "rows": 24, "startedMs": h.clock.now_ms(), "viewers": 0, "busy": false})
     );
     assert_eq!(of(mirror.id())["origin"], "person");

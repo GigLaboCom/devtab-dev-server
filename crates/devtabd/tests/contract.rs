@@ -29,8 +29,9 @@ use devtab_companion_api::methods::{
     GitRefs, GitShow, GitStatus, HistoryContent, HistoryFile, HistoryProject, LocationMode,
     LocationSummary, LogWriteResult, OpenFileSummary, Outgoing, PendingOpens, ProjectClass,
     ProjectStateResult, ProjectSummary, Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved,
-    SearchDone, SearchFile, ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus, TreeList,
-    UndoneCommit, Via, Written,
+    SearchDone, SearchFile, ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus,
+    TerminalAttachEnd, TerminalAttachPart, TerminalOpened, TerminalPositionSet, TerminalResized,
+    TerminalSessionEnded, TerminalState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
 use devtab_server_client::setup::ServerEnv;
@@ -227,6 +228,13 @@ fn check_type(method: &str, frame: &Value) {
         "openFile.history" => serde_json::from_value::<FileHistory>(result).is_ok(),
         "openFile.historyContent" => serde_json::from_value::<HistoryContent>(result).is_ok(),
         "openFile.restore" => serde_json::from_value::<FileRestored>(result).is_ok(),
+        "terminal.state" => serde_json::from_value::<TerminalState>(result).is_ok(),
+        "terminal.setPosition" => serde_json::from_value::<TerminalPositionSet>(result).is_ok(),
+        "terminal.open" => serde_json::from_value::<TerminalOpened>(result).is_ok(),
+        "terminal.attach" => serde_json::from_value::<TerminalAttachEnd>(result).is_ok(),
+        "terminal.ack" | "terminal.input" => serde_json::from_value::<Empty>(result).is_ok(),
+        "terminal.resize" => serde_json::from_value::<TerminalResized>(result).is_ok(),
+        "terminal.end" => serde_json::from_value::<TerminalSessionEnded>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -1932,4 +1940,230 @@ fn contract_vectors_of_the_graph() {
     );
     sup.server.stop();
     write_or_compare(&vectors, dir.path());
+}
+
+/// Session and attachment ids are random: written `t_<ID>` and `a_<ID>`, in the requests as in the answers.
+fn normalise_terminal(v: Value) -> Value {
+    match v {
+        Value::String(s) if s.len() == 12 && (s.starts_with("t_") || s.starts_with("a_")) => {
+            json!(format!("{}<ID>", &s[..2]))
+        }
+        Value::Object(m) => Value::Object(
+            m.into_iter()
+                .map(|(k, v)| (k, normalise_terminal(v)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.into_iter().map(normalise_terminal).collect()),
+        other => other,
+    }
+}
+
+/// One connection's calls, whose frames may interleave (the streams of `terminal.attach` go on while other calls
+/// are answered): frames are kept by call until asked for, events in the order they came.
+struct Calls {
+    page: common::Page,
+    next: u64,
+    held: Vec<Value>,
+    events: Vec<Value>,
+}
+
+impl Calls {
+    fn send(&mut self, method: &str, params: Value) -> (u64, Value) {
+        let id = self.next;
+        self.next += 1;
+        let request = json!({"type": "call", "id": id, "method": method, "params": params});
+        self.page.send(request.clone());
+        (id, request)
+    }
+
+    /// The next frame of call `id`.
+    fn frame(&mut self, id: u64) -> Value {
+        if let Some(at) = self.held.iter().position(|f| f["id"] == id) {
+            return self.held.remove(at);
+        }
+        loop {
+            let frame = serde_json::to_value(self.page.recv()).unwrap();
+            if frame["type"] == "event" {
+                self.events.push(frame);
+            } else if frame["id"] == id {
+                return frame;
+            } else {
+                self.held.push(frame);
+            }
+        }
+    }
+
+    /// The next event of `name`.
+    fn event(&mut self, name: &str) -> Value {
+        if let Some(at) = self.events.iter().position(|e| e["name"] == name) {
+            return self.events.remove(at);
+        }
+        loop {
+            let frame = serde_json::to_value(self.page.recv()).unwrap();
+            if frame["type"] == "event" && frame["name"] == name {
+                return frame;
+            }
+            self.held.push(frame);
+        }
+    }
+
+    /// One call to its end: the request, its final frame and its stream frames.
+    fn call(&mut self, method: &str, params: Value) -> (Value, Value, Vec<Value>) {
+        let (id, request) = self.send(method, params);
+        let mut stream = Vec::new();
+        loop {
+            let frame = self.frame(id);
+            if frame["type"] == "stream" {
+                stream.push(frame);
+            } else {
+                return (request, frame, stream);
+            }
+        }
+    }
+}
+
+/// The vectors of the terminal, taken apart from the others (a supervisor of a test, a connection of its own: the
+/// calls of the other vectors keep their numbers), on the stand-in PTY and the manual clock: the state in `off` and
+/// in `allow`, the refusal in `off`, the switch from the page, an opening, a whole stream, an acknowledgement, input,
+/// the lead's and another attachment's size, an end, and `terminal.changed`.
+#[test]
+fn contract_vectors_of_the_terminal() {
+    let h = common::Harness::new("contract-terminal");
+    let host = h.fake_terminals();
+    let mut calls = Calls {
+        page: h.page(2, None),
+        next: 1,
+        held: Vec::new(),
+        events: Vec::new(),
+    };
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut keep = |method: &str, request: Value, response: Value, stream: Vec<Value>| {
+        check_type(method, &response);
+        let mut vector = json!({
+            "request": normalise_terminal(request),
+            "response": normalise_terminal(response),
+        });
+        if !stream.is_empty() {
+            for frame in &stream {
+                assert!(
+                    serde_json::from_value::<TerminalAttachPart>(frame["data"].clone()).is_ok(),
+                    "{method}: a stream frame that does not match its type: {frame}"
+                );
+            }
+            vector["stream"] = normalise_terminal(Value::Array(stream));
+        }
+        vectors.entry(method.to_owned()).or_default().push(vector);
+    };
+    let mut record = |calls: &mut Calls, method: &str, params: Value| -> Value {
+        let (request, response, stream) = calls.call(method, params);
+        keep(method, request, response.clone(), stream);
+        response
+    };
+    let home = json!({"columns": 120, "rows": 40, "start": {"kind": "home"}, "background": "dark"});
+    record(&mut calls, "terminal.state", json!({}));
+    let refused = record(&mut calls, "terminal.open", home.clone());
+    assert_eq!(
+        refused["error"]["code"], "terminal-not-allowed",
+        "{refused}"
+    );
+    record(
+        &mut calls,
+        "terminal.setPosition",
+        json!({"position": "allow"}),
+    );
+    let mut events = vec![calls.event("terminal.changed")];
+    let session = record(&mut calls, "terminal.open", home)["result"]["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    events.push(calls.event("terminal.changed"));
+    let shell = host.last().unwrap();
+    // A session whose program wrote `hello` and exited, opened a second later without telling (the registry
+    // itself): `terminal.state` lists it second.
+    h.clock.advance(1000);
+    let done = h
+        .sup
+        .terminals
+        .open(devtabd::terminal::Start::Home, 80, 24)
+        .unwrap()
+        .session;
+    let done_pty = host.last().unwrap();
+    done_pty.push_output(b"hello\r\n");
+    done_pty.exit(Some(0));
+    common::wait_until("the program exited", || {
+        h.sup
+            .terminals
+            .list()
+            .iter()
+            .any(|l| l.session == done && l.state == "exited")
+    });
+    record(&mut calls, "terminal.state", json!({}));
+    let whole = record(&mut calls, "terminal.attach", json!({"session": done}));
+    assert_eq!(whole["result"]["reason"], "exited", "{whole}");
+    // Two attachments to the shell: the first leads.
+    let (lead_call, _) = calls.send("terminal.attach", json!({"session": session}));
+    let lead = calls.frame(lead_call)["data"]["attachment"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (other_call, _) = calls.send("terminal.attach", json!({"session": session, "from": 0}));
+    let other = calls.frame(other_call)["data"]["attachment"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    shell.push_output(b"$ ");
+    common::wait_until("the output in the ring", || {
+        h.sup
+            .terminals
+            .list()
+            .iter()
+            .any(|l| l.session == session && l.end == 2)
+    });
+    h.clock.advance(4);
+    assert_eq!(calls.frame(lead_call)["data"]["kind"], "output");
+    record(
+        &mut calls,
+        "terminal.ack",
+        json!({"attachment": lead, "bytes": 2}),
+    );
+    record(
+        &mut calls,
+        "terminal.input",
+        json!({"attachment": lead, "data": "bHMK"}),
+    );
+    assert_eq!(shell.input(), b"ls\n");
+    record(
+        &mut calls,
+        "terminal.resize",
+        json!({"attachment": lead, "columns": 100, "rows": 30}),
+    );
+    record(
+        &mut calls,
+        "terminal.resize",
+        json!({"attachment": other, "columns": 90, "rows": 20}),
+    );
+    record(&mut calls, "terminal.end", json!({"session": session}));
+    events.push(calls.event("terminal.changed"));
+    vectors.insert(
+        "terminal.changed".into(),
+        events
+            .into_iter()
+            .map(|e| json!({"event": normalise_terminal(e)}))
+            .collect(),
+    );
+    write_or_compare(&vectors, h.dir.path());
+}
+
+/// `hello.json` before the terminal, in bytes: the terminal's methods, event and limits add at most 4 KiB to it.
+const HELLO_BEFORE_THE_TERMINAL: usize = 14_612;
+
+#[test]
+fn welcome_size() {
+    let hello =
+        std::fs::read(workspace().join("contract/companion-api-v1/vectors/hello.json")).unwrap();
+    assert!(
+        hello.len() <= HELLO_BEFORE_THE_TERMINAL + 4096,
+        "hello.json is {} bytes",
+        hello.len()
+    );
 }
