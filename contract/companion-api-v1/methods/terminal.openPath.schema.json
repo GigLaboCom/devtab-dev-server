@@ -1,0 +1,107 @@
+{
+  "method": "terminal.openPath",
+  "params": {
+    "$defs": {
+      "TerminalOpenAction": {
+        "description": "What `terminal.openPath` does with a path.",
+        "oneOf": [
+          {
+            "const": "editor",
+            "description": "A file opens in the page's editor: a file of an added project as that project's file, another one read-only.\nA folder is shown as with `reveal`.",
+            "type": "string"
+          },
+          {
+            "const": "reveal",
+            "description": "The path is shown in the system's file manager.",
+            "type": "string"
+          },
+          {
+            "const": "system",
+            "description": "A file is handed to the system's default program for its type: what runs is the system's choice. A folder is\nshown as with `reveal`.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.openPath` parameters.",
+    "properties": {
+      "action": {
+        "$ref": "#/$defs/TerminalOpenAction"
+      },
+      "session": {
+        "type": "string"
+      },
+      "text": {
+        "description": "As `terminal.resolvePath`'s: the path is resolved again.",
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "session",
+      "text",
+      "action"
+    ],
+    "title": "TerminalOpenPathParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "`terminal.openPath`: what was done.",
+    "oneOf": [
+      {
+        "additionalProperties": false,
+        "description": "An opening waits for a page of this connection's extension: `openFile.claim` takes it once, within\n`limits.openTokenMs` (`#/projects/open/<token>`). No `open.requested` is sent and no browser is started.",
+        "properties": {
+          "opened": {
+            "const": "editor",
+            "type": "string"
+          },
+          "token": {
+            "description": "32 lowercase hexadecimal characters.",
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opened",
+          "token"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "The system's file manager was started on it.",
+        "properties": {
+          "opened": {
+            "const": "reveal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opened"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "The file was handed to the system's default program for its type.",
+        "properties": {
+          "opened": {
+            "const": "system",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opened"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "TerminalPathOpened"
+  },
+  "scope": "terminal-input",
+  "summary": "Opens a path the person clicked in a session's output: a file in the page's editor (outside the projects read-only), the path in the system's file manager, or a file with the system's default program for its type."
+}

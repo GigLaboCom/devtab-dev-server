@@ -1,0 +1,61 @@
+[
+  {
+    "request": {
+      "id": 10,
+      "method": "terminal.openAddress",
+      "params": {
+        "url": "javascript:alert(1)"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "url"
+        },
+        "message": "url is an http or https address with a host: 1 to limits.maxTerminalAddressChars characters, no control character and no space"
+      },
+      "id": 10,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 11,
+      "method": "terminal.openAddress",
+      "params": {
+        "url": "https://example.com/docs"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "browser-unavailable",
+        "data": {
+          "reason": "no-opener"
+        },
+        "message": "there is nothing to open the address with (on Linux: no xdg-open, or no graphical session)"
+      },
+      "id": 11,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 12,
+      "method": "terminal.openAddress",
+      "params": {
+        "url": "https://example.com/docs"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 12,
+      "result": {
+        "opened": true
+      },
+      "type": "result"
+    }
+  }
+]

@@ -9153,3 +9153,963 @@ mod terminal {
         assert!(frames <= 17, "{frames} frames");
     }
 }
+
+/// The links in a terminal's output (step 21): `terminal.resolvePath`, `terminal.openPath` and
+/// `terminal.openAddress` on the stand-in PTY, a temporary home and the recording opener (`sys::Opener`): nothing is
+/// ever opened on the machine. Every refusal with its code and data; no answer and no journal line holds a path.
+mod terminal_links {
+    use super::*;
+    use common::Page;
+    use devtab_companion_api::admin::TerminalPosition;
+    use devtab_companion_api::methods::{FileMode, OpenedVia};
+    use devtabd::sys::Unavailable;
+    use devtabd::terminal::pty::FakePtyHost;
+    use devtabd::terminal::switch::SetBy;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+    const OTHER: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/";
+    const METHODS: [&str; 3] = [
+        "terminal.resolvePath",
+        "terminal.openPath",
+        "terminal.openAddress",
+    ];
+
+    /// A harness at `allow` with a page's session on the stand-in PTY.
+    fn harness(label: &str) -> (Harness, Arc<FakePtyHost>, String) {
+        with(label, |_| {})
+    }
+
+    fn with(
+        label: &str,
+        change: impl FnOnce(&mut devtabd::config::Config),
+    ) -> (Harness, Arc<FakePtyHost>, String) {
+        let h = Harness::with_config(label, change);
+        let host = h.fake_terminals();
+        set(&h, TerminalPosition::Allow);
+        let session = h.result(
+            "terminal.open",
+            json!({"columns": 80, "rows": 24, "start": {"kind": "home"}}),
+        )["session"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (h, host, session)
+    }
+
+    fn set(h: &Harness, position: TerminalPosition) {
+        h.sup
+            .set_terminal_position(position, SetBy::Terminal, true)
+            .unwrap();
+    }
+
+    /// A file of the temporary home (outside the projects), made: its canonical path.
+    fn home_file(h: &Harness, rel: &str, text: &str) -> PathBuf {
+        let path = h.home().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path.canonical().unwrap()
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn resolve(h: &Harness, session: &str, text: &str) -> Value {
+        h.result(
+            "terminal.resolvePath",
+            json!({"session": session, "text": text}),
+        )
+    }
+
+    fn open_path(session: &str, path: &str, action: &str) -> Value {
+        json!({"session": session, "text": path, "action": action})
+    }
+
+    fn address(url: &str) -> Value {
+        json!({ "url": url })
+    }
+
+    /// Parameters of each method that would pass.
+    fn calls(session: &str, file: &str) -> [(&'static str, Value); 3] {
+        [
+            (
+                "terminal.resolvePath",
+                json!({"session": session, "text": file}),
+            ),
+            ("terminal.openPath", open_path(session, file, "system")),
+            ("terminal.openAddress", address("https://example.com/")),
+        ]
+    }
+
+    fn code_and_data(e: &devtab_companion_api::errors::ErrorBody) -> (String, Value) {
+        (
+            e.code.as_str().to_owned(),
+            e.data.clone().unwrap_or_default(),
+        )
+    }
+
+    /// The method's journal lines.
+    fn journaled(h: &Harness, method: &str) -> Vec<Value> {
+        h.journal()
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["method"] == method)
+            .collect()
+    }
+
+    /// Every frame of one call on `page`, its final one last.
+    fn frames(page: &Page, method: &str, params: Value) -> Vec<ServerFrame> {
+        page.send(json!({"type": "call", "id": 777, "method": method, "params": params}));
+        let mut all = Vec::new();
+        loop {
+            let frame = page.recv();
+            let last = matches!(
+                frame,
+                ServerFrame::Result { id: 777, .. } | ServerFrame::Error { id: Some(777), .. }
+            );
+            all.push(frame);
+            if last {
+                return all;
+            }
+        }
+    }
+
+    fn token_of(answer: &Value) -> String {
+        assert_eq!(answer["opened"], "editor", "{answer}");
+        let token = answer["token"].as_str().unwrap().to_owned();
+        assert_eq!(token.len(), 32);
+        token
+    }
+
+    #[test]
+    fn resolve_absolute_and_home() {
+        let (h, _host, session) = harness("tl-abs");
+        let file = home_file(&h, "notes/a.txt", "a\n");
+        let home = text(&h.home());
+        for (given, line) in [(text(&file), None), ("~/notes/a.txt:3".to_owned(), Some(3))] {
+            let answer = resolve(&h, &session, &given);
+            assert_eq!(
+                answer,
+                json!({"found": true, "kind": "file", "line": line, "column": null, "place": null}),
+                "{given}"
+            );
+            assert!(!answer.to_string().contains(&home));
+        }
+        assert_eq!(
+            resolve(&h, &session, "~/notes"),
+            json!({"found": true, "kind": "folder", "line": null, "column": null, "place": null})
+        );
+        for missing in ["~/notes/none.txt", "~/notes/a.txt/x", ":12", "~"] {
+            assert_eq!(resolve(&h, &session, missing)["found"], false, "{missing}");
+        }
+        assert_eq!(
+            resolve(&h, &session, &text(&h.home().join("none.txt"))),
+            json!({"found": false, "reason": "missing"})
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            resolve(&h, &session, "/dev/null"),
+            json!({"found": false, "reason": "missing"}),
+            "a device is neither a file nor a folder"
+        );
+        // No such session.
+        let e = h.error(
+            "terminal.resolvePath",
+            json!({"session": "t_zzzzzzzzzz", "text": text(&file)}),
+        );
+        assert_eq!(
+            code_and_data(&e),
+            ("session-gone".into(), json!({"session": "t_zzzzzzzzzz"}))
+        );
+    }
+
+    /// A relative path starts in the folder of the session's program in front: here the test's own process (its
+    /// folder is the package's, as cargo starts it), standing in for the program; the stand-in PTY's own processes
+    /// have no folder.
+    #[test]
+    fn resolve_relative_by_foreground() {
+        let (h, host, session) = harness("tl-rel");
+        assert_eq!(
+            resolve(&h, &session, "Cargo.toml:3"),
+            json!({"found": false, "reason": "no-directory"})
+        );
+        host.last()
+            .unwrap()
+            .set_foreground(Some(std::process::id()));
+        assert_eq!(
+            resolve(&h, &session, "Cargo.toml:3"),
+            json!({"found": true, "kind": "file", "line": 3, "column": null, "place": null})
+        );
+        assert_eq!(
+            resolve(&h, &session, "./src(2, 7)"),
+            json!({"found": true, "kind": "folder", "line": 2, "column": 7, "place": null})
+        );
+        assert_eq!(
+            resolve(&h, &session, "no/such/file.rs"),
+            json!({"found": false, "reason": "missing"})
+        );
+    }
+
+    #[test]
+    fn resolve_in_project() {
+        let (h, _host, session) = harness("tl-proj");
+        let file = h.root.join("src/app.txt");
+        assert_eq!(
+            resolve(&h, &session, &format!("{}:12:5", text(&file))),
+            json!({"found": true, "kind": "file", "line": 12, "column": 5,
+                   "place": {"project": PROJECT, "path": "src/app.txt"}})
+        );
+        assert_eq!(
+            resolve(&h, &session, &text(&h.root))["place"],
+            json!({"project": PROJECT, "path": ""})
+        );
+        // Through a symlink inside the project: the place of the file it names.
+        assert_eq!(
+            resolve(&h, &session, &text(&h.root.join("link-in")))["place"],
+            json!({"project": PROJECT, "path": "src/app.txt"})
+        );
+    }
+
+    #[test]
+    fn resolve_git_is_not_named() {
+        let (h, _host, session) = harness("tl-git");
+        for inside in [".git/config", ".git", "link-git"] {
+            let answer = resolve(&h, &session, &text(&h.root.join(inside)));
+            assert_eq!(answer["found"], true, "{inside}");
+            assert_eq!(answer["place"], Value::Null, "{inside}");
+            assert!(!answer.to_string().contains(".git"), "{inside}");
+        }
+    }
+
+    #[test]
+    fn resolve_person_relative() {
+        let (h, _host, _session) = harness("tl-person");
+        let mirror = h.sup.terminals.add_mirror("make".into(), 80, 24).unwrap();
+        assert_eq!(
+            resolve(&h, mirror.id(), "src/app.txt:3"),
+            json!({"found": false, "reason": "no-directory"})
+        );
+        // Absolute and `~/` paths work for every session.
+        let file = home_file(&h, "a.txt", "a\n");
+        assert_eq!(resolve(&h, mirror.id(), &text(&file))["found"], true);
+        assert_eq!(resolve(&h, mirror.id(), "~/a.txt")["found"], true);
+    }
+
+    #[test]
+    fn positions() {
+        let (h, host, session) = harness("tl-positions");
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        for position in [TerminalPosition::Off, TerminalPosition::Watch] {
+            set(&h, position);
+            for (method, params) in calls(&session, &file) {
+                // An address needs only `watch` (`address_positions`).
+                let needs = if method == "terminal.openAddress" {
+                    if position == TerminalPosition::Watch {
+                        continue;
+                    }
+                    "watch"
+                } else {
+                    "allow"
+                };
+                assert_eq!(
+                    code_and_data(&h.error(method, params)),
+                    (
+                        "terminal-not-allowed".to_owned(),
+                        json!({"position": position.as_str(), "needs": needs})
+                    ),
+                    "{method} at {position:?}"
+                );
+            }
+        }
+        for method in METHODS {
+            let lines = journaled(&h, method);
+            let refused = if method == "terminal.openAddress" {
+                1
+            } else {
+                2
+            };
+            assert_eq!(lines.len(), refused, "{method}");
+            assert!(lines.iter().all(|l| l["outcome"] == "terminal-not-allowed"));
+        }
+        assert_eq!(host.spawned().len(), 1, "only the session of the harness");
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn unknown_peer() {
+        let (h, host, session) = harness("tl-peer");
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        for sandboxed in [None, Some(true)] {
+            let page = h.page_with_peer(3, sandboxed);
+            for (method, params) in calls(&session, &file) {
+                let e = page.error(method, params);
+                assert_eq!(e.code, ErrorCode::TerminalUnsafePeer, "{method}");
+                assert_eq!(e.data, None, "{method}");
+            }
+        }
+        assert_eq!(host.spawned().len(), 1);
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn text_rules() {
+        let (h, _host, session) = harness("tl-text");
+        let long = "a".repeat(1025);
+        for bad in ["", long.as_str(), "a\u{7}b", "src/a.rs\n"] {
+            for (method, params) in [
+                (
+                    "terminal.resolvePath",
+                    json!({"session": session, "text": bad}),
+                ),
+                ("terminal.openPath", open_path(&session, bad, "reveal")),
+            ] {
+                assert_eq!(
+                    code_and_data(&h.error(method, params)),
+                    ("invalid-params".into(), json!({"field": "text"})),
+                    "{method} {bad:?}"
+                );
+            }
+        }
+        // 1 024 characters (not bytes) are a text.
+        let most = "é".repeat(1024);
+        assert_eq!(resolve(&h, &session, &most)["found"], false);
+        // An action the method does not take names its field.
+        assert_eq!(
+            code_and_data(&h.error("terminal.openPath", open_path(&session, "a", "run"))),
+            ("invalid-params".into(), json!({"field": "action"}))
+        );
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_project_file() {
+        let (h, _host, session) = harness("tl-open-proj");
+        let page = h.page(2, Some(ORIGIN));
+        let file = text(&h.root.join("src/app.txt"));
+        let all = frames(
+            &page,
+            "terminal.openPath",
+            open_path(&session, &format!("{file}:12"), "editor"),
+        );
+        assert!(
+            !all.iter().any(|f| matches!(f, ServerFrame::Event { .. })),
+            "no open.requested: {all:?}"
+        );
+        let ServerFrame::Result { result, .. } = all.last().unwrap() else {
+            panic!("{all:?}")
+        };
+        let token = token_of(result);
+        assert!(h.browser.launches().is_empty());
+        // Another extension cannot claim it; the page that asked can, once: the project's file, line 12 (11 from 0).
+        let other = h.page(3, Some(OTHER));
+        assert_eq!(
+            other.code("openFile.claim", json!({ "token": token })),
+            "not-found"
+        );
+        let claimed = page.result("openFile.claim", json!({ "token": token }));
+        assert_eq!(
+            (
+                &claimed["kind"],
+                &claimed["project"],
+                &claimed["path"],
+                &claimed["line"],
+                &claimed["column"]
+            ),
+            (
+                &json!("project"),
+                &json!(PROJECT),
+                &json!("src/app.txt"),
+                &json!(11),
+                &json!(null)
+            ),
+            "{claimed}"
+        );
+        assert_eq!(
+            page.code("openFile.claim", json!({ "token": token })),
+            "not-found"
+        );
+        assert!(h.opener.calls().is_empty());
+        // A connection whose extension the relay did not name gets no opening.
+        let unnamed = h.page(4, None);
+        assert_eq!(
+            unnamed.code("terminal.openPath", open_path(&session, &file, "editor")),
+            "not-found"
+        );
+    }
+
+    #[test]
+    fn open_outside_read_only() {
+        let (h, _host, session) = harness("tl-open-out");
+        let page = h.page(2, Some(ORIGIN));
+        let file = home_file(&h, "notes/a.txt", "one\ntwo\n");
+        let answer = page.result(
+            "terminal.openPath",
+            open_path(&session, &format!("{}(2,1)", text(&file)), "editor"),
+        );
+        let token = token_of(&answer);
+        let entry = h.sup.open_files.at(&file).expect("an open file");
+        assert_eq!(
+            (entry.mode, entry.via, entry.reason),
+            (FileMode::Read, OpenedVia::TerminalPage, None)
+        );
+        assert!(h.browser.launches().is_empty());
+        let other = h.page(3, Some(OTHER));
+        assert_eq!(
+            other.code("openFile.claim", json!({ "token": token })),
+            "not-found"
+        );
+        let claimed = page.result("openFile.claim", json!({ "token": token }));
+        assert_eq!(
+            (
+                &claimed["kind"],
+                &claimed["file"],
+                &claimed["mode"],
+                &claimed["line"],
+                &claimed["column"]
+            ),
+            (
+                &json!("file"),
+                &json!(entry.id),
+                &json!("read"),
+                &json!(1),
+                &json!(0)
+            ),
+            "{claimed}"
+        );
+        // Opened again: the same open file, as it is.
+        let again = token_of(&page.result(
+            "terminal.openPath",
+            open_path(&session, &text(&file), "editor"),
+        ));
+        assert_eq!(
+            page.result("openFile.claim", json!({ "token": again }))["file"],
+            json!(entry.id)
+        );
+        // A file the person opened for editing stays theirs: the click opens it as it is.
+        let theirs = home_file(&h, "notes/b.txt", "b\n");
+        h.opened(&theirs);
+        let before = h.sup.open_files.at(&theirs).unwrap();
+        assert_eq!(before.mode, FileMode::Edit);
+        let t = token_of(&page.result(
+            "terminal.openPath",
+            open_path(&session, &text(&theirs), "editor"),
+        ));
+        assert_eq!(h.sup.open_files.at(&theirs).unwrap(), before);
+        assert_eq!(
+            page.result("openFile.claim", json!({ "token": t }))["mode"],
+            "edit"
+        );
+        // Binary and too large, as for links.
+        let binary = h.home().join("notes/b.bin");
+        std::fs::write(&binary, b"BIN\x00\x01").unwrap();
+        assert_eq!(
+            page.code(
+                "terminal.openPath",
+                open_path(&session, &text(&binary), "editor")
+            ),
+            "binary"
+        );
+        assert!(h.sup.open_files.at(&binary.canonical().unwrap()).is_none());
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_secret_or_runnable() {
+        let (h, _host, session) = harness("tl-open-secret");
+        let page = h.page(2, Some(ORIGIN));
+        let secret = home_file(&h, "notes/.env", "A=1\n");
+        let runs = home_file(&h, ".zshrc", "echo hi\n");
+        // The answer of a file that is not there: a secret or a file that runs by itself answers the same.
+        let missing = code_and_data(&page.error(
+            "terminal.openPath",
+            open_path(&session, &text(&h.home().join("none.txt")), "editor"),
+        ));
+        assert_eq!(missing.0, "not-found");
+        for path in [&secret, &runs, &h.root.join(".git/config")] {
+            for action in ["editor", "system"] {
+                let e = page.error(
+                    "terminal.openPath",
+                    open_path(&session, &text(path), action),
+                );
+                assert_eq!(code_and_data(&e), missing, "{} {action}", path.display());
+                assert_eq!(e.message, "no such file or folder");
+            }
+            assert!(h.sup.open_files.at(path).is_none());
+        }
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_system() {
+        let (h, _host, session) = harness("tl-system");
+        let project = h.root.join("src/app.txt").canonical().unwrap();
+        let outside = home_file(&h, "notes/report.txt", "r\n");
+        let script = home_file(&h, "notes/run.sh", "#!/bin/sh\necho run\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for path in [&project, &outside, &script] {
+            assert_eq!(
+                h.result(
+                    "terminal.openPath",
+                    open_path(&session, &text(path), "system")
+                ),
+                json!({"opened": "system"})
+            );
+        }
+        assert_eq!(
+            h.opener.calls(),
+            vec![
+                ("file", text(&project)),
+                ("file", text(&outside)),
+                ("file", text(&script)),
+            ]
+        );
+        assert!(h.sup.open_files.at(&outside).is_none());
+        assert!(h.sup.open_files.at(&script).is_none());
+        assert!(h.sup.pending_opens(Some(ORIGIN), true).is_empty());
+        assert!(h.browser.launches().is_empty());
+    }
+
+    #[test]
+    fn open_system_refusals() {
+        let (h, _host, session) = harness("tl-system-no");
+        let secret = home_file(&h, "notes/.env", "A=1\n");
+        let runs = home_file(&h, ".zshrc", "echo hi\n");
+        for path in [
+            secret,
+            runs,
+            h.root.join(".git/config"),
+            h.root.join(".env"),
+        ] {
+            assert_eq!(
+                h.code(
+                    "terminal.openPath",
+                    open_path(&session, &text(&path), "system")
+                ),
+                "not-found",
+                "{}",
+                path.display()
+            );
+        }
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_system_folder() {
+        let (h, _host, session) = harness("tl-system-folder");
+        let folder = h.home().join("notes");
+        let app = h.home().join("notes/X.app");
+        std::fs::create_dir_all(&app).unwrap();
+        for path in [&folder, &app] {
+            assert_eq!(
+                h.result(
+                    "terminal.openPath",
+                    open_path(&session, &text(path), "system")
+                ),
+                json!({"opened": "reveal"})
+            );
+        }
+        assert_eq!(
+            h.opener.calls(),
+            vec![
+                ("reveal", text(&folder.canonical().unwrap())),
+                ("reveal", text(&app.canonical().unwrap())),
+            ]
+        );
+    }
+
+    #[test]
+    fn open_system_unavailable() {
+        let (h, _host, session) = harness("tl-system-unavailable");
+        let file = text(&home_file(&h, "report.pdf", "%PDF\n"));
+        for (why, reason) in [
+            (Unavailable::NoOpener, "no-opener"),
+            (Unavailable::NoAssociation, "no-association"),
+            (Unavailable::Failed, "failed"),
+        ] {
+            h.opener.fail_with(Some(why));
+            assert_eq!(
+                code_and_data(&h.error("terminal.openPath", open_path(&session, &file, "system"))),
+                ("open-unavailable".into(), json!({ "reason": reason }))
+            );
+        }
+        assert_eq!(h.opener.calls().len(), 3);
+    }
+
+    #[test]
+    fn open_system_positions() {
+        let (h, _host, session) = harness("tl-system-positions");
+        let file = text(&home_file(&h, "report.pdf", "%PDF\n"));
+        for position in [TerminalPosition::Off, TerminalPosition::Watch] {
+            set(&h, position);
+            assert_eq!(
+                code_and_data(&h.error("terminal.openPath", open_path(&session, &file, "system"))),
+                (
+                    "terminal-not-allowed".into(),
+                    json!({"position": position.as_str(), "needs": "allow"})
+                )
+            );
+        }
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_system_journal() {
+        let (h, _host, session) = harness("tl-system-journal");
+        let file = text(&home_file(&h, "report.pdf", "%PDF\n"));
+        h.result("terminal.openPath", open_path(&session, &file, "system"));
+        let lines = journaled(&h, "terminal.openPath");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["outcome"], "ok");
+        assert_eq!(
+            lines[0]["detail"],
+            json!({"session": session, "action": "system", "kind": "file", "inProject": false})
+        );
+        let journal = h.journal().join("\n");
+        assert!(!journal.contains(&text(&h.home())) && !journal.contains("report"));
+    }
+
+    #[test]
+    fn reveal_file_and_folder() {
+        let (h, _host, session) = harness("tl-reveal");
+        let file = home_file(&h, "notes/a.txt", "a\n");
+        let folder = file.parent().unwrap().to_path_buf();
+        assert_eq!(
+            h.result(
+                "terminal.openPath",
+                open_path(&session, &text(&file), "reveal")
+            ),
+            json!({"opened": "reveal"})
+        );
+        assert_eq!(
+            h.result(
+                "terminal.openPath",
+                open_path(&session, &text(&folder), "reveal")
+            ),
+            json!({"opened": "reveal"})
+        );
+        // The editor opens no folder: it is shown.
+        assert_eq!(
+            h.result(
+                "terminal.openPath",
+                open_path(&session, &text(&h.root.join("src")), "editor")
+            ),
+            json!({"opened": "reveal"})
+        );
+        assert_eq!(
+            h.opener.calls(),
+            vec![
+                ("reveal", text(&file)),
+                ("reveal", text(&folder)),
+                ("reveal", text(&h.root.join("src").canonical().unwrap())),
+            ]
+        );
+        // A secret place is shown as any other: a file manager runs nothing.
+        let secret = home_file(&h, "notes/.env", "A=1\n");
+        assert_eq!(
+            h.result(
+                "terminal.openPath",
+                open_path(&session, &text(&secret), "reveal")
+            ),
+            json!({"opened": "reveal"})
+        );
+        assert!(journaled(&h, "terminal.openPath").iter().any(|l| l["detail"]
+            == json!({"session": session, "action": "reveal", "kind": "folder", "inProject": true})));
+    }
+
+    #[test]
+    fn reveal_without_manager() {
+        let (h, _host, session) = harness("tl-reveal-none");
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        for (why, reason) in [
+            (Unavailable::NoOpener, "no-file-manager"),
+            (Unavailable::Failed, "failed"),
+        ] {
+            h.opener.fail_with(Some(why));
+            assert_eq!(
+                code_and_data(&h.error("terminal.openPath", open_path(&session, &file, "reveal"))),
+                ("reveal-unavailable".into(), json!({ "reason": reason }))
+            );
+        }
+    }
+
+    #[test]
+    fn rate_limits() {
+        let (h, _host, session) = with("tl-rate", |c| {
+            c.limits.terminal_resolves_per_second = 20;
+        });
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        let codes: Vec<String> = (0..21)
+            .map(|_| {
+                h.code(
+                    "terminal.resolvePath",
+                    json!({"session": session, "text": file}),
+                )
+            })
+            .collect();
+        assert_eq!(codes.iter().filter(|c| *c == "ok").count(), 20);
+        assert_eq!(codes[20], "rate-limited");
+        // Its own budget: the terminal's other calls go on.
+        assert_eq!(h.code("terminal.state", json!({})), "ok");
+        h.clock.advance(1000);
+        assert_eq!(
+            h.code(
+                "terminal.resolvePath",
+                json!({"session": session, "text": file})
+            ),
+            "ok"
+        );
+        // Openings: `opensPerTenSeconds` (5), apart from the person's.
+        for _ in 0..5 {
+            assert_eq!(
+                h.code("terminal.openPath", open_path(&session, &file, "reveal")),
+                "ok"
+            );
+        }
+        let e = h.error("terminal.openPath", open_path(&session, &file, "reveal"));
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert_eq!(h.opener.calls().len(), 5);
+        let theirs = home_file(&h, "theirs.txt", "t\n");
+        h.opened(&theirs);
+        h.clock.advance(10_000);
+        assert_eq!(
+            h.code("terminal.openPath", open_path(&session, &file, "reveal")),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn journal() {
+        let (h, _host, session) = harness("tl-journal");
+        let page = h.page(2, Some(ORIGIN));
+        let file = home_file(&h, "notes/secret-name.txt", "a\n");
+        for _ in 0..30 {
+            page.result(
+                "terminal.resolvePath",
+                json!({"session": session, "text": text(&file)}),
+            );
+        }
+        page.result(
+            "terminal.openPath",
+            open_path(&session, &text(&h.root.join("src/app.txt")), "editor"),
+        );
+        page.result(
+            "terminal.openPath",
+            open_path(&session, &text(&file), "reveal"),
+        );
+        assert_eq!(
+            page.code(
+                "terminal.openPath",
+                open_path(&session, "~/none.txt", "editor")
+            ),
+            "not-found"
+        );
+        assert!(journaled(&h, "terminal.resolvePath").is_empty());
+        let lines = journaled(&h, "terminal.openPath");
+        let ok: Vec<&Value> = lines.iter().filter(|l| l["outcome"] == "ok").collect();
+        assert_eq!(ok.len(), 2);
+        assert_eq!(
+            ok[0]["detail"],
+            json!({"session": session, "action": "editor", "kind": "file", "inProject": true})
+        );
+        assert_eq!(ok[0]["project"], PROJECT);
+        assert_eq!(
+            ok[1]["detail"],
+            json!({"session": session, "action": "reveal", "kind": "file", "inProject": false})
+        );
+        assert_eq!(
+            lines.iter().filter(|l| l["outcome"] == "not-found").count(),
+            1
+        );
+        let journal = h.journal().join("\n");
+        for word in ["secret-name", "app.txt", "none.txt", &text(&h.home())] {
+            assert!(!journal.contains(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn address_opens() {
+        let (h, _host, _session) = harness("tl-address");
+        for url in ["https://example.com/a?b=1", "HTTP://Example.com"] {
+            assert_eq!(
+                h.result("terminal.openAddress", address(url)),
+                json!({"opened": true})
+            );
+        }
+        assert_eq!(
+            h.opener.calls(),
+            vec![
+                ("address", "https://example.com/a?b=1".to_owned()),
+                ("address", "HTTP://Example.com".to_owned()),
+            ]
+        );
+        assert!(h.browser.launches().is_empty());
+    }
+
+    #[test]
+    fn address_schemes() {
+        let (h, _host, _session) = harness("tl-address-schemes");
+        for url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "chrome://settings",
+            "data:text/html,x",
+            "devtab://open/x",
+            "ftp://a.b",
+            "https://",
+            "https:/a.b",
+        ] {
+            assert_eq!(
+                code_and_data(&h.error("terminal.openAddress", address(url))),
+                ("invalid-params".into(), json!({"field": "url"})),
+                "{url}"
+            );
+        }
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn address_text_rules() {
+        let (h, _host, _session) = harness("tl-address-text");
+        let base = "https://e.com/";
+        let longest = format!("{base}{}", "a".repeat(2048 - base.len()));
+        let over = format!("{longest}a");
+        for url in ["", over.as_str(), "https://a.b/c d", "https://a.b/\u{0}"] {
+            assert_eq!(
+                code_and_data(&h.error("terminal.openAddress", address(url))),
+                ("invalid-params".into(), json!({"field": "url"})),
+                "{} characters",
+                url.chars().count()
+            );
+        }
+        assert!(h.opener.calls().is_empty());
+        assert_eq!(
+            h.result("terminal.openAddress", address(&longest)),
+            json!({"opened": true})
+        );
+        assert_eq!(h.opener.calls(), vec![("address", longest)]);
+    }
+
+    /// An address opens at `watch` too (a click on a link does in other terminals); at `off` nothing does.
+    #[test]
+    fn address_positions() {
+        let (h, _host, session) = harness("tl-address-positions");
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        set(&h, TerminalPosition::Off);
+        assert_eq!(
+            code_and_data(&h.error("terminal.openAddress", address("https://example.com/"))),
+            (
+                "terminal-not-allowed".into(),
+                json!({"position": "off", "needs": "watch"})
+            )
+        );
+        assert!(h.opener.calls().is_empty());
+        set(&h, TerminalPosition::Watch);
+        assert_eq!(
+            h.result("terminal.openAddress", address("https://example.com/a")),
+            json!({ "opened": true })
+        );
+        assert_eq!(
+            h.opener.calls(),
+            vec![("address", "https://example.com/a".to_owned())]
+        );
+        // A path still needs `allow`, whatever the action.
+        for action in ["editor", "reveal", "system"] {
+            assert_eq!(
+                code_and_data(&h.error("terminal.openPath", open_path(&session, &file, action))),
+                (
+                    "terminal-not-allowed".into(),
+                    json!({"position": "watch", "needs": "allow"})
+                ),
+                "{action}"
+            );
+        }
+        let journaled = journaled(&h, "terminal.openAddress");
+        assert_eq!(
+            journaled
+                .iter()
+                .map(|l| l["outcome"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["terminal-not-allowed", "ok"]
+        );
+        assert_eq!(h.opener.calls().len(), 1);
+    }
+
+    #[test]
+    fn address_unknown_peer() {
+        let (h, _host, _session) = harness("tl-address-peer");
+        let unknown = h.page_with_peer(3, None);
+        let e = unknown.error("terminal.openAddress", address("https://example.com/"));
+        assert_eq!((e.code, e.data), (ErrorCode::TerminalUnsafePeer, None));
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn address_rate_shared() {
+        let (h, _host, session) = with("tl-address-rate", |c| {
+            c.limits.opens_per_ten_seconds = 4;
+        });
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        for _ in 0..2 {
+            assert_eq!(
+                h.code("terminal.openPath", open_path(&session, &file, "reveal")),
+                "ok"
+            );
+            assert_eq!(
+                h.code("terminal.openAddress", address("https://example.com/")),
+                "ok"
+            );
+        }
+        let e = h.error("terminal.openAddress", address("https://example.com/"));
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert_eq!(h.opener.calls().len(), 4);
+        // A person's opening is counted apart.
+        h.opened(&home_file(&h, "theirs.txt", "t\n"));
+        h.clock.advance(10_000);
+        assert_eq!(
+            h.code("terminal.openAddress", address("https://example.com/")),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn address_without_opener() {
+        let (h, _host, _session) = harness("tl-address-none");
+        h.opener.fail_with(Some(Unavailable::NoOpener));
+        assert_eq!(
+            code_and_data(&h.error("terminal.openAddress", address("https://example.com/"))),
+            ("browser-unavailable".into(), json!({"reason": "no-opener"}))
+        );
+    }
+
+    #[test]
+    fn address_opener_fails() {
+        let (h, _host, _session) = harness("tl-address-fails");
+        h.opener.fail_with(Some(Unavailable::Failed));
+        assert_eq!(
+            code_and_data(&h.error("terminal.openAddress", address("https://example.com/"))),
+            ("browser-unavailable".into(), json!({"reason": "failed"}))
+        );
+    }
+
+    #[test]
+    fn address_journal() {
+        let (h, _host, _session) = harness("tl-address-journal");
+        h.result(
+            "terminal.openAddress",
+            address("https://secret.example/token=abc"),
+        );
+        let lines = journaled(&h, "terminal.openAddress");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["detail"], json!({"scheme": "https"}));
+        let journal = h.journal().join("\n");
+        for word in ["secret", "example", "token"] {
+            assert!(!journal.contains(word), "{word}");
+        }
+    }
+}

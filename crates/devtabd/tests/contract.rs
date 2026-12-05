@@ -30,7 +30,8 @@ use devtab_companion_api::methods::{
     LocationSummary, LogWriteResult, OpenFileSummary, Outgoing, PendingOpens, ProjectClass,
     ProjectStateResult, ProjectSummary, Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved,
     SearchDone, SearchFile, ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus,
-    TerminalAttachEnd, TerminalAttachPart, TerminalOpened, TerminalPositionSet, TerminalResized,
+    TerminalAddressOpened, TerminalAttachEnd, TerminalAttachPart, TerminalOpened,
+    TerminalPathOpened, TerminalPathResolved, TerminalPositionSet, TerminalResized,
     TerminalSessionEnded, TerminalState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
@@ -235,6 +236,9 @@ fn check_type(method: &str, frame: &Value) {
         "terminal.ack" | "terminal.input" => serde_json::from_value::<Empty>(result).is_ok(),
         "terminal.resize" => serde_json::from_value::<TerminalResized>(result).is_ok(),
         "terminal.end" => serde_json::from_value::<TerminalSessionEnded>(result).is_ok(),
+        "terminal.resolvePath" => serde_json::from_value::<TerminalPathResolved>(result).is_ok(),
+        "terminal.openPath" => serde_json::from_value::<TerminalPathOpened>(result).is_ok(),
+        "terminal.openAddress" => serde_json::from_value::<TerminalAddressOpened>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -2151,6 +2155,113 @@ fn contract_vectors_of_the_terminal() {
             .map(|e| json!({"event": normalise_terminal(e)}))
             .collect(),
     );
+    write_or_compare(&vectors, h.dir.path());
+}
+
+/// The vectors of the links in a terminal's output, on a connection of their own whose relay named the extension
+/// (an opening for the editor is bound to it), the stand-in PTY and the recording opener: a project's file with its
+/// line and column, a folder, a missing path, a relative path without a folder; an opening for the editor, a folder
+/// shown, a file handed to the system's program, a secret refused, a file manager that is not there; an address
+/// opened, a scheme refused, a browser that is not there.
+#[test]
+fn contract_vectors_of_the_links_in_a_terminal() {
+    let h = common::Harness::new("contract-links");
+    let _host = h.fake_terminals();
+    h.sup
+        .set_terminal_position(
+            devtab_companion_api::admin::TerminalPosition::Allow,
+            devtabd::terminal::switch::SetBy::Terminal,
+            true,
+        )
+        .unwrap();
+    let session = h
+        .sup
+        .terminals
+        .open(devtabd::terminal::Start::Home, 80, 24)
+        .unwrap()
+        .session;
+    std::fs::create_dir_all(h.home().join("notes")).unwrap();
+    std::fs::write(h.home().join("notes/report.pdf"), "%PDF\n").unwrap();
+    std::fs::write(h.home().join("notes/.env"), "A=1\n").unwrap();
+    let mut calls = Calls {
+        page: h.page(
+            2,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        ),
+        next: 1,
+        held: Vec::new(),
+        events: Vec::new(),
+    };
+    // The token of an opening is random: written `<TOKEN>`.
+    let normalise = |v: Value| {
+        let mut v = normalise_terminal(v);
+        if let Some(token) = v.pointer_mut("/result/token") {
+            *token = json!("<TOKEN>");
+        }
+        v
+    };
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut record = |calls: &mut Calls, method: &str, params: Value| -> Value {
+        let (request, response, _) = calls.call(method, params);
+        check_type(method, &response);
+        vectors.entry(method.to_owned()).or_default().push(json!({
+            "request": normalise(request),
+            "response": normalise(response.clone()),
+        }));
+        response
+    };
+    let root = h.root.to_str().unwrap().to_owned();
+    let resolve = |text: &str| json!({"session": session, "text": text});
+    let found = record(
+        &mut calls,
+        "terminal.resolvePath",
+        resolve(&format!("{root}/src/app.txt:12:5")),
+    );
+    assert_eq!(found["result"]["place"]["path"], "src/app.txt", "{found}");
+    record(&mut calls, "terminal.resolvePath", resolve("~/notes"));
+    record(&mut calls, "terminal.resolvePath", resolve("~/none.txt"));
+    record(&mut calls, "terminal.resolvePath", resolve("src/app.txt"));
+    let open =
+        |text: &str, action: &str| json!({"session": session, "text": text, "action": action});
+    let editor = record(
+        &mut calls,
+        "terminal.openPath",
+        open(&format!("{root}/src/app.txt:12"), "editor"),
+    );
+    assert_eq!(editor["result"]["opened"], "editor", "{editor}");
+    record(&mut calls, "terminal.openPath", open("~/notes", "reveal"));
+    record(
+        &mut calls,
+        "terminal.openPath",
+        open("~/notes/report.pdf", "system"),
+    );
+    record(
+        &mut calls,
+        "terminal.openPath",
+        open("~/notes/.env", "editor"),
+    );
+    h.opener
+        .fail_with(Some(devtabd::sys::Unavailable::NoOpener));
+    record(&mut calls, "terminal.openPath", open("~/notes", "reveal"));
+    record(
+        &mut calls,
+        "terminal.openAddress",
+        json!({"url": "javascript:alert(1)"}),
+    );
+    record(
+        &mut calls,
+        "terminal.openAddress",
+        json!({"url": "https://example.com/docs"}),
+    );
+    h.opener.fail_with(None);
+    // Past the ten seconds of `limits.opensPerTenSeconds`: every click above counted.
+    h.clock.advance(10_000);
+    record(
+        &mut calls,
+        "terminal.openAddress",
+        json!({"url": "https://example.com/docs"}),
+    );
+    assert_eq!(h.opener.calls().len(), 5, "{:?}", h.opener.calls());
     write_or_compare(&vectors, h.dir.path());
 }
 

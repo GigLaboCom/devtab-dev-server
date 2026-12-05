@@ -170,6 +170,14 @@ pub struct Limits {
     /// Calls of `terminal.*` per second, for the whole supervisor (`rate-limited` above it). Counted apart from
     /// `readsPerSecond`: acknowledgements and typing never eat the reads of projects.
     pub terminal_calls_per_second: u64,
+    /// Longest text of `terminal.resolvePath` and `terminal.openPath`, in characters (`invalid-params` above it): a
+    /// longer text in a terminal's output is not a link.
+    pub max_terminal_path_chars: u64,
+    /// Calls of `terminal.resolvePath` per second, for the whole supervisor (`rate-limited` above it). Counted on top
+    /// of `terminalCallsPerSecond`: the page asks only when the pointer rests on a path with the gesture's key held.
+    pub terminal_resolves_per_second: u64,
+    /// Longest address of `terminal.openAddress`, in characters (`invalid-params` above it).
+    pub max_terminal_address_chars: u64,
 }
 
 impl Default for Limits {
@@ -246,6 +254,9 @@ impl Default for Limits {
             max_terminal_rows: 300,
             max_terminal_viewers: 8,
             terminal_calls_per_second: 2000,
+            max_terminal_path_chars: 1024,
+            terminal_resolves_per_second: 20,
+            max_terminal_address_chars: 2048,
         }
     }
 }

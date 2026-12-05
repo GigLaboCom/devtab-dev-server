@@ -2,10 +2,19 @@
 //! (`crate::terminal`), as far as the terminal's position allows. The dispatcher checks the peer and the position
 //! before any handler here (`api::refused_by_terminal`); a handler checks the parameters, builds every value the
 //! sessions take from its own types (a folder only after the policy of paths), and answers without a path. No
-//! server command, ever.
+//! server command, ever. At `allow` the page may also ask about a path it read in a session's output and open what
+//! the person clicked there (`resolve_path`, `open_path`; an address with `open_address` at `watch` too, as a click
+//! on a link in other terminals): the companion takes the text apart
+//! (`terminal::paths`), finds the path itself and hands it to the editor, the file manager, the system's default
+//! program or browser (`sys::Opener`) — never a shell.
 
 use super::{Call, invalid_field, params, to_value};
+use crate::open_files::{Counted, FileEntry, Target, read_text_bytes};
 use crate::policy::paths::{self, not_found};
+use crate::policy::places::{self, Decision, Entry, Facts, Place};
+use crate::state::lock;
+use crate::sys::Unavailable;
+use crate::terminal::paths as links;
 use crate::terminal::pty::PtyStage;
 use crate::terminal::shell::Background;
 use crate::terminal::switch::SetBy;
@@ -14,13 +23,17 @@ use devtab_companion_api::admin::TerminalPosition;
 use devtab_companion_api::base64;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{
-    AttachEndReason, Empty, NoParams, SessionOrigin, SessionState, TerminalAckParams,
-    TerminalAttachEnd, TerminalAttachParams, TerminalAttachPart, TerminalBackground,
-    TerminalEndParams, TerminalInputParams, TerminalOpenParams, TerminalOpened,
-    TerminalPositionSet, TerminalResizeParams, TerminalResized, TerminalSession,
-    TerminalSessionEnded, TerminalSetPositionParams, TerminalStart, TerminalState,
+    AttachEndReason, Empty, FileMode, NoParams, OpenedVia, SessionOrigin, SessionState,
+    TerminalAckParams, TerminalAddressOpened, TerminalAttachEnd, TerminalAttachParams,
+    TerminalAttachPart, TerminalBackground, TerminalEndParams, TerminalInputParams,
+    TerminalOpenAction, TerminalOpenAddressParams, TerminalOpenParams, TerminalOpenPathParams,
+    TerminalOpened, TerminalPathFound, TerminalPathKind, TerminalPathMissing,
+    TerminalPathMissingReason, TerminalPathOpened, TerminalPathPlace, TerminalPathResolved,
+    TerminalPositionSet, TerminalResizeParams, TerminalResized, TerminalResolvePathParams,
+    TerminalSession, TerminalSessionEnded, TerminalSetPositionParams, TerminalStart, TerminalState,
 };
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
@@ -366,4 +379,295 @@ pub fn end(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let ended = call.sup.terminals.end(&p.session).map_err(term_error)?;
     call.journal_detail(json!({"session": p.session, "ended": ended}));
     to_value(&TerminalSessionEnded { ended })
+}
+
+/// The one answer of `terminal.openPath` for a path that is not there and for one not opened that way (a secret
+/// place, a file that runs by itself): the page cannot tell them apart.
+fn no_such_path() -> ErrorBody {
+    ErrorBody::new(ErrorCode::NotFound, "no such file or folder")
+}
+
+/// A path read in a session's output that is there.
+struct Located {
+    /// As the text named it, joined to its folder (not canonical): the place of an opening is judged on both.
+    given: PathBuf,
+    canonical: PathBuf,
+    kind: TerminalPathKind,
+    /// From 1, as the text named them.
+    line: Option<u32>,
+    column: Option<u32>,
+    /// The added project holding it and the path inside; `None` outside them, inside `.git`, or for a path not
+    /// written in UTF-8.
+    place: Option<TerminalPathPlace>,
+}
+
+/// The text the page read in a session's output, taken apart and looked up on disk (`terminal.resolvePath`, and
+/// again for `terminal.openPath`: the companion does not take the page's word for it). `session-gone` when there
+/// is no such session; a text out of the rules is `invalid-params` (`text`).
+fn locate(
+    call: &Call,
+    session: &str,
+    text: &str,
+) -> Result<Result<Located, TerminalPathMissingReason>, ErrorBody> {
+    let sup = &call.sup;
+    if !links::text_allowed(text, sup.limits.max_terminal_path_chars) {
+        return Err(invalid_field(
+            "text",
+            "text is 1 to limits.maxTerminalPathChars characters, no control character",
+        ));
+    }
+    let folder = sup.terminals.folder_of(session).map_err(term_error)?;
+    let Some(parsed) = links::parse_path_text(text) else {
+        return Ok(Err(TerminalPathMissingReason::Missing));
+    };
+    let home = sup.terminals.home();
+    let Some(given) = links::locate(&parsed.path, &home, folder.as_deref()) else {
+        return Ok(Err(TerminalPathMissingReason::NoDirectory));
+    };
+    let Ok(canonical) = devtab_companion_api::platform::canonicalize(&given) else {
+        return Ok(Err(TerminalPathMissingReason::Missing));
+    };
+    let kind = match std::fs::symlink_metadata(&canonical) {
+        Ok(m) if m.is_file() => TerminalPathKind::File,
+        Ok(m) if m.is_dir() => TerminalPathKind::Folder,
+        // A device, a socket, a pipe: none of these is opened or shown.
+        _ => return Ok(Err(TerminalPathMissingReason::Missing)),
+    };
+    let place = project_place(call, &canonical);
+    Ok(Ok(Located {
+        given,
+        canonical,
+        kind,
+        line: parsed.line,
+        column: parsed.column,
+        place,
+    }))
+}
+
+/// The added project whose root holds `canonical` (the deepest one) and the path inside it, by the companion's
+/// path rules: nothing inside `.git`, nothing not written in UTF-8.
+fn project_place(call: &Call, canonical: &Path) -> Option<TerminalPathPlace> {
+    let (project, root) = {
+        let config = lock(&call.sup.config);
+        config
+            .projects
+            .iter()
+            .filter(|p| canonical.starts_with(&p.root))
+            .max_by_key(|p| p.root.components().count())
+            .map(|p| (p.id.clone(), p.root.clone()))?
+    };
+    let inner = canonical.strip_prefix(&root).ok()?;
+    if paths::has_git_segment(inner) {
+        return None;
+    }
+    let path = paths::rel_text(inner)?;
+    Some(TerminalPathPlace { project, path })
+}
+
+/// `terminal.resolvePath`: whether a path the page read in a session's output is there, a file or a folder, and
+/// where among the added projects. Never an absolute path. No journal line when it answers (there are many).
+pub fn resolve_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalResolvePathParams = params(raw)?;
+    let answer = match locate(call, &p.session, &p.text)? {
+        Ok(found) => TerminalPathResolved::Found(TerminalPathFound {
+            found: true,
+            kind: found.kind,
+            line: found.line,
+            column: found.column,
+            place: found.place,
+        }),
+        Err(reason) => TerminalPathResolved::Missing(TerminalPathMissing {
+            found: false,
+            reason,
+        }),
+    };
+    call.journal_skip();
+    to_value(&answer)
+}
+
+/// A count of `limits.opensPerTenSeconds` for a click in a terminal's output that does not wait for a page.
+fn count_click(call: &Call) -> Result<(), ErrorBody> {
+    let sup = &call.sup;
+    sup.room_for_an_opening(sup.clock.now_ms(), Counted::TerminalPage, false)
+}
+
+/// `reveal-unavailable`, `browser-unavailable`, `open-unavailable`, with the reason the system gave.
+fn unavailable(code: ErrorCode, why: Unavailable) -> ErrorBody {
+    let (reason, message) = match (code, why) {
+        (ErrorCode::RevealUnavailable, Unavailable::NoOpener | Unavailable::NoAssociation) => (
+            "no-file-manager",
+            "there is no file manager to show it in (on Linux: no xdg-open, or no graphical session)",
+        ),
+        (ErrorCode::RevealUnavailable, Unavailable::Failed) => {
+            ("failed", "the file manager could not be started")
+        }
+        (ErrorCode::BrowserUnavailable, Unavailable::NoOpener | Unavailable::NoAssociation) => (
+            "no-opener",
+            "there is nothing to open the address with (on Linux: no xdg-open, or no graphical session)",
+        ),
+        (ErrorCode::BrowserUnavailable, Unavailable::Failed) => {
+            ("failed", "the system's browser could not be started")
+        }
+        (_, Unavailable::NoOpener) => (
+            "no-opener",
+            "there is nothing to open the file with (on Linux: no xdg-open, or no graphical session)",
+        ),
+        (_, Unavailable::NoAssociation) => (
+            "no-association",
+            "the system has no program for this type of file",
+        ),
+        (_, Unavailable::Failed) => ("failed", "the system's program could not be started"),
+    };
+    ErrorBody::new(code, message).with_data(json!({ "reason": reason }))
+}
+
+/// The file an `editor` click opens outside the added projects (and inside a project's `.git`), by the rules of
+/// links: never a secret place or a file that runs by itself (`not-found`, as for a missing file); a file already
+/// open as it is; else a text file read-only, `via: terminal-page`. The checks come first; the open file is added
+/// (or renewed) only once the opening is allowed.
+fn outside_target<'a>(
+    call: &'a Call,
+    found: &Located,
+) -> Result<Box<dyn FnOnce() -> Result<Target, ErrorBody> + 'a>, ErrorBody> {
+    let sup = &call.sup;
+    let any = Facts {
+        local: true,
+        utf8: true,
+        writable: true,
+        requested_read: false,
+    };
+    let place = sup.place_for_page(&found.canonical, &found.given);
+    let Decision::Open { mode, .. } = places::decide(Entry::Link, place, FileMode::Edit, &any)
+    else {
+        return Err(no_such_path());
+    };
+    sup.prune_open_files();
+    if let Some(entry) = sup.open_files.at(&found.canonical) {
+        return Ok(Box::new(move || Ok(Target::File(entry.id))));
+    }
+    read_text_bytes(
+        &found.canonical,
+        sup.limits.max_text_bytes,
+        sup.limits.binary_sniff_bytes,
+    )
+    .map_err(|e| match e.code {
+        ErrorCode::TooLarge | ErrorCode::Binary => e,
+        _ => no_such_path(),
+    })?;
+    let meta = std::fs::symlink_metadata(&found.canonical)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .ok_or_else(no_such_path)?;
+    let id = crate::sys::file_id(&found.canonical, &meta);
+    let path = found.canonical.clone();
+    Ok(Box::new(move || {
+        let entry = sup.keep_open_file(FileEntry {
+            id: String::new(),
+            path,
+            dev: id.0,
+            ino: id.1,
+            mode,
+            reason: None,
+            secret: false,
+            executes: false,
+            via: OpenedVia::TerminalPage,
+            opened_ms: sup.clock.now_ms(),
+        })?;
+        Ok(Target::File(entry.id))
+    }))
+}
+
+/// `terminal.openPath`: what the person clicked in a session's output, resolved again: a file opens in the page's
+/// editor (an added project's as its file, another read-only), is shown in the file manager, or is handed to the
+/// system's default program; a folder is always shown in the file manager.
+pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalOpenPathParams =
+        params_with_choices(raw, &[("action", &["editor", "reveal", "system"], false)])?;
+    let sup = &call.sup;
+    let found = locate(call, &p.session, &p.text)?.map_err(|_| no_such_path())?;
+    let in_project = found.place.is_some();
+    let action = match (found.kind, p.action) {
+        (TerminalPathKind::Folder, _) | (_, TerminalOpenAction::Reveal) => {
+            TerminalOpenAction::Reveal
+        }
+        (TerminalPathKind::File, action) => action,
+    };
+    let opened = match action {
+        TerminalOpenAction::Reveal => {
+            count_click(call)?;
+            sup.opener()
+                .reveal(&found.canonical)
+                .map_err(|why| unavailable(ErrorCode::RevealUnavailable, why))?;
+            TerminalPathOpened::Reveal
+        }
+        TerminalOpenAction::System => {
+            // The two refusals the companion has for an opening not by the person, in a project as outside.
+            if sup.place_for_page(&found.canonical, &found.given) != Place::Plain {
+                return Err(no_such_path());
+            }
+            count_click(call)?;
+            sup.opener()
+                .open_file(&found.canonical)
+                .map_err(|why| unavailable(ErrorCode::OpenUnavailable, why))?;
+            TerminalPathOpened::System
+        }
+        TerminalOpenAction::Editor => {
+            let (line, column) = (found.line.map(|l| l - 1), found.column.map(|c| c - 1));
+            let origin = call.conn.origin();
+            let token = if let Some(place) = &found.place {
+                let target = Target::Project {
+                    id: place.project.clone(),
+                    rel: place.path.clone(),
+                };
+                sup.open_for_page(move || Ok(target), line, column, origin.as_deref())?
+            } else {
+                let target = outside_target(call, &found)?;
+                sup.open_for_page(target, line, column, origin.as_deref())?
+            };
+            TerminalPathOpened::Editor { token }
+        }
+    };
+    if let Some(place) = &found.place {
+        call.journal_project(&place.project);
+    }
+    let (action, kind) = (
+        match action {
+            TerminalOpenAction::Editor => "editor",
+            TerminalOpenAction::Reveal => "reveal",
+            TerminalOpenAction::System => "system",
+        },
+        match found.kind {
+            TerminalPathKind::File => "file",
+            TerminalPathKind::Folder => "folder",
+        },
+    );
+    call.journal_detail(json!({
+        "session": p.session,
+        "action": action,
+        "kind": kind,
+        "inProject": in_project,
+    }));
+    to_value(&opened)
+}
+
+/// `terminal.openAddress`: an `http` or `https` address the person clicked, opened in the system's default browser
+/// (the page opens a Chrome tab itself); at `watch` too (scope `terminal-watch`). The journal has its scheme, never the address or its host.
+pub fn open_address(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalOpenAddressParams = params(raw)?;
+    let sup = &call.sup;
+    let scheme = links::address_scheme(&p.url, sup.limits.max_terminal_address_chars).ok_or_else(
+        || {
+            invalid_field(
+                "url",
+                "url is an http or https address with a host: 1 to limits.maxTerminalAddressChars characters, no \
+                 control character and no space",
+            )
+        },
+    )?;
+    count_click(call)?;
+    sup.opener()
+        .open_address(&p.url)
+        .map_err(|why| unavailable(ErrorCode::BrowserUnavailable, why))?;
+    call.journal_detail(json!({ "scheme": scheme }));
+    to_value(&TerminalAddressOpened { opened: true })
 }

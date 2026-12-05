@@ -1,0 +1,87 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "terminal.resolvePath",
+      "params": {
+        "session": "t_<ID>",
+        "text": "<HOME>/repo/src/app.txt:12:5"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "column": 5,
+        "found": true,
+        "kind": "file",
+        "line": 12,
+        "place": {
+          "path": "src/app.txt",
+          "project": "p_abcdefgh23"
+        }
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "terminal.resolvePath",
+      "params": {
+        "session": "t_<ID>",
+        "text": "~/notes"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "column": null,
+        "found": true,
+        "kind": "folder",
+        "line": null,
+        "place": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "terminal.resolvePath",
+      "params": {
+        "session": "t_<ID>",
+        "text": "~/none.txt"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "found": false,
+        "reason": "missing"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "terminal.resolvePath",
+      "params": {
+        "session": "t_<ID>",
+        "text": "src/app.txt"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "found": false,
+        "reason": "no-directory"
+      },
+      "type": "result"
+    }
+  }
+]

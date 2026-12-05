@@ -367,12 +367,16 @@ fn cancel(sup: &Arc<Supervisor>, conn: &Conn, id: u64) {
 }
 
 /// A token of the call's budget: completion has one of its own, so that a person typing never starves the page's
-/// reads, nor they the editor; so has the terminal. Then, for a terminal method, the terminal's rule.
+/// reads, nor they the editor; so has the terminal, and the question whether a path in its output is there one more
+/// on top. Then, for a terminal method, the terminal's rule.
 fn admit(sup: &Supervisor, conn: &Conn, rule: &MethodRule) -> Result<(), ErrorBody> {
     if allowlist::completion(rule.name) {
         sup.completions.take()?;
     } else if allowlist::terminal_budget(rule.name) {
         sup.terminal_calls.take()?;
+        if allowlist::resolve_budget(rule.name) {
+            sup.terminal_resolves.take()?;
+        }
     } else {
         sup.reads.take()?;
     }

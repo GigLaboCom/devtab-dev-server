@@ -733,3 +733,16 @@
   terminal on both its input and its output, `devtab run` answers a program's request for the cursor's position itself
   and takes it out of the output: on Windows a `devtab run` without a console started nothing. The exit code the page
   gets is whole (on Windows above 2147483647).
+- **Links in the terminal's output.** API (additive, announced in `welcome`): methods `terminal.resolvePath` (whether a
+  path the page read in a session's output is there, a file or a folder, the line and column, the added project and
+  the path inside it; never an absolute path), `terminal.openPath` (`editor`: a project's file, or another file
+  read-only with `via: terminal-page`, as a token for the page that asked; `reveal`: the system's file manager;
+  `system`: the system's default program for the file's type) and `terminal.openAddress` (an `http` or `https`
+  address in the system's default browser; at `watch` too, as a click on a link in other terminals, scope
+  `terminal-watch`), the others at `allow` only; limits `maxTerminalPathChars` (1024),
+  `terminalResolvesPerSecond` (20), `maxTerminalAddressChars` (2048); errors `reveal-unavailable`,
+  `browser-unavailable`, `open-unavailable`; `openFile.list.via` adds `terminal-page`. A secret place or a file that
+  runs by itself is not opened (`not-found`); openings count against `opensPerTenSeconds` apart from the person's and
+  the links'. The programs started: `open` (macOS), `xdg-open` (Linux), `explorer.exe` and `ShellExecuteW` (Windows) —
+  one argument, never a shell; `open` and `xdg-open` are waited for (`xdg-open` up to ten seconds), and `xdg-open`'s
+  exit 3 is `no-association`, as `SE_ERR_NOASSOC` is on Windows.

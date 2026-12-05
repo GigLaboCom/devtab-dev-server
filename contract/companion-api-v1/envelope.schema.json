@@ -418,6 +418,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxTerminalAddressChars": {
+            "description": "Longest address of `terminal.openAddress`, in characters (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxTerminalColumns": {
             "description": "Most columns of a terminal session (`invalid-params` above it).",
             "format": "uint64",
@@ -426,6 +432,12 @@
           },
           "maxTerminalInputBytes": {
             "description": "Most bytes of one `terminal.input`, after base64 is decoded (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalPathChars": {
+            "description": "Longest text of `terminal.resolvePath` and `terminal.openPath`, in characters (`invalid-params` above it): a\nlonger text in a terminal's output is not a link.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -550,6 +562,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "terminalResolvesPerSecond": {
+            "description": "Calls of `terminal.resolvePath` per second, for the whole supervisor (`rate-limited` above it). Counted on top\nof `terminalCallsPerSecond`: the page asks only when the pointer rests on a path with the gesture's key held.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "terminalRingBytes": {
             "description": "The output a terminal session keeps for an attachment, in bytes: the last ones (`terminal.attach` from an\nolder offset starts at the oldest kept, `truncated`).",
             "format": "uint64",
@@ -611,8 +629,10 @@
           "maxSegmentBytes",
           "maxSymbolItems",
           "maxSymbolNameChars",
+          "maxTerminalAddressChars",
           "maxTerminalColumns",
           "maxTerminalInputBytes",
+          "maxTerminalPathChars",
           "maxTerminalRows",
           "maxTerminalSessions",
           "maxTerminalViewers",
@@ -633,6 +653,7 @@
           "terminalCallsPerSecond",
           "terminalCreditBytes",
           "terminalFrameBytes",
+          "terminalResolvesPerSecond",
           "terminalRingBytes",
           "writesPerSecond"
         ],
@@ -957,6 +978,21 @@
           {
             "const": "pty-failed",
             "description": "The pseudo-terminal could not be opened (`open`) or the shell could not start (`spawn`).",
+            "type": "string"
+          },
+          {
+            "const": "reveal-unavailable",
+            "description": "`terminal.openPath` could not show the path in the system's file manager: `reason` is `no-file-manager` (none found: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).",
+            "type": "string"
+          },
+          {
+            "const": "browser-unavailable",
+            "description": "`terminal.openAddress` could not open the address in the system's default browser: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).",
+            "type": "string"
+          },
+          {
+            "const": "open-unavailable",
+            "description": "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type: on Windows, and on Linux when `xdg-open` has no way to open it) or `failed` (it did not start, or said it failed).",
             "type": "string"
           },
           {

@@ -2359,6 +2359,9 @@ pub enum OpenedVia {
     /// A link of the companion's URL scheme (`devtab://file/…`) the person confirmed in the companion's window:
     /// always read-only (a link to a file of an added project opens as that project's file instead).
     Link,
+    /// A path the person clicked in the output of a terminal of the page (`terminal.openPath`): always read-only (a
+    /// file of an added project opens as that project's file instead).
+    TerminalPage,
 }
 
 /// `page.activity` parameters: whether the page is visible and when it last got the focus. The companion sends
@@ -2913,4 +2916,142 @@ pub struct TerminalPositionSet {
     pub changed: bool,
     /// Sessions the move ended (`off` ends the page's sessions).
     pub ended: u32,
+}
+
+// The links in a terminal's output (step 21): the page reads a path or an address on the screen; the companion
+// checks the path in its own folders and opens what the person clicked. No answer carries an absolute path.
+
+/// `terminal.resolvePath` parameters: a session and the text the page read under the pointer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalResolvePathParams {
+    pub session: String,
+    /// 1 to `limits.maxTerminalPathChars` characters, no control character: an absolute path, `~/…` (the home folder
+    /// of the companion's sessions) or a path relative to the folder of the program in front of the session; after
+    /// it a line and column may follow — `:12`, `:12:5`, `(12)`, `(12,5)`, counted from 1.
+    #[schemars(length(min = 1))]
+    pub text: String,
+}
+
+/// What a path names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPathKind {
+    File,
+    Folder,
+}
+
+/// Where a path is: an added project and the path inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalPathPlace {
+    pub project: ProjectId,
+    /// The path inside the project (`""` for its root).
+    pub path: RelPath,
+}
+
+/// `terminal.resolvePath`: whether the path is there. Never an absolute path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum TerminalPathResolved {
+    Found(TerminalPathFound),
+    Missing(TerminalPathMissing),
+}
+
+/// A path that is there: a file or a folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalPathFound {
+    /// Always true.
+    #[schemars(extend("const" = true))]
+    pub found: bool,
+    pub kind: TerminalPathKind,
+    /// The line the text named, counted from 1.
+    pub line: Option<u32>,
+    /// The column the text named, counted from 1.
+    pub column: Option<u32>,
+    /// The added project the path is in, and the path inside it; null outside the projects and inside `.git`.
+    pub place: Option<TerminalPathPlace>,
+}
+
+/// A path that is not there, or cannot be told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalPathMissing {
+    /// Always false.
+    #[schemars(extend("const" = false))]
+    pub found: bool,
+    pub reason: TerminalPathMissingReason,
+}
+
+/// Why a path was not found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPathMissingReason {
+    /// No file or folder there (a device or a socket counts as none).
+    Missing,
+    /// A relative path, and the companion cannot tell the folder it starts in: the session is the person's (`devtab
+    /// run`), or the folder of its program in front cannot be read.
+    NoDirectory,
+}
+
+/// What `terminal.openPath` does with a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalOpenAction {
+    /// A file opens in the page's editor: a file of an added project as that project's file, another one read-only.
+    /// A folder is shown as with `reveal`.
+    Editor,
+    /// The path is shown in the system's file manager.
+    Reveal,
+    /// A file is handed to the system's default program for its type: what runs is the system's choice. A folder is
+    /// shown as with `reveal`.
+    System,
+}
+
+/// `terminal.openPath` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalOpenPathParams {
+    pub session: String,
+    /// As `terminal.resolvePath`'s: the path is resolved again.
+    #[schemars(length(min = 1))]
+    pub text: String,
+    pub action: TerminalOpenAction,
+}
+
+/// `terminal.openPath`: what was done.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "opened", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum TerminalPathOpened {
+    /// An opening waits for a page of this connection's extension: `openFile.claim` takes it once, within
+    /// `limits.openTokenMs` (`#/projects/open/<token>`). No `open.requested` is sent and no browser is started.
+    Editor {
+        /// 32 lowercase hexadecimal characters.
+        #[schemars(regex(pattern = r"^[0-9a-f]{32}$"))]
+        token: String,
+    },
+    /// The system's file manager was started on it.
+    Reveal,
+    /// The file was handed to the system's default program for its type.
+    System,
+}
+
+/// `terminal.openAddress` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalOpenAddressParams {
+    /// An `http` or `https` address with a host: 1 to `limits.maxTerminalAddressChars` characters, no control
+    /// character and no space.
+    #[schemars(length(min = 1))]
+    pub url: String,
+}
+
+/// `terminal.openAddress`: the system's default browser was given the address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalAddressOpened {
+    /// Always true.
+    #[schemars(extend("const" = true))]
+    pub opened: bool,
 }

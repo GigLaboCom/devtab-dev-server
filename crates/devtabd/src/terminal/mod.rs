@@ -14,6 +14,7 @@
 
 pub mod attach;
 pub mod coalesce;
+pub mod paths;
 pub mod policy;
 pub mod pty;
 pub mod ring;
@@ -698,6 +699,25 @@ impl Terminals {
             });
         }
         u32::try_from(ended.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The home folder of the sessions' start environment: where `~/…` of a link in their output points.
+    pub fn home(&self) -> PathBuf {
+        lock(&self.inner.launch).home()
+    }
+
+    /// Where a relative path in a session's output starts: the folder of the program in front of it now (else of its
+    /// own program), as for a start `like` it. `Ok(None)` when that cannot be told — a person's session (its PTY is in
+    /// `devtab run`), an exited one, a folder the system does not give; `SessionGone` when there is no such session.
+    pub fn folder_of(&self, session: &str) -> Result<Option<PathBuf>, TermError> {
+        let mut reg = lock(&self.inner.registry);
+        self.inner.prune(&mut reg);
+        let s = find(&reg, session).ok_or_else(|| TermError::SessionGone(session.to_owned()))?;
+        drop(reg);
+        if lock(&s.state).life != Life::Running {
+            return Ok(None);
+        }
+        Ok(front_cwd(&s))
     }
 
     /// Every session, by start and id.
