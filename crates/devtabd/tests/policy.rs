@@ -9548,7 +9548,9 @@ mod terminal {
         assert!(!h.journal().join("\n").contains(&id), "no id journaled");
     }
 
-    /// A file named like a shell, executable, which nothing runs: the fake PTYs only record the request.
+    /// A file named like a shell, executable, which nothing runs: the fake PTYs only record the request. On Windows
+    /// the shell is the server's choice, never `SHELL` (below, `shell_marks_on_windows_…`).
+    #[cfg(unix)]
     fn shell_named(h: &Harness, name: &str) -> std::path::PathBuf {
         let dir = h.home().parent().unwrap().join("shells");
         std::fs::create_dir_all(&dir).unwrap();
@@ -9562,6 +9564,7 @@ mod terminal {
         path
     }
 
+    #[cfg(unix)]
     fn with_shell(h: &Harness, shell: &std::path::Path, extra: &[(&str, &str)]) {
         let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
             ("HOME".into(), h.home().into_os_string()),
@@ -9581,6 +9584,7 @@ mod terminal {
         h.result("terminal.open", params)
     }
 
+    #[cfg(unix)]
     fn var(request: &devtabd::terminal::pty::PtyRequest, name: &str) -> Option<String> {
         request
             .env
@@ -9591,6 +9595,7 @@ mod terminal {
     }
 
     /// Every file of the person's home folder with its bytes (the companion's state folder, which is in it, left out).
+    #[cfg(unix)]
     fn person_files(h: &Harness) -> Vec<(std::path::PathBuf, Vec<u8>)> {
         let mut out = Vec::new();
         let mut folders = vec![h.home()];
@@ -9611,6 +9616,7 @@ mod terminal {
         out
     }
 
+    #[cfg(unix)]
     #[test]
     fn shell_marks_for_zsh_and_bash_are_the_companion_s_files_only() {
         let (h, host) = harness("term-marks");
@@ -9676,6 +9682,7 @@ mod terminal {
         assert_eq!(lines.len(), 4);
     }
 
+    #[cfg(unix)]
     #[test]
     fn shell_marks_off_or_unsupported_leave_the_shell_as_it_was() {
         let (h, host) = harness("term-marks-off");
@@ -9710,6 +9717,7 @@ mod terminal {
         assert_eq!(marks, ["unsupported", "off", "off", "off"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn shell_marks_the_companion_cannot_write_are_off() {
         let (h, host) = harness("term-marks-blocked");
@@ -9721,5 +9729,30 @@ mod terminal {
         let request = host.last().unwrap().request.clone();
         assert_eq!(request.args, ["-l"]);
         assert_eq!(var(&request, "ENV"), None);
+    }
+
+    /// On Windows the shell is the server's choice: PowerShell reads the companion's script after the person's
+    /// profile; cmd has no way.
+    #[cfg(windows)]
+    #[test]
+    fn shell_marks_on_windows_are_powershell_s_or_unsupported() {
+        let (h, host) = harness("term-marks-windows");
+        set(&h, TerminalPosition::Allow);
+        let r = marked(&h, Some(true));
+        let request = host.last().unwrap().request.clone();
+        let name = devtabd::terminal::shell::shell_name(&request.program);
+        if name.eq_ignore_ascii_case("pwsh") || name.eq_ignore_ascii_case("powershell") {
+            assert_eq!(r["marks"], "on");
+            let script = h.sup.layout.shell().join("pwsh").join("devtab.ps1");
+            assert!(script.is_file());
+            assert_eq!(request.args[..3], ["-NoLogo", "-NoExit", "-Command"]);
+            assert_eq!(
+                request.args[3],
+                format!(". '{}'", script.to_string_lossy().replace('\'', "''")).as_str()
+            );
+        } else {
+            assert_eq!(r["marks"], "unsupported", "{name}");
+            assert!(!h.sup.layout.shell().exists());
+        }
     }
 }
