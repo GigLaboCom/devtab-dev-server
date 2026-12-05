@@ -62,7 +62,7 @@
       "error": {
         "code": "branch-unavailable",
         "data": {
-          "command": "cd ~/fx/repo && git switch nope",
+          "command": "git -C ~/fx/repo switch nope",
           "reason": "not-found"
         },
         "message": "there is no such branch or commit; read the branches again"
@@ -85,7 +85,7 @@
       "error": {
         "code": "branch-unavailable",
         "data": {
-          "command": "cd ~/fx/repo && git switch mode-a",
+          "command": "git -C ~/fx/repo switch mode-a",
           "outside": 0,
           "paths": [
             "modes/a.txt"
@@ -194,7 +194,7 @@
         "behind": 0,
         "branch": "mode-b",
         "changes": {
-          "command": "cd ~/fx/repo && git status",
+          "command": "git -C ~/fx/repo status",
           "conflicts": [
             "modes/a.txt",
             "modes/new.txt"

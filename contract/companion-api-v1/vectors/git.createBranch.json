@@ -37,7 +37,7 @@
       "error": {
         "code": "branch-unavailable",
         "data": {
-          "command": "cd ~/fx/repo && git branch origin/main HEAD",
+          "command": "git -C ~/fx/repo branch origin/main HEAD",
           "reason": "remote-name"
         },
         "message": "a remote's branch has that name, which would make the name ambiguous; choose another name"

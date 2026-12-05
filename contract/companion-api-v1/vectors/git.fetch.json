@@ -57,7 +57,7 @@
       "error": {
         "code": "fetch-unavailable",
         "data": {
-          "command": "cd ~/fx/repo && git remote -v",
+          "command": "git -C ~/fx/repo remote -v",
           "reason": "no-remote",
           "remote": "nope"
         },

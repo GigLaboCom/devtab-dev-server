@@ -283,11 +283,9 @@ fn a_branch_is_made_switched_to_renamed_deleted_and_made_again() {
     let (r, data) = reason(delete(&h, "feature/nav", false));
     assert_eq!(r, "branch-unavailable:not-merged");
     assert_eq!(data["commits"], 1);
-    assert!(
-        data["command"]
-            .as_str()
-            .unwrap()
-            .ends_with("&& git branch -D feature/nav"),
+    assert_eq!(
+        data["command"],
+        h.git_command(&h.root, "branch -D feature/nav"),
         "{data}"
     );
     assert_eq!(rev(&h.root, "refs/heads/feature/nav").unwrap(), tip);
@@ -403,11 +401,10 @@ fn a_switch_refuses_what_it_would_overwrite_with_nothing_changed() {
         ["build/out.txt", "gone.txt", "src/app.txt", "src/new.txt"]
     );
     assert_eq!(data["outside"], 0);
-    assert!(
-        data["command"]
-            .as_str()
-            .unwrap()
-            .ends_with("&& git switch edit")
+    assert_eq!(
+        data["command"],
+        h.git_command(&h.root, "switch edit"),
+        "{data}"
     );
     assert_eq!(current(&h.root), "main");
     assert_eq!(rev(&h.root, "HEAD").unwrap(), head);
@@ -582,11 +579,9 @@ fn a_remote_branch_is_checked_out_through_a_local_branch_that_tracks_it() {
     git_ok(&h.root, &["branch", "taken"]);
     let (r, data) = reason(call(&h, "git.checkout", p("origin/taken", None)));
     assert_eq!(r, "branch-unavailable:exists");
-    assert!(
-        data["command"]
-            .as_str()
-            .unwrap()
-            .ends_with("&& git switch --track -c taken origin/taken"),
+    assert_eq!(
+        data["command"],
+        h.git_command(&h.root, "switch --track -c taken origin/taken"),
         "{data}"
     );
     // Unknown remote branch; the main branch is already checked out, tracking origin/main.
@@ -1018,11 +1013,9 @@ fn smart_checkout_that_cannot_put_everything_back_keeps_the_stash_and_names_the_
         "{changes}"
     );
     assert_eq!(changes["conflictsOutside"], 0);
-    assert!(
-        changes["command"]
-            .as_str()
-            .unwrap()
-            .ends_with("&& git status"),
+    assert_eq!(
+        changes["command"],
+        h.git_command(&h.root, "status"),
         "{changes}"
     );
     // The stash stays, the newest one, with what did not come back.

@@ -261,10 +261,10 @@ fn a_fetch_goes_only_where_a_push_may_and_says_what_came() {
     let (r, data) = reason(fetch(&h));
     assert_eq!(r, "fetch-unavailable:not-allowed");
     assert_eq!(data["remote"], "origin");
-    let command = data["command"].as_str().unwrap();
-    assert!(
-        command.ends_with("&& devtab push-allow origin"),
-        "{command}"
+    assert_eq!(
+        data["command"],
+        h.devtab_command(&h.root, "push-allow origin"),
+        "{data}"
     );
     assert!(!h.root.join(".git/FETCH_HEAD").exists());
     assert_eq!(allow(&h), "ok");
@@ -343,11 +343,10 @@ fn a_fetch_from_another_address_than_the_push_one_is_refused() {
     assert_eq!(allow(&h), "ok");
     let (r, data) = reason(fetch(&h));
     assert_eq!(r, "fetch-unavailable:address");
-    assert!(
-        data["command"]
-            .as_str()
-            .unwrap()
-            .ends_with("&& git fetch origin")
+    assert_eq!(
+        data["command"],
+        h.git_command(&h.root, "fetch origin"),
+        "{data}"
     );
     assert!(!h.root.join(".git/FETCH_HEAD").exists());
     // No remote at all.
@@ -448,11 +447,10 @@ fn fetch_failures_are_one_phrase_with_the_fetch_for_a_terminal() {
         fake_ssh(&h, body);
         let (r, data) = reason(fetch(&h));
         assert_eq!(r, format!("fetch-failed:{want}"), "{data}");
-        assert!(
-            data["command"]
-                .as_str()
-                .unwrap()
-                .ends_with("&& git fetch origin")
+        assert_eq!(
+            data["command"],
+            h.git_command(&h.root, "fetch origin"),
+            "{data}"
         );
         let output = data["output"].as_str().unwrap();
         assert!(!output.contains("ssh-token"), "{output}");
@@ -595,11 +593,10 @@ fn a_pull_refuses_what_is_not_a_fast_forward_with_nothing_changed() {
     // No upstream yet.
     let (r, data) = reason(pull(&h));
     assert_eq!(r, "pull-unavailable:no-upstream");
-    assert!(
-        data["command"]
-            .as_str()
-            .unwrap()
-            .ends_with("&& git pull --ff-only")
+    assert_eq!(
+        data["command"],
+        h.git_command(&h.root, "pull --ff-only"),
+        "{data}"
     );
     let other = with_upstream(&h);
     assert_eq!(allow(&h), "ok");
@@ -635,7 +632,7 @@ fn a_pull_refuses_what_is_not_a_fast_forward_with_nothing_changed() {
     git_ok(&h.root, &["commit", "-q", "--allow-empty", "-m", "Mine"]);
     let (r, data) = reason(pull(&h));
     assert_eq!(r, "pull-unavailable:diverged");
-    assert!(data["command"].as_str().unwrap().ends_with("&& git pull"));
+    assert_eq!(data["command"], h.git_command(&h.root, "pull"), "{data}");
     git_ok(&h.root, &["reset", "-q", "--hard", &head]);
     // An operation in progress.
     std::fs::write(h.root.join(".git/MERGE_HEAD"), format!("{head}\n")).unwrap();
@@ -717,12 +714,20 @@ fn a_pull_in_a_project_inside_a_larger_repository_checks_the_projects_own_files(
     assert_eq!(r, "pull-unavailable:local-changes", "{data}");
     assert_eq!(data["paths"], json!(["build/notes.txt"]), "{data}");
     assert_eq!(data["outside"], 1, "{data}");
-    assert!(
-        data["command"]
-            .as_str()
-            .unwrap()
-            .ends_with("/docs && git pull --ff-only"),
+    // The project's own folder, `docs`, given to git with `-C`, as this system's shells take it.
+    assert_eq!(
+        data["command"],
+        h.git_command(&docs, "pull --ff-only"),
         "{data}"
+    );
+    let command = data["command"].as_str().unwrap();
+    assert!(command.starts_with("git -C "), "{command}");
+    #[cfg(unix)]
+    assert!(command.ends_with("/docs pull --ff-only"), "{command}");
+    #[cfg(windows)]
+    assert!(
+        command.ends_with("\\docs pull --ff-only") || command.ends_with("\\docs\" pull --ff-only"),
+        "{command}"
     );
     assert_eq!(rev(&top, "HEAD").unwrap(), head);
     assert_eq!(

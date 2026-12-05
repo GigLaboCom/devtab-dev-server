@@ -1065,8 +1065,7 @@ fn push_allow(
         }
         (name.to_owned(), push::urls_of(&git, name).map_err(failed)?)
     } else {
-        let folder = crate::changes::shell_word(&sup.display(&project.root));
-        match push::resolve(&git, &folder) {
+        match push::resolve(&git, &sup.in_folder(&project.root)) {
             Ok(t) => (t.remote, t.urls),
             Err(push::ResolveError::Api(e)) => {
                 return Err(ChangeError::Refused(format!(

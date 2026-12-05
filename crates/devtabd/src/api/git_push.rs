@@ -8,13 +8,13 @@
 
 use super::conn::Cancel;
 use super::{Call, invalid_field, params, to_value};
-use crate::changes::shell_word;
 use crate::confirm::render::{PushFacts, push_prompt};
 use crate::confirm::{Asked, Origin, Outcome, Request};
 use crate::git::push::{self, ResolveError, Target};
 use crate::git::redact::{self, redact};
 use crate::git::{Git, GitError, allow, outgoing};
 use crate::state::{ProjectCtx, lock};
+use devtab_companion_api::command::{Arg, InFolder};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{Outgoing, ProjectParams, PushOutput, PushParams, Pushed};
 use serde_json::{Value, json};
@@ -36,9 +36,17 @@ fn git_error(call: &Call, e: &GitError) -> ErrorBody {
     )
 }
 
-/// The project's folder as a word for a shell (`~/…`).
-fn folder(call: &Call, project: &ProjectCtx) -> String {
-    shell_word(&call.sup.display(&project.root))
+/// The commands for a terminal in the project's folder, in this system's form.
+fn folder(call: &Call, project: &ProjectCtx) -> InFolder {
+    call.sup.in_folder(&project.root)
+}
+
+/// The command as the messages name it; when it cannot be written for this system's shells, what it is.
+fn named(command: Option<&str>) -> String {
+    command.map_or_else(
+        || "`devtab push-allow <remote>` in the project's folder".to_owned(),
+        |c| format!("`{c}`"),
+    )
 }
 
 fn target(call: &Call, git: &Git, project: &ProjectCtx) -> Result<Target, ErrorBody> {
@@ -125,12 +133,13 @@ impl Streamer<'_> {
 }
 
 /// `confirmation-unavailable` for a first push without a window: the command that allows it from a terminal.
-fn no_window(command: &str, remote: &str) -> ErrorBody {
+fn no_window(command: Option<&str>, remote: &str) -> ErrorBody {
     ErrorBody::new(
         ErrorCode::ConfirmationUnavailable,
         format!(
             "the first push of this project to `{remote}` needs your permission, and the companion cannot show its \
-             window; run `{command}` in a terminal, then push again"
+             window; run {} in a terminal, then push again",
+            named(command)
         ),
     )
     .with_data(json!({"reason": "no-window", "command": command}))
@@ -140,12 +149,13 @@ fn no_window(command: &str, remote: &str) -> ErrorBody {
 /// invisible or bidirectional characters, §6.9): the same command as without a window — `devtab push-allow` in the
 /// project's folder, which prints the address with those characters written out — never a push to run instead,
 /// which would skip the person's look at the address.
-fn not_shown(why: &str, command: &str) -> ErrorBody {
+fn not_shown(why: &str, command: Option<&str>) -> ErrorBody {
     ErrorBody::new(
         ErrorCode::ConfirmationUnavailable,
         format!(
             "{why}, so the companion's window cannot show it plainly; check the address in a terminal (`git remote \
-             -v`) and, if it is yours, run `{command}` there, then push again"
+             -v`) and, if it is yours, run {} there, then push again",
+            named(command)
         ),
     )
     .with_data(json!({"reason": "not-shown", "command": command}))
@@ -162,14 +172,10 @@ fn permission(
     if allow::allowed(&lock(&sup.config), &project.id, t) {
         return Ok(());
     }
-    let command = format!(
-        "cd {} && devtab push-allow {}",
-        folder(call, project),
-        shell_word(&t.remote)
-    );
+    let command = folder(call, project).devtab(&[Arg::Word("push-allow"), Arg::Value(&t.remote)]);
     let confirmer = sup.browser_confirmer();
     if !confirmer.available() {
-        return Err(no_window(&command, &t.remote));
+        return Err(no_window(command.as_deref(), &t.remote));
     }
     sup.requests.page_allowed()?;
     let _busy = sup.requests.begin()?;
@@ -193,7 +199,8 @@ fn permission(
         target: t.target.clone(),
         commits,
     };
-    let prompt = push_prompt(Origin::Browser, &facts).map_err(|e| not_shown(e.0, &command))?;
+    let prompt =
+        push_prompt(Origin::Browser, &facts).map_err(|e| not_shown(e.0, command.as_deref()))?;
     let request = Request {
         origin: Origin::Browser,
         asked: Asked::Push,
@@ -222,7 +229,7 @@ fn permission(
             ErrorCode::Cancelled,
             "the push was cancelled before it started; nothing was pushed",
         )),
-        Outcome::Unavailable => Err(no_window(&command, &t.remote)),
+        Outcome::Unavailable => Err(no_window(command.as_deref(), &t.remote)),
     }
 }
 

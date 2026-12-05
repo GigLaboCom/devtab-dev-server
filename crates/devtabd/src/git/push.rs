@@ -20,6 +20,7 @@ use super::errors::{missing_tool, output_for_page};
 use super::redact::{Home, redact};
 use super::run::{Output, Stopped};
 use super::{Git, GitError};
+use devtab_companion_api::command::{Arg, InFolder};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use serde_json::json;
 use std::ffi::OsString;
@@ -78,33 +79,37 @@ pub(crate) fn plain_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
-/// The command for a terminal that pushes as the companion would (`git push [--set-upstream] <remote>
-/// <branch>[:<target>]`), in the project's folder (`folder`, already a shell word).
-pub fn terminal_command(folder: &str, t: &Target) -> String {
+/// The command for a terminal that pushes as the companion would (`git -C <folder> push [--set-upstream] <remote>
+/// <branch>[:<target>]`), in the project's folder; `None` when it cannot be written for this system's shells.
+pub fn terminal_command(folder: &InFolder, t: &Target) -> Option<String> {
     let spec = if t.target == t.branch {
-        crate::changes::shell_word(&t.branch)
+        t.branch.clone()
     } else {
-        crate::changes::shell_word(&format!("{}:{}", t.branch, t.target))
+        format!("{}:{}", t.branch, t.target)
     };
-    let upstream = if t.set_upstream {
-        " --set-upstream"
-    } else {
-        ""
-    };
-    format!(
-        "cd {folder} && git push{upstream} {} {spec}",
-        crate::changes::shell_word(&t.remote)
-    )
+    let mut args = vec![Arg::Word("push")];
+    if t.set_upstream {
+        args.push(Arg::Word("--set-upstream"));
+    }
+    args.extend([Arg::Value(&t.remote), Arg::Value(&spec)]);
+    folder.git(&args)
 }
 
-fn ambiguous(folder: &str, branch: &str, remotes: &[String], why: &str) -> ErrorBody {
+fn ambiguous(folder: &InFolder, branch: &str, remotes: &[String], why: &str) -> ErrorBody {
     let command = if remotes.is_empty() {
-        format!("cd {folder} && git remote add origin URL")
+        folder.git(&[
+            Arg::Word("remote"),
+            Arg::Word("add"),
+            Arg::Word("origin"),
+            Arg::Word("URL"),
+        ])
     } else {
-        format!(
-            "cd {folder} && git push --set-upstream REMOTE {}",
-            crate::changes::shell_word(branch)
-        )
+        folder.git(&[
+            Arg::Word("push"),
+            Arg::Word("--set-upstream"),
+            Arg::Word("REMOTE"),
+            Arg::Value(branch),
+        ])
     };
     ErrorBody::new(ErrorCode::PushRemoteAmbiguous, why.to_owned())
         .with_data(json!({"remotes": remotes, "command": command}))
@@ -117,10 +122,10 @@ fn detached() -> ErrorBody {
     )
 }
 
-/// Where a push of the current branch goes; `folder` (a shell word) for the commands of the errors.
+/// Where a push of the current branch goes; `folder` for the commands of the errors.
 // The rules of §6.9 in their order; split, they would hide it.
 #[allow(clippy::too_many_lines)]
-pub fn resolve(git: &Git, folder: &str) -> Result<Target, ResolveError> {
+pub fn resolve(git: &Git, folder: &InFolder) -> Result<Target, ResolveError> {
     let head_ref = git.guarded_output(&["symbolic-ref", "-q", "HEAD"], None, None)?;
     let head_ref = if head_ref.ok() {
         text(&head_ref.stdout)
@@ -415,8 +420,8 @@ pub struct Failure<'a> {
     pub target: &'a Target,
     /// Whether the repository has an executable `pre-push` hook.
     pub pre_push: bool,
-    /// The push to run in a terminal.
-    pub command: String,
+    /// The push to run in a terminal; `None` when it cannot be written for this system's shells.
+    pub command: Option<String>,
     /// When the environment was captured (for `hook-tool-missing`).
     pub captured_ms: Option<u64>,
     pub limit: u64,
@@ -552,7 +557,7 @@ mod tests {
             out: o,
             target: &target(false),
             pre_push,
-            command: "cd ~/r && git push origin main".into(),
+            command: Some("git -C ~/r push origin main".into()),
             captured_ms: None,
             limit: 64 * 1024,
             home: &Home::default(),
@@ -684,7 +689,7 @@ mod tests {
             ),
             false,
         );
-        assert_eq!(e.data.unwrap()["command"], "cd ~/r && git push origin main");
+        assert_eq!(e.data.unwrap()["command"], "git -C ~/r push origin main");
     }
 
     #[test]
@@ -709,9 +714,14 @@ mod tests {
         assert!(succeeded(&ok, &t));
         let mut other = t.clone();
         other.target = "dev".into();
+        let folder = InFolder::new(
+            devtab_companion_api::command::Form::Unix,
+            std::path::Path::new("/h"),
+            std::path::Path::new("/h/r"),
+        );
         assert_eq!(
-            terminal_command("~/r", &other),
-            "cd ~/r && git push --set-upstream origin main:dev"
+            terminal_command(&folder, &other).as_deref(),
+            Some("git -C ~/r push --set-upstream origin main:dev")
         );
     }
 }
