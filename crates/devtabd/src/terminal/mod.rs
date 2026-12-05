@@ -14,6 +14,8 @@
 
 pub mod attach;
 pub mod coalesce;
+pub mod image;
+pub mod images;
 pub mod paths;
 pub mod policy;
 pub mod pty;
