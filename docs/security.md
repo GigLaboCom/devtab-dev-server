@@ -693,6 +693,21 @@ its own on top of the terminal's budget. The journal has a line for each opening
 or a folder, whether it is in a project, and the project's id) and for an address its scheme only — never a path, an
 address or a host; a successful `terminal.resolvePath` leaves no line.
 
+**Images in the output.** At `allow` the page may also read the bytes of an image it opened from the terminal, up to
+5 MiB, read-only — no more than `cat` in its shell; never at `watch` (`terminal.readImage`, scope `terminal-input`).
+An image is a file whose first 64 bytes are PNG, JPEG, GIF, WebP, AVIF, BMP or ICO
+(`crates/devtabd/src/terminal/image.rs`) — never its name; an SVG is markup and opens as text, HEIC and TIFF are
+refused by name (`unsupported-image`). An `editor` click on one keeps it open for the extension of the connection
+that clicked (`terminal/images.rs`: in memory, the last 64, until the companion restarts; the id is `i_` and 10
+random base32 characters) under the rules of an editor opening — outside the projects never a secret place or a file
+that runs by itself, and the companion does not read even the first bytes of such a file — and counted with the
+terminal's other openings. Every `terminal.readImage` reads the file again: the id of another extension, a forgotten
+one and one never given answer the same `not-found`; the path must still be canonical (no folder on its way has
+become a symlink), its last name is opened without following a symlink, its place is judged again, and it must still
+be a regular file of at most 5 MiB whose first bytes are an image the page shows. The answer has the file's last
+name, never its folders; nothing is written, and a successful read leaves no journal line (opening one is journaled
+as `kind: image`, without a path).
+
 What a compromised page can do: at `allow`, everything the person can do in a shell, at any time, while the position
 is allow; an update of the extension with harmful code is code run on every computer with the companion allowing the
 terminal. At `watch`, read the output of every session and its last 4 MiB — what the person's `devtab run` prints,
@@ -854,7 +869,7 @@ registrations with Launch Services.
 - At `allow`, a compromised page can learn whether any path exists (`terminal.resolvePath`, 20 a second), open any
   file that is not a secret place or a file that runs by itself read-only, show any folder in the file manager, hand
   any such file — a script with its executable bit, a program — to the system's default program for its type, which
-  may run it. All of it is less than the shell it has at `allow`; nothing of it is possible at `watch` or `off`.
+  may run it, and read the bytes of any such file whose first bytes are an image, up to 5 MiB. All of it is less than the shell it has at `allow`; nothing of it is possible at `watch` or `off`.
 - At `watch` and `allow`, a compromised page can open any http(s) address in the system's browser (5 in ten seconds
   with the terminal's other openings), which can carry what the page read away — at `watch` the output of every
   session. The page can send what it reads anywhere itself; a click on a link opens it in other terminals too.

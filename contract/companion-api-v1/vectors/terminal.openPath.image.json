@@ -1,0 +1,45 @@
+[
+  {
+    "request": {
+      "id": 3,
+      "method": "terminal.openPath",
+      "params": {
+        "action": "editor",
+        "session": "t_<ID>",
+        "text": "~/pics/logo.png"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "image": "i_<ID>",
+        "opened": "image"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "terminal.openPath",
+      "params": {
+        "action": "editor",
+        "session": "t_<ID>",
+        "text": "~/pics/photo.heic"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "unsupported-image",
+        "data": {
+          "format": "heic"
+        },
+        "message": "Chrome does not show HEIC images"
+      },
+      "id": 4,
+      "type": "error"
+    }
+  }
+]

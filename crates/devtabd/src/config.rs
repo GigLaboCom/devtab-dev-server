@@ -548,6 +548,11 @@ pub fn new_terminal_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> 
     new_id("t_", taken)
 }
 
+/// A new id of an image opened from a terminal: `i_` and 10 base32 characters.
+pub fn new_image_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("i_", taken)
+}
+
 /// A new terminal attachment id: `a_` and 10 base32 characters.
 pub fn new_attachment_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("a_", taken)

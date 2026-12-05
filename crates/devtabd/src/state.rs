@@ -164,6 +164,8 @@ pub struct Supervisor {
     pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
     /// The terminal's sessions (`crate::terminal`): PTYs of the system, on the supervisor's clock; a stop ends them.
     pub terminals: crate::terminal::Terminals,
+    /// The images `terminal.openPath` opened for pages (`terminal.readImage`), until the companion restarts.
+    pub terminal_images: crate::terminal::images::Images,
 }
 
 /// A subscriber of the terminal's position: called with the position before and after each change.
@@ -223,6 +225,7 @@ impl Supervisor {
             crate::terminal::switch::TerminalSwitch::load(layout.terminal());
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone(), &limits),
+            terminal_images: crate::terminal::images::Images::default(),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
             terminal_resolves: RateLimiter::new(limits.terminal_resolves_per_second, clock.clone()),
             opener: Mutex::new(Arc::new(crate::sys::SystemOpener)),

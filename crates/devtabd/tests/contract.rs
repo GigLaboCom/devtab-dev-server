@@ -30,7 +30,7 @@ use devtab_companion_api::methods::{
     LocationSummary, LogWriteResult, OpenFileSummary, Outgoing, PendingOpens, ProjectClass,
     ProjectStateResult, ProjectSummary, Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved,
     SearchDone, SearchFile, ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus,
-    TerminalAddressOpened, TerminalAttachEnd, TerminalAttachPart, TerminalOpened,
+    TerminalAddressOpened, TerminalAttachEnd, TerminalAttachPart, TerminalImage, TerminalOpened,
     TerminalPathOpened, TerminalPathResolved, TerminalPositionSet, TerminalResized,
     TerminalSessionEnded, TerminalState, TreeList, UndoneCommit, Via, Written,
 };
@@ -239,6 +239,7 @@ fn check_type(method: &str, frame: &Value) {
         "terminal.resolvePath" => serde_json::from_value::<TerminalPathResolved>(result).is_ok(),
         "terminal.openPath" => serde_json::from_value::<TerminalPathOpened>(result).is_ok(),
         "terminal.openAddress" => serde_json::from_value::<TerminalAddressOpened>(result).is_ok(),
+        "terminal.readImage" => serde_json::from_value::<TerminalImage>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -2262,6 +2263,133 @@ fn contract_vectors_of_the_links_in_a_terminal() {
         json!({"url": "https://example.com/docs"}),
     );
     assert_eq!(h.opener.calls().len(), 5, "{:?}", h.opener.calls());
+    write_or_compare(&vectors, h.dir.path());
+}
+
+/// Images from a terminal's output, on a connection of their own: the mark of `terminal.resolvePath`, the `image`
+/// opening of `terminal.openPath` and `terminal.readImage`, with a 4 × 3 PNG made by the test in its temporary home
+/// (its time set, so that `mtimeMs` is the same at every run). The files are named for what they show:
+/// `terminal.resolvePath.image`, `terminal.openPath.image`, `terminal.readImage`.
+#[test]
+fn contract_vectors_of_the_images_in_a_terminal() {
+    let h = common::Harness::new("contract-images");
+    let _host = h.fake_terminals();
+    h.sup
+        .set_terminal_position(
+            devtab_companion_api::admin::TerminalPosition::Allow,
+            devtabd::terminal::switch::SetBy::Terminal,
+            true,
+        )
+        .unwrap();
+    let session = h
+        .sup
+        .terminals
+        .open(devtabd::terminal::Start::Home, 80, 24)
+        .unwrap()
+        .session;
+    let pics = h.home().join("pics");
+    std::fs::create_dir_all(&pics).unwrap();
+    let logo = pics.join("logo.png");
+    std::fs::write(&logo, common::png(4, 3, 7)).unwrap();
+    // 490 224 hours: `mtimeMs` 1 764 806 400 000.
+    std::fs::File::options()
+        .write(true)
+        .open(&logo)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_hours(490_224))
+        .unwrap();
+    let mut heic = vec![0, 0, 0, 0x18];
+    heic.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");
+    std::fs::write(pics.join("photo.heic"), heic).unwrap();
+    std::fs::write(
+        pics.join("logo.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n",
+    )
+    .unwrap();
+    let mut calls = Calls {
+        page: h.page(
+            2,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        ),
+        next: 1,
+        held: Vec::new(),
+        events: Vec::new(),
+    };
+    // An open image's id is random: written `i_<ID>` (the id never given, `i_aaaaaaaaaa`, stays as it is).
+    fn normalise(v: Value) -> Value {
+        match normalise_terminal(v) {
+            Value::String(s) if s.len() == 12 && s.starts_with("i_") && s != "i_aaaaaaaaaa" => {
+                json!("i_<ID>")
+            }
+            Value::Object(m) => {
+                Value::Object(m.into_iter().map(|(k, v)| (k, normalise(v))).collect())
+            }
+            Value::Array(a) => Value::Array(a.into_iter().map(normalise).collect()),
+            other => other,
+        }
+    }
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut record = |calls: &mut Calls, file: &str, method: &str, params: Value| -> Value {
+        let (request, response, _) = calls.call(method, params);
+        check_type(method, &response);
+        vectors.entry(file.to_owned()).or_default().push(json!({
+            "request": normalise(request),
+            "response": normalise(response.clone()),
+        }));
+        response
+    };
+    let resolve = |text: &str| json!({"session": session, "text": text});
+    let marked = record(
+        &mut calls,
+        "terminal.resolvePath.image",
+        "terminal.resolvePath",
+        resolve("~/pics/logo.png"),
+    );
+    assert_eq!(marked["result"]["image"], true, "{marked}");
+    record(
+        &mut calls,
+        "terminal.resolvePath.image",
+        "terminal.resolvePath",
+        resolve("~/pics/logo.svg"),
+    );
+    let open = |text: &str| json!({"session": session, "text": text, "action": "editor"});
+    let opened = record(
+        &mut calls,
+        "terminal.openPath.image",
+        "terminal.openPath",
+        open("~/pics/logo.png"),
+    );
+    let id = opened["result"]["image"].as_str().unwrap().to_owned();
+    record(
+        &mut calls,
+        "terminal.openPath.image",
+        "terminal.openPath",
+        open("~/pics/photo.heic"),
+    );
+    let read = record(
+        &mut calls,
+        "terminal.readImage",
+        "terminal.readImage",
+        json!({ "image": id }),
+    );
+    assert_eq!(read["result"]["type"], "image/png", "{read}");
+    assert_eq!(
+        read["result"]["mtimeMs"],
+        json!(1_764_806_400_000.0),
+        "{read}"
+    );
+    record(
+        &mut calls,
+        "terminal.readImage",
+        "terminal.readImage",
+        json!({"image": "i_aaaaaaaaaa"}),
+    );
+    record(
+        &mut calls,
+        "terminal.readImage",
+        "terminal.readImage",
+        json!({"image": "logo.png"}),
+    );
     write_or_compare(&vectors, h.dir.path());
 }
 

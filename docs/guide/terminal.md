@@ -53,6 +53,7 @@ project it is in. Never the full path; nothing inside a project's `.git`. A line
 | A folder, or "Show in" a file manager | your file manager: Finder (macOS), File Explorer (Windows), your desktop's file manager through `xdg-open` (Linux: the file's folder) |
 | A file with "Open with the default app" (a setting of the page) | the program your system opens that type of file with — your choice in Settings; for a script or a program that can be the file itself. The two refusals above hold here too |
 | An `http` or `https` address | a Chrome tab, or — a setting of the page — your system's default browser. No other kind of address opens |
+| An image (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO) | a tab of the page that shows it, read-only (below) |
 
 At `watch` only an address opens, as a click on a link does in other terminals; a path does not (the page can copy
 it). The companion starts no shell for any of it: a known program with one argument. On Linux it waits for
@@ -60,6 +61,18 @@ it). The companion starts no shell for any of it: a known program with one argum
 in ten seconds, apart from your own `devtab open`; the page may ask about 20 paths a second. The journal has a line for each opening — the session, what was done, a file or a
 folder, whether it is in a project — and for an address only `http` or `https`; never a path or an address. Asking
 whether a path is there leaves no line.
+
+### Images
+
+A file whose first bytes are a PNG, JPEG, GIF, WebP, AVIF, BMP or ICO image opens in a tab of the page that shows it,
+read-only — whatever its name says; at `watch` it does not open, as no path does. The page reads the image from the
+companion, at most 5 MiB, and reads it again when you reload the tab, so a changed image shows its new pixels. The
+companion keeps the last 64 images opened until it restarts, each for the extension that opened it; an image it no
+longer keeps opens again from the terminal. An SVG opens as text in the editor (it is markup, and may carry a
+script). HEIC and TIFF images do not open: Chrome cannot show them. An image larger than 5 MiB does not open either;
+"Show in" your file manager still works for both, and so does "Open with the default app". The same refusals hold as
+for any file outside your projects: a secret or a file that runs by itself is "not found". Opening an image leaves a
+line in the journal (without its path); showing and reloading it leave none.
 
 ## Who switches it
 

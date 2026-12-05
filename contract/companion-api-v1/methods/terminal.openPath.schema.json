@@ -98,6 +98,26 @@
           "opened"
         ],
         "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "An `editor` click on an image the page shows: the companion keeps it open for this connection's extension\n(`terminal.readImage`, `#/projects/images/<id>`) until it restarts. The same file from the same extension has\nthe same id. No browser is started.",
+        "properties": {
+          "image": {
+            "description": "`i_` and 10 base32 characters.",
+            "pattern": "^i_[a-z2-7]{10}$",
+            "type": "string"
+          },
+          "opened": {
+            "const": "image",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opened",
+          "image"
+        ],
+        "type": "object"
       }
     ],
     "title": "TerminalPathOpened"

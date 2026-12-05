@@ -2966,6 +2966,11 @@ pub struct TerminalPathFound {
     #[schemars(extend("const" = true))]
     pub found: bool,
     pub kind: TerminalPathKind,
+    /// True for a file whose first bytes are an image the page shows (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO: never
+    /// told by its name; an SVG is text); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("const" = true))]
+    pub image: Option<bool>,
     /// The line the text named, counted from 1.
     pub line: Option<u32>,
     /// The column the text named, counted from 1.
@@ -3035,6 +3040,14 @@ pub enum TerminalPathOpened {
     Reveal,
     /// The file was handed to the system's default program for its type.
     System,
+    /// An `editor` click on an image the page shows: the companion keeps it open for this connection's extension
+    /// (`terminal.readImage`, `#/projects/images/<id>`) until it restarts. The same file from the same extension has
+    /// the same id. No browser is started.
+    Image {
+        /// `i_` and 10 base32 characters.
+        #[schemars(regex(pattern = r"^i_[a-z2-7]{10}$"))]
+        image: String,
+    },
 }
 
 /// `terminal.openAddress` parameters.
@@ -3054,4 +3067,51 @@ pub struct TerminalAddressOpened {
     /// Always true.
     #[schemars(extend("const" = true))]
     pub opened: bool,
+}
+
+/// `terminal.readImage` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalReadImageParams {
+    /// An image `terminal.openPath` opened for this connection's extension: `i_` and 10 base32 characters.
+    #[schemars(regex(pattern = r"^i_[a-z2-7]{10}$"))]
+    pub image: String,
+}
+
+/// `terminal.readImage`: the image as it is on disk now, read again by every call.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalImage {
+    /// The last name of its path, without the folders.
+    pub name: String,
+    /// Its media type, from its first bytes: `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`,
+    /// `image/bmp` or `image/x-icon`.
+    #[serde(rename = "type")]
+    pub media_type: TerminalImageType,
+    /// Bytes, at most `limits.maxTerminalImageBytes`.
+    pub size: u64,
+    pub mtime_ms: f64,
+    /// The added project it is in, and the path inside it; null outside the projects.
+    pub place: Option<TerminalPathPlace>,
+    /// The file's bytes in standard base64, with padding.
+    pub data: String,
+}
+
+/// The media type of an image from a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum TerminalImageType {
+    #[serde(rename = "image/png")]
+    Png,
+    #[serde(rename = "image/jpeg")]
+    Jpeg,
+    #[serde(rename = "image/gif")]
+    Gif,
+    #[serde(rename = "image/webp")]
+    Webp,
+    #[serde(rename = "image/avif")]
+    Avif,
+    #[serde(rename = "image/bmp")]
+    Bmp,
+    #[serde(rename = "image/x-icon")]
+    Ico,
 }

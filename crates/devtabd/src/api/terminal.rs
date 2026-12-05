@@ -6,14 +6,19 @@
 //! the person clicked there (`resolve_path`, `open_path`; an address with `open_address` at `watch` too, as a click
 //! on a link in other terminals): the companion takes the text apart
 //! (`terminal::paths`), finds the path itself and hands it to the editor, the file manager, the system's default
-//! program or browser (`sys::Opener`) — never a shell.
+//! program or browser (`sys::Opener`) — never a shell. An image the page shows is opened for the page itself
+//! (`terminal::images`) and read again by `read_image`, its type told by its first bytes (`terminal::image`).
 
+use super::files::{read_bytes, too_large};
+use super::open_files::mtime_ms;
 use super::{Call, invalid_field, params, to_value};
 use crate::open_files::{Counted, FileEntry, Target, read_text_bytes};
 use crate::policy::paths::{self, not_found};
 use crate::policy::places::{self, Decision, Entry, Facts, Place};
 use crate::state::lock;
 use crate::sys::Unavailable;
+use crate::terminal::image::{self, ImageKind, Sniffed};
+use crate::terminal::images;
 use crate::terminal::paths as links;
 use crate::terminal::pty::PtyStage;
 use crate::terminal::shell::Background;
@@ -25,14 +30,16 @@ use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{
     AttachEndReason, Empty, FileMode, NoParams, OpenedVia, SessionOrigin, SessionState,
     TerminalAckParams, TerminalAddressOpened, TerminalAttachEnd, TerminalAttachParams,
-    TerminalAttachPart, TerminalBackground, TerminalEndParams, TerminalInputParams,
-    TerminalOpenAction, TerminalOpenAddressParams, TerminalOpenParams, TerminalOpenPathParams,
-    TerminalOpened, TerminalPathFound, TerminalPathKind, TerminalPathMissing,
-    TerminalPathMissingReason, TerminalPathOpened, TerminalPathPlace, TerminalPathResolved,
-    TerminalPositionSet, TerminalResizeParams, TerminalResized, TerminalResolvePathParams,
-    TerminalSession, TerminalSessionEnded, TerminalSetPositionParams, TerminalStart, TerminalState,
+    TerminalAttachPart, TerminalBackground, TerminalEndParams, TerminalImage, TerminalImageType,
+    TerminalInputParams, TerminalOpenAction, TerminalOpenAddressParams, TerminalOpenParams,
+    TerminalOpenPathParams, TerminalOpened, TerminalPathFound, TerminalPathKind,
+    TerminalPathMissing, TerminalPathMissingReason, TerminalPathOpened, TerminalPathPlace,
+    TerminalPathResolved, TerminalPositionSet, TerminalReadImageParams, TerminalResizeParams,
+    TerminalResized, TerminalResolvePathParams, TerminalSession, TerminalSessionEnded,
+    TerminalSetPositionParams, TerminalStart, TerminalState,
 };
 use serde_json::{Value, json};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
@@ -472,6 +479,10 @@ pub fn resolve_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         Ok(found) => TerminalPathResolved::Found(TerminalPathFound {
             found: true,
             kind: found.kind,
+            image: (found.kind == TerminalPathKind::File
+                && may_open(call, &found)
+                && matches!(sniff_head(&found.canonical), Sniffed::Image(_)))
+            .then_some(true),
             line: found.line,
             column: found.column,
             place: found.place,
@@ -521,6 +532,96 @@ fn unavailable(code: ErrorCode, why: Unavailable) -> ErrorBody {
     ErrorBody::new(code, message).with_data(json!({ "reason": reason }))
 }
 
+/// The mode a file outside the added projects (or inside a project's `.git`) opens in by the rules of links, given
+/// as the text named it and canonical; `None` for a secret place or a file that runs by itself, never opened that way.
+fn link_mode(call: &Call, canonical: &Path, given: &Path) -> Option<FileMode> {
+    let any = Facts {
+        local: true,
+        utf8: true,
+        writable: true,
+        requested_read: false,
+    };
+    let place = call.sup.place_for_page(canonical, given);
+    match places::decide(Entry::Link, place, FileMode::Edit, &any) {
+        Decision::Open { mode, .. } => Some(mode),
+        Decision::Refused => None,
+    }
+}
+
+/// Whether an `editor` click may open the file for the page: any file of an added project, another by the rules of
+/// links. The companion reads nothing of a file it would not open (not even the first bytes of an image).
+fn may_open(call: &Call, found: &Located) -> bool {
+    found.place.is_some() || link_mode(call, &found.canonical, &found.given).is_some()
+}
+
+/// The type of a file from its first bytes (`terminal::image`), read without following a symlink in its last name;
+/// a file that cannot be read is another file.
+fn sniff_head(path: &Path) -> Sniffed {
+    let Ok(file) = crate::sys::open_read_nofollow(path) else {
+        return Sniffed::Other;
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Sniffed::Other;
+    }
+    let mut head = Vec::with_capacity(image::HEAD_BYTES);
+    match file.take(image::HEAD_BYTES as u64).read_to_end(&mut head) {
+        Ok(_) => image::sniff(&head),
+        Err(_) => Sniffed::Other,
+    }
+}
+
+/// `unsupported-image`: an image Chrome does not show (`heic`, `tiff`), or a file no longer an image the page shows
+/// (`other`).
+fn unsupported_image(format: &'static str) -> ErrorBody {
+    let message = match format {
+        "heic" => "Chrome does not show HEIC images",
+        "tiff" => "Chrome does not show TIFF images",
+        _ => "the file is no longer an image the page shows",
+    };
+    ErrorBody::new(ErrorCode::UnsupportedImage, message).with_data(json!({ "format": format }))
+}
+
+/// An `editor` click on a file whose first bytes are an image the page shows: kept open for the extension of the
+/// connection (`terminal::images`), counted with the terminal's other openings; its id. `None` for any other file,
+/// which opens in the editor (an SVG among them: it is text). HEIC and TIFF are `unsupported-image`, a file above
+/// `limits.maxTerminalImageBytes` `too-large`, a file not opened that way `not-found` — nothing is kept for any.
+fn editor_image(call: &Call, found: &Located) -> Result<Option<String>, ErrorBody> {
+    let sup = &call.sup;
+    if !may_open(call, found) {
+        return Err(no_such_path());
+    }
+    match sniff_head(&found.canonical) {
+        Sniffed::Image(_) => {}
+        Sniffed::Unsupported(format) => return Err(unsupported_image(format)),
+        Sniffed::Other => return Ok(None),
+    }
+    let limit = sup.limits.max_terminal_image_bytes;
+    let size = std::fs::symlink_metadata(&found.canonical)
+        .map_err(|_| no_such_path())?
+        .len();
+    if size > limit {
+        return Err(too_large(size, limit));
+    }
+    let Some(origin) = call.conn.origin() else {
+        return Err(ErrorBody::new(
+            ErrorCode::NotFound,
+            "the relay did not name this page's extension, so nothing can be opened for it",
+        ));
+    };
+    count_click(call)?;
+    let id = sup
+        .terminal_images
+        .keep(
+            found.canonical.clone(),
+            found.given.clone(),
+            &origin,
+            sup.clock.now_ms(),
+            crate::config::new_image_id,
+        )
+        .map_err(|_| super::internal())?;
+    Ok(Some(id))
+}
+
 /// The file an `editor` click opens outside the added projects (and inside a project's `.git`), by the rules of
 /// links: never a secret place or a file that runs by itself (`not-found`, as for a missing file); a file already
 /// open as it is; else a text file read-only, `via: terminal-page`. The checks come first; the open file is added
@@ -530,17 +631,7 @@ fn outside_target<'a>(
     found: &Located,
 ) -> Result<Box<dyn FnOnce() -> Result<Target, ErrorBody> + 'a>, ErrorBody> {
     let sup = &call.sup;
-    let any = Facts {
-        local: true,
-        utf8: true,
-        writable: true,
-        requested_read: false,
-    };
-    let place = sup.place_for_page(&found.canonical, &found.given);
-    let Decision::Open { mode, .. } = places::decide(Entry::Link, place, FileMode::Edit, &any)
-    else {
-        return Err(no_such_path());
-    };
+    let mode = link_mode(call, &found.canonical, &found.given).ok_or_else(no_such_path)?;
     sup.prune_open_files();
     if let Some(entry) = sup.open_files.at(&found.canonical) {
         return Ok(Box::new(move || Ok(Target::File(entry.id))));
@@ -577,6 +668,24 @@ fn outside_target<'a>(
     }))
 }
 
+/// An `editor` click on a file that is not an image the page shows: an opening waiting for a page of the
+/// connection's extension, at the line and column the text named; its token.
+fn editor_token(call: &Call, found: &Located) -> Result<String, ErrorBody> {
+    let sup = &call.sup;
+    let (line, column) = (found.line.map(|l| l - 1), found.column.map(|c| c - 1));
+    let origin = call.conn.origin();
+    if let Some(place) = &found.place {
+        let target = Target::Project {
+            id: place.project.clone(),
+            rel: place.path.clone(),
+        };
+        sup.open_for_page(move || Ok(target), line, column, origin.as_deref())
+    } else {
+        let target = outside_target(call, found)?;
+        sup.open_for_page(target, line, column, origin.as_deref())
+    }
+}
+
 /// `terminal.openPath`: what the person clicked in a session's output, resolved again: a file opens in the page's
 /// editor (an added project's as its file, another read-only), is shown in the file manager, or is handed to the
 /// system's default program; a folder is always shown in the file manager.
@@ -611,21 +720,13 @@ pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 .map_err(|why| unavailable(ErrorCode::OpenUnavailable, why))?;
             TerminalPathOpened::System
         }
-        TerminalOpenAction::Editor => {
-            let (line, column) = (found.line.map(|l| l - 1), found.column.map(|c| c - 1));
-            let origin = call.conn.origin();
-            let token = if let Some(place) = &found.place {
-                let target = Target::Project {
-                    id: place.project.clone(),
-                    rel: place.path.clone(),
-                };
-                sup.open_for_page(move || Ok(target), line, column, origin.as_deref())?
-            } else {
-                let target = outside_target(call, &found)?;
-                sup.open_for_page(target, line, column, origin.as_deref())?
-            };
-            TerminalPathOpened::Editor { token }
-        }
+        // Only a file is opened in the editor: a folder was shown above.
+        TerminalOpenAction::Editor => match editor_image(call, &found)? {
+            Some(image) => TerminalPathOpened::Image { image },
+            None => TerminalPathOpened::Editor {
+                token: editor_token(call, &found)?,
+            },
+        },
     };
     if let Some(place) = &found.place {
         call.journal_project(&place.project);
@@ -636,9 +737,10 @@ pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             TerminalOpenAction::Reveal => "reveal",
             TerminalOpenAction::System => "system",
         },
-        match found.kind {
-            TerminalPathKind::File => "file",
-            TerminalPathKind::Folder => "folder",
+        match (&opened, found.kind) {
+            (TerminalPathOpened::Image { .. }, _) => "image",
+            (_, TerminalPathKind::File) => "file",
+            (_, TerminalPathKind::Folder) => "folder",
         },
     );
     call.journal_detail(json!({
@@ -670,4 +772,99 @@ pub fn open_address(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .map_err(|why| unavailable(ErrorCode::BrowserUnavailable, why))?;
     call.journal_detail(json!({ "scheme": scheme }));
     to_value(&TerminalAddressOpened { opened: true })
+}
+
+/// The media type the page is told for an image of `kind`.
+fn media_type(kind: ImageKind) -> TerminalImageType {
+    match kind {
+        ImageKind::Png => TerminalImageType::Png,
+        ImageKind::Jpeg => TerminalImageType::Jpeg,
+        ImageKind::Gif => TerminalImageType::Gif,
+        ImageKind::Webp => TerminalImageType::Webp,
+        ImageKind::Avif => TerminalImageType::Avif,
+        ImageKind::Bmp => TerminalImageType::Bmp,
+        ImageKind::Ico => TerminalImageType::Ico,
+    }
+}
+
+/// `terminal.readImage`: the bytes of an image `terminal.openPath` opened for this connection's extension, read
+/// again from disk by every call (the view reloads it), under the rules it was opened by: no folder on its way has
+/// become a symlink, its last name is not one (it is read without following it), its place still lets it open, it
+/// is a regular file of at most `limits.maxTerminalImageBytes` and its first bytes are still an image the page
+/// shows. Its last name, never its folders. No journal line when it answers; a refusal has the dispatcher's.
+pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalReadImageParams = params(raw)?;
+    if !images::is_image_id(&p.image) {
+        return Err(invalid_field(
+            "image",
+            "image is i_ and 10 base32 characters, as terminal.openPath gives it",
+        ));
+    }
+    let sup = &call.sup;
+    // One answer for an id never given, one forgotten and another extension's: an id tells nothing.
+    let open = call
+        .conn
+        .origin()
+        .and_then(|origin| sup.terminal_images.get(&p.image, &origin))
+        .ok_or_else(|| {
+            ErrorBody::new(
+                ErrorCode::NotFound,
+                "no such image for this page: open it again from the terminal",
+            )
+        })?;
+    let canonical = devtab_companion_api::platform::canonicalize(&open.canonical)
+        .ok()
+        .filter(|c| *c == open.canonical)
+        .ok_or_else(no_such_path)?;
+    let place = project_place(call, &canonical);
+    if place.is_none() && link_mode(call, &canonical, &open.given).is_none() {
+        return Err(no_such_path());
+    }
+    let limit = sup.limits.max_terminal_image_bytes;
+    let meta = std::fs::symlink_metadata(&canonical)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .ok_or_else(no_such_path)?;
+    if meta.len() > limit {
+        return Err(too_large(meta.len(), limit));
+    }
+    let bytes = read_bytes(&canonical, limit).map_err(|_| no_such_path())?;
+    let size = bytes.len() as u64;
+    if size > limit {
+        return Err(too_large(size, limit));
+    }
+    let media_type = match image::sniff(&bytes) {
+        Sniffed::Image(kind) => media_type(kind),
+        Sniffed::Unsupported(format) => return Err(unsupported_image(format)),
+        Sniffed::Other => return Err(unsupported_image("other")),
+    };
+    let name = canonical
+        .file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned());
+    call.journal_skip();
+    to_value(&TerminalImage {
+        name,
+        media_type,
+        size,
+        mtime_ms: mtime_ms(&meta),
+        place,
+        data: base64::encode(&bytes),
+    })
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn the_media_type_is_the_kinds() {
+        use ImageKind::{Avif, Bmp, Gif, Ico, Jpeg, Png, Webp};
+        for kind in [Png, Jpeg, Gif, Webp, Avif, Bmp, Ico] {
+            assert_eq!(
+                serde_json::to_value(media_type(kind)).unwrap(),
+                json!(kind.mime()),
+                "{kind:?}"
+            );
+        }
+    }
 }

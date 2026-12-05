@@ -80,7 +80,7 @@ error_codes! {
     NotMine = "not-mine", "—", "classes", "A method that needs a writable (\"mine\") project, called in a view project.";
     Paused = "paused", "—", "pause", "A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again.";
     Binary = "binary", "{size}", "read", "The file is binary: not read, not edited.";
-    TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines).";
+    TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines; an image from a terminal above `limits.maxTerminalImageBytes`).";
     TooManyFiles = "too-many-files", "{size, limit}", "files", "A folder with too many files for the operation (`limits.maxFolderFiles`).";
     Conflict = "conflict", "{currentHash} or {currentVersion}", "files", "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. For a scratch (`scratch.write`): its text changed since `baseVersion`, and `currentVersion` is its version now.";
     Exists = "exists", "—", "files", "Create or rename over an existing file or folder.";
@@ -133,6 +133,7 @@ error_codes! {
     RevealUnavailable = "reveal-unavailable", "{reason}", "terminal", "`terminal.openPath` could not show the path in the system's file manager: `reason` is `no-file-manager` (none found: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).";
     BrowserUnavailable = "browser-unavailable", "{reason}", "terminal", "`terminal.openAddress` could not open the address in the system's default browser: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).";
     OpenUnavailable = "open-unavailable", "{reason}", "terminal", "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type: on Windows, and on Linux when `xdg-open` has no way to open it) or `failed` (it did not start, or said it failed).";
+    UnsupportedImage = "unsupported-image", "{format}", "terminal", "An image from a terminal that Chrome does not show, by its first bytes (`format` is `heic` or `tiff`), or, for `terminal.readImage`, a file that is no longer an image the page shows (`format` is then `other` when it is neither).";
     Internal = "internal", "—", "read", "Anything else; details go to the supervisor's debug log only.";
 }
 

@@ -1,0 +1,104 @@
+{
+  "method": "terminal.readImage",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.readImage` parameters.",
+    "properties": {
+      "image": {
+        "description": "An image `terminal.openPath` opened for this connection's extension: `i_` and 10 base32 characters.",
+        "pattern": "^i_[a-z2-7]{10}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "image"
+    ],
+    "title": "TerminalReadImageParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "TerminalImageType": {
+        "description": "The media type of an image from a terminal.",
+        "enum": [
+          "image/png",
+          "image/jpeg",
+          "image/gif",
+          "image/webp",
+          "image/avif",
+          "image/bmp",
+          "image/x-icon"
+        ],
+        "type": "string"
+      },
+      "TerminalPathPlace": {
+        "additionalProperties": false,
+        "description": "Where a path is: an added project and the path inside it.",
+        "properties": {
+          "path": {
+            "description": "The path inside the project (`\"\"` for its root).",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.readImage`: the image as it is on disk now, read again by every call.",
+    "properties": {
+      "data": {
+        "description": "The file's bytes in standard base64, with padding.",
+        "type": "string"
+      },
+      "mtimeMs": {
+        "format": "double",
+        "type": "number"
+      },
+      "name": {
+        "description": "The last name of its path, without the folders.",
+        "type": "string"
+      },
+      "place": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TerminalPathPlace"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The added project it is in, and the path inside it; null outside the projects."
+      },
+      "size": {
+        "description": "Bytes, at most `limits.maxTerminalImageBytes`.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": {
+        "$ref": "#/$defs/TerminalImageType",
+        "description": "Its media type, from its first bytes: `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`,\n`image/bmp` or `image/x-icon`."
+      }
+    },
+    "required": [
+      "name",
+      "type",
+      "size",
+      "mtimeMs",
+      "data"
+    ],
+    "title": "TerminalImage",
+    "type": "object"
+  },
+  "scope": "terminal-input",
+  "summary": "The bytes of an image `terminal.openPath` opened for this connection's extension, read again from disk: its last name, its type by its first bytes, its size and the added project it is in."
+}

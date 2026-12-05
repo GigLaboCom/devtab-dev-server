@@ -74,6 +74,7 @@
         "maxSymbolNameChars": 256,
         "maxTerminalAddressChars": 2048,
         "maxTerminalColumns": 500,
+        "maxTerminalImageBytes": 5242880,
         "maxTerminalInputBytes": 65536,
         "maxTerminalPathChars": 1024,
         "maxTerminalRows": 300,
@@ -185,7 +186,8 @@
         "terminal.end",
         "terminal.resolvePath",
         "terminal.openPath",
-        "terminal.openAddress"
+        "terminal.openAddress",
+        "terminal.readImage"
       ],
       "platform": "macos",
       "server": "0.1.44",
@@ -268,6 +270,7 @@
         "maxSymbolNameChars": 256,
         "maxTerminalAddressChars": 2048,
         "maxTerminalColumns": 500,
+        "maxTerminalImageBytes": 5242880,
         "maxTerminalInputBytes": 65536,
         "maxTerminalPathChars": 1024,
         "maxTerminalRows": 300,
@@ -379,7 +382,8 @@
         "terminal.end",
         "terminal.resolvePath",
         "terminal.openPath",
-        "terminal.openAddress"
+        "terminal.openAddress",
+        "terminal.readImage"
       ],
       "platform": "macos",
       "server": "0.1.44",
@@ -501,6 +505,7 @@
         "maxSymbolNameChars": 256,
         "maxTerminalAddressChars": 2048,
         "maxTerminalColumns": 500,
+        "maxTerminalImageBytes": 5242880,
         "maxTerminalInputBytes": 65536,
         "maxTerminalPathChars": 1024,
         "maxTerminalRows": 300,
@@ -612,7 +617,8 @@
         "terminal.end",
         "terminal.resolvePath",
         "terminal.openPath",
-        "terminal.openAddress"
+        "terminal.openAddress",
+        "terminal.readImage"
       ],
       "platform": "macos",
       "server": "0.1.44",

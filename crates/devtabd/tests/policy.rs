@@ -10113,3 +10113,655 @@ mod terminal_links {
         }
     }
 }
+
+/// Images from a terminal's output (`terminal.resolvePath`'s `image`, `terminal.openPath`'s `image`,
+/// `terminal.readImage`): every image is made by the test in its own temporary folders.
+mod terminal_images {
+    use super::*;
+    use common::{Page, png};
+    use devtab_companion_api::admin::TerminalPosition;
+    use devtab_companion_api::base64;
+    use devtabd::terminal::images::{MAX_OPEN_IMAGES, is_image_id};
+    use devtabd::terminal::pty::FakePtyHost;
+    use devtabd::terminal::switch::SetBy;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+    const OTHER: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/";
+    const LIMIT: u64 = 5 * 1024 * 1024;
+    const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"3\"></svg>\n";
+
+    /// The start of a HEIC file: a `ftyp` box, brand `heic`.
+    fn heic() -> Vec<u8> {
+        let mut b = vec![0, 0, 0, 0x18];
+        b.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");
+        b.extend_from_slice(&[0; 40]);
+        b
+    }
+
+    /// The start of a JPEG file.
+    fn jpeg() -> Vec<u8> {
+        let mut b = vec![0xff, 0xd8, 0xff, 0xe0, 0, 0x10];
+        b.extend_from_slice(b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0\xff\xd9");
+        b
+    }
+
+    /// A PNG of exactly `size` bytes: a real one, then bytes after its end.
+    fn png_of(size: u64) -> Vec<u8> {
+        let mut b = png(4, 3, 1);
+        let mut n = 0u32;
+        while (b.len() as u64) < size {
+            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            b.push(n.to_le_bytes()[2]);
+        }
+        b
+    }
+
+    /// A harness at `allow` with a page's session on the stand-in PTY.
+    fn harness(label: &str) -> (Harness, Arc<FakePtyHost>, String) {
+        let h = Harness::new(label);
+        let host = h.fake_terminals();
+        set(&h, TerminalPosition::Allow);
+        let session = h.result(
+            "terminal.open",
+            json!({"columns": 80, "rows": 24, "start": {"kind": "home"}}),
+        )["session"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (h, host, session)
+    }
+
+    fn set(h: &Harness, position: TerminalPosition) {
+        h.sup
+            .set_terminal_position(position, SetBy::Terminal, true)
+            .unwrap();
+    }
+
+    /// `bytes` written at `path` (folders made): its canonical path.
+    fn write(path: &Path, bytes: &[u8]) -> PathBuf {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        path.canonical().unwrap()
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn open_path(session: &str, path: &Path, action: &str) -> Value {
+        json!({"session": session, "text": text(path), "action": action})
+    }
+
+    /// An `editor` click on an image: its id.
+    fn open_image(page: &Page, session: &str, path: &Path) -> String {
+        let answer = page.result("terminal.openPath", open_path(session, path, "editor"));
+        assert_eq!(answer["opened"], "image", "{answer}");
+        assert_eq!(answer.as_object().unwrap().len(), 2, "{answer}");
+        let id = answer["image"].as_str().unwrap().to_owned();
+        assert!(is_image_id(&id), "{id}");
+        id
+    }
+
+    fn read(page: &Page, id: &str) -> Value {
+        page.result("terminal.readImage", json!({ "image": id }))
+    }
+
+    fn read_error(page: &Page, id: &str) -> (String, Value) {
+        code_and_data(&page.error("terminal.readImage", json!({ "image": id })))
+    }
+
+    fn data(answer: &Value) -> Vec<u8> {
+        base64::decode(answer["data"].as_str().unwrap()).unwrap()
+    }
+
+    fn code_and_data(e: &devtab_companion_api::errors::ErrorBody) -> (String, Value) {
+        (
+            e.code.as_str().to_owned(),
+            e.data.clone().unwrap_or_default(),
+        )
+    }
+
+    fn journaled(h: &Harness, method: &str) -> Vec<Value> {
+        h.journal()
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["method"] == method)
+            .collect()
+    }
+
+    /// One call on `page` whatever its frames: every frame as sent, and the final one parsed (joined from `chunk`
+    /// frames when the answer was long).
+    fn call_raw(page: &Page, method: &str, params: Value) -> (Vec<Vec<u8>>, ServerFrame) {
+        page.send(json!({"type": "call", "id": 777, "method": method, "params": params}));
+        let mut sent = Vec::new();
+        let mut joiner = devtabd::api::chunk::Reassembler::default();
+        loop {
+            let bytes = page.recv_raw();
+            let frame: ServerFrame = serde_json::from_slice(&bytes).unwrap();
+            sent.push(bytes);
+            match frame {
+                ServerFrame::Chunk {
+                    seq, last, data, ..
+                } => {
+                    if let devtabd::api::chunk::Joined::Done(m) =
+                        joiner.push(seq, last, &data).unwrap()
+                    {
+                        return (sent, serde_json::from_str(&m).unwrap());
+                    }
+                }
+                ServerFrame::Result { id: 777, .. } | ServerFrame::Error { id: Some(777), .. } => {
+                    return (sent, frame);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_marks_image() {
+        let (h, _host, session) = harness("ti-resolve");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let svg = write(&h.root.join("docs/logo.svg"), SVG.as_bytes());
+        let notes = write(&h.root.join("docs/notes.png"), b"a text in a png's name\n");
+        let resolve = |path: &Path| {
+            h.result(
+                "terminal.resolvePath",
+                json!({"session": session, "text": text(path)}),
+            )
+        };
+        assert_eq!(
+            resolve(&logo),
+            json!({"found": true, "kind": "file", "image": true, "line": null, "column": null,
+                   "place": {"project": PROJECT, "path": "docs/logo.png"}})
+        );
+        for not_an_image in [&svg, &notes, &h.root.join("docs")] {
+            let answer = resolve(not_an_image);
+            assert_eq!(answer["found"], true);
+            assert!(answer.get("image").is_none(), "{answer}");
+        }
+        // Outside the projects, the same; a secret place's file is not even read.
+        let shot = write(&h.home().join("pics/shot.png"), &png(2, 2, 3));
+        assert_eq!(resolve(&shot)["image"], true);
+        let hidden = write(&h.home().join(".ssh/key.png"), &png(2, 2, 3));
+        let answer = resolve(&hidden);
+        assert_eq!(answer["found"], true);
+        assert!(answer.get("image").is_none(), "{answer}");
+        assert!(journaled(&h, "terminal.resolvePath").is_empty());
+    }
+
+    #[test]
+    fn open_image_in_project() {
+        let (h, _host, session) = harness("ti-open-proj");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let (sent, last) = call_raw(
+            &page,
+            "terminal.openPath",
+            open_path(&session, &logo, "editor"),
+        );
+        assert!(
+            !sent.iter().any(|f| matches!(
+                serde_json::from_slice(f).unwrap(),
+                ServerFrame::Event { name, .. } if name == "open.requested"
+            )),
+            "no open.requested"
+        );
+        let ServerFrame::Result { result, .. } = last else {
+            panic!("{last:?}")
+        };
+        assert_eq!(result["opened"], "image");
+        assert!(is_image_id(result["image"].as_str().unwrap()), "{result}");
+        assert_eq!(h.sup.terminal_images.len(), 1);
+        // No opening waits, no open file was made, nothing was started.
+        assert_eq!(
+            page.result("openFile.pending", json!({})),
+            json!({ "tokens": [] })
+        );
+        assert!(h.sup.open_files.at(&logo).is_none());
+        assert!(h.browser.launches().is_empty());
+        assert!(h.opener.calls().is_empty());
+        // A connection whose extension the relay did not name gets none.
+        let unnamed = h.page(3, None);
+        assert_eq!(
+            unnamed.code("terminal.openPath", open_path(&session, &logo, "editor")),
+            "not-found"
+        );
+        assert_eq!(h.sup.terminal_images.len(), 1);
+    }
+
+    #[test]
+    fn open_image_outside() {
+        let (h, _host, session) = harness("ti-open-out");
+        let bytes = png(5, 4, 2);
+        let shot = write(&h.home().join("pics/shot.png"), &bytes);
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &shot);
+        let answer = read(&page, &id);
+        assert_eq!(answer["place"], Value::Null);
+        assert_eq!(answer["name"], "shot.png");
+        assert_eq!(data(&answer), bytes);
+        assert!(h.sup.open_files.at(&shot).is_none());
+        assert!(!answer.to_string().contains(&text(&h.home())));
+    }
+
+    #[test]
+    fn open_image_secret() {
+        let (h, _host, session) = harness("ti-open-secret");
+        let page = h.page(2, Some(ORIGIN));
+        let missing = page.error(
+            "terminal.openPath",
+            open_path(&session, &h.home().join("none.png"), "editor"),
+        );
+        assert_eq!(missing.code, ErrorCode::NotFound);
+        let refused = [
+            write(&h.home().join(".ssh/key.png"), &png(2, 2, 1)),
+            write(&h.home().join(".ssh/key.heic"), &heic()),
+            write(&h.home().join("pics/.env"), &png(2, 2, 1)),
+            write(&h.root.join(".git/logo.png"), &png(2, 2, 1)),
+        ];
+        for path in &refused {
+            let e = page.error("terminal.openPath", open_path(&session, path, "editor"));
+            assert_eq!(
+                (code_and_data(&e), &e.message),
+                (code_and_data(&missing), &missing.message),
+                "{}",
+                path.display()
+            );
+        }
+        assert!(h.sup.terminal_images.is_empty());
+    }
+
+    #[test]
+    fn open_same_twice() {
+        let (h, _host, session) = harness("ti-twice");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let first = open_image(&page, &session, &logo);
+        // Given another way (from the home folder), the same file.
+        let again = page.result(
+            "terminal.openPath",
+            json!({"session": session, "text": format!("{}:3", text(&logo)), "action": "editor"}),
+        );
+        assert_eq!(again["image"], json!(first));
+        assert_eq!(h.sup.terminal_images.len(), 1);
+        // Another extension's page has its own.
+        let other = h.page(3, Some(OTHER));
+        let theirs = open_image(&other, &session, &logo);
+        assert_ne!(theirs, first);
+        assert_eq!(h.sup.terminal_images.len(), 2);
+    }
+
+    #[test]
+    fn open_too_large() {
+        let (h, _host, session) = harness("ti-large");
+        let page = h.page(2, Some(ORIGIN));
+        let big = write(&h.home().join("big.png"), &png_of(LIMIT + 1));
+        assert_eq!(
+            code_and_data(&page.error("terminal.openPath", open_path(&session, &big, "editor"))),
+            (
+                "too-large".into(),
+                json!({"size": 5_242_881, "limit": 5_242_880})
+            )
+        );
+        assert!(h.sup.terminal_images.is_empty());
+        // The limit itself opens.
+        let most = write(&h.home().join("most.png"), &png_of(LIMIT));
+        open_image(&page, &session, &most);
+        assert_eq!(h.sup.terminal_images.len(), 1);
+    }
+
+    #[test]
+    fn open_heic() {
+        let (h, _host, session) = harness("ti-heic");
+        let page = h.page(2, Some(ORIGIN));
+        let photo = write(&h.home().join("pics/photo.heic"), &heic());
+        let scan = write(
+            &h.home().join("pics/scan.tif"),
+            &[0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0],
+        );
+        for (path, format) in [(&photo, "heic"), (&scan, "tiff")] {
+            assert_eq!(
+                code_and_data(
+                    &page.error("terminal.openPath", open_path(&session, path, "editor"))
+                ),
+                ("unsupported-image".into(), json!({ "format": format }))
+            );
+        }
+        assert!(h.sup.terminal_images.is_empty());
+        // Named by its name only, a HEIC with a PNG inside is a PNG.
+        let png_inside = write(&h.home().join("pics/wrong.heic"), &png(2, 2, 1));
+        open_image(&page, &session, &png_inside);
+    }
+
+    #[test]
+    fn open_svg_is_text() {
+        let (h, _host, session) = harness("ti-svg");
+        let page = h.page(2, Some(ORIGIN));
+        let svg = write(&h.root.join("docs/logo.svg"), SVG.as_bytes());
+        let answer = page.result("terminal.openPath", open_path(&session, &svg, "editor"));
+        assert_eq!(answer["opened"], "editor", "{answer}");
+        let token = answer["token"].as_str().unwrap();
+        let claimed = page.result("openFile.claim", json!({ "token": token }));
+        assert_eq!(
+            (&claimed["kind"], &claimed["path"]),
+            (&json!("project"), &json!("docs/logo.svg"))
+        );
+        // Outside the projects, a read-only open file, as any text.
+        let outside = write(&h.home().join("pics/icon.svg"), SVG.as_bytes());
+        let answer = page.result("terminal.openPath", open_path(&session, &outside, "editor"));
+        assert_eq!(answer["opened"], "editor", "{answer}");
+        assert!(h.sup.open_files.at(&outside).is_some());
+        assert!(h.sup.terminal_images.is_empty());
+    }
+
+    #[test]
+    fn image_reveal_and_system_as_any_file() {
+        let (h, _host, session) = harness("ti-reveal");
+        let page = h.page(2, Some(ORIGIN));
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        for (action, opened) in [("reveal", "reveal"), ("system", "system")] {
+            assert_eq!(
+                page.result("terminal.openPath", open_path(&session, &logo, action)),
+                json!({ "opened": opened })
+            );
+        }
+        assert_eq!(
+            h.opener.calls(),
+            vec![("reveal", text(&logo)), ("file", text(&logo))]
+        );
+        assert!(h.sup.terminal_images.is_empty());
+    }
+
+    #[test]
+    fn read_image() {
+        let (h, _host, session) = harness("ti-read");
+        let bytes = png(4, 3, 1);
+        let logo = write(&h.root.join("docs/logo.png"), &bytes);
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        let answer = read(&page, &id);
+        let mut keys: Vec<&String> = answer.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["data", "mtimeMs", "name", "place", "size", "type"]);
+        assert_eq!(
+            (
+                &answer["name"],
+                &answer["type"],
+                &answer["size"],
+                &answer["place"]
+            ),
+            (
+                &json!("logo.png"),
+                &json!("image/png"),
+                &json!(bytes.len()),
+                &json!({"project": PROJECT, "path": "docs/logo.png"})
+            )
+        );
+        assert!(answer["mtimeMs"].as_f64().unwrap() > 0.0);
+        assert_eq!(data(&answer), bytes);
+        // The type is the bytes', whatever the name says.
+        let photo = write(&h.root.join("docs/photo.png"), &jpeg());
+        let photo_id = open_image(&page, &session, &photo);
+        assert_eq!(read(&page, &photo_id)["type"], "image/jpeg");
+    }
+
+    #[test]
+    fn read_rereads() {
+        let (h, _host, session) = harness("ti-reread");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        let before = read(&page, &id);
+        let changed = png(8, 6, 2);
+        std::fs::write(&logo, &changed).unwrap();
+        let after = read(&page, &id);
+        assert_eq!(data(&after), changed);
+        assert_eq!(after["size"], json!(changed.len()));
+        assert_ne!(after["size"], before["size"]);
+    }
+
+    #[test]
+    fn read_gone_or_changed() {
+        let (h, _host, session) = harness("ti-gone");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        let not_found = || ("not-found".to_owned(), Value::Null);
+        std::fs::remove_file(&logo).unwrap();
+        assert_eq!(read_error(&page, &id), not_found());
+        std::fs::write(&logo, b"now a text\n").unwrap();
+        assert_eq!(
+            read_error(&page, &id),
+            ("unsupported-image".into(), json!({"format": "other"}))
+        );
+        std::fs::write(&logo, heic()).unwrap();
+        assert_eq!(
+            read_error(&page, &id),
+            ("unsupported-image".into(), json!({"format": "heic"}))
+        );
+        std::fs::write(&logo, png_of(6 * 1024 * 1024)).unwrap();
+        assert_eq!(
+            read_error(&page, &id),
+            (
+                "too-large".into(),
+                json!({"size": 6 * 1024 * 1024, "limit": LIMIT})
+            )
+        );
+        std::fs::remove_file(&logo).unwrap();
+        std::fs::create_dir(&logo).unwrap();
+        assert_eq!(read_error(&page, &id), not_found());
+        std::fs::remove_dir(&logo).unwrap();
+        #[cfg(unix)]
+        {
+            let elsewhere = write(&h.home().join("pics/other.png"), &png(2, 2, 9));
+            std::os::unix::fs::symlink(&elsewhere, &logo).unwrap();
+            assert_eq!(read_error(&page, &id), not_found());
+            std::fs::remove_file(&logo).unwrap();
+        }
+        // Back as it was: read again.
+        std::fs::write(&logo, png(4, 3, 1)).unwrap();
+        assert_eq!(read(&page, &id)["name"], "logo.png");
+    }
+
+    /// The rules of places are judged again at every read: outside the projects a file whose name became a secret's,
+    /// or whose folder became a symlink, is no longer read.
+    #[test]
+    fn read_place_judged_again() {
+        let (h, _host, session) = harness("ti-place");
+        let shot = write(&h.home().join("pics/shot.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &shot);
+        assert_eq!(read(&page, &id)["name"], "shot.png");
+        h.sup
+            .config
+            .lock()
+            .unwrap()
+            .secrets
+            .names
+            .push("shot.png".into());
+        assert_eq!(read_error(&page, &id), ("not-found".into(), Value::Null));
+        h.sup.config.lock().unwrap().secrets.names.clear();
+        assert_eq!(read(&page, &id)["name"], "shot.png");
+        #[cfg(unix)]
+        {
+            let pics = h.home().join("pics");
+            let moved = h.home().join("pics-moved");
+            std::fs::rename(&pics, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &pics).unwrap();
+            assert_eq!(read_error(&page, &id), ("not-found".into(), Value::Null));
+        }
+    }
+
+    #[test]
+    fn read_other_origin() {
+        let (h, _host, session) = harness("ti-origin");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        let unknown = page.error("terminal.readImage", json!({"image": "i_aaaaaaaaaa"}));
+        for stranger in [h.page(3, Some(OTHER)), h.page(4, None)] {
+            let e = stranger.error("terminal.readImage", json!({ "image": id }));
+            assert_eq!(
+                (code_and_data(&e), &e.message),
+                (code_and_data(&unknown), &unknown.message)
+            );
+        }
+        assert_eq!(read(&page, &id)["name"], "logo.png");
+    }
+
+    #[test]
+    fn read_unknown_id() {
+        let (h, _host, session) = harness("ti-unknown");
+        let page = h.page(2, Some(ORIGIN));
+        assert_eq!(
+            read_error(&page, "i_aaaaaaaaaa"),
+            ("not-found".into(), Value::Null)
+        );
+        for bad in ["x", "i_Q4M2X7AA3B", "i_q4m2x7aa3", "f_q4m2x7aa3b"] {
+            assert_eq!(
+                read_error(&page, bad),
+                ("invalid-params".into(), json!({"field": "image"})),
+                "{bad}"
+            );
+        }
+        assert_eq!(page.code("terminal.readImage", json!({})), "invalid-params");
+        // The 65th image opened forgets the first.
+        let mut ids = Vec::new();
+        for n in 0..=MAX_OPEN_IMAGES {
+            if n % 5 == 0 {
+                h.clock.advance(10_000);
+            }
+            let path = write(&h.home().join(format!("pics/{n}.png")), &png(2, 2, 1));
+            ids.push(open_image(&page, &session, &path));
+        }
+        assert_eq!(h.sup.terminal_images.len(), MAX_OPEN_IMAGES);
+        assert_eq!(
+            read_error(&page, &ids[0]),
+            ("not-found".into(), Value::Null)
+        );
+        assert_eq!(read(&page, &ids[1])["name"], "1.png");
+        assert_eq!(read(&page, &ids[MAX_OPEN_IMAGES])["name"], "64.png");
+    }
+
+    #[test]
+    fn positions() {
+        let (h, host, session) = harness("ti-positions");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        for position in [TerminalPosition::Off, TerminalPosition::Watch] {
+            set(&h, position);
+            assert_eq!(
+                read_error(&page, &id),
+                (
+                    "terminal-not-allowed".to_owned(),
+                    json!({"position": position.as_str(), "needs": "allow"})
+                ),
+                "{position:?}"
+            );
+        }
+        let lines = journaled(&h, "terminal.readImage");
+        assert_eq!(lines.len(), 2);
+        assert!(lines.iter().all(|l| l["outcome"] == "terminal-not-allowed"));
+        // Back at `allow`, the image is still open (`off` ended the sessions, not the images).
+        set(&h, TerminalPosition::Allow);
+        assert_eq!(read(&page, &id)["name"], "logo.png");
+        assert_eq!(host.spawned().len(), 1);
+    }
+
+    #[test]
+    fn unknown_peer() {
+        let (h, _host, _session) = harness("ti-peer");
+        for sandboxed in [None, Some(true)] {
+            let page = h.page_with_peer(3, sandboxed);
+            let e = page.error("terminal.readImage", json!({"image": "i_aaaaaaaaaa"}));
+            assert_eq!(e.code, ErrorCode::TerminalUnsafePeer);
+            assert_eq!(e.data, None);
+        }
+    }
+
+    #[test]
+    fn rate_shared_with_other_openings() {
+        let (h, _host, session) = harness("ti-rate");
+        let page = h.page(2, Some(ORIGIN));
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let other = write(&h.root.join("docs/other.png"), &png(2, 2, 2));
+        assert_eq!(
+            page.code("terminal.openPath", open_path(&session, &logo, "reveal")),
+            "ok"
+        );
+        for _ in 0..4 {
+            open_image(&page, &session, &logo);
+        }
+        assert_eq!(
+            page.code("terminal.openPath", open_path(&session, &other, "editor")),
+            "rate-limited"
+        );
+        assert_eq!(h.sup.terminal_images.len(), 1);
+        // Reads are not openings.
+        let id = open_image_after(&h, &page, &session, &logo);
+        for _ in 0..10 {
+            read(&page, &id);
+        }
+    }
+
+    /// An `editor` click once the openings of the last ten seconds are past.
+    fn open_image_after(h: &Harness, page: &Page, session: &str, path: &Path) -> String {
+        h.clock.advance(10_000);
+        open_image(page, session, path)
+    }
+
+    #[test]
+    fn big_answer_is_chunked() {
+        let (h, _host, session) = harness("ti-chunks");
+        let bytes = png_of(LIMIT);
+        let big = write(&h.home().join("big.png"), &bytes);
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &big);
+        let (sent, last) = call_raw(&page, "terminal.readImage", json!({ "image": id }));
+        assert!(sent.len() > 1, "{} frames", sent.len());
+        for frame in &sent {
+            assert!(
+                frame.len() <= 900 * 1024,
+                "a frame of {} bytes",
+                frame.len()
+            );
+        }
+        let ServerFrame::Result { id: 777, result } = last else {
+            panic!("{last:?}")
+        };
+        assert_eq!(result["size"], json!(LIMIT));
+        assert_eq!(data(&result), bytes);
+    }
+
+    #[test]
+    fn journal() {
+        let (h, _host, session) = harness("ti-journal");
+        let logo = write(&h.root.join("docs/secret-name.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        for _ in 0..10 {
+            read(&page, &id);
+        }
+        assert_eq!(
+            read_error(&page, "i_aaaaaaaaaa"),
+            ("not-found".into(), Value::Null)
+        );
+        let opened = journaled(&h, "terminal.openPath");
+        assert_eq!(opened.len(), 1);
+        assert_eq!(
+            opened[0]["detail"],
+            json!({"session": session, "action": "editor", "kind": "image", "inProject": true})
+        );
+        assert_eq!(opened[0]["project"], PROJECT);
+        let reads = journaled(&h, "terminal.readImage");
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0]["outcome"], "not-found");
+        let journal = h.journal().join("\n");
+        for word in ["secret-name", "docs/", &text(&h.home()), &id] {
+            assert!(!journal.contains(word), "{word}");
+        }
+    }
+}

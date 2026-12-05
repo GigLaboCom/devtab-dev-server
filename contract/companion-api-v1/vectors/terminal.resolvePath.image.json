@@ -1,0 +1,47 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "terminal.resolvePath",
+      "params": {
+        "session": "t_<ID>",
+        "text": "~/pics/logo.png"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "column": null,
+        "found": true,
+        "image": true,
+        "kind": "file",
+        "line": null,
+        "place": null
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "terminal.resolvePath",
+      "params": {
+        "session": "t_<ID>",
+        "text": "~/pics/logo.svg"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "column": null,
+        "found": true,
+        "kind": "file",
+        "line": null,
+        "place": null
+      },
+      "type": "result"
+    }
+  }
+]

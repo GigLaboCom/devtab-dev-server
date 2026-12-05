@@ -746,3 +746,12 @@
   the links'. The programs started: `open` (macOS), `xdg-open` (Linux), `explorer.exe` and `ShellExecuteW` (Windows) —
   one argument, never a shell; `open` and `xdg-open` are waited for (`xdg-open` up to ten seconds), and `xdg-open`'s
   exit 3 is `no-association`, as `SE_ERR_NOASSOC` is on Windows.
+- **Images in the terminal's output.** API (additive, announced in `welcome`): `terminal.resolvePath` marks a file whose
+  first bytes are a PNG, JPEG, GIF, WebP, AVIF, BMP or ICO image `image: true`; `editor` in `terminal.openPath` opens
+  it as `{opened: image, image: "i_…"}` for the extension that clicked (the companion keeps the last 64 until it
+  restarts; the same file keeps its id); method `terminal.readImage` (at `allow`) gives its last name, type, size, time,
+  project and bytes in base64, read again at every call, split into `chunk` frames; limit `maxTerminalImageBytes`
+  (5 MiB, `too-large` above it); error `unsupported-image` (`format`: `heic`, `tiff`, or `other` for a file no longer
+  an image). The type is told by the first bytes only, never the name; an SVG opens as text. Outside the projects the
+  rules of an editor opening hold (a secret place or a file that runs by itself is `not-found`), judged again at every
+  read.

@@ -41,6 +41,14 @@
             "description": "Always true.",
             "type": "boolean"
           },
+          "image": {
+            "const": true,
+            "description": "True for a file whose first bytes are an image the page shows (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO: never\ntold by its name; an SVG is text); absent otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/$defs/TerminalPathKind"
           },
