@@ -296,7 +296,7 @@ pub fn notify(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 return Err(ErrorBody::new(
                     ErrorCode::TerminalNotAllowed,
                     format!(
-                        "the terminal's position on this computer is `{}`; a notification in the program's own words                          (`text`) needs `allow`, without `text` the companion words it. `devtab terminal` sets it",
+                        "the terminal's position on this computer is `{}`; a notification in the program's own words (`text`) needs `allow`, without `text` the companion words it. `devtab terminal` sets it",
                         position.as_str()
                     ),
                 )
