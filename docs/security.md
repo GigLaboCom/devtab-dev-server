@@ -662,9 +662,11 @@ before any handler, from the policy's table (scopes `terminal-watch`, `terminal-
 refusal is journaled.
 
 **Links in the output.** At `allow` the page may ask whether a path exists and open a file read-only, show a folder,
-hand a file to the system's default program (the system decides what runs for that file type; the person chose this
-in Settings), or open an http(s) address in the system's default browser — no more than its shell can; never at
-`watch` (`terminal.resolvePath`, `terminal.openPath`, `terminal.openAddress`, scope `terminal-input`). The page sends
+or hand a file to the system's default program (the system decides what runs for that file type; the person chose
+this in Settings) — no more than its shell can; never at `watch` (`terminal.resolvePath`, `terminal.openPath`, scope
+`terminal-input`). An http(s) address opens in the system's default browser at `watch` too, as a click on a link
+does in other terminals (`terminal.openAddress`, scope `terminal-watch`): the browser shows it, nothing runs on the
+computer. The page sends
 the text it read on the screen; the companion takes it apart itself (`crates/devtabd/src/terminal/paths.rs`: an
 absolute path, `~/…` in the sessions' home folder, or a path relative to the folder of the session's program in
 front, then a line and column), finds the path and answers only whether it is there, a file or a folder, the line and
@@ -675,7 +677,8 @@ is. The opening waits only for a page of the extension that asked (the relay nam
 no browser started. Handing a file to the system's default program has the same two refusals, in a project as
 outside, and no list of its own of dangerous types. What starts is a known program with one argument, never a shell:
 on macOS `/usr/bin/open` (`-R` to show a file or a package in Finder), on Linux `xdg-open` from `/usr/bin` or
-`/usr/local/bin` with the session's `DISPLAY` or `WAYLAND_DISPLAY` (a file is shown by its folder), on Windows
+`/usr/local/bin` with the session's `DISPLAY` or `WAYLAND_DISPLAY` (a file is shown by its folder; waited for, as
+`open` is, up to ten seconds: its exit 3 is no program for the type, any other failure is failed), on Windows
 `explorer.exe` to show and `ShellExecuteW` with `open` for an address or a file. An address is `http` or `https` with a
 host, at most 2048 characters, no control character or space; no other scheme opens. Openings of all three kinds count
 together against 5 in ten seconds (apart from the person's and the links'); `terminal.resolvePath` has 20 a second of
@@ -686,7 +689,8 @@ address or a host; a successful `terminal.resolvePath` leaves no line.
 What a compromised page can do: at `allow`, everything the person can do in a shell, at any time, while the position
 is allow; an update of the extension with harmful code is code run on every computer with the companion allowing the
 terminal. At `watch`, read the output of every session and its last 4 MiB — what the person's `devtab run` prints,
-secrets included. At `off`, nothing (and it can set `allow` itself, above).
+secrets included — and open http(s) addresses in the system's browser. At `off`, nothing (and it can set `allow`
+itself, above).
 
 The journal records each opening (the session, where it started: `home`, `project` with the project's id, `like`),
 each end of a view (the reason and how many bytes were sent), each end of a session (its exit code, or why the
@@ -837,13 +841,16 @@ registrations with Launch Services.
 - The terminal: a compromised page can switch it to `allow` itself (`terminal.setPosition`) and then do everything
   the person can do in a shell, at any time, while the position is allow; an update of the extension with harmful
   code is code run on every computer with the companion allowing the terminal. At `watch` it reads the output of
-  every session and its last 4 MiB. The companion builds no protection beyond the position, the check of the peer
-  and the journal: the position is the permission, and the page may set it.
+  every session and its last 4 MiB, and opens http(s) addresses in the system's browser (below). The companion builds
+  no protection beyond the position, the check of the peer and the journal: the position is the permission, and the
+  page may set it.
 - At `allow`, a compromised page can learn whether any path exists (`terminal.resolvePath`, 20 a second), open any
   file that is not a secret place or a file that runs by itself read-only, show any folder in the file manager, hand
   any such file — a script with its executable bit, a program — to the system's default program for its type, which
-  may run it, and open any http(s) address in the system's browser, which can carry what the page read away. All of
-  it is less than the shell it has at `allow`; nothing of it is possible at `watch` or `off`.
+  may run it. All of it is less than the shell it has at `allow`; nothing of it is possible at `watch` or `off`.
+- At `watch` and `allow`, a compromised page can open any http(s) address in the system's browser (5 in ten seconds
+  with the terminal's other openings), which can carry what the page read away — at `watch` the output of every
+  session. The page can send what it reads anywhere itself; a click on a link opens it in other terminals too.
 - A compromised page can add every repository inside a trusted folder, writable, without asking (it can guess
   names; `locations.list` shows the folders), and then write files there.
 - A compromised page can change, in a writable project, files that run code — a hook, `.envrc`, a `lint-staged`

@@ -25,6 +25,7 @@ arguments, a variable or a full path.
 | Show a session's output (and the last 4 MiB of it) | no | yes | yes |
 | Open a shell | no | no | yes |
 | Type into a session, resize it, end it | no | no | the page's sessions only; never yours |
+| Open a link in a session's output (below) | no | an address only | yes |
 | Switch the position | yes | yes | yes |
 
 Moving to `watch` stops typing in every open view; moving to `off` ends the shells the page opened and every view.
@@ -39,7 +40,7 @@ that stops reading for 10 seconds no longer holds it up. Pausing writes (`devtab
 ## Links
 
 While the terminal is allowed, ⌘-click (Ctrl-click on Windows and Linux) on a path or an address in a session's output
-opens it. The page asks the companion only about the text you point at; the companion finds the path itself — a full
+opens it (at `watch`, an address only). The page asks the companion only about the text you point at; the companion finds the path itself — a full
 path, `~/…` in your home folder, or a path relative to the folder of the program in front of the session (not for a
 session you started with `devtab run`) — and tells the page whether it is there, a file or a folder, and which added
 project it is in. Never the full path; nothing inside a project's `.git`. A line and column after the path
@@ -53,9 +54,10 @@ project it is in. Never the full path; nothing inside a project's `.git`. A line
 | A file with "Open with the default app" (a setting of the page) | the program your system opens that type of file with — your choice in Settings; for a script or a program that can be the file itself. The two refusals above hold here too |
 | An `http` or `https` address | a Chrome tab, or — a setting of the page — your system's default browser. No other kind of address opens |
 
-At `watch` nothing opens from the output (the page can copy a path). The companion starts no shell for any of it: a
-known program with one argument. At most 5 openings in ten seconds, apart from your own `devtab open`; the page may
-ask about 20 paths a second. The journal has a line for each opening — the session, what was done, a file or a
+At `watch` only an address opens, as a click on a link does in other terminals; a path does not (the page can copy
+it). The companion starts no shell for any of it: a known program with one argument. On Linux it waits for
+`xdg-open` to say how it went (up to ten seconds), so a type of file without a program answers so. At most 5 openings
+in ten seconds, apart from your own `devtab open`; the page may ask about 20 paths a second. The journal has a line for each opening — the session, what was done, a file or a
 folder, whether it is in a project — and for an address only `http` or `https`; never a path or an address. Asking
 whether a path is there leaves no line.
 
