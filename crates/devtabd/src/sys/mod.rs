@@ -34,6 +34,7 @@
 //! | `started_by_service_manager`, `random_bytes`, `symlink_file`, `symlink_dir` | whether the service manager started the supervisor; the system's random bytes; symlinks for tests and fixtures |
 //! | `note_stopped`, `stays_stopped` | a stop the person asked for, which the service manager must not undo (on Windows the task's repetition; launchd and systemd do not start a clean exit again) |
 //! | `attach_console`, `stderr_to_log` (Windows only) | where the supervisor's own output goes: it is a program of the Windows subsystem, with no console window; a terminal's console when started from one, else its stderr into `logs\devtabd.stderr.log` |
+//! | `awake_ms` | a clock of the time the machine is awake, which stands still while it sleeps (a session without a view, a page's lease) |
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 compile_error!(
@@ -86,6 +87,7 @@ pub use imp::{
     thread_count, uid, user_shell,
 };
 
+pub use each::awake_ms;
 #[cfg(test)]
 pub use imp::inheritable_pipe;
 #[cfg(unix)]
