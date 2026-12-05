@@ -171,13 +171,13 @@
     {
       "code": "push-needs-input",
       "data": "{command, output}",
-      "description": "git or ssh wanted to ask something in a terminal (a user name, a password, a key's passphrase, a host key to confirm) — the companion never asks, and never lets the page answer; nothing was pushed. `command` is the push to run in a terminal; `output` as for `push-remote-rejected`.",
+      "description": "git or ssh wanted to ask something in a terminal (a user name, a password, a key's passphrase, a host key to confirm) — the companion never asks, and never lets the page answer; nothing was pushed. `command` is the push to run in a terminal; `output` as for `push-remote-rejected`. `command` is null when the system's shells cannot take it (on Windows, a `\"` in a name): the page then shows no command.",
       "since": "push"
     },
     {
       "code": "push-remote-ambiguous",
       "data": "{remotes, command}",
-      "description": "The branch has no upstream and no rule chooses a remote (`branch.<name>.pushRemote`, `remote.pushDefault`, the only remote, `origin`), or the branch's upstream is not a remote of the repository; `remotes` lists the remotes' names, `command` sets the upstream in a terminal.",
+      "description": "The branch has no upstream and no rule chooses a remote (`branch.<name>.pushRemote`, `remote.pushDefault`, the only remote, `origin`), or the branch's upstream is not a remote of the repository; `remotes` lists the remotes' names, `command` sets the upstream in a terminal. `command` is null when the system's shells cannot take it (on Windows, a `\"` in a name): the page then shows no command.",
       "since": "push"
     },
     {
@@ -201,25 +201,25 @@
     {
       "code": "fetch-unavailable",
       "data": "{reason, remote, command}",
-      "description": "`git.fetch` did not start: `reason` is `no-remote` (no remote to fetch: none, several and nothing chooses one, or the one named is not a remote of the repository; `remote` is null or the name given), `not-allowed` (the person has not allowed pushes of this project to this remote's address — fetch goes only where a push may) or `address` (the remote's fetch address is on another host than the push address allowed). `command` is what to run in a terminal: `git remote -v`, `devtab push-allow <remote>` in the project's folder, or the fetch itself.",
+      "description": "`git.fetch` did not start: `reason` is `no-remote` (no remote to fetch: none, several and nothing chooses one, or the one named is not a remote of the repository; `remote` is null or the name given), `not-allowed` (the person has not allowed pushes of this project to this remote's address — fetch goes only where a push may) or `address` (the remote's fetch address is on another host than the push address allowed). `command` is what to run in a terminal: `git remote -v`, `devtab push-allow <remote>` in the project's folder, or the fetch itself. `command` is null when the system's shells cannot take it (on Windows, a `\"` in a name): the page then shows no command.",
       "since": "fetch"
     },
     {
       "code": "fetch-failed",
       "data": "{reason, command, output}",
-      "description": "git fetched nothing: `reason` is `needs-input` (git or ssh wanted to ask something in a terminal — the companion never asks), `auth` (the remote did not accept the credentials), `network` (the remote could not be reached), `timeout` (longer than `limits.fetchTimeoutMs`: git and everything it started were stopped) or `other`. `command` is the fetch to run in a terminal; `output` as for `push-remote-rejected`.",
+      "description": "git fetched nothing: `reason` is `needs-input` (git or ssh wanted to ask something in a terminal — the companion never asks), `auth` (the remote did not accept the credentials), `network` (the remote could not be reached), `timeout` (longer than `limits.fetchTimeoutMs`: git and everything it started were stopped) or `other`. `command` is the fetch to run in a terminal; `output` as for `push-remote-rejected`. `command` is null when the system's shells cannot take it (on Windows, a `\"` in a name): the page then shows no command.",
       "since": "fetch"
     },
     {
       "code": "pull-unavailable",
       "data": "{reason, command, paths?, outside?}",
-      "description": "`git.pull` only fast-forwards, and did not: `reason` is `detached` (no branch), `no-upstream` (the branch has no upstream, or it was never fetched), `diverged` (the branch has commits of its own the upstream does not have: merge or rebase in a terminal), `local-changes` (files changed, new, ignored or deleted on disk that the fast-forward would overwrite; `paths` names at most 100 of the project's, `outside` counts the ones outside the project — a project inside a larger repository), `operation` (a merge, rebase, cherry-pick or revert is in progress), `filter` (an incoming file goes through a filter of the repository, such as Git LFS, which the companion does not run), `secret` (an incoming file is a secret by its name: the page never writes one) or `too-many-files` (more incoming files than `limits.maxGitPaths`). Nothing was changed; `command` is the pull to run in a terminal.",
+      "description": "`git.pull` only fast-forwards, and did not: `reason` is `detached` (no branch), `no-upstream` (the branch has no upstream, or it was never fetched), `diverged` (the branch has commits of its own the upstream does not have: merge or rebase in a terminal), `local-changes` (files changed, new, ignored or deleted on disk that the fast-forward would overwrite; `paths` names at most 100 of the project's, `outside` counts the ones outside the project — a project inside a larger repository), `operation` (a merge, rebase, cherry-pick or revert is in progress), `filter` (an incoming file goes through a filter of the repository, such as Git LFS, which the companion does not run), `secret` (an incoming file is a secret by its name: the page never writes one) or `too-many-files` (more incoming files than `limits.maxGitPaths`). Nothing was changed; `command` is the pull to run in a terminal. `command` is null when the system's shells cannot take it (on Windows, a `\"` in a name): the page then shows no command.",
       "since": "fetch"
     },
     {
       "code": "branch-unavailable",
       "data": "{reason, command, paths?, outside?, commits?}",
-      "description": "A branch was not switched to, made, renamed or deleted; nothing was changed. `reason` is `not-found` (no such local branch, remote branch or commit), `exists` (a local branch has that name; for a remote branch's checkout, one that does not track it), `clash` (the name is a folder of existing branches, or an existing branch is a folder of the name), `remote-name` (the name is a remote's branch, such as `origin/main`), `current` (the branch checked out cannot be deleted), `worktree` (the branch is checked out in another working tree), `not-merged` (the branch has commits the current branch does not have, `commits` of them, and `unmerged` was not set), `operation` (a merge, rebase, cherry-pick or revert is in progress), `local-changes` (files the switch would write or delete are changed, staged, new, ignored or deleted on disk; `paths` names at most 100 of the project's, `outside` counts the ones outside the project), `secret` (a file the switch would write is a secret by its name: the page never writes one), `filter` (such a file goes through a filter of the repository, such as Git LFS, which the companion does not run) or `too-many-files` (more files than `limits.maxGitPaths`). `command` is the same for a terminal, in the project's folder.",
+      "description": "A branch was not switched to, made, renamed or deleted; nothing was changed. `reason` is `not-found` (no such local branch, remote branch or commit), `exists` (a local branch has that name; for a remote branch's checkout, one that does not track it), `clash` (the name is a folder of existing branches, or an existing branch is a folder of the name), `remote-name` (the name is a remote's branch, such as `origin/main`), `current` (the branch checked out cannot be deleted), `worktree` (the branch is checked out in another working tree), `not-merged` (the branch has commits the current branch does not have, `commits` of them, and `unmerged` was not set), `operation` (a merge, rebase, cherry-pick or revert is in progress), `local-changes` (files the switch would write or delete are changed, staged, new, ignored or deleted on disk; `paths` names at most 100 of the project's, `outside` counts the ones outside the project), `secret` (a file the switch would write is a secret by its name: the page never writes one), `filter` (such a file goes through a filter of the repository, such as Git LFS, which the companion does not run) or `too-many-files` (more files than `limits.maxGitPaths`). `command` is the same for a terminal, in the project's folder. `command` is null when the system's shells cannot take it (on Windows, a `\"` in a name): the page then shows no command.",
       "since": "branches"
     },
     {
@@ -231,7 +231,7 @@
     {
       "code": "confirmation-unavailable",
       "data": "{reason, command}",
-      "description": "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`; `not-shown` — the window cannot show plainly what it would ask about, such as a remote's address with control, invisible or bidirectional characters). `command` is what the person can run in a terminal instead — for the first push of a project to a remote, with any reason, `devtab push-allow <remote>` in the project's folder, which prints the address with such characters written out.",
+      "description": "The companion cannot show its window (`reason`: `no-window` — no window in this version or no graphical session; `requests-off` — after three declines in ten minutes, until `devtab resume-requests`; `not-shown` — the window cannot show plainly what it would ask about, such as a remote's address with control, invisible or bidirectional characters). `command` is what the person can run in a terminal instead — for the first push of a project to a remote, with any reason, `devtab push-allow <remote>` in the project's folder, which prints the address with such characters written out. `command` is null when the system's shells cannot take it (on Windows, a `\"` in a name): the page then shows no command.",
       "since": "classes"
     },
     {

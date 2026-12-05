@@ -1687,7 +1687,13 @@ fn reference_tables(s: &mut String) {
     for e in EVENTS {
         let _ = writeln!(s, "| `{}` | {} |", e.name, e.summary);
     }
-    s.push_str("\n## Errors\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n");
+    s.push_str(
+        "\n## Errors\n\n`command`, in every error that has it, is what the person can run in a terminal of this \
+         computer instead, written for the system's shells: git as `git -C <folder> …`; on macOS and Linux a word \
+         single-quoted when it needs it, on Windows double-quoted. It is null when a word cannot be written safely (on \
+         Windows, a `\"` in a name): the page then shows no command. Inside double quotes cmd still expands `%VAR%` \
+         and PowerShell `$name`; such names are rare, and only `\"` is refused.\n\n| Code | `data` | Sent by | Meaning |\n|---|---|---|---|\n",
+    );
     for c in ErrorCode::ALL {
         let since = if c.since() == "write" {
             "later"
