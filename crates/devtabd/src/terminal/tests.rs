@@ -18,8 +18,10 @@ fn bench_with(limits: TerminalLimits) -> Bench {
     let host = FakePtyHost::new();
     let clock = Arc::new(ManualClock::at(1_000_000));
     let terminals = Terminals::new(host.clone(), clock.clone(), limits);
+    // The home folder of the start environment: `HOME`, on Windows `USERPROFILE`.
+    let home = std::env::temp_dir().into_os_string();
     terminals.set_launch(Launch {
-        vars: vec![("HOME".into(), std::env::temp_dir().into_os_string())],
+        vars: vec![("HOME".into(), home.clone()), ("USERPROFILE".into(), home)],
     });
     Bench {
         terminals,
