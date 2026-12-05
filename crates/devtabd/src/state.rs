@@ -130,6 +130,8 @@ pub struct Supervisor {
     pub terminal_switch: crate::terminal::switch::TerminalSwitch,
     /// Who hears a change of the terminal's position, with the position before and after.
     terminal_listeners: Mutex<Vec<TerminalListener>>,
+    /// Held through one change of the position and what it does to the sessions.
+    terminal_turn: Mutex<()>,
     /// Where the browser part looks and how it starts a browser and tells the person (scripted in tests).
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
     /// The install numbers pages named, and the profiles they were found in; the profiles pages opened in after a
@@ -205,6 +207,7 @@ impl Supervisor {
             pause,
             terminal_switch,
             terminal_listeners: Mutex::new(Vec::new()),
+            terminal_turn: Mutex::new(()),
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),
             })),
@@ -504,7 +507,8 @@ impl Supervisor {
         lock(&self.terminal_listeners).push(f);
     }
 
-    /// Sets the terminal's position (kept across restarts) and, when it moved, tells the subscribers. A raise
+    /// Sets the terminal's position (kept across restarts) and, when it moved, applies it to the sessions
+    /// (`Terminals::on_position`; `ended` counts the sessions it ended) and tells the subscribers. A raise
     /// (`off → watch`, `off → allow`, `watch → allow`) only when `may_raise` (`admin::may_raise_terminal` for
     /// `admin.sock`); otherwise `Err`, and nothing changes.
     pub fn set_terminal_position(
@@ -513,7 +517,9 @@ impl Supervisor {
         by: crate::terminal::switch::SetBy,
         may_raise: bool,
     ) -> Result<crate::terminal::switch::Switched, crate::terminal::switch::Switched> {
-        let switched =
+        // One move at a time, its sessions' ends included: a later move's ends never come before an earlier one's.
+        let _turn = lock(&self.terminal_turn);
+        let mut switched =
             self.terminal_switch
                 .set_within(position, by, self.clock.now_ms(), may_raise)?;
         if let Some(w) = &switched.warning {
@@ -529,6 +535,7 @@ impl Supervisor {
             if switched.warning.is_none() {
                 lock(&self.problems).retain(|p| !p.starts_with("terminal.json"));
             }
+            switched.ended = self.terminals.on_position(switched.before, switched.after);
             for f in lock(&self.terminal_listeners).iter() {
                 f(switched.before, switched.after);
             }
@@ -538,10 +545,17 @@ impl Supervisor {
 
     /// The terminal in one line (the menu bar, `devtab status`).
     pub fn terminal_line(&self) -> devtab_companion_api::admin::TerminalLine {
+        let running: Vec<_> = self
+            .terminals
+            .list()
+            .into_iter()
+            .filter(|s| s.state == "running")
+            .collect();
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         devtab_companion_api::admin::TerminalLine {
             position: self.terminal_switch.current().position,
-            sessions: 0,
-            page_sessions: 0,
+            sessions: count(running.len()),
+            page_sessions: count(running.iter().filter(|s| s.origin == "page").count()),
         }
     }
 

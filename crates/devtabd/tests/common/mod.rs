@@ -807,6 +807,22 @@ impl Harness {
         self.dir.path().join("home")
     }
 
+    /// The terminal's sessions on the stand-in PTY: no program ever starts. Their shell is `/bin/sh` of the
+    /// harness's home (only its name is used: the stand-in runs nothing).
+    pub fn fake_terminals(&self) -> Arc<devtabd::terminal::pty::FakePtyHost> {
+        let host = devtabd::terminal::pty::FakePtyHost::new();
+        self.sup.terminals.set_pty_host(host.clone());
+        self.sup
+            .terminals
+            .set_launch(devtabd::terminal::shell::Launch {
+                vars: vec![
+                    ("HOME".into(), self.home().into_os_string()),
+                    ("SHELL".into(), "/bin/sh".into()),
+                ],
+            });
+        host
+    }
+
     /// The effective class and via of a project, as `projects.list` says.
     pub fn class_of(&self, id: &str) -> (String, String) {
         let list = self.result("projects.list", json!({}));

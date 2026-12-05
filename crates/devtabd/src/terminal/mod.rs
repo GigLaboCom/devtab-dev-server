@@ -278,6 +278,8 @@ pub enum Note {
 pub enum EndedBy {
     Position,
     Stop,
+    /// `devtab terminal end`, the menu bar's End Page Sessions.
+    Devtab,
 }
 
 impl EndedBy {
@@ -285,6 +287,7 @@ impl EndedBy {
         match self {
             EndedBy::Position => "position",
             EndedBy::Stop => "stop",
+            EndedBy::Devtab => "devtab",
         }
     }
 }
@@ -300,7 +303,7 @@ pub struct Terminals {
 }
 
 pub(crate) struct Inner {
-    pty: Arc<dyn PtyHost>,
+    pty: Mutex<Arc<dyn PtyHost>>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) limits: TerminalLimits,
     registry: Mutex<Registry>,
@@ -332,7 +335,7 @@ impl Terminals {
     pub fn new(pty: Arc<dyn PtyHost>, clock: Arc<dyn Clock>, limits: TerminalLimits) -> Self {
         Self {
             inner: Arc::new(Inner {
-                pty,
+                pty: Mutex::new(pty),
                 clock,
                 limits,
                 registry: Mutex::new(Registry::default()),
@@ -361,6 +364,11 @@ impl Terminals {
     /// The environment shells are built from (the one `devtabd` was started with; a test's, with a temporary home).
     pub fn set_launch(&self, launch: Launch) {
         *lock(&self.inner.launch) = launch;
+    }
+
+    /// Where the PTYs of the page's sessions come from (a test's supervisor: [`pty::FakePtyHost`]).
+    pub fn set_pty_host(&self, host: Arc<dyn PtyHost>) {
+        *lock(&self.inner.pty) = host;
     }
 
     pub fn set_position_policy(&self, policy: Arc<dyn PositionPolicy>) {
@@ -610,6 +618,15 @@ impl Terminals {
     /// Ends a page's session: a hang-up, a kill after `KILL_GRACE_MS`; its attachments end with `Ended`. An exited
     /// one: `false`, and its record goes.
     pub fn end(&self, session: &str) -> Result<bool, TermError> {
+        self.end_noted(session, None)
+    }
+
+    /// [`Terminals::end`] asked by someone other than the page (`devtab terminal end`): the journal hears of it.
+    pub fn end_as(&self, session: &str, by: EndedBy) -> Result<bool, TermError> {
+        self.end_noted(session, Some(by))
+    }
+
+    fn end_noted(&self, session: &str, by: Option<EndedBy>) -> Result<bool, TermError> {
         let inner = &self.inner;
         let mut reg = lock(&inner.registry);
         inner.prune(&mut reg);
@@ -622,12 +639,19 @@ impl Terminals {
             drop_session(&mut reg, &s, ENDED);
             return Ok(false);
         }
-        inner.end_session(&s, EndReason::Ended);
+        let asked = inner.end_session(&s, EndReason::Ended);
+        drop(reg);
+        if let (true, Some(by)) = (asked, by) {
+            inner.note(&Note::Ended {
+                session: s.id.clone(),
+                by,
+            });
+        }
         Ok(true)
     }
 
-    /// Ends every running session of the page; how many.
-    pub fn end_page_sessions(&self) -> u32 {
+    /// Ends every running session of the page, asked `by` someone other than the page; how many.
+    pub fn end_page_sessions(&self, by: EndedBy) -> u32 {
         let inner = &self.inner;
         let mut reg = lock(&inner.registry);
         inner.prune(&mut reg);
@@ -637,11 +661,19 @@ impl Terminals {
             .filter(|s| s.origin == Origin::Page)
             .cloned()
             .collect();
-        let ended = page
+        let ended: Vec<String> = page
             .iter()
             .filter(|s| inner.end_session(s, EndReason::Ended))
-            .count();
-        u32::try_from(ended).unwrap_or(u32::MAX)
+            .map(|s| s.id.clone())
+            .collect();
+        drop(reg);
+        for session in &ended {
+            inner.note(&Note::Ended {
+                session: session.clone(),
+                by,
+            });
+        }
+        u32::try_from(ended.len()).unwrap_or(u32::MAX)
     }
 
     /// Every session, by start and id.
@@ -1028,7 +1060,8 @@ impl Inner {
         request: &PtyRequest,
         title: String,
     ) -> Result<Opened, TermError> {
-        let pty: Arc<dyn Pty> = Arc::from(self.pty.spawn(request).map_err(TermError::PtyFailed)?);
+        let host = lock(&self.pty).clone();
+        let pty: Arc<dyn Pty> = Arc::from(host.spawn(request).map_err(TermError::PtyFailed)?);
         let id = new_id(reg, crate::config::new_terminal_id, "t_");
         let session = Arc::new(Session {
             id: id.clone(),

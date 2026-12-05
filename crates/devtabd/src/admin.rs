@@ -245,14 +245,20 @@ pub fn handle(
             note = Some((None, None, detail));
             ("terminal-set", answer)
         }
-        AdminRequest::TerminalEnd { .. } => {
-            // No sessions yet: the sessions of the terminal end them.
-            let ended = 0;
+        AdminRequest::TerminalEnd { session, page } => {
+            let answer = terminal_end(sup, session.as_deref(), *page);
+            let ended = match &answer {
+                Ok(n) => json!(n),
+                Err(_) => json!(0),
+            };
             note = Some((None, None, json!({ "ended": ended })));
-            (
-                "terminal-end",
-                ok(devtab_companion_api::admin::TerminalEnded { ended }),
-            )
+            match answer {
+                Ok(ended) => (
+                    "terminal-end",
+                    ok(devtab_companion_api::admin::TerminalEnded { ended }),
+                ),
+                Err(answer) => ("terminal-end", answer),
+            }
         }
         AdminRequest::Doctor => ("doctor", ok(doctor(sup))),
         AdminRequest::Journal { lines } => ("journal", ok(sup.journal.tail((*lines).min(10_000)))),
@@ -783,14 +789,53 @@ fn terminal_shown(
     warning: Option<String>,
 ) -> TerminalShown {
     let chosen = sup.terminal_switch.current();
+    let sessions = sup
+        .terminals
+        .list()
+        .into_iter()
+        .map(|s| devtab_companion_api::admin::TerminalSessionLine {
+            session: s.session,
+            origin: s.origin.to_owned(),
+            state: s.state.to_owned(),
+            code: s.code,
+            title: s.title,
+            columns: s.columns,
+            rows: s.rows,
+            started_ms: s.started_ms,
+            viewers: s.viewers,
+            busy: s.busy,
+        })
+        .collect();
     TerminalShown {
         position: chosen.position,
         since_ms: chosen.since_ms,
         by: chosen.by.as_str().to_owned(),
         changed,
         ended,
-        sessions: Vec::new(),
+        sessions,
         warning,
+    }
+}
+
+/// The message of `session-read-only` on `admin.sock`.
+pub const TERMINAL_SESSION_READ_ONLY: &str =
+    "the session runs in a terminal with devtab run: end it there";
+
+/// `devtab terminal end <id> | --page` and the menu bar's End Page Sessions: how many sessions it ended. A session
+/// that is not there, or ended already, counts 0; a person's own (`devtab run`) is refused.
+fn terminal_end(sup: &Supervisor, session: Option<&str>, page: bool) -> Result<u32, AdminResponse> {
+    use crate::terminal::{EndedBy, TermError};
+    if page {
+        return Ok(sup.terminals.end_page_sessions(EndedBy::Devtab));
+    }
+    let Some(session) = session else {
+        return Ok(0);
+    };
+    match sup.terminals.end_as(session, EndedBy::Devtab) {
+        Ok(true) => Ok(1),
+        Ok(false) | Err(TermError::SessionGone(_)) => Ok(0),
+        Err(TermError::ReadOnly(_)) => Err(error("session-read-only", TERMINAL_SESSION_READ_ONLY)),
+        Err(e) => Err(error("failed", e.to_string())),
     }
 }
 
@@ -812,8 +857,11 @@ fn terminal_set(
     match sup.set_terminal_position(position, by, may_raise_terminal(caller)) {
         Ok(s) => {
             let detail = json!({"before": s.before.as_str(), "after": s.after.as_str(), "via": by.as_str(),
-                                "changed": s.changed, "kept": s.warning.is_none(), "ended": 0});
-            (ok(terminal_shown(sup, s.changed, 0, s.warning)), detail)
+                                "changed": s.changed, "kept": s.warning.is_none(), "ended": s.ended});
+            (
+                ok(terminal_shown(sup, s.changed, s.ended, s.warning)),
+                detail,
+            )
         }
         Err(s) => (
             error("terminal-unsafe-peer", TERMINAL_UNSAFE_PEER),

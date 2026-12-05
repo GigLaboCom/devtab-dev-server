@@ -60,6 +60,9 @@ pub struct Switched {
     pub changed: bool,
     /// The position could not be kept on disk.
     pub warning: Option<String>,
+    /// Sessions the move ended: the switch ends none itself; the supervisor counts what the sessions' rule did
+    /// (`Supervisor::set_terminal_position`).
+    pub ended: u32,
 }
 
 /// The switch.
@@ -129,6 +132,7 @@ impl TerminalSwitch {
                 after: before,
                 changed: false,
                 warning: None,
+                ended: 0,
             });
         }
         if before == position {
@@ -137,6 +141,7 @@ impl TerminalSwitch {
                 after: position,
                 changed: false,
                 warning: None,
+                ended: 0,
             });
         }
         let next = Chosen {
@@ -158,6 +163,7 @@ impl TerminalSwitch {
             after: position,
             changed: true,
             warning,
+            ended: 0,
         })
     }
 }
@@ -215,7 +221,8 @@ mod tests {
                 before: TerminalPosition::Off,
                 after: TerminalPosition::Allow,
                 changed: true,
-                warning: None
+                warning: None,
+                ended: 0
             }
         );
         let (again, problem) = TerminalSwitch::load(dir.file());

@@ -521,7 +521,7 @@ impl TerminalShown {
 pub struct TerminalSessionLine {
     /// `t_` and 10 base32 characters.
     pub session: String,
-    /// `page` or `terminal`.
+    /// `page` (a shell the page opened) or `person` (`devtab run` in the person's own terminal).
     pub origin: String,
     /// `running` or `exited`.
     pub state: String,

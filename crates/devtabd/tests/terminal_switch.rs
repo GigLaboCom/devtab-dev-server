@@ -1,6 +1,7 @@
 //! The terminal's position on `admin.sock` (`devtab terminal`, the menu bar): a raise only from a caller the system
 //! said is not sandboxed, a lowering always; the subscribers of a change; the journal's lines; the position in
-//! `status`, `menu-bar` and `doctor`, and a `terminal.json` that cannot be read.
+//! `status`, `menu-bar` and `doctor`, and a `terminal.json` that cannot be read; what a lowering and `devtab terminal
+//! end` do to the sessions (on the stand-in PTY), and the sessions `devtab terminal status` shows.
 
 #![allow(
     clippy::unwrap_used,
@@ -19,6 +20,7 @@ use devtab_companion_api::admin::{AdminRequest, AdminResponse, TerminalPosition}
 use devtabd::admin::{AdminCaller, TERMINAL_UNSAFE_PEER, handle};
 use devtabd::clock::Clock;
 use devtabd::state::Supervisor;
+use devtabd::terminal::Start;
 use devtabd::terminal::switch::{SetBy, UNREADABLE};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -212,6 +214,163 @@ fn status_and_the_menu_bar_show_the_terminal() {
         json!({"position": "allow", "sessions": 0, "pageSessions": 0})
     );
     assert!(lines(&h, "menu-bar").is_empty());
+}
+
+/// A page's session on the stand-in PTY, opened as `terminal.open` opens one.
+fn open_page(h: &Harness) -> String {
+    h.sup.terminals.open(Start::Home, 80, 24).unwrap().session
+}
+
+fn end(session: Option<&str>, page: bool) -> AdminRequest {
+    AdminRequest::TerminalEnd {
+        session: session.map(str::to_owned),
+        page,
+    }
+}
+
+#[test]
+fn lowering_ends_the_page_sessions_and_says_how_many() {
+    let h = Harness::new("term-lower-ends");
+    let host = h.fake_terminals();
+    result(ask(&h.sup, set(TerminalPosition::Allow), Some(false)));
+    let opened = [open_page(&h), open_page(&h)];
+    // Only watching keeps them: input stops, the programs go on.
+    let watch = result(ask(&h.sup, set(TerminalPosition::Watch), None));
+    assert_eq!(watch["ended"], 0);
+    assert_eq!(h.sup.terminal_line().sessions, 2);
+    let off = result(ask(&h.sup, set(TerminalPosition::Off), None));
+    assert_eq!(off["ended"], 2);
+    assert_eq!(off["sessions"], json!([]));
+    for pty in host.spawned() {
+        assert_eq!(pty.hang_ups(), 1);
+    }
+    assert_eq!(h.sup.terminal_line().sessions, 0);
+    let set_lines = lines(&h, "terminal-set");
+    assert_eq!(set_lines.len(), 3, "{set_lines:?}");
+    assert_eq!(set_lines[1]["detail"]["ended"], 0);
+    assert_eq!(set_lines[2]["detail"]["ended"], 2);
+    let ended = lines(&h, "terminal-ended");
+    assert_eq!(ended.len(), 2, "{ended:?}");
+    for (line, session) in ended.iter().zip(&opened) {
+        assert_eq!(line["channel"], "companion");
+        assert_eq!(
+            line["detail"],
+            json!({"session": session, "reason": "position"})
+        );
+    }
+}
+
+#[test]
+fn end_from_devtab_ends_a_session_or_the_page_sessions() {
+    let h = Harness::new("term-end");
+    let host = h.fake_terminals();
+    result(ask(&h.sup, set(TerminalPosition::Allow), Some(false)));
+    let first = open_page(&h);
+    open_page(&h);
+    open_page(&h);
+    let mirror = h.sup.terminals.add_mirror("make".into(), 80, 24).unwrap();
+    assert_eq!(
+        result(ask(&h.sup, end(Some(&first), false), None)),
+        json!({"ended": 1})
+    );
+    assert_eq!(host.spawned()[0].hang_ups(), 1);
+    assert_eq!(host.spawned()[1].hang_ups(), 0);
+    // Not there: nothing ended, and no refusal.
+    assert_eq!(
+        result(ask(&h.sup, end(Some("t_aaaaaaaaaa"), false), None)),
+        json!({"ended": 0})
+    );
+    // The person's own `devtab run` ends in their terminal.
+    assert_eq!(
+        ask(&h.sup, end(Some(mirror.id()), false), None),
+        AdminResponse::Error {
+            code: "session-read-only".into(),
+            message: devtabd::admin::TERMINAL_SESSION_READ_ONLY.into()
+        }
+    );
+    // The page's others; the one ended already is not counted again.
+    assert_eq!(
+        result(ask(&h.sup, end(None, true), None)),
+        json!({"ended": 2})
+    );
+    assert!(host.spawned().iter().all(|p| p.hang_ups() == 1));
+    assert_eq!(mirror.closed(), None);
+    // A program hung up is running until it is gone (the stand-in goes at once, on its own thread).
+    common::wait_until("the page's programs gone", || {
+        h.sup.terminal_line().page_sessions == 0
+    });
+    assert_eq!(
+        h.sup.terminal_line().sessions,
+        1,
+        "the person's own goes on"
+    );
+    let ended = lines(&h, "terminal-ended");
+    assert_eq!(ended.len(), 3, "{ended:?}");
+    assert_eq!(
+        ended[0]["detail"],
+        json!({"session": first, "reason": "devtab"})
+    );
+    assert!(ended.iter().all(|l| l["detail"]["reason"] == "devtab"));
+    let end_lines: Vec<(Value, Value)> = lines(&h, "terminal-end")
+        .into_iter()
+        .map(|l| (l["outcome"].clone(), l["detail"]["ended"].clone()))
+        .collect();
+    assert_eq!(
+        end_lines,
+        [
+            (json!("ok"), json!(1)),
+            (json!("ok"), json!(0)),
+            (json!("session-read-only"), json!(0)),
+            (json!("ok"), json!(2))
+        ]
+    );
+}
+
+#[test]
+fn status_shows_the_sessions() {
+    let h = Harness::new("term-status-sessions");
+    h.fake_terminals();
+    result(ask(&h.sup, set(TerminalPosition::Allow), Some(false)));
+    let page = open_page(&h);
+    let mirror = h.sup.terminals.add_mirror("make".into(), 100, 30).unwrap();
+    let status = result(ask(&h.sup, AdminRequest::TerminalStatus, None));
+    let sessions = status["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2, "{status}");
+    let of = |id: &str| sessions.iter().find(|s| s["session"] == id).unwrap();
+    assert_eq!(
+        of(&page),
+        &json!({"session": page, "origin": "page", "state": "running", "code": null, "title": "sh",
+                "columns": 80, "rows": 24, "startedMs": h.clock.now_ms(), "viewers": 0, "busy": false})
+    );
+    assert_eq!(of(mirror.id())["origin"], "person");
+    assert_eq!(of(mirror.id())["title"], "make");
+    let both = json!({"position": "allow", "sessions": 2, "pageSessions": 1});
+    assert_eq!(
+        result(ask(&h.sup, AdminRequest::Status, Some(false)))["terminal"],
+        both
+    );
+    assert_eq!(
+        result(ask(&h.sup, AdminRequest::MenuBar, Some(false)))["terminal"],
+        both
+    );
+    // An exited session is shown with its code, not counted as running.
+    mirror.exit(Some(3));
+    let status = result(ask(&h.sup, AdminRequest::TerminalStatus, None));
+    let exited = status["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["session"] == mirror.id())
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (&exited["state"], &exited["code"]),
+        (&json!("exited"), &json!(3))
+    );
+    assert_eq!(
+        result(ask(&h.sup, AdminRequest::Status, Some(false)))["terminal"],
+        json!({"position": "allow", "sessions": 1, "pageSessions": 1})
+    );
 }
 
 #[test]
