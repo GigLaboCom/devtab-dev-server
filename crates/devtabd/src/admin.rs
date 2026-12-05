@@ -1,7 +1,7 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
 //! push-allow, push-forget, resume-requests, pause and resume of writing, the terminal's position (status, set,
-//! end; a raise only from a caller the system said is not sandboxed), doctor (and its dry run of a project's
+//! end; a raise only from a caller the system said is not sandboxed) and the mirror of `devtab run`, doctor (and its dry run of a project's
 //! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
 //! except), the browser an opening starts (detect, set,
 //! show, open the page), what it does without a page and the system's
@@ -21,9 +21,10 @@ use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    LineSeparator, LineSeparatorShown, LogShown, MenuBarState, Notice, OpenFileLine, PauseShown,
-    PausedLine, ProjectLine, SecretFrom, SecretPattern, SecretsShown, ServerGit, ServerGitShown,
-    Status, TerminalPosition, TerminalShown,
+    LineSeparator, LineSeparatorShown, LogShown, MIRROR_DATA_BYTES, MenuBarState, MirrorFrame,
+    Notice, OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom, SecretPattern,
+    SecretsShown, ServerGit, ServerGitShown, Status, TerminalPosition, TerminalShown,
+    mirror_title_ok,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use devtab_companion_api::scratch::{
@@ -260,6 +261,14 @@ pub fn handle(
                 Err(answer) => ("terminal-end", answer),
             }
         }
+        // `sockets::admin_conn` gives the mirror its connection (`terminal_mirror`); one answer cannot carry it.
+        AdminRequest::TerminalMirror { .. } => (
+            "terminal-mirror",
+            error(
+                "invalid-params",
+                "the mirror of devtab run needs a connection of its own",
+            ),
+        ),
         AdminRequest::Doctor => ("doctor", ok(doctor(sup))),
         AdminRequest::Journal { lines } => ("journal", ok(sup.journal.tail((*lines).min(10_000)))),
         AdminRequest::LogStatus => ("log-status", log_shown(sup, false)),
@@ -837,6 +846,147 @@ fn terminal_end(sup: &Supervisor, session: Option<&str>, page: bool) -> Result<u
         Err(TermError::ReadOnly(_)) => Err(error("session-read-only", TERMINAL_SESSION_READ_ONLY)),
         Err(e) => Err(error("failed", e.to_string())),
     }
+}
+
+/// The message of `terminal-not-allowed` for `devtab run` when the terminal is off.
+pub const TERMINAL_MIRROR_OFF: &str = "the terminal is off on this computer; devtab run is shown at `watch` or `allow` (`devtab terminal watch`)";
+
+/// The message of `terminal-unsafe-peer` for `devtab run`.
+pub const TERMINAL_MIRROR_UNSAFE_PEER: &str = "the companion cannot tell whether this process is sandboxed, so it does not show its sessions; see devtab doctor";
+
+/// The largest frame on a mirror.
+const MIRROR_FRAME_BYTES: usize = 1 << 20;
+
+/// `devtab run`'s mirror (`terminal-mirror`) on its own connection: the checks, the `ok` answer with the session,
+/// then the frames of `devtab` until `exit` or the end of the connection. A frame above 1 MiB or not a
+/// [`MirrorFrame`] closes the connection; a session whose mirror ends without `exit` exited with no code. When the
+/// companion closes the mirror (the terminal turned off, a stop), `devtab` gets one `closed` frame and the connection
+/// ends.
+pub fn terminal_mirror(
+    sup: &Arc<Supervisor>,
+    request: (&str, u16, u16),
+    caller: &AdminCaller,
+    mut stream: sys::UnixStream,
+) {
+    use devtab_companion_api::frames::{read_frame, write_frame};
+    let (title, columns, rows) = request;
+    let started = sup.clock.now_ms();
+    let answer = |stream: &mut sys::UnixStream, response: &AdminResponse| {
+        serde_json::to_vec(response)
+            .is_ok_and(|bytes| write_frame(stream, &bytes, MIRROR_FRAME_BYTES).is_ok())
+    };
+    let opened = open_mirror(sup, title, columns, rows, caller);
+    let ms = sup.clock.now_ms().saturating_sub(started);
+    let mirror = match opened {
+        Ok(mirror) => Arc::new(mirror),
+        Err(response) => {
+            if let AdminResponse::Error { code, .. } = &response {
+                sup.journal
+                    .record("devtab", "terminal-mirror", None, code, ms);
+            }
+            answer(&mut stream, &response);
+            return;
+        }
+    };
+    sup.journal.record_detail(
+        "devtab",
+        "terminal-mirror",
+        None,
+        "ok",
+        ms,
+        Some(json!({ "session": mirror.id() })),
+    );
+    let opened = ok(devtab_companion_api::admin::MirrorOpened {
+        session: mirror.id().to_owned(),
+    });
+    if !answer(&mut stream, &opened) {
+        mirror.exit(None);
+        return;
+    }
+    let watcher = stream.try_clone().ok().and_then(|mut closer| {
+        let mirror = mirror.clone();
+        std::thread::Builder::new()
+            .name("devtabd-mirror-close".into())
+            .spawn(move || {
+                let Some(why) = mirror.wait_closed() else {
+                    return;
+                };
+                let reason = match why {
+                    crate::terminal::MirrorClosed::Position => "position",
+                    crate::terminal::MirrorClosed::Ended => "ended",
+                };
+                let frame = devtab_companion_api::admin::MirrorClosed::Closed {
+                    reason: reason.into(),
+                };
+                if let Ok(bytes) = serde_json::to_vec(&frame) {
+                    let _ = write_frame(&mut closer, &bytes, MIRROR_FRAME_BYTES);
+                }
+                let _ = closer.shutdown(std::net::Shutdown::Both);
+            })
+            .ok()
+    });
+    let limits = sup.terminals.limits();
+    let code = loop {
+        let Ok(Some(bytes)) = read_frame(&mut stream, MIRROR_FRAME_BYTES) else {
+            break None;
+        };
+        match serde_json::from_slice::<MirrorFrame>(&bytes) {
+            Ok(MirrorFrame::Output { data }) => match devtab_companion_api::base64::decode(&data) {
+                Some(bytes) if bytes.len() <= MIRROR_DATA_BYTES => mirror.push(&bytes),
+                _ => break None,
+            },
+            Ok(MirrorFrame::Resize { columns, rows }) => mirror.resize(
+                columns.clamp(2, limits.max_columns),
+                rows.clamp(1, limits.max_rows),
+            ),
+            Ok(MirrorFrame::Gap { bytes }) => mirror.gap(bytes),
+            Ok(MirrorFrame::Exit { code }) => break code,
+            Err(_) => break None,
+        }
+    };
+    mirror.exit(code);
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+    if let Some(watcher) = watcher {
+        let _ = watcher.join();
+    }
+}
+
+/// The checks of `terminal-mirror`, then the mirror: the terminal not off, a caller the system said is not sandboxed,
+/// a title of 1 to 64 characters without control characters; a size beyond the limits is cut to them.
+fn open_mirror(
+    sup: &Supervisor,
+    title: &str,
+    columns: u16,
+    rows: u16,
+    caller: &AdminCaller,
+) -> Result<crate::terminal::Mirror, AdminResponse> {
+    use crate::terminal::TermError;
+    if sup.terminal_switch.current().position == TerminalPosition::Off {
+        return Err(error("terminal-not-allowed", TERMINAL_MIRROR_OFF));
+    }
+    if !crate::peer::terminal_allowed(caller.sandboxed) {
+        return Err(error("terminal-unsafe-peer", TERMINAL_MIRROR_UNSAFE_PEER));
+    }
+    if !mirror_title_ok(title) {
+        return Err(error(
+            "invalid-params",
+            "a session's title is 1 to 64 characters without control characters",
+        ));
+    }
+    let limits = sup.terminals.limits();
+    let (columns, rows) = (
+        columns.clamp(2, limits.max_columns),
+        rows.clamp(1, limits.max_rows),
+    );
+    sup.terminals
+        .add_mirror(title.to_owned(), columns, rows)
+        .map_err(|e| match e {
+            TermError::TooMany { limit } => error(
+                "too-many-sessions",
+                format!("the companion already shows {limit} terminal sessions, its limit"),
+            ),
+            e => error("failed", e.to_string()),
+        })
 }
 
 /// `devtab terminal off|watch|allow` and the menu bar's items: a raise only for a caller the system said is not
