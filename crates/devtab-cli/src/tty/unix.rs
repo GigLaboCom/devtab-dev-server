@@ -3,6 +3,7 @@
 
 use super::Ended;
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+use std::borrow::Cow;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
@@ -57,6 +58,10 @@ pub fn piped(master: &dyn portable_pty::MasterPty) -> Option<u8> {
     let end = modes.special_codes[SpecialCodeIndex::VEOF];
     // Turned off (`_POSIX_VDISABLE`): 0 on Linux, 0xff on macOS.
     (!matches!(end, 0 | 0xff)).then_some(end)
+}
+
+pub fn typed(data: &[u8], _before: Option<u8>) -> Cow<'_, [u8]> {
+    Cow::Borrowed(data)
 }
 
 pub fn end_of_input(last: Option<u8>, end: u8) -> Vec<u8> {
@@ -137,6 +142,14 @@ mod tests {
         assert_eq!(end_of_input(Some(b'\n'), 4), vec![4]);
         assert_eq!(end_of_input(Some(b'\r'), 4), vec![4]);
         assert_eq!(end_of_input(Some(b'x'), 4), vec![4, 4]);
+    }
+
+    #[test]
+    fn piped_input_goes_as_it_is() {
+        assert!(matches!(
+            typed(b"two\r\nlines\n", Some(b'\r')),
+            Cow::Borrowed(b"two\r\nlines\n")
+        ));
     }
 
     #[test]

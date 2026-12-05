@@ -5,6 +5,7 @@
 #![allow(unsafe_code)]
 
 use super::Ended;
+use std::borrow::Cow;
 use std::io;
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Console::{
@@ -91,6 +92,23 @@ const SUB: u8 = 0x1a;
 #[allow(clippy::unnecessary_wraps)] // the same as on unix, where a terminal may have no end-of-input character
 pub fn piped(_master: &dyn portable_pty::MasterPty) -> Option<u8> {
     Some(SUB)
+}
+
+pub fn typed(data: &[u8], before: Option<u8>) -> Cow<'_, [u8]> {
+    if !data.contains(&b'\n') {
+        return Cow::Borrowed(data);
+    }
+    let mut out = Vec::with_capacity(data.len());
+    let mut previous = before;
+    for &byte in data {
+        match (byte, previous) {
+            (b'\n', Some(b'\r')) => {}
+            (b'\n', _) => out.push(b'\r'),
+            _ => out.push(byte),
+        }
+        previous = Some(byte);
+    }
+    Cow::Owned(out)
 }
 
 pub fn end_of_input(last: Option<u8>, end: u8) -> Vec<u8> {
@@ -208,6 +226,17 @@ mod tests {
         assert_eq!(end_of_input(None, SUB), b"\x1a\r");
         assert_eq!(end_of_input(Some(b'\n'), SUB), b"\x1a\r");
         assert_eq!(end_of_input(Some(b'x'), SUB), b"\r\x1a\r");
+    }
+
+    #[test]
+    fn piped_lines_end_with_enter() {
+        assert_eq!(typed(b"two\nlines\n", None), &b"two\rlines\r"[..]);
+        assert_eq!(typed(b"two\r\nlines\r\n", None), &b"two\rlines\r"[..]);
+        assert_eq!(typed(b"\r\r\n\n", None), &b"\r\r\r"[..]);
+        // A line end cut between two reads.
+        assert_eq!(typed(b"\nb", Some(b'\r')), &b"b"[..]);
+        assert_eq!(typed(b"\nb", Some(b'a')), &b"\rb"[..]);
+        assert!(matches!(typed(b"no line end\r", None), Cow::Borrowed(_)));
     }
 
     #[test]

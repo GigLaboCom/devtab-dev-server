@@ -13,6 +13,7 @@ use devtab_companion_api::admin::{
 use devtab_companion_api::cursor::{CURSOR_ANSWER, CursorRequests};
 use devtab_companion_api::layout::Layout;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::path::Path;
@@ -121,7 +122,7 @@ pub fn run(layout: &Layout, args: &RunArgs) -> ExitCode {
     std::mem::forget(Arc::clone(&to_program));
     let answers = answer_cursor.then(|| Arc::clone(&to_program));
     spawn("devtab-run-input", move || {
-        copy_input(&to_program, end_of_input);
+        copy_input(&to_program, piped, end_of_input);
     });
     let (read_tx, read_rx) = mpsc::channel::<bool>();
     let copy = mirror.clone();
@@ -344,9 +345,10 @@ fn spawn(name: &str, body: impl FnOnce() + Send + 'static) {
         .spawn(body);
 }
 
-/// The person's keys to the program, until the input ends. Input that is not a terminal ends for the program too:
-/// with `end`, what ends it for the program goes after the last byte ([`tty::end_of_input`]).
-fn copy_input(to_program: &ToProgram, end: Option<u8>) {
+/// The person's keys to the program, until the input ends. Input that is not a terminal (`piped`) goes as its terminal
+/// takes it typed ([`tty::typed`]) and ends for the program too: with `end`, what ends it for the program goes after
+/// the last byte ([`tty::end_of_input`]).
+fn copy_input(to_program: &ToProgram, piped: bool, end: Option<u8>) {
     let mut input = std::io::stdin().lock();
     let mut buf = [0u8; 8192];
     let mut last = None;
@@ -354,10 +356,16 @@ fn copy_input(to_program: &ToProgram, end: Option<u8>) {
         match input.read(&mut buf) {
             Ok(0) | Err(_) => break true,
             Ok(n) => {
-                if lock(to_program).write_all(&buf[..n]).is_err() {
+                let read = &buf[..n];
+                let typed = if piped {
+                    tty::typed(read, last)
+                } else {
+                    Cow::Borrowed(read)
+                };
+                if lock(to_program).write_all(&typed).is_err() {
                     break false;
                 }
-                last = buf[..n].last().copied();
+                last = read.last().copied();
             }
         }
     };

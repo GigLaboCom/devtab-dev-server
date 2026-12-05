@@ -2,6 +2,7 @@
 //! started, with the signal that ended it. What depends on the system is here and nowhere else in `devtab`: `unix.rs`
 //! (`rustix`, no `unsafe`) and `windows.rs` (the console's API).
 
+use std::borrow::Cow;
 use std::io;
 
 #[cfg(unix)]
@@ -37,6 +38,13 @@ pub fn size() -> Option<(u16, u16)> {
 /// character (`VEOF`). Windows: Ctrl+Z, a console's end of input; the console echoes what comes, as it does for keys.
 pub fn piped(master: &dyn portable_pty::MasterPty) -> Option<u8> {
     imp::piped(master)
+}
+
+/// Bytes of input that is not a terminal as the program's terminal takes them typed, after the byte `before`. Unix: as
+/// they are. Windows: a line ends with Enter, so `\r\n` and a lone `\n` (a pipe's line ends, either kind) become `\r`;
+/// a console takes `\n` as Ctrl+J, which ends no line.
+pub fn typed(data: &[u8], before: Option<u8>) -> Cow<'_, [u8]> {
+    imp::typed(data, before)
 }
 
 /// What ends the input for the program after its last byte `last`, with `end` from [`piped`]. Unix: the end-of-input
