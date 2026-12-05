@@ -102,6 +102,8 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::System::WindowsProgramming::{
     DRIVE_NO_ROOT_DIR, DRIVE_REMOTE, DRIVE_UNKNOWN,
 };
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 pub use devtab_companion_api::platform::net::{UnixListener, UnixStream};
 
@@ -1693,6 +1695,115 @@ pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
     Ok(pid)
 }
 
+/// Starts `command` (its program, arguments and folder set) as [`launch`] starts a browser: the environment
+/// `devtabd` was started with, no standard input, output or error, a process group of its own, out of the
+/// supervisor's job when that job lets it; not waited for beyond its start (a thread reaps it).
+fn start_detached(command: &mut Command) -> io::Result<()> {
+    use std::os::windows::process::CommandExt as _;
+    crate::env::inherited::restore(command)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = match command
+        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW)
+        .spawn()
+    {
+        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED.cast_signed()) => command
+            .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+            .spawn()?,
+        other => other?,
+    };
+    let _ = std::thread::Builder::new()
+        .name("opener-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
+}
+
+/// `explorer.exe` of the system's folder (`%SystemRoot%`, else `C:\Windows`).
+fn explorer() -> PathBuf {
+    crate::env::inherited::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join("explorer.exe")
+}
+
+/// The argument that makes `explorer.exe` show a file selected in its folder: `/select,` and the path in quotes, as
+/// one piece of the command line. Explorer reads its command line in its own way, and a path with a space quoted the
+/// standard way would not be found; a path of Windows never holds a `"`.
+pub(crate) fn select_argument(path: &Path) -> OsString {
+    let mut argument = OsString::from("/select,\"");
+    argument.push(path.as_os_str());
+    argument.push("\"");
+    argument
+}
+
+/// Shows `path` (canonical, existing) in File Explorer: `explorer.exe /select,"<file>"`, or `explorer.exe <folder>`.
+/// Explorer's exit code does not tell a failure, so it is not looked at.
+pub fn reveal(path: &Path) -> Result<(), super::Unavailable> {
+    use std::os::windows::process::CommandExt as _;
+    let folder = std::fs::metadata(path).is_ok_and(|m| m.is_dir());
+    let program = super::stand_in("DEVTAB_REVEALER").unwrap_or_else(explorer);
+    let mut command = Command::new(&program);
+    if folder {
+        command.arg(path);
+    } else {
+        command.raw_arg(select_argument(path));
+    }
+    command.current_dir(program.parent().unwrap_or(Path::new(r"C:\")));
+    start_detached(&mut command).map_err(|_| super::Unavailable::Failed)
+}
+
+/// The debug build's stand-in for `ShellExecuteW`: started with the one argument, not waited for.
+fn start_stand_in(program: &Path, argument: &OsStr) -> Result<(), super::Unavailable> {
+    let mut command = Command::new(program);
+    command
+        .arg(argument)
+        .current_dir(program.parent().unwrap_or(Path::new(r"C:\")));
+    start_detached(&mut command).map_err(|_| super::Unavailable::Failed)
+}
+
+/// `ShellExecuteW` with the verb `open`: the shell of Windows gives `target` (an address, or a file's canonical
+/// path) to the program its association names, in `folder` — never `cmd /c start`, never a command line.
+fn shell_open(target: &OsStr, folder: Option<&Path>) -> Result<(), super::Unavailable> {
+    let verb = wide(OsStr::new("open"));
+    let target = wide(target);
+    let folder = folder.map(|f| wide(f.as_os_str()));
+    // SAFETY: the verb, the target and the folder are NUL-terminated wide strings that outlive the call; no window,
+    // no parameters and (when none is given) no folder are allowed as null; nothing is kept past the call.
+    let code = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            folder.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
+    super::shell_execute_outcome(code.addr())
+}
+
+/// Opens an `http` or `https` address (checked by the caller) in the default browser: `ShellExecuteW` gives it to
+/// the program the association of its scheme names.
+pub fn open_address(url: &str) -> Result<(), super::Unavailable> {
+    if let Some(stand_in) = super::stand_in("DEVTAB_URL_OPENER") {
+        return start_stand_in(&stand_in, OsStr::new(url));
+    }
+    shell_open(OsStr::new(url), None)
+}
+
+/// Hands a file (canonical, existing) to the default program for its type: `ShellExecuteW` with the file's folder
+/// as the current one. What runs is the association's choice — for a program or a script, the file itself.
+pub fn open_file(path: &Path) -> Result<(), super::Unavailable> {
+    if let Some(stand_in) = super::stand_in("DEVTAB_FILE_OPENER") {
+        return start_stand_in(&stand_in, path.as_os_str());
+    }
+    shell_open(path.as_os_str(), path.parent())
+}
+
 /// The system's entries "Open With" and links: the helper's item (a folder holding `devtab-open.exe` and a
 /// description of the entry), where `devtab integrate on` puts it, and the registrar that writes the person's
 /// classes in the registry.
@@ -1800,6 +1911,15 @@ pub fn inheritable_pipe() -> (OwnedHandle, OwnedHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_selects_a_file_with_its_path_in_quotes() {
+        assert_eq!(
+            select_argument(Path::new(r"C:\Users\a b\notes.txt")),
+            OsString::from(r#"/select,"C:\Users\a b\notes.txt""#)
+        );
+        assert!(explorer().ends_with("explorer.exe"));
+    }
 
     #[test]
     fn browsers_are_found_only_under_the_roots_given() {

@@ -715,7 +715,18 @@ pub mod browsers {
 /// graphical session's `DISPLAY` or `WAYLAND_DISPLAY`, which the supervisor has when `systemd --user` was given
 /// them (the desktop does it at log-in) or when it was started from a terminal of the session.
 pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
-    let mut command = std::process::Command::new(exe);
+    start_detached(exe, args, "browser-reaper")
+}
+
+/// Starts `program` with `args`, each one argument (no shell), in a process group of its own, with the environment
+/// `devtabd` was started with, `/` as its folder and no stdin, stdout or stderr; not waited for beyond its start (a
+/// thread named `reaper` reaps it).
+fn start_detached<A: AsRef<std::ffi::OsStr>>(
+    program: &Path,
+    args: &[A],
+    reaper: &str,
+) -> io::Result<u32> {
+    let mut command = std::process::Command::new(program);
     new_process_group(&mut command);
     let mut child = crate::env::inherited::restore(&mut command)
         .args(args)
@@ -726,11 +737,80 @@ pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
         .spawn()?;
     let pid = child.id();
     let _ = std::thread::Builder::new()
-        .name("browser-reaper".into())
+        .name(reaper.into())
         .spawn(move || {
             let _ = child.wait();
         });
     Ok(pid)
+}
+
+/// The folders `xdg-open` is looked for in: those of a browser's start command.
+const XDG_OPEN_FOLDERS: [&str; 2] = ["/usr/bin", "/usr/local/bin"];
+
+/// What starts the file manager, the browser or the default program: the debug build's stand-in `variable` names,
+/// else `xdg-open` (from `/usr/bin` or `/usr/local/bin`), which needs the graphical session's `DISPLAY` or
+/// `WAYLAND_DISPLAY` — as a browser does.
+fn opener(variable: &str) -> Result<PathBuf, super::Unavailable> {
+    let folders: Vec<PathBuf> = XDG_OPEN_FOLDERS.iter().map(PathBuf::from).collect();
+    pick_opener(
+        super::stand_in(variable),
+        &crate::env::inherited::vars(),
+        &folders,
+    )
+}
+
+/// [`opener`]'s choice, from what it found: a stand-in first; else `xdg-open` in one of `folders`, when `vars` have
+/// a graphical session; else none (`NoOpener`).
+fn pick_opener(
+    stand_in: Option<PathBuf>,
+    vars: &[(std::ffi::OsString, std::ffi::OsString)],
+    folders: &[PathBuf],
+) -> Result<PathBuf, super::Unavailable> {
+    if let Some(stand_in) = stand_in {
+        return Ok(stand_in);
+    }
+    if !super::graphical_session(vars) {
+        return Err(super::Unavailable::NoOpener);
+    }
+    super::find_program("xdg-open", folders).ok_or(super::Unavailable::NoOpener)
+}
+
+/// Starts `program` with its one argument, not waited for: `xdg-open`'s own exit (a type without a program, a
+/// desktop that refused) is not seen.
+fn start_opener(program: &Path, argument: &std::ffi::OsStr) -> Result<(), super::Unavailable> {
+    start_detached(program, &[argument], "opener-reaper")
+        .map(|_| ())
+        .map_err(|_| super::Unavailable::Failed)
+}
+
+/// What `xdg-open` is given to show `path` in the file manager: the folder itself, or a file's folder (selecting a
+/// file needs the file manager's D-Bus interface, which `xdg-open` does not use).
+fn reveal_argument(path: &Path, folder: bool) -> &Path {
+    if folder {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    }
+}
+
+/// Shows `path` (canonical, existing) in the file manager: `xdg-open <folder>`.
+pub fn reveal(path: &Path) -> Result<(), super::Unavailable> {
+    let folder = std::fs::metadata(path).is_ok_and(|m| m.is_dir());
+    let program = opener("DEVTAB_REVEALER")?;
+    start_opener(&program, reveal_argument(path, folder).as_os_str())
+}
+
+/// Opens an `http` or `https` address (checked by the caller) in the default browser: `xdg-open <address>`.
+pub fn open_address(url: &str) -> Result<(), super::Unavailable> {
+    let program = opener("DEVTAB_URL_OPENER")?;
+    start_opener(&program, std::ffi::OsStr::new(url))
+}
+
+/// Hands a file (canonical, existing) to the default program for its type: `xdg-open <file>`. What runs is the
+/// desktop's choice.
+pub fn open_file(path: &Path) -> Result<(), super::Unavailable> {
+    let program = opener("DEVTAB_FILE_OPENER")?;
+    start_opener(&program, path.as_os_str())
 }
 
 /// The system's entries "Open With" and links: on Linux a folder of the companion's under the person's applications
@@ -1318,5 +1398,102 @@ mod tests {
         assert!(is_local_volume(&std::env::temp_dir()).is_ok());
         assert!(case_sensitive(&std::env::temp_dir()).is_some());
         assert!(is_local_volume(Path::new("/nonexistent/devtab")).is_err());
+    }
+
+    /// A stand-in that writes its arguments, one a line, to `out` (into a temporary file renamed into place), and
+    /// the lines it wrote once it ran.
+    fn stand_in(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
+        let (program, out) = (dir.join(name), dir.join(format!("{name}.out")));
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{out}.tmp'\nmv '{out}.tmp' '{out}'\n",
+                out = out.display()
+            ),
+        )
+        .unwrap();
+        crate::sys::set_mode(&program, 0o755).unwrap();
+        (program, out)
+    }
+
+    fn given(out: &Path) -> Vec<String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(out) {
+                return text.lines().map(str::to_owned).collect();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the stand-in did not run"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// The file manager, the browser and the default program get what `xdg-open` would: one argument (a file's
+    /// folder to show it), no shell — a name with `;` and `$(…)` reaches the program as it is. A stand-in records
+    /// it; nothing is opened.
+    #[test]
+    fn reveal_file_and_folder() {
+        let dir = std::env::temp_dir().join(format!("devtabd-reveal-{}", std::process::id()));
+        let folder = dir.join("a folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("b; $(touch x).txt");
+        std::fs::write(&file, "").unwrap();
+        let cases: [(&str, &std::ffi::OsStr, &Path); 4] = [
+            ("file", reveal_argument(&file, false).as_os_str(), &folder),
+            (
+                "folder",
+                reveal_argument(&folder, true).as_os_str(),
+                &folder,
+            ),
+            ("open", file.as_os_str(), &file),
+            (
+                "address",
+                "https://example.com/a?b=1".as_ref(),
+                Path::new("https://example.com/a?b=1"),
+            ),
+        ];
+        for (name, argument, expected) in cases {
+            let (program, out) = stand_in(&dir, name);
+            assert_eq!(start_opener(&program, argument), Ok(()), "{name}");
+            assert_eq!(given(&out), [expected.to_string_lossy()], "{name}");
+        }
+        // A program that cannot be started: failed.
+        assert_eq!(
+            start_opener(&dir.join("no-such-program"), file.as_os_str()),
+            Err(crate::sys::Unavailable::Failed)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Without `xdg-open` in the folders looked in, or without a graphical session, there is nothing to open with
+    /// (`no-file-manager` for a reveal, `no-opener` for an address or a file); a stand-in is taken first.
+    #[test]
+    fn without_xdg_open_or_a_display_nothing_opens() {
+        use crate::sys::Unavailable::NoOpener;
+        let dir = std::env::temp_dir().join(format!("devtabd-xdg-{}", std::process::id()));
+        let (empty, with) = (dir.join("empty"), dir.join("with"));
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::create_dir_all(&with).unwrap();
+        std::fs::write(with.join("xdg-open"), "").unwrap();
+        let display = [("DISPLAY".into(), ":0".into())];
+        let wayland = [("WAYLAND_DISPLAY".into(), "wayland-0".into())];
+        assert_eq!(
+            pick_opener(None, &display, std::slice::from_ref(&empty)),
+            Err(NoOpener)
+        );
+        assert_eq!(pick_opener(None, &display, &[]), Err(NoOpener));
+        assert_eq!(
+            pick_opener(None, &[], std::slice::from_ref(&with)),
+            Err(NoOpener)
+        );
+        assert_eq!(
+            pick_opener(None, &wayland, &[empty.clone(), with.clone()]),
+            Ok(with.join("xdg-open"))
+        );
+        let stand_in = dir.join("stand-in");
+        assert_eq!(pick_opener(Some(stand_in.clone()), &[], &[]), Ok(stand_in));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
