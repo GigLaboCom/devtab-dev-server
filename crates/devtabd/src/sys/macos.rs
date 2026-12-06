@@ -363,6 +363,10 @@ pub fn has_controlling_tty(pid: i32) -> Option<bool> {
     Some(info.e_tdev != u32::MAX && info.e_tdev != 0)
 }
 
+/// The system's own bash, which reads no `ENV` when it starts as an interactive `bash`, not even in POSIX mode: Apple's
+/// bash 3.2 reads the login files there, or else the `--rcfile`, in place of `ENV` (its `run_startup_files`).
+pub const SYSTEM_BASH_WITHOUT_ENV: Option<&str> = Some("/bin/bash");
+
 /// The login shell of this user in the user database.
 pub fn user_shell() -> Option<PathBuf> {
     // SAFETY: `passwd` is plain data (pointers included); zeroed is a valid value that the call overwrites.

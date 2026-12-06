@@ -480,6 +480,9 @@ pub fn has_controlling_tty(pid: i32) -> Option<bool> {
         .map(|(_, console)| console != 0 && i64::try_from(console).is_ok_and(|c| c > 0))
 }
 
+/// The system's own bash when it reads no `ENV` in an interactive shell: Windows has no bash of its own.
+pub const SYSTEM_BASH_WITHOUT_ENV: Option<&str> = None;
+
 /// The login shell of this user: Windows keeps none in its user database (the environment a sign-in gives lives in
 /// the registry), so there is none to answer; a `SHELL` the supervisor inherited still names one.
 pub fn user_shell() -> Option<PathBuf> {

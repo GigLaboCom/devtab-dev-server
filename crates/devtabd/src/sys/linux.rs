@@ -438,6 +438,9 @@ pub fn has_controlling_tty(pid: i32) -> Option<bool> {
     Some(tty != 0)
 }
 
+/// The system's own bash when it reads no `ENV` in an interactive shell: Linux's bash reads it in POSIX mode.
+pub const SYSTEM_BASH_WITHOUT_ENV: Option<&str> = None;
+
 /// The login shell of this user in the user database.
 pub fn user_shell() -> Option<PathBuf> {
     // SAFETY: `passwd` is plain data (pointers included); zeroed is a valid value that the call overwrites.

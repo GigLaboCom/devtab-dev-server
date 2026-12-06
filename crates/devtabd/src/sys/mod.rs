@@ -14,6 +14,7 @@
 //! | `sandboxed`, `sandbox_detection_available` | whether that process runs in a sandbox, if the system can tell |
 //! | `process_path`, `process_cwd`, `has_controlling_tty` | a process's executable, current folder, terminal |
 //! | `user_shell` | the person's login shell from the user database |
+//! | `SYSTEM_BASH_WITHOUT_ENV` | the system's own bash when it reads no `ENV` in an interactive shell, not even in POSIX mode (macOS's `/bin/bash`, Apple's bash 3.2) |
 //! | `new_process_group`, `new_session`, `term_group`, `kill_group`, `group_alive` | the process group of a child the supervisor starts: made at spawn (or a session of its own, without a terminal), stopped (SIGTERM, then SIGKILL), gone or not |
 //! | `hangup_group`, `kill_process` (unix) | SIGHUP to a terminal session's process group (its terminal hung up); SIGKILL to its program alone |
 //! | `has_child_processes` (Windows) | whether a terminal session's shell runs another program: Windows has no foreground process group |
@@ -80,11 +81,11 @@ pub use each::{
 use macos as imp;
 
 pub use imp::{
-    AuditToken, PLATFORM, PeerCred, SYSTEM_VARIABLES, browsers, case_sensitive,
-    close_inherited_on_exec, create_new_nofollow, folders, free_bytes, group_alive, hangup_group,
-    has_controlling_tty, integration, is_local_volume, kill_group, launch, new_process_group,
-    new_session, notify, open_read_nofollow, pass_only_standard_descriptors, peer_cred,
-    process_cwd, process_path, recorded_notifications, replace_environment,
+    AuditToken, PLATFORM, PeerCred, SYSTEM_BASH_WITHOUT_ENV, SYSTEM_VARIABLES, browsers,
+    case_sensitive, close_inherited_on_exec, create_new_nofollow, folders, free_bytes, group_alive,
+    hangup_group, has_controlling_tty, integration, is_local_volume, kill_group, launch,
+    new_process_group, new_session, notify, open_read_nofollow, pass_only_standard_descriptors,
+    peer_cred, process_cwd, process_path, recorded_notifications, replace_environment,
     sandbox_detection_available, sandboxed, set_umask, take_notifications, term_group,
     thread_count, uid, user_shell,
 };
