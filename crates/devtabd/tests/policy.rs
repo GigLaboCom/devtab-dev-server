@@ -9735,15 +9735,13 @@ mod terminal {
         assert!(state.join("zsh/.zshenv").is_file());
         assert!(state.join("zsh/devtab.zsh").is_file());
 
-        with_shell(
-            &h,
-            std::path::Path::new("/bin/bash"),
-            &[("ENV", "/etc/theirs.sh")],
-        );
+        // A bash that reads `ENV` (not the system's own on macOS, below): POSIX mode, a login shell.
+        with_shell(&h, &shell_named(&h, "bash"), &[("ENV", "/etc/theirs.sh")]);
         let r = marked(&h, Some(true));
         assert_eq!(r["marks"], "on");
         let request = host.last().unwrap().request.clone();
         assert_eq!(request.args, ["--posix", "-l"]);
+        assert_eq!(var(&request, "DEVTAB_SHELL_LOGIN"), None);
         assert_eq!(
             var(&request, "ENV"),
             Some(
@@ -9761,6 +9759,29 @@ mod terminal {
         let history = home.join(".bash_history").to_string_lossy().into_owned();
         assert_eq!(var(&request, "HISTFILE"), Some(history));
 
+        // The system's own bash that reads no `ENV` (macOS's): the script as its `--rcfile`, no login shell, and the
+        // script reads the login files.
+        let system_bash = devtabd::sys::SYSTEM_BASH_WITHOUT_ENV;
+        if let Some(bash) = system_bash {
+            with_shell(&h, std::path::Path::new(bash), &[]);
+            assert_eq!(marked(&h, Some(true))["marks"], "on");
+            let request = host.last().unwrap().request.clone();
+            let script = state.join("bash/devtab.bash");
+            assert_eq!(
+                request.args,
+                [
+                    std::ffi::OsStr::new("--posix"),
+                    std::ffi::OsStr::new("--rcfile"),
+                    script.as_os_str()
+                ]
+            );
+            assert_eq!(var(&request, "DEVTAB_SHELL_LOGIN").as_deref(), Some("1"));
+            assert_eq!(
+                var(&request, "ENV"),
+                Some(script.to_string_lossy().into_owned())
+            );
+        }
+
         for fish_or_pwsh in ["fish", "pwsh"] {
             with_shell(&h, &shell_named(&h, fish_or_pwsh), &[]);
             assert_eq!(marked(&h, Some(true))["marks"], "on", "{fish_or_pwsh}");
@@ -9769,7 +9790,7 @@ mod terminal {
         assert_eq!(person_files(&h), person);
         let lines = journaled(&h, "terminal.open");
         assert_eq!(lines[0]["detail"]["marks"], "on");
-        assert_eq!(lines.len(), 4);
+        assert_eq!(lines.len(), 4 + usize::from(system_bash.is_some()));
     }
 
     #[cfg(unix)]

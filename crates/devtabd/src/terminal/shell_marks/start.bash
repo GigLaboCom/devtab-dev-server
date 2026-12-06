@@ -1,9 +1,11 @@
 # DevTab.Dev's companion started this bash in POSIX mode with ENV naming this file, to mark its prompts without
 # changing the person's files (crates/devtabd/src/terminal/shell_marks.rs). First what the person had comes back:
 # ENV, POSIX mode off, HISTFILE no longer exported; then the person's files are read as bash reads them; then the
-# marks.
+# marks. macOS's own bash (3.2) reads no ENV: it was started with this file as its --rcfile instead, as no login
+# shell, and DEVTAB_SHELL_LOGIN says that a login shell was asked for.
 if [ -n "${DEVTAB_SHELL_BASH-}" ]; then
-    builtin unset ENV DEVTAB_SHELL_BASH
+    __devtab_login=${DEVTAB_SHELL_LOGIN-}
+    builtin unset ENV DEVTAB_SHELL_BASH DEVTAB_SHELL_LOGIN
     if [ -n "${DEVTAB_SHELL_ENV+set}" ]; then
         builtin export ENV="$DEVTAB_SHELL_ENV"
         builtin unset DEVTAB_SHELL_ENV
@@ -15,7 +17,7 @@ if [ -n "${DEVTAB_SHELL_BASH-}" ]; then
         builtin export -n HISTFILE
         builtin unset DEVTAB_SHELL_HISTFILE
     fi
-    if builtin shopt -q login_shell; then
+    if [ -n "$__devtab_login" ] || builtin shopt -q login_shell; then
         if [ -r /etc/profile ]; then
             builtin . /etc/profile
         fi
@@ -37,5 +39,5 @@ if [ -n "${DEVTAB_SHELL_BASH-}" ]; then
             builtin . "$HOME/.bashrc"
         fi
     fi
-    builtin unset __devtab_file
+    builtin unset __devtab_file __devtab_login
 fi

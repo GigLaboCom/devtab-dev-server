@@ -9,7 +9,12 @@
 //! - bash: POSIX mode with `ENV` naming the companion's script, which turns the mode off, gives `ENV` back and reads
 //!   the person's files as bash would (a login shell: `/etc/profile`, then the first of `~/.bash_profile`,
 //!   `~/.bash_login`, `~/.profile`). `HISTFILE` is set to bash's own default when the person has none, for POSIX
-//!   mode's is another, and is no longer exported afterwards.
+//!   mode's is another, and is no longer exported afterwards. The system's own bash that reads no `ENV`
+//!   (`sys::SYSTEM_BASH_WITHOUT_ENV`: macOS's `/bin/bash`, Apple's 3.2, reads the login files in its place, still in
+//!   POSIX mode) is started as no login shell, with `--rcfile` naming the same script, which then reads the login
+//!   files itself (`DEVTAB_SHELL_LOGIN`); that bash is not a login shell then (`logout`, `~/.bash_logout`). It keeps
+//!   `--posix` and `ENV` too, so that a bash there that does read `ENV` reads the script all the same, and once:
+//!   in POSIX mode bash reads no `--rcfile`.
 //! - fish: the companion's folder first in `XDG_DATA_DIRS`: fish reads its `vendor_conf.d`, which gives the person's
 //!   `XDG_DATA_DIRS` back (or none).
 //! - PowerShell: a command after the person's profile (`-NoExit -Command`).
@@ -44,6 +49,8 @@ impl ShellMarks for NoMarks {
 /// and again whenever one differs from this companion's (another version wrote it, or it was changed).
 pub struct CompanionScripts {
     dir: PathBuf,
+    /// The bash that reads no `ENV` in an interactive shell: the system's own (`sys::SYSTEM_BASH_WITHOUT_ENV`).
+    bash_without_env: Option<PathBuf>,
 }
 
 /// The variables the companion's scripts read and remove: the person's own value of what the companion changed.
@@ -53,6 +60,9 @@ pub const BEFORE_XDG_DATA_DIRS: &str = "DEVTAB_SHELL_XDG_DATA_DIRS";
 /// Set for bash and fish: the companion started this shell to read its script.
 pub const STARTED_BASH: &str = "DEVTAB_SHELL_BASH";
 pub const STARTED_FISH: &str = "DEVTAB_SHELL_FISH";
+/// Set for a bash that reads no `ENV`, started with `--rcfile` in place of the login shell asked for: the script
+/// reads the login files itself.
+pub const STARTED_LOGIN: &str = "DEVTAB_SHELL_LOGIN";
 /// Set when the companion set `HISTFILE` itself: the script stops exporting it.
 pub const SET_HISTFILE: &str = "DEVTAB_SHELL_HISTFILE";
 
@@ -65,7 +75,27 @@ const START_FISH: &str = include_str!("shell_marks/start.fish");
 
 impl CompanionScripts {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self {
+            dir,
+            bash_without_env: crate::sys::SYSTEM_BASH_WITHOUT_ENV.map(PathBuf::from),
+        }
+    }
+
+    /// The same, with `bash` taken for the bash that reads no `ENV` in place of the system's own: a test's way to
+    /// start a bash as macOS's own is started, on every system.
+    #[cfg(test)]
+    pub fn with_bash_without_env(dir: PathBuf, bash: Option<PathBuf>) -> Self {
+        Self {
+            dir,
+            bash_without_env: bash,
+        }
+    }
+
+    /// Whether `program` is the bash that reads no `ENV`: that path, or a symlink to it.
+    fn reads_no_env(&self, program: &Path) -> bool {
+        self.bash_without_env.as_deref().is_some_and(|bash| {
+            program == bash || std::fs::canonicalize(program).is_ok_and(|real| real == bash)
+        })
     }
 
     /// The files of one shell: each one's path under the folder and its text.
@@ -129,13 +159,28 @@ impl ShellMarks for CompanionScripts {
                 }
             }
             MarkedShell::Bash => {
-                request.args.insert(0, OsString::from("--posix"));
+                let script = dir.join("bash").join("devtab.bash").into_os_string();
+                if self.reads_no_env(&request.program) {
+                    // A login shell would read the login files and nothing of the companion's: no login shell, but
+                    // the script as its `--rcfile`, and the script reads the login files when one was asked for.
+                    let login = request.args.len();
+                    request.args.retain(|a| a != "-l");
+                    if request.args.len() != login {
+                        set(&mut request.env, STARTED_LOGIN, OsString::from("1"));
+                    }
+                    request.args.splice(
+                        0..0,
+                        [
+                            OsString::from("--posix"),
+                            OsString::from("--rcfile"),
+                            script.clone(),
+                        ],
+                    );
+                } else {
+                    request.args.insert(0, OsString::from("--posix"));
+                }
                 let before = take(&mut request.env, "ENV");
-                set(
-                    &mut request.env,
-                    "ENV",
-                    dir.join("bash").join("devtab.bash").into_os_string(),
-                );
+                set(&mut request.env, "ENV", script);
                 set(&mut request.env, STARTED_BASH, OsString::from("1"));
                 if let Some(before) = before {
                     set(&mut request.env, BEFORE_ENV, before);
@@ -320,7 +365,8 @@ mod tests {
     fn each_shell_reads_the_companion_s_script_and_keeps_the_person_s_setting_to_give_back() {
         let folder = Folder::new("apply");
         let dir = folder.0.join("shell");
-        let scripts = CompanionScripts::new(dir.clone());
+        // Here every bash is taken for one that reads `ENV`, `/bin/bash` on macOS too (the other way: below).
+        let scripts = CompanionScripts::with_bash_without_env(dir.clone(), None);
 
         let mut zsh = request(
             "/usr/bin/zsh",
@@ -379,6 +425,78 @@ mod tests {
                 dir.join("pwsh").join("devtab.ps1").display()
             ))
         );
+    }
+
+    #[test]
+    fn a_bash_that_reads_no_env_gets_the_script_as_its_rcfile_and_reads_the_login_files_from_it() {
+        let folder = Folder::new("rcfile");
+        let dir = folder.0.join("shell");
+        assert_eq!(
+            CompanionScripts::new(dir.clone())
+                .bash_without_env
+                .as_deref(),
+            crate::sys::SYSTEM_BASH_WITHOUT_ENV.map(Path::new)
+        );
+        let scripts =
+            CompanionScripts::with_bash_without_env(dir.clone(), Some(PathBuf::from("/bin/bash")));
+        let script = dir.join("bash").join("devtab.bash");
+
+        let mut bash = request("/bin/bash", &[("HOME", "/h"), ("ENV", "/h/.env.sh")]);
+        assert_eq!(scripts.apply(&mut bash), ShellMarksState::On);
+        // No `-l`: a login shell would read the login files and not the script.
+        assert_eq!(
+            bash.args,
+            vec![
+                OsString::from("--posix"),
+                OsString::from("--rcfile"),
+                script.clone().into_os_string()
+            ]
+        );
+        assert_eq!(var(&bash, STARTED_LOGIN), Some("1"));
+        // `ENV` too, for a bash there that does read it (in POSIX mode bash reads no `--rcfile`).
+        assert_eq!(var(&bash, "ENV"), script.to_str());
+        assert_eq!(var(&bash, BEFORE_ENV), Some("/h/.env.sh"));
+        assert_eq!(var(&bash, STARTED_BASH), Some("1"));
+        assert_eq!(
+            var(&bash, "HISTFILE"),
+            Path::new("/h").join(".bash_history").to_str()
+        );
+        assert_eq!(var(&bash, SET_HISTFILE), Some("1"));
+
+        // No login shell asked for: none for the script to stand in for.
+        let mut plain = request("/bin/bash", &[("HOME", "/h")]);
+        plain.args.clear();
+        scripts.apply(&mut plain);
+        assert_eq!(plain.args.len(), 3);
+        assert_eq!(var(&plain, STARTED_LOGIN), None);
+
+        // Another bash reads `ENV` as a login shell.
+        let mut other = request("/opt/bash/bin/bash", &[("HOME", "/h")]);
+        scripts.apply(&mut other);
+        assert_eq!(
+            other.args,
+            vec![OsString::from("--posix"), OsString::from("-l")]
+        );
+        assert_eq!(var(&other, STARTED_LOGIN), None);
+
+        // A symlink to that bash is that bash.
+        #[cfg(unix)]
+        {
+            let real = folder.0.join("real");
+            std::fs::create_dir_all(&real).unwrap();
+            std::fs::write(real.join("bash"), "").unwrap();
+            let link = folder.0.join("link");
+            std::fs::create_dir_all(&link).unwrap();
+            crate::sys::symlink_file(&real.join("bash"), &link.join("bash")).unwrap();
+            let scripts = CompanionScripts::with_bash_without_env(
+                dir.clone(),
+                Some(real.join("bash").canonicalize().unwrap()),
+            );
+            let mut linked = request(link.join("bash").to_str().unwrap(), &[("HOME", "/h")]);
+            scripts.apply(&mut linked);
+            assert_eq!(linked.args[1], "--rcfile");
+            assert_eq!(var(&linked, STARTED_LOGIN), Some("1"));
+        }
     }
 
     #[test]

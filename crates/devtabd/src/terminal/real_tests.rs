@@ -524,27 +524,29 @@ fn files_of(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 
 /// The companion's marks in a real bash (and zsh, where the system has it): the person's files are read as the shell
 /// reads them and stay as they were, the shell marks the prompt and a command's end with its code, and what the
-/// companion changed to get there is given back.
+/// companion changed to get there is given back. Bash runs twice: as the companion starts the system's bash, and as
+/// it starts a bash that reads no `ENV` (macOS's own, Apple's 3.2: `--rcfile`, the login files read by the script).
+/// On macOS the two are the same; elsewhere the second shows that a bash which does read `ENV` takes that way too.
 #[cfg(unix)]
 #[test]
+#[allow(clippy::too_many_lines)] // one session of each shell, its steps in their order
 fn real_shell_marks_leave_the_person_s_files_alone() {
-    // The shell, the person's start files, a line one of them prints, the shell's own history file.
-    type Shell<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a str);
-    let shells: [Shell<'_>; 2] = [
+    // The shell, whether the companion takes it for a bash that reads no `ENV`, the person's start files, a line one
+    // of them prints, the shell's own history file.
+    type Shell<'a> = (&'a str, bool, &'a [(&'a str, &'a str)], &'a str, &'a str);
+    let bash: &[(&str, &str)] = &[
         (
-            "/bin/bash",
-            &[
-                (
-                    ".bash_profile",
-                    "printf 'person-%s\\n' profile\nPS1='p$ '\nPROMPT_COMMAND='printf \"person-%s\\n\" pc'\n",
-                ),
-                (".bashrc", "printf 'person-%s\\n' rc\n"),
-            ],
-            "person-profile",
-            ".bash_history",
+            ".bash_profile",
+            "printf 'person-%s\\n' profile\nPS1='p$ '\nPROMPT_COMMAND='printf \"person-%s\\n\" pc'\n",
         ),
+        (".bashrc", "printf 'person-%s\\n' rc\n"),
+    ];
+    let shells: [Shell<'_>; 3] = [
+        ("/bin/bash", false, bash, "person-profile", ".bash_history"),
+        ("/bin/bash", true, bash, "person-profile", ".bash_history"),
         (
             "/bin/zsh",
+            false,
             &[
                 (".zshenv", "printf 'person-%s\\n' zshenv\n"),
                 (".zshrc", "printf 'person-%s\\n' zshrc\nPS1='z%# '\n"),
@@ -554,11 +556,16 @@ fn real_shell_marks_leave_the_person_s_files_alone() {
         ),
     ];
     let mut ran = 0;
-    for (program, files, marker, history) in shells {
+    for (program, without_env, files, marker, history) in shells {
         if !Path::new(program).exists() {
             continue;
         }
         ran += 1;
+        let what = if without_env {
+            format!("{program} as a bash without ENV")
+        } else {
+            program.to_owned()
+        };
         let home = Home::new("marks");
         let state = Home::new("marks-state");
         for (name, text) in files {
@@ -573,11 +580,16 @@ fn real_shell_marks_leave_the_person_s_files_alone() {
             ],
         };
         let mut request = shell::shell_request_in(&launch, home.0.clone(), 80, 24, None);
-        let scripts = shell_marks::CompanionScripts::new(state.0.join("shell"));
+        let dir = state.0.join("shell");
+        let scripts = if without_env {
+            shell_marks::CompanionScripts::with_bash_without_env(dir, Some(PathBuf::from(program)))
+        } else {
+            shell_marks::CompanionScripts::new(dir)
+        };
         assert_eq!(
             shell_marks::ShellMarks::apply(&scripts, &mut request),
             devtab_companion_api::methods::ShellMarksState::On,
-            "{program}"
+            "{what}"
         );
         let pty = spawn(&request);
         let mut out = Output::of(&pty);
@@ -588,34 +600,43 @@ fn real_shell_marks_leave_the_person_s_files_alone() {
         pty.write(b"printf '[%s|%s|%s]\\n' \"${ENV-none}\" \"${ZDOTDIR-none}\" \"$(sh -c 'printf %s \"${HISTFILE-none}\"')\"\n")
             .unwrap();
         out.until("[none|none|none]");
+        if program.ends_with("bash") {
+            // POSIX mode is off again, and none of the companion's own variables is left for a child.
+            pty.write(b"printf '[%s|%s]\\n' \"$(shopt -oq posix && echo posix || echo plain)\" \"$(env | grep -c '^DEVTAB_SHELL_')\"\n")
+                .unwrap();
+            out.until("[plain|0]");
+        }
         pty.write(b"exit\n").unwrap();
         let text = out.all().to_owned();
-        assert_eq!(pty.wait(), Some(0), "{program}: {text:?}");
-        let at = |what: &str| {
-            text.find(what)
-                .unwrap_or_else(|| panic!("{program}: {what} in {text:?}"))
+        assert_eq!(pty.wait(), Some(0), "{what}: {text:?}");
+        let at = |mark: &str| {
+            text.find(mark)
+                .unwrap_or_else(|| panic!("{what}: {mark} in {text:?}"))
         };
-        assert!(at(marker) < at("133;A"), "{program}: {text:?}");
-        assert!(at("133;A") < at("133;B"), "{program}: {text:?}");
-        assert!(at("133;B") < at("133;C"), "{program}: {text:?}");
-        assert!(at("133;C") < at("133;D;3"), "{program}: {text:?}");
+        assert!(at(marker) < at("133;A"), "{what}: {text:?}");
+        assert!(at("133;A") < at("133;B"), "{what}: {text:?}");
+        assert!(at("133;B") < at("133;C"), "{what}: {text:?}");
+        assert!(at("133;C") < at("133;D;3"), "{what}: {text:?}");
         if program.ends_with("bash") {
-            // A login bash reads its profile, not .bashrc.
-            assert!(!text.contains("person-rc"), "{text:?}");
+            // A login bash reads its profile, not .bashrc; so does the script for the bash that is started as none.
+            assert!(!text.contains("person-rc"), "{what}: {text:?}");
             // The person's own PROMPT_COMMAND still runs, inside the marks: after A, before B, and after D.
             assert!(
                 text[at("133;A")..at("133;B")].contains("person-pc"),
-                "{text:?}"
+                "{what}: {text:?}"
             );
-            assert!(text[at("133;D;3")..].contains("person-pc"), "{text:?}");
+            assert!(
+                text[at("133;D;3")..].contains("person-pc"),
+                "{what}: {text:?}"
+            );
         }
         // The person's files are as they were; the shell's own history is where it would be without the marks.
         let after: Vec<(PathBuf, Vec<u8>)> = files_of(&home.0)
             .into_iter()
             .filter(|(p, _)| !p.ends_with(history))
             .collect();
-        assert_eq!(after, before, "{program}");
-        assert!(!home.0.join(".sh_history").exists(), "{program}");
+        assert_eq!(after, before, "{what}");
+        assert!(!home.0.join(".sh_history").exists(), "{what}");
     }
     assert!(
         ran >= 1,
