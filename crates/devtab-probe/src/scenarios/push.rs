@@ -244,9 +244,9 @@ impl PushLocal {
         cx.check(
             "the remotes are named, with a command for the terminal",
             data["remotes"] == json!(["first", "second"])
-                && data["command"]
-                    .as_str()
-                    .is_some_and(|c| c.contains("git push --set-upstream")),
+                && data["command"].as_str().is_some_and(|c| {
+                    c.starts_with("git -C ") && c.contains(" push --set-upstream ")
+                }),
             format!("{data}"),
         );
         repo.git(&["config", "remote.pushDefault", "second"])
@@ -473,7 +473,8 @@ impl PushLocal {
         cx.check(
             "push-needs-input with the push for the terminal",
             ex.error_code() == Some("push-needs-input")
-                && command.ends_with("git push --set-upstream origin main"),
+                && command.starts_with("git -C ")
+                && command.ends_with(" push --set-upstream origin main"),
             ex.summary(),
         );
         cx.check(
