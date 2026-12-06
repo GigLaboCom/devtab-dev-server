@@ -543,6 +543,26 @@ pub fn new_graph_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("g_", taken)
 }
 
+/// A new terminal session id: `t_` and 10 base32 characters.
+pub fn new_terminal_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("t_", taken)
+}
+
+/// A new id of an image opened from a terminal: `i_` and 10 base32 characters.
+pub fn new_image_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("i_", taken)
+}
+
+/// A new terminal attachment id: `a_` and 10 base32 characters.
+pub fn new_attachment_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("a_", taken)
+}
+
+/// A new id of a terminal's system notification (`terminal.notify`): `n_` and 10 base32 characters.
+pub fn new_notice_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("n_", taken)
+}
+
 fn new_id(prefix: &str, taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     loop {

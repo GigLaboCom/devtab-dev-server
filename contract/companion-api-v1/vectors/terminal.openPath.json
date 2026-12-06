@@ -1,0 +1,103 @@
+[
+  {
+    "request": {
+      "id": 5,
+      "method": "terminal.openPath",
+      "params": {
+        "action": "editor",
+        "session": "t_<ID>",
+        "text": "<HOME>/repo/src/app.txt:12"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "opened": "editor",
+        "token": "<TOKEN>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 6,
+      "method": "terminal.openPath",
+      "params": {
+        "action": "reveal",
+        "session": "t_<ID>",
+        "text": "~/notes"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 6,
+      "result": {
+        "opened": "reveal"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 7,
+      "method": "terminal.openPath",
+      "params": {
+        "action": "system",
+        "session": "t_<ID>",
+        "text": "~/notes/report.pdf"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 7,
+      "result": {
+        "opened": "system"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 8,
+      "method": "terminal.openPath",
+      "params": {
+        "action": "editor",
+        "session": "t_<ID>",
+        "text": "~/notes/.env"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-found",
+        "message": "no such file or folder"
+      },
+      "id": 8,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 9,
+      "method": "terminal.openPath",
+      "params": {
+        "action": "reveal",
+        "session": "t_<ID>",
+        "text": "~/notes"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "reveal-unavailable",
+        "data": {
+          "reason": "no-file-manager"
+        },
+        "message": "there is no file manager to show it in (on Linux: no xdg-open, or no graphical session)"
+      },
+      "id": 9,
+      "type": "error"
+    }
+  }
+]

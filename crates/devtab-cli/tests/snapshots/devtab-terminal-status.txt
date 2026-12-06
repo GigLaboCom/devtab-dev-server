@@ -1,0 +1,19 @@
+Prints the position — off, watch only or allowed — since when and who set it last: here (`devtab
+terminal`), from the menu bar, or by the extension's page; `off (the default)` when nobody has set
+it yet. The next line says after how long a session the page opened ends once no page shows it
+(`devtab terminal lost-after`), and who set that. Then one line per session: its id, who started it
+(the page, or you with devtab run), whether it runs, its title, its size, when it started and how
+many pages show it; for a session of the page that no page shows, since when and when it ends.
+Changes nothing.
+
+Usage: devtab terminal status
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab terminal status
+  $ devtab terminal
+
+Exit codes: 0 done; 4 the companion is not running.

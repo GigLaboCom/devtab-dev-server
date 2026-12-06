@@ -55,7 +55,7 @@ macro_rules! error_codes {
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
             /// trusted folders and confirmations), `"files"` (writing files), `"git"` (commit, rollback, undo),
-            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), `"fetch"` (fetch and pull), `"scratch"` (scratches on disk), `"graph"` (the git graph), all sent by this companion;
+            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), `"fetch"` (fetch and pull), `"scratch"` (scratches on disk), `"graph"` (the git graph), `"terminal"` (the terminal), all sent by this companion;
             /// `"write"` for the part of the API not sent yet.
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
@@ -80,7 +80,7 @@ error_codes! {
     NotMine = "not-mine", "—", "classes", "A method that needs a writable (\"mine\") project, called in a view project.";
     Paused = "paused", "—", "pause", "A write while writing is paused (`companion.state.paused`); nothing was done. Only `devtab resume` in a terminal turns writing on again.";
     Binary = "binary", "{size}", "read", "The file is binary: not read, not edited.";
-    TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines).";
+    TooLarge = "too-large", "{size, limit}", "read", "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines; an image from a terminal above `limits.maxTerminalImageBytes`).";
     TooManyFiles = "too-many-files", "{size, limit}", "files", "A folder with too many files for the operation (`limits.maxFolderFiles`).";
     Conflict = "conflict", "{currentHash} or {currentVersion}", "files", "The file changed since `baseHash`; nothing was written. `currentHash` is the version on disk now. For a scratch (`scratch.write`): its text changed since `baseVersion`, and `currentVersion` is its version now.";
     Exists = "exists", "—", "files", "Create or rename over an existing file or folder.";
@@ -124,6 +124,16 @@ error_codes! {
     TooManyConnections = "too-many-connections", "{limit}", "read", "The supervisor already has as many browser connections as it allows.";
     TooManyScratches = "too-many-scratches", "{limit}", "scratch", "A new scratch while the companion keeps `limits.maxScratches` already; nothing was made.";
     StaleSnapshot = "stale-snapshot", "{reason}", "graph", "The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again.";
+    TerminalNotAllowed = "terminal-not-allowed", "{position, needs}", "terminal", "The terminal's position on this computer does not allow the call: `position` is the current one, `needs` the least it takes (`devtab terminal`).";
+    TerminalUnsafePeer = "terminal-unsafe-peer", "—", "terminal", "The companion cannot tell that the caller is not sandboxed, so no terminal method is open to it (`devtab doctor`).";
+    SessionGone = "session-gone", "{session} or {attachment}", "terminal", "No such terminal session or attachment: it ended, was dropped, or the companion restarted.";
+    SessionReadOnly = "session-read-only", "{session}", "terminal", "The session was started in a terminal with `devtab run`: the page may watch it, not type into, resize or end it.";
+    TooManySessions = "too-many-sessions", "{limit, withoutView}", "terminal", "As many terminal sessions (or views of one session) as the companion allows are open. For sessions, `withoutView` counts the running sessions of the page with no view among them (they count too, and none is ended to make room); for views of one session it is absent.";
+    PtyFailed = "pty-failed", "{reason}", "terminal", "The pseudo-terminal could not be opened (`open`) or the shell could not start (`spawn`).";
+    RevealUnavailable = "reveal-unavailable", "{reason}", "terminal", "`terminal.openPath` could not show the path in the system's file manager: `reason` is `no-file-manager` (none found: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).";
+    BrowserUnavailable = "browser-unavailable", "{reason}", "terminal", "`terminal.openAddress` could not open the address in the system's default browser: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).";
+    OpenUnavailable = "open-unavailable", "{reason}", "terminal", "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type: on Windows, and on Linux when `xdg-open` has no way to open it) or `failed` (it did not start, or said it failed).";
+    UnsupportedImage = "unsupported-image", "{format}", "terminal", "An image from a terminal that Chrome does not show, by its first bytes (`format` is `heic` or `tiff`), or, for `terminal.readImage`, a file that is no longer an image the page shows (`format` is then `other` when it is neither).";
     Internal = "internal", "—", "read", "Anything else; details go to the supervisor's debug log only.";
 }
 

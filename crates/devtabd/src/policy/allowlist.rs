@@ -5,7 +5,7 @@
 use crate::api::{
     Call, classes, completion, events, files, files_write, git_branch, git_graph, git_history,
     git_push, git_read, git_remote, git_write, history, log, open_files, projects, scratch, search,
-    symbols, tree,
+    symbols, terminal, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -613,6 +613,76 @@ pub const METHODS: &[MethodRule] = &[
     row("scratch.write", Scope::Companion, &[], scratch::write),
     row("scratch.rename", Scope::Companion, &[], scratch::rename),
     row("scratch.delete", Scope::Companion, &[], scratch::delete),
+    // The terminal (D79): the companion's own sessions (crates/devtabd/src/terminal/), never a server command; what a
+    // call may do is the terminal's position (`TerminalWatch`, `TerminalInput`) and a peer the system said is not
+    // sandboxed, checked by the dispatcher before the handler. The page may set the position itself (D81); which
+    // interface offers that is the extension's business — the companion knows no edition.
+    row("terminal.state", Scope::Companion, &[], terminal::state),
+    row(
+        "terminal.setPosition",
+        Scope::TerminalSwitch,
+        &[],
+        terminal::set_position,
+    ),
+    row("terminal.open", Scope::TerminalInput, &[], terminal::open),
+    // As `git.push`: a stream of its own, where `cancel` reaches it.
+    MethodRule {
+        name: "terminal.attach",
+        scope: Scope::TerminalWatch,
+        streams: true,
+        waits: false,
+        commands: &[],
+        handler: terminal::attach,
+    },
+    row("terminal.ack", Scope::TerminalWatch, &[], terminal::ack),
+    // The leases of the page's background part: they only take this connection's own attachments away.
+    row("terminal.lease", Scope::TerminalWatch, &[], terminal::lease),
+    // The setting of sessions without a view, in any position, as the position itself (D80, D81).
+    row(
+        "terminal.setLostAfter",
+        Scope::TerminalSwitch,
+        &[],
+        terminal::set_lost_after,
+    ),
+    row("terminal.input", Scope::TerminalInput, &[], terminal::input),
+    row(
+        "terminal.resize",
+        Scope::TerminalInput,
+        &[],
+        terminal::resize,
+    ),
+    row(
+        "terminal.notify",
+        Scope::TerminalWatch,
+        &[],
+        terminal::notify,
+    ),
+    row("terminal.end", Scope::TerminalInput, &[], terminal::end),
+    row(
+        "terminal.resolvePath",
+        Scope::TerminalInput,
+        &[],
+        terminal::resolve_path,
+    ),
+    row(
+        "terminal.openPath",
+        Scope::TerminalInput,
+        &[],
+        terminal::open_path,
+    ),
+    // An address opens on a click at `watch` too, as in other terminals: the browser shows it, nothing runs.
+    row(
+        "terminal.openAddress",
+        Scope::TerminalWatch,
+        &[],
+        terminal::open_address,
+    ),
+    row(
+        "terminal.readImage",
+        Scope::TerminalInput,
+        &[],
+        terminal::read_image,
+    ),
 ];
 
 /// The methods that write — project files, the companion's own git, a restore from history, open files, scratches. While
@@ -650,6 +720,40 @@ pub const COMPLETIONS: &[&str] = &["completion.names", "completion.paths"];
 /// Whether a method takes its token from the completions' budget.
 pub fn completion(name: &str) -> bool {
     COMPLETIONS.contains(&name)
+}
+
+/// The methods counted against `limits.terminalCallsPerSecond` instead of `readsPerSecond`: acknowledgements and
+/// typing come hundreds a second and never eat the reads of projects.
+pub const TERMINAL: &[&str] = &[
+    "terminal.state",
+    "terminal.setPosition",
+    "terminal.open",
+    "terminal.attach",
+    "terminal.ack",
+    "terminal.lease",
+    "terminal.setLostAfter",
+    "terminal.input",
+    "terminal.resize",
+    "terminal.notify",
+    "terminal.end",
+    "terminal.resolvePath",
+    "terminal.openPath",
+    "terminal.openAddress",
+    "terminal.readImage",
+];
+
+/// Whether a method takes its token from the terminal's budget.
+pub fn terminal_budget(name: &str) -> bool {
+    TERMINAL.contains(&name)
+}
+
+/// The methods counted against `limits.terminalResolvesPerSecond` as well, on top of the terminal's budget: the
+/// page asks whether a path is there while the pointer rests on it with the modifier held.
+pub const RESOLVES: &[&str] = &["terminal.resolvePath"];
+
+/// Whether a method takes a token of the resolves' budget too.
+pub fn resolve_budget(name: &str) -> bool {
+    RESOLVES.contains(&name)
 }
 
 /// The methods the journal of actions never records, whatever the outcome: the page's diagnostics, which would
@@ -975,6 +1079,76 @@ mod tests {
                 assert!(Command::ALL.contains(c), "{} names {c}", rule.name);
             }
         }
+    }
+
+    #[test]
+    fn the_terminal_asks_the_server_nothing_goes_on_while_paused_and_has_its_own_budget() {
+        let rows: Vec<&MethodRule> = METHODS
+            .iter()
+            .filter(|r| r.name.starts_with("terminal."))
+            .collect();
+        assert_eq!(
+            rows.iter().map(|r| r.name).collect::<Vec<_>>(),
+            TERMINAL,
+            "every terminal method takes the terminal's budget"
+        );
+        for r in &rows {
+            assert!(r.commands.is_empty(), "{}", r.name);
+            assert!(!paused_write(r.name), "{}", r.name);
+            assert!(
+                !unjournaled(r.name),
+                "{}: its refusals are journaled",
+                r.name
+            );
+            assert!(!completion(r.name), "{}", r.name);
+            assert_eq!(r.streams, r.name == "terminal.attach", "{}", r.name);
+            assert!(!r.waits, "{}", r.name);
+        }
+        let scope = |name: &str| rule(name).unwrap().scope;
+        assert_eq!(scope("terminal.state"), Scope::Companion);
+        assert_eq!(scope("terminal.setPosition"), Scope::TerminalSwitch);
+        for name in [
+            "terminal.attach",
+            "terminal.ack",
+            "terminal.openAddress",
+            "terminal.notify",
+        ] {
+            assert_eq!(scope(name), Scope::TerminalWatch, "{name}");
+        }
+        for name in [
+            "terminal.open",
+            "terminal.input",
+            "terminal.resize",
+            "terminal.end",
+            "terminal.resolvePath",
+            "terminal.openPath",
+            "terminal.readImage",
+        ] {
+            assert_eq!(scope(name), Scope::TerminalInput, "{name}");
+        }
+        // Only the question whether a path is there has a budget of its own besides.
+        for r in METHODS {
+            assert_eq!(
+                resolve_budget(r.name),
+                r.name == "terminal.resolvePath",
+                "{}",
+                r.name
+            );
+        }
+        // No other method takes a terminal scope.
+        for r in METHODS.iter().filter(|r| !r.name.starts_with("terminal.")) {
+            assert!(
+                !matches!(
+                    r.scope,
+                    Scope::TerminalWatch | Scope::TerminalInput | Scope::TerminalSwitch
+                ),
+                "{}",
+                r.name
+            );
+        }
+        // Sessions without a view: the lease watches, the setting switches.
+        assert_eq!(scope("terminal.lease"), Scope::TerminalWatch);
+        assert_eq!(scope("terminal.setLostAfter"), Scope::TerminalSwitch);
     }
 
     #[test]

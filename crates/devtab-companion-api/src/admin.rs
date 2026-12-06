@@ -111,6 +111,46 @@ pub enum AdminRequest {
     Pause,
     /// Turn writing on again (`devtab resume`); only the command line can.
     Resume,
+    /// Sets how long a session of the page without a view is kept before it ends by itself (`devtab terminal
+    /// lost-after <15m|1h|8h|24h|1w|never>`, the menu bar's submenu): one of [`LostAfter`]'s words, else the answer
+    /// is an error. `via` as in `TerminalSet`.
+    TerminalLostAfter {
+        after: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
+    /// The terminal's position and sessions (`devtab terminal status`).
+    TerminalStatus,
+    /// Sets the terminal's position (`devtab terminal off|watch|allow`, the menu bar). Raising it needs a caller the
+    /// system said is not sandboxed. `via` is `menu-bar` from the menu bar program: its own word, not a check (as
+    /// `tty` in `Add` is `devtab`'s), so that the journal and `devtab terminal status` say who set it.
+    TerminalSet {
+        position: TerminalPosition,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
+    /// Ends a session by its id, every session the page opened, or every session of the page without a view
+    /// (`devtab terminal end <id> | --page | --without-view`, the menu bar).
+    TerminalEnd {
+        /// Only the page's sessions that have no view now.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        without_view: bool,
+        #[serde(default)]
+        session: Option<String>,
+        #[serde(default)]
+        page: bool,
+    },
+    /// Opens the mirror of a session started with `devtab run`: after the `ok` answer the connection stays open and
+    /// carries [`MirrorFrame`] frames from devtab and, once, a [`MirrorClosed`] frame from the supervisor.
+    TerminalMirror {
+        title: String,
+        columns: u16,
+        rows: u16,
+    },
+    /// The person clicked a system notification a page asked for with `terminal.notify` (`notice`: its id, `n_` and
+    /// 10 base32 characters): the page that asked is told `terminal.reveal`, to bring its terminal in front
+    /// (`devtab terminal reveal`, the menu bar). `revealed` is false when that page is gone or the id is unknown.
+    TerminalReveal { notice: String },
     /// Open a file for the extension's page (`path` absolute, as typed; the supervisor canonicalises it): writable
     /// unless `read_only` or the rules of places say otherwise; a file inside an added project opens as that
     /// project's file. `line` and `column` are 0-based.
@@ -353,6 +393,9 @@ pub struct Status {
     /// The most detail taken from the page's diagnostics (`log.write`), or `off` (absent: an older supervisor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_log: Option<String>,
+    /// The terminal's position and its sessions, as the menu bar shows them (absent: an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<TerminalLine>,
 }
 
 /// `menu-bar`: what the menu bar program shows. Counts and words only: the menu is on the screen, where a project's
@@ -375,6 +418,10 @@ pub struct MenuBarState {
     /// application bundle, and the supervisor is a bare executable, so the menu bar program posts them.
     #[serde(default)]
     pub notices: Vec<Notice>,
+    /// The terminal's position and how many sessions run (absent: an older supervisor; the menu then has no line
+    /// and no item of the terminal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<TerminalLine>,
 }
 
 /// A message for the person, to post as a system notification.
@@ -383,6 +430,10 @@ pub struct MenuBarState {
 pub struct Notice {
     pub title: String,
     pub body: String,
+    /// A terminal's notification (`terminal.notify`): its id, which a click sends back with `terminal-reveal` so
+    /// that the page that asked brings its terminal in front. The supervisor's own messages have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reveal: Option<String>,
 }
 
 /// Since when writing is paused, and by whom.
@@ -407,6 +458,383 @@ pub struct PauseShown {
     /// A problem to tell the person (the pause could not be kept on disk).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+}
+
+/// The terminal's position: the one setting that guards it. The order is the width of the rights:
+/// `Off < Watch < Allow`; a move to a wider one is a raise.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPosition {
+    /// No terminal.
+    Off,
+    /// Watch only: the page shows the sessions the person started in a terminal of their own, and types nothing.
+    Watch,
+    /// The page opens shells and types into them.
+    Allow,
+}
+
+impl TerminalPosition {
+    /// The word of the request and the journal: `off`, `watch`, `allow`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TerminalPosition::Off => "off",
+            TerminalPosition::Watch => "watch",
+            TerminalPosition::Allow => "allow",
+        }
+    }
+
+    /// The words people read: `off`, `watch only`, `allowed`.
+    pub fn words(self) -> &'static str {
+        match self {
+            TerminalPosition::Off => "off",
+            TerminalPosition::Watch => "watch only",
+            TerminalPosition::Allow => "allowed",
+        }
+    }
+}
+
+/// After how long a session of the page without a view ends by itself: the companion's setting (`devtab terminal
+/// lost-after`, the menu bar, `terminal.setLostAfter`). The words are the request's, the file's and the journal's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub enum LostAfter {
+    #[serde(rename = "15m")]
+    Minutes15,
+    #[serde(rename = "1h")]
+    Hour1,
+    #[serde(rename = "8h")]
+    Hours8,
+    /// The default.
+    #[serde(rename = "24h")]
+    Hours24,
+    #[serde(rename = "1w")]
+    Week1,
+    /// Kept until someone ends it.
+    #[serde(rename = "never")]
+    Never,
+}
+
+/// The words `devtab terminal lost-after` takes, as its usage names them.
+pub const LOST_AFTER_WORDS: &str = "15m|1h|8h|24h|1w|never";
+
+impl LostAfter {
+    /// Every choice, shortest first.
+    pub const ALL: [LostAfter; 6] = [
+        LostAfter::Minutes15,
+        LostAfter::Hour1,
+        LostAfter::Hours8,
+        LostAfter::Hours24,
+        LostAfter::Week1,
+        LostAfter::Never,
+    ];
+
+    /// The setting until someone changes it: 24 hours (the owner's decision: a night with the browser closed and a
+    /// crash of the browser are survived, what was forgotten for a day is cleared).
+    pub const DEFAULT: LostAfter = LostAfter::Hours24;
+
+    /// In milliseconds; `None` for never.
+    pub const fn ms(self) -> Option<u64> {
+        match self {
+            LostAfter::Minutes15 => Some(900_000),
+            LostAfter::Hour1 => Some(3_600_000),
+            LostAfter::Hours8 => Some(28_800_000),
+            LostAfter::Hours24 => Some(86_400_000),
+            LostAfter::Week1 => Some(604_800_000),
+            LostAfter::Never => None,
+        }
+    }
+
+    /// The word of the request, the file and the journal: `15m`, `1h`, `8h`, `24h`, `1w`, `never`.
+    pub fn word(self) -> &'static str {
+        match self {
+            LostAfter::Minutes15 => "15m",
+            LostAfter::Hour1 => "1h",
+            LostAfter::Hours8 => "8h",
+            LostAfter::Hours24 => "24h",
+            LostAfter::Week1 => "1w",
+            LostAfter::Never => "never",
+        }
+    }
+
+    /// One of the words, exactly.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.word() == text)
+    }
+
+    /// The choice of a number of milliseconds (`None`: never); `None` when no choice has it.
+    pub fn from_ms(ms: Option<u64>) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.ms() == ms)
+    }
+
+    /// The words people read in a sentence: `15 minutes`, `1 hour`, `8 hours`, `24 hours`, `1 week`, `never`.
+    pub fn words(self) -> &'static str {
+        match self {
+            LostAfter::Minutes15 => "15 minutes",
+            LostAfter::Hour1 => "1 hour",
+            LostAfter::Hours8 => "8 hours",
+            LostAfter::Hours24 => "24 hours",
+            LostAfter::Week1 => "1 week",
+            LostAfter::Never => "never",
+        }
+    }
+
+    /// The menu bar's item: `15 Minutes`, `1 Hour`, `8 Hours`, `24 Hours`, `1 Week`, `Never`.
+    pub fn label(self) -> &'static str {
+        match self {
+            LostAfter::Minutes15 => "15 Minutes",
+            LostAfter::Hour1 => "1 Hour",
+            LostAfter::Hours8 => "8 Hours",
+            LostAfter::Hours24 => "24 Hours",
+            LostAfter::Week1 => "1 Week",
+            LostAfter::Never => "Never",
+        }
+    }
+
+    /// The sentence of `devtab terminal status`: "Sessions without a view end after 24 hours." or, for never,
+    /// "Sessions without a view are kept until you end them."
+    pub fn sentence(self) -> String {
+        match self {
+            LostAfter::Never => "Sessions without a view are kept until you end them.".to_owned(),
+            other => format!("Sessions without a view end after {}.", other.words()),
+        }
+    }
+}
+
+/// "1 session", "3 sessions".
+pub fn sessions_words(n: u32) -> String {
+    if n == 1 {
+        "1 session".to_owned()
+    } else {
+        format!("{n} sessions")
+    }
+}
+
+/// "Ended 2 sessions the page had opened." (`devtab terminal off`, `devtab terminal end --page`).
+pub fn ended_words(n: u32) -> String {
+    format!("Ended {} the page had opened.", sessions_words(n))
+}
+
+/// The answer of `terminal-status` and `terminal-set`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalShown {
+    pub position: TerminalPosition,
+    /// Milliseconds since the epoch; 0 for the default.
+    pub since_ms: u64,
+    /// Who set it last: `terminal`, `menu-bar`, `page` or `default`.
+    pub by: String,
+    /// Whether this request moved it.
+    pub changed: bool,
+    /// Sessions this change ended.
+    pub ended: u32,
+    pub sessions: Vec<TerminalSessionLine>,
+    /// A problem to tell the person (the position could not be kept on disk).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// When sessions without a view end, since when and who set it (absent: an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_after: Option<LostAfterShown>,
+}
+
+/// The setting of sessions without a view, as `devtab terminal status` shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LostAfterShown {
+    pub after: LostAfter,
+    /// Milliseconds since the epoch; 0 for the default.
+    pub since_ms: u64,
+    /// Who set it last: `terminal`, `menu-bar`, `page` or `default`.
+    pub by: String,
+}
+
+impl LostAfterShown {
+    /// `devtab terminal status`'s line of it, `since` the time it was set as the person reads it ("14:02"):
+    /// "Sessions without a view end after 8 hours (set by the extension's page at 14:02)."; for the default only
+    /// "Sessions without a view end after 24 hours."
+    pub fn sentence(&self, since: &str) -> String {
+        let sentence = self.after.sentence();
+        let by = match self.by.as_str() {
+            "terminal" => "here",
+            "menu-bar" => "from the menu bar",
+            "page" => "by the extension's page",
+            _ => return sentence,
+        };
+        let bare = sentence.trim_end_matches('.');
+        format!("{bare} (set {by} at {since}).")
+    }
+}
+
+/// The answer of `terminal-lost-after`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LostAfterSet {
+    pub after: LostAfter,
+    /// Whether this request changed it.
+    pub changed: bool,
+    /// A problem to tell the person (the setting could not be kept on disk).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+impl LostAfterSet {
+    /// "Sessions without a view now end after 8 hours. Change it with devtab terminal lost-after
+    /// <15m|1h|8h|24h|1w|never>."
+    pub fn sentence(&self) -> String {
+        let now = match self.after {
+            LostAfter::Never => {
+                "Sessions without a view are now kept until you end them.".to_owned()
+            }
+            other => format!("Sessions without a view now end after {}.", other.words()),
+        };
+        format!("{now} Change it with devtab terminal lost-after <{LOST_AFTER_WORDS}>.")
+    }
+}
+
+/// "Ended 3 sessions that had no view." (`devtab terminal end --without-view`, the menu bar).
+pub fn ended_without_view_words(n: u32) -> String {
+    format!("Ended {} that had no view.", sessions_words(n))
+}
+
+impl TerminalShown {
+    /// `devtab terminal status`'s first line, `since` the time it was set as the person reads it ("14:05").
+    pub fn sentence(&self, since: &str) -> String {
+        let words = self.position.words();
+        let by = match self.by.as_str() {
+            "terminal" => "here",
+            "menu-bar" => "from the menu bar",
+            "page" => "by the extension's page",
+            _ => return format!("Terminal: {words} (the default)."),
+        };
+        format!("Terminal: {words} since {since}, set {by}.")
+    }
+}
+
+/// A session of `terminal-status`: never a path or an argument.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalSessionLine {
+    /// `t_` and 10 base32 characters.
+    pub session: String,
+    /// `page` (a shell the page opened) or `person` (`devtab run` in the person's own terminal).
+    pub origin: String,
+    /// `running` or `exited`.
+    pub state: String,
+    /// The exit code: 0–255 on macOS and Linux, on Windows the process's (an unsigned 32-bit number).
+    pub code: Option<i64>,
+    pub title: String,
+    pub columns: u16,
+    pub rows: u16,
+    pub started_ms: u64,
+    pub viewers: u32,
+    pub busy: bool,
+    /// Since when a running session of the page has had no view, in milliseconds since the epoch.
+    #[serde(default)]
+    pub without_view_since_ms: Option<u64>,
+    /// When it ends by the setting of sessions without a view, at the earliest.
+    #[serde(default)]
+    pub ends_at_ms: Option<u64>,
+}
+
+/// The answer of `terminal-end`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalEnded {
+    pub ended: u32,
+}
+
+/// The most raw bytes of one [`MirrorFrame::Output`].
+pub const MIRROR_DATA_BYTES: usize = 65_536;
+
+/// The exit codes a program can end with on any system: Windows's are unsigned 32-bit numbers, and a signed one
+/// (as Rust's `i32` reads it) is taken as it is.
+pub const EXIT_CODES: std::ops::RangeInclusive<i64> = -2_147_483_648..=4_294_967_295;
+
+/// The longest title of a mirror, in characters.
+pub const MIRROR_TITLE_CHARS: usize = 64;
+
+/// Whether `title` may name a mirror: 1 to [`MIRROR_TITLE_CHARS`] characters, none of them a control character.
+pub fn mirror_title_ok(title: &str) -> bool {
+    let n = title.chars().count();
+    (1..=MIRROR_TITLE_CHARS).contains(&n) && !title.chars().any(char::is_control)
+}
+
+/// A frame of `devtab run` on its mirror, after the `ok` answer of `terminal-mirror`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum MirrorFrame {
+    /// The program's output, base64, at most [`MIRROR_DATA_BYTES`] raw bytes.
+    Output { data: String },
+    /// The person's terminal has this size now.
+    Resize { columns: u16, rows: u16 },
+    /// This many bytes of the copy were left out (its queue was full).
+    Gap { bytes: u64 },
+    /// The program ended: its exit code, none when a signal ended it. 0 to 255 on macOS and Linux; on Windows the
+    /// process's exit code, an unsigned 32-bit number; anything outside [`EXIT_CODES`] counts as none.
+    Exit { code: Option<i64> },
+}
+
+/// The supervisor's one frame on a mirror, when it closes the mirror itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum MirrorClosed {
+    /// `reason`: `position` (the terminal was turned off) or `ended` (the companion stops).
+    Closed { reason: String },
+}
+
+/// The answer of `terminal-mirror`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorOpened {
+    pub session: String,
+}
+
+/// The answer of `terminal-reveal`: whether the page that asked for the notification was told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalRevealed {
+    pub revealed: bool,
+}
+
+/// The terminal in one line, for the menu bar and `devtab status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalLine {
+    pub position: TerminalPosition,
+    /// Sessions running.
+    pub sessions: u32,
+    /// Of them, the ones the page opened.
+    pub page_sessions: u32,
+    /// Of the page's, the ones with no view now.
+    #[serde(default)]
+    pub without_view: u32,
+    /// When sessions without a view end (absent: an older supervisor; the menu then marks no choice).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_after: Option<LostAfter>,
+}
+
+impl TerminalLine {
+    /// "Terminal: off", "Terminal: watch only · 1 session", "Terminal: allowed · 2 sessions (1 from the page)",
+    /// and "· 2 without a view" after it while some of the page's sessions have no view.
+    pub fn words(&self) -> String {
+        let sessions = match self.sessions {
+            0 => "no sessions".to_owned(),
+            n => sessions_words(n),
+        };
+        let line = match self.position {
+            TerminalPosition::Off => "Terminal: off".to_owned(),
+            TerminalPosition::Watch => format!("Terminal: watch only · {sessions}"),
+            TerminalPosition::Allow if self.page_sessions > 0 => format!(
+                "Terminal: allowed · {sessions} ({} from the page)",
+                self.page_sessions
+            ),
+            TerminalPosition::Allow => format!("Terminal: allowed · {sessions}"),
+        };
+        match self.without_view {
+            0 => line,
+            n => format!("{line} · {n} without a view"),
+        }
+    }
 }
 
 /// One project of `list`.
@@ -1179,5 +1607,291 @@ mod tests {
         let languages: AdminRequest =
             serde_json::from_str(r#"{"command":"scratch-languages"}"#).unwrap();
         assert_eq!(languages, AdminRequest::ScratchLanguages);
+    }
+
+    #[test]
+    fn the_terminal_requests_read_as_devtab_and_the_menu_bar_send_them() {
+        let set: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-set","position":"allow"}"#).unwrap();
+        assert_eq!(
+            set,
+            AdminRequest::TerminalSet {
+                position: TerminalPosition::Allow,
+                via: None
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&set).unwrap(),
+            serde_json::json!({"command": "terminal-set", "position": "allow"})
+        );
+        let from_menu: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-set","position":"off","via":"menu-bar"}"#)
+                .unwrap();
+        assert_eq!(
+            from_menu,
+            AdminRequest::TerminalSet {
+                position: TerminalPosition::Off,
+                via: Some("menu-bar".into())
+            }
+        );
+        let end: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-end","page":true}"#).unwrap();
+        assert_eq!(
+            end,
+            AdminRequest::TerminalEnd {
+                session: None,
+                page: true,
+                without_view: false,
+            }
+        );
+        assert!(TerminalPosition::Off < TerminalPosition::Watch);
+        assert!(TerminalPosition::Watch < TerminalPosition::Allow);
+        let reveal: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-reveal","notice":"n_q2x7aak3m9"}"#)
+                .unwrap();
+        assert_eq!(
+            reveal,
+            AdminRequest::TerminalReveal {
+                notice: "n_q2x7aak3m9".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_notice_of_the_supervisor_has_no_reveal_and_a_terminal_s_has_its_id() {
+        let own = Notice {
+            title: "DevTab.Dev".into(),
+            body: "a message".into(),
+            reveal: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&own).unwrap(),
+            serde_json::json!({"title": "DevTab.Dev", "body": "a message"})
+        );
+        // An older supervisor's notice reads as one without it.
+        let older: Notice = serde_json::from_str(r#"{"title":"t","body":"b"}"#).unwrap();
+        assert_eq!(older.reveal, None);
+        let terminal: Notice =
+            serde_json::from_str(r#"{"title":"Terminal","body":"b","reveal":"n_q2x7aak3m9"}"#)
+                .unwrap();
+        assert_eq!(terminal.reveal.as_deref(), Some("n_q2x7aak3m9"));
+    }
+
+    #[test]
+    fn sessions_without_a_view_in_requests_and_words() {
+        let lost: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-lost-after","after":"8h"}"#).unwrap();
+        assert_eq!(
+            lost,
+            AdminRequest::TerminalLostAfter {
+                after: "8h".into(),
+                via: None
+            }
+        );
+        let end: AdminRequest =
+            serde_json::from_str(r#"{"command":"terminal-end","without_view":true}"#).unwrap();
+        assert_eq!(
+            end,
+            AdminRequest::TerminalEnd {
+                session: None,
+                page: false,
+                without_view: true,
+            }
+        );
+        // A request without it reads as before, and is written as before.
+        let page = AdminRequest::TerminalEnd {
+            session: None,
+            page: true,
+            without_view: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&page).unwrap(),
+            serde_json::json!({"command": "terminal-end", "session": null, "page": true})
+        );
+        // menu_lines: the line of the menu bar and `devtab status`.
+        let line = TerminalLine {
+            position: TerminalPosition::Allow,
+            sessions: 4,
+            page_sessions: 3,
+            without_view: 2,
+            lost_after: Some(LostAfter::Hours24),
+        };
+        assert_eq!(
+            line.words(),
+            "Terminal: allowed · 4 sessions (3 from the page) · 2 without a view"
+        );
+        // An older supervisor's line has neither.
+        let older: TerminalLine =
+            serde_json::from_str(r#"{"position":"watch","sessions":1,"pageSessions":1}"#).unwrap();
+        assert_eq!((older.without_view, older.lost_after), (0, None));
+        assert_eq!(older.words(), "Terminal: watch only · 1 session");
+        let shown = |after, by: &str| LostAfterShown {
+            after,
+            since_ms: 7,
+            by: by.into(),
+        };
+        assert_eq!(
+            shown(LostAfter::Hours24, "default").sentence("00:00"),
+            "Sessions without a view end after 24 hours."
+        );
+        assert_eq!(
+            shown(LostAfter::Hours8, "page").sentence("14:02"),
+            "Sessions without a view end after 8 hours (set by the extension's page at 14:02)."
+        );
+        assert_eq!(
+            shown(LostAfter::Never, "menu-bar").sentence("14:02"),
+            "Sessions without a view are kept until you end them (set from the menu bar at 14:02)."
+        );
+        let set = |after| LostAfterSet {
+            after,
+            changed: true,
+            warning: None,
+        };
+        assert_eq!(
+            set(LostAfter::Hours8).sentence(),
+            "Sessions without a view now end after 8 hours. Change it with devtab terminal lost-after \
+             <15m|1h|8h|24h|1w|never>."
+        );
+        assert_eq!(
+            set(LostAfter::Never).sentence(),
+            "Sessions without a view are now kept until you end them. Change it with devtab terminal lost-after \
+             <15m|1h|8h|24h|1w|never>."
+        );
+        assert_eq!(
+            ended_without_view_words(3),
+            "Ended 3 sessions that had no view."
+        );
+        assert_eq!(
+            LostAfter::ALL.map(LostAfter::label),
+            [
+                "15 Minutes",
+                "1 Hour",
+                "8 Hours",
+                "24 Hours",
+                "1 Week",
+                "Never"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_mirror_speaks_its_own_frames() {
+        let open: AdminRequest = serde_json::from_str(
+            r#"{"command":"terminal-mirror","title":"vim","columns":120,"rows":40}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            open,
+            AdminRequest::TerminalMirror {
+                title: "vim".into(),
+                columns: 120,
+                rows: 40
+            }
+        );
+        let frames = [
+            (
+                r#"{"kind":"output","data":"aGk="}"#,
+                MirrorFrame::Output {
+                    data: "aGk=".into(),
+                },
+            ),
+            (
+                r#"{"kind":"resize","columns":100,"rows":30}"#,
+                MirrorFrame::Resize {
+                    columns: 100,
+                    rows: 30,
+                },
+            ),
+            (r#"{"kind":"gap","bytes":5}"#, MirrorFrame::Gap { bytes: 5 }),
+            (
+                r#"{"kind":"exit","code":null}"#,
+                MirrorFrame::Exit { code: None },
+            ),
+            (
+                r#"{"kind":"exit","code":3221225786}"#,
+                MirrorFrame::Exit {
+                    code: Some(3_221_225_786),
+                },
+            ),
+        ];
+        for (text, frame) in frames {
+            assert_eq!(serde_json::from_str::<MirrorFrame>(text).unwrap(), frame);
+            assert_eq!(serde_json::to_string(&frame).unwrap(), text);
+        }
+        for bad in [
+            r#"{"kind":"input","data":"aGk="}"#,
+            r#"{"kind":"exit","code":0,"more":1}"#,
+        ] {
+            assert!(serde_json::from_str::<MirrorFrame>(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            serde_json::to_string(&MirrorClosed::Closed {
+                reason: "position".into()
+            })
+            .unwrap(),
+            r#"{"kind":"closed","reason":"position"}"#
+        );
+        assert!(mirror_title_ok("vim") && mirror_title_ok(&"x".repeat(64)));
+        assert!(!mirror_title_ok("") && !mirror_title_ok(&"x".repeat(65)));
+        assert!(!mirror_title_ok("a\u{1b}b"));
+    }
+
+    #[test]
+    fn the_terminal_in_words() {
+        let line = |position, sessions, page_sessions| {
+            TerminalLine {
+                position,
+                sessions,
+                page_sessions,
+                without_view: 0,
+                lost_after: None,
+            }
+            .words()
+        };
+        assert_eq!(
+            line(TerminalPosition::Allow, 2, 1),
+            "Terminal: allowed · 2 sessions (1 from the page)"
+        );
+        assert_eq!(
+            line(TerminalPosition::Allow, 0, 0),
+            "Terminal: allowed · no sessions"
+        );
+        assert_eq!(
+            line(TerminalPosition::Allow, 1, 0),
+            "Terminal: allowed · 1 session"
+        );
+        assert_eq!(
+            line(TerminalPosition::Watch, 1, 0),
+            "Terminal: watch only · 1 session"
+        );
+        assert_eq!(line(TerminalPosition::Off, 0, 0), "Terminal: off");
+        let shown = |position, by: &str| TerminalShown {
+            position,
+            since_ms: 7,
+            by: by.into(),
+            changed: false,
+            ended: 0,
+            sessions: Vec::new(),
+            warning: None,
+            lost_after: None,
+        };
+        assert_eq!(
+            shown(TerminalPosition::Off, "default").sentence("00:00"),
+            "Terminal: off (the default)."
+        );
+        assert_eq!(
+            shown(TerminalPosition::Allow, "terminal").sentence("14:05"),
+            "Terminal: allowed since 14:05, set here."
+        );
+        assert_eq!(
+            shown(TerminalPosition::Watch, "menu-bar").sentence("14:05"),
+            "Terminal: watch only since 14:05, set from the menu bar."
+        );
+        assert_eq!(
+            shown(TerminalPosition::Watch, "page").sentence("14:05"),
+            "Terminal: watch only since 14:05, set by the extension's page."
+        );
+        assert_eq!(ended_words(1), "Ended 1 session the page had opened.");
+        assert_eq!(ended_words(3), "Ended 3 sessions the page had opened.");
     }
 }

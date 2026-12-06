@@ -1,7 +1,7 @@
 //! `contract-params`: parameters the contract does not allow, made from its schemas, for every method the companion
 //! offers — an unknown field, each required field missing, each required field of the wrong type, and paths the
-//! path rules refuse. Each must be refused (`invalid-params`, `invalid-path`), never answered with `internal` and
-//! never carried out. Only the calls that do not hold are recorded; the summary counts them all.
+//! path rules refuse. Each must be refused (`invalid-params`, `invalid-path`; for the terminal's methods also the
+//! refusal of its position or of the peer, which come first), never answered with `internal` and never carried out. Only the calls that do not hold are recorded; the summary counts them all.
 
 use crate::port::PATIENCE;
 use crate::scenario::{Cx, Expect, Flow, Kind, Meta, OrFail, Scenario};
@@ -219,6 +219,20 @@ impl Scenario for ContractParams {
                         params,
                         Expect::OneOf(vec!["invalid-path".into(), "invalid-params".into()]),
                     ));
+                }
+            }
+            // The terminal's position is looked at before the params (D79): a companion whose terminal is not
+            // allowed refuses with that, one that is with the params; a peer of unknown sandboxing is refused first.
+            if matches!(
+                contract.scope(method),
+                Some("terminal-watch" | "terminal-input")
+            ) {
+                for (_, expect) in &mut cases {
+                    *expect = Expect::OneOf(vec![
+                        "invalid-params".into(),
+                        "terminal-not-allowed".into(),
+                        "terminal-unsafe-peer".into(),
+                    ]);
                 }
             }
             for (params, expect) in cases {

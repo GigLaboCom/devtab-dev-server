@@ -1,13 +1,14 @@
 //! A browser connection's outgoing side and the event hub. Frames are serialised, chunked (§4.3) and queued for
 //! the connection's writer thread, so a slow page never blocks the server's reader.
 
+use crate::peer;
 use devtab_companion_api::chunk::split;
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_server_client::Window;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 /// A cancellable call in progress.
@@ -31,6 +32,13 @@ pub struct Conn {
     origin: OnceLock<String>,
     /// What the page last said with `page.activity`.
     pub activity: Mutex<Option<Activity>>,
+    /// Whether the relay on the other end of `browser.sock` is sandboxed, as `peer::check` found it (`None`: the
+    /// system cannot tell).
+    pub peer_sandboxed: Option<bool>,
+    /// The data of the last event of each name told by [`EventHub::broadcast_changed`].
+    told: Mutex<HashMap<String, Value>>,
+    /// The terminal's attachments of this connection and its last `terminal.lease` (`crate::terminal::lease`).
+    pub leases: Mutex<crate::terminal::lease::Leases>,
 }
 
 /// A page's `page.activity`.
@@ -58,7 +66,12 @@ fn frame_id(frame: &ServerFrame) -> Option<u64> {
 }
 
 impl Conn {
-    pub fn new(id: u64, tx: SyncSender<Vec<u8>>, max_frame: usize) -> Self {
+    pub fn new(
+        id: u64,
+        tx: SyncSender<Vec<u8>>,
+        max_frame: usize,
+        peer_sandboxed: Option<bool>,
+    ) -> Self {
         Self {
             id,
             tx,
@@ -70,7 +83,21 @@ impl Conn {
             started: AtomicBool::new(false),
             origin: OnceLock::new(),
             activity: Mutex::new(None),
+            peer_sandboxed,
+            told: Mutex::new(HashMap::new()),
+            leases: Mutex::new(crate::terminal::lease::Leases::default()),
         }
+    }
+
+    /// A connection of tests whose peer the system judged as `peer_sandboxed`, and the receiver of its frames.
+    pub fn for_test_with_peer(peer_sandboxed: Option<bool>) -> (Self, Receiver<Vec<u8>>) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1024);
+        (Self::new(1, tx, 900 * 1024, peer_sandboxed), rx)
+    }
+
+    /// Whether this connection's peer may use the terminal (`peer::terminal_allowed`).
+    pub fn terminal_peer_known(&self) -> bool {
+        peer::terminal_allowed(self.peer_sandboxed)
     }
 
     /// The extension's origin, if the relay told it.
@@ -103,6 +130,19 @@ impl Conn {
                 Ok(()) => true,
                 Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
             })
+    }
+
+    /// The connection closed: every call it still runs is told to stop (a stream of `terminal.attach` takes its
+    /// attachment away); the server's requests among them, to cancel there too.
+    pub fn stop_calls(&self) -> Vec<(u64, Window)> {
+        let calls: Vec<Cancel> = lock(&self.cancels).drain().map(|(_, c)| c).collect();
+        calls
+            .into_iter()
+            .filter_map(|cancel| {
+                cancel.flag.store(true, Ordering::SeqCst);
+                cancel.server
+            })
+            .collect()
     }
 
     /// Whether the page said it claims scratches (`page.activity.opens`).
@@ -160,6 +200,36 @@ impl EventHub {
         }
     }
 
+    /// An event about the companion whose data depends on the connection (`data`), to every connection that finished
+    /// the handshake and was not told the same data last time.
+    pub fn broadcast_changed(&self, name: &str, data: impl Fn(&Conn) -> Value) {
+        self.broadcast_changed_with(false, name, data);
+    }
+
+    /// [`Self::broadcast_changed`]; `again`: also to a connection told the same data last time (what changed is not
+    /// in the data).
+    pub fn broadcast_changed_with(&self, again: bool, name: &str, data: impl Fn(&Conn) -> Value) {
+        for conn in self
+            .live()
+            .into_iter()
+            .filter(|c| c.greeted.load(Ordering::SeqCst))
+        {
+            let data = data(&conn);
+            let mut told = lock(&conn.told);
+            if !again && told.get(name) == Some(&data) {
+                continue;
+            }
+            let frame = ServerFrame::Event {
+                name: name.to_owned(),
+                project: None,
+                data: data.clone(),
+            };
+            if conn.send_event(&frame) {
+                told.insert(name.to_owned(), data);
+            }
+        }
+    }
+
     pub fn forget_project(&self, project: &str) {
         for conn in self.live() {
             lock(&conn.subscriptions).remove(project);
@@ -168,6 +238,11 @@ impl EventHub {
 
     pub fn count(&self) -> usize {
         self.live().len()
+    }
+
+    /// Every live connection (the minute's look at the terminal's leases).
+    pub fn connections(&self) -> Vec<Arc<Conn>> {
+        self.live()
     }
 
     /// The connection an opening goes to: of the pages that reported `page.activity` through a relay that named
@@ -198,5 +273,20 @@ impl EventHub {
             })
             .max_by_key(|(key, _)| *key)
             .map(|(_, c)| c)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_conn_keeps_its_peer() {
+        let (unknown, _rx) = Conn::for_test_with_peer(None);
+        assert_eq!(unknown.peer_sandboxed, None);
+        assert!(!unknown.terminal_peer_known());
+        let (known, _rx) = Conn::for_test_with_peer(Some(false));
+        assert_eq!(known.peer_sandboxed, Some(false));
+        assert!(known.terminal_peer_known());
     }
 }

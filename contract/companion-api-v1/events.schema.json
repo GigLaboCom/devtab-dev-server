@@ -308,5 +308,79 @@
       "type": "object"
     },
     "summary": "The state of the server's index of the project, as `symbols.status` answers it: sent when it starts building, when it is built and after each batch of changed files it parsed again. Once `indexing` is false, ask again what `symbols.find` answered while it was true."
+  },
+  "terminal.changed": {
+    "data": {
+      "$defs": {
+        "TerminalPosition": {
+          "description": "The terminal's position: the one setting that guards it. The order is the width of the rights:\n`Off < Watch < Allow`; a move to a wider one is a raise.",
+          "oneOf": [
+            {
+              "const": "off",
+              "description": "No terminal.",
+              "type": "string"
+            },
+            {
+              "const": "watch",
+              "description": "Watch only: the page shows the sessions the person started in a terminal of their own, and types nothing.",
+              "type": "string"
+            },
+            {
+              "const": "allow",
+              "description": "The page opens shells and types into them.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`terminal.changed`: the terminal's position changed, a session started or ended, a session's views went to none\nor from none, or the setting of sessions without a view changed. Read `terminal.state` again; a title or `busy`\nchanging is not told.",
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/TerminalPosition",
+          "description": "The position now."
+        },
+        "sessions": {
+          "description": "Sessions running that this connection may see: 0 when the position is `off` or the companion cannot tell\nthat the caller is not sandboxed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position",
+        "sessions"
+      ],
+      "title": "TerminalChanged",
+      "type": "object"
+    },
+    "summary": "Sent to every connection (`project` null): the terminal's position changed (`devtab terminal`, the menu bar, `terminal.setPosition`), or a session started or ended; `sessions` counts the running ones this connection may see. The same state is not sent twice in a row, except after a session's views went to none or from none, or a change of the setting of sessions without a view (`terminal.setLostAfter`, `devtab terminal lost-after`): those are sent even when `position` and `sessions` stay. Read `terminal.state` again for the sessions."
+  },
+  "terminal.reveal": {
+    "data": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`terminal.reveal`: the person clicked the system notification this connection asked for with `terminal.notify`;\nbring the session's terminal in front.",
+      "properties": {
+        "notice": {
+          "description": "The notification's id, as `terminal.notify` answered it.",
+          "pattern": "^n_[a-z2-7]{10}$",
+          "type": "string"
+        },
+        "session": {
+          "description": "The session the notification was about.",
+          "pattern": "^t_[a-z2-7]{10}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "notice"
+      ],
+      "title": "TerminalReveal",
+      "type": "object"
+    },
+    "summary": "Sent to one connection (`project` null): the person clicked the system notification it asked for with `terminal.notify` (the companion's menu bar program, which first let the browser come in front); bring the tab of `session` in front and select it."
   }
 }

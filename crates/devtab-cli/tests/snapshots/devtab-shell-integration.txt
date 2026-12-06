@@ -1,0 +1,42 @@
+Prints a script for bash, zsh, fish or PowerShell that marks each prompt and each command in the
+terminal of the extension's page (OSC 133), so that the page can tell when a command finished and
+with which exit code. The companion adds the same marks itself to the shells the page opens when the
+page asks, without your files; add them to your start file instead when you start shells yourself
+(devtab run), or when your start files change the prompt in a way the companion's marks miss. The
+script does nothing outside DevTab.Dev's terminal (TERM_PROGRAM=DevTab.Dev), nothing a second time
+in one shell, and writes no file. Nothing is written by the command itself.
+
+  bash, at the end of ~/.bashrc:
+    eval "$(devtab shell-integration bash)"
+  zsh, at the end of ~/.zshrc:
+    eval "$(devtab shell-integration zsh)"
+  fish, in ~/.config/fish/config.fish:
+    devtab shell-integration fish | source
+  PowerShell, in $PROFILE:
+    devtab shell-integration pwsh | Out-String | Invoke-Expression
+
+What changes on this machine: nothing; your start file, when you add the line.
+
+To undo: remove the line from your start file.
+
+Usage: devtab shell-integration <SHELL>
+
+Arguments:
+  <SHELL>
+          The shell to print the marks for
+
+          Possible values:
+          - bash
+          - zsh
+          - fish
+          - pwsh: PowerShell (pwsh, and Windows PowerShell)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ echo 'eval "$(devtab shell-integration zsh)"' >> ~/.zshrc
+  $ devtab shell-integration bash
+
+Exit codes: 0.

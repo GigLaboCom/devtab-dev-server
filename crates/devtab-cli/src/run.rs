@@ -7,7 +7,7 @@ use crate::cli::{
     JournalArgs, LineSeparatorMode, LogArgs, MenubarArgs, MenubarCommand, OpenArgs, PushAllowArgs,
     PushForgetArgs, ReadOnlyArgs, RemoveArgs, ScratchArgs, ScratchCommand, ScratchDirArgs,
     SecretsArgs, SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs,
-    TrustArgs, UntrustArgs, WhenClosedChoice,
+    TerminalArgs, TerminalCommand, TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -19,7 +19,8 @@ use crate::install::{
 use crate::install::{found_browsers, manifest, manifest_path};
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, PauseShown, PausedLine,
-    ProjectLine, Status, Trusted,
+    ProjectLine, Status, TerminalEnded, TerminalPosition, TerminalSessionLine, TerminalShown,
+    Trusted,
 };
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
@@ -102,6 +103,7 @@ pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
                         | "rate-limited"
                         | "protected-path"
                         | "invalid-folder"
+                        | "terminal-unsafe-peer"
                 ) {
                     EXIT_REFUSED
                 } else {
@@ -159,6 +161,9 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::ResumeRequests => resume_requests(&layout),
         Command::Pause => pause(&layout),
         Command::Resume => resume(&layout),
+        Command::Terminal(a) => terminal(&layout, &a),
+        // Ends with the program's own exit code.
+        Command::Run(a) => return crate::program::run(&layout, &a),
         Command::Status(a) => status(&layout, &a),
         Command::Doctor(a) => doctor(&layout, &a),
         Command::Journal(a) => journal(&layout, &a),
@@ -168,6 +173,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Stop => stop(&layout),
         Command::About(a) => about(&layout, &a),
         Command::Completions(a) => completions(&a),
+        Command::ShellIntegration(a) => shell_integration(&a),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -1333,6 +1339,191 @@ fn resume(layout: &Layout) -> Done {
     Ok(())
 }
 
+/// A time of day as the person reads it here, "14:05"; with the date when it is not today.
+fn clock_time(ms: u64) -> String {
+    use devtab_log::config::Time;
+    let Some(at) = devtab_log::record::at_ms(ms, Time::Local) else {
+        return "an unknown time".to_owned();
+    };
+    let today = devtab_log::record::now(Time::Local);
+    match (at.get(..10), at.get(11..16)) {
+        (Some(date), Some(time)) if today.starts_with(date) => time.to_owned(),
+        (Some(date), Some(time)) => format!("{date} {time}"),
+        _ => at,
+    }
+}
+
+/// A time to come as the person reads it here: "18:20" today, "tomorrow 18:20", else with the date.
+fn coming_time(ms: u64) -> String {
+    use devtab_log::config::Time;
+    let Some(at) = devtab_log::record::at_ms(ms, Time::Local) else {
+        return "an unknown time".to_owned();
+    };
+    let today = devtab_log::record::now(Time::Local);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let tomorrow = devtab_log::record::at_ms(now_ms.saturating_add(86_400_000), Time::Local)
+        .unwrap_or_default();
+    match (at.get(..10), at.get(11..16)) {
+        (Some(date), Some(time)) if today.starts_with(date) => format!("today {time}"),
+        (Some(date), Some(time)) if tomorrow.starts_with(date) => format!("tomorrow {time}"),
+        (Some(date), Some(time)) => format!("{date} {time}"),
+        _ => at,
+    }
+}
+
+/// What a session of the page without a view adds to its line: `no view since 18:20 · ends tomorrow 18:20` (only
+/// the first part when it is kept until someone ends it).
+fn without_view_words(s: &TerminalSessionLine) -> Option<String> {
+    let since = clock_time(s.without_view_since_ms?);
+    Some(match s.ends_at_ms {
+        Some(end) => format!("no view since {since} · ends {}", coming_time(end)),
+        None => format!("no view since {since}"),
+    })
+}
+
+/// A session of `devtab terminal status`: `t_k3m9q2x7aa  page  running  zsh  120×40  started 14:06  1 view`, and
+/// for a session of the page without a view `0 views  no view since 18:20 · ends tomorrow 18:20`.
+fn session_line(s: &TerminalSessionLine) -> String {
+    let state = match s.code {
+        Some(code) => format!("{} {code}", s.state),
+        None => s.state.clone(),
+    };
+    let views = if s.viewers == 1 {
+        "1 view".to_owned()
+    } else {
+        format!("{} views", s.viewers)
+    };
+    let line = format!(
+        "{}  {:<8}{:<9}{}  {}×{}  started {}  {views}",
+        s.session,
+        s.origin,
+        state,
+        s.title,
+        s.columns,
+        s.rows,
+        clock_time(s.started_ms)
+    );
+    match without_view_words(s) {
+        Some(words) => format!("{line}  {words}"),
+        None => line,
+    }
+}
+
+/// `devtab terminal [status|allow|watch|off|lost-after|end|reveal]`.
+fn terminal(layout: &Layout, a: &TerminalArgs) -> Done {
+    let set = |position: TerminalPosition| -> Result<TerminalShown, Fail> {
+        parse(admin(
+            layout,
+            &AdminRequest::TerminalSet {
+                position,
+                via: None,
+            },
+        )?)
+    };
+    let shown = match &a.command {
+        None | Some(TerminalCommand::Status) => {
+            let shown: TerminalShown = parse(admin(layout, &AdminRequest::TerminalStatus)?)?;
+            println!("{}", shown.sentence(&clock_time(shown.since_ms)));
+            if let Some(lost) = &shown.lost_after {
+                println!("{}", lost.sentence(&clock_time(lost.since_ms)));
+            }
+            for s in &shown.sessions {
+                println!("{}", session_line(s));
+            }
+            return Ok(());
+        }
+        Some(TerminalCommand::LostAfter(l)) => {
+            let set: devtab_companion_api::admin::LostAfterSet = parse(admin(
+                layout,
+                &AdminRequest::TerminalLostAfter {
+                    after: l.after.clone(),
+                    via: None,
+                },
+            )?)?;
+            println!("{}", set.sentence());
+            if let Some(w) = &set.warning {
+                println!("Warning: {w}");
+            }
+            return Ok(());
+        }
+        Some(TerminalCommand::Allow) => {
+            let shown = set(TerminalPosition::Allow)?;
+            println!(
+                "Terminal: allowed. The extension's page can now open shells on this computer and type into them \
+                 as you. Turn it off with devtab terminal off."
+            );
+            shown
+        }
+        Some(TerminalCommand::Watch) => {
+            let shown = set(TerminalPosition::Watch)?;
+            println!(
+                "Terminal: watch only. The page shows sessions you start with devtab run, and types nothing."
+            );
+            shown
+        }
+        Some(TerminalCommand::Off) => {
+            let shown = set(TerminalPosition::Off)?;
+            println!("Terminal: off.");
+            shown
+        }
+        Some(TerminalCommand::End(e)) => {
+            let ended: TerminalEnded = parse(admin(
+                layout,
+                &AdminRequest::TerminalEnd {
+                    session: e.id.clone(),
+                    page: e.page,
+                    without_view: e.without_view,
+                },
+            )?)?;
+            if e.without_view {
+                println!(
+                    "{}",
+                    devtab_companion_api::admin::ended_without_view_words(ended.ended)
+                );
+                return Ok(());
+            }
+            match &e.id {
+                Some(id) if ended.ended > 0 => println!("Ended {id}."),
+                Some(id) => println!("No session {id}."),
+                None => println!("{}", devtab_companion_api::admin::ended_words(ended.ended)),
+            }
+            return Ok(());
+        }
+        Some(TerminalCommand::Reveal(r)) => return terminal_reveal(layout, r),
+    };
+    if shown.ended > 0 {
+        println!("{}", devtab_companion_api::admin::ended_words(shown.ended));
+    }
+    if let Some(w) = &shown.warning {
+        println!("Warning: {w}");
+    }
+    Ok(())
+}
+
+/// `devtab terminal reveal <id>`.
+fn terminal_reveal(layout: &Layout, r: &crate::cli::TerminalRevealArgs) -> Done {
+    let shown: devtab_companion_api::admin::TerminalRevealed = parse(admin(
+        layout,
+        &AdminRequest::TerminalReveal {
+            notice: r.id.clone(),
+        },
+    )?)?;
+    if shown.revealed {
+        println!(
+            "Told the page to bring the terminal of {} to the front.",
+            r.id
+        );
+    } else {
+        println!(
+            "No page waits for {}: it closed, or the notification is older than the companion remembers.",
+            r.id
+        );
+    }
+    Ok(())
+}
+
 fn status(layout: &Layout, a: &StatusArgs) -> Done {
     let s: Status = parse(admin(layout, &AdminRequest::Status)?)?;
     println!(
@@ -1375,6 +1566,14 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
             paused_by(p)
         ),
         None => println!("writing    on"),
+    }
+    // The menu bar's line, in this list's columns.
+    if let Some(t) = &s.terminal {
+        let words = t.words();
+        println!(
+            "terminal   {}",
+            words.strip_prefix("Terminal: ").unwrap_or(&words)
+        );
     }
     match s.browser_log.as_deref() {
         Some("off") => {
@@ -2879,6 +3078,19 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
             layout.display(&layout.bin().join("licenses/openidea-server"))
         );
     }
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)] // every command returns `Done`
+fn shell_integration(a: &crate::cli::ShellIntegrationArgs) -> Done {
+    use devtab_companion_api::shell_marks::MarkedShell as Marks;
+    let shell = match a.shell {
+        crate::cli::MarkedShell::Bash => Marks::Bash,
+        crate::cli::MarkedShell::Zsh => Marks::Zsh,
+        crate::cli::MarkedShell::Fish => Marks::Fish,
+        crate::cli::MarkedShell::Pwsh => Marks::Pwsh,
+    };
+    print!("{}", shell.marks());
     Ok(())
 }
 

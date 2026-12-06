@@ -24,7 +24,15 @@ use crate::methods::{
     ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameBranchParams, RenameParams,
     RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack,
     SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound,
-    SymbolsOutline, SymbolsStatus, TreeList, UndoParams, UndoneCommit, Written,
+    SymbolsOutline, SymbolsStatus, TerminalAckParams, TerminalAttachEnd, TerminalAttachParams,
+    TerminalAttachPart, TerminalEndParams, TerminalInputParams, TerminalNotified,
+    TerminalNotifyParams, TerminalOpenParams, TerminalOpened, TerminalPositionSet,
+    TerminalResizeParams, TerminalResized, TerminalSessionEnded, TerminalSetPositionParams,
+    TerminalState, TreeList, UndoParams, UndoneCommit, Written,
+};
+use crate::methods::{
+    TerminalAddressOpened, TerminalImage, TerminalOpenAddressParams, TerminalOpenPathParams,
+    TerminalPathOpened, TerminalPathResolved, TerminalReadImageParams, TerminalResolvePathParams,
 };
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
@@ -47,6 +55,13 @@ pub enum Scope {
     File,
     /// An open file in mode `edit` only; one in mode `read` answers `not-editable`.
     EditFile,
+    /// The terminal, watching: a caller the system said is not sandboxed (else `terminal-unsafe-peer`) and the
+    /// position `watch` or `allow` (else `terminal-not-allowed`).
+    TerminalWatch,
+    /// The terminal, typing: such a caller and the position `allow`.
+    TerminalInput,
+    /// The terminal's switch: such a caller, in any position.
+    TerminalSwitch,
 }
 
 impl Scope {
@@ -58,6 +73,9 @@ impl Scope {
             Scope::MineProject => "mine",
             Scope::File => "file",
             Scope::EditFile => "file-edit",
+            Scope::TerminalWatch => "terminal-watch",
+            Scope::TerminalInput => "terminal-input",
+            Scope::TerminalSwitch => "terminal-switch",
         }
     }
 
@@ -69,6 +87,9 @@ impl Scope {
             Scope::MineProject => "mine project",
             Scope::File => "open file",
             Scope::EditFile => "open file, edit",
+            Scope::TerminalWatch => "terminal (watch or allow)",
+            Scope::TerminalInput => "terminal (allow)",
+            Scope::TerminalSwitch => "terminal (any position)",
         }
     }
 }
@@ -752,6 +773,143 @@ pub const METHODS: &[MethodInfo] = &[
         result: || schema_for!(Empty),
         stream: None,
     },
+    MethodInfo {
+        name: "terminal.state",
+        scope: Scope::Companion,
+        summary: "The terminal's position, whether the companion knows the caller is not sandboxed, and every session \
+                  of both origins (none when the position is `off` or the caller's sandboxing is unknown).",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(TerminalState),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.setPosition",
+        scope: Scope::TerminalSwitch,
+        summary: "Sets the terminal's position (`off`, `watch`, `allow`) the way `devtab terminal` does: kept in the \
+                  companion's file, told as `terminal.changed`, journaled; `off` ends the page's sessions.",
+        params: || schema_for!(TerminalSetPositionParams),
+        result: || schema_for!(TerminalPositionSet),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.open",
+        scope: Scope::TerminalInput,
+        summary: "Opens the person's shell in a new session, in the home folder, a project's folder or where another \
+                  session's program is; the companion chooses the shell and its environment.",
+        params: || schema_for!(TerminalOpenParams),
+        result: || schema_for!(TerminalOpened),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.attach",
+        scope: Scope::TerminalWatch,
+        summary: "Attaches to a session: a `start` frame, then its output from `from` in `output` frames within the \
+                  credit, changes of size, input and lead, until the session ends; cancellable (the attachment goes).",
+        params: || schema_for!(TerminalAttachParams),
+        result: || schema_for!(TerminalAttachEnd),
+        stream: Some(|| schema_for!(TerminalAttachPart)),
+    },
+    MethodInfo {
+        name: "terminal.ack",
+        scope: Scope::TerminalWatch,
+        summary: "Acknowledges bytes of output an attachment was sent: the credit for more.",
+        params: || schema_for!(TerminalAckParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.lease",
+        scope: Scope::TerminalWatch,
+        summary: "The attachments of this connection that open pages still hold, once a minute: one older than a \
+                  minute the list leaves out is detached (its stream ends with `cancelled`); after a first lease, \
+                  three minutes without one detach every attachment of the connection.",
+        params: || schema_for!(crate::methods::TerminalLeaseParams),
+        result: || schema_for!(crate::methods::TerminalLeased),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.setLostAfter",
+        scope: Scope::TerminalSwitch,
+        summary: "Sets after how long a session of the page without a view ends by itself (`15m` to `1w`, or \
+                  `never`), the way `devtab terminal lost-after` does: kept in the companion's file, told as \
+                  `terminal.changed`, journaled.",
+        params: || schema_for!(crate::methods::TerminalSetLostAfterParams),
+        result: || schema_for!(crate::methods::TerminalLostAfterSet),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.input",
+        scope: Scope::TerminalInput,
+        summary: "Types into a page's session through an attachment, which becomes the lead.",
+        params: || schema_for!(TerminalInputParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.resize",
+        scope: Scope::TerminalInput,
+        summary: "A new size from an attachment: applied when it is the lead.",
+        params: || schema_for!(TerminalResizeParams),
+        result: || schema_for!(TerminalResized),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.notify",
+        scope: Scope::TerminalWatch,
+        summary: "A system notification about a session through the companion's menu bar program: the companion's \
+                  own words by default, the program's (`text`) only in `allow`; a click comes back as \
+                  `terminal.reveal`. Counted per connection and per session.",
+        params: || schema_for!(TerminalNotifyParams),
+        result: || schema_for!(TerminalNotified),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.end",
+        scope: Scope::TerminalInput,
+        summary: "Ends a page's session: a hang-up, then a kill if its program is still there; an exited one's \
+                  record goes.",
+        params: || schema_for!(TerminalEndParams),
+        result: || schema_for!(TerminalSessionEnded),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.resolvePath",
+        scope: Scope::TerminalInput,
+        summary: "Whether a path the page read in a session's output is there: a file or a folder, the line and column \
+                  it named, and the added project it is in; never an absolute path. A relative path starts where the \
+                  session's program in front is.",
+        params: || schema_for!(TerminalResolvePathParams),
+        result: || schema_for!(TerminalPathResolved),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.openPath",
+        scope: Scope::TerminalInput,
+        summary: "Opens a path the person clicked in a session's output: a file in the page's editor (outside the \
+                  projects read-only), the path in the system's file manager, or a file with the system's default \
+                  program for its type.",
+        params: || schema_for!(TerminalOpenPathParams),
+        result: || schema_for!(TerminalPathOpened),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.openAddress",
+        scope: Scope::TerminalWatch,
+        summary: "Opens an `http` or `https` address the person clicked in a session's output in the system's \
+                  default browser.",
+        params: || schema_for!(TerminalOpenAddressParams),
+        result: || schema_for!(TerminalAddressOpened),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.readImage",
+        scope: Scope::TerminalInput,
+        summary: "The bytes of an image `terminal.openPath` opened for this connection's extension, read again from \
+                  disk: its last name, its type by its first bytes, its size and the added project it is in.",
+        params: || schema_for!(TerminalReadImageParams),
+        result: || schema_for!(TerminalImage),
+        stream: None,
+    },
 ];
 
 /// The methods that write files to a project. Every one needs a writable ("mine") project.
@@ -971,6 +1129,7 @@ fn topic_sections(s: &mut String) {
     scratch_section(s);
     pause_section(s);
     log_section(s);
+    terminal_section(s);
 }
 
 /// The section of `docs/api.md` about the limits: every one, as `welcome.limits` announces them, with its default.
@@ -1663,6 +1822,166 @@ fn log_section(s: &mut String) {
          own budget (`[browser] max_bytes`, 8 MiB by default), inside the budget of the logs folder, and never \
          pushes out the companion's own log. What was dropped is said once a minute in the companion's own log, \
          not record by record.\n\n",
+    );
+}
+
+/// The section of `docs/api.md` about the terminal (`terminal.*`).
+fn terminal_section(s: &mut String) {
+    s.push_str("## Terminal\n\n");
+    s.push_str(
+        "The companion keeps terminal sessions of its own: a session of the page (`origin: page`) is the person's \
+         shell in a pseudo-terminal of the companion, opened by `terminal.open`; a session of the person (`origin: \
+         person`) is a program they started in a terminal of their own with `devtab run`, which the page may watch \
+         and never type into. A session lives on when the page that opened it closes: a page attaches to it again. \
+         The page never names a program, an argument, a variable or an absolute path, and no answer carries a path. \
+         Session ids are `t_` and attachment ids `a_`, each followed by 10 base32 characters.\n\n\
+         **Position.** One setting of the companion guards every method: the terminal's position, `off` (the \
+         default), `watch` or `allow`. The person sets it with `devtab terminal off|watch|allow` or the menu bar, \
+         the page with `terminal.setPosition`; each change is kept across restarts and journaled with who made it. \
+         The companion knows no edition of the extension. Before any handler, a terminal method of scope \
+         `terminal-watch`, `terminal-input` or `terminal-switch` needs a caller the system said is not sandboxed \
+         (else `terminal-unsafe-peer`), and the first two the position: `watch` or `allow` for `terminal-watch`, \
+         `allow` for `terminal-input` (else `terminal-not-allowed` with `data.position` and `data.needs`). \
+         `terminal.state` is open to every caller; with the position `off` or a caller of unknown sandboxing it \
+         lists no session. A move to `watch` turns typing off in every stream (an `input` frame); `off` ends the \
+         page's sessions and every stream (`reason: position`).\n\n\
+         | Method | `off` | `watch` | `allow` |\n|---|---|---|---|\n\
+         | `terminal.state` | the position, no sessions | sessions of both origins | the same |\n\
+         | `terminal.open` | `terminal-not-allowed` | `terminal-not-allowed` | yes |\n\
+         | `terminal.attach` | `terminal-not-allowed` | yes, `input: false` | yes; `input: true` for the page's sessions |\n\
+         | `terminal.ack` | `terminal-not-allowed` | yes | yes |\n\
+         | `terminal.notify` | `terminal-not-allowed` | yes, in the companion's words | yes; the program's words \
+         too (`text`) |\n\
+         | `terminal.input`, `terminal.resize`, `terminal.end` | `terminal-not-allowed` | `terminal-not-allowed` | \
+         yes, the page's sessions only (`session-read-only` for the person's) |\n\
+         | `terminal.setPosition` | yes | yes | yes |\n\
+         | `terminal.resolvePath`, `terminal.openPath`, `terminal.readImage` | `terminal-not-allowed` | \
+         `terminal-not-allowed` | yes |\n\
+         | `terminal.openAddress` | `terminal-not-allowed` | yes | yes |\n\n\
+         **Output.** `terminal.attach` streams a `start` frame (the attachment's id, where its output starts, the \
+         size, `input`, `lead`), then `output` frames of base64 bytes from `offset`, each at most \
+         `limits.terminalFrameBytes` before base64; small pieces that come within a few milliseconds go as one frame. \
+         The companion keeps the last `limits.terminalRingBytes` of a session's output: `from` older than that \
+         starts at the oldest kept, with `truncated: true`; no `from`, the same without it; beyond the end, \
+         `invalid-params`. An attachment is sent at most `limits.terminalCreditBytes` ahead of what it acknowledged \
+         with `terminal.ack`; while every attachment's credit is used up, the companion stops reading the program, \
+         which then waits on its own writes. An attachment that holds the program up for more than ten seconds is \
+         told `lagging` and no longer waited for; output it missed is a `skip` frame (reset the screen, go on from \
+         `to`). The stream ends with the result `{reason, code}`: `exited` (the program exited), `ended` (the \
+         session was ended), `position` (the position became `off`), `dropped` (the companion dropped the exited \
+         session); a `cancel` ends it with `cancelled`, and a closed connection the same. `code` is the exit code: \
+         0 to 255 on macOS and Linux; on Windows the process's exit code as the system gives it, an unsigned 32-bit \
+         number (`0xC000013A`, a console's Ctrl+C, is 3221225786).\n\n\
+         **The cursor's position.** A program's request for the cursor's position (`CSI 6 n`; Windows's pseudo \
+         console sends one first and shows nothing until it is answered) is answered by the page's terminal while an \
+         attachment that can type is there: the request comes in `output` like any byte. While none is, the \
+         companion answers it itself with the first row and column, as tmux does, and takes it out of the output: an \
+         attachment that comes later never gets a request that was answered.\n\n\
+         **Input and size.** `terminal.input` takes base64 of 1 to `limits.maxTerminalInputBytes` bytes; the \
+         attachment that typed last leads the size: `terminal.resize` from another one answers `applied: false`. \
+         Columns are 2 to `limits.maxTerminalColumns`, rows 1 to `limits.maxTerminalRows` (`invalid-params`). At \
+         most `limits.maxTerminalSessions` sessions run at once and at most `limits.maxTerminalViewers` attachments \
+         of one session (`too-many-sessions`). Every terminal method counts against `limits.terminalCallsPerSecond`, \
+         apart from the reads.\n\n",
+    );
+    terminal_kept_told_and_opened(s);
+}
+
+/// The part of the terminal's section of `docs/api.md` after its sessions and streams: sessions without a view, the
+/// shell's marks, notifications, what is journaled, and the links and images in the output.
+fn terminal_kept_told_and_opened(s: &mut String) {
+    s.push_str(
+        "**Sessions without a view.** A view is an open stream of `terminal.attach`. A running session of the page \
+         with no view left is kept, to be attached to again: `withoutViewSinceMs` in `terminal.state` says since \
+         when (the last view's end, not the last output), and `endsAtMs` when it ends by itself after `lostAfterMs` \
+         (`15m`, `1h`, `8h`, `24h` — the default — `1w`, or null for never). It ends whether or not a program runs in \
+         it, only once the companion was also awake five minutes since the last view left (after a sleep of the \
+         machine the page reconnects first); the companion looks once a minute. A session of the person and a \
+         session with a view never end so. The person sets `lostAfterMs` with `devtab terminal lost-after` or the \
+         menu bar, the page with `terminal.setLostAfter` (scope `terminal-switch`: any position, like \
+         `terminal.setPosition`); the last one wins. The sessions without a view count against \
+         `limits.maxTerminalSessions`: `too-many-sessions` of `terminal.open` carries `data.withoutView`, how many \
+         of the running sessions have no view, and nothing is ended to make room. A stream stays a view while its \
+         page holds it; where the extension cannot tell a closed page by its stream, it sends `terminal.lease` \
+         (scope `terminal-watch`) once a minute with the attachments of this connection that open pages hold: one \
+         older than a minute that it leaves out is detached, and after a first lease, three minutes of the \
+         companion's awake clock without one detach every attachment of the connection. `terminal.changed` is sent \
+         also when a session's views go to none or from none and when `lostAfterMs` changes. A successful \
+         `terminal.lease` leaves no line in the journal; `terminal.setLostAfter` and each end by the setting \
+         (`terminal-lost-ended`) leave one.\n\n\
+         **Shell marks.** `terminal.open` with `shellMarks: true` lets the companion mark the shell's prompts and \
+         commands (OSC 133: `A` a prompt starts, `B` it ends, `C` a command starts, `D;<code>` it ended) — the only \
+         way the page can tell that a command finished. The person's own files are never changed: the companion \
+         writes scripts of its own into its state folder (`shell/`) and starts zsh with `ZDOTDIR` there, bash in \
+         POSIX mode with `ENV` naming its script, fish with its folder first in `XDG_DATA_DIRS`, and PowerShell \
+         with a command after the person's profile; each script gives the person's setting back and reads the \
+         person's files as the shell would. The answer's `marks` says `on`, `off` (not asked, or the scripts could \
+         not be written) or `unsupported` (sh, dash, ksh, tcsh, csh, cmd: no way without the person's files). The \
+         person can add the same marks to their own start file instead: `devtab shell-integration \
+         <bash|zsh|fish|pwsh>` prints them, and they do nothing outside DevTab.Dev's terminal.\n\n\
+         **Notifications.** `terminal.notify` asks for a system notification about a session — a program waits \
+         (`waiting`, with `need`), a command finished or failed (`seconds`, `code`), a program sent a message — \
+         which the companion's menu bar program shows. Without `text` the companion words it itself, in English, \
+         from `kind`, the numbers and the session's title (the name of the program in front, which the companion \
+         knows itself): no word of the page or of the program. `text` is the program's own title and text, taken \
+         only in `allow` (in `watch`: `terminal-not-allowed`), cleaned (control characters and marks of direction \
+         out, every run of white space one space, the ends trimmed) and then at most \
+         `limits.maxTerminalNoticeTitleChars` and `limits.maxTerminalNoticeBodyChars` characters, neither empty \
+         (`invalid-params` with `text.title` or `text.body`). A connection may ask for \
+         `limits.terminalNoticesPerMinute` in any minute, and one session's notifications are at least ten seconds \
+         apart (`rate-limited`). The answer's `menuBar` is `running` when the menu bar program asked the companion \
+         within the last ten seconds (it asks every three); `absent` otherwise, and then the notification is not \
+         kept for later. A click on the notification lets the browser come in front, then the connection that \
+         asked is sent `terminal.reveal` with the session and the notification's id; the companion remembers the \
+         last 64 ids until it restarts. The journal's line says the session, `kind`, whether `text` came and \
+         `menuBar` — never the title, the text, `need` or the numbers. The companion knows no edition: what offers \
+         notifications is the extension's.\n\n\
+         **Told and journaled.** `terminal.changed` goes to every connection when the position changes or a session \
+         starts or ends. The journal records each opening, each end of a stream, each end of a session, each change \
+         of the position and every refusal — never a byte of input or output, a title, a program or a path; a \
+         successful `terminal.state`, `terminal.ack`, `terminal.input` or `terminal.resize` leaves no line. The pause \
+         of writing does not touch the terminal.\n\n\
+         **Links in the output.** The page finds paths and addresses in a session's output itself; at `allow` the \
+         companion checks a path and opens what the person clicked — no more than the person's shell can, and never at \
+         `watch`, where only an address opens (as a click on a link does in other terminals). The page sends the text \
+         it read on the screen: 1 to `limits.maxTerminalPathChars` characters, no control character (`invalid-params` \
+         with `field: text`), an absolute path, `~/…` (the home folder of the companion's sessions) or a path relative \
+         to the folder of the session's program in front (the person's sessions have none: `no-directory`), then \
+         perhaps a line and column, `:12`, `:12:5`, `(12)` or `(12,5)`, counted from 1. `terminal.resolvePath` answers \
+         whether it is a file or a folder, the line and column, and the added project and path inside it (null outside \
+         the projects and inside `.git`) — never an absolute path; it counts against \
+         `limits.terminalResolvesPerSecond` on top of the terminal's own budget, and its answers leave no line in the \
+         journal. `terminal.openPath` resolves the text again: `editor` makes an opening for a page of the \
+         connection's extension (`openFile.claim` takes its token; no `open.requested`, no browser started) — a file \
+         of an added project as that project's file at the line and column, another file as an open file of its own, \
+         read-only, `via: terminal-page`, except a secret place or a file that runs by itself (`not-found`, the answer \
+         of a missing file); `reveal` shows the path in the system's file manager (`reveal-unavailable`); `system` \
+         hands a file to the system's default program for its type — the system decides what runs, the person chose it \
+         in the page's settings — under the same two refusals, for a file of a project too (`.git` runs by itself), \
+         and the file does not become an open file (`open-unavailable`). A folder is always shown as with `reveal`. \
+         `terminal.openAddress`, at `watch` and `allow`, opens an `http` or `https` address with a host, 1 to \
+         `limits.maxTerminalAddressChars` characters without a space or a control character (every other scheme: \
+         `invalid-params` with `field: url`), in the system's default browser (`browser-unavailable`); the companion \
+         never fetches it. The openings of both methods count together against `limits.opensPerTenSeconds`, apart from \
+         a person's openings and the links' (`rate-limited`). The journal records each opening with what it did, \
+         whether it was a file or a folder and whether it was in a project, and an address's scheme — never a path, an \
+         address or a host.\n\n\
+         **Images in the output.** At `allow` the page may also read the bytes of an image it opened from the \
+         terminal, up to `limits.maxTerminalImageBytes`, read-only — no more than `cat` in its shell; never at \
+         `watch`. An image is a file whose first 64 bytes are PNG, JPEG, GIF, WebP, AVIF, BMP or ICO — never told by \
+         its name; an SVG is text and opens in the editor. `terminal.resolvePath` marks such a file `image: true`. \
+         `editor` in `terminal.openPath` opens it as `{opened: image, image}` instead of a token, under the rules of \
+         an editor opening (outside the projects never a secret place or a file that runs by itself: `not-found`), \
+         counted with the other openings: HEIC and TIFF are `unsupported-image` with their `format`, a larger file \
+         `too-large`. The companion keeps the last 64 images opened until it restarts, each for the extension of the \
+         connection that opened it; the same file from the same extension keeps its id. `terminal.readImage` reads the \
+         file again at every call, without following a symlink in its last name and under the same rules: its last \
+         name, its type by its first bytes, its size, its time, the added project and path inside it (null outside \
+         them) and its bytes in base64, split into `chunk` frames like any long answer. An id that is not there, \
+         forgotten or another extension's is `not-found` (one answer for the three); a file gone or no longer a \
+         regular file `not-found`, larger `too-large`, no longer an image the page shows `unsupported-image` (`format: \
+         other` when neither HEIC nor TIFF). Its answers leave no line in the journal; opening an image is journaled \
+         as `kind: image`.\n\n",
     );
 }
 

@@ -7,15 +7,17 @@ files, through the write policy below, after keeping a copy; and commits, rollba
 person's own git (below, "Committing"); pushes the current branch with the person's git and credentials (below,
 "Pushing"), fetches only where a push may go and fast-forwards to what came (below, "Fetching and pulling"), switches,
 makes, renames and deletes local branches (below, "Branches") — a push and a fetch are the only times the companion
-uses the network.
+uses the network. While the terminal's position is `allow`, the page also has the person's own shell, and with it
+everything the person can do (below, "The terminal").
 
 ## Who may talk to the companion
 
 | Who | How | What is checked |
 |---|---|---|
 | The extension's page | Chrome starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | Chrome allows only the extension ids in the host manifest; the relay checks the origin again; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
+| The extension's page, for the terminal | the same connection | the relay must be one the system said is not sandboxed (a relay of unknown sandboxing gets no terminal method but `terminal.state`); what a call may do is the terminal's position (below, "The terminal") |
 | `devtab` in a terminal | `run/admin.sock` | same user; not sandboxed |
-| The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`) and answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
+| The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`, `terminal-set`, `terminal-end`, `terminal-reveal`) and answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
 | Finder's Open With | the helper `devtab-open` connects to `run/open.sock` | one request, "open this file"; only the helper (its executable's path in development builds); same user; not sandboxed (below, "Finder's Open With") |
 | A link `devtab://file/…` (any web page, message or program) | the system starts the helper in `DevTab.Dev Link.app`, which connects to `run/open.sock` | one request, "open this link"; the same checks of the helper; the link is only a request (below, "Links") |
 | Anything else | — | there is no TCP port; the sockets are 0600 in a 0700 folder |
@@ -23,7 +25,9 @@ uses the network.
 **Sandboxed processes.** A coding agent run inside a sandbox may be allowed to reach unix sockets (several common
 sandbox profiles allow them). The companion asks the system, for each connection, whether the peer is sandboxed
 (by its audit token) and refuses it. macOS offers this only through a private function; if it is missing,
-`devtab doctor` says that sandboxed processes cannot be told apart, and connections are allowed.
+`devtab doctor` says that sandboxed processes cannot be told apart, and connections are allowed. The terminal goes
+further: a connection whose sandboxing the system cannot tell may not use any terminal method but the one that reads
+the terminal's state, nor allow the terminal (`devtab doctor` says when this is so).
 
 **The relay check in development builds** compares the connecting process's executable with the relay's path. A
 process that is not sandboxed can run the relay itself — that gives it nothing it could not read anyway. In signed
@@ -99,6 +103,8 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
 - **Pausing writes:** the page may switch every write off at once (`companion.pause`), as `devtab pause` does; it
   cannot switch writing on again — only `devtab resume` in a terminal. While paused, every write answers `paused`
   before anything else is looked at; reads go on. The pause is kept in `pause.json` across restarts.
+- **The terminal:** as far as the terminal's position allows — nothing at `off`, watching at `watch`, the person's
+  shell at `allow` — and the page may set the position itself (below, "The terminal").
 - **Nothing is run when reading**, in any project. The server runs in restricted mode: no language servers, no hooks;
   its git runs with options that turn off fsmonitor, hooks, external diff and text conversion (tested on a repository
   whose configuration names programs for each, through every allowed `vcs_*` command). A project's own settings layer
@@ -557,6 +563,8 @@ asks) — so a link is **only a request**: its power is bounded by the superviso
   7. three cancels in a row (a window not answered in time counts; a confirmed link starts the count again) within ten
      minutes turn links off until `devtab integrate on url`; this is recorded in `integration.json`, so a restart
      keeps them off.
+- **Nothing in a link runs anything**: it names a file and a place in it. A link still runs nothing; a click in the
+  terminal at `allow` may, by the person's setting (below, "The terminal": `terminal.openPath` with `system`).
 - **The journal** has one line per link, channel `link`: for an opening, the target (`project` or `file`), the mode and
   what decided (`confirmed`: `project`, `files-list` or `window`); for a refusal, the code and `why` (`off`, `stopped`,
   `invalid`, `flow`, `missing`, `place`, `outside`, `content`, `unavailable`, `busy`, `declined`, `changed`) — never
@@ -625,6 +633,133 @@ for each extension and browser the profile a page claimed an opening in after th
 most 16). The journal names the browser, the attempt and how the profile was found — never a path, a profile folder
 or a label.
 
+## The terminal
+
+The page can have terminals: sessions of the companion's own (`crates/devtabd/src/terminal/`), never a command of the
+server. A session of the page is the person's shell (their login shell; on Windows PowerShell, else `cmd`) in a
+pseudo-terminal of `devtabd`; a session of the person is a program they started in a terminal of their own with
+`devtab run`, which the page may watch and never type into. The page never names a program, an argument, a variable or
+an absolute path: the shell is the person's by the companion's rule, its environment is the one the companion was
+started with, and its folder is the home folder, a folder of an added project (by the path rules below; a project of
+either class) or where another session's program is. No answer carries a path; session ids are `t_` and attachment ids
+`a_`, each with 10 base32 characters.
+
+One setting guards it, for the whole companion: the terminal's **position**.
+
+| Position | What the page can do |
+|---|---|
+| `off` (the default) | nothing but read the position: no session is listed, opened or watched; turning it off ends the page's sessions and every view |
+| `watch` | list and watch the sessions of both origins — their output, the last 4 MiB of it too — and type into none; no shell is opened |
+| `allow` | open shells, type into the page's sessions, resize and end them; watch the person's sessions, never type into them |
+
+The person sets it (`devtab terminal off|watch|allow`, the menu bar), and so does the extension's page
+(`terminal.setPosition`): the extension's page can switch the terminal on, so for a compromised page the position is
+no barrier; the companion builds no extra protection. The companion knows no edition of the extension: when the page
+offers to switch it is the extension's business. Every change is a line in the journal with who made it (`via`:
+`terminal`, `menu-bar` or `page`) and the sessions it ended. A caller whose sandboxing the system cannot tell
+(`devtab doctor`) never reaches the terminal: every method but `terminal.state` answers `terminal-unsafe-peer`, the
+state lists no session, and a raise from `admin.sock` is refused too. The dispatcher checks the peer and the position
+before any handler, from the policy's table (scopes `terminal-watch`, `terminal-input`, `terminal-switch`); every
+refusal is journaled.
+
+devtab run keeps the program's PTY itself; the page can never type into it. The mirror on `admin.sock`
+(`terminal-mirror`) carries the program's output to the companion and nothing back but one `closed` frame; it needs
+the position `watch` or `allow` and a caller the system says is not sandboxed, and a frame that is not the mirror's
+ends it. Its copy waits in a queue of 1 MiB in `devtab run`; what does not fit is left out, so the person's terminal
+never waits for the browser.
+
+**Links in the output.** At `allow` the page may ask whether a path exists and open a file read-only, show a folder,
+or hand a file to the system's default program (the system decides what runs for that file type; the person chose
+this in Settings) — no more than its shell can; never at `watch` (`terminal.resolvePath`, `terminal.openPath`, scope
+`terminal-input`). An http(s) address opens in the system's default browser at `watch` too, as a click on a link
+does in other terminals (`terminal.openAddress`, scope `terminal-watch`): the browser shows it, nothing runs on the
+computer. The page sends
+the text it read on the screen; the companion takes it apart itself (`crates/devtabd/src/terminal/paths.rs`: an
+absolute path, `~/…` in the sessions' home folder, or a path relative to the folder of the session's program in
+front, then a line and column), finds the path and answers only whether it is there, a file or a folder, the line and
+column, and the added project and the path inside it — never an absolute path, and nothing for a path inside `.git`.
+A file outside the added projects opens read-only, `via: terminal-page`, by the rules of links: a secret place or a
+file that runs by itself answers `not-found`, the answer of a file that is not there; a file already open opens as it
+is. The opening waits only for a page of the extension that asked (the relay named its origin): no `open.requested`,
+no browser started. Handing a file to the system's default program has the same two refusals, in a project as
+outside, and no list of its own of dangerous types. What starts is a known program with one argument, never a shell:
+on macOS `/usr/bin/open` (`-R` to show a file or a package in Finder), on Linux `xdg-open` from `/usr/bin` or
+`/usr/local/bin` with the session's `DISPLAY` or `WAYLAND_DISPLAY` (a file is shown by its folder; waited for, as
+`open` is, up to ten seconds: its exit 3 is no program for the type, any other failure is failed), on Windows
+`explorer.exe` to show and `ShellExecuteW` with `open` for an address or a file. An address is `http` or `https` with a
+host, at most 2048 characters, no control character or space; no other scheme opens. Openings of all three kinds count
+together against 5 in ten seconds (apart from the person's and the links'); `terminal.resolvePath` has 20 a second of
+its own on top of the terminal's budget. The journal has a line for each opening (the session, what was done, a file
+or a folder, whether it is in a project, and the project's id) and for an address its scheme only — never a path, an
+address or a host; a successful `terminal.resolvePath` leaves no line.
+
+**Images in the output.** At `allow` the page may also read the bytes of an image it opened from the terminal, up to
+5 MiB, read-only — no more than `cat` in its shell; never at `watch` (`terminal.readImage`, scope `terminal-input`).
+An image is a file whose first 64 bytes are PNG, JPEG, GIF, WebP, AVIF, BMP or ICO
+(`crates/devtabd/src/terminal/image.rs`) — never its name; an SVG is markup and opens as text, HEIC and TIFF are
+refused by name (`unsupported-image`). An `editor` click on one keeps it open for the extension of the connection
+that clicked (`terminal/images.rs`: in memory, the last 64, until the companion restarts; the id is `i_` and 10
+random base32 characters) under the rules of an editor opening — outside the projects never a secret place or a file
+that runs by itself, and the companion does not read even the first bytes of such a file — and counted with the
+terminal's other openings. Every `terminal.readImage` reads the file again: the id of another extension, a forgotten
+one and one never given answer the same `not-found`; the path must still be canonical (no folder on its way has
+become a symlink), its last name is opened without following a symlink, its place is judged again, and it must still
+be a regular file of at most 5 MiB whose first bytes are an image the page shows. The answer has the file's last
+name, never its folders; nothing is written, and a successful read leaves no journal line (opening one is journaled
+as `kind: image`, without a path).
+
+What a compromised page can do: at `allow`, everything the person can do in a shell, at any time, while the position
+is allow; an update of the extension with harmful code is code run on every computer with the companion allowing the
+terminal. At `watch`, read the output of every session and its last 4 MiB — what the person's `devtab run` prints,
+secrets included — and open http(s) addresses in the system's browser. At `off`, nothing (and it can set `allow`
+itself, above).
+
+The journal records each opening (the session, where it started: `home`, `project` with the project's id, `like`),
+each end of a view (the reason and how many bytes were sent), each end of a session (its exit code, or why the
+companion ended it: `position`, `stop`, `devtab`), each change of the position and every refusal — never a byte of
+input or output, a title, a program or a folder. A successful `terminal.state`, `terminal.ack`, `terminal.input` or
+`terminal.resize` leaves no line. The pause of writing does not touch the terminal (it is about files and git). The
+names of the environment the companion's own git never takes (`GIT_*`, `DYLD_*`, `NODE_OPTIONS`) do reach the shell:
+they are the person's, as in any terminal of theirs. Limits: 20 sessions, 8 views of one session, 2000 terminal
+calls a second apart from the reads, 64 KiB of input at a time, an output frame of 64 KiB and at most 256 KiB sent
+ahead of what a view acknowledged ([guide](guide/terminal.md)).
+
+A session of the page with no view left — no open stream of `terminal.attach` — is kept, to be attached to again,
+and ends by itself after a time the companion keeps in `terminal-lost.json` (24 hours by default, 15 minutes to a
+week, or never), counted from its last view's end on the wall clock and only once the companion was also awake five
+minutes since then; whether a program runs in it does not matter. A session with a view, and a session of the person,
+never end so. The person sets the time (`devtab terminal lost-after`, the menu bar) and so does the page
+(`terminal.setLostAfter`, in any position, from a caller the system says is not sandboxed); the companion knows no
+edition, and the time guards nothing: a page that may keep a shell may keep a view open as well (D80). Where the
+extension cannot tell a closed page by its stream, its background part sends `terminal.lease` once a minute with the
+attachments its open pages hold: one older than a minute that it leaves out is detached, and a connection that leased
+once and then sent none for three minutes of the awake clock loses every attachment — only its own; an id of another
+connection is passed over. The sessions without a view count against the 20 sessions: `terminal.open` is refused with
+`withoutView` in its data, and nothing is ended to make room. The journal has a line for each change of the time
+(`terminal-lost-after` with who made it) and each end by it (`terminal-lost-ended`: the session, the time, whether a
+program ran — no title); a successful lease leaves none.
+
+**Notifications.** At `watch` and `allow` the page may ask for a system notification about a session
+(`terminal.notify`), which the menu bar program shows. By default the words are the companion's own, built from a
+kind, a need, two numbers and the session's title, which the companion reads itself — a page cannot make it say
+anything else. At `allow` the page may give a title and a text of its own, as it could type anything in a shell:
+control characters and marks of direction (which could make a notification read otherwise than it is) are taken out,
+white space joined, and the lengths bounded (`limits.maxTerminalNoticeTitleChars`,
+`limits.maxTerminalNoticeBodyChars`); a notification is plain text, never markup. What a compromised page can do with
+it: show a notification under DevTab.Dev's name that says what it wants, at `allow` — at most
+`limits.terminalNoticesPerMinute` a minute per connection and one per session every ten seconds. Nothing is kept for
+a menu bar program that is not running. A click comes back only to the connection that asked (`terminal.reveal`); the
+id is random and the companion forgets it after 64 more or a restart. The journal records the session, the kind,
+whether the page's words came and whether the menu bar program was there; the menu bar program's log does not record
+a terminal notification's words.
+
+**Shell marks.** With `shellMarks` the companion starts zsh, bash, fish or PowerShell so that they read scripts of its
+own (`shell/` in the state folder, 0700 and 0600, written again whenever they differ from this companion's) before
+the person's start files; the person's files are never written, and what was changed to get there (`ZDOTDIR`, `ENV`,
+POSIX mode, `HISTFILE`, `XDG_DATA_DIRS`) is the person's again before their files run. The page chooses no part of
+it: the shell is still the person's, the scripts are the companion's. The scripts print only the marks (OSC 133) and
+the exit code of each command.
+
 ## Trusted folders
 
 The person names them in a terminal (`devtab trust`). A project is inside when its canonical root lies in the
@@ -662,7 +797,7 @@ environment of git is composed from it: "Committing" above.
 
 ## Limits
 
-At most 4 browser connections; 50 reads, 20 completions and 10 writes per second for the whole supervisor; one save of a file per
+At most 4 browser connections; 50 reads, 20 completions, 10 writes and 2000 calls of the terminal per second for the whole supervisor; one save of a file per
 half second; one search per connection; texts up to 5 MiB; requests up to 8 MiB; folders renamed or deleted up to
 2000 files; `symbols.find` gives at most 200 declarations, `symbols.outline` 5000 nodes; answers longer than 900 KiB are cut into chunks (Chrome's limit is 1 MiB); at most 20 open files, 5
 openings in any ten seconds (and, counted apart, 5 links) and 8 waiting for a page, each token two minutes; at most
@@ -725,6 +860,8 @@ types, whether links are on and what they do outside the projects, the scratches
 one), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
 stopped links), `pause.json` (only while writing is paused: since when, and whether the terminal or the page paused),
+`terminal.json` (the terminal's position, since when and who set it; the sessions themselves live only in memory),
+`terminal-lost.json` (after how long a session of the page without a view ends, since when and who set it),
 `server-failures.json` (only once the server failed: how many times in a row, and when last),
 `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and
@@ -760,6 +897,19 @@ registrations with Launch Services.
 
 - A compromised extension page can read every added project, secrets included, and could carry what it read away
   by opening a web address.
+- The terminal: a compromised page can switch it to `allow` itself (`terminal.setPosition`) and then do everything
+  the person can do in a shell, at any time, while the position is allow; an update of the extension with harmful
+  code is code run on every computer with the companion allowing the terminal. At `watch` it reads the output of
+  every session and its last 4 MiB, and opens http(s) addresses in the system's browser (below). The companion builds
+  no protection beyond the position, the check of the peer and the journal: the position is the permission, and the
+  page may set it.
+- At `allow`, a compromised page can learn whether any path exists (`terminal.resolvePath`, 20 a second), open any
+  file that is not a secret place or a file that runs by itself read-only, show any folder in the file manager, hand
+  any such file — a script with its executable bit, a program — to the system's default program for its type, which
+  may run it, and read the bytes of any such file whose first bytes are an image, up to 5 MiB. All of it is less than the shell it has at `allow`; nothing of it is possible at `watch` or `off`.
+- At `watch` and `allow`, a compromised page can open any http(s) address in the system's browser (5 in ten seconds
+  with the terminal's other openings), which can carry what the page read away — at `watch` the output of every
+  session. The page can send what it reads anywhere itself; a click on a link opens it in other terminals too.
 - A compromised page can add every repository inside a trusted folder, writable, without asking (it can guess
   names; `locations.list` shows the folders), and then write files there.
 - A compromised page can change, in a writable project, files that run code — a hook, `.envrc`, a `lint-staged`
@@ -776,7 +926,8 @@ registrations with Launch Services.
   check after the write, not prevented.
 - A sandbox that the system cannot recognise, and that lets unix sockets through, can reach the companion; inside the
   project it runs in, it can make that project writable without a confirmation — and `devtab open` can give the page
-  any file it can name.
+  any file it can name; where the system cannot tell whether a peer is sandboxed, it never reaches the terminal (a
+  sandbox the system answers for as no sandbox is not told apart from the person's own programs).
 - A compromised page can write an open file that runs by itself (`~/.zshrc`, a launch agent) while it is open in mode
   `edit`: marked, journaled and copied first, not refused (with `[files] executes = "read"` such files are read-only).
   Between the last look and the rename (milliseconds), a change of the open file on disk is overwritten.

@@ -11,19 +11,24 @@ DevTab.Dev…" (⌃⌥⌘O) and "New Scratch…" (⌃⌥⌘N), unless you choose
 
 | Item | What it does |
 |---|---|
-| the state, greyed | whether the companion runs and its version, whether its server runs, how many DevTab.Dev pages are connected, whether writing is paused (by you or by the page, and for how long), how many problems `devtab doctor` has to show |
+| the state, greyed | whether the companion runs and its version, whether its server runs, how many DevTab.Dev pages are connected, the terminal's position and sessions ("Terminal: off", "Terminal: watch only · 1 session", "Terminal: allowed · 2 sessions (1 from the page)"; [terminal.md](terminal.md)), whether writing is paused (by you or by the page, and for how long), how many problems `devtab doctor` has to show |
 | Open DevTab.Dev | opens the extension's page in your browser: the browser and profile `devtab open` would start, the same command line, the page itself (`devtab browser open`) |
 | Open File in DevTab.Dev… | the system's window to choose a file, then the file in the page's editor, as `devtab open <file>` opens it ([below](#open-a-file-from-anywhere)); the shortcut is shown beside it while it works |
 | New Scratch… | a window to choose the scratch's language, then an empty scratch on disk and the DevTab.Dev page on it, as `devtab scratch new --language` ([below](#a-new-scratch-from-anywhere)); the shortcut is shown beside it while it works |
 | Pause Writing | the same as `devtab pause`: the page keeps reading but writes nothing |
 | Resume Writing | shown instead while writing is paused: the same as `devtab resume` |
+| Allow the Terminal, Terminal: Watch Only, Turn the Terminal Off | the positions the terminal is not in (the one it is in is the line of state): the same as `devtab terminal allow`, `watch`, `off`. Allowing it needs a program the system says is not sandboxed; a refusal comes as a notification with the reason |
+| End Page Sessions | while the terminal is on: the same as `devtab terminal end --page`; it can be chosen while the page has sessions |
+| End Sessions Without a View | while the terminal is on: the same as `devtab terminal end --without-view`; it can be chosen while some of the page's sessions have no view ("· 2 without a view" in the line of state) |
+| End Sessions Without a View After | a submenu of 15 Minutes, 1 Hour, 8 Hours, 24 Hours, 1 Week and Never, the setting now marked: the same as `devtab terminal lost-after` ([terminal.md](terminal.md#sessions-without-a-view)) |
 | Open Logs Folder | the companion's logs folder in Finder, the one `devtab log path` prints ([logs.md](logs.md)) |
 | Settings… | the program's own settings: the shortcuts ([below](#settings)) |
 | About DevTab.Dev Companion | the version and the licences |
 | Quit DevTab.Dev Companion | stops the companion (`devtab stop`) and the menu bar program, until the next login, `devtab start` or `devtab menubar on` |
 
 When the companion is not running, only Open Logs Folder, Settings, About and Quit can be chosen, and the state says
-how to start it.
+how to start it. While the terminal is allowed and the page has sessions, the icon's tooltip says so ("DevTab.Dev:
+terminal allowed, 1 page session").
 
 The menu shows counts and words only, never a project's name, a folder or a path: the menu bar is in every
 screenshot and every shared screen. `devtab status` and `devtab doctor` say more, in your terminal.
@@ -128,6 +133,11 @@ send notifications; you can change the answer in System Settings → Notificatio
 Without the menu bar program (`devtab menubar off`) the messages are not shown; each is still a line `browser.notify`
 in `devtab journal`.
 
+The extension's page may also ask for a notification about one of its terminal sessions — a program waits for you, a
+command finished ([terminal.md](terminal.md), "Notifications"). A click on it lets the browser come to the front and
+sends what `devtab terminal reveal` sends: the page that asked shows that session's tab. The program's log has a line
+for each such notification, without its words.
+
 ## On and off
 
 ```sh
@@ -146,7 +156,8 @@ loads it; launchd starts it at every login and again if it fails, not after its 
 
 The menu bar program talks to the companion only through the command line's socket (`admin.sock`), with the
 requests `devtab` sends: the state (`menu-bar`, every three seconds, read-only and not journaled), `browser-open`,
-`pause`, `resume`, `stop`, for Open File `browser-detect` (which browser to bring in front, read-only) and `open`,
+`pause`, `resume`, `stop`, `terminal-set` and `terminal-end` (the terminal's items; `terminal-set` says it comes from
+the menu bar, its own word, which the journal and `devtab terminal status` show — it grants nothing), for Open File `browser-detect` (which browser to bring in front, read-only) and `open`,
 for New Scratch… `scratch-languages` (read-only), `browser-detect` and `scratch-new`, and in the Settings window `scratch-dir` (the scratches'
 folder, shown and changed as `devtab scratch dir` does). So it can do nothing `devtab` cannot: it adds no project, makes nothing writable,
 trusts no folder, allows no push, and answers no confirmation — anything that needs one is done in your terminal. A

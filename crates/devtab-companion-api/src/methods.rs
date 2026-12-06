@@ -2360,6 +2360,9 @@ pub enum OpenedVia {
     /// A link of the companion's URL scheme (`devtab://file/…`) the person confirmed in the companion's window:
     /// always read-only (a link to a file of an added project opens as that project's file instead).
     Link,
+    /// A path the person clicked in the output of a terminal of the page (`terminal.openPath`): always read-only (a
+    /// file of an added project opens as that project's file instead).
+    TerminalPage,
 }
 
 /// `page.activity` parameters: whether the page is visible and when it last got the focus. The companion sends
@@ -2650,4 +2653,642 @@ pub struct LogWriteResult {
     pub level: BrowserLogAccepts,
     /// Set when records were dropped over the rate: wait this long before the next batch.
     pub retry_after_ms: Option<u64>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The terminal (D79): sessions kept by the companion, watched and typed into from the page as far as the
+// terminal's position allows. The page never names a program, an argument, a variable or an absolute path.
+
+pub use crate::admin::TerminalPosition;
+
+/// `terminal.state`: the position and the sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalState {
+    pub position: TerminalPosition,
+    /// When the position was set, in milliseconds since the epoch; 0 for the default.
+    pub position_since_ms: u64,
+    /// The system said the caller is not sandboxed. Without that, every other terminal method answers
+    /// `terminal-unsafe-peer`.
+    pub peer_known: bool,
+    /// After how long a session of the page without a view ends by itself, in milliseconds (`terminal.setLostAfter`,
+    /// `devtab terminal lost-after`); null: never.
+    pub lost_after_ms: Option<u64>,
+    /// Every session, by `startedMs`, then by id; empty when the position is `off` or `peerKnown` is false.
+    pub sessions: Vec<TerminalSession>,
+}
+
+/// Whose a session is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SessionOrigin {
+    /// A shell the page opened (`terminal.open`).
+    Page,
+    /// A program the person started in a terminal of their own with `devtab run`: watched, never typed into.
+    Person,
+}
+
+/// Whether a session's program still runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SessionState {
+    Running,
+    Exited,
+}
+
+/// One session of `terminal.state`: no path, no argument.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalSession {
+    /// `t_` and 10 base32 characters.
+    #[schemars(regex(pattern = r"^t_[a-z2-7]{10}$"))]
+    pub session: String,
+    pub origin: SessionOrigin,
+    pub state: SessionState,
+    /// The exit code, once the program exited with one: 0–255 on macOS and Linux; on Windows the process's exit code
+    /// as the system gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786).
+    #[schemars(range(min = -2_147_483_648_i64, max = 4_294_967_295_i64))]
+    pub code: Option<i64>,
+    /// The name of the program in front (its file's name, at most 64 characters); for a person's session the title
+    /// `devtab run` gave, or its program's name.
+    #[schemars(length(max = 64))]
+    pub title: String,
+    pub columns: u16,
+    pub rows: u16,
+    /// When it started, in milliseconds since the epoch, by the companion's clock.
+    pub started_ms: u64,
+    /// Attachments now.
+    pub viewers: u32,
+    /// A program other than the shell is in front (always false for a person's session).
+    pub busy: bool,
+    /// The offset of the output's end: how many bytes the program wrote.
+    pub end: u64,
+    /// Since when a running session of the page has had no view (no attachment), in milliseconds since the epoch by
+    /// the companion's clock; null while it has one, and for the person's sessions and exited ones.
+    pub without_view_since_ms: Option<u64>,
+    /// When it ends by `lostAfterMs`, at the earliest (the companion looks once a minute, and only once it was awake
+    /// five minutes since the last view left); null while it has a view, with `lostAfterMs` null, for the person's
+    /// sessions and exited ones.
+    pub ends_at_ms: Option<u64>,
+}
+
+/// `terminal.open` parameters: the size, where the shell starts, the page's theme. The shell is the person's, by
+/// the companion's rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalOpenParams {
+    /// 2 to `limits.maxTerminalColumns`.
+    #[schemars(range(min = 2))]
+    pub columns: u32,
+    /// 1 to `limits.maxTerminalRows`.
+    #[schemars(range(min = 1))]
+    pub rows: u32,
+    pub start: TerminalStart,
+    /// The page's theme: the shell's `COLORFGBG` follows it; without it the shell gets none.
+    #[serde(default)]
+    pub background: Option<TerminalBackground>,
+    /// Let the companion mark the shell's prompts and commands (OSC 133), so that the page can tell when a command
+    /// finishes: zsh, bash, fish and PowerShell, without changing the person's files. False when left out.
+    #[serde(default)]
+    pub shell_marks: bool,
+}
+
+/// Where a shell starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum TerminalStart {
+    /// The person's home folder.
+    Home,
+    /// An added project's root (of either class), or a folder inside it by the path rules (`invalid-path`,
+    /// `protected-path`, `outside-project`; not a folder: `not-found`).
+    Project {
+        project: ProjectId,
+        #[serde(default)]
+        path: Option<RelPath>,
+    },
+    /// The folder the program in front of another session is in now (the home folder when that cannot be told).
+    Like {
+        #[schemars(regex(pattern = r"^t_[a-z2-7]{10}$"))]
+        session: String,
+    },
+}
+
+/// The page's theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalBackground {
+    Dark,
+    Light,
+}
+
+/// `terminal.open`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalOpened {
+    #[schemars(regex(pattern = r"^t_[a-z2-7]{10}$"))]
+    pub session: String,
+    /// The shell's name.
+    pub title: String,
+    /// Whether the shell marks its prompts and commands: `on`; `off` (not asked, or the companion could not write
+    /// its scripts); `unsupported` (a shell the companion cannot mark without the person's files: sh, dash, ksh,
+    /// tcsh, csh, cmd).
+    pub marks: ShellMarksState,
+}
+
+/// Whether a shell marks its prompts and commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShellMarksState {
+    On,
+    Off,
+    Unsupported,
+}
+
+impl ShellMarksState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShellMarksState::On => "on",
+            ShellMarksState::Off => "off",
+            ShellMarksState::Unsupported => "unsupported",
+        }
+    }
+}
+
+/// `terminal.attach` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalAttachParams {
+    pub session: String,
+    /// The offset to start from: none or older than what is kept — the oldest kept (`truncated` when older);
+    /// beyond `end` — `invalid-params`.
+    #[serde(default)]
+    pub from: Option<u64>,
+}
+
+/// One `stream` frame of `terminal.attach`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum TerminalAttachPart {
+    /// The first frame: the attachment's id (for `terminal.ack`, `terminal.input`, `terminal.resize`), where its
+    /// output starts, the size, whether it may type and whether it leads the size.
+    Start {
+        #[schemars(regex(pattern = r"^a_[a-z2-7]{10}$"))]
+        attachment: String,
+        session: String,
+        from: u64,
+        end: u64,
+        truncated: bool,
+        columns: u16,
+        rows: u16,
+        input: bool,
+        lead: bool,
+    },
+    /// Output from `offset`: base64 of at most `limits.terminalFrameBytes` bytes. Acknowledge it with `terminal.ack`:
+    /// no more than `limits.terminalCreditBytes` are sent ahead of what was acknowledged.
+    Output { offset: u64, data: String },
+    /// The size changed (the lead attachment's, or the person's terminal).
+    Resize { columns: u16, rows: u16 },
+    /// The position changed: typing is allowed now, or not.
+    Input { input: bool },
+    /// This attachment became the lead (it typed last), or stopped being it.
+    Lead { lead: bool },
+    /// Its credit ran out for longer than the companion waits: the program no longer waits for this attachment.
+    Lagging,
+    /// The output before `to` left what is kept: reset the screen and go on from `to`.
+    Skip { to: u64 },
+}
+
+/// `terminal.attach`: the stream's end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalAttachEnd {
+    pub reason: AttachEndReason,
+    /// The exit code, when the program exited with one: 0–255 on macOS and Linux; on Windows the process's exit code
+    /// as the system gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786).
+    #[schemars(range(min = -2_147_483_648_i64, max = 4_294_967_295_i64))]
+    pub code: Option<i64>,
+}
+
+/// Why a stream of `terminal.attach` ended. A `cancel` of the call ends it with the error `cancelled` instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AttachEndReason {
+    /// The program exited.
+    Exited,
+    /// The session was ended: `terminal.end`, `devtab terminal end`, the menu bar, a stop of the companion.
+    Ended,
+    /// The position became `off`.
+    Position,
+    /// The companion dropped the exited session (too many kept, or kept long enough).
+    Dropped,
+}
+
+/// `terminal.ack` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalAckParams {
+    pub attachment: String,
+    /// 1 to what was sent and not acknowledged yet.
+    #[schemars(range(min = 1))]
+    pub bytes: u64,
+}
+
+/// `terminal.input` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalInputParams {
+    pub attachment: String,
+    /// Base64 of 1 to `limits.maxTerminalInputBytes` bytes. The attachment becomes the lead.
+    pub data: String,
+}
+
+/// `terminal.resize` parameters: the bounds of `terminal.open`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalResizeParams {
+    pub attachment: String,
+    #[schemars(range(min = 2))]
+    pub columns: u32,
+    #[schemars(range(min = 1))]
+    pub rows: u32,
+}
+
+/// `terminal.resize`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalResized {
+    /// False when the attachment is not the lead: the size stays.
+    pub applied: bool,
+}
+
+pub use crate::admin::LostAfter;
+
+/// `terminal.lease` parameters: the attachments of this connection that open pages still hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalLeaseParams {
+    /// At most `limits.maxTerminalSessions` × `limits.maxTerminalViewers` ids; an unknown id, or one of another
+    /// connection, is passed over.
+    pub attachments: Vec<String>,
+}
+
+/// `terminal.lease`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalLeased {
+    /// The attachments of this connection older than a minute that the list left out: detached now, their streams
+    /// end with `cancelled`.
+    pub dropped: Vec<String>,
+}
+
+/// `terminal.setLostAfter` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalSetLostAfterParams {
+    /// After how long a session of the page without a view ends: `15m`, `1h`, `8h`, `24h`, `1w` or `never`.
+    pub after: LostAfter,
+}
+
+/// `terminal.setLostAfter`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalLostAfterSet {
+    /// The setting now, in milliseconds; null: never.
+    pub lost_after_ms: Option<u64>,
+    /// Whether this call changed it.
+    pub changed: bool,
+}
+
+/// `terminal.end` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalEndParams {
+    pub session: String,
+}
+
+/// `terminal.end`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalSessionEnded {
+    /// False when the session had exited already: its record is gone now.
+    pub ended: bool,
+}
+
+/// `terminal.notify` parameters: what happened in a session, for a system notification through the companion's menu
+/// bar program. Without `text` the companion words it itself from `kind`, the numbers and the session's title;
+/// `text` is the program's own words, taken only when the position is `allow`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalNotifyParams {
+    #[schemars(regex(pattern = r"^t_[a-z2-7]{10}$"))]
+    pub session: String,
+    pub kind: NoticeKind,
+    /// What a waiting program needs (only with `waiting`).
+    #[serde(default)]
+    pub need: Option<NoticeNeed>,
+    /// How long the command ran, in whole seconds: 0 to 604800.
+    #[serde(default)]
+    #[schemars(range(max = 604_800))]
+    pub seconds: Option<u32>,
+    /// The command's exit code, as a session's: 0–255 on macOS and Linux; on Windows the process's exit code as the
+    /// system gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786), or as a signed
+    /// one reads it.
+    #[serde(default)]
+    #[schemars(range(min = -2_147_483_648_i64, max = 4_294_967_295_i64))]
+    pub code: Option<i64>,
+    /// The program's own title and text (position `allow` only), cleaned by the companion: control characters and
+    /// marks of direction taken out, every run of white space one space; then 1 to
+    /// `limits.maxTerminalNoticeTitleChars` and 1 to `limits.maxTerminalNoticeBodyChars` characters. Plain text,
+    /// never markup.
+    #[serde(default)]
+    pub text: Option<TerminalNoticeText>,
+}
+
+/// What happened in a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoticeKind {
+    /// A program waits for the person.
+    Waiting,
+    /// A command finished.
+    Finished,
+    /// A command failed.
+    Failed,
+    /// A program sent a message.
+    Message,
+}
+
+impl NoticeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NoticeKind::Waiting => "waiting",
+            NoticeKind::Finished => "finished",
+            NoticeKind::Failed => "failed",
+            NoticeKind::Message => "message",
+        }
+    }
+}
+
+/// What a waiting program needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoticeNeed {
+    Permission,
+    Question,
+    Auth,
+}
+
+/// A program's own words for a notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalNoticeText {
+    pub title: String,
+    pub body: String,
+}
+
+/// `terminal.notify`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalNotified {
+    /// The notification's id, `n_` and 10 base32 characters: a click on it comes back as `terminal.reveal`.
+    #[schemars(regex(pattern = r"^n_[a-z2-7]{10}$"))]
+    pub notice: String,
+    /// `running`: the menu bar program asked the companion within the last ten seconds and shows the notification
+    /// within a few seconds. `absent`: it is not running, and the notification is not kept for it.
+    pub menu_bar: MenuBarPresence,
+}
+
+/// Whether the companion's menu bar program is there to show a notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MenuBarPresence {
+    Running,
+    Absent,
+}
+
+impl MenuBarPresence {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MenuBarPresence::Running => "running",
+            MenuBarPresence::Absent => "absent",
+        }
+    }
+}
+
+/// `terminal.setPosition` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalSetPositionParams {
+    pub position: TerminalPosition,
+}
+
+/// `terminal.setPosition`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalPositionSet {
+    pub position: TerminalPosition,
+    /// When it was set, in milliseconds since the epoch.
+    pub position_since_ms: u64,
+    /// Whether this call moved it.
+    pub changed: bool,
+    /// Sessions the move ended (`off` ends the page's sessions).
+    pub ended: u32,
+}
+
+// The links in a terminal's output (step 21): the page reads a path or an address on the screen; the companion
+// checks the path in its own folders and opens what the person clicked. No answer carries an absolute path.
+
+/// `terminal.resolvePath` parameters: a session and the text the page read under the pointer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalResolvePathParams {
+    pub session: String,
+    /// 1 to `limits.maxTerminalPathChars` characters, no control character: an absolute path, `~/…` (the home folder
+    /// of the companion's sessions) or a path relative to the folder of the program in front of the session; after
+    /// it a line and column may follow — `:12`, `:12:5`, `(12)`, `(12,5)`, counted from 1.
+    #[schemars(length(min = 1))]
+    pub text: String,
+}
+
+/// What a path names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPathKind {
+    File,
+    Folder,
+}
+
+/// Where a path is: an added project and the path inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalPathPlace {
+    pub project: ProjectId,
+    /// The path inside the project (`""` for its root).
+    pub path: RelPath,
+}
+
+/// `terminal.resolvePath`: whether the path is there. Never an absolute path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum TerminalPathResolved {
+    Found(TerminalPathFound),
+    Missing(TerminalPathMissing),
+}
+
+/// A path that is there: a file or a folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalPathFound {
+    /// Always true.
+    #[schemars(extend("const" = true))]
+    pub found: bool,
+    pub kind: TerminalPathKind,
+    /// True for a file whose first bytes are an image the page shows (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO: never
+    /// told by its name; an SVG is text); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("const" = true))]
+    pub image: Option<bool>,
+    /// The line the text named, counted from 1.
+    pub line: Option<u32>,
+    /// The column the text named, counted from 1.
+    pub column: Option<u32>,
+    /// The added project the path is in, and the path inside it; null outside the projects and inside `.git`.
+    pub place: Option<TerminalPathPlace>,
+}
+
+/// A path that is not there, or cannot be told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalPathMissing {
+    /// Always false.
+    #[schemars(extend("const" = false))]
+    pub found: bool,
+    pub reason: TerminalPathMissingReason,
+}
+
+/// Why a path was not found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPathMissingReason {
+    /// No file or folder there (a device or a socket counts as none).
+    Missing,
+    /// A relative path, and the companion cannot tell the folder it starts in: the session is the person's (`devtab
+    /// run`), or the folder of its program in front cannot be read.
+    NoDirectory,
+}
+
+/// What `terminal.openPath` does with a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalOpenAction {
+    /// A file opens in the page's editor: a file of an added project as that project's file, another one read-only.
+    /// A folder is shown as with `reveal`.
+    Editor,
+    /// The path is shown in the system's file manager.
+    Reveal,
+    /// A file is handed to the system's default program for its type: what runs is the system's choice. A folder is
+    /// shown as with `reveal`.
+    System,
+}
+
+/// `terminal.openPath` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalOpenPathParams {
+    pub session: String,
+    /// As `terminal.resolvePath`'s: the path is resolved again.
+    #[schemars(length(min = 1))]
+    pub text: String,
+    pub action: TerminalOpenAction,
+}
+
+/// `terminal.openPath`: what was done.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "opened", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum TerminalPathOpened {
+    /// An opening waits for a page of this connection's extension: `openFile.claim` takes it once, within
+    /// `limits.openTokenMs` (`#/projects/open/<token>`). No `open.requested` is sent and no browser is started.
+    Editor {
+        /// 32 lowercase hexadecimal characters.
+        #[schemars(regex(pattern = r"^[0-9a-f]{32}$"))]
+        token: String,
+    },
+    /// The system's file manager was started on it.
+    Reveal,
+    /// The file was handed to the system's default program for its type.
+    System,
+    /// An `editor` click on an image the page shows: the companion keeps it open for this connection's extension
+    /// (`terminal.readImage`, `#/projects/images/<id>`) until it restarts. The same file from the same extension has
+    /// the same id. No browser is started.
+    Image {
+        /// `i_` and 10 base32 characters.
+        #[schemars(regex(pattern = r"^i_[a-z2-7]{10}$"))]
+        image: String,
+    },
+}
+
+/// `terminal.openAddress` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalOpenAddressParams {
+    /// An `http` or `https` address with a host: 1 to `limits.maxTerminalAddressChars` characters, no control
+    /// character and no space.
+    #[schemars(length(min = 1))]
+    pub url: String,
+}
+
+/// `terminal.openAddress`: the system's default browser was given the address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalAddressOpened {
+    /// Always true.
+    #[schemars(extend("const" = true))]
+    pub opened: bool,
+}
+
+/// `terminal.readImage` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalReadImageParams {
+    /// An image `terminal.openPath` opened for this connection's extension: `i_` and 10 base32 characters.
+    #[schemars(regex(pattern = r"^i_[a-z2-7]{10}$"))]
+    pub image: String,
+}
+
+/// `terminal.readImage`: the image as it is on disk now, read again by every call.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalImage {
+    /// The last name of its path, without the folders.
+    pub name: String,
+    /// Its media type, from its first bytes: `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`,
+    /// `image/bmp` or `image/x-icon`.
+    #[serde(rename = "type")]
+    pub media_type: TerminalImageType,
+    /// Bytes, at most `limits.maxTerminalImageBytes`.
+    pub size: u64,
+    pub mtime_ms: f64,
+    /// The added project it is in, and the path inside it; null outside the projects.
+    pub place: Option<TerminalPathPlace>,
+    /// The file's bytes in standard base64, with padding.
+    pub data: String,
+}
+
+/// The media type of an image from a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum TerminalImageType {
+    #[serde(rename = "image/png")]
+    Png,
+    #[serde(rename = "image/jpeg")]
+    Jpeg,
+    #[serde(rename = "image/gif")]
+    Gif,
+    #[serde(rename = "image/webp")]
+    Webp,
+    #[serde(rename = "image/avif")]
+    Avif,
+    #[serde(rename = "image/bmp")]
+    Bmp,
+    #[serde(rename = "image/x-icon")]
+    Ico,
 }

@@ -29,8 +29,10 @@ use devtab_companion_api::methods::{
     GitRefs, GitShow, GitStatus, HistoryContent, HistoryFile, HistoryProject, LocationMode,
     LocationSummary, LogWriteResult, OpenFileSummary, Outgoing, PendingOpens, ProjectClass,
     ProjectStateResult, ProjectSummary, Pulled, Pushed, RequestAdded, Restored, RolledBack, Saved,
-    SearchDone, SearchFile, ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus, TreeList,
-    UndoneCommit, Via, Written,
+    SearchDone, SearchFile, ServerRunState, SymbolsFound, SymbolsOutline, SymbolsStatus,
+    TerminalAddressOpened, TerminalAttachEnd, TerminalAttachPart, TerminalImage, TerminalNotified,
+    TerminalOpened, TerminalPathOpened, TerminalPathResolved, TerminalPositionSet, TerminalResized,
+    TerminalSessionEnded, TerminalState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
 use devtab_server_client::setup::ServerEnv;
@@ -227,6 +229,25 @@ fn check_type(method: &str, frame: &Value) {
         "openFile.history" => serde_json::from_value::<FileHistory>(result).is_ok(),
         "openFile.historyContent" => serde_json::from_value::<HistoryContent>(result).is_ok(),
         "openFile.restore" => serde_json::from_value::<FileRestored>(result).is_ok(),
+        "terminal.state" => serde_json::from_value::<TerminalState>(result).is_ok(),
+        "terminal.setPosition" => serde_json::from_value::<TerminalPositionSet>(result).is_ok(),
+        "terminal.open" => serde_json::from_value::<TerminalOpened>(result).is_ok(),
+        "terminal.attach" => serde_json::from_value::<TerminalAttachEnd>(result).is_ok(),
+        "terminal.ack" | "terminal.input" => serde_json::from_value::<Empty>(result).is_ok(),
+        "terminal.lease" => {
+            serde_json::from_value::<devtab_companion_api::methods::TerminalLeased>(result).is_ok()
+        }
+        "terminal.setLostAfter" => {
+            serde_json::from_value::<devtab_companion_api::methods::TerminalLostAfterSet>(result)
+                .is_ok()
+        }
+        "terminal.resize" => serde_json::from_value::<TerminalResized>(result).is_ok(),
+        "terminal.end" => serde_json::from_value::<TerminalSessionEnded>(result).is_ok(),
+        "terminal.resolvePath" => serde_json::from_value::<TerminalPathResolved>(result).is_ok(),
+        "terminal.openPath" => serde_json::from_value::<TerminalPathOpened>(result).is_ok(),
+        "terminal.openAddress" => serde_json::from_value::<TerminalAddressOpened>(result).is_ok(),
+        "terminal.readImage" => serde_json::from_value::<TerminalImage>(result).is_ok(),
+        "terminal.notify" => serde_json::from_value::<TerminalNotified>(result).is_ok(),
         _ => true,
     };
     assert!(ok, "{method}: the answer does not match its type: {frame}");
@@ -355,7 +376,7 @@ fn contract_vectors_of_every_method() {
     }));
     // A page connected before the server is ready: told `server.restarted` when it is.
     let (early_tx, early_out) = mpsc::sync_channel(64);
-    let early = Arc::new(Conn::new(3, early_tx, 900 * 1024));
+    let early = Arc::new(Conn::new(3, early_tx, 900 * 1024, Some(false)));
     handle_frame(
         &sup,
         &early,
@@ -407,7 +428,7 @@ fn contract_vectors_of_every_method() {
     });
 
     let (tx, out) = mpsc::sync_channel(4096);
-    let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+    let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
     let mut run = Run {
         sup: sup.clone(),
         conn,
@@ -434,7 +455,7 @@ fn contract_vectors_of_every_method() {
     // A page that names its install number (optional, additive): the same welcome.
     {
         let (tx, out) = mpsc::sync_channel(64);
-        let conn = Arc::new(Conn::new(2, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(2, tx, 900 * 1024, Some(false)));
         handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
         let hello = json!({"type": "hello", "extension": "1.5.0", "api": [1],
                            "install": "7c9e6679-7425-40de-944b-e07fc1f90ae7"});
@@ -449,7 +470,7 @@ fn contract_vectors_of_every_method() {
     // keeps the list for the menu bar's New Scratch….
     {
         let (tx, out) = mpsc::sync_channel(64);
-        let conn = Arc::new(Conn::new(3, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(3, tx, 900 * 1024, Some(false)));
         handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
         let hello = json!({"type": "hello", "extension": "1.6.0", "api": [1],
         "install": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
@@ -573,7 +594,7 @@ fn contract_vectors_of_every_method() {
     // fixture's two commits (the second changed docs/readme.md), and the files on disk as the fixture left them.
     {
         let (tx, out) = mpsc::sync_channel(4096);
-        let conn = Arc::new(Conn::new(8, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(8, tx, 900 * 1024, Some(false)));
         handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
         handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
         let _welcome = out.recv().unwrap();
@@ -962,6 +983,7 @@ fn contract_vectors_of_every_method() {
         &devtab_companion_api::admin::AdminRequest::PushAllow { remote: None },
         &devtabd::admin::AdminCaller {
             cwd: Some(root.clone()),
+            sandboxed: Some(false),
         },
         &devtabd::confirm::UnavailableConfirmer,
     );
@@ -1055,7 +1077,7 @@ fn contract_vectors_of_every_method() {
     // other vector sees them — waited for in the index itself (the server's watcher picks them up), not for a while.
     let connect = |n: u64| {
         let (tx, out) = mpsc::sync_channel(4096);
-        let conn = Arc::new(Conn::new(n, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(n, tx, 900 * 1024, Some(false)));
         handle_frame(&sup, &conn, relay.to_string().as_bytes());
         handle_frame(&sup, &conn, hello.to_string().as_bytes());
         let _welcome = out.recv().unwrap();
@@ -1427,7 +1449,10 @@ fn contract_vectors_of_every_method() {
                 column: None,
                 read_only: false,
             },
-            &devtabd::admin::AdminCaller { cwd: None },
+            &devtabd::admin::AdminCaller {
+                cwd: None,
+                sandboxed: Some(false),
+            },
             &no_terminal,
         );
         assert!(
@@ -1566,7 +1591,10 @@ fn contract_vectors_of_every_method() {
     let resumed = devtabd::admin::handle(
         &sup,
         &devtab_companion_api::admin::AdminRequest::Resume,
-        &devtabd::admin::AdminCaller { cwd: None },
+        &devtabd::admin::AdminCaller {
+            cwd: None,
+            sandboxed: Some(false),
+        },
         &no_terminal,
     );
     assert!(
@@ -1863,7 +1891,7 @@ fn contract_vectors_of_the_graph() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let (tx, out) = mpsc::sync_channel(4096);
-    let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+    let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
     let mut run = Run {
         sup: sup.clone(),
         conn,
@@ -1925,4 +1953,586 @@ fn contract_vectors_of_the_graph() {
     );
     sup.server.stop();
     write_or_compare(&vectors, dir.path());
+}
+
+/// Session, attachment and notification ids are random: written `t_<ID>`, `a_<ID>` and `n_<ID>`, in the requests as
+/// in the answers.
+fn normalise_terminal(v: Value) -> Value {
+    match v {
+        Value::String(s)
+            if s.len() == 12
+                && (s.starts_with("t_") || s.starts_with("a_") || s.starts_with("n_")) =>
+        {
+            json!(format!("{}<ID>", &s[..2]))
+        }
+        Value::Object(m) => Value::Object(
+            m.into_iter()
+                .map(|(k, v)| (k, normalise_terminal(v)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.into_iter().map(normalise_terminal).collect()),
+        other => other,
+    }
+}
+
+/// One connection's calls, whose frames may interleave (the streams of `terminal.attach` go on while other calls
+/// are answered): frames are kept by call until asked for, events in the order they came.
+struct Calls {
+    page: common::Page,
+    next: u64,
+    held: Vec<Value>,
+    events: Vec<Value>,
+}
+
+impl Calls {
+    fn send(&mut self, method: &str, params: Value) -> (u64, Value) {
+        let id = self.next;
+        self.next += 1;
+        let request = json!({"type": "call", "id": id, "method": method, "params": params});
+        self.page.send(request.clone());
+        (id, request)
+    }
+
+    /// The next frame of call `id`.
+    fn frame(&mut self, id: u64) -> Value {
+        if let Some(at) = self.held.iter().position(|f| f["id"] == id) {
+            return self.held.remove(at);
+        }
+        loop {
+            let frame = serde_json::to_value(self.page.recv()).unwrap();
+            if frame["type"] == "event" {
+                self.events.push(frame);
+            } else if frame["id"] == id {
+                return frame;
+            } else {
+                self.held.push(frame);
+            }
+        }
+    }
+
+    /// The next event of `name`.
+    fn event(&mut self, name: &str) -> Value {
+        if let Some(at) = self.events.iter().position(|e| e["name"] == name) {
+            return self.events.remove(at);
+        }
+        loop {
+            let frame = serde_json::to_value(self.page.recv()).unwrap();
+            if frame["type"] == "event" && frame["name"] == name {
+                return frame;
+            }
+            self.held.push(frame);
+        }
+    }
+
+    /// One call to its end: the request, its final frame and its stream frames.
+    fn call(&mut self, method: &str, params: Value) -> (Value, Value, Vec<Value>) {
+        let (id, request) = self.send(method, params);
+        let mut stream = Vec::new();
+        loop {
+            let frame = self.frame(id);
+            if frame["type"] == "stream" {
+                stream.push(frame);
+            } else {
+                return (request, frame, stream);
+            }
+        }
+    }
+}
+
+/// The vectors of the terminal, taken apart from the others (a supervisor of a test, a connection of its own: the
+/// calls of the other vectors keep their numbers), on the stand-in PTY and the manual clock: the state in `off` and
+/// in `allow`, the refusal in `off`, the switch from the page, an opening, a whole stream, an acknowledgement, input,
+/// the lead's and another attachment's size, an end, and `terminal.changed`.
+#[test]
+fn contract_vectors_of_the_terminal() {
+    let h = common::Harness::new("contract-terminal");
+    let host = h.fake_terminals();
+    let mut calls = Calls {
+        page: h.page(2, None),
+        next: 1,
+        held: Vec::new(),
+        events: Vec::new(),
+    };
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut keep = |method: &str, request: Value, response: Value, stream: Vec<Value>| {
+        check_type(method, &response);
+        let mut vector = json!({
+            "request": normalise_terminal(request),
+            "response": normalise_terminal(response),
+        });
+        if !stream.is_empty() {
+            for frame in &stream {
+                assert!(
+                    serde_json::from_value::<TerminalAttachPart>(frame["data"].clone()).is_ok(),
+                    "{method}: a stream frame that does not match its type: {frame}"
+                );
+            }
+            vector["stream"] = normalise_terminal(Value::Array(stream));
+        }
+        vectors.entry(method.to_owned()).or_default().push(vector);
+    };
+    let mut record = |calls: &mut Calls, method: &str, params: Value| -> Value {
+        let (request, response, stream) = calls.call(method, params);
+        keep(method, request, response.clone(), stream);
+        response
+    };
+    let home = json!({"columns": 120, "rows": 40, "start": {"kind": "home"}, "background": "dark"});
+    record(&mut calls, "terminal.state", json!({}));
+    let refused = record(&mut calls, "terminal.open", home.clone());
+    assert_eq!(
+        refused["error"]["code"], "terminal-not-allowed",
+        "{refused}"
+    );
+    record(
+        &mut calls,
+        "terminal.setPosition",
+        json!({"position": "allow"}),
+    );
+    let mut events = vec![calls.event("terminal.changed")];
+    let session = record(&mut calls, "terminal.open", home)["result"]["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    events.push(calls.event("terminal.changed"));
+    let shell = host.last().unwrap();
+    // A session whose program wrote `hello` and exited, opened a second later without telling (the registry
+    // itself): `terminal.state` lists it second.
+    h.clock.advance(1000);
+    let done = h
+        .sup
+        .terminals
+        .open(devtabd::terminal::Start::Home, 80, 24)
+        .unwrap()
+        .session;
+    let done_pty = host.last().unwrap();
+    done_pty.push_output(b"hello\r\n");
+    done_pty.exit(Some(0));
+    common::wait_until("the program exited", || {
+        h.sup
+            .terminals
+            .list()
+            .iter()
+            .any(|l| l.session == done && l.state == "exited")
+    });
+    record(&mut calls, "terminal.state", json!({}));
+    let whole = record(&mut calls, "terminal.attach", json!({"session": done}));
+    assert_eq!(whole["result"]["reason"], "exited", "{whole}");
+    // Two attachments to the shell: the first leads.
+    let (lead_call, _) = calls.send("terminal.attach", json!({"session": session}));
+    let lead = calls.frame(lead_call)["data"]["attachment"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (other_call, _) = calls.send("terminal.attach", json!({"session": session, "from": 0}));
+    let other = calls.frame(other_call)["data"]["attachment"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The shell had no view until the lead attached: that is told too.
+    events.push(calls.event("terminal.changed"));
+    shell.push_output(b"$ ");
+    common::wait_until("the output in the ring", || {
+        h.sup
+            .terminals
+            .list()
+            .iter()
+            .any(|l| l.session == session && l.end == 2)
+    });
+    h.clock.advance(4);
+    assert_eq!(calls.frame(lead_call)["data"]["kind"], "output");
+    record(
+        &mut calls,
+        "terminal.ack",
+        json!({"attachment": lead, "bytes": 2}),
+    );
+    record(
+        &mut calls,
+        "terminal.input",
+        json!({"attachment": lead, "data": "bHMK"}),
+    );
+    assert_eq!(shell.input(), b"ls\n");
+    record(
+        &mut calls,
+        "terminal.resize",
+        json!({"attachment": lead, "columns": 100, "rows": 30}),
+    );
+    record(
+        &mut calls,
+        "terminal.resize",
+        json!({"attachment": other, "columns": 90, "rows": 20}),
+    );
+    // A notification in the companion's words while the menu bar program is not running; one in the program's own
+    // words once it asked; one too soon after it; and a click on the second, which comes back to this connection.
+    record(
+        &mut calls,
+        "terminal.notify",
+        json!({"session": session, "kind": "finished", "seconds": 83}),
+    );
+    h.clock.advance(10_000);
+    let _ = h.admin_no_tty(devtab_companion_api::admin::AdminRequest::MenuBar, None);
+    let notified = record(
+        &mut calls,
+        "terminal.notify",
+        json!({"session": session, "kind": "waiting", "need": "question",
+               "text": {"title": "Deploy", "body": "Continue with the rollout?"}}),
+    );
+    assert_eq!(notified["result"]["menuBar"], "running", "{notified}");
+    let too_soon = record(
+        &mut calls,
+        "terminal.notify",
+        json!({"session": session, "kind": "message"}),
+    );
+    assert_eq!(too_soon["error"]["code"], "rate-limited", "{too_soon}");
+    let notice = notified["result"]["notice"].as_str().unwrap().to_owned();
+    let _ = h.admin_no_tty(
+        devtab_companion_api::admin::AdminRequest::TerminalReveal { notice },
+        None,
+    );
+    let reveal = calls.event("terminal.reveal");
+    record(&mut calls, "terminal.end", json!({"session": session}));
+    events.push(calls.event("terminal.changed"));
+    // A shell the companion cannot mark without the person's files (the stand-in's is `/bin/sh`).
+    let marked = record(
+        &mut calls,
+        "terminal.open",
+        json!({"columns": 80, "rows": 24, "start": {"kind": "home"}, "shellMarks": true}),
+    );
+    // sh has no way to be marked; on Windows the shell is the system's: PowerShell (on) or cmd (unsupported).
+    let can_be: &[&str] = if cfg!(windows) {
+        &["on", "unsupported"]
+    } else {
+        &["unsupported"]
+    };
+    assert!(
+        can_be.contains(&marked["result"]["marks"].as_str().unwrap_or_default()),
+        "{marked}"
+    );
+    vectors.insert(
+        "terminal.changed".into(),
+        events
+            .into_iter()
+            .map(|e| json!({"event": normalise_terminal(e)}))
+            .collect(),
+    );
+    vectors.insert(
+        "terminal.reveal".into(),
+        vec![json!({"event": normalise_terminal(reveal)})],
+    );
+    write_or_compare(&vectors, h.dir.path());
+}
+
+/// The vectors of the links in a terminal's output, on a connection of their own whose relay named the extension
+/// (an opening for the editor is bound to it), the stand-in PTY and the recording opener: a project's file with its
+/// line and column, a folder, a missing path, a relative path without a folder; an opening for the editor, a folder
+/// shown, a file handed to the system's program, a secret refused, a file manager that is not there; an address
+/// opened, a scheme refused, a browser that is not there.
+#[test]
+fn contract_vectors_of_the_links_in_a_terminal() {
+    let h = common::Harness::new("contract-links");
+    let _host = h.fake_terminals();
+    h.sup
+        .set_terminal_position(
+            devtab_companion_api::admin::TerminalPosition::Allow,
+            devtabd::terminal::switch::SetBy::Terminal,
+            true,
+        )
+        .unwrap();
+    let session = h
+        .sup
+        .terminals
+        .open(devtabd::terminal::Start::Home, 80, 24)
+        .unwrap()
+        .session;
+    std::fs::create_dir_all(h.home().join("notes")).unwrap();
+    std::fs::write(h.home().join("notes/report.pdf"), "%PDF\n").unwrap();
+    std::fs::write(h.home().join("notes/.env"), "A=1\n").unwrap();
+    let mut calls = Calls {
+        page: h.page(
+            2,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        ),
+        next: 1,
+        held: Vec::new(),
+        events: Vec::new(),
+    };
+    // The token of an opening is random: written `<TOKEN>`.
+    let normalise = |v: Value| {
+        let mut v = normalise_terminal(v);
+        if let Some(token) = v.pointer_mut("/result/token") {
+            *token = json!("<TOKEN>");
+        }
+        v
+    };
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut record = |calls: &mut Calls, method: &str, params: Value| -> Value {
+        let (request, response, _) = calls.call(method, params);
+        check_type(method, &response);
+        vectors.entry(method.to_owned()).or_default().push(json!({
+            "request": normalise(request),
+            "response": normalise(response.clone()),
+        }));
+        response
+    };
+    let root = h.root.to_str().unwrap().to_owned();
+    let resolve = |text: &str| json!({"session": session, "text": text});
+    let found = record(
+        &mut calls,
+        "terminal.resolvePath",
+        resolve(&format!("{root}/src/app.txt:12:5")),
+    );
+    assert_eq!(found["result"]["place"]["path"], "src/app.txt", "{found}");
+    record(&mut calls, "terminal.resolvePath", resolve("~/notes"));
+    record(&mut calls, "terminal.resolvePath", resolve("~/none.txt"));
+    record(&mut calls, "terminal.resolvePath", resolve("src/app.txt"));
+    let open =
+        |text: &str, action: &str| json!({"session": session, "text": text, "action": action});
+    let editor = record(
+        &mut calls,
+        "terminal.openPath",
+        open(&format!("{root}/src/app.txt:12"), "editor"),
+    );
+    assert_eq!(editor["result"]["opened"], "editor", "{editor}");
+    record(&mut calls, "terminal.openPath", open("~/notes", "reveal"));
+    record(
+        &mut calls,
+        "terminal.openPath",
+        open("~/notes/report.pdf", "system"),
+    );
+    record(
+        &mut calls,
+        "terminal.openPath",
+        open("~/notes/.env", "editor"),
+    );
+    h.opener
+        .fail_with(Some(devtabd::sys::Unavailable::NoOpener));
+    record(&mut calls, "terminal.openPath", open("~/notes", "reveal"));
+    record(
+        &mut calls,
+        "terminal.openAddress",
+        json!({"url": "javascript:alert(1)"}),
+    );
+    record(
+        &mut calls,
+        "terminal.openAddress",
+        json!({"url": "https://example.com/docs"}),
+    );
+    h.opener.fail_with(None);
+    // Past the ten seconds of `limits.opensPerTenSeconds`: every click above counted.
+    h.clock.advance(10_000);
+    record(
+        &mut calls,
+        "terminal.openAddress",
+        json!({"url": "https://example.com/docs"}),
+    );
+    assert_eq!(h.opener.calls().len(), 5, "{:?}", h.opener.calls());
+    write_or_compare(&vectors, h.dir.path());
+}
+
+/// Images from a terminal's output, on a connection of their own: the mark of `terminal.resolvePath`, the `image`
+/// opening of `terminal.openPath` and `terminal.readImage`, with a 4 × 3 PNG made by the test in its temporary home
+/// (its time set, so that `mtimeMs` is the same at every run). The files are named for what they show:
+/// `terminal.resolvePath.image`, `terminal.openPath.image`, `terminal.readImage`.
+#[test]
+fn contract_vectors_of_the_images_in_a_terminal() {
+    let h = common::Harness::new("contract-images");
+    let _host = h.fake_terminals();
+    h.sup
+        .set_terminal_position(
+            devtab_companion_api::admin::TerminalPosition::Allow,
+            devtabd::terminal::switch::SetBy::Terminal,
+            true,
+        )
+        .unwrap();
+    let session = h
+        .sup
+        .terminals
+        .open(devtabd::terminal::Start::Home, 80, 24)
+        .unwrap()
+        .session;
+    let pics = h.home().join("pics");
+    std::fs::create_dir_all(&pics).unwrap();
+    let logo = pics.join("logo.png");
+    std::fs::write(&logo, common::png(4, 3, 7)).unwrap();
+    // 490 224 hours: `mtimeMs` 1 764 806 400 000.
+    std::fs::File::options()
+        .write(true)
+        .open(&logo)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_hours(490_224))
+        .unwrap();
+    let mut heic = vec![0, 0, 0, 0x18];
+    heic.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");
+    std::fs::write(pics.join("photo.heic"), heic).unwrap();
+    std::fs::write(
+        pics.join("logo.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n",
+    )
+    .unwrap();
+    let mut calls = Calls {
+        page: h.page(
+            2,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        ),
+        next: 1,
+        held: Vec::new(),
+        events: Vec::new(),
+    };
+    // An open image's id is random: written `i_<ID>` (the id never given, `i_aaaaaaaaaa`, stays as it is).
+    fn normalise(v: Value) -> Value {
+        match normalise_terminal(v) {
+            Value::String(s) if s.len() == 12 && s.starts_with("i_") && s != "i_aaaaaaaaaa" => {
+                json!("i_<ID>")
+            }
+            Value::Object(m) => {
+                Value::Object(m.into_iter().map(|(k, v)| (k, normalise(v))).collect())
+            }
+            Value::Array(a) => Value::Array(a.into_iter().map(normalise).collect()),
+            other => other,
+        }
+    }
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut record = |calls: &mut Calls, file: &str, method: &str, params: Value| -> Value {
+        let (request, response, _) = calls.call(method, params);
+        check_type(method, &response);
+        vectors.entry(file.to_owned()).or_default().push(json!({
+            "request": normalise(request),
+            "response": normalise(response.clone()),
+        }));
+        response
+    };
+    let resolve = |text: &str| json!({"session": session, "text": text});
+    let marked = record(
+        &mut calls,
+        "terminal.resolvePath.image",
+        "terminal.resolvePath",
+        resolve("~/pics/logo.png"),
+    );
+    assert_eq!(marked["result"]["image"], true, "{marked}");
+    record(
+        &mut calls,
+        "terminal.resolvePath.image",
+        "terminal.resolvePath",
+        resolve("~/pics/logo.svg"),
+    );
+    let open = |text: &str| json!({"session": session, "text": text, "action": "editor"});
+    let opened = record(
+        &mut calls,
+        "terminal.openPath.image",
+        "terminal.openPath",
+        open("~/pics/logo.png"),
+    );
+    let id = opened["result"]["image"].as_str().unwrap().to_owned();
+    record(
+        &mut calls,
+        "terminal.openPath.image",
+        "terminal.openPath",
+        open("~/pics/photo.heic"),
+    );
+    let read = record(
+        &mut calls,
+        "terminal.readImage",
+        "terminal.readImage",
+        json!({ "image": id }),
+    );
+    assert_eq!(read["result"]["type"], "image/png", "{read}");
+    assert_eq!(
+        read["result"]["mtimeMs"],
+        json!(1_764_806_400_000.0),
+        "{read}"
+    );
+    record(
+        &mut calls,
+        "terminal.readImage",
+        "terminal.readImage",
+        json!({"image": "i_aaaaaaaaaa"}),
+    );
+    record(
+        &mut calls,
+        "terminal.readImage",
+        "terminal.readImage",
+        json!({"image": "logo.png"}),
+    );
+    write_or_compare(&vectors, h.dir.path());
+}
+
+/// The vectors of sessions without a view, taken apart as the terminal's are: a lease that keeps an attachment and
+/// one that drops another (its stream ends with `cancelled`), the setting from the page and a choice it does not
+/// take.
+#[test]
+fn contract_vectors_of_sessions_without_a_view() {
+    let h = common::Harness::new("contract-terminal-lost");
+    let _host = h.fake_terminals();
+    h.sup
+        .set_terminal_position(
+            devtab_companion_api::admin::TerminalPosition::Allow,
+            devtabd::terminal::switch::SetBy::Terminal,
+            true,
+        )
+        .unwrap();
+    let mut calls = Calls {
+        page: h.page(2, None),
+        next: 1,
+        held: Vec::new(),
+        events: Vec::new(),
+    };
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut record = |calls: &mut Calls, method: &str, params: Value| -> Value {
+        let (request, response, _) = calls.call(method, params);
+        check_type(method, &response);
+        vectors.entry(method.to_owned()).or_default().push(json!({
+            "request": normalise_terminal(request),
+            "response": normalise_terminal(response.clone()),
+        }));
+        response
+    };
+    let session = h
+        .sup
+        .terminals
+        .open(devtabd::terminal::Start::Home, 80, 24)
+        .unwrap()
+        .session;
+    let attachment = |calls: &mut Calls| {
+        let (id, _) = calls.send("terminal.attach", json!({"session": session}));
+        let a = calls.frame(id)["data"]["attachment"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (id, a)
+    };
+    let (_, kept) = attachment(&mut calls);
+    let (gone_call, gone) = attachment(&mut calls);
+    let none = record(
+        &mut calls,
+        "terminal.lease",
+        json!({"attachments": [kept, gone]}),
+    );
+    assert_eq!(none["result"], json!({"dropped": []}), "{none}");
+    // Two minutes on: the lease leaves the second out.
+    h.clock.advance(120_000);
+    let dropped = record(&mut calls, "terminal.lease", json!({"attachments": [kept]}));
+    assert_eq!(dropped["result"], json!({"dropped": [gone]}), "{dropped}");
+    assert_eq!(calls.frame(gone_call)["error"]["code"], "cancelled");
+    let set = record(&mut calls, "terminal.setLostAfter", json!({"after": "8h"}));
+    assert_eq!(
+        set["result"],
+        json!({"lostAfterMs": 28_800_000, "changed": true}),
+        "{set}"
+    );
+    let refused = record(&mut calls, "terminal.setLostAfter", json!({"after": "2h"}));
+    assert_eq!(refused["error"]["code"], "invalid-params", "{refused}");
+    write_or_compare(&vectors, h.dir.path());
+}
+
+/// `hello.json` before the terminal, in bytes: the terminal's methods, event and limits add at most 4 KiB to it.
+const HELLO_BEFORE_THE_TERMINAL: usize = 14_612;
+
+#[test]
+fn welcome_size() {
+    let hello =
+        std::fs::read(workspace().join("contract/companion-api-v1/vectors/hello.json")).unwrap();
+    assert!(
+        hello.len() <= HELLO_BEFORE_THE_TERMINAL + 4096,
+        "hello.json is {} bytes",
+        hello.len()
+    );
 }

@@ -40,61 +40,70 @@ Commands by group:
   Running:          start, stop, status, pause, resume, resume-requests, server git,
                     server line-separator
   Menu bar:         menubar on, menubar off, menubar status
+  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end,
+                    terminal lost-after, terminal reveal, run
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
-  Shell:            completions
+  Shell:            completions, shell-integration
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.
 
 Usage: devtab <COMMAND>
 
 Commands:
-  init             Set up the companion once: start its background agent and connect it to the
-                   browser
-  add              Add a project: read-only, or writable with --write; the current folder by default
-  read-only        Make a project read-only ("view") at once
-  remove           Remove a project from the companion (nothing in the project is touched)
-  list             List the projects with their class, state and folder
-  trust            Trust a folder: projects added inside it are writable without asking; or list
-                   trusted folders
-  untrust          Stop trusting a folder; projects writable only through it become read-only
-  push-allow       Let the page push the project of the current folder to a remote (the first push
-                   needs it)
-  push-forget      Forget the page's permissions to push the project of the current folder
-  env              The environment git and its hooks run with: capture it, show it, add folders and
-                   variables
-  history          The local history of your projects: delete a project's, choose what the
-                   companion's copies leave out
-  open             Open one file on the extension's Projects page, writable unless a rule makes it
-                   read-only
-  files            The files you opened with `devtab open`: list them, forget them, choose whether
-                   files that run by themselves are writable
-  scratch          The scratches the page keeps on disk: make one and open the page on it, list
-                   them, find or change their folder
-  secrets          Which file names are secrets: the built-in list, your own patterns, and names
-                   that are not secrets
-  browser          The browser `devtab open` starts when no DevTab.Dev page is open: find it, set
-                   it, show it
-  integrate        How the companion meets your system: Finder's Open With, links devtab://, and
-                   what happens when no DevTab.Dev page is open
-  menubar          The companion's icon in the menu bar (the tray on Linux and Windows): its state,
-                   Open DevTab.Dev, open a file, pause, the logs, settings, notifications
-  server           The OpenIDEA server inside the companion: how it runs git, the line ends of new
-                   files
-  status           Show whether the companion and its server run, and how many projects it has
-  doctor           Check the installation and the running companion, and say what to fix
-  journal          Print the companion's action journal (no paths, no contents)
-  log              The companion's debug log: its levels, its lines, its files
-  resume-requests  Accept the page's requests for confirmation again after three declines
-  pause            Switch writing off everywhere: the page keeps reading, but writes nothing until
-                   `devtab resume`
-  resume           Switch writing on again after `devtab pause` or the page paused it
-  install-host     Register the companion with the browsers (Native Messaging host manifests)
-  start            Start the companion through launchd
-  stop             Stop the companion and its server
-  about            Print versions, licences, and the pinned server's notices
-  completions      Print shell completions for devtab
-  help             Print this message or the help of the given subcommand(s)
+  init               Set up the companion once: start its background agent and connect it to the
+                     browser
+  add                Add a project: read-only, or writable with --write; the current folder by
+                     default
+  read-only          Make a project read-only ("view") at once
+  remove             Remove a project from the companion (nothing in the project is touched)
+  list               List the projects with their class, state and folder
+  trust              Trust a folder: projects added inside it are writable without asking; or list
+                     trusted folders
+  untrust            Stop trusting a folder; projects writable only through it become read-only
+  push-allow         Let the page push the project of the current folder to a remote (the first push
+                     needs it)
+  push-forget        Forget the page's permissions to push the project of the current folder
+  env                The environment git and its hooks run with: capture it, show it, add folders
+                     and variables
+  history            The local history of your projects: delete a project's, choose what the
+                     companion's copies leave out
+  open               Open one file on the extension's Projects page, writable unless a rule makes it
+                     read-only
+  files              The files you opened with `devtab open`: list them, forget them, choose whether
+                     files that run by themselves are writable
+  scratch            The scratches the page keeps on disk: make one and open the page on it, list
+                     them, find or change their folder
+  secrets            Which file names are secrets: the built-in list, your own patterns, and names
+                     that are not secrets
+  browser            The browser `devtab open` starts when no DevTab.Dev page is open: find it, set
+                     it, show it
+  integrate          How the companion meets your system: Finder's Open With, links devtab://, and
+                     what happens when no DevTab.Dev page is open
+  menubar            The companion's icon in the menu bar (the tray on Linux and Windows): its
+                     state, Open DevTab.Dev, open a file, pause, the logs, settings, notifications
+  server             The OpenIDEA server inside the companion: how it runs git, the line ends of new
+                     files
+  status             Show whether the companion and its server run, and how many projects it has
+  doctor             Check the installation and the running companion, and say what to fix
+  journal            Print the companion's action journal (no paths, no contents)
+  log                The companion's debug log: its levels, its lines, its files
+  resume-requests    Accept the page's requests for confirmation again after three declines
+  pause              Switch writing off everywhere: the page keeps reading, but writes nothing until
+                     `devtab resume`
+  resume             Switch writing on again after `devtab pause` or the page paused it
+  terminal           The terminal in the extension's page: off, watch only, or allowed; who set it
+                     and the sessions
+  run                Run a program in this terminal and show its screen in the extension's page,
+                     which never types into it
+  install-host       Register the companion with the browsers (Native Messaging host manifests)
+  start              Start the companion through launchd
+  stop               Stop the companion and its server
+  about              Print versions, licences, and the pinned server's notices
+  completions        Print shell completions for devtab
+  shell-integration  Print the marks of prompts and commands for your shell's start file
+                     (DevTab.Dev's terminal)
+  help               Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help

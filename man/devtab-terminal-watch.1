@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-terminal-watch 1  "devtab-terminal-watch " 
+.SH NAME
+devtab\-terminal\-watch \- Watch only: the page shows the sessions you start with devtab run, and types nothing
+.SH SYNOPSIS
+\fBdevtab terminal watch\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Sets the terminal to watch only: the extension\*(Aqs page shows the sessions you start yourself with devtab run, and types nothing into them; it opens no shell. From `allow` it ends the shells the page opened. From `off` it needs a process the system says is not sandboxed, as `allow` does.
+.PP
+What changes on this machine: terminal.json in the companion\*(Aqs state folder (the position, when and who set it).
+.PP
+To undo: devtab terminal off, or devtab terminal allow.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab terminal watch
+
+Exit codes: 0 done (or already watch only); 3 refused (a process whose sandboxing the system cannot tell); 4 the companion is not running.

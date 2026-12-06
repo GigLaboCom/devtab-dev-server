@@ -1,0 +1,71 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "terminal.state",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "lostAfterMs": 86400000,
+        "peerKnown": true,
+        "position": "off",
+        "positionSinceMs": 0,
+        "sessions": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "terminal.state",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "lostAfterMs": 86400000,
+        "peerKnown": true,
+        "position": "allow",
+        "positionSinceMs": 1000000,
+        "sessions": [
+          {
+            "busy": false,
+            "code": null,
+            "columns": 120,
+            "end": 0,
+            "endsAtMs": 87400000,
+            "origin": "page",
+            "rows": 40,
+            "session": "t_<ID>",
+            "startedMs": 1000000,
+            "state": "running",
+            "title": "sh",
+            "viewers": 0,
+            "withoutViewSinceMs": 1000000
+          },
+          {
+            "busy": false,
+            "code": 0,
+            "columns": 80,
+            "end": 7,
+            "endsAtMs": null,
+            "origin": "page",
+            "rows": 24,
+            "session": "t_<ID>",
+            "startedMs": 1001000,
+            "state": "exited",
+            "title": "sh",
+            "viewers": 0,
+            "withoutViewSinceMs": null
+          }
+        ]
+      },
+      "type": "result"
+    }
+  }
+]

@@ -8,6 +8,7 @@ use crate::journal::Journal;
 use crate::policy::classes;
 use crate::policy::limits::{RateLimiter, Slots};
 use crate::server::{ServerApi, reopen_due};
+use devtab_companion_api::admin::TerminalPosition;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
@@ -60,6 +61,15 @@ pub struct Supervisor {
     pub completions: RateLimiter,
     /// Writes, for the whole supervisor (§4.8, S16).
     pub writes: RateLimiter,
+    /// The terminal's methods (`terminal.*`), apart from the reads (`limits.terminalCallsPerSecond`).
+    pub terminal_calls: RateLimiter,
+    /// `terminal.resolvePath`, on top of the terminal's own budget (`limits.terminalResolvesPerSecond`).
+    pub terminal_resolves: RateLimiter,
+    /// What a click in a terminal's output is handed to: the system's file manager, default browser and default
+    /// program (`sys::SystemOpener`); a recording one in tests.
+    opener: Mutex<Arc<dyn crate::sys::Opener>>,
+    /// Held while `terminal.changed` is worked out and sent, so that the connections get the states in order.
+    terminal_told: Mutex<()>,
     /// One write at a time: the check of a file and the server's write of it are not interleaved with another
     /// write.
     pub write_lock: Mutex<()>,
@@ -124,6 +134,16 @@ pub struct Supervisor {
     /// The pause of writing (`devtab pause`, `companion.pause`; `crate::pause`): the one switch every write looks
     /// at — the dispatcher for the methods of `PAUSED_WRITES`, any other write path through `writes_paused`.
     pause: crate::pause::Pause,
+    /// The terminal's position (`devtab terminal`, the menu bar; `crate::terminal::switch`). Changed through
+    /// [`Self::set_terminal_position`], which tells the subscribers.
+    pub terminal_switch: crate::terminal::switch::TerminalSwitch,
+    /// Who hears a change of the terminal's position, with the position before and after.
+    terminal_listeners: Mutex<Vec<TerminalListener>>,
+    /// Held through one change of the position and what it does to the sessions.
+    terminal_turn: Mutex<()>,
+    /// After how long a session of the page without a view ends (`terminal-lost.json`, `crate::terminal::lost`).
+    /// Changed through [`Self::set_terminal_lost_after`], which tells the sessions and the pages.
+    pub terminal_lost: crate::terminal::lost::LostSetting,
     /// Where the browser part looks and how it starts a browser and tells the person (scripted in tests).
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
     /// The install numbers pages named, and the profiles they were found in; the profiles pages opened in after a
@@ -145,7 +165,16 @@ pub struct Supervisor {
     line_ends_windows: std::sync::atomic::AtomicBool,
     /// Where the integration part looks and its registrar (scripted in tests).
     pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
+    /// The terminal's sessions (`crate::terminal`): PTYs of the system, on the supervisor's clock; a stop ends them.
+    pub terminals: crate::terminal::Terminals,
+    /// The images `terminal.openPath` opened for pages (`terminal.readImage`), until the companion restarts.
+    pub terminal_images: crate::terminal::images::Images,
+    /// The terminal's system notifications (`terminal.notify`), waiting for the menu bar program.
+    pub notices: crate::terminal::notice::Notices,
 }
+
+/// A subscriber of the terminal's position: called with the position before and after each change.
+pub type TerminalListener = Box<dyn Fn(TerminalPosition, TerminalPosition) + Send + Sync>;
 
 /// A project's git operation; the project is free again when dropped.
 pub struct GitTurn<'a> {
@@ -161,6 +190,23 @@ impl Drop for GitTurn<'_> {
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The intake of the page's diagnostics (`log.write`), which writes the projects' roots as their ids.
+fn browser_intake(layout: &Layout, config: &Config) -> devtab_log::browser::Intake {
+    let intake = devtab_log::browser::Intake::new(
+        &layout.logs(),
+        crate::logging::opener(),
+        devtab_log::redact::Home::new(&layout.home),
+    );
+    intake.set_projects(
+        config
+            .projects
+            .iter()
+            .map(|p| (p.root.to_string_lossy().into_owned(), p.id.clone()))
+            .collect(),
+    );
+    intake
 }
 
 impl Supervisor {
@@ -180,7 +226,18 @@ impl Supervisor {
         let messages = crate::git::messages::Messages::new(layout.messages());
         let open_files = crate::open_files::OpenFiles::new(layout.open_files());
         let (pause, pause_problem) = crate::pause::Pause::load(layout.pause());
-        Arc::new(Self {
+        let (terminal_switch, terminal_problem) =
+            crate::terminal::switch::TerminalSwitch::load(layout.terminal());
+        let (terminal_lost, lost_problem) =
+            crate::terminal::lost::LostSetting::load(layout.terminal_lost());
+        let sup = Arc::new(Self {
+            terminals: crate::terminal::Terminals::system(clock.clone(), &limits, layout.shell()),
+            terminal_images: crate::terminal::images::Images::default(),
+            notices: crate::terminal::notice::Notices::system(clock.clone(), &limits),
+            terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
+            terminal_resolves: RateLimiter::new(limits.terminal_resolves_per_second, clock.clone()),
+            opener: Mutex::new(Arc::new(crate::sys::SystemOpener)),
+            terminal_told: Mutex::new(()),
             open_files,
             scratches: crate::scratches::Scratches::at(
                 layout.scratches(),
@@ -189,6 +246,10 @@ impl Supervisor {
             ),
             scratch_events: crate::scratch_events::ScratchEvents::default(),
             pause,
+            terminal_switch,
+            terminal_listeners: Mutex::new(Vec::new()),
+            terminal_turn: Mutex::new(()),
+            terminal_lost,
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),
             })),
@@ -203,21 +264,7 @@ impl Supervisor {
             integration_system: Mutex::new(Arc::new(crate::integration::RealIntegration {
                 home: layout.home.clone(),
             })),
-            browser_log: {
-                let intake = devtab_log::browser::Intake::new(
-                    &layout.logs(),
-                    crate::logging::opener(),
-                    devtab_log::redact::Home::new(&layout.home),
-                );
-                intake.set_projects(
-                    config
-                        .projects
-                        .iter()
-                        .map(|p| (p.root.to_string_lossy().into_owned(), p.id.clone()))
-                        .collect(),
-                );
-                intake
-            },
+            browser_log: browser_intake(&layout, &config),
             journal: Journal::new(&layout.journal(), clock.clone()),
             reads: RateLimiter::new(limits.reads_per_second, clock.clone()),
             completions: RateLimiter::new(limits.completions_per_second, clock.clone()),
@@ -243,7 +290,13 @@ impl Supervisor {
             server,
             hub: EventHub::default(),
             logging: OnceLock::new(),
-            problems: Mutex::new(pause_problem.into_iter().collect()),
+            problems: Mutex::new(
+                pause_problem
+                    .into_iter()
+                    .chain(terminal_problem)
+                    .chain(lost_problem)
+                    .collect(),
+            ),
             project_problems: Mutex::new(BTreeMap::new()),
             runtime: Mutex::new(HashMap::new()),
             next_request: AtomicU64::new(1),
@@ -261,7 +314,85 @@ impl Supervisor {
             fetch_started: Mutex::new(HashMap::new()),
             messages,
             graphs,
-        })
+        });
+        sup.journal_terminals();
+        sup.terminals
+            .set_lost_after(sup.terminal_lost.current().lost_after);
+        sup
+    }
+
+    /// The terminal's sessions tell the journal of their ends, and the pages (`terminal.changed`).
+    fn journal_terminals(self: &Arc<Self>) {
+        let journal = Arc::downgrade(self);
+        self.terminals.on_note(Box::new(move |note| {
+            if let Some(sup) = journal.upgrade() {
+                if let crate::terminal::Note::Views { .. } = note {
+                    // Not journaled; the counts stay the same, so the pages are told all the same.
+                    sup.tell_terminal_again();
+                    return;
+                }
+                sup.journal_terminal(note);
+                sup.tell_terminal();
+            }
+        }));
+    }
+
+    /// `terminal.changed` to every connection whose state differs from the last one it was told: the position and
+    /// the running sessions it may see (none in `off`, none for a peer of unknown sandboxing).
+    pub fn tell_terminal(&self) {
+        self.tell_terminal_with(false);
+    }
+
+    /// `terminal.changed` to every connection even when its state is the one it was told last: a session's views
+    /// went to none or from none, or the setting of sessions without a view changed (`terminal.state` says how).
+    pub fn tell_terminal_again(&self) {
+        self.tell_terminal_with(true);
+    }
+
+    fn tell_terminal_with(&self, again: bool) {
+        let _told = lock(&self.terminal_told);
+        let position = self.terminal_switch.current().position;
+        let live = self.terminals.live_count();
+        self.hub
+            .broadcast_changed_with(again, "terminal.changed", |conn| {
+                let sessions = if position == TerminalPosition::Off || !conn.terminal_peer_known() {
+                    0
+                } else {
+                    live
+                };
+                serde_json::to_value(devtab_companion_api::events::TerminalChanged {
+                    position,
+                    sessions,
+                })
+                .unwrap_or_default()
+            });
+    }
+
+    /// The journal's line of a session's end: its program's (`terminal-exit`) or one the companion made itself
+    /// (`terminal-ended`). Only the session's id, the code and the reason: never a title, a program or a path.
+    fn journal_terminal(&self, note: &crate::terminal::Note) {
+        use crate::terminal::Note;
+        let (method, detail) = match note {
+            Note::Exited { session, code } => (
+                "terminal-exit",
+                serde_json::json!({ "session": session, "code": code }),
+            ),
+            Note::Ended { session, by } => (
+                "terminal-ended",
+                serde_json::json!({ "session": session, "reason": by.as_str() }),
+            ),
+            Note::Lost {
+                session,
+                after_ms,
+                busy,
+            } => (
+                "terminal-lost-ended",
+                serde_json::json!({ "session": session, "afterMs": after_ms, "busy": busy }),
+            ),
+            Note::Views { .. } => return,
+        };
+        self.journal
+            .record_detail("companion", method, None, "ok", 0, Some(detail));
     }
 
     /// Sets the helper executables `open.sock` accepts (besides the placed ones; tests: the test's own executable).
@@ -449,6 +580,121 @@ impl Supervisor {
         }
     }
 
+    /// Hears every change of the terminal's position, with the position before and after (the sessions end, the
+    /// pages are told). A subscriber does not subscribe from inside its call.
+    pub fn on_terminal_position(
+        &self,
+        f: Box<dyn Fn(TerminalPosition, TerminalPosition) + Send + Sync>,
+    ) {
+        lock(&self.terminal_listeners).push(f);
+    }
+
+    /// Sets the terminal's position (kept across restarts) and, when it moved, applies it to the sessions
+    /// (`Terminals::on_position`; `ended` counts the sessions it ended) and tells the subscribers. A raise
+    /// (`off → watch`, `off → allow`, `watch → allow`) only when `may_raise` (`admin::may_raise_terminal` for
+    /// `admin.sock`); otherwise `Err`, and nothing changes.
+    pub fn set_terminal_position(
+        &self,
+        position: TerminalPosition,
+        by: crate::terminal::switch::SetBy,
+        may_raise: bool,
+    ) -> Result<crate::terminal::switch::Switched, crate::terminal::switch::Switched> {
+        // One move at a time, its sessions' ends included: a later move's ends never come before an earlier one's.
+        let _turn = lock(&self.terminal_turn);
+        let mut switched =
+            self.terminal_switch
+                .set_within(position, by, self.clock.now_ms(), may_raise)?;
+        if let Some(w) = &switched.warning {
+            tracing::warn!("{w}");
+        }
+        if switched.changed {
+            tracing::info!(
+                "terminal {} → {} by the {}",
+                switched.before.as_str(),
+                switched.after.as_str(),
+                by.as_str()
+            );
+            if switched.warning.is_none() {
+                lock(&self.problems).retain(|p| !p.starts_with("terminal.json"));
+            }
+            switched.ended = self.terminals.on_position(switched.before, switched.after);
+            for f in lock(&self.terminal_listeners).iter() {
+                f(switched.before, switched.after);
+            }
+            self.tell_terminal();
+        }
+        Ok(switched)
+    }
+
+    /// The terminal in one line (the menu bar, `devtab status`).
+    pub fn terminal_line(&self) -> devtab_companion_api::admin::TerminalLine {
+        let running: Vec<_> = self
+            .terminals
+            .list()
+            .into_iter()
+            .filter(|s| s.state == "running")
+            .collect();
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        devtab_companion_api::admin::TerminalLine {
+            position: self.terminal_switch.current().position,
+            sessions: count(running.len()),
+            page_sessions: count(running.iter().filter(|s| s.origin == "page").count()),
+            without_view: count(running.iter().filter(|s| s.without_view.is_some()).count()),
+            lost_after: Some(self.terminal_lost.current().lost_after),
+        }
+    }
+
+    /// Sets after how long a session of the page without a view ends (kept across restarts); when it changed, the
+    /// sessions go by it at once and the pages are told.
+    pub fn set_terminal_lost_after(
+        &self,
+        after: crate::terminal::lost::LostAfter,
+        by: crate::terminal::switch::SetBy,
+    ) -> crate::terminal::lost::LostSwitched {
+        let switched = self.terminal_lost.set(after, by, self.clock.now_ms());
+        if let Some(w) = &switched.warning {
+            tracing::warn!("{w}");
+        }
+        if switched.changed {
+            tracing::info!(
+                "sessions without a view: {} → {} by the {}",
+                switched.before.word(),
+                switched.after.word(),
+                by.as_str()
+            );
+            if switched.warning.is_none() {
+                lock(&self.problems).retain(|p| !p.starts_with("terminal-lost.json"));
+            }
+            self.terminals.set_lost_after(after);
+            self.tell_terminal_again();
+        }
+        switched
+    }
+
+    /// The minute's look at the terminal's clocks (`maintain`, every `LOST_CHECK_MS`): the attachments of a
+    /// connection whose lease lapsed go, then the sessions without a view that ran out of time end.
+    pub fn terminal_clocks(&self) {
+        let now = self.clock.awake_ms();
+        for conn in self.hub.connections() {
+            let lapsed = lock(&conn.leases).lapsed(now);
+            self.drop_leased(lapsed);
+        }
+        self.terminals.end_ran_out();
+    }
+
+    /// Takes away attachments a lease no longer holds: their calls are cancelled (the streams end with
+    /// `cancelled`) and the registry detaches them at once. Their ids.
+    pub fn drop_leased(&self, dropped: Vec<crate::terminal::lease::Dropped>) -> Vec<String> {
+        dropped
+            .into_iter()
+            .map(|(attachment, cancel)| {
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                self.terminals.detach(&attachment);
+                attachment
+            })
+            .collect()
+    }
+
     /// The Trash deletions go to, if there is one.
     pub fn trash(&self) -> Option<Arc<dyn crate::sys::Trash>> {
         lock(&self.trash).clone()
@@ -457,6 +703,15 @@ impl Supervisor {
     /// Replaces it (tests: a scripted one; a test build has no system Trash to start with, `sys::trash`).
     pub fn set_trash(&self, trash: Option<Arc<dyn crate::sys::Trash>>) {
         *lock(&self.trash) = trash;
+    }
+
+    /// What a click in a terminal's output is handed to (a test's records what it was given and opens nothing).
+    pub fn set_opener(&self, opener: Arc<dyn crate::sys::Opener>) {
+        *lock(&self.opener) = opener;
+    }
+
+    pub fn opener(&self) -> Arc<dyn crate::sys::Opener> {
+        lock(&self.opener).clone()
     }
 
     /// `companion.state.deletePolicy`: `trash` when there is a Trash to delete to (`delete = "trash"` is the only
@@ -830,6 +1085,7 @@ impl Supervisor {
     /// (S8): then the reopening is skipped and the problem shown — and opens projects whose layer was refused once
     /// the person removed the keys.
     pub fn maintain(&self) {
+        self.terminal_clocks();
         self.journal_ended_sessions();
         self.prune_open_files();
         self.history_watching();

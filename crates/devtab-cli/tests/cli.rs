@@ -1017,6 +1017,90 @@ fn pause_and_resume_from_the_command_line() {
 }
 
 #[test]
+fn cli_prints() {
+    let h = Home::new("terminal");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let out = h.devtab(&["terminal"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        text(&out),
+        "Terminal: off (the default).\nSessions without a view end after 24 hours.\n"
+    );
+    let status = text(&h.devtab(&["status"], &h.home()));
+    assert!(status.contains("terminal   off\n"), "{status}");
+    // Raising it needs a process the system says is not sandboxed: what the system says of this test's process is
+    // its own answer, so each outcome is checked for what it must print.
+    let out = h.devtab(&["terminal", "allow"], &h.home());
+    if out.status.success() {
+        assert_eq!(
+            text(&out),
+            "Terminal: allowed. The extension's page can now open shells on this computer and type into them as \
+             you. Turn it off with devtab terminal off.\n"
+        );
+        let shown = text(&h.devtab(&["terminal", "status"], &h.home()));
+        assert!(
+            shown.starts_with("Terminal: allowed since ")
+                && shown.ends_with(", set here.\nSessions without a view end after 24 hours.\n"),
+            "{shown}"
+        );
+        let status = text(&h.devtab(&["status"], &h.home()));
+        assert!(
+            status.contains("terminal   allowed · no sessions\n"),
+            "{status}"
+        );
+        let watch = h.devtab(&["terminal", "watch"], &h.home());
+        assert_eq!(
+            text(&watch),
+            "Terminal: watch only. The page shows sessions you start with devtab run, and types nothing.\n"
+        );
+    } else {
+        assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+        assert_eq!(
+            text(&out),
+            "devtab: the companion cannot tell whether this process is sandboxed, so it may not allow the \
+             terminal; see devtab doctor\n"
+        );
+    }
+    let out = h.devtab(&["terminal", "off"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(text(&out), "Terminal: off.\n");
+    let out = h.devtab(&["terminal", "end", "t_k3m9q2x7aa"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(text(&out), "No session t_k3m9q2x7aa.\n");
+    let out = h.devtab(&["terminal", "end", "--page"], &h.home());
+    assert_eq!(text(&out), "Ended 0 sessions the page had opened.\n");
+    let out = h.devtab(&["terminal", "end"], &h.home());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    let out = h.devtab(&["terminal", "end", "--without-view"], &h.home());
+    assert_eq!(text(&out), "Ended 0 sessions that had no view.\n");
+    let out = h.devtab(&["terminal", "end", "--without-view", "--page"], &h.home());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    // Sessions without a view: the setting, in any position.
+    let out = h.devtab(&["terminal", "lost-after", "8h"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        text(&out),
+        "Sessions without a view now end after 8 hours. Change it with devtab terminal lost-after \
+         <15m|1h|8h|24h|1w|never>.\n"
+    );
+    let shown = text(&h.devtab(&["terminal", "status"], &h.home()));
+    assert!(
+        shown.contains("\nSessions without a view end after 8 hours (set here at "),
+        "{shown}"
+    );
+    let out = h.devtab(&["terminal", "lost-after", "2h"], &h.home());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    let journal = text(&h.devtab(&["journal"], &h.home()));
+    assert!(
+        journal.contains(r#""method":"terminal-set""#)
+            && journal.contains(r#""method":"terminal-end""#)
+            && journal.contains(r#""method":"terminal-lost-after""#)
+            && !journal.contains(r#""method":"terminal-status""#),
+        "{journal}"
+    );
+}
+
+#[test]
 fn scratches_from_the_command_line() {
     let h = Home::new("scratch");
     // The folder is known without the companion; the rest needs it.
@@ -1254,6 +1338,34 @@ fn about_and_completions() {
     );
     let zsh = h.devtab(&["completions", "zsh"], &h.home());
     assert!(text(&zsh).contains("#compdef devtab"));
+}
+
+/// The marks of each shell, printed whole for the person's start file, with no companion running and nothing
+/// written; the click of a notification needs the companion.
+#[test]
+fn shell_integration_prints_the_marks_and_reveal_needs_the_companion() {
+    use devtab_companion_api::shell_marks::MarkedShell;
+    let h = Home::new("marks");
+    let listing = || {
+        let mut names: Vec<_> = std::fs::read_dir(h.home())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = listing();
+    for shell in MarkedShell::ALL {
+        let out = h.devtab(&["shell-integration", shell.name()], &h.home());
+        assert!(out.status.success(), "{}", text(&out));
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), shell.marks());
+    }
+    let unknown = h.devtab(&["shell-integration", "tcsh"], &h.home());
+    assert_eq!(unknown.status.code(), Some(2), "{}", text(&unknown));
+    assert_eq!(listing(), before, "nothing written");
+    let reveal = h.devtab(&["terminal", "reveal", "n_q2x7aak3m9"], &h.home());
+    assert_eq!(reveal.status.code(), Some(4), "{}", text(&reveal));
 }
 
 /// The debug log end to end: a real devtabd writes JSON Lines; `devtab log level` writes logging.toml with its

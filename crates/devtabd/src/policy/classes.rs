@@ -113,8 +113,15 @@ pub fn trust_needs(channel: Channel, raises: bool) -> Option<Need> {
 /// Whether a method of the given scope may be called for a project of the given class.
 pub fn method_allowed(scope: Scope, class: ProjectClass) -> bool {
     match scope {
-        // An open file's mode is checked by the dispatcher (`api::open_files`), not by a project's class.
-        Scope::Companion | Scope::AnyProject | Scope::File | Scope::EditFile => true,
+        // An open file's mode is checked by the dispatcher (`api::open_files`), not by a project's class; so is the
+        // terminal's position (`api::refused_by_terminal`): a terminal opens in a project of either class (D79).
+        Scope::Companion
+        | Scope::AnyProject
+        | Scope::File
+        | Scope::EditFile
+        | Scope::TerminalWatch
+        | Scope::TerminalInput
+        | Scope::TerminalSwitch => true,
         Scope::MineProject => class == ProjectClass::Mine,
     }
 }

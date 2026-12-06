@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-terminal-allow 1  "devtab-terminal-allow " 
+.SH NAME
+devtab\-terminal\-allow \- Allow the terminal: the extension\*(Aqs page can open shells on this computer and type into them as you
+.SH SYNOPSIS
+\fBdevtab terminal allow\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Allows the terminal in the extension\*(Aqs page: it can open shells on this computer, as you, and type into them — anything you could type in a terminal of your own, in any folder. The page also shows the sessions you start with devtab run. Only a process the system says is not sandboxed may allow it: where the system cannot tell, the companion refuses (exit code 3) and `devtab doctor` says why.
+.PP
+What changes on this machine: terminal.json in the companion\*(Aqs state folder (the position, when and who set it).
+.PP
+To undo: devtab terminal off (it also ends the sessions the page opened), or devtab terminal watch.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab terminal allow
+
+Exit codes: 0 allowed (or already allowed); 3 refused (a process whose sandboxing the system cannot tell); 4 the companion is not running.

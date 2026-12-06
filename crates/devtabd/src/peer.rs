@@ -4,7 +4,8 @@
 //!
 //! - the peer runs as this user (a guard against wrong permissions, not authentication);
 //! - the peer is not sandboxed, by its audit token (`sandbox_check_by_audit_token`, private API); when the system
-//!   cannot tell, the connection is allowed and `devtab doctor` reports that detection is unavailable;
+//!   cannot tell, the connection is allowed and `devtab doctor` reports that detection is unavailable — but such a
+//!   peer never reaches the terminal ([`terminal_allowed`]);
 //! - on `browser.sock` only: the peer's executable is the relay next to this supervisor; on `open.sock` only: the
 //!   peer's executable is the helper `devtab-open` (next to this supervisor, inside an assembled bundle there, or
 //!   inside a bundle `devtab integrate on` placed — of "Open With" or of links). In a signed build both checks
@@ -80,6 +81,12 @@ pub fn decide(
             sandboxed,
         }),
     }
+}
+
+/// Whether this peer may use the terminal: only one the system said is not sandboxed (S2). A peer whose sandboxing
+/// the system cannot tell may read and write projects as before, never reach a shell.
+pub fn terminal_allowed(sandboxed: Option<bool>) -> bool {
+    sandboxed == Some(false)
 }
 
 /// Checks the peer of an accepted connection against the executables its role accepts.
@@ -226,6 +233,13 @@ mod tests {
     fn undetectable_sandboxing_is_allowed_and_reported_as_unknown() {
         let peer = decide(Role::Admin, &cred(501), 501, None, None, &[]).unwrap();
         assert_eq!(peer.sandboxed, None);
+    }
+
+    #[test]
+    fn terminal_needs_a_known_peer() {
+        assert!(terminal_allowed(Some(false)));
+        assert!(!terminal_allowed(Some(true)));
+        assert!(!terminal_allowed(None));
     }
 
     #[test]

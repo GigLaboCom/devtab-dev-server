@@ -1,0 +1,18 @@
+[
+  {
+    "request": {
+      "id": 10,
+      "method": "terminal.input",
+      "params": {
+        "attachment": "a_<ID>",
+        "data": "bHMK"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 10,
+      "result": {},
+      "type": "result"
+    }
+  }
+]

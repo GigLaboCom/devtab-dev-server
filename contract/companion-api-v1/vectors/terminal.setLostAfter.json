@@ -1,0 +1,41 @@
+[
+  {
+    "request": {
+      "id": 5,
+      "method": "terminal.setLostAfter",
+      "params": {
+        "after": "8h"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "changed": true,
+        "lostAfterMs": 28800000
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 6,
+      "method": "terminal.setLostAfter",
+      "params": {
+        "after": "2h"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "after"
+        },
+        "message": "the value is not one the method takes"
+      },
+      "id": 6,
+      "type": "error"
+    }
+  }
+]

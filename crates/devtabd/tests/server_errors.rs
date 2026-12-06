@@ -122,7 +122,7 @@ fn a_command_over_the_limit_is_internal_and_a_server_that_answers_nothing_fails_
             && sup.project_state(PROJECT) == ProjectRunState::Open
     });
     let (tx, out) = mpsc::sync_channel(4096);
-    let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+    let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
     handle_frame(
         &sup,
         &conn,
@@ -192,7 +192,7 @@ fn a_page_connected_before_the_server_is_ready_is_told_server_restarted_once() {
     });
 
     let (tx, out) = mpsc::sync_channel(4096);
-    let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+    let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
     handle_frame(
         &sup,
         &conn,

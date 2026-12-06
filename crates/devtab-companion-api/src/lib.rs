@@ -15,8 +15,10 @@
 #![forbid(unsafe_code)]
 
 pub mod admin;
+pub mod base64;
 pub mod chunk;
 pub mod command;
+pub mod cursor;
 pub mod envelope;
 pub mod errors;
 pub mod events;
@@ -29,6 +31,7 @@ pub mod open;
 pub mod platform;
 pub mod schema;
 pub mod scratch;
+pub mod shell_marks;
 pub mod test_clock;
 
 /// The API version this companion speaks (`hello.api` lists what the extension speaks).

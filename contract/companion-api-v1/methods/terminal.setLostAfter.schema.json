@@ -1,0 +1,72 @@
+{
+  "method": "terminal.setLostAfter",
+  "params": {
+    "$defs": {
+      "LostAfter": {
+        "description": "After how long a session of the page without a view ends by itself: the companion's setting (`devtab terminal\nlost-after`, the menu bar, `terminal.setLostAfter`). The words are the request's, the file's and the journal's.",
+        "oneOf": [
+          {
+            "enum": [
+              "15m",
+              "1h",
+              "8h",
+              "1w"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "24h",
+            "description": "The default.",
+            "type": "string"
+          },
+          {
+            "const": "never",
+            "description": "Kept until someone ends it.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.setLostAfter` parameters.",
+    "properties": {
+      "after": {
+        "$ref": "#/$defs/LostAfter",
+        "description": "After how long a session of the page without a view ends: `15m`, `1h`, `8h`, `24h`, `1w` or `never`."
+      }
+    },
+    "required": [
+      "after"
+    ],
+    "title": "TerminalSetLostAfterParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.setLostAfter`.",
+    "properties": {
+      "changed": {
+        "description": "Whether this call changed it.",
+        "type": "boolean"
+      },
+      "lostAfterMs": {
+        "description": "The setting now, in milliseconds; null: never.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "changed"
+    ],
+    "title": "TerminalLostAfterSet",
+    "type": "object"
+  },
+  "scope": "terminal-switch",
+  "summary": "Sets after how long a session of the page without a view ends by itself (`15m` to `1w`, or `never`), the way `devtab terminal lost-after` does: kept in the companion's file, told as `terminal.changed`, journaled."
+}

@@ -150,6 +150,45 @@ pub struct Limits {
     pub max_scratch_language_label_chars: u64,
     /// Most file extensions of one language in `hello.languages` (a list with more is not kept).
     pub max_scratch_language_extensions: u64,
+    /// Most terminal sessions running at once, the page's and the person's together (`too-many-sessions` above it).
+    pub max_terminal_sessions: u64,
+    /// The output a terminal session keeps for an attachment, in bytes: the last ones (`terminal.attach` from an
+    /// older offset starts at the oldest kept, `truncated`).
+    pub terminal_ring_bytes: u64,
+    /// Most bytes of output in one `output` frame of `terminal.attach`, before base64.
+    pub terminal_frame_bytes: u64,
+    /// How far an attachment is sent ahead of what it acknowledged with `terminal.ack`, in bytes.
+    pub terminal_credit_bytes: u64,
+    /// Most bytes of one `terminal.input`, after base64 is decoded (`invalid-params` above it).
+    pub max_terminal_input_bytes: u64,
+    /// Most columns of a terminal session (`invalid-params` above it).
+    pub max_terminal_columns: u64,
+    /// Most rows of a terminal session (`invalid-params` above it).
+    pub max_terminal_rows: u64,
+    /// Most attachments of one terminal session at once (`too-many-sessions` above it).
+    pub max_terminal_viewers: u64,
+    /// Calls of `terminal.*` per second, for the whole supervisor (`rate-limited` above it). Counted apart from
+    /// `readsPerSecond`: acknowledgements and typing never eat the reads of projects.
+    pub terminal_calls_per_second: u64,
+    /// Longest text of `terminal.resolvePath` and `terminal.openPath`, in characters (`invalid-params` above it): a
+    /// longer text in a terminal's output is not a link.
+    pub max_terminal_path_chars: u64,
+    /// Calls of `terminal.resolvePath` per second, for the whole supervisor (`rate-limited` above it). Counted on top
+    /// of `terminalCallsPerSecond`: the page asks only when the pointer rests on a path with the gesture's key held.
+    pub terminal_resolves_per_second: u64,
+    /// Longest address of `terminal.openAddress`, in characters (`invalid-params` above it).
+    pub max_terminal_address_chars: u64,
+    /// Largest image `terminal.openPath` opens for the page and `terminal.readImage` reads, in bytes (`too-large`
+    /// above it): as many as the text of a file, the answer split into `chunk` frames of `maxFrameBytes`.
+    pub max_terminal_image_bytes: u64,
+    /// Longest title of a system notification a page asks for with `terminal.notify` (`text.title`), in characters
+    /// after the companion cleaned it (`invalid-params` above it).
+    pub max_terminal_notice_title_chars: u64,
+    /// Longest text of such a notification (`text.body`), in characters after cleaning (`invalid-params` above it).
+    pub max_terminal_notice_body_chars: u64,
+    /// System notifications one connection may ask for with `terminal.notify` in any minute (`rate-limited` above
+    /// it); one session's are at least ten seconds apart besides.
+    pub terminal_notices_per_minute: u64,
 }
 
 impl Default for Limits {
@@ -217,6 +256,22 @@ impl Default for Limits {
             max_scratch_languages: 200,
             max_scratch_language_label_chars: 64,
             max_scratch_language_extensions: 16,
+            max_terminal_sessions: 20,
+            terminal_ring_bytes: 4 * MIB,
+            terminal_frame_bytes: 64 * 1024,
+            terminal_credit_bytes: 256 * 1024,
+            max_terminal_input_bytes: 64 * 1024,
+            max_terminal_columns: 500,
+            max_terminal_rows: 300,
+            max_terminal_viewers: 8,
+            terminal_calls_per_second: 2000,
+            max_terminal_path_chars: 1024,
+            terminal_resolves_per_second: 20,
+            max_terminal_address_chars: 2048,
+            max_terminal_image_bytes: 5 * MIB,
+            max_terminal_notice_title_chars: 64,
+            max_terminal_notice_body_chars: 240,
+            terminal_notices_per_minute: 6,
         }
     }
 }

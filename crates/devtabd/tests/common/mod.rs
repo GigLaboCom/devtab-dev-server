@@ -536,7 +536,52 @@ pub struct Harness {
     pub out: Receiver<Vec<u8>>,
     /// The browser part's system: the harness's home and an empty applications folder, a launcher that records.
     pub browser: Arc<ScriptedBrowser>,
+    /// What a click in a terminal's output is handed to: records, opens nothing.
+    pub opener: Arc<RecordingOpener>,
     next: AtomicU64,
+}
+
+/// The system's file manager, default browser and default program for tests (`sys::Opener`): records what each was
+/// given and answers what the test set. Nothing is ever opened.
+#[derive(Default)]
+pub struct RecordingOpener {
+    /// `("reveal" | "address" | "file", the one argument)`, in order.
+    pub calls: Mutex<Vec<(&'static str, String)>>,
+    /// What every call answers; `None`: it opened.
+    pub fails: Mutex<Option<devtabd::sys::Unavailable>>,
+}
+
+impl RecordingOpener {
+    pub fn calls(&self) -> Vec<(&'static str, String)> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    pub fn fail_with(&self, why: Option<devtabd::sys::Unavailable>) {
+        *self.fails.lock().unwrap() = why;
+    }
+
+    fn record(
+        &self,
+        what: &'static str,
+        argument: String,
+    ) -> Result<(), devtabd::sys::Unavailable> {
+        self.calls.lock().unwrap().push((what, argument));
+        self.fails.lock().unwrap().map_or(Ok(()), Err)
+    }
+}
+
+impl devtabd::sys::Opener for RecordingOpener {
+    fn reveal(&self, path: &Path) -> Result<(), devtabd::sys::Unavailable> {
+        self.record("reveal", path.to_string_lossy().into_owned())
+    }
+
+    fn open_address(&self, url: &str) -> Result<(), devtabd::sys::Unavailable> {
+        self.record("address", url.to_owned())
+    }
+
+    fn open_file(&self, path: &Path) -> Result<(), devtabd::sys::Unavailable> {
+        self.record("file", path.to_string_lossy().into_owned())
+    }
 }
 
 /// What a scripted launch does: given the launch's number (from 1) and its arguments.
@@ -646,6 +691,15 @@ impl Harness {
 
     /// A harness whose configuration `change` adjusts (the rate limits and the disk floor out of the way first).
     pub fn with_config(label: &str, change: impl FnOnce(&mut Config)) -> Self {
+        Self::build(label, change, None)
+    }
+
+    /// A harness whose `browser.sock` accepts `relay` as the relay (the harness's own supervisor has none).
+    pub fn with_relay(label: &str, relay: PathBuf) -> Self {
+        Self::build(label, |_| {}, Some(relay))
+    }
+
+    fn build(label: &str, change: impl FnOnce(&mut Config), relay: Option<PathBuf>) -> Self {
         let dir = TempDir::new(label);
         let root = fixture(dir.path());
         let home = dir.path().join("home");
@@ -656,6 +710,8 @@ impl Harness {
         config.limits.reads_per_second = 1_000_000;
         config.limits.completions_per_second = 1_000_000;
         config.limits.writes_per_second = 1_000_000;
+        config.limits.terminal_calls_per_second = 1_000_000;
+        config.limits.terminal_resolves_per_second = 1_000_000;
         // Tests do not depend on the machine's free space; `disk-low` has its own test.
         config.limits.disk_floor_bytes = 0;
         config.projects.push(ProjectEntry {
@@ -670,7 +726,7 @@ impl Harness {
         let server = FakeServer::new();
         let clock = Arc::new(ManualClock::at(1_000_000));
         let dyn_clock: Arc<dyn Clock> = clock.clone();
-        let sup = Supervisor::new(layout, config, server.clone(), dyn_clock, None);
+        let sup = Supervisor::new(layout, config, server.clone(), dyn_clock, relay);
         // Never the machine's browsers: the harness's home and an applications folder of its own.
         let apps = dir.path().join("Applications");
         std::fs::create_dir_all(&apps).unwrap();
@@ -688,8 +744,10 @@ impl Harness {
             fail: std::sync::atomic::AtomicBool::new(false),
         });
         sup.set_browser_system(browser.clone());
+        let opener = Arc::new(RecordingOpener::default());
+        sup.set_opener(opener.clone());
         let (tx, out) = mpsc::sync_channel(1024);
-        let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
         let h = Self {
             dir,
             root,
@@ -699,6 +757,7 @@ impl Harness {
             conn,
             out,
             browser,
+            opener,
             next: AtomicU64::new(1),
         };
         let flow = h.send(json!({"type": "hello", "extension": "test", "api": [1]}));
@@ -771,6 +830,7 @@ impl Harness {
             &request,
             &devtabd::admin::AdminCaller {
                 cwd: cwd.map(Path::to_path_buf),
+                sandboxed: Some(false),
             },
             confirmer,
         )
@@ -795,6 +855,23 @@ impl Harness {
     /// The home folder of the harness's supervisor.
     pub fn home(&self) -> PathBuf {
         self.dir.path().join("home")
+    }
+
+    /// The terminal's sessions on the stand-in PTY: no program ever starts. Their shell is `/bin/sh` (on Windows the
+    /// system's), their home the harness's; only the shell's name is used: the stand-in runs nothing.
+    pub fn fake_terminals(&self) -> Arc<devtabd::terminal::pty::FakePtyHost> {
+        let host = devtabd::terminal::pty::FakePtyHost::new();
+        self.sup.terminals.set_pty_host(host.clone());
+        self.sup
+            .terminals
+            .set_launch(devtabd::terminal::shell::Launch {
+                vars: vec![
+                    ("HOME".into(), self.home().into_os_string()),
+                    ("USERPROFILE".into(), self.home().into_os_string()),
+                    ("SHELL".into(), "/bin/sh".into()),
+                ],
+            });
+        host
     }
 
     /// A folder as the companion's commands for a terminal write it, written here on its own: on unix `~/…` under
@@ -1053,8 +1130,28 @@ impl Harness {
 
     /// The same, with its own `hello` frame.
     pub fn page_with(&self, id: u64, origin: Option<&str>, hello: Value) -> Page {
+        self.page_of(id, origin, hello, Some(false))
+    }
+
+    /// A page whose relay the system judged `sandboxed` (`None`: the system cannot tell).
+    pub fn page_with_peer(&self, id: u64, sandboxed: Option<bool>) -> Page {
+        self.page_of(
+            id,
+            None,
+            json!({"type": "hello", "extension": "test", "api": [1]}),
+            sandboxed,
+        )
+    }
+
+    fn page_of(
+        &self,
+        id: u64,
+        origin: Option<&str>,
+        hello: Value,
+        sandboxed: Option<bool>,
+    ) -> Page {
         let (tx, out) = mpsc::sync_channel(1024);
-        let conn = Arc::new(Conn::new(id, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(id, tx, 900 * 1024, sandboxed));
         if let Some(origin) = origin {
             let relay = json!({"type": "relay", "origin": origin}).to_string();
             assert_eq!(
@@ -1111,6 +1208,11 @@ impl Page {
     pub fn recv(&self) -> ServerFrame {
         let bytes = self.out.recv_timeout(PATIENCE).expect("a frame");
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// The next frame as it was sent.
+    pub fn recv_raw(&self) -> Vec<u8> {
+        self.out.recv_timeout(PATIENCE).expect("a frame")
     }
 
     /// One call's final frame; events that came meanwhile are dropped.
@@ -1389,4 +1491,63 @@ pub fn hostile(dir: &Path, root: &Path, marks: &Path) {
         root,
         &["update-ref", "refs/remotes/origin/main", parent.trim()],
     );
+}
+
+/// A PNG of `width` × `height` RGBA pixels made here (nothing read from outside the test): each pixel `[x, y, seed,
+/// 255]`, the image data in stored (uncompressed) deflate blocks, every checksum right.
+pub fn png(width: u32, height: u32, seed: u8) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+        out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(data);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for y in 0..height {
+        raw.push(0); // no filter
+        for x in 0..width {
+            let low = |n: u32| n.to_le_bytes()[0];
+            raw.extend_from_slice(&[low(x), low(y), seed, 255]);
+        }
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let mut pieces = raw.chunks(65_535).peekable();
+    while let Some(piece) = pieces.next() {
+        zlib.push(u8::from(pieces.peek().is_none()));
+        let len = u16::try_from(piece.len()).unwrap();
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(piece);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = Vec::new();
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]); // 8 bits, RGBA, deflate, adaptive filters, no interlace
+    chunk(&mut out, *b"IHDR", &header);
+    chunk(&mut out, *b"IDAT", &zlib);
+    chunk(&mut out, *b"IEND", &[]);
+    out
 }

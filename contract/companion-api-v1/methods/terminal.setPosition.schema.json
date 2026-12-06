@@ -1,0 +1,98 @@
+{
+  "method": "terminal.setPosition",
+  "params": {
+    "$defs": {
+      "TerminalPosition": {
+        "description": "The terminal's position: the one setting that guards it. The order is the width of the rights:\n`Off < Watch < Allow`; a move to a wider one is a raise.",
+        "oneOf": [
+          {
+            "const": "off",
+            "description": "No terminal.",
+            "type": "string"
+          },
+          {
+            "const": "watch",
+            "description": "Watch only: the page shows the sessions the person started in a terminal of their own, and types nothing.",
+            "type": "string"
+          },
+          {
+            "const": "allow",
+            "description": "The page opens shells and types into them.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.setPosition` parameters.",
+    "properties": {
+      "position": {
+        "$ref": "#/$defs/TerminalPosition"
+      }
+    },
+    "required": [
+      "position"
+    ],
+    "title": "TerminalSetPositionParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "TerminalPosition": {
+        "description": "The terminal's position: the one setting that guards it. The order is the width of the rights:\n`Off < Watch < Allow`; a move to a wider one is a raise.",
+        "oneOf": [
+          {
+            "const": "off",
+            "description": "No terminal.",
+            "type": "string"
+          },
+          {
+            "const": "watch",
+            "description": "Watch only: the page shows the sessions the person started in a terminal of their own, and types nothing.",
+            "type": "string"
+          },
+          {
+            "const": "allow",
+            "description": "The page opens shells and types into them.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.setPosition`.",
+    "properties": {
+      "changed": {
+        "description": "Whether this call moved it.",
+        "type": "boolean"
+      },
+      "ended": {
+        "description": "Sessions the move ended (`off` ends the page's sessions).",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "position": {
+        "$ref": "#/$defs/TerminalPosition"
+      },
+      "positionSinceMs": {
+        "description": "When it was set, in milliseconds since the epoch.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "position",
+      "positionSinceMs",
+      "changed",
+      "ended"
+    ],
+    "title": "TerminalPositionSet",
+    "type": "object"
+  },
+  "scope": "terminal-switch",
+  "summary": "Sets the terminal's position (`off`, `watch`, `allow`) the way `devtab terminal` does: kept in the companion's file, told as `terminal.changed`, journaled; `off` ends the page's sessions."
+}

@@ -1,5 +1,6 @@
 //! Open files: one file outside the added projects that a person opened (`devtab open`, or "Open With" through
-//! the helper on `open.sock`), or that a link named and the person confirmed (read-only, `crate::links`). The
+//! the helper on `open.sock`), that a link named and the person confirmed (read-only, `crate::links`), or that the
+//! person clicked in the output of a terminal of the page (read-only, `terminal.openPath`). The
 //! supervisor keeps the list (`open-files.json`, 0600), the openings waiting for a page (tokens, in
 //! memory) and writes the files itself — never the server, which is not opened on the file's folder. For an open
 //! file nothing else is touched: no git, no hook, no listing of its folder, no other file read (not even an
@@ -16,7 +17,7 @@
 //! only for a page that claims scratches (`page.activity.opens`): it waits five seconds for that page's claim and is
 //! taken back then; without such a page the browser is started on the scratch's address (`Supervisor::show_scratch`).
 
-use crate::policy::places::{self, Decision, Entry, Facts, PlaceRules};
+use crate::policy::places::{self, Decision, Entry, Facts, Place, PlaceRules};
 use crate::state::{Supervisor, lock};
 use devtab_companion_api::admin::Opened;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -161,6 +162,20 @@ struct State {
     opens: VecDeque<u64>,
     /// The same for links, counted apart: a page that sends links in a loop does not hold up a person's openings.
     link_opens: VecDeque<u64>,
+    /// The same for what the person clicked in a terminal's output (`terminal.openPath`, `terminal.openAddress`),
+    /// counted apart from both.
+    page_opens: VecDeque<u64>,
+}
+
+/// Whose openings an opening counts with against `limits.opensPerTenSeconds`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counted {
+    /// A person's: `devtab open`, "Open With".
+    Person,
+    /// A link's (`devtab://`).
+    Link,
+    /// A click in a terminal's output, asked by the page (`terminal.openPath`, `terminal.openAddress`).
+    TerminalPage,
 }
 
 /// The open files and the openings waiting for a page.
@@ -470,6 +485,7 @@ pub fn via_name(via: OpenedVia) -> &'static str {
         OpenedVia::OpenWith => "open-with",
         OpenedVia::Terminal => "terminal",
         OpenedVia::Link => "link",
+        OpenedVia::TerminalPage => "terminal-page",
     }
 }
 
@@ -659,7 +675,7 @@ impl Supervisor {
         }
         let now = self.clock.now_ms();
         self.prune_open_files();
-        self.room_for_an_opening(now, false)?;
+        self.room_for_an_opening(now, Counted::Person, true)?;
         let display = self.display(&canonical);
         if let Some((project, rel)) = self.project_holding(&canonical)? {
             return self.open_project_file(project, rel, display, (line, column), via, ready, now);
@@ -807,17 +823,23 @@ impl Supervisor {
         })
     }
 
-    /// Refuses an opening above `limits.opensPerTenSeconds` (counted apart for links) or `limits.maxPendingOpens`
-    /// (all openings together).
-    pub(crate) fn room_for_an_opening(&self, now: u64, link: bool) -> Result<(), ErrorBody> {
+    /// Refuses an opening above `limits.opensPerTenSeconds` (counted apart for a person's, the links' and the
+    /// terminal's clicks) or, for one that waits for a page (`waits`), above `limits.maxPendingOpens` (all openings
+    /// together).
+    pub(crate) fn room_for_an_opening(
+        &self,
+        now: u64,
+        counted: Counted,
+        waits: bool,
+    ) -> Result<(), ErrorBody> {
         let per = usize::try_from(self.limits.opens_per_ten_seconds).unwrap_or(5);
         let max_pending = usize::try_from(self.limits.max_pending_opens).unwrap_or(8);
         let token_ms = self.limits.open_token_ms;
         self.open_files.with(|s| {
-            let opens = if link {
-                &mut s.link_opens
-            } else {
-                &mut s.opens
+            let opens = match counted {
+                Counted::Person => &mut s.opens,
+                Counted::Link => &mut s.link_opens,
+                Counted::TerminalPage => &mut s.page_opens,
             };
             while opens.front().is_some_and(|t| now.saturating_sub(*t) >= 10_000) {
                 opens.pop_front();
@@ -831,20 +853,73 @@ impl Supervisor {
                 .with_data(json!({"retryAfterMs": wait.max(1)})));
             }
             OpenFiles::prune_pending(s, now, token_ms);
-            if s.pending.len() >= max_pending {
+            if waits && s.pending.len() >= max_pending {
                 return Err(refused(
                     ErrorCode::RateLimited,
                     "too many openings already wait for the DevTab.Dev page; open the page, or wait two minutes",
                 )
                 .with_data(json!({"retryAfterMs": 1000})));
             }
-            if link {
-                s.link_opens.push_back(now);
-            } else {
-                s.opens.push_back(now);
+            match counted {
+                Counted::Person => s.opens.push_back(now),
+                Counted::Link => s.link_opens.push_back(now),
+                Counted::TerminalPage => s.page_opens.push_back(now),
             }
             Ok(())
         })
+    }
+
+    /// An opening the page asked for from a terminal's output (`terminal.openPath`): it waits for a page of the
+    /// extension `origin` names, bound to it from the start — no `open.requested`, no browser started (the page that
+    /// asked opens its own tab on the token). Counted with the terminal's clicks against `limits.opensPerTenSeconds`
+    /// and among the openings waiting (`limits.maxPendingOpens`), before `target` is made: a refused opening adds
+    /// nothing to the open files. Not claimed within `limits.openTokenMs`, it goes. A connection whose origin the
+    /// relay did not name gets none (`not-found`): nothing could claim it. Lines and columns from 0. The token.
+    pub fn open_for_page(
+        &self,
+        target: impl FnOnce() -> Result<Target, ErrorBody>,
+        line: Option<u32>,
+        column: Option<u32>,
+        origin: Option<&str>,
+    ) -> Result<String, ErrorBody> {
+        let Some(origin) = origin else {
+            return Err(refused(
+                ErrorCode::NotFound,
+                "the relay did not name this page's extension, so nothing can be opened for it",
+            ));
+        };
+        let now = self.clock.now_ms();
+        self.room_for_an_opening(now, Counted::TerminalPage, true)?;
+        let target = target()?;
+        let token = random_hex(16).map_err(|_| crate::api::internal())?;
+        self.open_files.with(|s| {
+            s.pending.push(Pending {
+                token: token.clone(),
+                target,
+                created_ms: now,
+                origin: Some(origin.to_owned()),
+                line,
+                column,
+            });
+        });
+        Ok(token)
+    }
+
+    /// The place of a file an opening not by the person names (a link, a click in a terminal's output), by the
+    /// path it was given and its canonical path (`policy::places`): a secret place or a file that runs by itself is
+    /// never opened that way.
+    pub(crate) fn place_for_page(&self, canonical: &Path, given: &Path) -> Place {
+        let home = devtab_companion_api::platform::canonicalize(&self.layout.home)
+            .unwrap_or(self.layout.home.clone());
+        let state = devtab_companion_api::platform::canonicalize(&self.layout.root)
+            .unwrap_or(self.layout.root.clone());
+        let secrets = self.secret_names();
+        let rules = PlaceRules {
+            home: &home,
+            state: &state,
+            secrets: &secrets,
+        };
+        places::place_of(canonical, given, &rules)
     }
 
     /// The added project whose root holds `canonical` (the deepest one) and the path inside it; a file under `.git`

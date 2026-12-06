@@ -7,9 +7,9 @@
 | `crates/devtab-companion-api` | the browser API's types, framing, chunking, the contract and `docs/api.md` generator (`--bin schema`) |
 | `crates/devtab-server-client` | the client of `openidea-server`: JSON-RPC over a channel, the command enum, handshake, pin (version, protocol, commit), what the server is given (`setup`: its environment, its settings), a server process for the tests (`stdio`) |
 | `crates/devtab-server` | the server inside the companion: OpenIDEA's `ide-host` at the pinned commit, started by the companion's own code on a thread and a runtime of its own over an in-memory channel (`start`, `serve`); `devtab-server-stdio`, a development helper never packaged, runs the same start-up over stdio for the tests; the golden answers and the EditorConfig probe (`tests/`) |
-| `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server inside it (`src/server.rs`), its own git (`src/git/`), the environment of git and the one it was started with (`src/env/`), journal, its debug log (`src/logging.rs`) |
+| `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server inside it (`src/server.rs`), its own git (`src/git/`), the environment of git and the one it was started with (`src/env/`), the terminal's sessions (`src/terminal/`: the PTY seam, the shell and its environment, the ring of output, coalescing, credits and limits, the shell's marks, the notifications), journal, its debug log (`src/logging.rs`) |
 | `crates/devtab-host` | the Native Messaging relay |
-| `crates/devtab-cli` | `devtab` (help texts in `src/help/`); started by its second name `devtab-git`, the server's git (`src/server_git.rs`) |
+| `crates/devtab-cli` | `devtab` (help texts in `src/help/`); `devtab run` (`src/program.rs`, its mirror `src/mirror.rs`, the person's terminal `src/tty/`); started by its second name `devtab-git`, the server's git (`src/server_git.rs`) |
 | `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
 | `crates/devtab-log` | the logs, the same on every system: `logging.toml` (read leniently, written with its comments kept), filter directives, the record (JSON Lines or text), the cleaning of values, the rotating files with a budget, the one `tracing` subscriber of `devtabd` (reloadable), reading the logs for `devtab log`; the caller opens the files (0600 through `devtabd`'s `dirs`) |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
@@ -31,7 +31,11 @@ sits behind one boundary, with one implementation per system:
   never find or start the machine's own browser. A browser that is not running is started through Launch Services
   (`open -a … --args`, D68) only by a release build; a debug build starts the executable directly unless
   `DEVTAB_OPENER` names a stand-in for `open` (`<program> -a <bundle> --args <arguments>`; the end-to-end test of
-  "Open With" uses one that starts the fake browser's executable with the arguments after `--args`). The registration of "Open With" and of links goes through
+  "Open With" uses one that starts the fake browser's executable with the arguments after `--args`). What a click in
+  a terminal's output is handed to (`sys::reveal`, `sys::open_address`, `sys::open_file`: the file manager, the
+  default browser, the default program) is the seam `sys::Opener`, which the tests set to a recording one; a debug
+  build starts the program `DEVTAB_REVEALER`, `DEVTAB_URL_OPENER` or `DEVTAB_FILE_OPENER` names (an absolute path,
+  given the one argument) instead of `open`, `xdg-open`, `explorer.exe` or `ShellExecuteW`. The registration of "Open With" and of links goes through
   `sys::Registrar` (Launch Services in `macos.rs`); a debug build never uses it: it registers nothing unless
   `DEVTAB_REGISTRAR` names a stand-in program (`<program> register|unregister|known <bundle>`; for `known` exit 0
   yes, 1 no; `<program> handlers devtab` prints the bundle identifiers claiming the scheme, one a line), and the tests
@@ -362,9 +366,11 @@ it happened within some time, and it moves a clock instead of waiting for time t
   claim, the time limits of git, hooks and the login shell. A supervisor built in a test runs on a `ManualClock`
   that moves only when the test says;
 - the tests that run the real programs (the probe's isolated companion, `crates/devtabd/tests/e2e_*.rs`, the relay's
-  tests) give a debug build a clock in a file, `DEVTAB_TEST_CLOCK` (`devtab_companion_api::test_clock`: a still time,
-  or the system clock ahead by some milliseconds); a release build never reads it. The server's panic on purpose
-  (`DEVTAB_TEST_PANIC_MS`) is timed on that clock;
+  tests, `devtab run`'s) give a debug build a clock in a file, `DEVTAB_TEST_CLOCK` (`devtab_companion_api::test_clock`:
+  a still time, or the system clock ahead by some milliseconds); a release build never reads it. The server's panic on
+  purpose (`DEVTAB_TEST_PANIC_MS`) is timed on that clock, and so are `devtab run`'s waits after the program's end
+  for its output and for the copy to reach the companion: on a still clock they end only when the program's terminal
+  closed and the end was sent;
 - a wait for something that must come polls for it with a guard only against a hang, `PATIENCE` (120 s: the
   tests' `common` modules, the probe's `port::PATIENCE`), never a shorter one;
 - what the server does in the background is waited for by its own word, not by the moment of asking: it indexes an
@@ -437,6 +443,13 @@ it happened within some time, and it moves a clock instead of waiting for time t
   (`DEVTAB_UPDATE_SNAPSHOTS=1` writes them).
 - `crates/devtab-cli/tests/cli.rs` — `devtab` against a temporary `HOME`, a stand-in `launchctl` and a stand-in
   login shell.
+- `crates/devtab-cli/tests/run_program.rs` — `devtab run` with `sh -c` and `printf`/`head` only: without a companion,
+  and against a stand-in supervisor that records the mirror's frames or reads none of them.
+- `crates/devtabd/tests/terminal_mirror.rs` — the mirror of `devtab run` on a socket pair: who may open one, the frames
+  that feed a person's session, a gap, the terminal turned off, a bad frame.
+- `crates/devtabd/tests/terminal_lost.rs` — sessions without a view on the stand-in PTY and the manual clock, wall and
+  awake (`ManualClock::advance_asleep` moves only the wall): the clock from the last view, the setting from `devtab`,
+  the menu bar and the page, the lease of a connection's attachments, the limit, the fields and the journal.
 - `crates/devtabd/tests/open_with.rs` — `open.sock` on a socket pair (the one request and each refusal, the mode by
   place, `via` and the journal, the page told, the browser started), and `devtab integrate on|off|status` of both
   entries on fake roots with a scripted registrar (what is copied, which call is made, `off` undoes exactly `on`, in

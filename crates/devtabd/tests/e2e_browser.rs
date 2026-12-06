@@ -1,6 +1,7 @@
 //! The real path, end to end: a client speaking Chrome's framing to the relay `devtab-host`, the relay to
 //! `devtabd`, `devtabd` to the server inside it on the fixture. Who may connect (S2), the connection limit (S16), the
-//! empty trust list, and a server that fails: `devtabd` ends (D51) and the page is told.
+//! empty trust list, a server that fails: `devtabd` ends (D51) and the page is told; and the terminal: a shell the
+//! page opens, types into and ends.
 
 // Unix only for now: its stand-in browsers and login shell are shell scripts, which Windows does not start.
 #![cfg(unix)]
@@ -244,11 +245,17 @@ impl Port {
         self.recv().unwrap().1
     }
 
-    /// A call's final frame, the size of the largest frame on the way, and the events seen.
-    fn call(&mut self, method: &str, params: Value) -> (ServerFrame, usize) {
+    /// Sends a call and returns its id, without waiting for the answer.
+    fn send_call(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next;
         self.next += 1;
         self.send(&json!({"type": "call", "id": id, "method": method, "params": params}));
+        id
+    }
+
+    /// A call's final frame, the size of the largest frame on the way, and the events seen.
+    fn call(&mut self, method: &str, params: Value) -> (ServerFrame, usize) {
+        let id = self.send_call(method, params);
         let mut largest = 0;
         let mut chunks = String::new();
         loop {
@@ -940,6 +947,103 @@ fn the_line_ends_of_new_files_reach_the_server_and_change_from_the_next_start() 
             .unwrap()
             .contains("line_separator"),
         "the default is not written"
+    );
+    c.stop();
+}
+
+/// The terminal through the real path: the position raised on `admin.sock` of the same home (`devtab terminal
+/// allow`), then through the relay a shell opened in the home folder, attached to, typed into, its output read in
+/// the stream, ended — the stream ends with `ended`; once the position is `off`, an open is refused. The shell is the
+/// one the start environment names (`SHELL=/bin/sh`), in the test's home: no file of the person's is read.
+#[test]
+fn terminal_through_the_relay() {
+    if bin("devtab-host").is_none() || bin("devtab").is_none() {
+        return;
+    }
+    let c = Companion::start_with("e2e-terminal", &[("SHELL", "/bin/sh")]);
+    let (code, out) = c.devtab(&["terminal", "allow"], &c.home);
+    assert_eq!(code, 0, "{out}");
+    let mut port = Port::open(&c.home, ORIGIN);
+    assert!(matches!(port.hello(), ServerFrame::Welcome(_)));
+    // A guard against a hang only: should no frame come, the relay ends and the read below fails.
+    let (done, guard) = std::sync::mpsc::channel::<()>();
+    let relay = port.child.id().to_string();
+    std::thread::spawn(move || {
+        if guard.recv_timeout(common::PATIENCE).is_err() {
+            let _ = Command::new("kill").arg(&relay).status();
+        }
+    });
+
+    let open = json!({"columns": 80, "rows": 24, "start": {"kind": "home"}});
+    let opened = result(port.call("terminal.open", open.clone()).0);
+    assert_eq!(opened["title"], "sh", "{opened}");
+    let session = opened["session"].as_str().unwrap().to_owned();
+
+    // The stream and the calls on its way answer on the same connection, frame by frame.
+    let attach = port.send_call("terminal.attach", json!({"session": session}));
+    let mut input = None;
+    let mut typed = false;
+    let mut output = Vec::new();
+    // The terminal echoes the line typed (one `ok`), maybe before the shell's first prompt; the shell answers another.
+    let said_ok = |output: &[u8]| String::from_utf8_lossy(output).matches("ok").count() >= 2;
+    while !(typed && said_ok(&output)) {
+        match port.recv().expect("a frame").1 {
+            ServerFrame::Stream { id, data, .. } if id == attach => match data["kind"].as_str() {
+                Some("start") => {
+                    assert_eq!(data["input"], true, "{data}");
+                    let attachment = data["attachment"].as_str().unwrap();
+                    let bytes = devtab_companion_api::base64::encode(b"echo ok\r");
+                    input = Some(port.send_call(
+                        "terminal.input",
+                        json!({"attachment": attachment, "data": bytes}),
+                    ));
+                }
+                Some("output") => output.extend(
+                    devtab_companion_api::base64::decode(data["data"].as_str().unwrap()).unwrap(),
+                ),
+                _ => {}
+            },
+            ServerFrame::Result { id, .. } if Some(id) == input => typed = true,
+            frame @ (ServerFrame::Result { .. } | ServerFrame::Error { .. }) => {
+                panic!(
+                    "{frame:?}; the output: {:?}",
+                    String::from_utf8_lossy(&output)
+                )
+            }
+            _ => {}
+        }
+    }
+
+    // The end: its answer, and the stream's result.
+    let end = port.send_call("terminal.end", json!({"session": session}));
+    let (mut ended, mut reason) = (None, None);
+    while ended.is_none() || reason.is_none() {
+        match port.recv().expect("a frame").1 {
+            ServerFrame::Result { id, result } if id == end => ended = Some(result),
+            ServerFrame::Result { id, result } if id == attach => reason = Some(result),
+            frame @ (ServerFrame::Result { .. } | ServerFrame::Error { .. }) => panic!("{frame:?}"),
+            _ => {}
+        }
+    }
+    assert_eq!(ended.unwrap(), json!({"ended": true}));
+    assert_eq!(reason.unwrap()["reason"], "ended");
+
+    // `off`: no shell any more.
+    let (code, out) = c.devtab(&["terminal", "off"], &c.home);
+    assert_eq!(code, 0, "{out}");
+    let (frame, _) = port.call("terminal.open", open);
+    assert!(
+        matches!(&frame, ServerFrame::Error { error, .. }
+            if error.code == ErrorCode::TerminalNotAllowed
+                && error.data.as_ref().is_some_and(|d| d["position"] == "off")),
+        "{frame:?}"
+    );
+    let _ = done.send(());
+    assert_eq!(port.close(), 0);
+    let journal = c.devtab(&["journal", "--lines", "500"], &c.home).1;
+    assert!(
+        !journal.contains("echo ok"),
+        "what was typed is never journaled"
     );
     c.stop();
 }

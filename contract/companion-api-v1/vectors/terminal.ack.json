@@ -1,0 +1,18 @@
+[
+  {
+    "request": {
+      "id": 9,
+      "method": "terminal.ack",
+      "params": {
+        "attachment": "a_<ID>",
+        "bytes": 2
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 9,
+      "result": {},
+      "type": "result"
+    }
+  }
+]

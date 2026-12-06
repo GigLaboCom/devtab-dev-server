@@ -63,7 +63,7 @@
     {
       "code": "too-large",
       "data": "{size, limit}",
-      "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines).",
+      "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines; an image from a terminal above `limits.maxTerminalImageBytes`).",
       "since": "read"
     },
     {
@@ -323,6 +323,66 @@
       "data": "{reason}",
       "description": "The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again.",
       "since": "graph"
+    },
+    {
+      "code": "terminal-not-allowed",
+      "data": "{position, needs}",
+      "description": "The terminal's position on this computer does not allow the call: `position` is the current one, `needs` the least it takes (`devtab terminal`).",
+      "since": "terminal"
+    },
+    {
+      "code": "terminal-unsafe-peer",
+      "data": "—",
+      "description": "The companion cannot tell that the caller is not sandboxed, so no terminal method is open to it (`devtab doctor`).",
+      "since": "terminal"
+    },
+    {
+      "code": "session-gone",
+      "data": "{session} or {attachment}",
+      "description": "No such terminal session or attachment: it ended, was dropped, or the companion restarted.",
+      "since": "terminal"
+    },
+    {
+      "code": "session-read-only",
+      "data": "{session}",
+      "description": "The session was started in a terminal with `devtab run`: the page may watch it, not type into, resize or end it.",
+      "since": "terminal"
+    },
+    {
+      "code": "too-many-sessions",
+      "data": "{limit, withoutView}",
+      "description": "As many terminal sessions (or views of one session) as the companion allows are open. For sessions, `withoutView` counts the running sessions of the page with no view among them (they count too, and none is ended to make room); for views of one session it is absent.",
+      "since": "terminal"
+    },
+    {
+      "code": "pty-failed",
+      "data": "{reason}",
+      "description": "The pseudo-terminal could not be opened (`open`) or the shell could not start (`spawn`).",
+      "since": "terminal"
+    },
+    {
+      "code": "reveal-unavailable",
+      "data": "{reason}",
+      "description": "`terminal.openPath` could not show the path in the system's file manager: `reason` is `no-file-manager` (none found: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).",
+      "since": "terminal"
+    },
+    {
+      "code": "browser-unavailable",
+      "data": "{reason}",
+      "description": "`terminal.openAddress` could not open the address in the system's default browser: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).",
+      "since": "terminal"
+    },
+    {
+      "code": "open-unavailable",
+      "data": "{reason}",
+      "description": "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type: on Windows, and on Linux when `xdg-open` has no way to open it) or `failed` (it did not start, or said it failed).",
+      "since": "terminal"
+    },
+    {
+      "code": "unsupported-image",
+      "data": "{format}",
+      "description": "An image from a terminal that Chrome does not show, by its first bytes (`format` is `heic` or `tiff`), or, for `terminal.readImage`, a file that is no longer an image the page shows (`format` is then `other` when it is neither).",
+      "since": "terminal"
     },
     {
       "code": "internal",

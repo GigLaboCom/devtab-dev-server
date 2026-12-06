@@ -1,0 +1,19 @@
+[
+  {
+    "request": {
+      "id": 16,
+      "method": "terminal.end",
+      "params": {
+        "session": "t_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 16,
+      "result": {
+        "ended": true
+      },
+      "type": "result"
+    }
+  }
+]

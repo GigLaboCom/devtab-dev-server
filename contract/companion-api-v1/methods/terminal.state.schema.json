@@ -1,0 +1,198 @@
+{
+  "method": "terminal.state",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "No parameters.",
+    "title": "NoParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "SessionOrigin": {
+        "description": "Whose a session is.",
+        "oneOf": [
+          {
+            "const": "page",
+            "description": "A shell the page opened (`terminal.open`).",
+            "type": "string"
+          },
+          {
+            "const": "person",
+            "description": "A program the person started in a terminal of their own with `devtab run`: watched, never typed into.",
+            "type": "string"
+          }
+        ]
+      },
+      "SessionState": {
+        "description": "Whether a session's program still runs.",
+        "enum": [
+          "running",
+          "exited"
+        ],
+        "type": "string"
+      },
+      "TerminalPosition": {
+        "description": "The terminal's position: the one setting that guards it. The order is the width of the rights:\n`Off < Watch < Allow`; a move to a wider one is a raise.",
+        "oneOf": [
+          {
+            "const": "off",
+            "description": "No terminal.",
+            "type": "string"
+          },
+          {
+            "const": "watch",
+            "description": "Watch only: the page shows the sessions the person started in a terminal of their own, and types nothing.",
+            "type": "string"
+          },
+          {
+            "const": "allow",
+            "description": "The page opens shells and types into them.",
+            "type": "string"
+          }
+        ]
+      },
+      "TerminalSession": {
+        "additionalProperties": false,
+        "description": "One session of `terminal.state`: no path, no argument.",
+        "properties": {
+          "busy": {
+            "description": "A program other than the shell is in front (always false for a person's session).",
+            "type": "boolean"
+          },
+          "code": {
+            "description": "The exit code, once the program exited with one: 0–255 on macOS and Linux; on Windows the process's exit code\nas the system gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786).",
+            "format": "int64",
+            "maximum": 4294967295,
+            "minimum": -2147483648,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "columns": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "end": {
+            "description": "The offset of the output's end: how many bytes the program wrote.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "endsAtMs": {
+            "description": "When it ends by `lostAfterMs`, at the earliest (the companion looks once a minute, and only once it was awake\nfive minutes since the last view left); null while it has a view, with `lostAfterMs` null, for the person's\nsessions and exited ones.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "origin": {
+            "$ref": "#/$defs/SessionOrigin"
+          },
+          "rows": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session": {
+            "description": "`t_` and 10 base32 characters.",
+            "pattern": "^t_[a-z2-7]{10}$",
+            "type": "string"
+          },
+          "startedMs": {
+            "description": "When it started, in milliseconds since the epoch, by the companion's clock.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/$defs/SessionState"
+          },
+          "title": {
+            "description": "The name of the program in front (its file's name, at most 64 characters); for a person's session the title\n`devtab run` gave, or its program's name.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "viewers": {
+            "description": "Attachments now.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "withoutViewSinceMs": {
+            "description": "Since when a running session of the page has had no view (no attachment), in milliseconds since the epoch by\nthe companion's clock; null while it has one, and for the person's sessions and exited ones.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "session",
+          "origin",
+          "state",
+          "title",
+          "columns",
+          "rows",
+          "startedMs",
+          "viewers",
+          "busy",
+          "end"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.state`: the position and the sessions.",
+    "properties": {
+      "lostAfterMs": {
+        "description": "After how long a session of the page without a view ends by itself, in milliseconds (`terminal.setLostAfter`,\n`devtab terminal lost-after`); null: never.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "peerKnown": {
+        "description": "The system said the caller is not sandboxed. Without that, every other terminal method answers\n`terminal-unsafe-peer`.",
+        "type": "boolean"
+      },
+      "position": {
+        "$ref": "#/$defs/TerminalPosition"
+      },
+      "positionSinceMs": {
+        "description": "When the position was set, in milliseconds since the epoch; 0 for the default.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "sessions": {
+        "description": "Every session, by `startedMs`, then by id; empty when the position is `off` or `peerKnown` is false.",
+        "items": {
+          "$ref": "#/$defs/TerminalSession"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "position",
+      "positionSinceMs",
+      "peerKnown",
+      "sessions"
+    ],
+    "title": "TerminalState",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "The terminal's position, whether the companion knows the caller is not sandboxed, and every session of both origins (none when the position is `off` or the caller's sandboxing is unknown)."
+}

@@ -1,0 +1,19 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-terminal-status 1  "devtab-terminal-status " 
+.SH NAME
+devtab\-terminal\-status \- Print the terminal\*(Aqs position, since when, who set it last, and its sessions
+.SH SYNOPSIS
+\fBdevtab terminal status\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints the position — off, watch only or allowed — since when and who set it last: here (`devtab terminal`), from the menu bar, or by the extension\*(Aqs page; `off (the default)` when nobody has set it yet. The next line says after how long a session the page opened ends once no page shows it (`devtab terminal lost\-after`), and who set that. Then one line per session: its id, who started it (the page, or you with devtab run), whether it runs, its title, its size, when it started and how many pages show it; for a session of the page that no page shows, since when and when it ends. Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab terminal status
+  $ devtab terminal
+
+Exit codes: 0 done; 4 the companion is not running.

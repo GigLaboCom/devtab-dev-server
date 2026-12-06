@@ -1,18 +1,21 @@
 //! The thread that talks to the supervisor, so that the menu never waits for it: every [`POLL`] it asks `menu-bar`
 //! (the state, and the messages to post), and it does the jobs the main thread sends it: a choice of the menu, a
-//! file the person chose to open, the languages and the new scratch of the window of New Scratch…, or the
-//! scratches' folder of the settings window. What it learns goes into [`Shared`], which the main thread looks at.
+//! file the person chose to open, the languages and the new scratch of the window of New Scratch…, the scratches'
+//! folder of the settings window, or a click on a terminal's notification. What it learns goes into [`Shared`],
+//! which the main thread looks at.
 
 use crate::client::{self, Failure};
 use crate::model::{Action, Link};
 use crate::picker::Answer;
 use devtab_companion_api::admin::{
-    AdminRequest, BrowserDetected, BrowserShown, MenuBarState, Notice,
+    AdminRequest, BrowserDetected, BrowserShown, MenuBarState, Notice, TerminalPosition,
+    TerminalRevealed,
 };
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::scratch::{
     ScratchDirShown, ScratchLanguage, ScratchLanguagesShown, ScratchOpened,
 };
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -37,6 +40,39 @@ pub enum Job {
     /// The scratches' folder of the settings window, as `devtab scratch dir` asks for it or changes it: the same
     /// request.
     ScratchFolder(FolderJob),
+    /// The person clicked a terminal's notification (its id, `Notice::reveal`): the browser in front, then the
+    /// request `devtab terminal reveal` sends, so that the page that asked shows that terminal.
+    Reveal(String),
+}
+
+/// The notifications of terminals the system may still answer a click on, at most (the latest).
+pub const MAX_REVEAL_TAGS: usize = 64;
+
+/// Which terminal's notification each posted notification is: GPUI (Linux, Windows) answers a click with the tag the
+/// program gave the notification, never with its words; kept in memory, so a click after a restart names nothing. On
+/// macOS the id rides in the notification itself (`cocoa.rs`).
+#[derive(Debug, Default)]
+pub struct RevealTags {
+    tags: VecDeque<(String, String)>,
+}
+
+impl RevealTags {
+    /// A notification posted with `tag`, about the terminal's notification `notice`.
+    pub fn remember(&mut self, tag: String, notice: String) {
+        self.tags.push_back((tag, notice));
+        while self.tags.len() > MAX_REVEAL_TAGS {
+            self.tags.pop_front();
+        }
+    }
+
+    /// The terminal's notification a click on `tag` names, while it is among the latest.
+    pub fn notice_of(&self, tag: &str) -> Option<String> {
+        self.tags
+            .iter()
+            .rev()
+            .find(|(t, _)| t == tag)
+            .map(|(_, n)| n.clone())
+    }
 }
 
 /// What the settings window asks about the scratches' folder.
@@ -104,6 +140,7 @@ fn tell(shared: &Mutex<Shared>, body: String) {
     lock(shared).notices.push(Notice {
         title: "DevTab.Dev".into(),
         body,
+        reveal: None,
     });
 }
 
@@ -126,12 +163,43 @@ pub fn refresh(layout: &Layout, shared: &Mutex<Shared>) {
     lock(shared).link = link;
 }
 
+/// `devtab terminal off|watch|allow`, with the program's own word that it comes from the menu bar (not a check: the
+/// supervisor journals it and says "set from the menu bar"; a raise still needs a process it knows is not sandboxed).
+fn terminal_set(position: TerminalPosition) -> AdminRequest {
+    AdminRequest::TerminalSet {
+        position,
+        via: Some("menu-bar".into()),
+    }
+}
+
+/// `devtab terminal lost-after <after>`, with the menu bar's word as in [`terminal_set`].
+fn terminal_lost_after(after: devtab_companion_api::admin::LostAfter) -> AdminRequest {
+    AdminRequest::TerminalLostAfter {
+        after: after.word().to_owned(),
+        via: Some("menu-bar".into()),
+    }
+}
+
 /// Does a choice the supervisor carries out, as `devtab` would; what went wrong becomes a notification.
 pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
     let request = match action {
         Action::OpenPage => AdminRequest::BrowserOpen,
         Action::Pause => AdminRequest::Pause,
         Action::Resume => AdminRequest::Resume,
+        Action::TerminalAllow => terminal_set(TerminalPosition::Allow),
+        Action::TerminalWatch => terminal_set(TerminalPosition::Watch),
+        Action::TerminalOff => terminal_set(TerminalPosition::Off),
+        Action::TerminalEndPage => AdminRequest::TerminalEnd {
+            session: None,
+            page: true,
+            without_view: false,
+        },
+        Action::TerminalEndWithoutView => AdminRequest::TerminalEnd {
+            session: None,
+            page: false,
+            without_view: true,
+        },
+        Action::TerminalLostAfter(after) => terminal_lost_after(after),
         Action::Quit => AdminRequest::Stop,
         // The program's own (Open File… asks the system's window first and sends `Job::Open`; New Scratch… asks its
         // own window for the language and sends `Job::NewScratch`); never sent here.
@@ -139,7 +207,8 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         | Action::NewScratch
         | Action::OpenLogs
         | Action::About
-        | Action::Settings => return,
+        | Action::Settings
+        | Action::TerminalLostAfterMenu => return,
     };
     match client::ask(layout, &request) {
         Ok(_) => {}
@@ -297,6 +366,33 @@ pub fn scratch_folder(layout: &Layout, shared: &Mutex<Shared>, job: &FolderJob) 
     shared.folder_answers += 1;
 }
 
+/// A click on a terminal's notification: the browser gets the activation first (`yield_to`), as for a file, then
+/// the request `devtab terminal reveal` sends; the supervisor tells the page that asked, which brings its terminal's
+/// tab in front. A page that closed meanwhile is only noted in the log (the click itself said enough); a companion
+/// that is not running, or a refusal, is a notification.
+pub fn reveal(layout: &Layout, shared: &Mutex<Shared>, notice: &str, yield_to: &dyn Fn(&str)) {
+    if let Some(bundle) = browser_bundle(layout) {
+        yield_to(bundle);
+    }
+    let request = AdminRequest::TerminalReveal {
+        notice: notice.to_owned(),
+    };
+    match client::ask(layout, &request) {
+        Ok(value) => {
+            if !serde_json::from_value::<TerminalRevealed>(value).is_ok_and(|r| r.revealed) {
+                crate::say!(
+                    "devtab-menubar: the page that asked for the notification is gone; nothing to show"
+                );
+            }
+        }
+        Err(Failure::NotRunning) => tell(
+            shared,
+            "The DevTab.Dev companion is not running: start it with `devtab start`.".into(),
+        ),
+        Err(Failure::Said(message)) => tell(shared, message),
+    }
+}
+
 /// The worker's loop: a job as soon as it comes, the state after it and every [`POLL`]. Ends when the main thread
 /// drops its sender, or after Quit.
 pub fn run(
@@ -318,6 +414,7 @@ pub fn run(
             Ok(Job::NewScratch(language)) => new_scratch(layout, shared, &language, yield_to),
             Ok(Job::Languages) => languages(layout, shared),
             Ok(Job::ScratchFolder(job)) => scratch_folder(layout, shared, &job),
+            Ok(Job::Reveal(notice)) => reveal(layout, shared, &notice, yield_to),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -327,6 +424,35 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_names_the_terminal_s_notification_of_its_tag_among_the_latest() {
+        let mut tags = RevealTags::default();
+        for n in 0..=MAX_REVEAL_TAGS {
+            tags.remember(format!("tag.{n}"), format!("n_{n}"));
+        }
+        assert_eq!(tags.notice_of("tag.0"), None, "one too many ago");
+        assert_eq!(tags.notice_of("tag.1").as_deref(), Some("n_1"));
+        assert_eq!(
+            tags.notice_of(&format!("tag.{MAX_REVEAL_TAGS}")),
+            Some(format!("n_{MAX_REVEAL_TAGS}"))
+        );
+        assert_eq!(tags.notice_of("dev.devtab.menubar.1.0"), None);
+    }
+
+    #[test]
+    fn a_click_without_a_supervisor_says_how_to_start_it() {
+        let home = std::env::temp_dir().join(format!("dtmb-reveal-{}", std::process::id()));
+        let layout = Layout::for_home(&home);
+        let shared = Mutex::new(Shared::default());
+        let yielded = std::cell::Cell::new(false);
+        reveal(&layout, &shared, "n_q2x7aak3m9", &|_| yielded.set(true));
+        assert!(!yielded.get(), "no browser to yield to");
+        let notices = std::mem::take(&mut lock(&shared).notices);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].body.contains("`devtab start`"));
+        assert_eq!(notices[0].reveal, None);
+    }
 
     #[test]
     fn without_a_supervisor_the_state_is_not_running_and_a_choice_says_how_to_start_it() {
@@ -344,6 +470,37 @@ mod tests {
         act(&layout, &shared, Action::Quit);
         assert!(lock(&shared).quit);
         assert!(lock(&shared).notices.is_empty());
+    }
+
+    #[test]
+    fn the_terminal_items_send_what_devtab_terminal_sends_with_the_word_of_the_menu_bar() {
+        assert_eq!(
+            serde_json::to_value(terminal_set(TerminalPosition::Allow)).unwrap(),
+            serde_json::json!({"command": "terminal-set", "position": "allow", "via": "menu-bar"})
+        );
+        let home = std::env::temp_dir().join(format!("dtmb-terminal-{}", std::process::id()));
+        let layout = Layout::for_home(&home);
+        let shared = Mutex::new(Shared::default());
+        assert_eq!(
+            serde_json::to_value(terminal_lost_after(
+                devtab_companion_api::admin::LostAfter::Hours8
+            ))
+            .unwrap(),
+            serde_json::json!({"command": "terminal-lost-after", "after": "8h", "via": "menu-bar"})
+        );
+        for action in [
+            Action::TerminalAllow,
+            Action::TerminalWatch,
+            Action::TerminalOff,
+            Action::TerminalEndPage,
+            Action::TerminalEndWithoutView,
+            Action::TerminalLostAfter(devtab_companion_api::admin::LostAfter::Never),
+        ] {
+            act(&layout, &shared, action);
+        }
+        let notices = std::mem::take(&mut lock(&shared).notices);
+        assert_eq!(notices.len(), 6);
+        assert!(notices.iter().all(|n| n.body.contains("`devtab start`")));
     }
 
     #[test]

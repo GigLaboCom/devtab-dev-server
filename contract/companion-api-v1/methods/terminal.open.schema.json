@@ -1,0 +1,161 @@
+{
+  "method": "terminal.open",
+  "params": {
+    "$defs": {
+      "TerminalBackground": {
+        "description": "The page's theme.",
+        "enum": [
+          "dark",
+          "light"
+        ],
+        "type": "string"
+      },
+      "TerminalStart": {
+        "description": "Where a shell starts.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The person's home folder.",
+            "properties": {
+              "kind": {
+                "const": "home",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An added project's root (of either class), or a folder inside it by the path rules (`invalid-path`,\n`protected-path`, `outside-project`; not a folder: `not-found`).",
+            "properties": {
+              "kind": {
+                "const": "project",
+                "type": "string"
+              },
+              "path": {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "project": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "project"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The folder the program in front of another session is in now (the home folder when that cannot be told).",
+            "properties": {
+              "kind": {
+                "const": "like",
+                "type": "string"
+              },
+              "session": {
+                "pattern": "^t_[a-z2-7]{10}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "session"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.open` parameters: the size, where the shell starts, the page's theme. The shell is the person's, by\nthe companion's rule.",
+    "properties": {
+      "background": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TerminalBackground"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The page's theme: the shell's `COLORFGBG` follows it; without it the shell gets none."
+      },
+      "columns": {
+        "description": "2 to `limits.maxTerminalColumns`.",
+        "format": "uint32",
+        "minimum": 2,
+        "type": "integer"
+      },
+      "rows": {
+        "description": "1 to `limits.maxTerminalRows`.",
+        "format": "uint32",
+        "minimum": 1,
+        "type": "integer"
+      },
+      "shellMarks": {
+        "default": false,
+        "description": "Let the companion mark the shell's prompts and commands (OSC 133), so that the page can tell when a command\nfinishes: zsh, bash, fish and PowerShell, without changing the person's files. False when left out.",
+        "type": "boolean"
+      },
+      "start": {
+        "$ref": "#/$defs/TerminalStart"
+      }
+    },
+    "required": [
+      "columns",
+      "rows",
+      "start"
+    ],
+    "title": "TerminalOpenParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "ShellMarksState": {
+        "description": "Whether a shell marks its prompts and commands.",
+        "enum": [
+          "on",
+          "off",
+          "unsupported"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.open`.",
+    "properties": {
+      "marks": {
+        "$ref": "#/$defs/ShellMarksState",
+        "description": "Whether the shell marks its prompts and commands: `on`; `off` (not asked, or the companion could not write\nits scripts); `unsupported` (a shell the companion cannot mark without the person's files: sh, dash, ksh,\ntcsh, csh, cmd)."
+      },
+      "session": {
+        "pattern": "^t_[a-z2-7]{10}$",
+        "type": "string"
+      },
+      "title": {
+        "description": "The shell's name.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "session",
+      "title",
+      "marks"
+    ],
+    "title": "TerminalOpened",
+    "type": "object"
+  },
+  "scope": "terminal-input",
+  "summary": "Opens the person's shell in a new session, in the home folder, a project's folder or where another session's program is; the companion chooses the shell and its environment."
+}

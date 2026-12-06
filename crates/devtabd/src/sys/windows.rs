@@ -16,6 +16,8 @@
 //! - the children it starts (git, the hooks git runs, a login shell) each go into a job object of their own
 //!   (`CreateJobObjectW`, `AssignProcessToJobObject` while the child is suspended), with kill-on-close: stopping
 //!   ends the whole job (`TerminateJobObject`), and nothing of it outlives the supervisor;
+//! - whether a terminal session's shell runs a program: it has a child process (a snapshot of the system's processes,
+//!   `CreateToolhelp32Snapshot`, each child started after the shell: `GetProcessTimes`);
 //! - whether a volume is local (`GetDriveTypeW` of its root), case-sensitive (the folder's own flag,
 //!   `FileCaseSensitiveInfo`), its free space (`GetDiskFreeSpaceExW`); a file's identity (the volume's serial number
 //!   and the file's index, `GetFileInformationByHandle`);
@@ -49,7 +51,7 @@ use std::process::{Child, Command};
 use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_SUCCESS, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
+    ERROR_ACCESS_DENIED, ERROR_SUCCESS, FILETIME, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
 };
 use windows_sys::Win32::Networking::WinSock::{
     AF_UNIX, INVALID_SOCKET, SIO_AF_UNIX_GETPEERPID, SOCK_STREAM, SOCKADDR, SOCKADDR_UN,
@@ -95,13 +97,15 @@ use windows_sys::Win32::System::SystemServices::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-    GetCurrentProcess, GetCurrentProcessId, IsWow64Process2, OpenProcess, OpenProcessToken,
-    PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_VM_READ, QueryFullProcessImageNameW, ResumeThread,
+    GetCurrentProcess, GetCurrentProcessId, GetProcessTimes, IsWow64Process2, OpenProcess,
+    OpenProcessToken, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW, ResumeThread,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
     DRIVE_NO_ROOT_DIR, DRIVE_REMOTE, DRIVE_UNKNOWN,
 };
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 pub use devtab_companion_api::platform::net::{UnixListener, UnixStream};
 
@@ -586,6 +590,12 @@ pub fn term_group(pgid: i32) {
     kill_group(pgid);
 }
 
+/// A hang-up of a group: Windows has none, the job ends as [`kill_group`] ends it (a terminal session's pseudo console
+/// is closed by the session itself).
+pub fn hangup_group(pgid: i32) {
+    kill_group(pgid);
+}
+
 /// Ends every process of the job of a child the supervisor started.
 pub fn kill_group(pgid: i32) {
     let all = jobs();
@@ -708,20 +718,29 @@ pub fn replace_environment(vars: &[(&str, String)]) -> bool {
     true
 }
 
-/// Whether the process was started by the Task Scheduler: its parent is the scheduler's service host
-/// (`svchost.exe`, or `taskhostw.exe` / `taskeng.exe`), by the snapshot of the system's processes.
-pub fn started_by_service_manager() -> bool {
+/// One process of a snapshot of the system's processes.
+struct ProcessEntry {
+    pid: u32,
+    /// The process that started it, as the system recorded it then: that process may have ended and its id been
+    /// given to another since.
+    parent: u32,
+    /// Its executable's file name, in lower case.
+    name: String,
+}
+
+/// Every process of the system at this moment (`CreateToolhelp32Snapshot`); none when no snapshot could be taken.
+fn processes() -> Vec<ProcessEntry> {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
     // SAFETY: plain call; the handle is checked and owned.
     let Some(snapshot) = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-        return false;
+        return Vec::new();
     };
     // SAFETY: plain data; zeroed is a valid value, its size set below.
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = u32::try_from(size_of::<PROCESSENTRY32W>()).unwrap_or(0);
-    let mut processes: Vec<(u32, u32, String)> = Vec::new();
+    let mut all = Vec::new();
     // SAFETY: a snapshot handle and a writable entry with its size set.
     let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &raw mut entry) } != 0;
     while more {
@@ -730,28 +749,113 @@ pub fn started_by_service_manager() -> bool {
             .iter()
             .position(|&c| c == 0)
             .unwrap_or(entry.szExeFile.len());
-        processes.push((
-            entry.th32ProcessID,
-            entry.th32ParentProcessID,
-            String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase(),
-        ));
+        all.push(ProcessEntry {
+            pid: entry.th32ProcessID,
+            parent: entry.th32ParentProcessID,
+            name: String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase(),
+        });
         // SAFETY: as above.
         more = unsafe { Process32NextW(snapshot.as_raw_handle(), &raw mut entry) } != 0;
     }
+    all
+}
+
+/// Whether the process was started by the Task Scheduler: its parent is the scheduler's service host
+/// (`svchost.exe`, or `taskhostw.exe` / `taskeng.exe`), by the snapshot of the system's processes.
+pub fn started_by_service_manager() -> bool {
+    let all = processes();
     // SAFETY: the process id of this process.
     let me = unsafe { GetCurrentProcessId() };
-    let parent = processes
-        .iter()
-        .find(|(pid, _, _)| *pid == me)
-        .map(|(_, parent, _)| *parent);
+    let parent = all.iter().find(|p| p.pid == me).map(|p| p.parent);
     parent
-        .and_then(|parent| processes.iter().find(|(pid, _, _)| *pid == parent))
-        .is_some_and(|(_, _, name)| {
+        .and_then(|parent| all.iter().find(|p| p.pid == parent))
+        .is_some_and(|p| {
             matches!(
-                name.as_str(),
+                p.name.as_str(),
                 "svchost.exe" | "taskhostw.exe" | "taskeng.exe"
             )
         })
+}
+
+/// When a process started (`GetProcessTimes`), in the system's units of 100 ns; `None` when it cannot be opened.
+fn started_at(pid: u32) -> Option<u64> {
+    let process = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: a process handle with the right to query it and four writable times.
+    let ok = unsafe {
+        GetProcessTimes(
+            process.as_raw_handle(),
+            &raw mut created,
+            &raw mut exited,
+            &raw mut kernel,
+            &raw mut user,
+        )
+    };
+    (ok != 0).then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+/// The processes `pid` started that still run: those the snapshot names it the parent of and that started after it.
+/// Windows gives an ended process's id to another, so an older process whose own parent ended can name an id that is
+/// now `pid`'s; one that cannot be opened (another user's, an elevated one) still counts. None when `pid` cannot be
+/// opened.
+fn children_of(pid: u32) -> Vec<u32> {
+    let Some(born) = started_at(pid) else {
+        return Vec::new();
+    };
+    processes()
+        .into_iter()
+        .filter(|p| p.parent == pid && p.pid != pid)
+        .filter(|p| started_at(p.pid).is_none_or(|t| t >= born))
+        .map(|p| p.pid)
+        .collect()
+}
+
+/// Whether a process — a terminal session's shell — has started another that still runs. Windows has no foreground
+/// process group to tell what the terminal shows in front, so a shell with a child is a busy one (`terminal`).
+pub fn has_child_processes(pid: u32) -> bool {
+    !children_of(pid).is_empty()
+}
+
+/// The processes `pid` started that still run (see [`has_child_processes`]): which a terminal test watches end.
+#[cfg(test)]
+pub fn child_processes(pid: u32) -> Vec<u32> {
+    children_of(pid)
+}
+
+/// A process a test watches, held open by a handle of its own so its id cannot go to another process meanwhile.
+#[cfg(test)]
+pub struct WatchedProcess(OwnedHandle);
+
+#[cfg(test)]
+impl WatchedProcess {
+    /// A process that runs now; `None` when it ended already or cannot be opened.
+    pub fn of(pid: u32) -> Option<Self> {
+        use windows_sys::Win32::System::Threading::{PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};
+        open_process(
+            pid,
+            PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+        )
+        .map(Self)
+    }
+
+    /// Whether it ended.
+    pub fn ended(&self) -> bool {
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+        // SAFETY: an open process handle with the right to wait on it; a wait of no time.
+        unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+    }
+
+    /// Ends it, if it still runs: a test leaves no process of its own behind, whatever it found.
+    pub fn end(&self) {
+        use windows_sys::Win32::System::Threading::TerminateProcess;
+        // SAFETY: an open process handle with the right to terminate it.
+        unsafe { TerminateProcess(self.0.as_raw_handle(), 1) };
+    }
 }
 
 /// The system's name in `welcome.platform`.
@@ -1485,6 +1589,18 @@ pub fn random_bytes(out: &mut [u8]) -> Option<()> {
     (status == 0).then_some(())
 }
 
+/// Milliseconds the machine has been awake since it started: the unbiased interrupt time, which leaves out the time
+/// the machine slept or hibernated (the standard library's monotonic clock, the performance counter, does not).
+pub fn awake_ms() -> u64 {
+    use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
+    let mut hundreds_of_ns: u64 = 0;
+    // SAFETY: the out pointer is to a local `u64`; the call only writes it. It fails only on a null pointer.
+    unsafe {
+        QueryUnbiasedInterruptTime(&raw mut hundreds_of_ns);
+    }
+    hundreds_of_ns / 10_000
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The system's folders, the browsers, starting a browser.
 
@@ -1687,6 +1803,115 @@ pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
     Ok(pid)
 }
 
+/// Starts `command` (its program, arguments and folder set) as [`launch`] starts a browser: the environment
+/// `devtabd` was started with, no standard input, output or error, a process group of its own, out of the
+/// supervisor's job when that job lets it; not waited for beyond its start (a thread reaps it).
+fn start_detached(command: &mut Command) -> io::Result<()> {
+    use std::os::windows::process::CommandExt as _;
+    crate::env::inherited::restore(command)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = match command
+        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW)
+        .spawn()
+    {
+        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED.cast_signed()) => command
+            .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+            .spawn()?,
+        other => other?,
+    };
+    let _ = std::thread::Builder::new()
+        .name("opener-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
+}
+
+/// `explorer.exe` of the system's folder (`%SystemRoot%`, else `C:\Windows`).
+fn explorer() -> PathBuf {
+    crate::env::inherited::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join("explorer.exe")
+}
+
+/// The argument that makes `explorer.exe` show a file selected in its folder: `/select,` and the path in quotes, as
+/// one piece of the command line. Explorer reads its command line in its own way, and a path with a space quoted the
+/// standard way would not be found; a path of Windows never holds a `"`.
+pub(crate) fn select_argument(path: &Path) -> OsString {
+    let mut argument = OsString::from("/select,\"");
+    argument.push(path.as_os_str());
+    argument.push("\"");
+    argument
+}
+
+/// Shows `path` (canonical, existing) in File Explorer: `explorer.exe /select,"<file>"`, or `explorer.exe <folder>`.
+/// Explorer's exit code does not tell a failure, so it is not looked at.
+pub fn reveal(path: &Path) -> Result<(), super::Unavailable> {
+    use std::os::windows::process::CommandExt as _;
+    let folder = std::fs::metadata(path).is_ok_and(|m| m.is_dir());
+    let program = super::stand_in("DEVTAB_REVEALER").unwrap_or_else(explorer);
+    let mut command = Command::new(&program);
+    if folder {
+        command.arg(path);
+    } else {
+        command.raw_arg(select_argument(path));
+    }
+    command.current_dir(program.parent().unwrap_or(Path::new(r"C:\")));
+    start_detached(&mut command).map_err(|_| super::Unavailable::Failed)
+}
+
+/// The debug build's stand-in for `ShellExecuteW`: started with the one argument, not waited for.
+fn start_stand_in(program: &Path, argument: &OsStr) -> Result<(), super::Unavailable> {
+    let mut command = Command::new(program);
+    command
+        .arg(argument)
+        .current_dir(program.parent().unwrap_or(Path::new(r"C:\")));
+    start_detached(&mut command).map_err(|_| super::Unavailable::Failed)
+}
+
+/// `ShellExecuteW` with the verb `open`: the shell of Windows gives `target` (an address, or a file's canonical
+/// path) to the program its association names, in `folder` — never `cmd /c start`, never a command line.
+fn shell_open(target: &OsStr, folder: Option<&Path>) -> Result<(), super::Unavailable> {
+    let verb = wide(OsStr::new("open"));
+    let target = wide(target);
+    let folder = folder.map(|f| wide(f.as_os_str()));
+    // SAFETY: the verb, the target and the folder are NUL-terminated wide strings that outlive the call; no window,
+    // no parameters and (when none is given) no folder are allowed as null; nothing is kept past the call.
+    let code = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            folder.as_ref().map_or(std::ptr::null(), Vec::as_ptr),
+            SW_SHOWNORMAL,
+        )
+    };
+    super::shell_execute_outcome(code.addr())
+}
+
+/// Opens an `http` or `https` address (checked by the caller) in the default browser: `ShellExecuteW` gives it to
+/// the program the association of its scheme names.
+pub fn open_address(url: &str) -> Result<(), super::Unavailable> {
+    if let Some(stand_in) = super::stand_in("DEVTAB_URL_OPENER") {
+        return start_stand_in(&stand_in, OsStr::new(url));
+    }
+    shell_open(OsStr::new(url), None)
+}
+
+/// Hands a file (canonical, existing) to the default program for its type: `ShellExecuteW` with the file's folder
+/// as the current one. What runs is the association's choice — for a program or a script, the file itself.
+pub fn open_file(path: &Path) -> Result<(), super::Unavailable> {
+    if let Some(stand_in) = super::stand_in("DEVTAB_FILE_OPENER") {
+        return start_stand_in(&stand_in, path.as_os_str());
+    }
+    shell_open(path.as_os_str(), path.parent())
+}
+
 /// The system's entries "Open With" and links: the helper's item (a folder holding `devtab-open.exe` and a
 /// description of the entry), where `devtab integrate on` puts it, and the registrar that writes the person's
 /// classes in the registry.
@@ -1794,6 +2019,15 @@ pub fn inheritable_pipe() -> (OwnedHandle, OwnedHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_selects_a_file_with_its_path_in_quotes() {
+        assert_eq!(
+            select_argument(Path::new(r"C:\Users\a b\notes.txt")),
+            OsString::from(r#"/select,"C:\Users\a b\notes.txt""#)
+        );
+        assert!(explorer().ends_with("explorer.exe"));
+    }
 
     #[test]
     fn browsers_are_found_only_under_the_roots_given() {

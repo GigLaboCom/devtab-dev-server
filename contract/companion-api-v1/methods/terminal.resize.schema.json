@@ -1,0 +1,48 @@
+{
+  "method": "terminal.resize",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.resize` parameters: the bounds of `terminal.open`.",
+    "properties": {
+      "attachment": {
+        "type": "string"
+      },
+      "columns": {
+        "format": "uint32",
+        "minimum": 2,
+        "type": "integer"
+      },
+      "rows": {
+        "format": "uint32",
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "attachment",
+      "columns",
+      "rows"
+    ],
+    "title": "TerminalResizeParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.resize`.",
+    "properties": {
+      "applied": {
+        "description": "False when the attachment is not the lead: the size stays.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "applied"
+    ],
+    "title": "TerminalResized",
+    "type": "object"
+  },
+  "scope": "terminal-input",
+  "summary": "A new size from an attachment: applied when it is the lead."
+}

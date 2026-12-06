@@ -15,6 +15,8 @@
 //! | `process_path`, `process_cwd`, `has_controlling_tty` | a process's executable, current folder, terminal |
 //! | `user_shell` | the person's login shell from the user database |
 //! | `new_process_group`, `new_session`, `term_group`, `kill_group`, `group_alive` | the process group of a child the supervisor starts: made at spawn (or a session of its own, without a terminal), stopped (SIGTERM, then SIGKILL), gone or not |
+//! | `hangup_group`, `kill_process` (unix) | SIGHUP to a terminal session's process group (its terminal hung up); SIGKILL to its program alone |
+//! | `has_child_processes` (Windows) | whether a terminal session's shell runs another program: Windows has no foreground process group |
 //! | `pass_only_standard_descriptors` | a child the supervisor starts gets descriptors 0–2 and nothing else, whatever another thread is opening (`new_process_group` and `new_session` include it) |
 //! | `is_local_volume`, `case_sensitive`, `free_bytes` | about the volume of a path |
 //! | `open_read_nofollow` | opens a file for reading without following a symlink in its last component |
@@ -25,6 +27,7 @@
 //! | `browsers` | where the Chromium browsers keep their data folders and executables, their bundle identifiers, how their profile folders are found |
 //! | [`profile_folders`], [`listing_refused`] | a data folder's profile folders, by its listing or by name only ([`ProfileSearch`]); whether the system refuses the listing |
 //! | `launch`, `notify`, `take_notifications`, `recorded_notifications` | starting a browser (on macOS one that is not running is started through Launch Services); telling the person (on macOS through the menu bar program's bundle, which takes the messages with `menu-bar`) |
+//! | `reveal`, `open_address`, `open_file`, [`Opener`], [`SystemOpener`], [`Unavailable`] | what the person clicked in a terminal's output: a path shown in the system's file manager, an address opened in the system's default browser, a file handed to the system's default program for its type — never through a shell; tests set a recording [`Opener`] |
 //! | `integration`, [`Registrar`] | the system's entries ("Open With", links): the helpers' items, where `devtab integrate on` puts them, the registrar that tells the system about them and lists who else claims the companion's scheme |
 //! | `UnixListener`, `UnixStream`, `bind_socket`, `is_socket`, `end_refused` | the local sockets: the system's unix sockets (on Windows those of Windows 10 1803 and later), a listener made private and not inherited, whether an entry is one, the end of a connection refused before its request was read |
 //! | `spawn` | starts a child set up by `new_process_group` or `new_session` (on Windows its job object is made here) |
@@ -33,6 +36,7 @@
 //! | `started_by_service_manager`, `random_bytes`, `symlink_file`, `symlink_dir` | whether the service manager started the supervisor; the system's random bytes; symlinks for tests and fixtures |
 //! | `note_stopped`, `stays_stopped` | a stop the person asked for, which the service manager must not undo (on Windows the task's repetition; launchd and systemd do not start a clean exit again) |
 //! | `attach_console`, `stderr_to_log` (Windows only) | where the supervisor's own output goes: it is a program of the Windows subsystem, with no console window; a terminal's console when started from one, else its stderr into `logs\devtabd.stderr.log` |
+//! | `awake_ms` | a clock of the time the machine is awake, which stands still while it sleeps (a session without a view, a page's lease) |
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 compile_error!(
@@ -77,18 +81,26 @@ use macos as imp;
 
 pub use imp::{
     AuditToken, PLATFORM, PeerCred, SYSTEM_VARIABLES, browsers, case_sensitive,
-    close_inherited_on_exec, create_new_nofollow, folders, free_bytes, group_alive,
+    close_inherited_on_exec, create_new_nofollow, folders, free_bytes, group_alive, hangup_group,
     has_controlling_tty, integration, is_local_volume, kill_group, launch, new_process_group,
     new_session, notify, open_read_nofollow, pass_only_standard_descriptors, peer_cred,
     process_cwd, process_path, recorded_notifications, replace_environment,
     sandbox_detection_available, sandboxed, set_umask, take_notifications, term_group,
     thread_count, uid, user_shell,
 };
+pub use imp::{open_address, open_file, reveal};
 
+pub use each::awake_ms;
+#[cfg(target_os = "windows")]
+pub use imp::has_child_processes;
 #[cfg(test)]
 pub use imp::inheritable_pipe;
+#[cfg(unix)]
+pub use imp::kill_process;
+#[cfg(all(test, target_os = "windows"))]
+pub use imp::{WatchedProcess, child_processes};
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// At most this many profile folders are taken from one data folder's listing, and the numbered names looked up
@@ -230,4 +242,143 @@ pub fn trash() -> Option<Arc<dyn Trash>> {
         return None;
     }
     imp::trash()
+}
+
+/// Why the system's file manager, default browser or default program was not started for what the person clicked
+/// in a terminal's output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    /// Nothing to start it with: on Linux no `xdg-open` in `/usr/bin` or `/usr/local/bin`, or no graphical session
+    /// (neither `DISPLAY` nor `WAYLAND_DISPLAY` in the environment `devtabd` was started with).
+    NoOpener,
+    /// The system has no program for the file's type (Windows: `SE_ERR_NOASSOC`; Linux: `xdg-open` exits 3, "no
+    /// method available").
+    NoAssociation,
+    /// It did not start, or said it failed.
+    Failed,
+}
+
+/// What the person clicked in a terminal's output, handed to the system (step 21): a path shown in its file manager
+/// ([`reveal`]), an address opened in its default browser ([`open_address`]), a file opened with its default program
+/// for the file's type ([`open_file`] — what runs is the system's choice). The paths are canonical and absolute and
+/// the address is checked before any of these is called; each is one argument of a known program, never a shell's
+/// command line. The supervisor's is [`SystemOpener`]; a test sets a recording one (`Supervisor::set_opener`), so
+/// that nothing is ever opened on the machine.
+pub trait Opener: Send + Sync {
+    fn reveal(&self, path: &Path) -> Result<(), Unavailable>;
+    fn open_address(&self, url: &str) -> Result<(), Unavailable>;
+    fn open_file(&self, path: &Path) -> Result<(), Unavailable>;
+}
+
+/// The system's file manager, default browser and default program ([`reveal`], [`open_address`], [`open_file`]).
+pub struct SystemOpener;
+
+impl Opener for SystemOpener {
+    fn reveal(&self, path: &Path) -> Result<(), Unavailable> {
+        reveal(path)
+    }
+
+    fn open_address(&self, url: &str) -> Result<(), Unavailable> {
+        open_address(url)
+    }
+
+    fn open_file(&self, path: &Path) -> Result<(), Unavailable> {
+        open_file(path)
+    }
+}
+
+/// The stand-in a debug build starts instead of the system's program (`DEVTAB_REVEALER`, `DEVTAB_URL_OPENER`,
+/// `DEVTAB_FILE_OPENER`), when `variable` names an absolute path: the end-to-end tests and the development passes
+/// open nothing on the machine. A release build never reads them.
+pub(crate) fn stand_in(variable: &str) -> Option<PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    crate::env::inherited::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+/// The first of `folders` holding a file `name` (Linux: `xdg-open` in `/usr/bin` or `/usr/local/bin`, as a
+/// browser's start command is looked for).
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn find_program(name: &str, folders: &[PathBuf]) -> Option<PathBuf> {
+    folders
+        .iter()
+        .map(|f| f.join(name))
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file()))
+}
+
+/// Whether an environment has a graphical session to show a window in (Linux: `DISPLAY` or `WAYLAND_DISPLAY`, not
+/// empty).
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn graphical_session(vars: &[(std::ffi::OsString, std::ffi::OsString)]) -> bool {
+    vars.iter()
+        .any(|(k, v)| (k == "DISPLAY" || k == "WAYLAND_DISPLAY") && !v.is_empty())
+}
+
+/// What the value `ShellExecuteW` returns means (Windows): above 32 the program started; `SE_ERR_NOASSOC` (31): no
+/// program for the file's type; anything else: it failed.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn shell_execute_outcome(code: usize) -> Result<(), Unavailable> {
+    const SE_ERR_NOASSOC: usize = 31;
+    match code {
+        c if c > 32 => Ok(()),
+        SE_ERR_NOASSOC => Err(Unavailable::NoAssociation),
+        _ => Err(Unavailable::Failed),
+    }
+}
+
+#[cfg(test)]
+mod opener_tests {
+    use super::*;
+
+    #[test]
+    fn xdg_open_is_looked_for_in_the_folders_given_only() {
+        let dir = std::env::temp_dir().join(format!("devtabd-find-{}", std::process::id()));
+        let (empty, with) = (dir.join("empty"), dir.join("with"));
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::create_dir_all(with.join("xdg-open-folder")).unwrap();
+        // A folder of that name is not the program.
+        std::fs::create_dir_all(empty.join("xdg-open")).unwrap();
+        assert_eq!(find_program("xdg-open", std::slice::from_ref(&empty)), None);
+        assert_eq!(find_program("xdg-open", &[]), None);
+        std::fs::write(with.join("xdg-open"), "").unwrap();
+        assert_eq!(
+            find_program("xdg-open", &[empty.clone(), with.clone()]),
+            Some(with.join("xdg-open"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_graphical_session_is_display_or_wayland_display() {
+        let vars = |pairs: &[(&str, &str)]| -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).into(), (*v).into()))
+                .collect()
+        };
+        assert!(graphical_session(&vars(&[("DISPLAY", ":0")])));
+        assert!(graphical_session(&vars(&[(
+            "WAYLAND_DISPLAY",
+            "wayland-0"
+        )])));
+        assert!(!graphical_session(&vars(&[("DISPLAY", "")])));
+        assert!(!graphical_session(&vars(&[("HOME", "/h")])));
+    }
+
+    #[test]
+    fn shell_execute_codes() {
+        assert_eq!(shell_execute_outcome(42), Ok(()));
+        assert_eq!(shell_execute_outcome(33), Ok(()));
+        assert_eq!(shell_execute_outcome(31), Err(Unavailable::NoAssociation));
+        for failed in [0, 2, 3, 5, 8, 26, 27, 28, 29, 30, 32] {
+            assert_eq!(
+                shell_execute_outcome(failed),
+                Err(Unavailable::Failed),
+                "{failed}"
+            );
+        }
+    }
 }

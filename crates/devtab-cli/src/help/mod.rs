@@ -43,9 +43,11 @@ Commands by group:
   Running:          start, stop, status, pause, resume, resume-requests, server git,
                     server line-separator
   Menu bar:         menubar on, menubar off, menubar status
+  Terminal:         terminal status, terminal allow, terminal watch, terminal off, terminal end,
+                    terminal lost-after, terminal reveal, run
   Diagnosing:       doctor (--commit), journal, log status, log level, log tail, log path, log init,
                     log clear, about
-  Shell:            completions
+  Shell:            completions, shell-integration
 
 Documentation: docs/guide/ in the companion's repository; `devtab help <command>` for each command.";
 
@@ -520,6 +522,250 @@ Examples:
 
 Exit codes: 0 writing is on (or was not paused); 1 the pause could not be ended (the message says why); 4 the \
 companion is not running.";
+
+pub const TERMINAL_ABOUT: &str = "The terminal in the extension's page: off, watch only, or allowed; who set it and the sessions";
+
+pub const TERMINAL_LONG: &str = "\
+One setting guards the terminal in the extension's page, for every project and every page:
+
+  devtab terminal off      no terminal (the default until you choose)
+  devtab terminal watch    watch only: the page shows the sessions you start with devtab run,
+                           and types nothing
+  devtab terminal allow    the page opens shells on this computer and types into them as you
+  devtab terminal lost-after
+                           after how long a session the page opened ends once no page shows it
+                           (24 hours until you choose)
+  devtab terminal status   the position, since when, who set it, and the sessions
+  devtab terminal end      end one session, or every session the page opened
+  devtab terminal reveal   bring the terminal of a notification to the front (the menu bar does it
+                           on a click)
+
+The menu bar's icon switches it too, and so may the extension's page; the extension decides when it offers that. \
+Allowing it (`watch` or `allow` from `off`, `allow` from `watch`) needs a process the system says is not sandboxed: \
+where it cannot tell, the companion refuses and `devtab doctor` says why. Turning it down always works. Without a \
+command, it prints the status.
+
+What changes on this machine: `off`, `watch` and `allow` write terminal.json in the companion's state folder (the \
+position, when and who set it; it stays across restarts); `lost-after` writes terminal-lost.json beside it; `end` \
+ends sessions; `status` changes nothing.
+
+To undo: set the position you had before (`devtab terminal status` shows it); `devtab terminal off` turns it off.";
+
+pub const TERMINAL_AFTER: &str = "\
+Examples:
+  Where it stands and who set it:
+  $ devtab terminal
+
+  Let the page open shells:
+  $ devtab terminal allow
+
+  Turn it off again:
+  $ devtab terminal off
+
+Exit codes: 0 done; 3 refused (a process whose sandboxing the system cannot tell may not allow it); 4 the \
+companion is not running.";
+
+pub const RUN_ABOUT: &str = "Run a program in this terminal and show its screen in the extension's page, which never types into it";
+
+pub const RUN_LONG: &str = "\
+Runs the program here, in this terminal, as it runs without devtab: you type into it, it has this terminal's size, \
+it ends as it would, and devtab run ends with its exit code. Everything after -- is the program and its arguments, \
+as you would type them.
+
+It also shows the program's screen in the browser while the terminal is set to watch or allow; the page can never \
+type into it. devtab run keeps the program's pseudo terminal itself and sends the companion only a copy of what the \
+program prints; when the copy cannot keep up, a part of it is left out — the program never waits for the browser. \
+With the terminal off, or without the companion, the program runs all the same and one line on stderr says that it \
+is not shown. When the terminal is turned off or the companion stops, the browser stops showing it, one line says \
+so, and the program goes on.
+
+What changes on this machine: nothing is written. While the program runs, the companion keeps the last 4 MiB of its \
+output in memory, and the last 256 KiB for 30 minutes after; the journal has a line when it starts and when it ends, never the \
+program, its arguments, its title or its output.
+
+To undo: end the program as you would anyway; `devtab terminal off` stops showing every session.";
+
+pub const RUN_AFTER: &str = "\
+Examples:
+  Edit a file and watch it in the browser:
+  $ devtab run -- vim notes.md
+
+  A build, under a title of its own:
+  $ devtab run --title build -- npm run build
+
+Exit codes: the program's own (128 and the signal's number when a signal ended it); 2 wrong usage; 127 the program \
+could not be started.";
+
+pub const TERMINAL_STATUS_ABOUT: &str =
+    "Print the terminal's position, since when, who set it last, and its sessions";
+
+pub const TERMINAL_STATUS_LONG: &str = "\
+Prints the position — off, watch only or allowed — since when and who set it last: here (`devtab terminal`), from \
+the menu bar, or by the extension's page; `off (the default)` when nobody has set it yet. The next line says after \
+how long a session the page opened ends once no page shows it (`devtab terminal lost-after`), and who set that. Then \
+one line per session: its id, who started it (the page, or you with devtab run), whether it runs, its title, its \
+size, when it started and how many pages show it; for a session of the page that no page shows, since when and when \
+it ends. Changes nothing.";
+
+pub const TERMINAL_STATUS_AFTER: &str = "\
+Examples:
+  $ devtab terminal status
+  $ devtab terminal
+
+Exit codes: 0 done; 4 the companion is not running.";
+
+pub const TERMINAL_ALLOW_ABOUT: &str = "Allow the terminal: the extension's page can open shells on this computer and type into them as you";
+
+pub const TERMINAL_ALLOW_LONG: &str = "\
+Allows the terminal in the extension's page: it can open shells on this computer, as you, and type into them — \
+anything you could type in a terminal of your own, in any folder. The page also shows the sessions you start with \
+devtab run. Only a process the system says is not sandboxed may allow it: where the system cannot tell, the \
+companion refuses (exit code 3) and `devtab doctor` says why.
+
+What changes on this machine: terminal.json in the companion's state folder (the position, when and who set it).
+
+To undo: devtab terminal off (it also ends the sessions the page opened), or devtab terminal watch.";
+
+pub const TERMINAL_ALLOW_AFTER: &str = "\
+Examples:
+  $ devtab terminal allow
+
+Exit codes: 0 allowed (or already allowed); 3 refused (a process whose sandboxing the system cannot tell); 4 the \
+companion is not running.";
+
+pub const TERMINAL_WATCH_ABOUT: &str =
+    "Watch only: the page shows the sessions you start with devtab run, and types nothing";
+
+pub const TERMINAL_WATCH_LONG: &str = "\
+Sets the terminal to watch only: the extension's page shows the sessions you start yourself with devtab run, and \
+types nothing into them; it opens no shell. From `allow` it ends the shells the page opened. From `off` it needs a \
+process the system says is not sandboxed, as `allow` does.
+
+What changes on this machine: terminal.json in the companion's state folder (the position, when and who set it).
+
+To undo: devtab terminal off, or devtab terminal allow.";
+
+pub const TERMINAL_WATCH_AFTER: &str = "\
+Examples:
+  $ devtab terminal watch
+
+Exit codes: 0 done (or already watch only); 3 refused (a process whose sandboxing the system cannot tell); 4 the \
+companion is not running.";
+
+pub const TERMINAL_OFF_ABOUT: &str =
+    "Turn the terminal off: the page opens no shell and shows no session";
+
+pub const TERMINAL_OFF_LONG: &str = "\
+Turns the terminal in the extension's page off: the page opens no shell, types nothing and shows no session; the \
+sessions the page opened end. It always works, from any process: it only takes rights away.
+
+What changes on this machine: terminal.json in the companion's state folder (the position, when and who set it); \
+the sessions the page opened end.
+
+To undo: devtab terminal allow, or devtab terminal watch (the ended sessions do not come back).";
+
+pub const TERMINAL_OFF_AFTER: &str = "\
+Examples:
+  $ devtab terminal off
+
+Exit codes: 0 off (or already off); 4 the companion is not running.";
+
+pub const TERMINAL_LOST_AFTER_ABOUT: &str = "Set after how long a session the page opened ends once no page shows it: 15m, 1h, 8h, 24h, 1w or never";
+
+pub const TERMINAL_LOST_AFTER_LONG: &str = "\
+A shell the extension's page opened lives in the companion, not in the tab: when the last page that shows it \
+closes, the session is kept — without a view — so that a page can show it again. This sets how long it is kept: \
+15 minutes, 1 hour, 8 hours, 24 hours (the default), 1 week, or never (until you end it). The time runs from the \
+moment the last page stopped showing it, not from its last output, and it ends whether or not a program still runs \
+in it; after a sleep of the computer the page gets a few minutes to come back first. Sessions you start with devtab \
+run are never ended so. The menu bar sets it too, and so may the extension's page; the last one wins. \
+`devtab terminal status` shows it and when each session without a view ends.
+
+What changes on this machine: terminal-lost.json in the companion's state folder (the setting, when and who set \
+it; it stays across restarts).
+
+To undo: set the one you had before (`devtab terminal status` shows it); 24h is the default.";
+
+pub const TERMINAL_LOST_AFTER_AFTER: &str = "\
+Examples:
+  Keep them for a working day:
+  $ devtab terminal lost-after 8h
+
+  Keep them until you end them:
+  $ devtab terminal lost-after never
+
+Exit codes: 0 done (also when it was set so already); 2 wrong usage; 4 the companion is not running.";
+
+pub const TERMINAL_END_ABOUT: &str = "End a session by its id, every session the page opened (--page), or the ones no page shows (--without-view)";
+
+pub const TERMINAL_END_LONG: &str = "\
+Ends one session — its id comes from `devtab terminal status` — or, with --page, every session the extension's page \
+opened, or, with --without-view, every session the page opened that no page shows now. The programs in it are told \
+to stop (as when a terminal's window closes), and stopped if they do not. The position stays as it is.
+
+What changes on this machine: the sessions end.
+
+To undo: an ended session does not come back; the page can open a new one while the terminal is allowed.";
+
+pub const TERMINAL_END_AFTER: &str = "\
+Examples:
+  $ devtab terminal end t_k3m9q2x7aa
+  $ devtab terminal end --page
+  $ devtab terminal end --without-view
+
+Exit codes: 0 done (also when there was no such session: it says so); 4 the companion is not running.";
+
+pub const TERMINAL_REVEAL_ABOUT: &str =
+    "Tell the page that asked for a terminal's notification to bring that terminal to the front";
+
+pub const TERMINAL_REVEAL_LONG: &str = "\
+The extension's page may ask the companion for a system notification about one of its terminal sessions — a program \
+waits for you, a command finished — which the menu bar program shows. A click on it runs this: the page that asked \
+is told to bring the session's tab to the front. The menu bar program lets the browser come to the front first; \
+this command does not. The companion remembers the last 64 notifications until it restarts; for an older one, or \
+when that page has closed, it says so and nothing happens.
+
+What changes on this machine: nothing; the page shows the terminal.
+
+To undo: nothing to undo.";
+
+pub const TERMINAL_REVEAL_AFTER: &str = "\
+Examples:
+  $ devtab terminal reveal n_q2x7aak3m9
+
+Exit codes: 0 done (also when no page waits for that notification: it says so); 4 the companion is not running.";
+
+pub const SHELL_INTEGRATION_ABOUT: &str =
+    "Print the marks of prompts and commands for your shell's start file (DevTab.Dev's terminal)";
+
+pub const SHELL_INTEGRATION_LONG: &str = "\
+Prints a script for bash, zsh, fish or PowerShell that marks each prompt and each command in the terminal of the \
+extension's page (OSC 133), so that the page can tell when a command finished and with which exit code. The \
+companion adds the same marks itself to the shells the page opens when the page asks, without your files; add \
+them to your start file instead when you start shells yourself (devtab run), or when your start files change the \
+prompt in a way the companion's marks miss. The script does nothing outside DevTab.Dev's terminal \
+(TERM_PROGRAM=DevTab.Dev), nothing a second time in one shell, and writes no file. Nothing is written by the \
+command itself.
+
+  bash, at the end of ~/.bashrc:
+    eval \"$(devtab shell-integration bash)\"
+  zsh, at the end of ~/.zshrc:
+    eval \"$(devtab shell-integration zsh)\"
+  fish, in ~/.config/fish/config.fish:
+    devtab shell-integration fish | source
+  PowerShell, in $PROFILE:
+    devtab shell-integration pwsh | Out-String | Invoke-Expression
+
+What changes on this machine: nothing; your start file, when you add the line.
+
+To undo: remove the line from your start file.";
+
+pub const SHELL_INTEGRATION_AFTER: &str = "\
+Examples:
+  $ echo 'eval \"$(devtab shell-integration zsh)\"' >> ~/.zshrc
+  $ devtab shell-integration bash
+
+Exit codes: 0.";
 
 pub const REMOVE_ABOUT: &str =
     "Remove a project from the companion (nothing in the project is touched)";

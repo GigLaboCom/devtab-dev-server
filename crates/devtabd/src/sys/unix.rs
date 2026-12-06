@@ -149,6 +149,14 @@ pub fn random_bytes(out: &mut [u8]) -> Option<()> {
     File::open("/dev/urandom").ok()?.read_exact(out).ok()
 }
 
+/// Milliseconds the machine has been awake since the process first asked: the standard library's monotonic clock,
+/// which stands still while the machine sleeps (`CLOCK_MONOTONIC` on Linux, `CLOCK_UPTIME_RAW` on macOS).
+pub fn awake_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let start = START.get_or_init(std::time::Instant::now);
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 /// A stop the person asked for: launchd and systemd do not start a clean exit again, so there is nothing to note
 /// (on Windows the Task Scheduler's repetition would start it again).
 pub fn note_stopped(_marker: &Path) {}

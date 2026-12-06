@@ -48,6 +48,12 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   skipped, never an older one dropped). A history point is served or restored only under S6 (`api/history.rs`). A
   purge removes only the project's folder in `snapshots/`, the server's history folder whose `project-root` names
   the project and the server's index folder of the project (`server_index`, also removed with the project). Its background work runs on its own thread; tests run it with `Supervisor::run_history_jobs`.
+- **The terminal is the companion's own** (`crates/devtabd/src/terminal/`): sessions run on `portable-pty` in
+  `devtabd` (or in `devtab run`, mirrored); the page never names a program, a variable or an absolute path; what a
+  call may do is the position (`terminal.json`, set by the person or the page) and a peer the system said is not
+  sandboxed; the companion knows no edition — what an edition offers is the extension's; no `term_*` server command,
+  ever. A session of the page with no view is kept and ends after the time in `terminal-lost.json` (the person or the
+  page sets it), on the wall clock and the awake clock both (`Clock::awake_ms`; tests move them with `ManualClock`).
 - **No pass-through.** The browser never names a server command, a server window or an absolute path; the
   supervisor builds every command from its own types after the policy checked the arguments.
 - **Golden answers only on neutral paths** (`<ROOT>`, `<HOME>`), taken again by `script/golden` on the fixture
@@ -55,13 +61,16 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
 - **What depends on the operating system sits behind one boundary.** System calls: `crates/devtabd/src/sys/`
   (`mod.rs` names the interface, `macos.rs` implements it; the registration of "Open With" and of links too, behind
   `sys::Registrar`); the helper's application bundles: `packaging/app/open/`, `packaging/app/link/` and `crates/devtab-open/src/cocoa.rs`; the menu bar program's: `packaging/app/menubar/`, `crates/devtab-menubar/src/cocoa.rs`, `crates/devtab-menubar/src/win32.rs` and the GPUI side's `crates/devtab-menubar/src/app/system/` (one file per system); paths, the launchd agent and the browsers' host
-  manifests: `crates/devtab-companion-api/src/platform/`; the sweep of descriptors: `crates/devtab-fds/src/`. Nothing outside them names a system's paths or calls. Linux and Windows come later
+  manifests: `crates/devtab-companion-api/src/platform/`; the sweep of descriptors: `crates/devtab-fds/src/`; the
+  person's terminal under `devtab run` (raw mode, its size, the program's end with its signal):
+  `crates/devtab-cli/src/tty/` (`unix.rs` through `rustix`, `windows.rs` through the console's API). Nothing outside them names a system's paths or calls. Linux and Windows come later
   as new implementation files (D41).
 - **`unsafe` lives in the supervisor's system files `crates/devtabd/src/sys/macos.rs`, `sys/linux.rs` and
   `sys/windows.rs` (with its modules `sys/windows/registry.rs` and `sys/windows/recycle.rs`; on Windows also the
   supervisor's own console, its stderr and the sign-in a stop names), in the helper's Cocoa module
   `crates/devtab-open/src/cocoa.rs` and its Windows module `crates/devtab-open/src/windows.rs`, in the menu bar
-  program's `crates/devtab-menubar/src/cocoa.rs` (macOS) and `crates/devtab-menubar/src/win32.rs` (Windows) and in
+  program's `crates/devtab-menubar/src/cocoa.rs` (macOS) and `crates/devtab-menubar/src/win32.rs` (Windows), in
+  the console of `devtab run` on Windows `crates/devtab-cli/src/tty/windows.rs` (its unix side has none: `rustix`) and in
   the sweep of descriptors `crates/devtab-fds/src/{macos,linux,windows}.rs` only** (the sweep is shared by
   `devtabd`'s children and `devtab-git`, so it has one place); every other crate and module forbids it.
 - **The menu bar program is no more than `devtab`.** It reaches the supervisor only through `admin.sock`, with

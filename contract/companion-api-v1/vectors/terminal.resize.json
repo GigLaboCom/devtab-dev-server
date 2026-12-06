@@ -1,0 +1,40 @@
+[
+  {
+    "request": {
+      "id": 11,
+      "method": "terminal.resize",
+      "params": {
+        "attachment": "a_<ID>",
+        "columns": 100,
+        "rows": 30
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 11,
+      "result": {
+        "applied": true
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 12,
+      "method": "terminal.resize",
+      "params": {
+        "attachment": "a_<ID>",
+        "columns": 90,
+        "rows": 20
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 12,
+      "result": {
+        "applied": false
+      },
+      "type": "result"
+    }
+  }
+]

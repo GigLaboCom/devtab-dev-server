@@ -418,6 +418,66 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxTerminalAddressChars": {
+            "description": "Longest address of `terminal.openAddress`, in characters (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalColumns": {
+            "description": "Most columns of a terminal session (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalImageBytes": {
+            "description": "Largest image `terminal.openPath` opens for the page and `terminal.readImage` reads, in bytes (`too-large`\nabove it): as many as the text of a file, the answer split into `chunk` frames of `maxFrameBytes`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalInputBytes": {
+            "description": "Most bytes of one `terminal.input`, after base64 is decoded (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalNoticeBodyChars": {
+            "description": "Longest text of such a notification (`text.body`), in characters after cleaning (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalNoticeTitleChars": {
+            "description": "Longest title of a system notification a page asks for with `terminal.notify` (`text.title`), in characters\nafter the companion cleaned it (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalPathChars": {
+            "description": "Longest text of `terminal.resolvePath` and `terminal.openPath`, in characters (`invalid-params` above it): a\nlonger text in a terminal's output is not a link.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalRows": {
+            "description": "Most rows of a terminal session (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalSessions": {
+            "description": "Most terminal sessions running at once, the page's and the person's together (`too-many-sessions` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalViewers": {
+            "description": "Most attachments of one terminal session at once (`too-many-sessions` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxTextBytes": {
             "description": "Largest text of a file, a diff side or a history point, in bytes (`too-large` above it).",
             "format": "uint64",
@@ -502,6 +562,42 @@
             "minimum": 0,
             "type": "integer"
           },
+          "terminalCallsPerSecond": {
+            "description": "Calls of `terminal.*` per second, for the whole supervisor (`rate-limited` above it). Counted apart from\n`readsPerSecond`: acknowledgements and typing never eat the reads of projects.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terminalCreditBytes": {
+            "description": "How far an attachment is sent ahead of what it acknowledged with `terminal.ack`, in bytes.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terminalFrameBytes": {
+            "description": "Most bytes of output in one `output` frame of `terminal.attach`, before base64.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terminalNoticesPerMinute": {
+            "description": "System notifications one connection may ask for with `terminal.notify` in any minute (`rate-limited` above\nit); one session's are at least ten seconds apart besides.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terminalResolvesPerSecond": {
+            "description": "Calls of `terminal.resolvePath` per second, for the whole supervisor (`rate-limited` above it). Counted on top\nof `terminalCallsPerSecond`: the page asks only when the pointer rests on a path with the gesture's key held.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terminalRingBytes": {
+            "description": "The output a terminal session keeps for an attachment, in bytes: the last ones (`terminal.attach` from an\nolder offset starts at the oldest kept, `truncated`).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "writesPerSecond": {
             "description": "Write calls per second, for the whole supervisor (`rate-limited` above it).",
             "format": "uint64",
@@ -557,6 +653,16 @@
           "maxSegmentBytes",
           "maxSymbolItems",
           "maxSymbolNameChars",
+          "maxTerminalAddressChars",
+          "maxTerminalColumns",
+          "maxTerminalImageBytes",
+          "maxTerminalInputBytes",
+          "maxTerminalNoticeBodyChars",
+          "maxTerminalNoticeTitleChars",
+          "maxTerminalPathChars",
+          "maxTerminalRows",
+          "maxTerminalSessions",
+          "maxTerminalViewers",
           "maxTextBytes",
           "maxTreeEntries",
           "minFetchIntervalMs",
@@ -571,6 +677,12 @@
           "relayMaxOutBytes",
           "searchesPerConnection",
           "snapshotBudgetBytes",
+          "terminalCallsPerSecond",
+          "terminalCreditBytes",
+          "terminalFrameBytes",
+          "terminalNoticesPerMinute",
+          "terminalResolvesPerSecond",
+          "terminalRingBytes",
           "writesPerSecond"
         ],
         "type": "object"
@@ -648,7 +760,7 @@
           },
           {
             "const": "too-large",
-            "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines).",
+            "description": "The text is above `limits.maxTextBytes` (a scratch's above `limits.maxScratchBytes`; the lines of `git.blame` above `limits.maxBlameLines`, `size` and `limit` then counted in lines; an image from a terminal above `limits.maxTerminalImageBytes`).",
             "type": "string"
           },
           {
@@ -864,6 +976,56 @@
           {
             "const": "stale-snapshot",
             "description": "The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again.",
+            "type": "string"
+          },
+          {
+            "const": "terminal-not-allowed",
+            "description": "The terminal's position on this computer does not allow the call: `position` is the current one, `needs` the least it takes (`devtab terminal`).",
+            "type": "string"
+          },
+          {
+            "const": "terminal-unsafe-peer",
+            "description": "The companion cannot tell that the caller is not sandboxed, so no terminal method is open to it (`devtab doctor`).",
+            "type": "string"
+          },
+          {
+            "const": "session-gone",
+            "description": "No such terminal session or attachment: it ended, was dropped, or the companion restarted.",
+            "type": "string"
+          },
+          {
+            "const": "session-read-only",
+            "description": "The session was started in a terminal with `devtab run`: the page may watch it, not type into, resize or end it.",
+            "type": "string"
+          },
+          {
+            "const": "too-many-sessions",
+            "description": "As many terminal sessions (or views of one session) as the companion allows are open. For sessions, `withoutView` counts the running sessions of the page with no view among them (they count too, and none is ended to make room); for views of one session it is absent.",
+            "type": "string"
+          },
+          {
+            "const": "pty-failed",
+            "description": "The pseudo-terminal could not be opened (`open`) or the shell could not start (`spawn`).",
+            "type": "string"
+          },
+          {
+            "const": "reveal-unavailable",
+            "description": "`terminal.openPath` could not show the path in the system's file manager: `reason` is `no-file-manager` (none found: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).",
+            "type": "string"
+          },
+          {
+            "const": "browser-unavailable",
+            "description": "`terminal.openAddress` could not open the address in the system's default browser: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).",
+            "type": "string"
+          },
+          {
+            "const": "open-unavailable",
+            "description": "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type: on Windows, and on Linux when `xdg-open` has no way to open it) or `failed` (it did not start, or said it failed).",
+            "type": "string"
+          },
+          {
+            "const": "unsupported-image",
+            "description": "An image from a terminal that Chrome does not show, by its first bytes (`format` is `heic` or `tiff`), or, for `terminal.readImage`, a file that is no longer an image the page shows (`format` is then `other` when it is neither).",
             "type": "string"
           },
           {

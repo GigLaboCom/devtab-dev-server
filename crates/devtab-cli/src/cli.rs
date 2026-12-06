@@ -124,6 +124,10 @@ pub enum Command {
     Pause,
     #[command(about = h::RESUME_ABOUT, long_about = h::RESUME_LONG, after_long_help = h::RESUME_AFTER)]
     Resume,
+    #[command(about = h::TERMINAL_ABOUT, long_about = h::TERMINAL_LONG, after_long_help = h::TERMINAL_AFTER)]
+    Terminal(TerminalArgs),
+    #[command(about = h::RUN_ABOUT, long_about = h::RUN_LONG, after_long_help = h::RUN_AFTER)]
+    Run(RunArgs),
     #[command(about = h::INSTALL_HOST_ABOUT, long_about = h::INSTALL_HOST_LONG, after_long_help = h::INSTALL_HOST_AFTER)]
     InstallHost(InstallHostArgs),
     #[command(about = h::START_ABOUT, long_about = h::START_LONG, after_long_help = h::START_AFTER)]
@@ -134,6 +138,12 @@ pub enum Command {
     About(AboutArgs),
     #[command(about = h::COMPLETIONS_ABOUT, long_about = h::COMPLETIONS_LONG, after_long_help = h::COMPLETIONS_AFTER)]
     Completions(CompletionsArgs),
+    #[command(
+        about = h::SHELL_INTEGRATION_ABOUT,
+        long_about = h::SHELL_INTEGRATION_LONG,
+        after_long_help = h::SHELL_INTEGRATION_AFTER
+    )]
+    ShellIntegration(ShellIntegrationArgs),
 }
 
 // Help texts name chrome://extensions as people type it.
@@ -412,6 +422,95 @@ pub struct ScratchNewArgs {
     /// them); plain text without it
     #[arg(long, value_name = "ID")]
     pub language: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct TerminalArgs {
+    #[command(subcommand)]
+    pub command: Option<TerminalCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TerminalCommand {
+    #[command(
+        about = h::TERMINAL_STATUS_ABOUT,
+        long_about = h::TERMINAL_STATUS_LONG,
+        after_long_help = h::TERMINAL_STATUS_AFTER
+    )]
+    Status,
+    #[command(
+        about = h::TERMINAL_ALLOW_ABOUT,
+        long_about = h::TERMINAL_ALLOW_LONG,
+        after_long_help = h::TERMINAL_ALLOW_AFTER
+    )]
+    Allow,
+    #[command(
+        about = h::TERMINAL_WATCH_ABOUT,
+        long_about = h::TERMINAL_WATCH_LONG,
+        after_long_help = h::TERMINAL_WATCH_AFTER
+    )]
+    Watch,
+    #[command(
+        about = h::TERMINAL_OFF_ABOUT,
+        long_about = h::TERMINAL_OFF_LONG,
+        after_long_help = h::TERMINAL_OFF_AFTER
+    )]
+    Off,
+    #[command(
+        about = h::TERMINAL_LOST_AFTER_ABOUT,
+        long_about = h::TERMINAL_LOST_AFTER_LONG,
+        after_long_help = h::TERMINAL_LOST_AFTER_AFTER
+    )]
+    LostAfter(TerminalLostAfterArgs),
+    #[command(
+        about = h::TERMINAL_END_ABOUT,
+        long_about = h::TERMINAL_END_LONG,
+        after_long_help = h::TERMINAL_END_AFTER
+    )]
+    End(TerminalEndArgs),
+    #[command(
+        about = h::TERMINAL_REVEAL_ABOUT,
+        long_about = h::TERMINAL_REVEAL_LONG,
+        after_long_help = h::TERMINAL_REVEAL_AFTER
+    )]
+    Reveal(TerminalRevealArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct TerminalRevealArgs {
+    /// The notification's id (n_ and 10 letters and digits), as the menu bar program sends it on a click
+    #[arg(value_name = "ID")]
+    pub id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct TerminalLostAfterArgs {
+    /// After how long: 15m, 1h, 8h, 24h (the default), 1w, or never
+    #[arg(value_name = "AFTER", value_parser = ["15m", "1h", "8h", "24h", "1w", "never"])]
+    pub after: String,
+}
+
+#[derive(Debug, Args)]
+pub struct TerminalEndArgs {
+    /// The session's id, from `devtab terminal status` (t_ and 10 letters and digits)
+    #[arg(value_name = "ID", required_unless_present_any = ["page", "without_view"])]
+    pub id: Option<String>,
+    /// End every session the extension's page opened that no page shows now
+    #[arg(long, conflicts_with_all = ["id", "page"])]
+    pub without_view: bool,
+    /// End every session the extension's page opened
+    #[arg(long, conflicts_with = "id")]
+    pub page: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    /// The session's title in the browser, 1 to 64 characters; without it, the program's name
+    #[arg(long, value_name = "TITLE")]
+    pub title: Option<String>,
+    /// The program and its arguments, after --, as you would type them without devtab run
+    #[arg(value_name = "PROGRAM", last = true, required = true)]
+    pub command: Vec<std::ffi::OsString>,
 }
 
 #[derive(Debug, Args)]
@@ -933,6 +1032,23 @@ pub struct CompletionsArgs {
     /// The shell to print completions for
     #[arg(value_enum, value_name = "SHELL")]
     pub shell: Shell,
+}
+
+/// A shell `devtab shell-integration` prints the marks of.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum MarkedShell {
+    Bash,
+    Zsh,
+    Fish,
+    /// PowerShell (pwsh, and Windows PowerShell)
+    Pwsh,
+}
+
+#[derive(Debug, Args)]
+pub struct ShellIntegrationArgs {
+    /// The shell to print the marks for
+    #[arg(value_enum, value_name = "SHELL")]
+    pub shell: MarkedShell,
 }
 
 /// The command tree, for help, documents and completions.

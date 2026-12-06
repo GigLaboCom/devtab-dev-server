@@ -1,0 +1,156 @@
+{
+  "method": "terminal.notify",
+  "params": {
+    "$defs": {
+      "NoticeKind": {
+        "description": "What happened in a session.",
+        "oneOf": [
+          {
+            "const": "waiting",
+            "description": "A program waits for the person.",
+            "type": "string"
+          },
+          {
+            "const": "finished",
+            "description": "A command finished.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "A command failed.",
+            "type": "string"
+          },
+          {
+            "const": "message",
+            "description": "A program sent a message.",
+            "type": "string"
+          }
+        ]
+      },
+      "NoticeNeed": {
+        "description": "What a waiting program needs.",
+        "enum": [
+          "permission",
+          "question",
+          "auth"
+        ],
+        "type": "string"
+      },
+      "TerminalNoticeText": {
+        "additionalProperties": false,
+        "description": "A program's own words for a notification.",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "body"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.notify` parameters: what happened in a session, for a system notification through the companion's menu\nbar program. Without `text` the companion words it itself from `kind`, the numbers and the session's title;\n`text` is the program's own words, taken only when the position is `allow`.",
+    "properties": {
+      "code": {
+        "default": null,
+        "description": "The command's exit code, as a session's: 0–255 on macOS and Linux; on Windows the process's exit code as the\nsystem gives it, an unsigned 32-bit number (`0xC000013A`, a console's Ctrl+C, is 3221225786), or as a signed\none reads it.",
+        "format": "int64",
+        "maximum": 4294967295,
+        "minimum": -2147483648,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "kind": {
+        "$ref": "#/$defs/NoticeKind"
+      },
+      "need": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/NoticeNeed"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "What a waiting program needs (only with `waiting`)."
+      },
+      "seconds": {
+        "default": null,
+        "description": "How long the command ran, in whole seconds: 0 to 604800.",
+        "format": "uint32",
+        "maximum": 604800,
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "session": {
+        "pattern": "^t_[a-z2-7]{10}$",
+        "type": "string"
+      },
+      "text": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TerminalNoticeText"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The program's own title and text (position `allow` only), cleaned by the companion: control characters and\nmarks of direction taken out, every run of white space one space; then 1 to\n`limits.maxTerminalNoticeTitleChars` and 1 to `limits.maxTerminalNoticeBodyChars` characters. Plain text,\nnever markup."
+      }
+    },
+    "required": [
+      "session",
+      "kind"
+    ],
+    "title": "TerminalNotifyParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "MenuBarPresence": {
+        "description": "Whether the companion's menu bar program is there to show a notification.",
+        "enum": [
+          "running",
+          "absent"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.notify`.",
+    "properties": {
+      "menuBar": {
+        "$ref": "#/$defs/MenuBarPresence",
+        "description": "`running`: the menu bar program asked the companion within the last ten seconds and shows the notification\nwithin a few seconds. `absent`: it is not running, and the notification is not kept for it."
+      },
+      "notice": {
+        "description": "The notification's id, `n_` and 10 base32 characters: a click on it comes back as `terminal.reveal`.",
+        "pattern": "^n_[a-z2-7]{10}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "notice",
+      "menuBar"
+    ],
+    "title": "TerminalNotified",
+    "type": "object"
+  },
+  "scope": "terminal-watch",
+  "summary": "A system notification about a session through the companion's menu bar program: the companion's own words by default, the program's (`text`) only in `allow`; a click comes back as `terminal.reveal`. Counted per connection and per session."
+}

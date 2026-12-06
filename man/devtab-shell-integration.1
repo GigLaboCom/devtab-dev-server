@@ -1,0 +1,49 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-shell-integration 1  "devtab-shell-integration " 
+.SH NAME
+devtab\-shell\-integration \- Print the marks of prompts and commands for your shell\*(Aqs start file (DevTab.Dev\*(Aqs terminal)
+.SH SYNOPSIS
+\fBdevtab shell\-integration\fR [\fB\-h\fR|\fB\-\-help\fR] <\fISHELL\fR> 
+.SH DESCRIPTION
+Prints a script for bash, zsh, fish or PowerShell that marks each prompt and each command in the terminal of the extension\*(Aqs page (OSC 133), so that the page can tell when a command finished and with which exit code. The companion adds the same marks itself to the shells the page opens when the page asks, without your files; add them to your start file instead when you start shells yourself (devtab run), or when your start files change the prompt in a way the companion\*(Aqs marks miss. The script does nothing outside DevTab.Dev\*(Aqs terminal (TERM_PROGRAM=DevTab.Dev), nothing a second time in one shell, and writes no file. Nothing is written by the command itself.
+.PP
+  bash, at the end of ~/.bashrc:
+    eval "$(devtab shell\-integration bash)"
+  zsh, at the end of ~/.zshrc:
+    eval "$(devtab shell\-integration zsh)"
+  fish, in ~/.config/fish/config.fish:
+    devtab shell\-integration fish | source
+  PowerShell, in $PROFILE:
+    devtab shell\-integration pwsh | Out\-String | Invoke\-Expression
+.PP
+What changes on this machine: nothing; your start file, when you add the line.
+.PP
+To undo: remove the line from your start file.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fISHELL\fR>
+The shell to print the marks for
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+bash
+.IP \(bu 2
+zsh
+.IP \(bu 2
+fish
+.IP \(bu 2
+pwsh: PowerShell (pwsh, and Windows PowerShell)
+.RE
+.SH EXTRA
+Examples:
+  $ echo \*(Aqeval "$(devtab shell\-integration zsh)"\*(Aq >> ~/.zshrc
+  $ devtab shell\-integration bash
+
+Exit codes: 0.

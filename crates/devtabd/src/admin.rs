@@ -1,6 +1,7 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
-//! push-allow, push-forget, resume-requests, pause and resume of writing, doctor (and its dry run of a project's
+//! push-allow, push-forget, resume-requests, pause and resume of writing, the terminal's position (status, set,
+//! end; a raise only from a caller the system said is not sandboxed) and the mirror of `devtab run`, doctor (and its dry run of a project's
 //! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
 //! except), the browser an opening starts (detect, set,
 //! show, open the page), what it does without a page and the system's
@@ -19,10 +20,11 @@ use crate::state::{Supervisor, class_name, lock, state_name, via_name};
 use crate::sys;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
-    Added, AdminRequest, AdminResponse, Check, CommitCheck, FilesForgotten, FilesPolicyShown,
-    LineSeparator, LineSeparatorShown, LogShown, MenuBarState, Notice, OpenFileLine, PauseShown,
-    PausedLine, ProjectLine, SecretFrom, SecretPattern, SecretsShown, ServerGit, ServerGitShown,
-    Status,
+    Added, AdminRequest, AdminResponse, Check, CommitCheck, EXIT_CODES, FilesForgotten,
+    FilesPolicyShown, LineSeparator, LineSeparatorShown, LogShown, MIRROR_DATA_BYTES, MenuBarState,
+    MirrorFrame, Notice, OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom,
+    SecretPattern, SecretsShown, ServerGit, ServerGitShown, Status, TerminalPosition,
+    TerminalShown, mirror_title_ok,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use devtab_companion_api::scratch::{
@@ -73,6 +75,14 @@ pub fn run_state_name(state: ServerRunState) -> &'static str {
 pub struct AdminCaller {
     /// Its current folder.
     pub cwd: Option<PathBuf>,
+    /// Whether it is sandboxed, as `peer::check` found it (`None`: the system cannot tell).
+    pub sandboxed: Option<bool>,
+}
+
+/// Whether this caller may widen the terminal's position (`off → watch`, `off → allow`, `watch → allow`): only one
+/// the system said is not sandboxed (`peer::terminal_allowed`). Narrowing it is always allowed.
+pub fn may_raise_terminal(caller: &AdminCaller) -> bool {
+    crate::peer::terminal_allowed(caller.sandboxed)
 }
 
 fn added(sup: &Supervisor, o: &ProjectOutcome) -> Added {
@@ -228,6 +238,68 @@ pub fn handle(
             }
             Err(message) => ("resume", error("failed", message)),
         },
+        AdminRequest::TerminalLostAfter { after, via } => {
+            let (answer, detail) = terminal_lost_after(sup, after, via.as_deref());
+            note = Some((None, None, detail));
+            ("terminal-lost-after", answer)
+        }
+        AdminRequest::TerminalStatus => {
+            ("terminal-status", ok(terminal_shown(sup, false, 0, None)))
+        }
+        AdminRequest::TerminalSet { position, via } => {
+            let (answer, detail) = terminal_set(sup, caller, *position, via.as_deref());
+            note = Some((None, None, detail));
+            ("terminal-set", answer)
+        }
+        AdminRequest::TerminalEnd {
+            session,
+            page,
+            without_view,
+        } => {
+            let answer = if *without_view {
+                Ok(sup
+                    .terminals
+                    .end_without_view(crate::terminal::EndedBy::Devtab))
+            } else {
+                terminal_end(sup, session.as_deref(), *page)
+            };
+            let ended = match &answer {
+                Ok(n) => json!(n),
+                Err(_) => json!(0),
+            };
+            note = Some((
+                None,
+                None,
+                if *without_view {
+                    json!({ "ended": ended, "withoutView": true })
+                } else {
+                    json!({ "ended": ended })
+                },
+            ));
+            match answer {
+                Ok(ended) => (
+                    "terminal-end",
+                    ok(devtab_companion_api::admin::TerminalEnded { ended }),
+                ),
+                Err(answer) => ("terminal-end", answer),
+            }
+        }
+        // `sockets::admin_conn` gives the mirror its connection (`terminal_mirror`); one answer cannot carry it.
+        AdminRequest::TerminalMirror { .. } => (
+            "terminal-mirror",
+            error(
+                "invalid-params",
+                "the mirror of devtab run needs a connection of its own",
+            ),
+        ),
+        AdminRequest::TerminalReveal { notice } => {
+            let revealed = terminal_reveal(sup, notice);
+            note = Some((None, None, json!({ "revealed": revealed })));
+            (
+                "terminal-reveal",
+                ok(devtab_companion_api::admin::TerminalRevealed { revealed }),
+            )
+        }
         AdminRequest::Doctor => ("doctor", ok(doctor(sup))),
         AdminRequest::Journal { lines } => ("journal", ok(sup.journal.tail((*lines).min(10_000)))),
         AdminRequest::LogStatus => ("log-status", log_shown(sup, false)),
@@ -432,8 +504,11 @@ pub fn handle(
     };
     let ms = sup.clock.now_ms().saturating_sub(started);
     // The menu bar program asks every few seconds and changes nothing: not journaled (each message it takes was
-    // journaled when it was made, `browser.notify`).
-    if matches!(request, AdminRequest::MenuBar) {
+    // journaled when it was made, `browser.notify`); nor is a look at the terminal's position.
+    if matches!(
+        request,
+        AdminRequest::MenuBar | AdminRequest::TerminalStatus
+    ) {
         return answer;
     }
     match note {
@@ -738,6 +813,286 @@ fn pause_shown(paused: bool, s: crate::pause::Switched) -> PauseShown {
         changed: s.changed,
         pause: s.pause.map(paused_line),
         warning: s.warning,
+    }
+}
+
+/// The message of `terminal-unsafe-peer`: a raise of the terminal's position from a caller whose sandboxing the
+/// system cannot tell.
+pub const TERMINAL_UNSAFE_PEER: &str = "the companion cannot tell whether this process is sandboxed, so it may not allow the terminal; see devtab doctor";
+
+/// The answer of `terminal-status` and `terminal-set`: the position as it is now, whether this request moved it, the
+/// sessions it ended.
+fn terminal_shown(
+    sup: &Supervisor,
+    changed: bool,
+    ended: u32,
+    warning: Option<String>,
+) -> TerminalShown {
+    let chosen = sup.terminal_switch.current();
+    let sessions = sup
+        .terminals
+        .list()
+        .into_iter()
+        .map(|s| devtab_companion_api::admin::TerminalSessionLine {
+            session: s.session,
+            origin: s.origin.to_owned(),
+            state: s.state.to_owned(),
+            code: s.code,
+            title: s.title,
+            columns: s.columns,
+            rows: s.rows,
+            started_ms: s.started_ms,
+            viewers: s.viewers,
+            busy: s.busy,
+            without_view_since_ms: s.without_view.map(|w| w.since_wall_ms),
+            ends_at_ms: s.ends_at_ms,
+        })
+        .collect();
+    let lost = sup.terminal_lost.current();
+    TerminalShown {
+        position: chosen.position,
+        since_ms: chosen.since_ms,
+        by: chosen.by.as_str().to_owned(),
+        changed,
+        ended,
+        sessions,
+        warning,
+        lost_after: Some(devtab_companion_api::admin::LostAfterShown {
+            after: lost.lost_after,
+            since_ms: lost.since_ms,
+            by: lost.by.as_str().to_owned(),
+        }),
+    }
+}
+
+/// `devtab terminal lost-after <15m|1h|8h|24h|1w|never>` and the menu bar's submenu: anyone may change it (it
+/// guards nothing; the page may too). The answer and the journal's detail (`via` as in `terminal-set`).
+fn terminal_lost_after(sup: &Supervisor, after: &str, via: Option<&str>) -> (AdminResponse, Value) {
+    use crate::terminal::switch::SetBy;
+    let by = if via == Some("menu-bar") {
+        SetBy::MenuBar
+    } else {
+        SetBy::Terminal
+    };
+    let Some(choice) = crate::terminal::lost::LostAfter::parse(after) else {
+        return (
+            error(
+                "invalid-params",
+                format!(
+                    "sessions without a view end after one of {}",
+                    devtab_companion_api::admin::LOST_AFTER_WORDS.replace('|', ", ")
+                ),
+            ),
+            json!({"via": by.as_str(), "changed": false}),
+        );
+    };
+    let s = sup.set_terminal_lost_after(choice, by);
+    let detail = json!({"before": s.before.word(), "after": s.after.word(), "via": by.as_str(),
+                        "changed": s.changed, "kept": s.warning.is_none()});
+    (
+        ok(devtab_companion_api::admin::LostAfterSet {
+            after: s.after,
+            changed: s.changed,
+            warning: s.warning,
+        }),
+        detail,
+    )
+}
+
+/// The message of `session-read-only` on `admin.sock`.
+pub const TERMINAL_SESSION_READ_ONLY: &str =
+    "the session runs in a terminal with devtab run: end it there";
+
+/// `devtab terminal end <id> | --page` and the menu bar's End Page Sessions: how many sessions it ended. A session
+/// that is not there, or ended already, counts 0; a person's own (`devtab run`) is refused.
+fn terminal_end(sup: &Supervisor, session: Option<&str>, page: bool) -> Result<u32, AdminResponse> {
+    use crate::terminal::{EndedBy, TermError};
+    if page {
+        return Ok(sup.terminals.end_page_sessions(EndedBy::Devtab));
+    }
+    let Some(session) = session else {
+        return Ok(0);
+    };
+    match sup.terminals.end_as(session, EndedBy::Devtab) {
+        Ok(true) => Ok(1),
+        Ok(false) | Err(TermError::SessionGone(_)) => Ok(0),
+        Err(TermError::ReadOnly(_)) => Err(error("session-read-only", TERMINAL_SESSION_READ_ONLY)),
+        Err(e) => Err(error("failed", e.to_string())),
+    }
+}
+
+/// The message of `terminal-not-allowed` for `devtab run` when the terminal is off.
+pub const TERMINAL_MIRROR_OFF: &str = "the terminal is off on this computer; devtab run is shown at `watch` or `allow` (`devtab terminal watch`)";
+
+/// The message of `terminal-unsafe-peer` for `devtab run`.
+pub const TERMINAL_MIRROR_UNSAFE_PEER: &str = "the companion cannot tell whether this process is sandboxed, so it does not show its sessions; see devtab doctor";
+
+/// The largest frame on a mirror.
+const MIRROR_FRAME_BYTES: usize = 1 << 20;
+
+/// `devtab run`'s mirror (`terminal-mirror`) on its own connection: the checks, the `ok` answer with the session,
+/// then the frames of `devtab` until `exit` or the end of the connection. A frame above 1 MiB or not a
+/// [`MirrorFrame`] closes the connection; a session whose mirror ends without `exit`, or with a code outside
+/// [`EXIT_CODES`], exited with no code. When the
+/// companion closes the mirror (the terminal turned off, a stop), `devtab` gets one `closed` frame and the connection
+/// ends.
+pub fn terminal_mirror(
+    sup: &Arc<Supervisor>,
+    request: (&str, u16, u16),
+    caller: &AdminCaller,
+    mut stream: sys::UnixStream,
+) {
+    use devtab_companion_api::frames::{read_frame, write_frame};
+    let (title, columns, rows) = request;
+    let started = sup.clock.now_ms();
+    let answer = |stream: &mut sys::UnixStream, response: &AdminResponse| {
+        serde_json::to_vec(response)
+            .is_ok_and(|bytes| write_frame(stream, &bytes, MIRROR_FRAME_BYTES).is_ok())
+    };
+    let opened = open_mirror(sup, title, columns, rows, caller);
+    let ms = sup.clock.now_ms().saturating_sub(started);
+    let mirror = match opened {
+        Ok(mirror) => Arc::new(mirror),
+        Err(response) => {
+            if let AdminResponse::Error { code, .. } = &response {
+                sup.journal
+                    .record("devtab", "terminal-mirror", None, code, ms);
+            }
+            answer(&mut stream, &response);
+            return;
+        }
+    };
+    sup.journal.record_detail(
+        "devtab",
+        "terminal-mirror",
+        None,
+        "ok",
+        ms,
+        Some(json!({ "session": mirror.id() })),
+    );
+    let opened = ok(devtab_companion_api::admin::MirrorOpened {
+        session: mirror.id().to_owned(),
+    });
+    if !answer(&mut stream, &opened) {
+        mirror.exit(None);
+        return;
+    }
+    let watcher = stream.try_clone().ok().and_then(|mut closer| {
+        let mirror = mirror.clone();
+        std::thread::Builder::new()
+            .name("devtabd-mirror-close".into())
+            .spawn(move || {
+                let Some(why) = mirror.wait_closed() else {
+                    return;
+                };
+                let reason = match why {
+                    crate::terminal::MirrorClosed::Position => "position",
+                    crate::terminal::MirrorClosed::Ended => "ended",
+                };
+                let frame = devtab_companion_api::admin::MirrorClosed::Closed {
+                    reason: reason.into(),
+                };
+                if let Ok(bytes) = serde_json::to_vec(&frame) {
+                    let _ = write_frame(&mut closer, &bytes, MIRROR_FRAME_BYTES);
+                }
+                let _ = closer.shutdown(std::net::Shutdown::Both);
+            })
+            .ok()
+    });
+    let limits = sup.terminals.limits();
+    let code = loop {
+        let Ok(Some(bytes)) = read_frame(&mut stream, MIRROR_FRAME_BYTES) else {
+            break None;
+        };
+        match serde_json::from_slice::<MirrorFrame>(&bytes) {
+            Ok(MirrorFrame::Output { data }) => match devtab_companion_api::base64::decode(&data) {
+                Some(bytes) if bytes.len() <= MIRROR_DATA_BYTES => mirror.push(&bytes),
+                _ => break None,
+            },
+            Ok(MirrorFrame::Resize { columns, rows }) => mirror.resize(
+                columns.clamp(2, limits.max_columns),
+                rows.clamp(1, limits.max_rows),
+            ),
+            Ok(MirrorFrame::Gap { bytes }) => mirror.gap(bytes),
+            // A code no system gives is no code.
+            Ok(MirrorFrame::Exit { code }) => break code.filter(|c| EXIT_CODES.contains(c)),
+            Err(_) => break None,
+        }
+    };
+    mirror.exit(code);
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+    if let Some(watcher) = watcher {
+        let _ = watcher.join();
+    }
+}
+
+/// The checks of `terminal-mirror`, then the mirror: the terminal not off, a caller the system said is not sandboxed,
+/// a title of 1 to 64 characters without control characters; a size beyond the limits is cut to them.
+fn open_mirror(
+    sup: &Supervisor,
+    title: &str,
+    columns: u16,
+    rows: u16,
+    caller: &AdminCaller,
+) -> Result<crate::terminal::Mirror, AdminResponse> {
+    use crate::terminal::TermError;
+    if sup.terminal_switch.current().position == TerminalPosition::Off {
+        return Err(error("terminal-not-allowed", TERMINAL_MIRROR_OFF));
+    }
+    if !crate::peer::terminal_allowed(caller.sandboxed) {
+        return Err(error("terminal-unsafe-peer", TERMINAL_MIRROR_UNSAFE_PEER));
+    }
+    if !mirror_title_ok(title) {
+        return Err(error(
+            "invalid-params",
+            "a session's title is 1 to 64 characters without control characters",
+        ));
+    }
+    let limits = sup.terminals.limits();
+    let (columns, rows) = (
+        columns.clamp(2, limits.max_columns),
+        rows.clamp(1, limits.max_rows),
+    );
+    sup.terminals
+        .add_mirror(title.to_owned(), columns, rows)
+        .map_err(|e| match e {
+            TermError::TooMany { limit, .. } => error(
+                "too-many-sessions",
+                format!("the companion already shows {limit} terminal sessions, its limit"),
+            ),
+            e => error("failed", e.to_string()),
+        })
+}
+
+/// `devtab terminal off|watch|allow` and the menu bar's items: a raise only for a caller the system said is not
+/// sandboxed (`may_raise_terminal`), a lowering always. The answer and the journal's detail (`via`: who asked, by
+/// the request's own word for the menu bar).
+fn terminal_set(
+    sup: &Supervisor,
+    caller: &AdminCaller,
+    position: TerminalPosition,
+    via: Option<&str>,
+) -> (AdminResponse, Value) {
+    use crate::terminal::switch::SetBy;
+    let by = if via == Some("menu-bar") {
+        SetBy::MenuBar
+    } else {
+        SetBy::Terminal
+    };
+    match sup.set_terminal_position(position, by, may_raise_terminal(caller)) {
+        Ok(s) => {
+            let detail = json!({"before": s.before.as_str(), "after": s.after.as_str(), "via": by.as_str(),
+                                "changed": s.changed, "kept": s.warning.is_none(), "ended": s.ended});
+            (
+                ok(terminal_shown(sup, s.changed, s.ended, s.warning)),
+                detail,
+            )
+        }
+        Err(s) => (
+            error("terminal-unsafe-peer", TERMINAL_UNSAFE_PEER),
+            json!({"before": s.before.as_str(), "after": s.after.as_str(), "asked": position.as_str(),
+                   "via": by.as_str(), "changed": false}),
+        ),
     }
 }
 
@@ -1223,23 +1578,47 @@ fn status(sup: &Supervisor) -> Status {
         paused: sup.pause_state().map(paused_line),
         server_git: sup.server_git().map(|g| g.way),
         browser_log: Some(crate::api::log::level_name(sup.browser_log.level()).into()),
+        terminal: Some(sup.terminal_line()),
     }
 }
 
 /// `menu-bar`: the state in words and counts, and the messages for the person since the last asking (`sys::notify`).
 fn menu_bar(sup: &Supervisor) -> MenuBarState {
     let s = status(sup);
+    // The menu bar program is there: a terminal's notification is kept for it from now on.
+    sup.notices.menu_bar_asked();
+    let mut notices: Vec<Notice> = sys::take_notifications()
+        .into_iter()
+        .map(|(title, body)| Notice {
+            title,
+            body,
+            reveal: None,
+        })
+        .collect();
+    notices.extend(sup.notices.take());
     MenuBarState {
         companion: s.companion,
         server_state: s.server_state,
         browser_connections: s.browser_connections,
         paused: s.paused,
         problems: s.problems.len(),
-        notices: sys::take_notifications()
-            .into_iter()
-            .map(|(title, body)| Notice { title, body })
-            .collect(),
+        notices,
+        terminal: s.terminal,
     }
+}
+
+/// A click on a terminal's notification: the connection that asked for it is told `terminal.reveal` (only it).
+/// False when that connection closed, the id is unknown or older than the ids the companion remembers, or the
+/// connection's queue is full.
+fn terminal_reveal(sup: &Supervisor, notice: &str) -> bool {
+    let Some((session, conn)) = sup.notices.reveal(notice) else {
+        return false;
+    };
+    conn.send_event(&devtab_companion_api::envelope::ServerFrame::Event {
+        name: "terminal.reveal".to_owned(),
+        project: None,
+        data: json!({ "session": session, "notice": notice }),
+    })
 }
 
 fn list(sup: &Supervisor) -> Vec<ProjectLine> {
@@ -1373,6 +1752,34 @@ fn log_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
     }
 }
 
+/// `devtab doctor`'s lines about sandboxed peers, from whether the system can tell them (`available`): the sockets,
+/// and the terminal, which a peer of unknown sandboxing never reaches (`peer::terminal_allowed`).
+fn sandbox_checks(available: bool, checks: &mut Vec<Check>) {
+    if available {
+        checks.push(check(
+            "ok",
+            "sandbox detection",
+            "sandboxed processes are refused on every socket",
+        ));
+        checks.push(check(
+            "ok",
+            "terminal",
+            "the terminal can be allowed: sandboxed processes are told apart and refused",
+        ));
+    } else {
+        checks.push(check(
+            "warn",
+            "sandbox detection",
+            "unavailable on this system: sandboxed processes cannot be told apart",
+        ));
+        checks.push(check(
+            "warn",
+            "terminal",
+            "the terminal cannot be allowed on this system: sandboxed processes cannot be told apart",
+        ));
+    }
+}
+
 fn doctor(sup: &Supervisor) -> Vec<Check> {
     let mut checks = Vec::new();
     let layout = &sup.layout;
@@ -1427,19 +1834,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
             "not checked: the server is not running",
         )),
     }
-    if sys::sandbox_detection_available() {
-        checks.push(check(
-            "ok",
-            "sandbox detection",
-            "sandboxed processes are refused on every socket",
-        ));
-    } else {
-        checks.push(check(
-            "warn",
-            "sandbox detection",
-            "unavailable on this system: sandboxed processes cannot be told apart",
-        ));
-    }
+    sandbox_checks(sys::sandbox_detection_available(), &mut checks);
     match &sup.relay_path {
         Some(p) => checks.push(check(
             "warn",
@@ -1754,4 +2149,58 @@ fn started_by_service_manager() -> bool {
 #[cfg(target_os = "linux")]
 fn started_by_service_manager() -> bool {
     sys::started_by_service_manager()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admin_caller_keeps_its_peer() {
+        let unknown = AdminCaller {
+            sandboxed: None,
+            ..AdminCaller::default()
+        };
+        assert!(!may_raise_terminal(&unknown));
+        let known = AdminCaller {
+            sandboxed: Some(false),
+            ..AdminCaller::default()
+        };
+        assert!(may_raise_terminal(&known));
+        let sandboxed = AdminCaller {
+            sandboxed: Some(true),
+            ..AdminCaller::default()
+        };
+        assert!(!may_raise_terminal(&sandboxed));
+    }
+
+    #[test]
+    fn doctor_says_whether_the_terminal_can_be_allowed() {
+        let terminal = |available: bool| {
+            let mut checks = Vec::new();
+            sandbox_checks(available, &mut checks);
+            let lines: Vec<Check> = checks
+                .into_iter()
+                .filter(|c| c.name == "terminal")
+                .collect();
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            (lines[0].level.clone(), lines[0].detail.clone())
+        };
+        assert_eq!(
+            terminal(true),
+            (
+                "ok".to_owned(),
+                "the terminal can be allowed: sandboxed processes are told apart and refused"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            terminal(false),
+            (
+                "warn".to_owned(),
+                "the terminal cannot be allowed on this system: sandboxed processes cannot be told apart"
+                    .to_owned()
+            )
+        );
+    }
 }

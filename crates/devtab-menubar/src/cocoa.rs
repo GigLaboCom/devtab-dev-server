@@ -15,28 +15,34 @@
 //! and may change it in System Settings → Notifications. When the system does not know the bundle, the centre raises
 //! an exception: it is caught, and the program goes on without notifications.
 //!
-//! The one module of the program with `unsafe`: defining the delegate class, the delayed call of the next look, and
-//! reading an `NSError` the system hands to a block.
+//! A terminal's notification carries the id of the companion's in its `userInfo` (`{"notice": "n_…"}`), so a click
+//! on one posted before the program restarted still names it; the delegate of the notification centre (`Clicks`)
+//! sends the worker `Job::Reveal` with it.
+//!
+//! The one module of the program with `unsafe`: defining the delegate classes, the delayed call of the next look,
+//! reading an `NSError` the system hands to a block, and the framework's constant for a click on a notification.
 
 #![allow(unsafe_code)]
 
+use crate::worker::Job;
 use block2::RcBlock;
 use devtab_companion_api::admin::Notice;
-use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2::runtime::{Bool, NSObjectProtocol};
-use objc2::sel;
+use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
+use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSModalResponse, NSModalResponseOK, NSOpenPanel,
     NSRunningApplication, NSWindowCollectionBehavior, NSWorkspace,
 };
-use objc2_foundation::{NSBundle, NSError, NSString, NSURL};
+use objc2_foundation::{NSBundle, NSDictionary, NSError, NSObject, NSString, NSURL, ns_string};
 use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
-    UNUserNotificationCenter,
+    UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationDefaultActionIdentifier,
+    UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
 use std::cell::Cell;
 use std::path::Path;
+use std::sync::mpsc::Sender;
 
 #[cfg(feature = "appkit")]
 pub use alternative::run;
@@ -49,7 +55,7 @@ mod alternative {
     use crate::worker::{self, Job, Shared};
     use crate::{TEMPLATE, TEMPLATE_SIDE};
     use devtab_companion_api::admin::Notice;
-    use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+    use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
     use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -67,6 +73,7 @@ mod alternative {
 
     struct Ivars {
         shared: Arc<Mutex<Shared>>,
+        jobs: Sender<Job>,
         tray: RefCell<Option<TrayIcon>>,
         shown: RefCell<Option<Shown>>,
         notifier: RefCell<Option<Notifier>>,
@@ -96,7 +103,7 @@ mod alternative {
         unsafe impl NSApplicationDelegate for Delegate {
             #[unsafe(method(applicationDidFinishLaunching:))]
             fn did_finish_launching(&self, _notification: &NSNotification) {
-                *self.ivars().notifier.borrow_mut() = Notifier::new();
+                *self.ivars().notifier.borrow_mut() = Notifier::new(self.ivars().jobs.clone());
                 self.look();
                 self.again();
             }
@@ -104,9 +111,14 @@ mod alternative {
     );
 
     impl Delegate {
-        fn new(mtm: MainThreadMarker, shared: Arc<Mutex<Shared>>) -> Retained<Self> {
+        fn new(
+            mtm: MainThreadMarker,
+            shared: Arc<Mutex<Shared>>,
+            jobs: Sender<Job>,
+        ) -> Retained<Self> {
             let this = Self::alloc(mtm).set_ivars(Ivars {
                 shared,
+                jobs,
                 tray: RefCell::new(None),
                 shown: RefCell::new(None),
                 notifier: RefCell::new(None),
@@ -139,6 +151,10 @@ mod alternative {
             for notice in &notices {
                 match self.ivars().notifier.borrow().as_ref() {
                     Some(n) => n.post(notice),
+                    // A terminal's notification without its words: they may be a program's own.
+                    None if notice.reveal.is_some() => crate::say!(
+                        "devtab-menubar: a terminal's notification (not shown outside the application bundle)"
+                    ),
                     None => crate::say!(
                         "devtab-menubar: a notification (not shown outside the application bundle): {}: {}",
                         notice.title,
@@ -203,6 +219,9 @@ mod alternative {
         for item in &shown.items {
             let _ = match item {
                 None => menu.append(&PredefinedMenuItem::separator()),
+                Some((Action::TerminalLostAfterMenu, enabled)) => {
+                    menu.append(&lost_after_menu(shown, *enabled))
+                }
                 Some((action, enabled)) => menu.append(&MenuItem::with_id(
                     action.id(),
                     action.label(),
@@ -212,6 +231,22 @@ mod alternative {
             };
         }
         menu
+    }
+
+    /// The submenu "End Sessions Without a View After": the setting now marked.
+    fn lost_after_menu(shown: &Shown, enabled: bool) -> Submenu {
+        let action = Action::TerminalLostAfterMenu;
+        let sub = Submenu::with_id(action.id(), action.label(), enabled);
+        for (choice, marked) in &shown.lost_after {
+            let _ = sub.append(&CheckMenuItem::with_id(
+                choice.id(),
+                choice.label(),
+                true,
+                *marked,
+                None,
+            ));
+        }
+        sub
     }
 
     /// What a click does: the program's own choices here, on the main thread (where the menu calls this); the others
@@ -228,11 +263,15 @@ mod alternative {
                     worker::lock(shared).notices.push(Notice {
                         title: "DevTab.Dev".into(),
                         body: "The companion has written no logs yet.".into(),
+                        reveal: None,
                     });
                 }
             }
-            // Not in this implementation's menu.
-            Action::OpenFile | Action::NewScratch | Action::Settings => {}
+            // Not in this implementation's menu; a submenu is not chosen, its choices are.
+            Action::OpenFile
+            | Action::NewScratch
+            | Action::Settings
+            | Action::TerminalLostAfterMenu => {}
             _ => {
                 let _ = jobs.send(Job::Act(action));
             }
@@ -246,6 +285,7 @@ mod alternative {
         };
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (jobs, received) = std::sync::mpsc::channel::<Job>();
+        let clicks = jobs.clone();
         let logs: PathBuf = layout.logs();
         {
             let shared = shared.clone();
@@ -262,7 +302,7 @@ mod alternative {
         let application = NSApplication::sharedApplication(mtm);
         // In the bundle `LSUIElement` already says so; run bare (development), this keeps it out of the Dock.
         application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-        let delegate = Delegate::new(mtm, shared);
+        let delegate = Delegate::new(mtm, shared, clicks);
         application.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         application.run();
         ExitCode::SUCCESS
@@ -276,6 +316,62 @@ pub use crate::now_ms;
 pub struct Notifier {
     center: Retained<UNUserNotificationCenter>,
     next: Cell<u64>,
+    /// The centre's delegate, kept: the centre holds it weakly.
+    _clicks: Retained<Clicks>,
+}
+
+/// The key of `userInfo` with the id of the companion's notification a terminal's one shows.
+fn notice_key() -> &'static NSString {
+    ns_string!("notice")
+}
+
+/// What the delegate of the notification centre needs for a click: the worker.
+struct ClickIvars {
+    jobs: Sender<Job>,
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no subclassing requirements, and `Clicks` does not implement `Drop`.
+    #[unsafe(super = NSObject)]
+    #[name = "DevTabMenuBarNotificationClicks"]
+    #[ivars = ClickIvars]
+    struct Clicks;
+
+    // SAFETY: `NSObjectProtocol` has no safety requirements.
+    unsafe impl NSObjectProtocol for Clicks {}
+
+    // SAFETY: `UNUserNotificationCenterDelegate` has no safety requirements; the signature matches the protocol's
+    // method.
+    unsafe impl UNUserNotificationCenterDelegate for Clicks {
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn did_receive(
+            &self,
+            _center: &UNUserNotificationCenter,
+            response: &UNNotificationResponse,
+            completion: &block2::DynBlock<dyn Fn()>,
+        ) {
+            // SAFETY: a constant string of the framework, there for the life of the program.
+            let body = unsafe { UNNotificationDefaultActionIdentifier };
+            if response.actionIdentifier().isEqualToString(body) {
+                let info = response.notification().request().content().userInfo();
+                let notice = info
+                    .objectForKey(notice_key())
+                    .and_then(|value| value.downcast::<NSString>().ok());
+                if let Some(notice) = notice {
+                    let _ = self.ivars().jobs.send(Job::Reveal(notice.to_string()));
+                }
+            }
+            completion.call(());
+        }
+    }
+);
+
+impl Clicks {
+    fn new(jobs: Sender<Job>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(ClickIvars { jobs });
+        // SAFETY: `init` of `NSObject` has this signature.
+        unsafe { msg_send![super(this), init] }
+    }
 }
 
 /// An `NSError` the system handed to a block, in words ("" for none).
@@ -291,7 +387,7 @@ fn described(error: *mut NSError) -> String {
 impl Notifier {
     /// The notification centre of this bundle, authorization asked; `None` outside an application bundle, where the
     /// centre would raise an exception.
-    pub fn new() -> Option<Self> {
+    pub fn new(jobs: Sender<Job>) -> Option<Self> {
         let bundle = NSBundle::mainBundle();
         let in_bundle = bundle.bundleIdentifier().is_some()
             && Path::new(&bundle.bundlePath().to_string())
@@ -330,9 +426,12 @@ impl Notifier {
             UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
             &answered,
         );
+        let clicks = Clicks::new(jobs);
+        center.setDelegate(Some(ProtocolObject::from_ref(&*clicks)));
         Some(Self {
             center,
             next: Cell::new(0),
+            _clicks: clicks,
         })
     }
 
@@ -342,6 +441,12 @@ impl Notifier {
         content.setBody(&NSString::from_str(&notice.body));
         let n = self.next.get();
         self.next.set(n + 1);
+        if let Some(reveal) = &notice.reveal {
+            let info: Retained<NSDictionary<NSString, NSString>> =
+                NSDictionary::from_slices(&[notice_key()], &[&*NSString::from_str(reveal)]);
+            // SAFETY: a dictionary of strings is a valid `userInfo` (property-list types only).
+            unsafe { content.setUserInfo(info.cast_unchecked()) };
+        }
         let id = NSString::from_str(&format!("dev.devtab.menubar.{}.{n}", std::process::id()));
         let request =
             UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);

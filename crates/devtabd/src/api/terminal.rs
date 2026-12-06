@@ -1,0 +1,1086 @@
+//! The terminal's methods (`terminal.*`, D79): the page watches and types into the companion's own sessions
+//! (`crate::terminal`), as far as the terminal's position allows. The dispatcher checks the peer and the position
+//! before any handler here (`api::refused_by_terminal`); a handler checks the parameters, builds every value the
+//! sessions take from its own types (a folder only after the policy of paths), and answers without a path. No
+//! server command, ever. At `allow` the page may also ask about a path it read in a session's output and open what
+//! the person clicked there (`resolve_path`, `open_path`; an address with `open_address` at `watch` too, as a click
+//! on a link in other terminals): the companion takes the text apart
+//! (`terminal::paths`), finds the path itself and hands it to the editor, the file manager, the system's default
+//! program or browser (`sys::Opener`) — never a shell. An image the page shows is opened for the page itself
+//! (`terminal::images`) and read again by `read_image`, its type told by its first bytes (`terminal::image`).
+
+use super::files::{read_bytes, too_large};
+use super::open_files::mtime_ms;
+use super::{Call, invalid_field, params, to_value};
+use crate::open_files::{Counted, FileEntry, Target, read_text_bytes};
+use crate::policy::paths::{self, not_found};
+use crate::policy::places::{self, Decision, Entry, Facts, Place};
+use crate::state::lock;
+use crate::sys::Unavailable;
+use crate::terminal::image::{self, ImageKind, Sniffed};
+use crate::terminal::images;
+use crate::terminal::notice::{self, NoticeEvent};
+use crate::terminal::paths as links;
+use crate::terminal::pty::PtyStage;
+use crate::terminal::shell::Background;
+use crate::terminal::switch::SetBy;
+use crate::terminal::{AttachPart, AttachStep, EndReason, SessionLine, Start, TermError};
+use devtab_companion_api::admin::{EXIT_CODES, TerminalPosition};
+use devtab_companion_api::base64;
+use devtab_companion_api::errors::{ErrorBody, ErrorCode};
+use devtab_companion_api::methods::{
+    AttachEndReason, Empty, FileMode, NoParams, NoticeKind, OpenedVia, SessionOrigin, SessionState,
+    TerminalAckParams, TerminalAddressOpened, TerminalAttachEnd, TerminalAttachParams,
+    TerminalAttachPart, TerminalBackground, TerminalEndParams, TerminalImage, TerminalImageType,
+    TerminalInputParams, TerminalNotified, TerminalNotifyParams, TerminalOpenAction,
+    TerminalOpenAddressParams, TerminalOpenParams, TerminalOpenPathParams, TerminalOpened,
+    TerminalPathFound, TerminalPathKind, TerminalPathMissing, TerminalPathMissingReason,
+    TerminalPathOpened, TerminalPathPlace, TerminalPathResolved, TerminalPositionSet,
+    TerminalReadImageParams, TerminalResizeParams, TerminalResized, TerminalResolvePathParams,
+    TerminalSession, TerminalSessionEnded, TerminalSetPositionParams, TerminalStart, TerminalState,
+};
+use serde_json::{Value, json};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
+
+/// The one translation of the sessions' errors into the contract's.
+pub fn term_error(e: TermError) -> ErrorBody {
+    match e {
+        TermError::SessionGone(id) => {
+            let field = if id.starts_with("a_") {
+                "attachment"
+            } else {
+                "session"
+            };
+            ErrorBody::new(
+                ErrorCode::SessionGone,
+                "no such terminal session or attachment: it ended, was dropped, or the companion restarted",
+            )
+            .with_data(json!({ field: id }))
+        }
+        TermError::ReadOnly(session) => ErrorBody::new(
+            ErrorCode::SessionReadOnly,
+            "the session was started in a terminal with `devtab run`: it may be watched, not typed into, resized \
+             or ended from the page",
+        )
+        .with_data(json!({ "session": session })),
+        TermError::TooMany {
+            limit,
+            without_view: None,
+        } => ErrorBody::new(
+            ErrorCode::TooManySessions,
+            "as many views of this terminal session as the companion allows are open",
+        )
+        .with_data(json!({ "limit": limit })),
+        TermError::TooMany {
+            limit,
+            without_view: Some(without_view),
+        } => ErrorBody::new(
+            ErrorCode::TooManySessions,
+            "as many terminal sessions as the companion allows are open; end the ones without a view that are not \
+             needed",
+        )
+        .with_data(json!({ "limit": limit, "withoutView": without_view })),
+        TermError::PtyFailed(stage) => {
+            let (reason, message) = match stage {
+                PtyStage::Open => ("open", "the pseudo-terminal could not be opened"),
+                PtyStage::Spawn => ("spawn", "the shell could not be started"),
+            };
+            ErrorBody::new(ErrorCode::PtyFailed, message).with_data(json!({ "reason": reason }))
+        }
+        TermError::Invalid { field } => invalid_field(field, "the value is out of its bounds"),
+    }
+}
+
+/// One enumeration among a method's parameters: its field (dotted for a nested one), the values it takes, and
+/// whether it may be left out (or null).
+type Choice<'a> = (&'a str, &'a [&'a str], bool);
+
+/// Parameters whose enumerations name their field when the value is not one of them (serde names the value).
+fn params_with_choices<T: serde::de::DeserializeOwned>(
+    raw: Value,
+    choices: &[Choice<'_>],
+) -> Result<T, ErrorBody> {
+    for (field, allowed, optional) in choices {
+        let mut at = Some(&raw);
+        for part in field.split('.') {
+            at = at.and_then(|v| v.get(part));
+        }
+        let left_out = at.is_none_or(Value::is_null);
+        let taken = at
+            .and_then(Value::as_str)
+            .is_some_and(|s| allowed.contains(&s));
+        if !(taken || (left_out && *optional)) {
+            return Err(invalid_field(
+                field,
+                "the value is not one the method takes",
+            ));
+        }
+    }
+    params(raw)
+}
+
+/// Columns and rows within the limits `welcome.limits` announces.
+fn size(call: &Call, columns: u32, rows: u32) -> Result<(u16, u16), ErrorBody> {
+    let limits = &call.sup.limits;
+    let columns = u16::try_from(columns)
+        .ok()
+        .filter(|c| (2..=limits.max_terminal_columns).contains(&u64::from(*c)))
+        .ok_or_else(|| invalid_field("columns", "columns are 2 to limits.maxTerminalColumns"))?;
+    let rows = u16::try_from(rows)
+        .ok()
+        .filter(|r| (1..=limits.max_terminal_rows).contains(&u64::from(*r)))
+        .ok_or_else(|| invalid_field("rows", "rows are 1 to limits.maxTerminalRows"))?;
+    Ok((columns, rows))
+}
+
+fn session(line: SessionLine) -> TerminalSession {
+    TerminalSession {
+        session: line.session,
+        origin: if line.origin == "person" {
+            SessionOrigin::Person
+        } else {
+            SessionOrigin::Page
+        },
+        state: if line.state == "exited" {
+            SessionState::Exited
+        } else {
+            SessionState::Running
+        },
+        code: line.code,
+        title: line.title,
+        columns: line.columns,
+        rows: line.rows,
+        started_ms: line.started_ms,
+        viewers: line.viewers,
+        busy: line.busy,
+        end: line.end,
+        without_view_since_ms: line.without_view.map(|w| w.since_wall_ms),
+        ends_at_ms: line.ends_at_ms,
+    }
+}
+
+/// `terminal.state`: open to every caller; the sessions only with a known peer and a position other than `off`.
+pub fn state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let NoParams {} = params(raw)?;
+    let chosen = call.sup.terminal_switch.current();
+    let peer_known = call.conn.terminal_peer_known();
+    let sessions = if peer_known && chosen.position != TerminalPosition::Off {
+        call.sup.terminals.list().into_iter().map(session).collect()
+    } else {
+        Vec::new()
+    };
+    call.journal_skip();
+    to_value(&TerminalState {
+        position: chosen.position,
+        position_since_ms: chosen.since_ms,
+        peer_known,
+        lost_after_ms: call.sup.terminal_lost.current().lost_after.ms(),
+        sessions,
+    })
+}
+
+/// `terminal.setPosition`: the path of `devtab terminal` (`terminal.json`, the subscribers, `terminal.changed`), by
+/// the page. A raise is the page's to make as much as a lowering: what an edition offers is the extension's (D81).
+pub fn set_position(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalSetPositionParams =
+        params_with_choices(raw, &[("position", &["off", "watch", "allow"], false)])?;
+    let sup = &call.sup;
+    let (Ok(s) | Err(s)) = sup.set_terminal_position(p.position, SetBy::Page, true);
+    call.journal_detail(json!({
+        "before": s.before.as_str(),
+        "after": s.after.as_str(),
+        "via": "page",
+        "changed": s.changed,
+        "kept": s.warning.is_none(),
+        "ended": s.ended,
+    }));
+    let chosen = sup.terminal_switch.current();
+    to_value(&TerminalPositionSet {
+        position: chosen.position,
+        position_since_ms: chosen.since_ms,
+        changed: s.changed,
+        ended: s.ended,
+    })
+}
+
+/// `terminal.open`: the person's shell in the home folder, a project's folder (by the path rules) or where another
+/// session's program is.
+pub fn open(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalOpenParams = params_with_choices(
+        raw,
+        &[
+            ("background", &["dark", "light"], true),
+            ("start.kind", &["home", "project", "like"], false),
+        ],
+    )?;
+    let (columns, rows) = size(call, p.columns, p.rows)?;
+    let sup = &call.sup;
+    let (start, kind) = match p.start {
+        TerminalStart::Home => (Start::Home, "home"),
+        TerminalStart::Project { project, path } => {
+            let ctx = sup.project(&project)?;
+            call.journal_project(&ctx.id);
+            let rel = paths::parse(path.as_deref().unwrap_or(""), &sup.limits)?;
+            let resolved = paths::resolve(&ctx.root, &rel)?;
+            if !resolved.abs.as_path().is_dir() {
+                return Err(not_found());
+            }
+            (
+                Start::Folder(resolved.abs.as_path().to_path_buf()),
+                "project",
+            )
+        }
+        TerminalStart::Like { session } => (Start::Like(session), "like"),
+    };
+    let background = p.background.map(|b| match b {
+        TerminalBackground::Dark => Background::Dark,
+        TerminalBackground::Light => Background::Light,
+    });
+    let opened = sup
+        .terminals
+        .open_with(start, columns, rows, background, p.shell_marks)
+        .map_err(term_error)?;
+    call.journal_detail(json!({
+        "session": opened.session,
+        "start": kind,
+        "marks": opened.marks.as_str(),
+    }));
+    let told = sup.clone();
+    call.after_reply(move || told.tell_terminal());
+    to_value(&TerminalOpened {
+        session: opened.session,
+        title: opened.title,
+        marks: opened.marks,
+    })
+}
+
+/// The longest run of a command `seconds` may say: a week.
+pub const MAX_NOTICE_SECONDS: u32 = 604_800;
+
+/// `terminal.notify`: a system notification about a session, through the menu bar program. The companion's own
+/// words by default; the program's (`text`) only in `allow`, cleaned and bounded. Counted per connection and per
+/// session; journaled without a word or a number.
+pub fn notify(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalNotifyParams = params_with_choices(
+        raw,
+        &[
+            ("kind", &["waiting", "finished", "failed", "message"], false),
+            ("need", &["permission", "question", "auth"], true),
+        ],
+    )?;
+    if p.need.is_some() && p.kind != NoticeKind::Waiting {
+        return Err(invalid_field(
+            "need",
+            "only a waiting program needs something (`kind: waiting`)",
+        ));
+    }
+    if p.seconds.is_some_and(|s| s > MAX_NOTICE_SECONDS) {
+        return Err(invalid_field("seconds", "at most 604800 (a week)"));
+    }
+    if p.code.is_some_and(|c| !EXIT_CODES.contains(&c)) {
+        return Err(invalid_field(
+            "code",
+            "an exit code: -2147483648 to 4294967295 (Windows's codes are unsigned 32-bit numbers)",
+        ));
+    }
+    let sup = &call.sup;
+    let limits = sup.notices.limits();
+    let own = match &p.text {
+        None => None,
+        Some(text) => {
+            let position = sup.terminal_switch.current().position;
+            if position < TerminalPosition::Allow {
+                return Err(ErrorBody::new(
+                    ErrorCode::TerminalNotAllowed,
+                    format!(
+                        "the terminal's position on this computer is `{}`; a notification in the program's own words (`text`) needs `allow`, without `text` the companion words it. `devtab terminal` sets it",
+                        position.as_str()
+                    ),
+                )
+                .with_data(json!({"position": position.as_str(), "needs": "allow"})));
+            }
+            let title = notice::clean(&text.title);
+            let body = notice::clean(&text.body);
+            for (field, value, max) in [
+                ("text.title", &title, limits.title_chars),
+                ("text.body", &body, limits.body_chars),
+            ] {
+                if value.is_empty() {
+                    return Err(invalid_field(
+                        field,
+                        "nothing is left once control characters and white space are taken out",
+                    ));
+                }
+                if value.chars().count() > max {
+                    return Err(invalid_field(
+                        field,
+                        &format!("at most {max} characters once cleaned"),
+                    ));
+                }
+            }
+            Some((title, body))
+        }
+    };
+    let Some(line) = sup.terminals.line_of(&p.session) else {
+        return Err(term_error(TermError::SessionGone(p.session)));
+    };
+    let with_text = own.is_some();
+    let (title, body) = own.unwrap_or_else(|| {
+        let program = notice::clean(&line.title);
+        let program = if program.is_empty() {
+            notice::UNNAMED_PROGRAM.to_owned()
+        } else {
+            program
+        };
+        sup.notices.words(&NoticeEvent {
+            kind: p.kind,
+            need: p.need,
+            seconds: p.seconds,
+            code: p.code,
+            program: &program,
+        })
+    });
+    let posted = sup
+        .notices
+        .post(&call.conn, &line.session, title, body)
+        .map_err(|wait| {
+            ErrorBody::new(
+                ErrorCode::RateLimited,
+                "too many notifications: a connection may ask for `limits.terminalNoticesPerMinute` in a minute, \
+                 one session's are ten seconds apart",
+            )
+            .with_data(json!({"retryAfterMs": wait}))
+        })?;
+    call.journal_detail(json!({
+        "session": line.session,
+        "kind": p.kind.as_str(),
+        "text": with_text,
+        "menuBar": posted.menu_bar.as_str(),
+    }));
+    to_value(&TerminalNotified {
+        notice: posted.notice,
+        menu_bar: posted.menu_bar,
+    })
+}
+
+fn part(p: AttachPart) -> TerminalAttachPart {
+    match p {
+        AttachPart::Start {
+            attachment,
+            session,
+            from,
+            end,
+            truncated,
+            columns,
+            rows,
+            input,
+            lead,
+        } => TerminalAttachPart::Start {
+            attachment,
+            session,
+            from,
+            end,
+            truncated,
+            columns,
+            rows,
+            input,
+            lead,
+        },
+        AttachPart::Output { offset, data } => TerminalAttachPart::Output {
+            offset,
+            data: base64::encode(&data),
+        },
+        AttachPart::Resize { columns, rows } => TerminalAttachPart::Resize { columns, rows },
+        AttachPart::Input { input } => TerminalAttachPart::Input { input },
+        AttachPart::Lead { lead } => TerminalAttachPart::Lead { lead },
+        AttachPart::Lagging => TerminalAttachPart::Lagging,
+        AttachPart::Skip { to } => TerminalAttachPart::Skip { to },
+    }
+}
+
+fn reason(r: EndReason) -> AttachEndReason {
+    match r {
+        EndReason::Exited => AttachEndReason::Exited,
+        EndReason::Ended => AttachEndReason::Ended,
+        EndReason::Position => AttachEndReason::Position,
+        EndReason::Dropped => AttachEndReason::Dropped,
+    }
+}
+
+/// `terminal.attach`: a stream of its own until the session ends, the call is cancelled or the connection goes
+/// (then the attachment goes too). Typing is allowed in the stream when the position is `allow`.
+pub fn attach(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalAttachParams = params(raw)?;
+    let sup = &call.sup;
+    call.conn
+        .cancels
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(
+            call.id,
+            super::conn::Cancel {
+                flag: call.cancel.clone(),
+                server: None,
+            },
+        );
+    let input = sup.terminal_switch.current().position == TerminalPosition::Allow;
+    let attachment = sup
+        .terminals
+        .attach(&p.session, p.from, input)
+        .map_err(term_error)?;
+    // In the connection's book of leases while the stream lasts (`terminal.lease`).
+    let _held = Held::new(call, &attachment.id);
+    let mut bytes = 0u64;
+    let end = loop {
+        match attachment.next(&call.cancel) {
+            AttachStep::Part(piece) => {
+                if let AttachPart::Output { data, .. } = &piece {
+                    bytes += u64::try_from(data.len()).unwrap_or(u64::MAX);
+                }
+                // A connection that is gone takes its attachments with it.
+                if !call.stream(to_value(&part(piece))?) {
+                    call.cancel.store(true, Ordering::SeqCst);
+                }
+            }
+            AttachStep::End(end) => break end,
+        }
+    };
+    drop(attachment);
+    let cancelled = call.cancelled();
+    let why = if cancelled {
+        "cancelled"
+    } else {
+        end.reason.as_str()
+    };
+    call.journal_detail(json!({"session": p.session, "reason": why, "bytes": bytes}));
+    if cancelled {
+        return Err(ErrorBody::new(
+            ErrorCode::Cancelled,
+            "the call was cancelled",
+        ));
+    }
+    to_value(&TerminalAttachEnd {
+        reason: reason(end.reason),
+        code: end.code,
+    })
+}
+
+/// An attachment in its connection's book of leases, until dropped.
+struct Held<'a> {
+    call: &'a Call,
+    attachment: String,
+}
+
+impl<'a> Held<'a> {
+    fn new(call: &'a Call, attachment: &str) -> Self {
+        call.conn
+            .leases
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .hold(
+                attachment.to_owned(),
+                call.sup.clock.awake_ms(),
+                call.cancel.clone(),
+            );
+        Self {
+            call,
+            attachment: attachment.to_owned(),
+        }
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.call
+            .conn
+            .leases
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .release(&self.attachment);
+    }
+}
+
+/// `terminal.ack`: credit for more output.
+pub fn ack(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalAckParams = params(raw)?;
+    call.sup
+        .terminals
+        .ack(&p.attachment, p.bytes)
+        .map_err(term_error)?;
+    call.journal_skip();
+    to_value(&Empty {})
+}
+
+/// `terminal.lease`: the attachments of this connection that open pages still hold; one older than
+/// `LEASE_INTERVAL_MS` that the list leaves out is detached (its stream ends with `cancelled`).
+pub fn lease(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: devtab_companion_api::methods::TerminalLeaseParams = params(raw)?;
+    let limits = &call.sup.limits;
+    let most = limits
+        .max_terminal_sessions
+        .saturating_mul(limits.max_terminal_viewers);
+    if u64::try_from(p.attachments.len()).unwrap_or(u64::MAX) > most {
+        return Err(invalid_field(
+            "attachments",
+            "at most limits.maxTerminalSessions × limits.maxTerminalViewers attachments",
+        ));
+    }
+    let now = call.sup.clock.awake_ms();
+    let dropped = call
+        .conn
+        .leases
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .lease(&p.attachments, now);
+    let dropped = call.sup.drop_leased(dropped);
+    call.journal_skip();
+    to_value(&devtab_companion_api::methods::TerminalLeased { dropped })
+}
+
+/// `terminal.setLostAfter`: the path of `devtab terminal lost-after` (`terminal-lost.json`, `terminal.changed`), by
+/// the page, in any position: the setting guards nothing (a page that may keep a shell may keep a view open).
+pub fn set_lost_after(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let words: Vec<&str> = crate::terminal::lost::LostAfter::ALL
+        .iter()
+        .map(|a| a.word())
+        .collect();
+    let p: devtab_companion_api::methods::TerminalSetLostAfterParams =
+        params_with_choices(raw, &[("after", &words, false)])?;
+    let s = call.sup.set_terminal_lost_after(p.after, SetBy::Page);
+    call.journal_detail(json!({
+        "before": s.before.word(),
+        "after": s.after.word(),
+        "via": "page",
+        "changed": s.changed,
+        "kept": s.warning.is_none(),
+    }));
+    to_value(&devtab_companion_api::methods::TerminalLostAfterSet {
+        lost_after_ms: call.sup.terminal_lost.current().lost_after.ms(),
+        changed: s.changed,
+    })
+}
+
+/// `terminal.input`: bytes typed into a page's session.
+pub fn input(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalInputParams = params(raw)?;
+    let max = call.sup.limits.max_terminal_input_bytes;
+    let bytes = base64::decode(&p.data)
+        .filter(|b| !b.is_empty() && u64::try_from(b.len()).is_ok_and(|n| n <= max))
+        .ok_or_else(|| {
+            invalid_field(
+                "data",
+                "data is base64 of 1 to limits.maxTerminalInputBytes bytes",
+            )
+        })?;
+    call.sup
+        .terminals
+        .input(&p.attachment, &bytes)
+        .map_err(term_error)?;
+    call.journal_skip();
+    to_value(&Empty {})
+}
+
+/// `terminal.resize`: the lead's size goes to the program; another attachment's does not.
+pub fn resize(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalResizeParams = params(raw)?;
+    let (columns, rows) = size(call, p.columns, p.rows)?;
+    let applied = call
+        .sup
+        .terminals
+        .resize(&p.attachment, columns, rows)
+        .map_err(term_error)?;
+    call.journal_skip();
+    to_value(&TerminalResized { applied })
+}
+
+/// `terminal.end`: a page's session ends; an exited one's record goes.
+pub fn end(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalEndParams = params(raw)?;
+    let ended = call.sup.terminals.end(&p.session).map_err(term_error)?;
+    call.journal_detail(json!({"session": p.session, "ended": ended}));
+    to_value(&TerminalSessionEnded { ended })
+}
+
+/// The one answer of `terminal.openPath` for a path that is not there and for one not opened that way (a secret
+/// place, a file that runs by itself): the page cannot tell them apart.
+fn no_such_path() -> ErrorBody {
+    ErrorBody::new(ErrorCode::NotFound, "no such file or folder")
+}
+
+/// A path read in a session's output that is there.
+struct Located {
+    /// As the text named it, joined to its folder (not canonical): the place of an opening is judged on both.
+    given: PathBuf,
+    canonical: PathBuf,
+    kind: TerminalPathKind,
+    /// From 1, as the text named them.
+    line: Option<u32>,
+    column: Option<u32>,
+    /// The added project holding it and the path inside; `None` outside them, inside `.git`, or for a path not
+    /// written in UTF-8.
+    place: Option<TerminalPathPlace>,
+}
+
+/// The text the page read in a session's output, taken apart and looked up on disk (`terminal.resolvePath`, and
+/// again for `terminal.openPath`: the companion does not take the page's word for it). `session-gone` when there
+/// is no such session; a text out of the rules is `invalid-params` (`text`).
+fn locate(
+    call: &Call,
+    session: &str,
+    text: &str,
+) -> Result<Result<Located, TerminalPathMissingReason>, ErrorBody> {
+    let sup = &call.sup;
+    if !links::text_allowed(text, sup.limits.max_terminal_path_chars) {
+        return Err(invalid_field(
+            "text",
+            "text is 1 to limits.maxTerminalPathChars characters, no control character",
+        ));
+    }
+    let folder = sup.terminals.folder_of(session).map_err(term_error)?;
+    let Some(parsed) = links::parse_path_text(text) else {
+        return Ok(Err(TerminalPathMissingReason::Missing));
+    };
+    let home = sup.terminals.home();
+    let Some(given) = links::locate(&parsed.path, &home, folder.as_deref()) else {
+        return Ok(Err(TerminalPathMissingReason::NoDirectory));
+    };
+    let Ok(canonical) = devtab_companion_api::platform::canonicalize(&given) else {
+        return Ok(Err(TerminalPathMissingReason::Missing));
+    };
+    let kind = match std::fs::symlink_metadata(&canonical) {
+        Ok(m) if m.is_file() => TerminalPathKind::File,
+        Ok(m) if m.is_dir() => TerminalPathKind::Folder,
+        // A device, a socket, a pipe: none of these is opened or shown.
+        _ => return Ok(Err(TerminalPathMissingReason::Missing)),
+    };
+    let place = project_place(call, &canonical);
+    Ok(Ok(Located {
+        given,
+        canonical,
+        kind,
+        line: parsed.line,
+        column: parsed.column,
+        place,
+    }))
+}
+
+/// The added project whose root holds `canonical` (the deepest one) and the path inside it, by the companion's
+/// path rules: nothing inside `.git`, nothing not written in UTF-8.
+fn project_place(call: &Call, canonical: &Path) -> Option<TerminalPathPlace> {
+    let (project, root) = {
+        let config = lock(&call.sup.config);
+        config
+            .projects
+            .iter()
+            .filter(|p| canonical.starts_with(&p.root))
+            .max_by_key(|p| p.root.components().count())
+            .map(|p| (p.id.clone(), p.root.clone()))?
+    };
+    let inner = canonical.strip_prefix(&root).ok()?;
+    if paths::has_git_segment(inner) {
+        return None;
+    }
+    let path = paths::rel_text(inner)?;
+    Some(TerminalPathPlace { project, path })
+}
+
+/// `terminal.resolvePath`: whether a path the page read in a session's output is there, a file or a folder, and
+/// where among the added projects. Never an absolute path. No journal line when it answers (there are many).
+pub fn resolve_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalResolvePathParams = params(raw)?;
+    let answer = match locate(call, &p.session, &p.text)? {
+        Ok(found) => TerminalPathResolved::Found(TerminalPathFound {
+            found: true,
+            kind: found.kind,
+            image: (found.kind == TerminalPathKind::File
+                && may_open(call, &found)
+                && matches!(sniff_head(&found.canonical), Sniffed::Image(_)))
+            .then_some(true),
+            line: found.line,
+            column: found.column,
+            place: found.place,
+        }),
+        Err(reason) => TerminalPathResolved::Missing(TerminalPathMissing {
+            found: false,
+            reason,
+        }),
+    };
+    call.journal_skip();
+    to_value(&answer)
+}
+
+/// A count of `limits.opensPerTenSeconds` for a click in a terminal's output that does not wait for a page.
+fn count_click(call: &Call) -> Result<(), ErrorBody> {
+    let sup = &call.sup;
+    sup.room_for_an_opening(sup.clock.now_ms(), Counted::TerminalPage, false)
+}
+
+/// `reveal-unavailable`, `browser-unavailable`, `open-unavailable`, with the reason the system gave.
+fn unavailable(code: ErrorCode, why: Unavailable) -> ErrorBody {
+    let (reason, message) = match (code, why) {
+        (ErrorCode::RevealUnavailable, Unavailable::NoOpener | Unavailable::NoAssociation) => (
+            "no-file-manager",
+            "there is no file manager to show it in (on Linux: no xdg-open, or no graphical session)",
+        ),
+        (ErrorCode::RevealUnavailable, Unavailable::Failed) => {
+            ("failed", "the file manager could not be started")
+        }
+        (ErrorCode::BrowserUnavailable, Unavailable::NoOpener | Unavailable::NoAssociation) => (
+            "no-opener",
+            "there is nothing to open the address with (on Linux: no xdg-open, or no graphical session)",
+        ),
+        (ErrorCode::BrowserUnavailable, Unavailable::Failed) => {
+            ("failed", "the system's browser could not be started")
+        }
+        (_, Unavailable::NoOpener) => (
+            "no-opener",
+            "there is nothing to open the file with (on Linux: no xdg-open, or no graphical session)",
+        ),
+        (_, Unavailable::NoAssociation) => (
+            "no-association",
+            "the system has no program for this type of file",
+        ),
+        (_, Unavailable::Failed) => ("failed", "the system's program could not be started"),
+    };
+    ErrorBody::new(code, message).with_data(json!({ "reason": reason }))
+}
+
+/// The mode a file outside the added projects (or inside a project's `.git`) opens in by the rules of links, given
+/// as the text named it and canonical; `None` for a secret place or a file that runs by itself, never opened that way.
+fn link_mode(call: &Call, canonical: &Path, given: &Path) -> Option<FileMode> {
+    let any = Facts {
+        local: true,
+        utf8: true,
+        writable: true,
+        requested_read: false,
+    };
+    let place = call.sup.place_for_page(canonical, given);
+    match places::decide(Entry::Link, place, FileMode::Edit, &any) {
+        Decision::Open { mode, .. } => Some(mode),
+        Decision::Refused => None,
+    }
+}
+
+/// Whether an `editor` click may open the file for the page: any file of an added project, another by the rules of
+/// links. The companion reads nothing of a file it would not open (not even the first bytes of an image).
+fn may_open(call: &Call, found: &Located) -> bool {
+    found.place.is_some() || link_mode(call, &found.canonical, &found.given).is_some()
+}
+
+/// The type of a file from its first bytes (`terminal::image`), read without following a symlink in its last name;
+/// a file that cannot be read is another file.
+fn sniff_head(path: &Path) -> Sniffed {
+    let Ok(file) = crate::sys::open_read_nofollow(path) else {
+        return Sniffed::Other;
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Sniffed::Other;
+    }
+    let mut head = Vec::with_capacity(image::HEAD_BYTES);
+    match file.take(image::HEAD_BYTES as u64).read_to_end(&mut head) {
+        Ok(_) => image::sniff(&head),
+        Err(_) => Sniffed::Other,
+    }
+}
+
+/// `unsupported-image`: an image Chrome does not show (`heic`, `tiff`), or a file no longer an image the page shows
+/// (`other`).
+fn unsupported_image(format: &'static str) -> ErrorBody {
+    let message = match format {
+        "heic" => "Chrome does not show HEIC images",
+        "tiff" => "Chrome does not show TIFF images",
+        _ => "the file is no longer an image the page shows",
+    };
+    ErrorBody::new(ErrorCode::UnsupportedImage, message).with_data(json!({ "format": format }))
+}
+
+/// An `editor` click on a file whose first bytes are an image the page shows: kept open for the extension of the
+/// connection (`terminal::images`), counted with the terminal's other openings; its id. `None` for any other file,
+/// which opens in the editor (an SVG among them: it is text). HEIC and TIFF are `unsupported-image`, a file above
+/// `limits.maxTerminalImageBytes` `too-large`, a file not opened that way `not-found` — nothing is kept for any.
+fn editor_image(call: &Call, found: &Located) -> Result<Option<String>, ErrorBody> {
+    let sup = &call.sup;
+    if !may_open(call, found) {
+        return Err(no_such_path());
+    }
+    match sniff_head(&found.canonical) {
+        Sniffed::Image(_) => {}
+        Sniffed::Unsupported(format) => return Err(unsupported_image(format)),
+        Sniffed::Other => return Ok(None),
+    }
+    let limit = sup.limits.max_terminal_image_bytes;
+    let size = std::fs::symlink_metadata(&found.canonical)
+        .map_err(|_| no_such_path())?
+        .len();
+    if size > limit {
+        return Err(too_large(size, limit));
+    }
+    let Some(origin) = call.conn.origin() else {
+        return Err(ErrorBody::new(
+            ErrorCode::NotFound,
+            "the relay did not name this page's extension, so nothing can be opened for it",
+        ));
+    };
+    count_click(call)?;
+    let id = sup
+        .terminal_images
+        .keep(
+            found.canonical.clone(),
+            found.given.clone(),
+            &origin,
+            sup.clock.now_ms(),
+            crate::config::new_image_id,
+        )
+        .map_err(|_| super::internal())?;
+    Ok(Some(id))
+}
+
+/// The file an `editor` click opens outside the added projects (and inside a project's `.git`), by the rules of
+/// links: never a secret place or a file that runs by itself (`not-found`, as for a missing file); a file already
+/// open as it is; else a text file read-only, `via: terminal-page`. The checks come first; the open file is added
+/// (or renewed) only once the opening is allowed.
+fn outside_target<'a>(
+    call: &'a Call,
+    found: &Located,
+) -> Result<Box<dyn FnOnce() -> Result<Target, ErrorBody> + 'a>, ErrorBody> {
+    let sup = &call.sup;
+    let mode = link_mode(call, &found.canonical, &found.given).ok_or_else(no_such_path)?;
+    sup.prune_open_files();
+    if let Some(entry) = sup.open_files.at(&found.canonical) {
+        return Ok(Box::new(move || Ok(Target::File(entry.id))));
+    }
+    read_text_bytes(
+        &found.canonical,
+        sup.limits.max_text_bytes,
+        sup.limits.binary_sniff_bytes,
+    )
+    .map_err(|e| match e.code {
+        ErrorCode::TooLarge | ErrorCode::Binary => e,
+        _ => no_such_path(),
+    })?;
+    let meta = std::fs::symlink_metadata(&found.canonical)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .ok_or_else(no_such_path)?;
+    let id = crate::sys::file_id(&found.canonical, &meta);
+    let path = found.canonical.clone();
+    Ok(Box::new(move || {
+        let entry = sup.keep_open_file(FileEntry {
+            id: String::new(),
+            path,
+            dev: id.0,
+            ino: id.1,
+            mode,
+            reason: None,
+            secret: false,
+            executes: false,
+            via: OpenedVia::TerminalPage,
+            opened_ms: sup.clock.now_ms(),
+        })?;
+        Ok(Target::File(entry.id))
+    }))
+}
+
+/// An `editor` click on a file that is not an image the page shows: an opening waiting for a page of the
+/// connection's extension, at the line and column the text named; its token.
+fn editor_token(call: &Call, found: &Located) -> Result<String, ErrorBody> {
+    let sup = &call.sup;
+    let (line, column) = (found.line.map(|l| l - 1), found.column.map(|c| c - 1));
+    let origin = call.conn.origin();
+    if let Some(place) = &found.place {
+        let target = Target::Project {
+            id: place.project.clone(),
+            rel: place.path.clone(),
+        };
+        sup.open_for_page(move || Ok(target), line, column, origin.as_deref())
+    } else {
+        let target = outside_target(call, found)?;
+        sup.open_for_page(target, line, column, origin.as_deref())
+    }
+}
+
+/// `terminal.openPath`: what the person clicked in a session's output, resolved again: a file opens in the page's
+/// editor (an added project's as its file, another read-only), is shown in the file manager, or is handed to the
+/// system's default program; a folder is always shown in the file manager.
+pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalOpenPathParams =
+        params_with_choices(raw, &[("action", &["editor", "reveal", "system"], false)])?;
+    let sup = &call.sup;
+    let found = locate(call, &p.session, &p.text)?.map_err(|_| no_such_path())?;
+    let in_project = found.place.is_some();
+    let action = match (found.kind, p.action) {
+        (TerminalPathKind::Folder, _) | (_, TerminalOpenAction::Reveal) => {
+            TerminalOpenAction::Reveal
+        }
+        (TerminalPathKind::File, action) => action,
+    };
+    let opened = match action {
+        TerminalOpenAction::Reveal => {
+            count_click(call)?;
+            sup.opener()
+                .reveal(&found.canonical)
+                .map_err(|why| unavailable(ErrorCode::RevealUnavailable, why))?;
+            TerminalPathOpened::Reveal
+        }
+        TerminalOpenAction::System => {
+            // The two refusals the companion has for an opening not by the person, in a project as outside.
+            if sup.place_for_page(&found.canonical, &found.given) != Place::Plain {
+                return Err(no_such_path());
+            }
+            count_click(call)?;
+            sup.opener()
+                .open_file(&found.canonical)
+                .map_err(|why| unavailable(ErrorCode::OpenUnavailable, why))?;
+            TerminalPathOpened::System
+        }
+        // Only a file is opened in the editor: a folder was shown above.
+        TerminalOpenAction::Editor => match editor_image(call, &found)? {
+            Some(image) => TerminalPathOpened::Image { image },
+            None => TerminalPathOpened::Editor {
+                token: editor_token(call, &found)?,
+            },
+        },
+    };
+    if let Some(place) = &found.place {
+        call.journal_project(&place.project);
+    }
+    let (action, kind) = (
+        match action {
+            TerminalOpenAction::Editor => "editor",
+            TerminalOpenAction::Reveal => "reveal",
+            TerminalOpenAction::System => "system",
+        },
+        match (&opened, found.kind) {
+            (TerminalPathOpened::Image { .. }, _) => "image",
+            (_, TerminalPathKind::File) => "file",
+            (_, TerminalPathKind::Folder) => "folder",
+        },
+    );
+    call.journal_detail(json!({
+        "session": p.session,
+        "action": action,
+        "kind": kind,
+        "inProject": in_project,
+    }));
+    to_value(&opened)
+}
+
+/// `terminal.openAddress`: an `http` or `https` address the person clicked, opened in the system's default browser
+/// (the page opens a Chrome tab itself); at `watch` too (scope `terminal-watch`). The journal has its scheme, never the address or its host.
+pub fn open_address(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalOpenAddressParams = params(raw)?;
+    let sup = &call.sup;
+    let scheme = links::address_scheme(&p.url, sup.limits.max_terminal_address_chars).ok_or_else(
+        || {
+            invalid_field(
+                "url",
+                "url is an http or https address with a host: 1 to limits.maxTerminalAddressChars characters, no \
+                 control character and no space",
+            )
+        },
+    )?;
+    count_click(call)?;
+    sup.opener()
+        .open_address(&p.url)
+        .map_err(|why| unavailable(ErrorCode::BrowserUnavailable, why))?;
+    call.journal_detail(json!({ "scheme": scheme }));
+    to_value(&TerminalAddressOpened { opened: true })
+}
+
+/// The media type the page is told for an image of `kind`.
+fn media_type(kind: ImageKind) -> TerminalImageType {
+    match kind {
+        ImageKind::Png => TerminalImageType::Png,
+        ImageKind::Jpeg => TerminalImageType::Jpeg,
+        ImageKind::Gif => TerminalImageType::Gif,
+        ImageKind::Webp => TerminalImageType::Webp,
+        ImageKind::Avif => TerminalImageType::Avif,
+        ImageKind::Bmp => TerminalImageType::Bmp,
+        ImageKind::Ico => TerminalImageType::Ico,
+    }
+}
+
+/// `terminal.readImage`: the bytes of an image `terminal.openPath` opened for this connection's extension, read
+/// again from disk by every call (the view reloads it), under the rules it was opened by: no folder on its way has
+/// become a symlink, its last name is not one (it is read without following it), its place still lets it open, it
+/// is a regular file of at most `limits.maxTerminalImageBytes` and its first bytes are still an image the page
+/// shows. Its last name, never its folders. No journal line when it answers; a refusal has the dispatcher's.
+pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalReadImageParams = params(raw)?;
+    if !images::is_image_id(&p.image) {
+        return Err(invalid_field(
+            "image",
+            "image is i_ and 10 base32 characters, as terminal.openPath gives it",
+        ));
+    }
+    let sup = &call.sup;
+    // One answer for an id never given, one forgotten and another extension's: an id tells nothing.
+    let open = call
+        .conn
+        .origin()
+        .and_then(|origin| sup.terminal_images.get(&p.image, &origin))
+        .ok_or_else(|| {
+            ErrorBody::new(
+                ErrorCode::NotFound,
+                "no such image for this page: open it again from the terminal",
+            )
+        })?;
+    let canonical = devtab_companion_api::platform::canonicalize(&open.canonical)
+        .ok()
+        .filter(|c| *c == open.canonical)
+        .ok_or_else(no_such_path)?;
+    let place = project_place(call, &canonical);
+    if place.is_none() && link_mode(call, &canonical, &open.given).is_none() {
+        return Err(no_such_path());
+    }
+    let limit = sup.limits.max_terminal_image_bytes;
+    let meta = std::fs::symlink_metadata(&canonical)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .ok_or_else(no_such_path)?;
+    if meta.len() > limit {
+        return Err(too_large(meta.len(), limit));
+    }
+    let bytes = read_bytes(&canonical, limit).map_err(|_| no_such_path())?;
+    let size = bytes.len() as u64;
+    if size > limit {
+        return Err(too_large(size, limit));
+    }
+    let media_type = match image::sniff(&bytes) {
+        Sniffed::Image(kind) => media_type(kind),
+        Sniffed::Unsupported(format) => return Err(unsupported_image(format)),
+        Sniffed::Other => return Err(unsupported_image("other")),
+    };
+    let name = canonical
+        .file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned());
+    call.journal_skip();
+    to_value(&TerminalImage {
+        name,
+        media_type,
+        size,
+        mtime_ms: mtime_ms(&meta),
+        place,
+        data: base64::encode(&bytes),
+    })
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn the_media_type_is_the_kinds() {
+        use ImageKind::{Avif, Bmp, Gif, Ico, Jpeg, Png, Webp};
+        for kind in [Png, Jpeg, Gif, Webp, Avif, Bmp, Ico] {
+            assert_eq!(
+                serde_json::to_value(media_type(kind)).unwrap(),
+                json!(kind.mime()),
+                "{kind:?}"
+            );
+        }
+    }
+}

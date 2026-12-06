@@ -109,8 +109,10 @@ objc2-app-kit = { workspace = true, features = [
 ] }
 objc2-user-notifications = { workspace = true, features = [
   "block2",
+  "UNNotification",
   "UNNotificationContent",
   "UNNotificationRequest",
+  "UNNotificationResponse",
   "UNNotificationTrigger",
   "UNUserNotificationCenter",
 ] }

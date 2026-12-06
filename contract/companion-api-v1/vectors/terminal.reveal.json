@@ -1,0 +1,13 @@
+[
+  {
+    "event": {
+      "data": {
+        "notice": "n_<ID>",
+        "session": "t_<ID>"
+      },
+      "name": "terminal.reveal",
+      "project": null,
+      "type": "event"
+    }
+  }
+]

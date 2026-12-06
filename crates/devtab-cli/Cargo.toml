@@ -26,6 +26,15 @@ serde_json.workspace = true
 toml.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+# `devtab run`: the program's pseudo terminal (src/program.rs).
+portable-pty.workspace = true
+
+# The person's terminal (src/tty/): raw mode and its size.
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [lints]
 workspace = true

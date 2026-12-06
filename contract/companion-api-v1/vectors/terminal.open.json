@@ -1,0 +1,77 @@
+[
+  {
+    "request": {
+      "id": 2,
+      "method": "terminal.open",
+      "params": {
+        "background": "dark",
+        "columns": 120,
+        "rows": 40,
+        "start": {
+          "kind": "home"
+        }
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "terminal-not-allowed",
+        "data": {
+          "needs": "allow",
+          "position": "off"
+        },
+        "message": "the terminal's position on this computer is `off`; this needs `allow`. `devtab terminal` sets it"
+      },
+      "id": 2,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "terminal.open",
+      "params": {
+        "background": "dark",
+        "columns": 120,
+        "rows": 40,
+        "start": {
+          "kind": "home"
+        }
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "marks": "off",
+        "session": "t_<ID>",
+        "title": "sh"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 17,
+      "method": "terminal.open",
+      "params": {
+        "columns": 80,
+        "rows": 24,
+        "shellMarks": true,
+        "start": {
+          "kind": "home"
+        }
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 17,
+      "result": {
+        "marks": "unsupported",
+        "session": "t_<ID>",
+        "title": "sh"
+      },
+      "type": "result"
+    }
+  }
+]

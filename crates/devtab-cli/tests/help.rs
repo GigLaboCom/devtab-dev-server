@@ -223,12 +223,15 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "remove",
         "resume",
         "resume-requests",
+        "run",
         "scratch",
         "secrets",
         "server",
+        "shell-integration",
         "start",
         "status",
         "stop",
+        "terminal",
         "trust",
         "untrust",
     ];
@@ -274,7 +277,14 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "log browser",
             "log path",
             "log init",
-            "log clear"
+            "log clear",
+            "terminal status",
+            "terminal allow",
+            "terminal watch",
+            "terminal off",
+            "terminal lost-after",
+            "terminal end",
+            "terminal reveal"
         ]
     );
 }

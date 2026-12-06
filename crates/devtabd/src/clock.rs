@@ -13,6 +13,12 @@ pub trait Clock: Send + Sync {
     fn now_ms(&self) -> u64;
     /// Waits `ms` milliseconds (the manual clock advances instead).
     fn sleep_ms(&self, ms: u64);
+    /// Milliseconds the machine has been awake, from a point of the clock's own: a clock that stands still while the
+    /// machine sleeps, for what must not run out during a sleep (a session without a view, a page's lease). Only
+    /// differences of it mean anything. By default the wall clock.
+    fn awake_ms(&self) -> u64 {
+        self.now_ms()
+    }
 }
 
 impl std::fmt::Debug for dyn Clock {
@@ -31,6 +37,10 @@ impl Clock for SystemClock {
 
     fn sleep_ms(&self, ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    fn awake_ms(&self) -> u64 {
+        crate::sys::awake_ms()
     }
 }
 
@@ -73,10 +83,12 @@ impl FileClock {
     }
 }
 
-/// A clock that moves only when told to.
+/// A clock that moves only when told to. Its awake clock starts at the same time and moves with it, except across a
+/// sleep of the machine ([`ManualClock::advance_asleep`]).
 #[derive(Default)]
 pub struct ManualClock {
     now: AtomicU64,
+    awake: AtomicU64,
     slept: Mutex<Vec<u64>>,
 }
 
@@ -84,11 +96,19 @@ impl ManualClock {
     pub fn at(ms: u64) -> Self {
         Self {
             now: AtomicU64::new(ms),
+            awake: AtomicU64::new(ms),
             slept: Mutex::new(Vec::new()),
         }
     }
 
+    /// Time passes with the machine awake: both clocks move.
     pub fn advance(&self, ms: u64) {
+        self.now.fetch_add(ms, Ordering::SeqCst);
+        self.awake.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    /// The machine sleeps for `ms`: the wall clock moves, the awake clock does not.
+    pub fn advance_asleep(&self, ms: u64) {
         self.now.fetch_add(ms, Ordering::SeqCst);
     }
 
@@ -108,6 +128,10 @@ impl Clock for ManualClock {
             s.push(ms);
         }
         self.advance(ms);
+    }
+
+    fn awake_ms(&self) -> u64 {
+        self.awake.load(Ordering::SeqCst)
     }
 }
 

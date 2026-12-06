@@ -1,0 +1,36 @@
+{
+  "method": "terminal.end",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.end` parameters.",
+    "properties": {
+      "session": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "session"
+    ],
+    "title": "TerminalEndParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.end`.",
+    "properties": {
+      "ended": {
+        "description": "False when the session had exited already: its record is gone now.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "ended"
+    ],
+    "title": "TerminalSessionEnded",
+    "type": "object"
+  },
+  "scope": "terminal-input",
+  "summary": "Ends a page's session: a hang-up, then a kill if its program is still there; an exited one's record goes."
+}

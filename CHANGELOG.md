@@ -694,6 +694,88 @@
   A secret, a filter or too many files are refused as without a mode. The answer's new `changes` says what happened.
   Points of the local history get `group` (D77): the copies of one switch are one group, "Before switching init →
   main", with one time.
+- **The terminal's position** (D79): one setting, `off` (the default), `watch` or `allow`, kept in `terminal.json`.
+  New command `devtab terminal [status|allow|watch|off|end <id>|end --page]`; the menu bar's items "Allow the
+  Terminal", "Terminal: Watch Only", "Turn the Terminal Off", "End Page Sessions" and its line "Terminal: …", which
+  `devtab status` prints too. Allowing it needs a caller the system says is not sandboxed (`terminal-unsafe-peer`);
+  turning it down always works. Each change is a journal line `terminal-set` with the position before and after and
+  who asked.
+- **The terminal in the page** (D79, D81). API (additive, announced in `welcome`): methods `terminal.state`,
+  `terminal.setPosition`, `terminal.open`, `terminal.attach` (streams), `terminal.ack`, `terminal.input`,
+  `terminal.resize`, `terminal.end`; event `terminal.changed`; limits `maxTerminalSessions`, `terminalRingBytes`,
+  `terminalFrameBytes`, `terminalCreditBytes`, `maxTerminalInputBytes`, `maxTerminalColumns`, `maxTerminalRows`,
+  `maxTerminalViewers`, `terminalCallsPerSecond`; errors `terminal-not-allowed`, `terminal-unsafe-peer`,
+  `session-gone`, `session-read-only`, `too-many-sessions`, `pty-failed`. The sessions are the companion's own (the
+  person's shell in a pseudo-terminal of `devtabd`); what a call may do is the position and a caller the system says
+  is not sandboxed, checked before any handler. `devtab terminal status`, `devtab status` and the menu bar count the
+  sessions; `devtab terminal end` ends them; turning the terminal off ends the page's sessions.
+- **`devtab run`** (D79, watch only): `devtab run [--title <title>] -- <program> [args…]` runs the program in the
+  person's own terminal, in a pseudo terminal of `devtab`'s, and while the terminal is set to `watch` or `allow` sends
+  the companion a copy of its output, which the page shows as the person's session (`person`) and never types into.
+  New `admin.sock` request `terminal-mirror` (its connection stays open for the copy; journal lines `terminal-mirror`
+  and `terminal-exit`). The copy waits in a queue of 1 MiB and is left out, never waited for, when it cannot keep up;
+  with the terminal off or no companion the program runs all the same, with one line on stderr.
+- Fixed (Windows): the terminal's sessions. A session's pseudo console (ConPTY) closes when the session is ended and
+  once its shell exited, which ends every program in it — before, an ended session's pseudo console stayed open with
+  its reading thread, and an end terminated the shell alone, not what it had started. Windows closes them too when the
+  companion's process ends without stopping. A session is busy when its shell runs another program (a child process
+  that still runs); its title stays the shell's name. The guide says what differs on Linux and Windows
+  ([guide/terminal.md](docs/guide/terminal.md#on-linux-and-windows)).
+- The terminal's sessions answer a program's request for the cursor's position (`CSI 6 n`) themselves while no page
+  that can type shows them, as tmux does, and take it out of the output, so that a page that comes later does not
+  answer it again: Windows's pseudo console asks first and showed nothing of a session no page had attached to yet.
+  An exit code comes whole: on Windows a code above 2147483647 (`0xC000013A` is 3221225786) was no code at all
+  (`terminal.state`, the end of `terminal.attach`, `devtab terminal status`, the journal).
+- `devtab run`: input that is not a terminal (a pipe, a file) ends for the program too, with no byte it did not have: on
+  macOS and Linux its terminal does not echo that input, and the terminal's end-of-input character follows the last byte
+  (twice after a line not ended); on Windows each line ends with Enter, whether the pipe's lines end in `\n` or `\r\n`,
+  and Ctrl+Z and Enter on a line of their own follow. `printf 'x' | devtab run -- cat` prints `x` and ends. Without a
+  terminal on both its input and its output, `devtab run` answers a program's request for the cursor's position itself
+  and takes it out of the output: on Windows a `devtab run` without a console started nothing. The exit code is whole
+  on Windows, above 2147483647 too: the page gets it, and `devtab run` itself ends with it, as `%ERRORLEVEL%` and
+  `$LASTEXITCODE` show a program's code (on macOS and Linux a code is a byte, and a signal 128 and its number).
+- **Links in the terminal's output.** API (additive, announced in `welcome`): methods `terminal.resolvePath` (whether a
+  path the page read in a session's output is there, a file or a folder, the line and column, the added project and
+  the path inside it; never an absolute path), `terminal.openPath` (`editor`: a project's file, or another file
+  read-only with `via: terminal-page`, as a token for the page that asked; `reveal`: the system's file manager;
+  `system`: the system's default program for the file's type) and `terminal.openAddress` (an `http` or `https`
+  address in the system's default browser; at `watch` too, as a click on a link in other terminals, scope
+  `terminal-watch`), the others at `allow` only; limits `maxTerminalPathChars` (1024),
+  `terminalResolvesPerSecond` (20), `maxTerminalAddressChars` (2048); errors `reveal-unavailable`,
+  `browser-unavailable`, `open-unavailable`; `openFile.list.via` adds `terminal-page`. A secret place or a file that
+  runs by itself is not opened (`not-found`); openings count against `opensPerTenSeconds` apart from the person's and
+  the links'. The programs started: `open` (macOS), `xdg-open` (Linux), `explorer.exe` and `ShellExecuteW` (Windows) —
+  one argument, never a shell; `open` and `xdg-open` are waited for (`xdg-open` up to ten seconds), and `xdg-open`'s
+  exit 3 is `no-association`, as `SE_ERR_NOASSOC` is on Windows.
+- **Images in the terminal's output.** API (additive, announced in `welcome`): `terminal.resolvePath` marks a file whose
+  first bytes are a PNG, JPEG, GIF, WebP, AVIF, BMP or ICO image `image: true`; `editor` in `terminal.openPath` opens
+  it as `{opened: image, image: "i_…"}` for the extension that clicked (the companion keeps the last 64 until it
+  restarts; the same file keeps its id); method `terminal.readImage` (at `allow`) gives its last name, type, size, time,
+  project and bytes in base64, read again at every call, split into `chunk` frames; limit `maxTerminalImageBytes`
+  (5 MiB, `too-large` above it); error `unsupported-image` (`format`: `heic`, `tiff`, or `other` for a file no longer
+  an image). The type is told by the first bytes only, never the name; an SVG opens as text. Outside the projects the
+  rules of an editor opening hold (a secret place or a file that runs by itself is `not-found`), judged again at every
+  read.
+- **Sessions without a view**: a shell the page opened is kept while no page shows it and ends by itself after a time
+  counted from its last view — 24 hours by default; `devtab terminal lost-after <15m|1h|8h|24h|1w|never>`, the menu
+  bar's submenu "End Sessions Without a View After" and the page's `terminal.setLostAfter` set it (kept in
+  `terminal-lost.json`). It ends whether or not a program runs in it, only once the companion was also awake five
+  minutes since the last view left; the person's sessions never end so. `devtab terminal end --without-view` and the
+  menu bar's "End Sessions Without a View" end them at once; `devtab terminal status` shows the setting and, per
+  session, since when it has no view and when it ends; `devtab status` and the menu bar count them. API (additive):
+  `terminal.lease` (the background part names the attachments its pages hold; one left out is detached),
+  `terminal.setLostAfter`; `terminal.state.lostAfterMs`, `withoutViewSinceMs` and `endsAtMs` of each session;
+  `terminal.changed` also when a session's views go to none or from none and when the setting changes;
+  `too-many-sessions.data.withoutView`. `admin.sock`: `terminal-lost-after`, `terminal-end` with `without_view`.
+  Journal lines `terminal-lost-after`, `terminal-lost-ended`.
+- **A program waits for you, a command finished.** API (additive, announced in `welcome`): method `terminal.notify`
+  (scope `terminal-watch`; the program's own words, `text`, only in `allow`) and event `terminal.reveal`; limits
+  `maxTerminalNoticeTitleChars` (64), `maxTerminalNoticeBodyChars` (240), `terminalNoticesPerMinute` (6);
+  `terminal.open` takes `shellMarks` and answers `marks` (`on`, `off`, `unsupported`). The menu bar program shows the
+  notification and a click on it lets the browser come to the front and tells the page that asked (admin request
+  `terminal-reveal`, also `devtab terminal reveal <id>`). The companion's own scripts in `shell/` of the state folder
+  mark the prompts and commands of zsh, bash, fish and PowerShell (OSC 133) without changing the person's files; new
+  command `devtab shell-integration <bash|zsh|fish|pwsh>` prints the marks for the person's own start file.
 - Changed: the git commands the page and `devtab` give for a terminal (pull, fetch, push, branches, `git status`
   after Smart Checkout) are `git -C <folder> …` instead of `cd <folder> && git …`, the same in bash, zsh, cmd and
   PowerShell. Fixed (Windows): they quoted the folder with single quotes and changed the folder with `cd … &&`, which

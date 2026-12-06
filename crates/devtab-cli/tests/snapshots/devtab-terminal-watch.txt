@@ -1,0 +1,20 @@
+Sets the terminal to watch only: the extension's page shows the sessions you start yourself with
+devtab run, and types nothing into them; it opens no shell. From `allow` it ends the shells the page
+opened. From `off` it needs a process the system says is not sandboxed, as `allow` does.
+
+What changes on this machine: terminal.json in the companion's state folder (the position, when and
+who set it).
+
+To undo: devtab terminal off, or devtab terminal allow.
+
+Usage: devtab terminal watch
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab terminal watch
+
+Exit codes: 0 done (or already watch only); 3 refused (a process whose sandboxing the system cannot
+tell); 4 the companion is not running.

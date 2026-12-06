@@ -82,8 +82,37 @@ mod tests {
         })
     }
 
+    /// A supervisor that answers one request after another, each on a connection of its own as `ask` makes them,
+    /// noting each request's command in `log` before it answers.
+    fn answers(
+        layout: &Layout,
+        answers: Vec<AdminResponse>,
+        log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> std::thread::JoinHandle<Vec<Value>> {
+        std::fs::create_dir_all(layout.run()).unwrap();
+        std::env::set_current_dir(layout.run()).unwrap();
+        let listener = UnixListener::bind(ADMIN_SOCKET).unwrap();
+        std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for answer in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request: Value =
+                    serde_json::from_slice(&read_frame(&mut stream, MAX_REQUEST).unwrap().unwrap())
+                        .unwrap();
+                log.lock()
+                    .unwrap()
+                    .push(request["command"].as_str().unwrap().to_owned());
+                requests.push(request);
+                let body = serde_json::to_vec(&answer).unwrap();
+                write_frame(&mut stream, &body, MAX_ANSWER).unwrap();
+            }
+            requests
+        })
+    }
+
     // One test: reaching the socket changes the process's current folder.
     #[test]
+    #[allow(clippy::too_many_lines)] // the requests one after another, on the one socket
     fn a_request_gets_the_answer_a_refusal_its_sentence_and_no_socket_means_not_running() {
         let home = temp_home("client");
         let layout = Layout::for_home(&home);
@@ -154,6 +183,71 @@ mod tests {
             server.join().unwrap(),
             serde_json::json!({"command": "scratch-new", "open": true, "language": "python"})
         );
+        // A refusal of a choice of the menu (a raise of the terminal from a process the supervisor cannot tell) is
+        // posted as a notification with the supervisor's sentence.
+        std::fs::remove_file(layout.admin_socket()).unwrap();
+        let server = one_answer(
+            &layout,
+            AdminResponse::Error {
+                code: "terminal-unsafe-peer".into(),
+                message: "the companion cannot tell whether this process is sandboxed".into(),
+            },
+        );
+        let shared = std::sync::Mutex::new(crate::worker::Shared::default());
+        crate::worker::act(&layout, &shared, crate::model::Action::TerminalAllow);
+        assert_eq!(
+            server.join().unwrap(),
+            serde_json::json!({"command": "terminal-set", "position": "allow", "via": "menu-bar"})
+        );
+        let notices = std::mem::take(&mut crate::worker::lock(&shared).notices);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(
+            notices[0].body,
+            "the companion cannot tell whether this process is sandboxed"
+        );
+        // A click on a terminal's notification: the browser the page is in gets the activation first, then the
+        // request of `devtab terminal reveal` with the notification's id. A page gone is no notification.
+        std::fs::remove_file(layout.admin_socket()).unwrap();
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server = answers(
+            &layout,
+            vec![
+                AdminResponse::Error {
+                    code: "not-found".into(),
+                    message: "no browser detected".into(),
+                },
+                AdminResponse::Ok {
+                    result: serde_json::json!({"kind": "chrome", "whenClosed": "start", "devBuild": false}),
+                },
+                AdminResponse::Ok {
+                    result: serde_json::json!({"revealed": false}),
+                },
+            ],
+            log.clone(),
+        );
+        let shared = std::sync::Mutex::new(crate::worker::Shared::default());
+        let yielded = log.clone();
+        crate::worker::reveal(&layout, &shared, "n_q2x7aak3m9", &|bundle| {
+            yielded.lock().unwrap().push(format!("yield {bundle}"));
+        });
+        let requests = server.join().unwrap();
+        let bundle = devtab_companion_api::platform::browser_bundle_id(
+            devtab_companion_api::admin::BrowserKind::Chrome,
+        );
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                "browser-detect".to_owned(),
+                "browser-show".to_owned(),
+                format!("yield {bundle}"),
+                "terminal-reveal".to_owned()
+            ]
+        );
+        assert_eq!(
+            requests[2],
+            serde_json::json!({"command": "terminal-reveal", "notice": "n_q2x7aak3m9"})
+        );
+        assert!(crate::worker::lock(&shared).notices.is_empty());
         // Out of the folder first: Windows removes no folder that is a process's current one.
         std::env::set_current_dir(std::env::temp_dir()).unwrap();
         let _ = std::fs::remove_dir_all(&home);

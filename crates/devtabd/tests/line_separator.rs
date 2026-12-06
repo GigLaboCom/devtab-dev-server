@@ -198,7 +198,7 @@ impl Live {
             std::thread::sleep(Duration::from_millis(100));
         }
         let (tx, out) = mpsc::sync_channel(4096);
-        let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
         let live = Self {
             dir,
             sup,

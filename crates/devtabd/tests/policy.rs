@@ -52,7 +52,12 @@ fn all_path_methods() -> impl Iterator<Item = &'static str> {
 fn the_first_frame_must_be_hello() {
     let h = Harness::new("hello");
     let (tx, rx) = std::sync::mpsc::sync_channel(16);
-    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(9, tx, 900 * 1024));
+    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(
+        9,
+        tx,
+        900 * 1024,
+        Some(false),
+    ));
     let flow = devtabd::api::handle_frame(
         &h.sup,
         &conn,
@@ -70,7 +75,12 @@ fn the_first_frame_must_be_hello() {
 fn an_unsupported_api_version_is_refused_with_the_supported_list() {
     let h = Harness::new("version");
     let (tx, rx) = std::sync::mpsc::sync_channel(16);
-    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(9, tx, 900 * 1024));
+    let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(
+        9,
+        tx,
+        900 * 1024,
+        Some(false),
+    ));
     let flow = devtabd::api::handle_frame(
         &h.sup,
         &conn,
@@ -83,6 +93,46 @@ fn an_unsupported_api_version_is_refused_with_the_supported_list() {
     };
     assert_eq!(error.code, ErrorCode::UnsupportedVersion);
     assert_eq!(error.data.unwrap()["supported"], json!([1]));
+}
+
+/// `browser.sock`'s handler, on a real socket whose peer is this test (named as the relay), keeps what the system
+/// said about the peer's sandbox in the connection: the terminal asks it (S2).
+#[test]
+fn sockets_pass_the_peer_through() {
+    use devtab_companion_api::frames::{read_frame, write_frame};
+    use devtabd::sys::UnixStream;
+    let h = Harness::with_relay("peer-through", std::env::current_exe().unwrap());
+    let (mut client, server) = UnixStream::pair().unwrap();
+    let sup = h.sup.clone();
+    let handler = std::thread::spawn(move || devtabd::sockets::browser(&sup, server, 7));
+    for frame in [
+        json!({"type": "relay", "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"}),
+        json!({"type": "hello", "extension": "test", "api": [1]}),
+        json!({"type": "call", "id": 1, "method": "page.activity", "params": {"visible": true, "focusedAt": 1}}),
+    ] {
+        write_frame(&mut client, frame.to_string().as_bytes(), 1 << 20).unwrap();
+    }
+    loop {
+        let bytes = read_frame(&mut client, 1 << 20).unwrap().expect("a frame");
+        match serde_json::from_slice(&bytes).unwrap() {
+            ServerFrame::Result { id: 1, .. } => break,
+            ServerFrame::Error { error, .. } => panic!("{error:?}"),
+            _ => {}
+        }
+    }
+    let conn = h.sup.hub.pick_for_open_among(&[]).expect("the connection");
+    assert_eq!(conn.id, 7);
+    let (probe, _other) = UnixStream::pair().unwrap();
+    let this_process = devtabd::sys::sandboxed(devtabd::sys::peer_cred(&probe).unwrap().token);
+    assert_ne!(this_process, Some(true));
+    assert_eq!(conn.peer_sandboxed, this_process);
+    assert_eq!(
+        conn.terminal_peer_known(),
+        devtabd::peer::terminal_allowed(this_process)
+    );
+    drop(conn);
+    let _ = client.shutdown(std::net::Shutdown::Write);
+    handler.join().unwrap();
 }
 
 #[test]
@@ -417,7 +467,12 @@ fn reads_are_rate_limited_for_the_whole_supervisor() {
     assert!(error.data.unwrap()["retryAfterMs"].as_u64().unwrap() > 0);
     // A second connection shares the same budget.
     let (tx, _rx) = std::sync::mpsc::sync_channel(16);
-    let other = std::sync::Arc::new(devtabd::api::conn::Conn::new(2, tx, 900 * 1024));
+    let other = std::sync::Arc::new(devtabd::api::conn::Conn::new(
+        2,
+        tx,
+        900 * 1024,
+        Some(false),
+    ));
     devtabd::api::handle_frame(
         &h.sup,
         &other,
@@ -4084,7 +4139,7 @@ mod pause {
             Some(devtabd::pause::PausedBy::Browser)
         );
         let (tx, out) = std::sync::mpsc::sync_channel(64);
-        let conn = Arc::new(Conn::new(1, tx, 900 * 1024));
+        let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
         let send = |frame: Value| {
             handle_frame(&sup, &conn, frame.to_string().as_bytes());
             serde_json::from_slice::<Value>(&out.recv().unwrap()).unwrap()
@@ -4102,7 +4157,10 @@ mod pause {
         let answer = devtabd::admin::handle(
             &sup,
             &AdminRequest::Resume,
-            &devtabd::admin::AdminCaller { cwd: None },
+            &devtabd::admin::AdminCaller {
+                cwd: None,
+                sandboxed: Some(false),
+            },
             &none,
         );
         assert!(matches!(answer, AdminResponse::Ok { .. }), "{answer:?}");
@@ -8110,5 +8168,3293 @@ mod git_graph {
             )),
             "unknown"
         );
+    }
+}
+
+/// The terminal (D79), on the stand-in PTY and the manual clock: every refusal of the dispatcher (the peer, the
+/// position) and of the handlers, each with its code and data, no PTY started or written and a line in the journal;
+/// the stream of `terminal.attach` and its ends; `terminal.changed`; the terminal's own budget; the page's switch
+/// (`terminal.setPosition`); the frames counted.
+mod terminal {
+    use super::*;
+    use common::{Page, wait_until};
+    use devtab_companion_api::admin::{AdminRequest, AdminResponse, TerminalPosition};
+    use devtab_companion_api::errors::ErrorBody;
+    use devtabd::clock::Clock;
+    use devtabd::terminal::pty::{FakePtyHost, PtyStage};
+    use devtabd::terminal::switch::SetBy;
+    use std::sync::Arc;
+
+    fn harness(label: &str) -> (Harness, Arc<FakePtyHost>) {
+        let h = Harness::new(label);
+        let host = h.fake_terminals();
+        (h, host)
+    }
+
+    fn set(h: &Harness, position: TerminalPosition) {
+        h.sup
+            .set_terminal_position(position, SetBy::Terminal, true)
+            .unwrap();
+    }
+
+    fn home() -> Value {
+        json!({"columns": 80, "rows": 24, "start": {"kind": "home"}})
+    }
+
+    fn open(h: &Harness) -> String {
+        h.result("terminal.open", home())["session"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn line(h: &Harness, session: &str) -> devtabd::terminal::SessionLine {
+        h.sup
+            .terminals
+            .list()
+            .into_iter()
+            .find(|l| l.session == session)
+            .expect("listed")
+    }
+
+    /// The program of the session started last writes `bytes`; once they are in its ring, the clock moves past the
+    /// joining of small pieces, so that they go out as one frame.
+    fn write(h: &Harness, host: &FakePtyHost, session: &str, bytes: &[u8]) {
+        let end = line(h, session).end + bytes.len() as u64;
+        host.last().unwrap().push_output(bytes);
+        wait_until("the output in the ring", || line(h, session).end >= end);
+        h.clock.advance(4);
+    }
+
+    /// The method's journal lines.
+    fn journaled(h: &Harness, method: &str) -> Vec<Value> {
+        h.journal()
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["method"] == method)
+            .collect()
+    }
+
+    /// Starts `terminal.attach` as call `id` on `page`; the data of its `start` frame.
+    fn attach(page: &Page, id: u64, session: &str) -> Value {
+        page.send(
+            json!({"type": "call", "id": id, "method": "terminal.attach",
+                         "params": {"session": session}}),
+        );
+        match next(page, id) {
+            ServerFrame::Stream { data, .. } => {
+                assert_eq!(data["kind"], "start", "{data}");
+                data
+            }
+            other => panic!("not the start of a stream: {other:?}"),
+        }
+    }
+
+    /// The next frame of call `id` (events and other calls' frames are skipped).
+    fn next(page: &Page, id: u64) -> ServerFrame {
+        loop {
+            let frame = page.recv();
+            match &frame {
+                ServerFrame::Stream { id: of, .. } | ServerFrame::Result { id: of, .. }
+                    if *of == id =>
+                {
+                    return frame;
+                }
+                ServerFrame::Error { id: Some(of), .. } if *of == id => return frame,
+                _ => {}
+            }
+        }
+    }
+
+    fn stream_data(frame: ServerFrame) -> Value {
+        match frame {
+            ServerFrame::Stream { data, .. } => data,
+            other => panic!("not a stream frame: {other:?}"),
+        }
+    }
+
+    fn not_allowed(e: &ErrorBody) -> (String, Value) {
+        (
+            e.code.as_str().to_owned(),
+            e.data.clone().unwrap_or_default(),
+        )
+    }
+
+    /// Every method but `terminal.state` and `terminal.setPosition`, with parameters that would pass.
+    fn six(session: &str, attachment: &str) -> Vec<(&'static str, Value)> {
+        vec![
+            ("terminal.open", home()),
+            ("terminal.attach", json!({"session": session})),
+            (
+                "terminal.ack",
+                json!({"attachment": attachment, "bytes": 1}),
+            ),
+            (
+                "terminal.input",
+                json!({"attachment": attachment, "data": "YQ=="}),
+            ),
+            (
+                "terminal.resize",
+                json!({"attachment": attachment, "columns": 100, "rows": 30}),
+            ),
+            ("terminal.end", json!({"session": session})),
+        ]
+    }
+
+    #[test]
+    fn off_refuses_all_but_state() {
+        let (h, host) = harness("term-off");
+        for (method, params) in six("t_aaaaaaaaaa", "a_aaaaaaaaaa") {
+            let needs = if matches!(method, "terminal.attach" | "terminal.ack") {
+                "watch"
+            } else {
+                "allow"
+            };
+            assert_eq!(
+                not_allowed(&h.error(method, params)),
+                (
+                    "terminal-not-allowed".to_owned(),
+                    json!({"position": "off", "needs": needs})
+                ),
+                "{method}"
+            );
+            let lines = journaled(&h, method);
+            assert_eq!(lines.len(), 1, "{method}");
+            assert_eq!(lines[0]["outcome"], "terminal-not-allowed");
+        }
+        let state = h.result("terminal.state", json!({}));
+        assert_eq!(
+            (&state["position"], &state["peerKnown"], &state["sessions"]),
+            (&json!("off"), &json!(true), &json!([]))
+        );
+        assert!(host.spawned().is_empty());
+        assert!(h.server.calls().is_empty());
+    }
+
+    #[test]
+    fn watch_refuses_typing() {
+        let (h, host) = harness("term-watch");
+        set(&h, TerminalPosition::Watch);
+        for (method, params) in six("t_aaaaaaaaaa", "a_aaaaaaaaaa")
+            .into_iter()
+            .filter(|(m, _)| !matches!(*m, "terminal.attach" | "terminal.ack"))
+        {
+            assert_eq!(
+                not_allowed(&h.error(method, params)),
+                (
+                    "terminal-not-allowed".to_owned(),
+                    json!({"position": "watch", "needs": "allow"})
+                ),
+                "{method}"
+            );
+            assert_eq!(journaled(&h, method)[0]["outcome"], "terminal-not-allowed");
+        }
+        assert!(host.spawned().is_empty());
+    }
+
+    #[test]
+    fn watch_attaches_without_input() {
+        let (h, _host) = harness("term-watch-attach");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        set(&h, TerminalPosition::Watch);
+        let page = h.page(2, None);
+        let start = attach(&page, 1000, &session);
+        assert_eq!(start["input"], false);
+        assert_eq!(start["lead"], true);
+        // Back to allow: typing is on again in the stream.
+        set(&h, TerminalPosition::Allow);
+        assert_eq!(
+            stream_data(next(&page, 1000)),
+            json!({"kind": "input", "input": true})
+        );
+        page.send(json!({"type": "cancel", "id": 1000}));
+        assert!(matches!(next(&page, 1000), ServerFrame::Error { .. }));
+    }
+
+    #[test]
+    fn unknown_peer_is_refused() {
+        let (h, host) = harness("term-peer");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        let known = h.page(2, None);
+        let attachment = attach(&known, 1000, &session)["attachment"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let unknown = h.page_with_peer(3, None);
+        for (method, params) in six(&session, &attachment) {
+            let e = unknown.error(method, params);
+            assert_eq!(e.code, ErrorCode::TerminalUnsafePeer, "{method}");
+            assert_eq!(e.data, None, "{method}");
+        }
+        let state = unknown.result("terminal.state", json!({}));
+        assert_eq!(
+            (&state["position"], &state["peerKnown"], &state["sessions"]),
+            (&json!("allow"), &json!(false), &json!([]))
+        );
+        // A sandboxed one alike.
+        let sandboxed = h.page_with_peer(4, Some(true));
+        assert_eq!(
+            sandboxed.code("terminal.open", home()),
+            "terminal-unsafe-peer"
+        );
+        assert_eq!(host.spawned().len(), 1, "only the known peer's session");
+        assert!(host.last().unwrap().input().is_empty());
+        assert!(host.last().unwrap().sizes().is_empty());
+        assert_eq!(line(&h, &session).viewers, 1);
+        assert!(
+            journaled(&h, "terminal.input")
+                .iter()
+                .any(|l| l["outcome"] == "terminal-unsafe-peer")
+        );
+    }
+
+    #[test]
+    fn state_in_off() {
+        let (h, _host) = harness("term-state-off");
+        set(&h, TerminalPosition::Allow);
+        let opened = [open(&h), open(&h)];
+        set(&h, TerminalPosition::Watch);
+        let state = h.result("terminal.state", json!({}));
+        let sessions = state["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 2);
+        let mut ids: Vec<&str> = sessions
+            .iter()
+            .map(|s| s["session"].as_str().unwrap())
+            .collect();
+        ids.sort_unstable();
+        let mut want: Vec<&str> = opened.iter().map(String::as_str).collect();
+        want.sort_unstable();
+        assert_eq!(ids, want);
+        assert_eq!(sessions[0]["origin"], "page");
+        assert_eq!(sessions[0]["state"], "running");
+        set(&h, TerminalPosition::Off);
+        assert_eq!(h.result("terminal.state", json!({}))["sessions"], json!([]));
+    }
+
+    #[test]
+    fn open_bounds() {
+        let (h, host) = harness("term-bounds");
+        set(&h, TerminalPosition::Allow);
+        for (columns, rows, field) in [
+            (1, 24, "columns"),
+            (501, 24, "columns"),
+            (80, 0, "rows"),
+            (80, 301, "rows"),
+        ] {
+            let e = h.error(
+                "terminal.open",
+                json!({"columns": columns, "rows": rows, "start": {"kind": "home"}}),
+            );
+            assert_eq!(e.code, ErrorCode::InvalidParams);
+            assert_eq!(e.data, Some(json!({"field": field})), "{columns}×{rows}");
+        }
+        for (params, field) in [
+            (
+                json!({"columns": 80, "rows": 24, "start": {"kind": "home"}, "background": "grey"}),
+                "background",
+            ),
+            (
+                json!({"columns": 80, "rows": 24, "start": {"kind": "program"}}),
+                "start.kind",
+            ),
+            (
+                json!({"columns": 80, "rows": 24, "start": {"kind": "home"}, "program": "/bin/sh"}),
+                "program",
+            ),
+        ] {
+            let e = h.error("terminal.open", params);
+            assert_eq!(e.data, Some(json!({"field": field})));
+        }
+        assert!(host.spawned().is_empty());
+    }
+
+    #[test]
+    fn open_project_rules() {
+        let (h, host) = harness("term-project");
+        set(&h, TerminalPosition::Allow);
+        let at = |project: &str, path: Option<&str>| {
+            let mut start = json!({"kind": "project", "project": project});
+            if let Some(path) = path {
+                start["path"] = json!(path);
+            }
+            h.code(
+                "terminal.open",
+                json!({"columns": 80, "rows": 24, "start": start}),
+            )
+        };
+        assert_eq!(at("p_zzzzzzzzzz", None), "not-found");
+        assert_eq!(at(PROJECT, Some("../x")), "invalid-path");
+        assert_eq!(at(PROJECT, Some("/etc")), "invalid-path");
+        assert_eq!(at(PROJECT, Some(".git")), "protected-path");
+        assert_eq!(at(PROJECT, Some("src/app.txt")), "not-found");
+        assert!(host.spawned().is_empty());
+        let lines = journaled(&h, "terminal.open");
+        assert_eq!(lines.len(), 5);
+        assert_eq!(lines[1]["project"], PROJECT);
+        // A folder of the project, and its root: the shell starts there.
+        assert_eq!(at(PROJECT, Some("src")), "ok");
+        assert_eq!(
+            host.last().unwrap().request.cwd,
+            h.root.join("src").canonical().unwrap()
+        );
+        assert_eq!(at(PROJECT, None), "ok");
+        assert_eq!(
+            host.last().unwrap().request.cwd,
+            h.root.canonical().unwrap()
+        );
+        let opened = journaled(&h, "terminal.open").pop().unwrap();
+        assert_eq!(opened["project"], PROJECT);
+        assert_eq!(opened["detail"]["start"], "project");
+    }
+
+    #[test]
+    fn open_like_unknown() {
+        let (h, host) = harness("term-like");
+        set(&h, TerminalPosition::Allow);
+        let e = h.error(
+            "terminal.open",
+            json!({"columns": 80, "rows": 24, "start": {"kind": "like", "session": "t_aaaaaaaaaa"}}),
+        );
+        assert_eq!(e.code, ErrorCode::SessionGone);
+        assert_eq!(e.data, Some(json!({"session": "t_aaaaaaaaaa"})));
+        assert!(host.spawned().is_empty());
+        // A session there: the new one starts where its program is (the stand-in has none: the home folder).
+        let first = open(&h);
+        assert_eq!(
+            h.code(
+                "terminal.open",
+                json!({"columns": 80, "rows": 24, "start": {"kind": "like", "session": first}}),
+            ),
+            "ok"
+        );
+        assert_eq!(host.last().unwrap().request.cwd, h.home());
+    }
+
+    #[test]
+    fn input_rules() {
+        let (h, host) = harness("term-input");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        let page = h.page(2, None);
+        let attachment = attach(&page, 1000, &session)["attachment"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let big = devtab_companion_api::base64::encode(&vec![b'a'; 65_537]);
+        for data in ["not base64!", "", big.as_str()] {
+            let e = h.error(
+                "terminal.input",
+                json!({"attachment": attachment, "data": data}),
+            );
+            assert_eq!(e.code, ErrorCode::InvalidParams);
+            assert_eq!(e.data, Some(json!({"field": "data"})));
+        }
+        assert!(host.last().unwrap().input().is_empty());
+        let most = devtab_companion_api::base64::encode(&vec![b'a'; 65_536]);
+        assert_eq!(
+            h.code(
+                "terminal.input",
+                json!({"attachment": attachment, "data": most})
+            ),
+            "ok"
+        );
+        assert_eq!(host.last().unwrap().input().len(), 65_536);
+        // A person's session: watched, not typed into.
+        let mirror = h.sup.terminals.add_mirror("make".into(), 80, 24).unwrap();
+        let theirs = attach(&page, 1001, mirror.id());
+        assert_eq!(theirs["input"], false);
+        let theirs = theirs["attachment"].as_str().unwrap();
+        let e = h.error(
+            "terminal.input",
+            json!({"attachment": theirs, "data": "YQ=="}),
+        );
+        assert_eq!(e.code, ErrorCode::SessionReadOnly);
+        assert_eq!(e.data, Some(json!({"session": mirror.id()})));
+        for (method, params) in [
+            (
+                "terminal.resize",
+                json!({"attachment": theirs, "columns": 90, "rows": 20}),
+            ),
+            ("terminal.end", json!({"session": mirror.id()})),
+        ] {
+            assert_eq!(h.code(method, params), "session-read-only", "{method}");
+        }
+    }
+
+    #[test]
+    fn ack_rules() {
+        let (h, host) = harness("term-ack");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        write(&h, &host, &session, &[b'x'; 100]);
+        let page = h.page(2, None);
+        let attachment = attach(&page, 1000, &session)["attachment"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let output = stream_data(next(&page, 1000));
+        assert_eq!(
+            (&output["kind"], &output["offset"]),
+            (&json!("output"), &json!(0))
+        );
+        for bytes in [0, 101] {
+            let e = h.error(
+                "terminal.ack",
+                json!({"attachment": attachment, "bytes": bytes}),
+            );
+            assert_eq!(e.code, ErrorCode::InvalidParams);
+            assert_eq!(e.data, Some(json!({"field": "bytes"})), "{bytes}");
+        }
+        let e = h.error(
+            "terminal.ack",
+            json!({"attachment": "a_aaaaaaaaaa", "bytes": 1}),
+        );
+        assert_eq!(e.code, ErrorCode::SessionGone);
+        assert_eq!(e.data, Some(json!({"attachment": "a_aaaaaaaaaa"})));
+        assert_eq!(
+            h.code(
+                "terminal.ack",
+                json!({"attachment": attachment, "bytes": 100})
+            ),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn paused_writes_do_not_stop_the_terminal() {
+        let h = Harness::mine("term-paused");
+        let host = h.fake_terminals();
+        set(&h, TerminalPosition::Allow);
+        h.sup.set_paused(true);
+        assert!(h.sup.writes_paused());
+        let session = open(&h);
+        let page = h.page(2, None);
+        let attachment = attach(&page, 1000, &session)["attachment"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            h.code(
+                "terminal.input",
+                json!({"attachment": attachment, "data": "bHMK"})
+            ),
+            "ok"
+        );
+        assert_eq!(host.last().unwrap().input(), b"ls\n");
+        // A write is still refused.
+        assert_eq!(h.code("folder.create", params("n")), "paused");
+    }
+
+    #[test]
+    fn too_many() {
+        let (h, host) = harness("term-too-many");
+        set(&h, TerminalPosition::Allow);
+        for _ in 0..20 {
+            open(&h);
+        }
+        let e = h.error("terminal.open", home());
+        assert_eq!(e.code, ErrorCode::TooManySessions);
+        // None was attached to: all 20 are without a view, and none is ended to make room.
+        assert_eq!(e.data, Some(json!({"limit": 20, "withoutView": 20})));
+        assert_eq!(host.spawned().len(), 20);
+    }
+
+    #[test]
+    fn pty_failed() {
+        let (h, host) = harness("term-pty-failed");
+        set(&h, TerminalPosition::Allow);
+        for (stage, reason) in [(PtyStage::Spawn, "spawn"), (PtyStage::Open, "open")] {
+            host.fail_next(stage);
+            let e = h.error("terminal.open", home());
+            assert_eq!(e.code, ErrorCode::PtyFailed);
+            assert_eq!(e.data, Some(json!({"reason": reason})));
+        }
+        assert!(host.spawned().is_empty());
+        assert!(h.sup.terminals.list().is_empty());
+    }
+
+    /// Every method once, as it succeeds; every answer and frame.
+    fn every_method(h: &Harness, host: &FakePtyHost) -> Vec<String> {
+        let mut seen = Vec::new();
+        let mut keep = |v: &Value| seen.push(v.to_string());
+        keep(&h.result("terminal.setPosition", json!({"position": "allow"})));
+        keep(&h.result("terminal.state", json!({})));
+        let session = open(h);
+        keep(&h.result(
+            "terminal.open",
+            json!({"columns": 80, "rows": 24, "start": {"kind": "project", "project": PROJECT, "path": "src"},
+                   "background": "dark"}),
+        ));
+        keep(&h.result(
+            "terminal.open",
+            json!({"columns": 80, "rows": 24, "start": {"kind": "like", "session": session}}),
+        ));
+        keep(&h.result("terminal.state", json!({})));
+        let page = h.page(2, None);
+        let start = attach(&page, 1000, &session);
+        keep(&start);
+        let attachment = start["attachment"].as_str().unwrap().to_owned();
+        // The stand-in is the third session opened: write to the first one's.
+        host.spawned()[0].push_output(b"hello\r\n");
+        wait_until("the output in the ring", || line(h, &session).end >= 7);
+        h.clock.advance(4);
+        let output = stream_data(next(&page, 1000));
+        keep(&output);
+        keep(&h.result(
+            "terminal.ack",
+            json!({"attachment": attachment, "bytes": 7}),
+        ));
+        keep(&h.result(
+            "terminal.input",
+            json!({"attachment": attachment, "data": "bHMK"}),
+        ));
+        keep(&h.result(
+            "terminal.resize",
+            json!({"attachment": attachment, "columns": 100, "rows": 30}),
+        ));
+        keep(&stream_data(next(&page, 1000)));
+        keep(&h.result("terminal.end", json!({"session": session})));
+        match next(&page, 1000) {
+            ServerFrame::Result { result, .. } => keep(&result),
+            other => panic!("{other:?}"),
+        }
+        keep(&h.result("terminal.setPosition", json!({"position": "off"})));
+        seen
+    }
+
+    #[test]
+    fn no_server_commands() {
+        let (h, host) = harness("term-no-server");
+        let seen = every_method(&h, &host);
+        assert_eq!(seen.len(), 14);
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn no_paths_in_answers() {
+        let (h, host) = harness("term-no-paths");
+        let seen = every_method(&h, &host);
+        let dir = h.dir.path().to_string_lossy().into_owned();
+        let home = h.home().to_string_lossy().into_owned();
+        let person = std::env::var("HOME").unwrap_or_else(|_| dir.clone());
+        for answer in &seen {
+            for path in [&dir, &home, &person, &h.root.to_string_lossy().into_owned()] {
+                assert!(!answer.contains(path.as_str()), "{answer}");
+            }
+            assert!(!answer.contains("/bin/"), "{answer}");
+        }
+        // The journal names no path either: an opening in a project names the project.
+        for line in h.journal() {
+            assert!(!line.contains(&dir) && !line.contains("/bin/"), "{line}");
+        }
+    }
+
+    #[test]
+    fn journal_lines() {
+        let (h, host) = harness("term-journal");
+        set(&h, TerminalPosition::Allow);
+        for _ in 0..5 {
+            h.result("terminal.state", json!({}));
+        }
+        let session = open(&h);
+        write(&h, &host, &session, &[b'x'; 100]);
+        let page = h.page(2, None);
+        let attachment = attach(&page, 1000, &session)["attachment"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        stream_data(next(&page, 1000));
+        for _ in 0..50 {
+            h.result(
+                "terminal.input",
+                json!({"attachment": attachment, "data": "YQ=="}),
+            );
+        }
+        for _ in 0..50 {
+            h.result(
+                "terminal.ack",
+                json!({"attachment": attachment, "bytes": 1}),
+            );
+        }
+        h.result(
+            "terminal.resize",
+            json!({"attachment": attachment, "columns": 100, "rows": 30}),
+        );
+        h.result("terminal.end", json!({"session": session}));
+        loop {
+            if let ServerFrame::Result { .. } = next(&page, 1000) {
+                break;
+            }
+        }
+        assert_eq!(
+            h.code("terminal.setPosition", json!({"position": "on"})),
+            "invalid-params"
+        );
+        let count = |method: &str| journaled(&h, method).len();
+        assert_eq!(count("terminal.open"), 1);
+        assert_eq!(count("terminal.attach"), 1);
+        assert_eq!(count("terminal.end"), 1);
+        assert_eq!(count("terminal.setPosition"), 1);
+        for method in [
+            "terminal.state",
+            "terminal.input",
+            "terminal.ack",
+            "terminal.resize",
+        ] {
+            assert_eq!(count(method), 0, "{method}");
+        }
+        let attach_line = &journaled(&h, "terminal.attach")[0];
+        assert_eq!(
+            attach_line["detail"],
+            json!({"session": session, "reason": "ended", "bytes": 100})
+        );
+        assert_eq!(
+            journaled(&h, "terminal.open")[0]["detail"],
+            json!({"session": session, "start": "home", "marks": "off"})
+        );
+        assert_eq!(
+            journaled(&h, "terminal.setPosition")[0]["outcome"],
+            "invalid-params"
+        );
+        // No byte of input or output in the journal.
+        assert!(
+            h.journal()
+                .iter()
+                .all(|l| !l.contains("YQ==") && !l.contains("xxxx"))
+        );
+    }
+
+    #[test]
+    fn set_position_from_page() {
+        let (h, _host) = harness("term-set-page");
+        let watcher = h.page(2, None);
+        let set = h.result("terminal.setPosition", json!({"position": "allow"}));
+        assert_eq!(
+            (&set["position"], &set["changed"], &set["ended"]),
+            (&json!("allow"), &json!(true), &json!(0))
+        );
+        assert_eq!(set["positionSinceMs"], h.clock.now_ms());
+        let kept: Value =
+            serde_json::from_slice(&std::fs::read(h.sup.layout.terminal()).unwrap()).unwrap();
+        assert_eq!(
+            (&kept["position"], &kept["by"]),
+            (&json!("allow"), &json!("page"))
+        );
+        // A page's session, opened without telling (the registry itself).
+        let session = h
+            .sup
+            .terminals
+            .open(devtabd::terminal::Start::Home, 80, 24)
+            .unwrap()
+            .session;
+        let off = h.result("terminal.setPosition", json!({"position": "off"}));
+        assert_eq!((&off["changed"], &off["ended"]), (&json!(true), &json!(1)));
+        let mut told = Vec::new();
+        while let Some(frame) = watcher.waiting() {
+            if let ServerFrame::Event { name, data, .. } = frame
+                && name == "terminal.changed"
+            {
+                told.push(data);
+            }
+        }
+        assert_eq!(
+            told,
+            [
+                json!({"position": "allow", "sessions": 0}),
+                json!({"position": "off", "sessions": 0})
+            ]
+        );
+        let lines = journaled(&h, "terminal.setPosition");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["channel"], "browser");
+        assert_eq!(
+            lines[1]["detail"],
+            json!({"before": "allow", "after": "off", "via": "page", "changed": true, "kept": true, "ended": 1})
+        );
+        assert!(h.journal_has_detail(&json!({"session": session, "reason": "position"})));
+    }
+
+    #[test]
+    fn set_position_unknown_peer() {
+        let (h, _host) = harness("term-set-peer");
+        let unknown = h.page_with_peer(2, None);
+        assert_eq!(
+            unknown.code("terminal.setPosition", json!({"position": "allow"})),
+            "terminal-unsafe-peer"
+        );
+        set(&h, TerminalPosition::Allow);
+        assert_eq!(
+            unknown.code("terminal.setPosition", json!({"position": "off"})),
+            "terminal-unsafe-peer"
+        );
+        assert_eq!(
+            h.sup.terminal_switch.current().position,
+            TerminalPosition::Allow
+        );
+        assert_eq!(
+            journaled(&h, "terminal.setPosition")
+                .iter()
+                .filter(|l| l["outcome"] == "terminal-unsafe-peer")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn set_position_bad() {
+        let (h, _host) = harness("term-set-bad");
+        for bad in [json!("on"), json!(1), json!(null)] {
+            let e = h.error("terminal.setPosition", json!({"position": bad}));
+            assert_eq!(e.code, ErrorCode::InvalidParams);
+            assert_eq!(e.data, Some(json!({"field": "position"})), "{bad}");
+        }
+        assert_eq!(
+            h.sup.terminal_switch.current().position,
+            TerminalPosition::Off
+        );
+    }
+
+    #[test]
+    fn set_position_same() {
+        let (h, _host) = harness("term-set-same");
+        h.result("terminal.setPosition", json!({"position": "allow"}));
+        let before = std::fs::read(h.sup.layout.terminal()).unwrap();
+        h.clock.advance(60_000);
+        let again = h.result("terminal.setPosition", json!({"position": "allow"}));
+        assert_eq!(
+            (&again["changed"], &again["ended"]),
+            (&json!(false), &json!(0))
+        );
+        assert_eq!(std::fs::read(h.sup.layout.terminal()).unwrap(), before);
+        assert_eq!(again["positionSinceMs"], h.clock.now_ms() - 60_000);
+    }
+
+    #[test]
+    fn attach_streams_and_ends() {
+        let (h, host) = harness("term-stream");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        let pty = host.last().unwrap();
+        pty.push_output(b"hello\r\n");
+        pty.exit(Some(0));
+        wait_until("exited", || line(&h, &session).state == "exited");
+        let page = h.page(2, None);
+        let start = attach(&page, 1000, &session);
+        assert_eq!(
+            (
+                &start["from"],
+                &start["end"],
+                &start["truncated"],
+                &start["input"]
+            ),
+            (&json!(0), &json!(7), &json!(false), &json!(true))
+        );
+        assert_eq!(
+            stream_data(next(&page, 1000)),
+            json!({"kind": "output", "offset": 0, "data": "aGVsbG8NCg=="})
+        );
+        match next(&page, 1000) {
+            ServerFrame::Result { result, .. } => {
+                assert_eq!(result, json!({"reason": "exited", "code": 0}));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// An exit code above `i32::MAX` (Windows gives one: a console's Ctrl+C is `0xC000013A`) reaches the page whole,
+    /// as a number, in `terminal.state` and at the stream's end.
+    #[test]
+    fn a_large_exit_code_reaches_the_page_whole() {
+        let (h, host) = harness("term-large-code");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        host.last().unwrap().exit(Some(3_221_225_786));
+        wait_until("exited", || line(&h, &session).state == "exited");
+        let state = h.result("terminal.state", json!({}));
+        assert_eq!(
+            state["sessions"][0]["code"],
+            json!(3_221_225_786_u64),
+            "{state}"
+        );
+        let page = h.page(2, None);
+        attach(&page, 1000, &session);
+        match next(&page, 1000) {
+            ServerFrame::Result { result, .. } => {
+                assert_eq!(
+                    result,
+                    json!({"reason": "exited", "code": 3_221_225_786_u64})
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn cancel_detaches() {
+        let (h, _host) = harness("term-cancel");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        let page = h.page(2, None);
+        attach(&page, 1000, &session);
+        assert_eq!(line(&h, &session).viewers, 1);
+        page.send(json!({"type": "cancel", "id": 1000}));
+        match next(&page, 1000) {
+            ServerFrame::Error { error, .. } => assert_eq!(error.code, ErrorCode::Cancelled),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(line(&h, &session).viewers, 0);
+        let lines = journaled(&h, "terminal.attach");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["outcome"], "cancelled");
+        assert_eq!(lines[0]["detail"]["reason"], "cancelled");
+        assert_eq!(line(&h, &session).state, "running", "the session lives on");
+    }
+
+    #[test]
+    fn connection_close_detaches() {
+        let (h, host) = harness("term-close");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        let page = h.page(2, None);
+        attach(&page, 1000, &session);
+        assert_eq!(line(&h, &session).viewers, 1);
+        // What the companion does when a connection closes (`sockets`), then the connection goes.
+        assert!(page.conn.stop_calls().is_empty());
+        drop(page);
+        wait_until("the attachment gone", || line(&h, &session).viewers == 0);
+        // A connection whose frames can no longer go: its stream ends at the next frame.
+        let second = h.page(3, None);
+        attach(&second, 1000, &session);
+        drop(second);
+        write(&h, &host, &session, b"more");
+        wait_until("the attachment gone", || line(&h, &session).viewers == 0);
+    }
+
+    #[test]
+    fn position_change_reaches_streams() {
+        let (h, _host) = harness("term-position");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        let page = h.page(2, None);
+        assert_eq!(attach(&page, 1000, &session)["input"], true);
+        set(&h, TerminalPosition::Watch);
+        assert_eq!(
+            stream_data(next(&page, 1000)),
+            json!({"kind": "input", "input": false})
+        );
+        set(&h, TerminalPosition::Off);
+        match next(&page, 1000) {
+            ServerFrame::Result { result, .. } => {
+                assert_eq!(result, json!({"reason": "position", "code": null}));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn changed_event() {
+        let (h, host) = harness("term-changed");
+        let page = h.page(2, None);
+        let changed = |page: &Page| loop {
+            if let ServerFrame::Event { name, data, .. } = page.recv()
+                && name == "terminal.changed"
+            {
+                return data;
+            }
+        };
+        let answer = h.admin_no_tty(
+            AdminRequest::TerminalSet {
+                position: TerminalPosition::Allow,
+                via: None,
+            },
+            None,
+        );
+        assert!(matches!(answer, AdminResponse::Ok { .. }), "{answer:?}");
+        assert_eq!(changed(&page), json!({"position": "allow", "sessions": 0}));
+        open(&h);
+        assert_eq!(changed(&page), json!({"position": "allow", "sessions": 1}));
+        host.last().unwrap().exit(Some(0));
+        assert_eq!(changed(&page), json!({"position": "allow", "sessions": 0}));
+        // A peer of unknown sandboxing is told the position, never the sessions.
+        let unknown = h.page_with_peer(3, None);
+        open(&h);
+        assert_eq!(
+            changed(&unknown),
+            json!({"position": "allow", "sessions": 0})
+        );
+        assert_eq!(changed(&page), json!({"position": "allow", "sessions": 1}));
+    }
+
+    #[test]
+    fn budget_is_separate() {
+        let h = Harness::with_config("term-budget", |c| {
+            c.limits.reads_per_second = 50;
+            c.limits.terminal_calls_per_second = 2000;
+        });
+        let host = h.fake_terminals();
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        write(&h, &host, &session, &[b'x'; 100]);
+        let page = h.page(2, None);
+        let attachment = attach(&page, 1000, &session)["attachment"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        stream_data(next(&page, 1000));
+        let (mut tree_ok, mut tree_limited, mut ack_ok) = (0, 0, 0);
+        for _ in 0..60 {
+            match h.code("tree.list", params("")).as_str() {
+                "ok" => tree_ok += 1,
+                "rate-limited" => tree_limited += 1,
+                other => panic!("{other}"),
+            }
+            if h.code(
+                "terminal.ack",
+                json!({"attachment": attachment, "bytes": 1}),
+            ) == "ok"
+            {
+                ack_ok += 1;
+            }
+        }
+        assert_eq!((tree_ok, tree_limited, ack_ok), (50, 10, 60));
+    }
+
+    #[test]
+    fn attach_frames_bounded() {
+        const TOTAL: usize = 1_000_000;
+        let (h, host) = harness("term-frames");
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        let page = h.page(2, None);
+        let attachment = attach(&page, 1000, &session)["attachment"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let pty = host.last().unwrap();
+        pty.push_output(&vec![b'y'; TOTAL]);
+        let (mut frames, mut got) = (0, 0usize);
+        while got < TOTAL {
+            // The last piece is shorter than a frame: it goes once it waited out the joining of small pieces.
+            if TOTAL - got < 65_536 {
+                wait_until("everything read", || pty.read_bytes() == TOTAL as u64);
+                h.clock.advance(4);
+            }
+            let data = stream_data(next(&page, 1000));
+            assert_eq!(data["kind"], "output", "{data}");
+            let bytes = devtab_companion_api::base64::decode(data["data"].as_str().unwrap())
+                .unwrap()
+                .len();
+            frames += 1;
+            got += bytes;
+            h.result(
+                "terminal.ack",
+                json!({"attachment": attachment, "bytes": bytes}),
+            );
+            if got % 65_536 == 0 {
+                h.clock.advance(4);
+            }
+        }
+        assert_eq!(got, TOTAL);
+        assert!(frames <= 17, "{frames} frames");
+    }
+
+    // ---- terminal.notify, terminal-reveal (a click on the notification), shell marks ----
+
+    fn menu_bar(h: &Harness) -> Value {
+        match h.admin_no_tty(AdminRequest::MenuBar, None) {
+            AdminResponse::Ok { result } => result,
+            other => panic!("menu-bar: {other:?}"),
+        }
+    }
+
+    /// The terminal's notifications the menu bar program takes now (those with an id to reveal).
+    fn terminal_notices(h: &Harness) -> Vec<Value> {
+        menu_bar(h)["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n.get("reveal").is_some())
+            .cloned()
+            .collect()
+    }
+
+    fn reveal(h: &Harness, notice: &str) -> Value {
+        match h.admin_no_tty(
+            AdminRequest::TerminalReveal {
+                notice: notice.to_owned(),
+            },
+            None,
+        ) {
+            AdminResponse::Ok { result } => result,
+            other => panic!("terminal-reveal: {other:?}"),
+        }
+    }
+
+    /// The `terminal.reveal` events waiting on a page now (other frames are dropped).
+    fn reveals(page: &Page) -> Vec<Value> {
+        let mut found = Vec::new();
+        while let Some(frame) = page.waiting() {
+            if let ServerFrame::Event {
+                name,
+                data,
+                project,
+            } = frame
+                && name == "terminal.reveal"
+            {
+                assert_eq!(project, None);
+                found.push(data);
+            }
+        }
+        found
+    }
+
+    fn notice_id(v: &Value) -> String {
+        let id = v["notice"].as_str().unwrap().to_owned();
+        assert!(
+            id.len() == 12
+                && id.starts_with("n_")
+                && id[2..]
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || ('2'..='7').contains(&c)),
+            "{id}"
+        );
+        id
+    }
+
+    /// A session opened in `allow`, then the position `watch`.
+    fn watched(label: &str) -> (Harness, Arc<FakePtyHost>, String) {
+        let (h, host) = harness(label);
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        set(&h, TerminalPosition::Watch);
+        (h, host, session)
+    }
+
+    #[test]
+    fn notify_in_watch_is_in_the_companion_s_words() {
+        let (h, _host, session) = watched("term-notify-words");
+        menu_bar(&h);
+        // The session's title, which the companion knows itself: `sh` here, the system's shell on Windows.
+        let sessions = h.result("terminal.state", json!({}))["sessions"].clone();
+        let program = sessions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session"] == session)
+            .unwrap()["title"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if cfg!(unix) {
+            assert_eq!(program, "sh");
+        }
+        let cases = [
+            (
+                json!({"kind": "waiting"}),
+                format!("A program in {program} is waiting for you."),
+            ),
+            (
+                json!({"kind": "waiting", "need": "permission"}),
+                format!("A program in {program} is waiting for a permission."),
+            ),
+            (
+                json!({"kind": "waiting", "need": "question"}),
+                format!("A program in {program} is waiting for an answer."),
+            ),
+            (
+                json!({"kind": "waiting", "need": "auth"}),
+                format!("A program in {program} is waiting for you to sign in."),
+            ),
+            (
+                json!({"kind": "finished", "seconds": 83}),
+                format!("A command finished in {program} after 83 s."),
+            ),
+            (
+                json!({"kind": "failed", "code": 2}),
+                format!("A command failed in {program} with exit code 2."),
+            ),
+        ];
+        for (extra, body) in cases {
+            // The menu bar program asks every few seconds.
+            menu_bar(&h);
+            let mut params = extra.clone();
+            params["session"] = json!(session);
+            let r = h.result("terminal.notify", params);
+            assert_eq!(r["menuBar"], "running", "{extra}");
+            let id = notice_id(&r);
+            assert_eq!(
+                terminal_notices(&h),
+                vec![json!({"title": "Terminal", "body": body, "reveal": id})],
+                "{extra}"
+            );
+            // Taken once.
+            assert!(terminal_notices(&h).is_empty());
+            h.clock.advance(10_000);
+        }
+        // A minute after the first, a seventh goes.
+        h.clock.advance(1);
+        menu_bar(&h);
+        let r = h.result(
+            "terminal.notify",
+            json!({"session": session, "kind": "message"}),
+        );
+        assert_eq!(
+            terminal_notices(&h)[0]["body"],
+            format!("A program in {program} sent a message.")
+        );
+        assert_eq!(r["menuBar"], "running");
+    }
+
+    #[test]
+    fn notify_with_the_program_s_words_needs_allow_and_cleans_them() {
+        let (h, _host, session) = watched("term-notify-text");
+        menu_bar(&h);
+        let with_text = |title: &str, body: &str| json!({"session": session, "kind": "message", "text": {"title": title, "body": body}});
+        assert_eq!(
+            not_allowed(&h.error("terminal.notify", with_text("Build", "done"))),
+            (
+                "terminal-not-allowed".to_owned(),
+                json!({"position": "watch", "needs": "allow"})
+            )
+        );
+        assert!(terminal_notices(&h).is_empty());
+        set(&h, TerminalPosition::Allow);
+        let r = h.result(
+            "terminal.notify",
+            with_text("Build\u{1b}[31m", "a\u{202e}b\n\n\tc  "),
+        );
+        let id = notice_id(&r);
+        assert_eq!(
+            terminal_notices(&h),
+            vec![json!({"title": "Build[31m", "body": "ab c", "reveal": id})]
+        );
+        // The limits are of what is left after cleaning; nothing left is refused.
+        let field = |e: ErrorBody| {
+            assert_eq!(e.code, ErrorCode::InvalidParams);
+            e.data.unwrap()["field"].as_str().unwrap().to_owned()
+        };
+        let long_title = "t".repeat(65);
+        let long_body = "b".repeat(241);
+        for (title, body, want) in [
+            (long_title.as_str(), "x", "text.title"),
+            ("x", long_body.as_str(), "text.body"),
+            ("\u{7} \n\u{200f}", "x", "text.title"),
+            ("x", " \u{1b}\u{9b} ", "text.body"),
+        ] {
+            assert_eq!(
+                field(h.error("terminal.notify", with_text(title, body))),
+                want
+            );
+        }
+        let spaced = format!("{}\n\n\n", "t".repeat(64));
+        h.clock.advance(10_000);
+        assert_eq!(
+            h.code(
+                "terminal.notify",
+                with_text(&spaced, &format!("\u{1b}{}", "b".repeat(240)))
+            ),
+            "ok"
+        );
+        // The refusals took nothing of the connection's minute: two went out.
+        assert_eq!(
+            journaled(&h, "terminal.notify")
+                .iter()
+                .filter(|l| l["outcome"] == "ok")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn notify_refusals() {
+        let (h, _host) = harness("term-notify-refused");
+        let params = |session: &str| json!({"session": session, "kind": "finished"});
+        assert_eq!(
+            not_allowed(&h.error("terminal.notify", params("t_aaaaaaaaaa"))),
+            (
+                "terminal-not-allowed".to_owned(),
+                json!({"position": "off", "needs": "watch"})
+            )
+        );
+        set(&h, TerminalPosition::Allow);
+        let session = open(&h);
+        set(&h, TerminalPosition::Watch);
+        let unknown = h.page_with_peer(2, None);
+        let e = unknown.error("terminal.notify", params(&session));
+        assert_eq!((e.code, e.data), (ErrorCode::TerminalUnsafePeer, None));
+        let sandboxed = h.page_with_peer(3, Some(true));
+        assert_eq!(
+            sandboxed.code("terminal.notify", params(&session)),
+            "terminal-unsafe-peer"
+        );
+        let field = |p: Value| {
+            let e = h.error("terminal.notify", p);
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{e:?}");
+            e.data.unwrap_or_default()["field"].clone()
+        };
+        assert_eq!(field(json!({"session": session, "kind": "done"})), "kind");
+        assert_eq!(
+            field(json!({"session": session, "kind": "waiting", "need": "coffee"})),
+            "need"
+        );
+        assert_eq!(
+            field(json!({"session": session, "kind": "finished", "need": "question"})),
+            "need"
+        );
+        assert_eq!(
+            field(json!({"session": session, "kind": "finished", "seconds": 604_801})),
+            "seconds"
+        );
+        assert_eq!(
+            h.code(
+                "terminal.notify",
+                json!({"session": session, "kind": "finished", "seconds": -1})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code(
+                "terminal.notify",
+                json!({"session": session, "kind": "message", "program": "/bin/sh"})
+            ),
+            "invalid-params"
+        );
+        let gone = h.error("terminal.notify", params("t_aaaaaaaaaa"));
+        assert_eq!(
+            (gone.code, gone.data),
+            (
+                ErrorCode::SessionGone,
+                Some(json!({"session": "t_aaaaaaaaaa"}))
+            )
+        );
+        // An ended session the registry still keeps may be told about; one dropped is gone. The registry counts its
+        // keeping from the program's end, which its own thread records: the clock moves only after it did.
+        set(&h, TerminalPosition::Allow);
+        h.result("terminal.end", json!({"session": session}));
+        wait_until("exited", || line(&h, &session).state == "exited");
+        assert_eq!(h.code("terminal.notify", params(&session)), "ok");
+        h.clock.advance(devtabd::terminal::EXITED_KEEP_MS + 1);
+        assert_eq!(h.code("terminal.notify", params(&session)), "session-gone");
+        let outcomes: Vec<String> = journaled(&h, "terminal.notify")
+            .iter()
+            .map(|l| l["outcome"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                "terminal-not-allowed",
+                "terminal-unsafe-peer",
+                "terminal-unsafe-peer",
+                "invalid-params",
+                "invalid-params",
+                "invalid-params",
+                "invalid-params",
+                "invalid-params",
+                "invalid-params",
+                "session-gone",
+                "ok",
+                "session-gone",
+            ]
+        );
+    }
+
+    /// A failed command's code is any exit code a session can have: on Windows an unsigned 32-bit number
+    /// (`0xC000013A` is 3221225786), or the same as a signed one; beyond that it is refused, as `code`.
+    #[test]
+    fn notify_takes_the_exit_codes_of_every_system() {
+        let (h, _host, session) = watched("term-notify-code");
+        let program = h.result("terminal.state", json!({}))["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session"] == session)
+            .unwrap()["title"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for code in [3_221_225_786_i64, 4_294_967_295, -2_147_483_648] {
+            menu_bar(&h);
+            let r = h.result(
+                "terminal.notify",
+                json!({"session": session, "kind": "failed", "code": code}),
+            );
+            assert_eq!(r["menuBar"], "running", "{code}");
+            assert_eq!(
+                terminal_notices(&h)[0]["body"],
+                format!("A command failed in {program} with exit code {code}."),
+                "{code}"
+            );
+            h.clock.advance(10_000);
+        }
+        for code in [4_294_967_296_i64, -2_147_483_649] {
+            let e = h.error(
+                "terminal.notify",
+                json!({"session": session, "kind": "failed", "code": code}),
+            );
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{code}");
+            assert_eq!(e.data.unwrap()["field"], "code", "{code}");
+        }
+        assert!(terminal_notices(&h).is_empty());
+    }
+
+    #[test]
+    fn notify_is_counted_per_connection_and_per_session() {
+        let (h, _host) = harness("term-notify-rate");
+        set(&h, TerminalPosition::Allow);
+        let (one, two) = (open(&h), open(&h));
+        set(&h, TerminalPosition::Watch);
+        let notify = |session: &str| json!({"session": session, "kind": "waiting"});
+        let wait = |e: ErrorBody| {
+            assert_eq!(e.code, ErrorCode::RateLimited);
+            e.data.unwrap()["retryAfterMs"].as_u64().unwrap()
+        };
+        assert_eq!(h.code("terminal.notify", notify(&one)), "ok");
+        assert_eq!(h.code("terminal.notify", notify(&two)), "ok");
+        // One session's are ten seconds apart, whoever asks.
+        h.clock.advance(4_000);
+        assert_eq!(wait(h.error("terminal.notify", notify(&one))), 6_000);
+        let page = h.page(2, None);
+        assert_eq!(wait(page.error("terminal.notify", notify(&two))), 6_000);
+        h.clock.advance(6_000);
+        for _ in 0..2 {
+            assert_eq!(h.code("terminal.notify", notify(&one)), "ok");
+            assert_eq!(h.code("terminal.notify", notify(&two)), "ok");
+            h.clock.advance(10_000);
+        }
+        // Six in this minute: the connection waits until the first two are a minute old; another connection not.
+        assert_eq!(wait(h.error("terminal.notify", notify(&one))), 30_000);
+        assert_eq!(page.code("terminal.notify", notify(&one)), "ok");
+        h.clock.advance(30_000);
+        assert_eq!(h.code("terminal.notify", notify(&two)), "ok");
+        let limited = journaled(&h, "terminal.notify")
+            .iter()
+            .filter(|l| l["outcome"] == "rate-limited")
+            .count();
+        assert_eq!(limited, 3);
+    }
+
+    #[test]
+    fn notify_without_the_menu_bar_keeps_nothing() {
+        let (h, _host, session) = watched("term-notify-absent");
+        let notify = json!({"session": session, "kind": "finished"});
+        let r = h.result("terminal.notify", notify.clone());
+        assert_eq!(r["menuBar"], "absent");
+        let absent = notice_id(&r);
+        assert!(terminal_notices(&h).is_empty(), "not kept for later");
+        assert_eq!(reveal(&h, &absent), json!({"revealed": false}));
+        // The menu bar program asked; ten seconds later it is gone.
+        h.clock.advance(10_000);
+        menu_bar(&h);
+        h.clock.advance(10_000);
+        assert_eq!(
+            h.result("terminal.notify", notify.clone())["menuBar"],
+            "absent"
+        );
+        // One it did not take in thirty seconds is dropped.
+        h.clock.advance(10_000);
+        menu_bar(&h);
+        assert_eq!(
+            h.result("terminal.notify", notify.clone())["menuBar"],
+            "running"
+        );
+        h.clock.advance(30_000);
+        assert!(terminal_notices(&h).is_empty());
+    }
+
+    #[test]
+    fn notify_journals_no_word_and_no_number() {
+        let (h, _host, session) = watched("term-notify-journal");
+        menu_bar(&h);
+        h.result(
+            "terminal.notify",
+            json!({"session": session, "kind": "failed", "code": 731, "seconds": 9_517}),
+        );
+        set(&h, TerminalPosition::Allow);
+        h.clock.advance(10_000);
+        menu_bar(&h);
+        h.result(
+            "terminal.notify",
+            json!({"session": session, "kind": "waiting", "need": "auth",
+                   "text": {"title": "Secret-Title", "body": "Secret-Body"}}),
+        );
+        let lines = journaled(&h, "terminal.notify");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["channel"], "browser");
+        assert_eq!(
+            lines[0]["detail"],
+            json!({"session": session, "kind": "failed", "text": false, "menuBar": "running"})
+        );
+        assert_eq!(
+            lines[1]["detail"],
+            json!({"session": session, "kind": "waiting", "text": true, "menuBar": "running"})
+        );
+        let all = h.journal().join("\n");
+        for word in ["Secret", "731", "9517", "auth", "Terminal", "A program"] {
+            assert!(!all.contains(word), "{word} in the journal");
+        }
+    }
+
+    #[test]
+    fn a_click_tells_only_the_page_that_asked() {
+        let (h, _host, session) = watched("term-reveal");
+        let asking = h.page(2, None);
+        let other = h.page(3, None);
+        menu_bar(&h);
+        let r = asking.result(
+            "terminal.notify",
+            json!({"session": session, "kind": "waiting"}),
+        );
+        let id = notice_id(&r);
+        assert_eq!(terminal_notices(&h)[0]["reveal"], json!(id));
+        reveals(&asking);
+        reveals(&other);
+        assert_eq!(reveal(&h, &id), json!({"revealed": true}));
+        assert_eq!(
+            reveals(&asking),
+            vec![json!({"session": session, "notice": id})]
+        );
+        assert!(reveals(&other).is_empty());
+        // A second click tells it again; an unknown id tells no one.
+        assert_eq!(reveal(&h, &id), json!({"revealed": true}));
+        assert_eq!(reveals(&asking).len(), 1);
+        assert_eq!(reveal(&h, "n_aaaaaaaaaa"), json!({"revealed": false}));
+        assert_eq!(reveal(&h, "not an id"), json!({"revealed": false}));
+        // The page that asked is gone.
+        drop(asking);
+        assert_eq!(reveal(&h, &id), json!({"revealed": false}));
+        assert!(reveals(&other).is_empty());
+        let lines: Vec<Value> = h
+            .journal()
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["method"] == "terminal-reveal")
+            .collect();
+        assert_eq!(lines.len(), 5);
+        assert_eq!(lines[0]["channel"], "devtab");
+        assert_eq!(lines[0]["detail"], json!({"revealed": true}));
+        assert_eq!(lines[4]["detail"], json!({"revealed": false}));
+        assert!(!h.journal().join("\n").contains(&id), "no id journaled");
+    }
+
+    /// A file named like a shell, executable, which nothing runs: the fake PTYs only record the request. On Windows
+    /// the shell is the server's choice, never `SHELL` (below, `shell_marks_on_windows_…`).
+    #[cfg(unix)]
+    fn shell_named(h: &Harness, name: &str) -> std::path::PathBuf {
+        let dir = h.home().parent().unwrap().join("shells");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    #[cfg(unix)]
+    fn with_shell(h: &Harness, shell: &std::path::Path, extra: &[(&str, &str)]) {
+        let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
+            ("HOME".into(), h.home().into_os_string()),
+            ("SHELL".into(), shell.as_os_str().to_owned()),
+        ];
+        vars.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
+        h.sup
+            .terminals
+            .set_launch(devtabd::terminal::shell::Launch { vars });
+    }
+
+    fn marked(h: &Harness, marks: Option<bool>) -> Value {
+        let mut params = home();
+        if let Some(marks) = marks {
+            params["shellMarks"] = json!(marks);
+        }
+        h.result("terminal.open", params)
+    }
+
+    #[cfg(unix)]
+    fn var(request: &devtabd::terminal::pty::PtyRequest, name: &str) -> Option<String> {
+        request
+            .env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.to_string_lossy().into_owned())
+    }
+
+    /// Every file of the person's home folder with its bytes (the companion's state folder, which is in it, left out).
+    #[cfg(unix)]
+    fn person_files(h: &Harness) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut folders = vec![h.home()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.starts_with(&h.sup.layout.root) {
+                    continue;
+                }
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    out.push((path.clone(), std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_marks_for_zsh_and_bash_are_the_companion_s_files_only() {
+        let (h, host) = harness("term-marks");
+        set(&h, TerminalPosition::Allow);
+        let home = h.home();
+        std::fs::write(home.join(".zshrc"), "PS1='%# '\n").unwrap();
+        std::fs::write(home.join(".bashrc"), "PS1='$ '\n").unwrap();
+        let person = person_files(&h);
+        assert_eq!(person.len(), 2);
+        let state = h.sup.layout.shell();
+
+        let zsh = shell_named(&h, "zsh");
+        let theirs = home.join(".config/zsh").to_string_lossy().into_owned();
+        with_shell(&h, &zsh, &[("ZDOTDIR", &theirs)]);
+        let r = marked(&h, Some(true));
+        assert_eq!(r["marks"], "on");
+        let request = host.last().unwrap().request.clone();
+        assert_eq!(request.program, zsh);
+        assert_eq!(request.args, ["-l"]);
+        assert_eq!(
+            var(&request, "ZDOTDIR"),
+            Some(state.join("zsh").to_string_lossy().into_owned())
+        );
+        assert_eq!(var(&request, "DEVTAB_SHELL_ZDOTDIR"), Some(theirs));
+        assert_eq!(var(&request, "TERM_PROGRAM").as_deref(), Some("DevTab.Dev"));
+        assert!(state.join("zsh/.zshenv").is_file());
+        assert!(state.join("zsh/devtab.zsh").is_file());
+
+        with_shell(
+            &h,
+            std::path::Path::new("/bin/bash"),
+            &[("ENV", "/etc/theirs.sh")],
+        );
+        let r = marked(&h, Some(true));
+        assert_eq!(r["marks"], "on");
+        let request = host.last().unwrap().request.clone();
+        assert_eq!(request.args, ["--posix", "-l"]);
+        assert_eq!(
+            var(&request, "ENV"),
+            Some(
+                state
+                    .join("bash/devtab.bash")
+                    .to_string_lossy()
+                    .into_owned()
+            )
+        );
+        assert_eq!(
+            var(&request, "DEVTAB_SHELL_ENV").as_deref(),
+            Some("/etc/theirs.sh")
+        );
+        assert_eq!(var(&request, "DEVTAB_SHELL_BASH").as_deref(), Some("1"));
+        let history = home.join(".bash_history").to_string_lossy().into_owned();
+        assert_eq!(var(&request, "HISTFILE"), Some(history));
+
+        for fish_or_pwsh in ["fish", "pwsh"] {
+            with_shell(&h, &shell_named(&h, fish_or_pwsh), &[]);
+            assert_eq!(marked(&h, Some(true))["marks"], "on", "{fish_or_pwsh}");
+        }
+        // Nothing of the person's changed or was added.
+        assert_eq!(person_files(&h), person);
+        let lines = journaled(&h, "terminal.open");
+        assert_eq!(lines[0]["detail"]["marks"], "on");
+        assert_eq!(lines.len(), 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_marks_off_or_unsupported_leave_the_shell_as_it_was() {
+        let (h, host) = harness("term-marks-off");
+        set(&h, TerminalPosition::Allow);
+        // sh has no way without the person's files.
+        let r = marked(&h, Some(true));
+        assert_eq!(r["marks"], "unsupported");
+        let plain = host.last().unwrap().request.clone();
+        assert_eq!(plain.args, ["-l"]);
+        assert_eq!(var(&plain, "ENV"), None);
+        // Not asked: off, and the same request.
+        for asked in [None, Some(false)] {
+            let r = marked(&h, asked);
+            assert_eq!(r["marks"], "off", "{asked:?}");
+            assert_eq!(host.last().unwrap().request, plain);
+        }
+        with_shell(&h, std::path::Path::new("/bin/bash"), &[]);
+        let bash_plain = {
+            marked(&h, None);
+            host.last().unwrap().request.clone()
+        };
+        assert_eq!(bash_plain.args, ["-l"]);
+        assert_eq!(var(&bash_plain, "ENV"), None);
+        assert!(
+            !h.sup.layout.shell().exists(),
+            "nothing written until asked"
+        );
+        let marks: Vec<Value> = journaled(&h, "terminal.open")
+            .iter()
+            .map(|l| l["detail"]["marks"].clone())
+            .collect();
+        assert_eq!(marks, ["unsupported", "off", "off", "off"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_marks_the_companion_cannot_write_are_off() {
+        let (h, host) = harness("term-marks-blocked");
+        set(&h, TerminalPosition::Allow);
+        // A file where the companion's folder would be.
+        std::fs::write(h.sup.layout.shell(), "").unwrap();
+        with_shell(&h, std::path::Path::new("/bin/bash"), &[]);
+        assert_eq!(marked(&h, Some(true))["marks"], "off");
+        let request = host.last().unwrap().request.clone();
+        assert_eq!(request.args, ["-l"]);
+        assert_eq!(var(&request, "ENV"), None);
+    }
+
+    /// On Windows the shell is the server's choice: PowerShell reads the companion's script after the person's
+    /// profile; cmd has no way.
+    #[cfg(windows)]
+    #[test]
+    fn shell_marks_on_windows_are_powershell_s_or_unsupported() {
+        let (h, host) = harness("term-marks-windows");
+        set(&h, TerminalPosition::Allow);
+        let r = marked(&h, Some(true));
+        let request = host.last().unwrap().request.clone();
+        let name = devtabd::terminal::shell::shell_name(&request.program);
+        if name.eq_ignore_ascii_case("pwsh") || name.eq_ignore_ascii_case("powershell") {
+            assert_eq!(r["marks"], "on");
+            let script = h.sup.layout.shell().join("pwsh").join("devtab.ps1");
+            assert!(script.is_file());
+            assert_eq!(request.args[..3], ["-NoLogo", "-NoExit", "-Command"]);
+            assert_eq!(
+                request.args[3],
+                format!(". '{}'", script.to_string_lossy().replace('\'', "''")).as_str()
+            );
+        } else {
+            assert_eq!(r["marks"], "unsupported", "{name}");
+            assert!(!h.sup.layout.shell().exists());
+        }
+    }
+}
+
+/// The links in a terminal's output (step 21): `terminal.resolvePath`, `terminal.openPath` and
+/// `terminal.openAddress` on the stand-in PTY, a temporary home and the recording opener (`sys::Opener`): nothing is
+/// ever opened on the machine. Every refusal with its code and data; no answer and no journal line holds a path.
+mod terminal_links {
+    use super::*;
+    use common::Page;
+    use devtab_companion_api::admin::TerminalPosition;
+    use devtab_companion_api::methods::{FileMode, OpenedVia};
+    use devtabd::sys::Unavailable;
+    use devtabd::terminal::pty::FakePtyHost;
+    use devtabd::terminal::switch::SetBy;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+    const OTHER: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/";
+    const METHODS: [&str; 3] = [
+        "terminal.resolvePath",
+        "terminal.openPath",
+        "terminal.openAddress",
+    ];
+
+    /// A harness at `allow` with a page's session on the stand-in PTY.
+    fn harness(label: &str) -> (Harness, Arc<FakePtyHost>, String) {
+        with(label, |_| {})
+    }
+
+    fn with(
+        label: &str,
+        change: impl FnOnce(&mut devtabd::config::Config),
+    ) -> (Harness, Arc<FakePtyHost>, String) {
+        let h = Harness::with_config(label, change);
+        let host = h.fake_terminals();
+        set(&h, TerminalPosition::Allow);
+        let session = h.result(
+            "terminal.open",
+            json!({"columns": 80, "rows": 24, "start": {"kind": "home"}}),
+        )["session"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (h, host, session)
+    }
+
+    fn set(h: &Harness, position: TerminalPosition) {
+        h.sup
+            .set_terminal_position(position, SetBy::Terminal, true)
+            .unwrap();
+    }
+
+    /// A file of the temporary home (outside the projects), made: its canonical path.
+    fn home_file(h: &Harness, rel: &str, text: &str) -> PathBuf {
+        let path = h.home().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path.canonical().unwrap()
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn resolve(h: &Harness, session: &str, text: &str) -> Value {
+        h.result(
+            "terminal.resolvePath",
+            json!({"session": session, "text": text}),
+        )
+    }
+
+    fn open_path(session: &str, path: &str, action: &str) -> Value {
+        json!({"session": session, "text": path, "action": action})
+    }
+
+    fn address(url: &str) -> Value {
+        json!({ "url": url })
+    }
+
+    /// Parameters of each method that would pass.
+    fn calls(session: &str, file: &str) -> [(&'static str, Value); 3] {
+        [
+            (
+                "terminal.resolvePath",
+                json!({"session": session, "text": file}),
+            ),
+            ("terminal.openPath", open_path(session, file, "system")),
+            ("terminal.openAddress", address("https://example.com/")),
+        ]
+    }
+
+    fn code_and_data(e: &devtab_companion_api::errors::ErrorBody) -> (String, Value) {
+        (
+            e.code.as_str().to_owned(),
+            e.data.clone().unwrap_or_default(),
+        )
+    }
+
+    /// The method's journal lines.
+    fn journaled(h: &Harness, method: &str) -> Vec<Value> {
+        h.journal()
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["method"] == method)
+            .collect()
+    }
+
+    /// Every frame of one call on `page`, its final one last.
+    fn frames(page: &Page, method: &str, params: Value) -> Vec<ServerFrame> {
+        page.send(json!({"type": "call", "id": 777, "method": method, "params": params}));
+        let mut all = Vec::new();
+        loop {
+            let frame = page.recv();
+            let last = matches!(
+                frame,
+                ServerFrame::Result { id: 777, .. } | ServerFrame::Error { id: Some(777), .. }
+            );
+            all.push(frame);
+            if last {
+                return all;
+            }
+        }
+    }
+
+    fn token_of(answer: &Value) -> String {
+        assert_eq!(answer["opened"], "editor", "{answer}");
+        let token = answer["token"].as_str().unwrap().to_owned();
+        assert_eq!(token.len(), 32);
+        token
+    }
+
+    #[test]
+    fn resolve_absolute_and_home() {
+        let (h, _host, session) = harness("tl-abs");
+        let file = home_file(&h, "notes/a.txt", "a\n");
+        let home = text(&h.home());
+        for (given, line) in [(text(&file), None), ("~/notes/a.txt:3".to_owned(), Some(3))] {
+            let answer = resolve(&h, &session, &given);
+            assert_eq!(
+                answer,
+                json!({"found": true, "kind": "file", "line": line, "column": null, "place": null}),
+                "{given}"
+            );
+            assert!(!answer.to_string().contains(&home));
+        }
+        assert_eq!(
+            resolve(&h, &session, "~/notes"),
+            json!({"found": true, "kind": "folder", "line": null, "column": null, "place": null})
+        );
+        for missing in ["~/notes/none.txt", "~/notes/a.txt/x", ":12", "~"] {
+            assert_eq!(resolve(&h, &session, missing)["found"], false, "{missing}");
+        }
+        assert_eq!(
+            resolve(&h, &session, &text(&h.home().join("none.txt"))),
+            json!({"found": false, "reason": "missing"})
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            resolve(&h, &session, "/dev/null"),
+            json!({"found": false, "reason": "missing"}),
+            "a device is neither a file nor a folder"
+        );
+        // No such session.
+        let e = h.error(
+            "terminal.resolvePath",
+            json!({"session": "t_zzzzzzzzzz", "text": text(&file)}),
+        );
+        assert_eq!(
+            code_and_data(&e),
+            ("session-gone".into(), json!({"session": "t_zzzzzzzzzz"}))
+        );
+    }
+
+    /// A relative path starts in the folder of the session's program in front: here the test's own process (its
+    /// folder is the package's, as cargo starts it), standing in for the program; the stand-in PTY's own processes
+    /// have no folder.
+    #[test]
+    fn resolve_relative_by_foreground() {
+        let (h, host, session) = harness("tl-rel");
+        assert_eq!(
+            resolve(&h, &session, "Cargo.toml:3"),
+            json!({"found": false, "reason": "no-directory"})
+        );
+        host.last()
+            .unwrap()
+            .set_foreground(Some(std::process::id()));
+        assert_eq!(
+            resolve(&h, &session, "Cargo.toml:3"),
+            json!({"found": true, "kind": "file", "line": 3, "column": null, "place": null})
+        );
+        assert_eq!(
+            resolve(&h, &session, "./src(2, 7)"),
+            json!({"found": true, "kind": "folder", "line": 2, "column": 7, "place": null})
+        );
+        assert_eq!(
+            resolve(&h, &session, "no/such/file.rs"),
+            json!({"found": false, "reason": "missing"})
+        );
+    }
+
+    #[test]
+    fn resolve_in_project() {
+        let (h, _host, session) = harness("tl-proj");
+        let file = h.root.join("src/app.txt");
+        assert_eq!(
+            resolve(&h, &session, &format!("{}:12:5", text(&file))),
+            json!({"found": true, "kind": "file", "line": 12, "column": 5,
+                   "place": {"project": PROJECT, "path": "src/app.txt"}})
+        );
+        assert_eq!(
+            resolve(&h, &session, &text(&h.root))["place"],
+            json!({"project": PROJECT, "path": ""})
+        );
+        // Through a symlink inside the project: the place of the file it names.
+        assert_eq!(
+            resolve(&h, &session, &text(&h.root.join("link-in")))["place"],
+            json!({"project": PROJECT, "path": "src/app.txt"})
+        );
+    }
+
+    #[test]
+    fn resolve_git_is_not_named() {
+        let (h, _host, session) = harness("tl-git");
+        for inside in [".git/config", ".git", "link-git"] {
+            let answer = resolve(&h, &session, &text(&h.root.join(inside)));
+            assert_eq!(answer["found"], true, "{inside}");
+            assert_eq!(answer["place"], Value::Null, "{inside}");
+            assert!(!answer.to_string().contains(".git"), "{inside}");
+        }
+    }
+
+    #[test]
+    fn resolve_person_relative() {
+        let (h, _host, _session) = harness("tl-person");
+        let mirror = h.sup.terminals.add_mirror("make".into(), 80, 24).unwrap();
+        assert_eq!(
+            resolve(&h, mirror.id(), "src/app.txt:3"),
+            json!({"found": false, "reason": "no-directory"})
+        );
+        // Absolute and `~/` paths work for every session.
+        let file = home_file(&h, "a.txt", "a\n");
+        assert_eq!(resolve(&h, mirror.id(), &text(&file))["found"], true);
+        assert_eq!(resolve(&h, mirror.id(), "~/a.txt")["found"], true);
+    }
+
+    #[test]
+    fn positions() {
+        let (h, host, session) = harness("tl-positions");
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        for position in [TerminalPosition::Off, TerminalPosition::Watch] {
+            set(&h, position);
+            for (method, params) in calls(&session, &file) {
+                // An address needs only `watch` (`address_positions`).
+                let needs = if method == "terminal.openAddress" {
+                    if position == TerminalPosition::Watch {
+                        continue;
+                    }
+                    "watch"
+                } else {
+                    "allow"
+                };
+                assert_eq!(
+                    code_and_data(&h.error(method, params)),
+                    (
+                        "terminal-not-allowed".to_owned(),
+                        json!({"position": position.as_str(), "needs": needs})
+                    ),
+                    "{method} at {position:?}"
+                );
+            }
+        }
+        for method in METHODS {
+            let lines = journaled(&h, method);
+            let refused = if method == "terminal.openAddress" {
+                1
+            } else {
+                2
+            };
+            assert_eq!(lines.len(), refused, "{method}");
+            assert!(lines.iter().all(|l| l["outcome"] == "terminal-not-allowed"));
+        }
+        assert_eq!(host.spawned().len(), 1, "only the session of the harness");
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn unknown_peer() {
+        let (h, host, session) = harness("tl-peer");
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        for sandboxed in [None, Some(true)] {
+            let page = h.page_with_peer(3, sandboxed);
+            for (method, params) in calls(&session, &file) {
+                let e = page.error(method, params);
+                assert_eq!(e.code, ErrorCode::TerminalUnsafePeer, "{method}");
+                assert_eq!(e.data, None, "{method}");
+            }
+        }
+        assert_eq!(host.spawned().len(), 1);
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn text_rules() {
+        let (h, _host, session) = harness("tl-text");
+        let long = "a".repeat(1025);
+        for bad in ["", long.as_str(), "a\u{7}b", "src/a.rs\n"] {
+            for (method, params) in [
+                (
+                    "terminal.resolvePath",
+                    json!({"session": session, "text": bad}),
+                ),
+                ("terminal.openPath", open_path(&session, bad, "reveal")),
+            ] {
+                assert_eq!(
+                    code_and_data(&h.error(method, params)),
+                    ("invalid-params".into(), json!({"field": "text"})),
+                    "{method} {bad:?}"
+                );
+            }
+        }
+        // 1 024 characters (not bytes) are a text.
+        let most = "é".repeat(1024);
+        assert_eq!(resolve(&h, &session, &most)["found"], false);
+        // An action the method does not take names its field.
+        assert_eq!(
+            code_and_data(&h.error("terminal.openPath", open_path(&session, "a", "run"))),
+            ("invalid-params".into(), json!({"field": "action"}))
+        );
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_project_file() {
+        let (h, _host, session) = harness("tl-open-proj");
+        let page = h.page(2, Some(ORIGIN));
+        let file = text(&h.root.join("src/app.txt"));
+        let all = frames(
+            &page,
+            "terminal.openPath",
+            open_path(&session, &format!("{file}:12"), "editor"),
+        );
+        assert!(
+            !all.iter().any(|f| matches!(f, ServerFrame::Event { .. })),
+            "no open.requested: {all:?}"
+        );
+        let ServerFrame::Result { result, .. } = all.last().unwrap() else {
+            panic!("{all:?}")
+        };
+        let token = token_of(result);
+        assert!(h.browser.launches().is_empty());
+        // Another extension cannot claim it; the page that asked can, once: the project's file, line 12 (11 from 0).
+        let other = h.page(3, Some(OTHER));
+        assert_eq!(
+            other.code("openFile.claim", json!({ "token": token })),
+            "not-found"
+        );
+        let claimed = page.result("openFile.claim", json!({ "token": token }));
+        assert_eq!(
+            (
+                &claimed["kind"],
+                &claimed["project"],
+                &claimed["path"],
+                &claimed["line"],
+                &claimed["column"]
+            ),
+            (
+                &json!("project"),
+                &json!(PROJECT),
+                &json!("src/app.txt"),
+                &json!(11),
+                &json!(null)
+            ),
+            "{claimed}"
+        );
+        assert_eq!(
+            page.code("openFile.claim", json!({ "token": token })),
+            "not-found"
+        );
+        assert!(h.opener.calls().is_empty());
+        // A connection whose extension the relay did not name gets no opening.
+        let unnamed = h.page(4, None);
+        assert_eq!(
+            unnamed.code("terminal.openPath", open_path(&session, &file, "editor")),
+            "not-found"
+        );
+    }
+
+    #[test]
+    fn open_outside_read_only() {
+        let (h, _host, session) = harness("tl-open-out");
+        let page = h.page(2, Some(ORIGIN));
+        let file = home_file(&h, "notes/a.txt", "one\ntwo\n");
+        let answer = page.result(
+            "terminal.openPath",
+            open_path(&session, &format!("{}(2,1)", text(&file)), "editor"),
+        );
+        let token = token_of(&answer);
+        let entry = h.sup.open_files.at(&file).expect("an open file");
+        assert_eq!(
+            (entry.mode, entry.via, entry.reason),
+            (FileMode::Read, OpenedVia::TerminalPage, None)
+        );
+        assert!(h.browser.launches().is_empty());
+        let other = h.page(3, Some(OTHER));
+        assert_eq!(
+            other.code("openFile.claim", json!({ "token": token })),
+            "not-found"
+        );
+        let claimed = page.result("openFile.claim", json!({ "token": token }));
+        assert_eq!(
+            (
+                &claimed["kind"],
+                &claimed["file"],
+                &claimed["mode"],
+                &claimed["line"],
+                &claimed["column"]
+            ),
+            (
+                &json!("file"),
+                &json!(entry.id),
+                &json!("read"),
+                &json!(1),
+                &json!(0)
+            ),
+            "{claimed}"
+        );
+        // Opened again: the same open file, as it is.
+        let again = token_of(&page.result(
+            "terminal.openPath",
+            open_path(&session, &text(&file), "editor"),
+        ));
+        assert_eq!(
+            page.result("openFile.claim", json!({ "token": again }))["file"],
+            json!(entry.id)
+        );
+        // A file the person opened for editing stays theirs: the click opens it as it is.
+        let theirs = home_file(&h, "notes/b.txt", "b\n");
+        h.opened(&theirs);
+        let before = h.sup.open_files.at(&theirs).unwrap();
+        assert_eq!(before.mode, FileMode::Edit);
+        let t = token_of(&page.result(
+            "terminal.openPath",
+            open_path(&session, &text(&theirs), "editor"),
+        ));
+        assert_eq!(h.sup.open_files.at(&theirs).unwrap(), before);
+        assert_eq!(
+            page.result("openFile.claim", json!({ "token": t }))["mode"],
+            "edit"
+        );
+        // Binary and too large, as for links.
+        let binary = h.home().join("notes/b.bin");
+        std::fs::write(&binary, b"BIN\x00\x01").unwrap();
+        assert_eq!(
+            page.code(
+                "terminal.openPath",
+                open_path(&session, &text(&binary), "editor")
+            ),
+            "binary"
+        );
+        assert!(h.sup.open_files.at(&binary.canonical().unwrap()).is_none());
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_secret_or_runnable() {
+        let (h, _host, session) = harness("tl-open-secret");
+        let page = h.page(2, Some(ORIGIN));
+        let secret = home_file(&h, "notes/.env", "A=1\n");
+        let runs = home_file(&h, ".zshrc", "echo hi\n");
+        // The answer of a file that is not there: a secret or a file that runs by itself answers the same.
+        let missing = code_and_data(&page.error(
+            "terminal.openPath",
+            open_path(&session, &text(&h.home().join("none.txt")), "editor"),
+        ));
+        assert_eq!(missing.0, "not-found");
+        for path in [&secret, &runs, &h.root.join(".git/config")] {
+            for action in ["editor", "system"] {
+                let e = page.error(
+                    "terminal.openPath",
+                    open_path(&session, &text(path), action),
+                );
+                assert_eq!(code_and_data(&e), missing, "{} {action}", path.display());
+                assert_eq!(e.message, "no such file or folder");
+            }
+            assert!(h.sup.open_files.at(path).is_none());
+        }
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_system() {
+        let (h, _host, session) = harness("tl-system");
+        let project = h.root.join("src/app.txt").canonical().unwrap();
+        let outside = home_file(&h, "notes/report.txt", "r\n");
+        let script = home_file(&h, "notes/run.sh", "#!/bin/sh\necho run\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for path in [&project, &outside, &script] {
+            assert_eq!(
+                h.result(
+                    "terminal.openPath",
+                    open_path(&session, &text(path), "system")
+                ),
+                json!({"opened": "system"})
+            );
+        }
+        assert_eq!(
+            h.opener.calls(),
+            vec![
+                ("file", text(&project)),
+                ("file", text(&outside)),
+                ("file", text(&script)),
+            ]
+        );
+        assert!(h.sup.open_files.at(&outside).is_none());
+        assert!(h.sup.open_files.at(&script).is_none());
+        assert!(h.sup.pending_opens(Some(ORIGIN), true).is_empty());
+        assert!(h.browser.launches().is_empty());
+    }
+
+    #[test]
+    fn open_system_refusals() {
+        let (h, _host, session) = harness("tl-system-no");
+        let secret = home_file(&h, "notes/.env", "A=1\n");
+        let runs = home_file(&h, ".zshrc", "echo hi\n");
+        for path in [
+            secret,
+            runs,
+            h.root.join(".git/config"),
+            h.root.join(".env"),
+        ] {
+            assert_eq!(
+                h.code(
+                    "terminal.openPath",
+                    open_path(&session, &text(&path), "system")
+                ),
+                "not-found",
+                "{}",
+                path.display()
+            );
+        }
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_system_folder() {
+        let (h, _host, session) = harness("tl-system-folder");
+        let folder = h.home().join("notes");
+        let app = h.home().join("notes/X.app");
+        std::fs::create_dir_all(&app).unwrap();
+        for path in [&folder, &app] {
+            assert_eq!(
+                h.result(
+                    "terminal.openPath",
+                    open_path(&session, &text(path), "system")
+                ),
+                json!({"opened": "reveal"})
+            );
+        }
+        assert_eq!(
+            h.opener.calls(),
+            vec![
+                ("reveal", text(&folder.canonical().unwrap())),
+                ("reveal", text(&app.canonical().unwrap())),
+            ]
+        );
+    }
+
+    #[test]
+    fn open_system_unavailable() {
+        let (h, _host, session) = harness("tl-system-unavailable");
+        let file = text(&home_file(&h, "report.pdf", "%PDF\n"));
+        for (why, reason) in [
+            (Unavailable::NoOpener, "no-opener"),
+            (Unavailable::NoAssociation, "no-association"),
+            (Unavailable::Failed, "failed"),
+        ] {
+            h.opener.fail_with(Some(why));
+            assert_eq!(
+                code_and_data(&h.error("terminal.openPath", open_path(&session, &file, "system"))),
+                ("open-unavailable".into(), json!({ "reason": reason }))
+            );
+        }
+        assert_eq!(h.opener.calls().len(), 3);
+    }
+
+    #[test]
+    fn open_system_positions() {
+        let (h, _host, session) = harness("tl-system-positions");
+        let file = text(&home_file(&h, "report.pdf", "%PDF\n"));
+        for position in [TerminalPosition::Off, TerminalPosition::Watch] {
+            set(&h, position);
+            assert_eq!(
+                code_and_data(&h.error("terminal.openPath", open_path(&session, &file, "system"))),
+                (
+                    "terminal-not-allowed".into(),
+                    json!({"position": position.as_str(), "needs": "allow"})
+                )
+            );
+        }
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn open_system_journal() {
+        let (h, _host, session) = harness("tl-system-journal");
+        let file = text(&home_file(&h, "report.pdf", "%PDF\n"));
+        h.result("terminal.openPath", open_path(&session, &file, "system"));
+        let lines = journaled(&h, "terminal.openPath");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["outcome"], "ok");
+        assert_eq!(
+            lines[0]["detail"],
+            json!({"session": session, "action": "system", "kind": "file", "inProject": false})
+        );
+        let journal = h.journal().join("\n");
+        assert!(!journal.contains(&text(&h.home())) && !journal.contains("report"));
+    }
+
+    #[test]
+    fn reveal_file_and_folder() {
+        let (h, _host, session) = harness("tl-reveal");
+        let file = home_file(&h, "notes/a.txt", "a\n");
+        let folder = file.parent().unwrap().to_path_buf();
+        assert_eq!(
+            h.result(
+                "terminal.openPath",
+                open_path(&session, &text(&file), "reveal")
+            ),
+            json!({"opened": "reveal"})
+        );
+        assert_eq!(
+            h.result(
+                "terminal.openPath",
+                open_path(&session, &text(&folder), "reveal")
+            ),
+            json!({"opened": "reveal"})
+        );
+        // The editor opens no folder: it is shown.
+        assert_eq!(
+            h.result(
+                "terminal.openPath",
+                open_path(&session, &text(&h.root.join("src")), "editor")
+            ),
+            json!({"opened": "reveal"})
+        );
+        assert_eq!(
+            h.opener.calls(),
+            vec![
+                ("reveal", text(&file)),
+                ("reveal", text(&folder)),
+                ("reveal", text(&h.root.join("src").canonical().unwrap())),
+            ]
+        );
+        // A secret place is shown as any other: a file manager runs nothing.
+        let secret = home_file(&h, "notes/.env", "A=1\n");
+        assert_eq!(
+            h.result(
+                "terminal.openPath",
+                open_path(&session, &text(&secret), "reveal")
+            ),
+            json!({"opened": "reveal"})
+        );
+        assert!(journaled(&h, "terminal.openPath").iter().any(|l| l["detail"]
+            == json!({"session": session, "action": "reveal", "kind": "folder", "inProject": true})));
+    }
+
+    #[test]
+    fn reveal_without_manager() {
+        let (h, _host, session) = harness("tl-reveal-none");
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        for (why, reason) in [
+            (Unavailable::NoOpener, "no-file-manager"),
+            (Unavailable::Failed, "failed"),
+        ] {
+            h.opener.fail_with(Some(why));
+            assert_eq!(
+                code_and_data(&h.error("terminal.openPath", open_path(&session, &file, "reveal"))),
+                ("reveal-unavailable".into(), json!({ "reason": reason }))
+            );
+        }
+    }
+
+    #[test]
+    fn rate_limits() {
+        let (h, _host, session) = with("tl-rate", |c| {
+            c.limits.terminal_resolves_per_second = 20;
+        });
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        let codes: Vec<String> = (0..21)
+            .map(|_| {
+                h.code(
+                    "terminal.resolvePath",
+                    json!({"session": session, "text": file}),
+                )
+            })
+            .collect();
+        assert_eq!(codes.iter().filter(|c| *c == "ok").count(), 20);
+        assert_eq!(codes[20], "rate-limited");
+        // Its own budget: the terminal's other calls go on.
+        assert_eq!(h.code("terminal.state", json!({})), "ok");
+        h.clock.advance(1000);
+        assert_eq!(
+            h.code(
+                "terminal.resolvePath",
+                json!({"session": session, "text": file})
+            ),
+            "ok"
+        );
+        // Openings: `opensPerTenSeconds` (5), apart from the person's.
+        for _ in 0..5 {
+            assert_eq!(
+                h.code("terminal.openPath", open_path(&session, &file, "reveal")),
+                "ok"
+            );
+        }
+        let e = h.error("terminal.openPath", open_path(&session, &file, "reveal"));
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert_eq!(h.opener.calls().len(), 5);
+        let theirs = home_file(&h, "theirs.txt", "t\n");
+        h.opened(&theirs);
+        h.clock.advance(10_000);
+        assert_eq!(
+            h.code("terminal.openPath", open_path(&session, &file, "reveal")),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn journal() {
+        let (h, _host, session) = harness("tl-journal");
+        let page = h.page(2, Some(ORIGIN));
+        let file = home_file(&h, "notes/secret-name.txt", "a\n");
+        for _ in 0..30 {
+            page.result(
+                "terminal.resolvePath",
+                json!({"session": session, "text": text(&file)}),
+            );
+        }
+        page.result(
+            "terminal.openPath",
+            open_path(&session, &text(&h.root.join("src/app.txt")), "editor"),
+        );
+        page.result(
+            "terminal.openPath",
+            open_path(&session, &text(&file), "reveal"),
+        );
+        assert_eq!(
+            page.code(
+                "terminal.openPath",
+                open_path(&session, "~/none.txt", "editor")
+            ),
+            "not-found"
+        );
+        assert!(journaled(&h, "terminal.resolvePath").is_empty());
+        let lines = journaled(&h, "terminal.openPath");
+        let ok: Vec<&Value> = lines.iter().filter(|l| l["outcome"] == "ok").collect();
+        assert_eq!(ok.len(), 2);
+        assert_eq!(
+            ok[0]["detail"],
+            json!({"session": session, "action": "editor", "kind": "file", "inProject": true})
+        );
+        assert_eq!(ok[0]["project"], PROJECT);
+        assert_eq!(
+            ok[1]["detail"],
+            json!({"session": session, "action": "reveal", "kind": "file", "inProject": false})
+        );
+        assert_eq!(
+            lines.iter().filter(|l| l["outcome"] == "not-found").count(),
+            1
+        );
+        let journal = h.journal().join("\n");
+        for word in ["secret-name", "app.txt", "none.txt", &text(&h.home())] {
+            assert!(!journal.contains(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn address_opens() {
+        let (h, _host, _session) = harness("tl-address");
+        for url in ["https://example.com/a?b=1", "HTTP://Example.com"] {
+            assert_eq!(
+                h.result("terminal.openAddress", address(url)),
+                json!({"opened": true})
+            );
+        }
+        assert_eq!(
+            h.opener.calls(),
+            vec![
+                ("address", "https://example.com/a?b=1".to_owned()),
+                ("address", "HTTP://Example.com".to_owned()),
+            ]
+        );
+        assert!(h.browser.launches().is_empty());
+    }
+
+    #[test]
+    fn address_schemes() {
+        let (h, _host, _session) = harness("tl-address-schemes");
+        for url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "chrome://settings",
+            "data:text/html,x",
+            "devtab://open/x",
+            "ftp://a.b",
+            "https://",
+            "https:/a.b",
+        ] {
+            assert_eq!(
+                code_and_data(&h.error("terminal.openAddress", address(url))),
+                ("invalid-params".into(), json!({"field": "url"})),
+                "{url}"
+            );
+        }
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn address_text_rules() {
+        let (h, _host, _session) = harness("tl-address-text");
+        let base = "https://e.com/";
+        let longest = format!("{base}{}", "a".repeat(2048 - base.len()));
+        let over = format!("{longest}a");
+        for url in ["", over.as_str(), "https://a.b/c d", "https://a.b/\u{0}"] {
+            assert_eq!(
+                code_and_data(&h.error("terminal.openAddress", address(url))),
+                ("invalid-params".into(), json!({"field": "url"})),
+                "{} characters",
+                url.chars().count()
+            );
+        }
+        assert!(h.opener.calls().is_empty());
+        assert_eq!(
+            h.result("terminal.openAddress", address(&longest)),
+            json!({"opened": true})
+        );
+        assert_eq!(h.opener.calls(), vec![("address", longest)]);
+    }
+
+    /// An address opens at `watch` too (a click on a link does in other terminals); at `off` nothing does.
+    #[test]
+    fn address_positions() {
+        let (h, _host, session) = harness("tl-address-positions");
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        set(&h, TerminalPosition::Off);
+        assert_eq!(
+            code_and_data(&h.error("terminal.openAddress", address("https://example.com/"))),
+            (
+                "terminal-not-allowed".into(),
+                json!({"position": "off", "needs": "watch"})
+            )
+        );
+        assert!(h.opener.calls().is_empty());
+        set(&h, TerminalPosition::Watch);
+        assert_eq!(
+            h.result("terminal.openAddress", address("https://example.com/a")),
+            json!({ "opened": true })
+        );
+        assert_eq!(
+            h.opener.calls(),
+            vec![("address", "https://example.com/a".to_owned())]
+        );
+        // A path still needs `allow`, whatever the action.
+        for action in ["editor", "reveal", "system"] {
+            assert_eq!(
+                code_and_data(&h.error("terminal.openPath", open_path(&session, &file, action))),
+                (
+                    "terminal-not-allowed".into(),
+                    json!({"position": "watch", "needs": "allow"})
+                ),
+                "{action}"
+            );
+        }
+        let journaled = journaled(&h, "terminal.openAddress");
+        assert_eq!(
+            journaled
+                .iter()
+                .map(|l| l["outcome"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["terminal-not-allowed", "ok"]
+        );
+        assert_eq!(h.opener.calls().len(), 1);
+    }
+
+    #[test]
+    fn address_unknown_peer() {
+        let (h, _host, _session) = harness("tl-address-peer");
+        let unknown = h.page_with_peer(3, None);
+        let e = unknown.error("terminal.openAddress", address("https://example.com/"));
+        assert_eq!((e.code, e.data), (ErrorCode::TerminalUnsafePeer, None));
+        assert!(h.opener.calls().is_empty());
+    }
+
+    #[test]
+    fn address_rate_shared() {
+        let (h, _host, session) = with("tl-address-rate", |c| {
+            c.limits.opens_per_ten_seconds = 4;
+        });
+        let file = text(&home_file(&h, "a.txt", "a\n"));
+        for _ in 0..2 {
+            assert_eq!(
+                h.code("terminal.openPath", open_path(&session, &file, "reveal")),
+                "ok"
+            );
+            assert_eq!(
+                h.code("terminal.openAddress", address("https://example.com/")),
+                "ok"
+            );
+        }
+        let e = h.error("terminal.openAddress", address("https://example.com/"));
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert_eq!(h.opener.calls().len(), 4);
+        // A person's opening is counted apart.
+        h.opened(&home_file(&h, "theirs.txt", "t\n"));
+        h.clock.advance(10_000);
+        assert_eq!(
+            h.code("terminal.openAddress", address("https://example.com/")),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn address_without_opener() {
+        let (h, _host, _session) = harness("tl-address-none");
+        h.opener.fail_with(Some(Unavailable::NoOpener));
+        assert_eq!(
+            code_and_data(&h.error("terminal.openAddress", address("https://example.com/"))),
+            ("browser-unavailable".into(), json!({"reason": "no-opener"}))
+        );
+    }
+
+    #[test]
+    fn address_opener_fails() {
+        let (h, _host, _session) = harness("tl-address-fails");
+        h.opener.fail_with(Some(Unavailable::Failed));
+        assert_eq!(
+            code_and_data(&h.error("terminal.openAddress", address("https://example.com/"))),
+            ("browser-unavailable".into(), json!({"reason": "failed"}))
+        );
+    }
+
+    #[test]
+    fn address_journal() {
+        let (h, _host, _session) = harness("tl-address-journal");
+        h.result(
+            "terminal.openAddress",
+            address("https://secret.example/token=abc"),
+        );
+        let lines = journaled(&h, "terminal.openAddress");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["detail"], json!({"scheme": "https"}));
+        let journal = h.journal().join("\n");
+        for word in ["secret", "example", "token"] {
+            assert!(!journal.contains(word), "{word}");
+        }
+    }
+}
+
+/// Images from a terminal's output (`terminal.resolvePath`'s `image`, `terminal.openPath`'s `image`,
+/// `terminal.readImage`): every image is made by the test in its own temporary folders.
+mod terminal_images {
+    use super::*;
+    use common::{Page, png};
+    use devtab_companion_api::admin::TerminalPosition;
+    use devtab_companion_api::base64;
+    use devtabd::terminal::images::{MAX_OPEN_IMAGES, is_image_id};
+    use devtabd::terminal::pty::FakePtyHost;
+    use devtabd::terminal::switch::SetBy;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+    const OTHER: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/";
+    const LIMIT: u64 = 5 * 1024 * 1024;
+    const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"3\"></svg>\n";
+
+    /// The start of a HEIC file: a `ftyp` box, brand `heic`.
+    fn heic() -> Vec<u8> {
+        let mut b = vec![0, 0, 0, 0x18];
+        b.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");
+        b.extend_from_slice(&[0; 40]);
+        b
+    }
+
+    /// The start of a JPEG file.
+    fn jpeg() -> Vec<u8> {
+        let mut b = vec![0xff, 0xd8, 0xff, 0xe0, 0, 0x10];
+        b.extend_from_slice(b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0\xff\xd9");
+        b
+    }
+
+    /// A PNG of exactly `size` bytes: a real one, then bytes after its end.
+    fn png_of(size: u64) -> Vec<u8> {
+        let mut b = png(4, 3, 1);
+        let mut n = 0u32;
+        while (b.len() as u64) < size {
+            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            b.push(n.to_le_bytes()[2]);
+        }
+        b
+    }
+
+    /// A harness at `allow` with a page's session on the stand-in PTY.
+    fn harness(label: &str) -> (Harness, Arc<FakePtyHost>, String) {
+        let h = Harness::new(label);
+        let host = h.fake_terminals();
+        set(&h, TerminalPosition::Allow);
+        let session = h.result(
+            "terminal.open",
+            json!({"columns": 80, "rows": 24, "start": {"kind": "home"}}),
+        )["session"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (h, host, session)
+    }
+
+    fn set(h: &Harness, position: TerminalPosition) {
+        h.sup
+            .set_terminal_position(position, SetBy::Terminal, true)
+            .unwrap();
+    }
+
+    /// `bytes` written at `path` (folders made): its canonical path.
+    fn write(path: &Path, bytes: &[u8]) -> PathBuf {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        path.canonical().unwrap()
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn open_path(session: &str, path: &Path, action: &str) -> Value {
+        json!({"session": session, "text": text(path), "action": action})
+    }
+
+    /// An `editor` click on an image: its id.
+    fn open_image(page: &Page, session: &str, path: &Path) -> String {
+        let answer = page.result("terminal.openPath", open_path(session, path, "editor"));
+        assert_eq!(answer["opened"], "image", "{answer}");
+        assert_eq!(answer.as_object().unwrap().len(), 2, "{answer}");
+        let id = answer["image"].as_str().unwrap().to_owned();
+        assert!(is_image_id(&id), "{id}");
+        id
+    }
+
+    fn read(page: &Page, id: &str) -> Value {
+        page.result("terminal.readImage", json!({ "image": id }))
+    }
+
+    fn read_error(page: &Page, id: &str) -> (String, Value) {
+        code_and_data(&page.error("terminal.readImage", json!({ "image": id })))
+    }
+
+    fn data(answer: &Value) -> Vec<u8> {
+        base64::decode(answer["data"].as_str().unwrap()).unwrap()
+    }
+
+    fn code_and_data(e: &devtab_companion_api::errors::ErrorBody) -> (String, Value) {
+        (
+            e.code.as_str().to_owned(),
+            e.data.clone().unwrap_or_default(),
+        )
+    }
+
+    fn journaled(h: &Harness, method: &str) -> Vec<Value> {
+        h.journal()
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["method"] == method)
+            .collect()
+    }
+
+    /// One call on `page` whatever its frames: every frame as sent, and the final one parsed (joined from `chunk`
+    /// frames when the answer was long).
+    fn call_raw(page: &Page, method: &str, params: Value) -> (Vec<Vec<u8>>, ServerFrame) {
+        page.send(json!({"type": "call", "id": 777, "method": method, "params": params}));
+        let mut sent = Vec::new();
+        let mut joiner = devtabd::api::chunk::Reassembler::default();
+        loop {
+            let bytes = page.recv_raw();
+            let frame: ServerFrame = serde_json::from_slice(&bytes).unwrap();
+            sent.push(bytes);
+            match frame {
+                ServerFrame::Chunk {
+                    seq, last, data, ..
+                } => {
+                    if let devtabd::api::chunk::Joined::Done(m) =
+                        joiner.push(seq, last, &data).unwrap()
+                    {
+                        return (sent, serde_json::from_str(&m).unwrap());
+                    }
+                }
+                ServerFrame::Result { id: 777, .. } | ServerFrame::Error { id: Some(777), .. } => {
+                    return (sent, frame);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_marks_image() {
+        let (h, _host, session) = harness("ti-resolve");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let svg = write(&h.root.join("docs/logo.svg"), SVG.as_bytes());
+        let notes = write(&h.root.join("docs/notes.png"), b"a text in a png's name\n");
+        let resolve = |path: &Path| {
+            h.result(
+                "terminal.resolvePath",
+                json!({"session": session, "text": text(path)}),
+            )
+        };
+        assert_eq!(
+            resolve(&logo),
+            json!({"found": true, "kind": "file", "image": true, "line": null, "column": null,
+                   "place": {"project": PROJECT, "path": "docs/logo.png"}})
+        );
+        for not_an_image in [&svg, &notes, &h.root.join("docs")] {
+            let answer = resolve(not_an_image);
+            assert_eq!(answer["found"], true);
+            assert!(answer.get("image").is_none(), "{answer}");
+        }
+        // Outside the projects, the same; a secret place's file is not even read.
+        let shot = write(&h.home().join("pics/shot.png"), &png(2, 2, 3));
+        assert_eq!(resolve(&shot)["image"], true);
+        let hidden = write(&h.home().join(".ssh/key.png"), &png(2, 2, 3));
+        let answer = resolve(&hidden);
+        assert_eq!(answer["found"], true);
+        assert!(answer.get("image").is_none(), "{answer}");
+        assert!(journaled(&h, "terminal.resolvePath").is_empty());
+    }
+
+    #[test]
+    fn open_image_in_project() {
+        let (h, _host, session) = harness("ti-open-proj");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let (sent, last) = call_raw(
+            &page,
+            "terminal.openPath",
+            open_path(&session, &logo, "editor"),
+        );
+        assert!(
+            !sent.iter().any(|f| matches!(
+                serde_json::from_slice(f).unwrap(),
+                ServerFrame::Event { name, .. } if name == "open.requested"
+            )),
+            "no open.requested"
+        );
+        let ServerFrame::Result { result, .. } = last else {
+            panic!("{last:?}")
+        };
+        assert_eq!(result["opened"], "image");
+        assert!(is_image_id(result["image"].as_str().unwrap()), "{result}");
+        assert_eq!(h.sup.terminal_images.len(), 1);
+        // No opening waits, no open file was made, nothing was started.
+        assert_eq!(
+            page.result("openFile.pending", json!({})),
+            json!({ "tokens": [] })
+        );
+        assert!(h.sup.open_files.at(&logo).is_none());
+        assert!(h.browser.launches().is_empty());
+        assert!(h.opener.calls().is_empty());
+        // A connection whose extension the relay did not name gets none.
+        let unnamed = h.page(3, None);
+        assert_eq!(
+            unnamed.code("terminal.openPath", open_path(&session, &logo, "editor")),
+            "not-found"
+        );
+        assert_eq!(h.sup.terminal_images.len(), 1);
+    }
+
+    #[test]
+    fn open_image_outside() {
+        let (h, _host, session) = harness("ti-open-out");
+        let bytes = png(5, 4, 2);
+        let shot = write(&h.home().join("pics/shot.png"), &bytes);
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &shot);
+        let answer = read(&page, &id);
+        assert_eq!(answer["place"], Value::Null);
+        assert_eq!(answer["name"], "shot.png");
+        assert_eq!(data(&answer), bytes);
+        assert!(h.sup.open_files.at(&shot).is_none());
+        assert!(!answer.to_string().contains(&text(&h.home())));
+    }
+
+    #[test]
+    fn open_image_secret() {
+        let (h, _host, session) = harness("ti-open-secret");
+        let page = h.page(2, Some(ORIGIN));
+        let missing = page.error(
+            "terminal.openPath",
+            open_path(&session, &h.home().join("none.png"), "editor"),
+        );
+        assert_eq!(missing.code, ErrorCode::NotFound);
+        let refused = [
+            write(&h.home().join(".ssh/key.png"), &png(2, 2, 1)),
+            write(&h.home().join(".ssh/key.heic"), &heic()),
+            write(&h.home().join("pics/.env"), &png(2, 2, 1)),
+            write(&h.root.join(".git/logo.png"), &png(2, 2, 1)),
+        ];
+        for path in &refused {
+            let e = page.error("terminal.openPath", open_path(&session, path, "editor"));
+            assert_eq!(
+                (code_and_data(&e), &e.message),
+                (code_and_data(&missing), &missing.message),
+                "{}",
+                path.display()
+            );
+        }
+        assert!(h.sup.terminal_images.is_empty());
+    }
+
+    #[test]
+    fn open_same_twice() {
+        let (h, _host, session) = harness("ti-twice");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let first = open_image(&page, &session, &logo);
+        // Given another way (from the home folder), the same file.
+        let again = page.result(
+            "terminal.openPath",
+            json!({"session": session, "text": format!("{}:3", text(&logo)), "action": "editor"}),
+        );
+        assert_eq!(again["image"], json!(first));
+        assert_eq!(h.sup.terminal_images.len(), 1);
+        // Another extension's page has its own.
+        let other = h.page(3, Some(OTHER));
+        let theirs = open_image(&other, &session, &logo);
+        assert_ne!(theirs, first);
+        assert_eq!(h.sup.terminal_images.len(), 2);
+    }
+
+    #[test]
+    fn open_too_large() {
+        let (h, _host, session) = harness("ti-large");
+        let page = h.page(2, Some(ORIGIN));
+        let big = write(&h.home().join("big.png"), &png_of(LIMIT + 1));
+        assert_eq!(
+            code_and_data(&page.error("terminal.openPath", open_path(&session, &big, "editor"))),
+            (
+                "too-large".into(),
+                json!({"size": 5_242_881, "limit": 5_242_880})
+            )
+        );
+        assert!(h.sup.terminal_images.is_empty());
+        // The limit itself opens.
+        let most = write(&h.home().join("most.png"), &png_of(LIMIT));
+        open_image(&page, &session, &most);
+        assert_eq!(h.sup.terminal_images.len(), 1);
+    }
+
+    #[test]
+    fn open_heic() {
+        let (h, _host, session) = harness("ti-heic");
+        let page = h.page(2, Some(ORIGIN));
+        let photo = write(&h.home().join("pics/photo.heic"), &heic());
+        let scan = write(
+            &h.home().join("pics/scan.tif"),
+            &[0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0],
+        );
+        for (path, format) in [(&photo, "heic"), (&scan, "tiff")] {
+            assert_eq!(
+                code_and_data(
+                    &page.error("terminal.openPath", open_path(&session, path, "editor"))
+                ),
+                ("unsupported-image".into(), json!({ "format": format }))
+            );
+        }
+        assert!(h.sup.terminal_images.is_empty());
+        // Named by its name only, a HEIC with a PNG inside is a PNG.
+        let png_inside = write(&h.home().join("pics/wrong.heic"), &png(2, 2, 1));
+        open_image(&page, &session, &png_inside);
+    }
+
+    #[test]
+    fn open_svg_is_text() {
+        let (h, _host, session) = harness("ti-svg");
+        let page = h.page(2, Some(ORIGIN));
+        let svg = write(&h.root.join("docs/logo.svg"), SVG.as_bytes());
+        let answer = page.result("terminal.openPath", open_path(&session, &svg, "editor"));
+        assert_eq!(answer["opened"], "editor", "{answer}");
+        let token = answer["token"].as_str().unwrap();
+        let claimed = page.result("openFile.claim", json!({ "token": token }));
+        assert_eq!(
+            (&claimed["kind"], &claimed["path"]),
+            (&json!("project"), &json!("docs/logo.svg"))
+        );
+        // Outside the projects, a read-only open file, as any text.
+        let outside = write(&h.home().join("pics/icon.svg"), SVG.as_bytes());
+        let answer = page.result("terminal.openPath", open_path(&session, &outside, "editor"));
+        assert_eq!(answer["opened"], "editor", "{answer}");
+        assert!(h.sup.open_files.at(&outside).is_some());
+        assert!(h.sup.terminal_images.is_empty());
+    }
+
+    #[test]
+    fn image_reveal_and_system_as_any_file() {
+        let (h, _host, session) = harness("ti-reveal");
+        let page = h.page(2, Some(ORIGIN));
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        for (action, opened) in [("reveal", "reveal"), ("system", "system")] {
+            assert_eq!(
+                page.result("terminal.openPath", open_path(&session, &logo, action)),
+                json!({ "opened": opened })
+            );
+        }
+        assert_eq!(
+            h.opener.calls(),
+            vec![("reveal", text(&logo)), ("file", text(&logo))]
+        );
+        assert!(h.sup.terminal_images.is_empty());
+    }
+
+    #[test]
+    fn read_image() {
+        let (h, _host, session) = harness("ti-read");
+        let bytes = png(4, 3, 1);
+        let logo = write(&h.root.join("docs/logo.png"), &bytes);
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        let answer = read(&page, &id);
+        let mut keys: Vec<&String> = answer.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["data", "mtimeMs", "name", "place", "size", "type"]);
+        assert_eq!(
+            (
+                &answer["name"],
+                &answer["type"],
+                &answer["size"],
+                &answer["place"]
+            ),
+            (
+                &json!("logo.png"),
+                &json!("image/png"),
+                &json!(bytes.len()),
+                &json!({"project": PROJECT, "path": "docs/logo.png"})
+            )
+        );
+        assert!(answer["mtimeMs"].as_f64().unwrap() > 0.0);
+        assert_eq!(data(&answer), bytes);
+        // The type is the bytes', whatever the name says.
+        let photo = write(&h.root.join("docs/photo.png"), &jpeg());
+        let photo_id = open_image(&page, &session, &photo);
+        assert_eq!(read(&page, &photo_id)["type"], "image/jpeg");
+    }
+
+    #[test]
+    fn read_rereads() {
+        let (h, _host, session) = harness("ti-reread");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        let before = read(&page, &id);
+        let changed = png(8, 6, 2);
+        std::fs::write(&logo, &changed).unwrap();
+        let after = read(&page, &id);
+        assert_eq!(data(&after), changed);
+        assert_eq!(after["size"], json!(changed.len()));
+        assert_ne!(after["size"], before["size"]);
+    }
+
+    #[test]
+    fn read_gone_or_changed() {
+        let (h, _host, session) = harness("ti-gone");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        let not_found = || ("not-found".to_owned(), Value::Null);
+        std::fs::remove_file(&logo).unwrap();
+        assert_eq!(read_error(&page, &id), not_found());
+        std::fs::write(&logo, b"now a text\n").unwrap();
+        assert_eq!(
+            read_error(&page, &id),
+            ("unsupported-image".into(), json!({"format": "other"}))
+        );
+        std::fs::write(&logo, heic()).unwrap();
+        assert_eq!(
+            read_error(&page, &id),
+            ("unsupported-image".into(), json!({"format": "heic"}))
+        );
+        std::fs::write(&logo, png_of(6 * 1024 * 1024)).unwrap();
+        assert_eq!(
+            read_error(&page, &id),
+            (
+                "too-large".into(),
+                json!({"size": 6 * 1024 * 1024, "limit": LIMIT})
+            )
+        );
+        std::fs::remove_file(&logo).unwrap();
+        std::fs::create_dir(&logo).unwrap();
+        assert_eq!(read_error(&page, &id), not_found());
+        std::fs::remove_dir(&logo).unwrap();
+        #[cfg(unix)]
+        {
+            let elsewhere = write(&h.home().join("pics/other.png"), &png(2, 2, 9));
+            std::os::unix::fs::symlink(&elsewhere, &logo).unwrap();
+            assert_eq!(read_error(&page, &id), not_found());
+            std::fs::remove_file(&logo).unwrap();
+        }
+        // Back as it was: read again.
+        std::fs::write(&logo, png(4, 3, 1)).unwrap();
+        assert_eq!(read(&page, &id)["name"], "logo.png");
+    }
+
+    /// The rules of places are judged again at every read: outside the projects a file whose name became a secret's,
+    /// or whose folder became a symlink, is no longer read.
+    #[test]
+    fn read_place_judged_again() {
+        let (h, _host, session) = harness("ti-place");
+        let shot = write(&h.home().join("pics/shot.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &shot);
+        assert_eq!(read(&page, &id)["name"], "shot.png");
+        h.sup
+            .config
+            .lock()
+            .unwrap()
+            .secrets
+            .names
+            .push("shot.png".into());
+        assert_eq!(read_error(&page, &id), ("not-found".into(), Value::Null));
+        h.sup.config.lock().unwrap().secrets.names.clear();
+        assert_eq!(read(&page, &id)["name"], "shot.png");
+        #[cfg(unix)]
+        {
+            let pics = h.home().join("pics");
+            let moved = h.home().join("pics-moved");
+            std::fs::rename(&pics, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &pics).unwrap();
+            assert_eq!(read_error(&page, &id), ("not-found".into(), Value::Null));
+        }
+    }
+
+    #[test]
+    fn read_other_origin() {
+        let (h, _host, session) = harness("ti-origin");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        let unknown = page.error("terminal.readImage", json!({"image": "i_aaaaaaaaaa"}));
+        for stranger in [h.page(3, Some(OTHER)), h.page(4, None)] {
+            let e = stranger.error("terminal.readImage", json!({ "image": id }));
+            assert_eq!(
+                (code_and_data(&e), &e.message),
+                (code_and_data(&unknown), &unknown.message)
+            );
+        }
+        assert_eq!(read(&page, &id)["name"], "logo.png");
+    }
+
+    #[test]
+    fn read_unknown_id() {
+        let (h, _host, session) = harness("ti-unknown");
+        let page = h.page(2, Some(ORIGIN));
+        assert_eq!(
+            read_error(&page, "i_aaaaaaaaaa"),
+            ("not-found".into(), Value::Null)
+        );
+        for bad in ["x", "i_Q4M2X7AA3B", "i_q4m2x7aa3", "f_q4m2x7aa3b"] {
+            assert_eq!(
+                read_error(&page, bad),
+                ("invalid-params".into(), json!({"field": "image"})),
+                "{bad}"
+            );
+        }
+        assert_eq!(page.code("terminal.readImage", json!({})), "invalid-params");
+        // The 65th image opened forgets the first.
+        let mut ids = Vec::new();
+        for n in 0..=MAX_OPEN_IMAGES {
+            if n % 5 == 0 {
+                h.clock.advance(10_000);
+            }
+            let path = write(&h.home().join(format!("pics/{n}.png")), &png(2, 2, 1));
+            ids.push(open_image(&page, &session, &path));
+        }
+        assert_eq!(h.sup.terminal_images.len(), MAX_OPEN_IMAGES);
+        assert_eq!(
+            read_error(&page, &ids[0]),
+            ("not-found".into(), Value::Null)
+        );
+        assert_eq!(read(&page, &ids[1])["name"], "1.png");
+        assert_eq!(read(&page, &ids[MAX_OPEN_IMAGES])["name"], "64.png");
+    }
+
+    #[test]
+    fn positions() {
+        let (h, host, session) = harness("ti-positions");
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        for position in [TerminalPosition::Off, TerminalPosition::Watch] {
+            set(&h, position);
+            assert_eq!(
+                read_error(&page, &id),
+                (
+                    "terminal-not-allowed".to_owned(),
+                    json!({"position": position.as_str(), "needs": "allow"})
+                ),
+                "{position:?}"
+            );
+        }
+        let lines = journaled(&h, "terminal.readImage");
+        assert_eq!(lines.len(), 2);
+        assert!(lines.iter().all(|l| l["outcome"] == "terminal-not-allowed"));
+        // Back at `allow`, the image is still open (`off` ended the sessions, not the images).
+        set(&h, TerminalPosition::Allow);
+        assert_eq!(read(&page, &id)["name"], "logo.png");
+        assert_eq!(host.spawned().len(), 1);
+    }
+
+    #[test]
+    fn unknown_peer() {
+        let (h, _host, _session) = harness("ti-peer");
+        for sandboxed in [None, Some(true)] {
+            let page = h.page_with_peer(3, sandboxed);
+            let e = page.error("terminal.readImage", json!({"image": "i_aaaaaaaaaa"}));
+            assert_eq!(e.code, ErrorCode::TerminalUnsafePeer);
+            assert_eq!(e.data, None);
+        }
+    }
+
+    #[test]
+    fn rate_shared_with_other_openings() {
+        let (h, _host, session) = harness("ti-rate");
+        let page = h.page(2, Some(ORIGIN));
+        let logo = write(&h.root.join("docs/logo.png"), &png(4, 3, 1));
+        let other = write(&h.root.join("docs/other.png"), &png(2, 2, 2));
+        assert_eq!(
+            page.code("terminal.openPath", open_path(&session, &logo, "reveal")),
+            "ok"
+        );
+        for _ in 0..4 {
+            open_image(&page, &session, &logo);
+        }
+        assert_eq!(
+            page.code("terminal.openPath", open_path(&session, &other, "editor")),
+            "rate-limited"
+        );
+        assert_eq!(h.sup.terminal_images.len(), 1);
+        // Reads are not openings.
+        let id = open_image_after(&h, &page, &session, &logo);
+        for _ in 0..10 {
+            read(&page, &id);
+        }
+    }
+
+    /// An `editor` click once the openings of the last ten seconds are past.
+    fn open_image_after(h: &Harness, page: &Page, session: &str, path: &Path) -> String {
+        h.clock.advance(10_000);
+        open_image(page, session, path)
+    }
+
+    #[test]
+    fn big_answer_is_chunked() {
+        let (h, _host, session) = harness("ti-chunks");
+        let bytes = png_of(LIMIT);
+        let big = write(&h.home().join("big.png"), &bytes);
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &big);
+        let (sent, last) = call_raw(&page, "terminal.readImage", json!({ "image": id }));
+        assert!(sent.len() > 1, "{} frames", sent.len());
+        for frame in &sent {
+            assert!(
+                frame.len() <= 900 * 1024,
+                "a frame of {} bytes",
+                frame.len()
+            );
+        }
+        let ServerFrame::Result { id: 777, result } = last else {
+            panic!("{last:?}")
+        };
+        assert_eq!(result["size"], json!(LIMIT));
+        assert_eq!(data(&result), bytes);
+    }
+
+    #[test]
+    fn journal() {
+        let (h, _host, session) = harness("ti-journal");
+        let logo = write(&h.root.join("docs/secret-name.png"), &png(4, 3, 1));
+        let page = h.page(2, Some(ORIGIN));
+        let id = open_image(&page, &session, &logo);
+        for _ in 0..10 {
+            read(&page, &id);
+        }
+        assert_eq!(
+            read_error(&page, "i_aaaaaaaaaa"),
+            ("not-found".into(), Value::Null)
+        );
+        let opened = journaled(&h, "terminal.openPath");
+        assert_eq!(opened.len(), 1);
+        assert_eq!(
+            opened[0]["detail"],
+            json!({"session": session, "action": "editor", "kind": "image", "inProject": true})
+        );
+        assert_eq!(opened[0]["project"], PROJECT);
+        let reads = journaled(&h, "terminal.readImage");
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0]["outcome"], "not-found");
+        let journal = h.journal().join("\n");
+        for word in ["secret-name", "docs/", &text(&h.home()), &id] {
+            assert!(!journal.contains(word), "{word}");
+        }
     }
 }

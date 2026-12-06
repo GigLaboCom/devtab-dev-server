@@ -425,6 +425,23 @@ pub fn kill_group(pgid: i32) {
     }
 }
 
+/// Sends SIGKILL to one process: a terminal session's program right after it was started, before it made its own
+/// session (and group), which a signal to the group would miss.
+pub fn kill_process(pid: i32) {
+    if pid > 1 {
+        // SAFETY: `kill` of one positive pid; it only returns an error when there is none.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+}
+
+/// Sends SIGHUP to a process group: a terminal session's program and the one in front of it (the terminal hung up).
+pub fn hangup_group(pgid: i32) {
+    if pgid > 1 {
+        // SAFETY: as in `kill_group`.
+        unsafe { libc::kill(-pgid, libc::SIGHUP) };
+    }
+}
+
 /// Sends SIGTERM to a process group the supervisor started: git removes its lock files when it gets it.
 pub fn term_group(pgid: i32) {
     if pgid > 1 {
@@ -762,6 +779,66 @@ fn launch_direct(exe: &Path, args: &[String]) -> io::Result<u32> {
             let _ = child.wait();
         });
     Ok(pid)
+}
+
+/// `open`, which asks Launch Services, for what the person clicked in a terminal's output: the debug build's stand-in
+/// `variable` names, else `/usr/bin/open`.
+fn services_opener(variable: &str) -> PathBuf {
+    super::stand_in(variable).unwrap_or_else(|| PathBuf::from("/usr/bin/open"))
+}
+
+/// Runs `open` (or its stand-in) as [`launch`] asks Launch Services: the environment `devtabd` was started with, `/`
+/// as its folder, no stdin, stdout or stderr, each argument one argument (no shell); waits only for `open` itself,
+/// which returns once Launch Services started what it asked for (or could not): a code other than 0 is a failure.
+fn run_open(program: &Path, args: &[&std::ffi::OsStr]) -> Result<(), super::Unavailable> {
+    let mut command = std::process::Command::new(program);
+    let status = crate::env::inherited::restore(&mut command)
+        .args(args)
+        .current_dir("/")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|_| super::Unavailable::Failed)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(super::Unavailable::Failed)
+    }
+}
+
+/// Whether Finder shows `path` selected in its folder (`open -R`) rather than opening it (`open <folder>`): a file,
+/// and a folder with a name extension — it may be a package (`.app`, `.xcodeproj`, `.bundle`), which `open` would
+/// start or hand to its program, while Finder only selects it.
+pub(crate) fn reveal_selects(path: &Path, folder: bool) -> bool {
+    !folder || path.extension().is_some()
+}
+
+/// Shows `path` (canonical, existing) in Finder: `open -R <path>` (selected in its folder), or `open <folder>` for a
+/// plain folder.
+pub fn reveal(path: &Path) -> Result<(), super::Unavailable> {
+    let folder = std::fs::metadata(path).is_ok_and(|m| m.is_dir());
+    let program = services_opener("DEVTAB_REVEALER");
+    if reveal_selects(path, folder) {
+        run_open(&program, &[std::ffi::OsStr::new("-R"), path.as_os_str()])
+    } else {
+        run_open(&program, &[path.as_os_str()])
+    }
+}
+
+/// Opens an `http` or `https` address (checked by the caller) in the default browser: `open <address>` — Launch
+/// Services gives it to the default handler of its scheme; no browser or profile is chosen here.
+pub fn open_address(url: &str) -> Result<(), super::Unavailable> {
+    run_open(
+        &services_opener("DEVTAB_URL_OPENER"),
+        &[std::ffi::OsStr::new(url)],
+    )
+}
+
+/// Hands a file (canonical, existing) to the default program for its type: `open <file>`. What runs is Launch
+/// Services' choice.
+pub fn open_file(path: &Path) -> Result<(), super::Unavailable> {
+    run_open(&services_opener("DEVTAB_FILE_OPENER"), &[path.as_os_str()])
 }
 
 /// The system's entry "Open With": the helper's application bundle, where `devtab integrate on open-with` puts it,
@@ -1310,5 +1387,13 @@ mod tests {
     fn volume_queries_answer_for_the_temporary_directory() {
         assert!(is_local_volume(&std::env::temp_dir()).unwrap());
         assert!(case_sensitive(&std::env::temp_dir()).is_some());
+    }
+
+    #[test]
+    fn finder_selects_a_file_and_a_package_and_opens_a_plain_folder() {
+        assert!(reveal_selects(Path::new("/w/notes.txt"), false));
+        assert!(reveal_selects(Path::new("/w/Tool.app"), true));
+        assert!(reveal_selects(Path::new("/w/App.xcodeproj"), true));
+        assert!(!reveal_selects(Path::new("/w/build"), true));
     }
 }
