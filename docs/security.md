@@ -758,9 +758,10 @@ a terminal notification's words.
 **Shell marks.** With `shellMarks` the companion starts zsh, bash, fish or PowerShell so that they read scripts of its
 own (`shell/` in the state folder, 0700 and 0600, written again whenever they differ from this companion's) before
 the person's start files; the person's files are never written, and what was changed to get there (`ZDOTDIR`, `ENV`,
-POSIX mode, `HISTFILE`, `XDG_DATA_DIRS`) is the person's again before their files run. The page chooses no part of
-it: the shell is still the person's, the scripts are the companion's. The scripts print only the marks (OSC 133) and
-the exit code of each command.
+POSIX mode, `HISTFILE`, `XDG_DATA_DIRS`) is the person's again before their files run. macOS's own bash, which reads
+no `ENV`, is started with `--rcfile` naming the script instead and stays no login shell; the script reads the login
+files. The page chooses no part of it: the shell is still the person's, the scripts are the companion's. The scripts
+print only the marks (OSC 133) and the exit code of each command.
 
 ## Trusted folders
 

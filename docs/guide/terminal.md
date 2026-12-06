@@ -107,8 +107,10 @@ changing your files: it writes scripts of its own into `shell/` in its state fol
 your start files, which it then reads as always (zsh: `ZDOTDIR` points there for a moment; bash: started in POSIX
 mode with `ENV` naming the companion's script, which reads your profile, or your `.bashrc`, as bash would; fish: the
 companion's folder first in `XDG_DATA_DIRS`; PowerShell: a command after your profile). What the companion changed
-to get there is yours again before your files run. sh, dash, ksh, tcsh, csh and cmd have no such way and are left
-as they are.
+to get there is yours again before your files run. macOS's own bash (`/bin/bash`, version 3.2) reads no `ENV`: the
+companion starts it with `--rcfile` naming its script, which then reads your profile itself, so that bash is not a
+login shell (`logout` asks for `exit`, and `~/.bash_logout` is not read); a newer bash, such as Homebrew's, is
+started as a login shell. sh, dash, ksh, tcsh, csh and cmd have no such way and are left as they are.
 
 If your prompt is built in a way the marks miss, or you start shells yourself (`devtab run`), add the marks to your
 own start file instead:

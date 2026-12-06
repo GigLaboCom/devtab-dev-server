@@ -782,3 +782,7 @@
   cmd and Windows PowerShell 5.1 do not take; on Windows every command names the whole path, in double quotes, and
   `devtab` commands go to the folder with `pushd` instead of `cd`. A name the shells of Windows cannot take in double
   quotes (one with `"`) gives no command (`command` is null).
+- Fixed (macOS): the marks of the shell's prompts and commands in macOS's own bash (`/bin/bash`, Apple's 3.2), which
+  reads no `ENV` in an interactive shell, not even in POSIX mode: it read the person's profile, left POSIX mode on and
+  marked nothing. It is now started with `--rcfile` naming the companion's script, which reads the login files
+  itself; that bash is then not a login shell (`logout`, `~/.bash_logout`). Other bash is started as before.
