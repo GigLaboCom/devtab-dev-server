@@ -106,13 +106,11 @@ fn switch(
     mode: Option<CheckoutMode>,
 ) -> Result<(u32, Option<CheckoutChanges>), ErrorBody> {
     let sup = &call.sup;
-    let secrets = sup.secret_names();
     let plan = branch::plan_switch(
         repo,
         to.old,
         to.new,
         sup.limits.max_git_paths,
-        &|name| secrets.is_secret(name),
         mode.is_some(),
         to.command,
     )
@@ -217,7 +215,8 @@ fn aside(
 }
 
 /// A "before" copy, as a point of `group`, of every file of the project among `in_the_way` (paths of the
-/// repository): its bytes, or "nothing was there" for a file deleted on disk. The time of the points (`None` when
+/// repository): its bytes, or "nothing was there" for a file deleted on disk. A secret by its name gets no copy
+/// (the local history never holds one), so `force` keeps the stash for it. The time of the points (`None` when
 /// none of the files is the project's) and whether every copy kept its file's content.
 fn keep_before(
     call: &Call,
@@ -228,9 +227,14 @@ fn keep_before(
 ) -> Result<(Option<u64>, bool), ErrorBody> {
     let sup = &call.sup;
     let now = sup.clock.now_ms();
+    let secrets = sup.secret_names();
     let mut any = false;
     let mut all_kept = true;
     for path in in_the_way {
+        if secrets.is_secret(path.rsplit('/').next().unwrap_or(path)) {
+            all_kept = false;
+            continue;
+        }
         // Files outside the project, and paths the API could not name, have no copy (they are counted).
         let Some(rel) = repo.tree.project_path(path) else {
             continue;

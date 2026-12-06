@@ -1490,12 +1490,12 @@ fn fetch_section(s: &mut String) {
          as `command`, when HEAD is detached (`detached`), the branch has no upstream or it was never fetched \
          (`no-upstream`), the branch has commits of its own the upstream does not have (`diverged`: the page offers \
          Pull only when there are none), a merge, rebase, cherry-pick or revert is in progress (`operation`), an \
-         incoming file goes through a filter of the repository such as Git LFS (`filter`) or is a secret by its name \
-         (`secret`: the page never writes one), more files come than \
+         incoming file goes through a filter of the repository such as Git LFS (`filter`), more files come than \
          `limits.maxGitPaths` (`too-many-files`), or a file the fast-forward would write is not HEAD's version on \
          disk — changed, staged, new, ignored or deleted (`local-changes`, `paths` naming at most 100 of the \
-         project's, `outside` counting the others). Up to date is not an error: `pulled: 0`. It keeps no \"before\" \
-         copies: every file it writes or deletes is HEAD's version, which git keeps in the commit the pull leaves (a \
+         project's, `outside` counting the others). Up to date is not an error: `pulled: 0`. A secret by its name \
+         comes in as any file: git writes what was committed, and the page still never writes a secret itself. It \
+         keeps no \"before\" copies: every file it writes or deletes is HEAD's version, which git keeps in the commit the pull leaves (a \
          copy would add nothing, and copying thousands of files took tens of seconds). In a project inside a larger \
          repository the fast-forward moves the whole working tree, as in a terminal: the checks cover every file it \
          writes, files outside the project are counted and never named. The fast-forward is `git merge --ff-only` of the \
@@ -1534,7 +1534,7 @@ fn branches_section(s: &mut String) {
          refused with `exists` when it tracks something else or nothing. The branch already checked out is not an \
          error (`files: 0`). Before the switch the companion checks what `git.pull` checks — no merge, rebase, \
          cherry-pick or revert in progress (`operation`), at most `limits.maxGitPaths` files to write (`too-many-files`), \
-         none a secret by its name (`secret`) or going through a filter of the repository (`filter`), and each file \
+         none going through a filter of the repository (`filter`), and each file \
          the switch writes or deletes still HEAD's version on disk and in the index (`local-changes`, with `paths` \
          of the project's naming at most 100 and `outside` counting those outside the project); changes to other \
          files go along to the new branch, as in a terminal, and nothing is stashed. It keeps no \"before\" copies: \
@@ -1544,10 +1544,11 @@ fn branches_section(s: &mut String) {
          after the switch, the number of files changed and the new HEAD.\n\n\
          **Smart and Force Checkout** (D78). After a refusal with `local-changes` the page offers the person a \
          choice, as IntelliJ does, and calls again with `mode`; without a mode nothing is ever stashed or \
-         discarded. Every other check stays: a secret by its name, a filter or too many files are refused as \
-         without a mode, before anything is touched. With a mode, the files in the way (changed, staged, new, \
+         discarded. Every other check stays: a filter or too many files are refused as without a mode, before \
+         anything is touched. With a mode, the files in the way (changed, staged, new, \
          ignored or deleted) first get a \"before\" copy each (`Before checkout`; \"nothing was there\" for one \
-         deleted on disk), all of them one group of the local history named `Before switching <branch> → <branch>`; \
+         deleted on disk; none for a secret by its name, which the local history never holds), all of them one \
+         group of the local history named `Before switching <branch> → <branch>`; \
          then the companion's guarded git stashes exactly those files (`git stash push --all` with their paths; \
          the person's other changes and stashes are not touched) and switches. `smart` then puts the stash back \
          (`git stash pop`): when it all comes back the stash is gone (`restored: true`); when it does not — a \
@@ -1556,8 +1557,8 @@ fn branches_section(s: &mut String) {
          files (`conflicts`, at most 100, and `conflictsOutside`), the stash's commit (`stash`) and `command` (`git \
          -C … status`); after resolving, `git stash drop` removes the stash. `force` drops the stash: the \
          changes are discarded and stay in the local history — unless a copy could not keep a file's content (a \
-         binary file, one above `limits.maxTextBytes`, a file outside the project), then the stash stays and \
-         `stash` names it. A switch git refuses after the stash puts the stash back. `changes` in the answer says \
+         binary file, one above `limits.maxTextBytes`, a file outside the project, a secret), then the stash \
+         stays and `stash` names it. A switch git refuses after the stash puts the stash back. `changes` in the answer says \
          all of it: `mode`, the files in the way (`paths`, `outside`), `group` and `groupTimeMs` of the copies, \
          `restored`, `stash`, `conflicts`, `command`; the journal gets the mode, how many files were in the way, \
          whether they came back and whether a stash stayed — never a name or a path.\n\n\

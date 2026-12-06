@@ -646,16 +646,45 @@ fn a_pull_refuses_what_is_not_a_fast_forward_with_nothing_changed() {
 }
 
 #[test]
-fn a_pull_writes_no_secret_and_runs_no_filter() {
+fn a_pull_writes_committed_secrets_and_runs_no_filter() {
     let h = mine("cf-pull-policy");
     let other = with_upstream(&h);
     assert_eq!(allow(&h), "ok");
-    // A secret by its name comes in.
-    colleague_commits(&other, "A key", &[("keys/id_rsa", Some("theirs\n"))]);
+    // A secret by its name comes in as any file: git writes what was committed.
+    colleague_commits(
+        &other,
+        "A key",
+        &[
+            ("keys/id_rsa", Some("theirs\n")),
+            ("certs/test.pem", Some("a committed test certificate\n")),
+        ],
+    );
     result(fetch(&h));
+    let pulled = result(pull(&h));
+    assert_eq!(pulled["pulled"], 1, "{pulled}");
+    assert_eq!(pulled["files"], 2, "{pulled}");
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("keys/id_rsa")).unwrap(),
+        "theirs\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("certs/test.pem")).unwrap(),
+        "a committed test certificate\n"
+    );
+    // A secret changed on disk is still in the way, as any file.
+    colleague_commits(&other, "Another key", &[("keys/id_rsa", Some("newer\n"))]);
+    h.clock.advance(10_000);
+    result(fetch(&h));
+    std::fs::write(h.root.join("keys/id_rsa"), "mine\n").unwrap();
     let head = rev(&h.root, "HEAD").unwrap();
-    assert_eq!(reason(pull(&h)).0, "pull-unavailable:secret");
+    let (r, data) = reason(pull(&h));
+    assert_eq!(r, "pull-unavailable:local-changes", "{data}");
+    assert_eq!(data["paths"], json!(["keys/id_rsa"]), "{data}");
     assert_eq!(rev(&h.root, "HEAD").unwrap(), head);
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("keys/id_rsa")).unwrap(),
+        "mine\n"
+    );
     // A file a filter of the repository would smudge, by the attributes that come with it.
     let h = mine("cf-pull-filter");
     let other = with_upstream(&h);

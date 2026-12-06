@@ -1014,9 +1014,10 @@ fn contract_vectors_of_every_method() {
         "git.outgoing",
         json!({"project": PROJECT}),
     );
-    // Fetch and pull (D65): up to date first; a colleague's commit that touches a secret (fetched, then the pull
-    // refuses it); a second one that puts it back and adds a file (fetched, pulled); a remote that is not one. The
-    // colleague commits at fixed times, so that the ids are the same in every run.
+    // Fetch and pull (D65): up to date first; a colleague's commit that changes a key the person changed on disk too
+    // (fetched, then the pull refuses it: `local-changes`); the person's change undone, a second commit that puts
+    // the key back and adds a file (fetched, pulled — a secret comes in as any committed file); a remote that is not
+    // one. The colleague commits at fixed times, so that the ids are the same in every run.
     plain(
         dir.path(),
         &[
@@ -1049,6 +1050,7 @@ fn contract_vectors_of_every_method() {
     let key = std::fs::read(other.join("keys/id_rsa")).unwrap();
     std::fs::write(other.join("keys/id_rsa"), "a colleague's key\n").unwrap();
     colleague("Change the key", "04");
+    std::fs::write(root.join("keys/id_rsa"), "the person's key\n").unwrap();
     let mut remote_calls: Vec<(&str, Value)> = vec![
         ("git.pull", json!({"project": PROJECT})),
         ("git.fetch", json!({"project": PROJECT})),
@@ -1057,6 +1059,7 @@ fn contract_vectors_of_every_method() {
     for (method, params) in remote_calls.drain(..) {
         push_vector(&mut vectors, &mut run, method, params);
     }
+    std::fs::write(root.join("keys/id_rsa"), &key).unwrap();
     std::fs::write(other.join("keys/id_rsa"), &key).unwrap();
     std::fs::write(other.join("incoming.txt"), "from a colleague\n").unwrap();
     colleague("Put the key back and add a file", "05");

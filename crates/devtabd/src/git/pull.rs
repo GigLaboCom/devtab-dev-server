@@ -5,10 +5,11 @@
 //! [`plan`] decides, with guarded reads only, in this order: no merge, rebase, cherry-pick or revert in progress
 //! (`operation`); a branch (`detached`); an upstream that was fetched (`no-upstream`); no commit of the branch's own
 //! that the upstream lacks (`diverged`); then the files the fast-forward writes — at most `limits.maxGitPaths`
-//! (`too-many-files`), none a secret by its name (`secret`: the page never writes one, D53), none going through a
-//! filter of the repository by the attributes of now or of what comes (`filter`: the guarded git runs no filter,
-//! so Git LFS would leave pointers), and each still HEAD's version on disk and in the index — not changed, staged,
-//! new, ignored or deleted (`local-changes`). Up to date is not a refusal.
+//! (`too-many-files`), none going through a filter of the repository by the attributes of now or of what comes
+//! (`filter`: the guarded git runs no filter, so Git LFS would leave pointers), and each still HEAD's version on
+//! disk and in the index — not changed, staged, new, ignored or deleted (`local-changes`). Up to date is not a
+//! refusal. A secret by its name comes in as any file: git writes what was committed, the page writes nothing of
+//! its own (secrets stay read-only in the editor).
 //!
 //! [`forward`] is `git merge --ff-only <the upstream's commit>` with the guard (no hook: `post-merge`,
 //! `reference-transaction`; no filter) and `-c` values that keep the person's configuration from turning it into
@@ -163,10 +164,6 @@ pub fn unavailable(
             "an incoming file goes through a filter of the repository (such as Git LFS), which the companion does \
              not run; pull in a terminal"
         }
-        "secret" => {
-            "an incoming file is a secret by its name, and the companion never writes secrets from the page; pull \
-             in a terminal"
-        }
         "too-many-files" => "too many files come with this pull for the page; pull in a terminal",
         _ => "the branch cannot be fast-forwarded here; pull in a terminal",
     };
@@ -190,13 +187,12 @@ fn count(git: &Git, range: &str) -> Result<u32, GitError> {
 
 /// What the fast-forward does: `Ok(None)` when the branch has every commit of its upstream already (`Plan` with
 /// nothing to do is not built: the caller answers `pulled: 0`). `folder` for the commands of the
-/// refusals; `is_secret` is the policy of secret names (by a file's name).
+/// refusals.
 pub fn plan(
     tree: &Tree,
     git_dir: &Path,
     folder: &InFolder,
     max_paths: u64,
-    is_secret: &dyn Fn(&str) -> bool,
 ) -> Result<Result<Plan, UpToDate>, PullError> {
     let git = &tree.git;
     if super::operation_in_progress(git_dir).is_some() {
@@ -265,12 +261,6 @@ pub fn plan(
     .collect();
     if paths.len() as u64 > max_paths {
         return Err(unavailable("too-many-files", folder, None).into());
-    }
-    if paths
-        .iter()
-        .any(|p| is_secret(p.rsplit('/').next().unwrap_or(p)))
-    {
-        return Err(unavailable("secret", folder, None).into());
     }
     if filtered(git, &paths, &new)? {
         return Err(unavailable("filter", folder, None).into());
@@ -462,7 +452,6 @@ mod tests {
             "local-changes",
             "operation",
             "filter",
-            "secret",
             "too-many-files",
         ] {
             assert!(

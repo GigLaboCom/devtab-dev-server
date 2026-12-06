@@ -34,9 +34,13 @@
         "code": "pull-unavailable",
         "data": {
           "command": "git -C ~/fx/repo pull --ff-only",
-          "reason": "secret"
+          "outside": 0,
+          "paths": [
+            "keys/id_rsa"
+          ],
+          "reason": "local-changes"
         },
-        "message": "an incoming file is a secret by its name, and the companion never writes secrets from the page; pull in a terminal"
+        "message": "files that the pull would overwrite are changed, staged, new, ignored or deleted on disk; commit or discard them, or pull in a terminal"
       },
       "id": 84,
       "type": "error"

@@ -25,7 +25,9 @@ a local branch: `feature` is made to track `origin/feature` (`git switch --track
 origin/feature`); when a local `feature` already tracks it, the page just switches to it (it is not moved: pulling is
 [Pull](fetch-pull.md)); when a local `feature` tracks something else or nothing, the page asks for another name.
 
-Your uncommitted changes to files the switch does not touch go along to the new branch, as in your terminal. Nothing
+Committed secrets (`.env`, keys, test certificates) are switched as any file: git writes what was committed; the
+page still never edits a secret. Your uncommitted changes to files the switch does not touch go along to the new
+branch, as in your terminal. Nothing
 is ever stashed: when a file the switch would write or delete is changed, staged, new, ignored or deleted on disk,
 the switch changes nothing and the page names the files (up to 100; files outside the project, when the project is a
 folder of a larger repository, are counted). Commit or discard them, then switch again — or switch in your terminal,
@@ -37,11 +39,12 @@ or choose, as in IntelliJ:
   files and gives `git status` for your terminal; git's conflict markers are in the files. Resolve them, then `git
   stash drop`.
 - **Force Checkout** — the same copies, then the switch with your changes to those files discarded. They stay in the
-  local history: restore them from there. When a copy cannot keep a file (a binary file, a file above 5 MiB), the
-  stash is kept instead of dropped, so nothing is lost.
+  local history: restore them from there. When a copy cannot keep a file (a binary file, a file above 5 MiB, a
+  secret such as `.env`, which the local history never holds), the stash is kept instead of dropped, so nothing is
+  lost.
 - **Don't Checkout** — nothing happens.
 
-A secret, a file a filter would change, or too many files are refused either way. Nothing is stashed without your
+A file a filter would change, or too many files, are refused either way. Nothing is stashed without your
 choice, and your other changes and stashes are never touched.
 The switch keeps no copies in the [local history](history.md): it goes only when every file it writes or deletes
 is the committed version, which git keeps in the commit you leave.
@@ -72,7 +75,6 @@ Each refusal changes nothing and names the same thing to run in your terminal (`
 | `current` | the branch checked out cannot be deleted | switch to another branch first |
 | `worktree` | the branch is checked out in another working tree (`git worktree`) | work with it there |
 | `operation` | a merge, rebase, cherry-pick or revert is in progress | finish it in a terminal |
-| `secret` | a file the switch would write is a secret by its name (`.env`, keys), which the page never writes | switch in a terminal |
 | `filter` | a file the switch would write goes through a filter of the repository, such as Git LFS, which the companion does not run | switch in a terminal |
 | `too-many-files` | more files change than the page handles at once (5000) | switch in a terminal |
 | `not-found` | the branch or commit is not there any more | read the branches again |

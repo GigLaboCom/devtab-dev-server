@@ -316,11 +316,12 @@ D65: the page checks for new commits only when the person asks, and pulls only b
 - **A pull is local**: `git merge --ff-only` of the upstream's remote-tracking commit with the guarded git (no hook:
   `post-merge`, `reference-transaction`; no filter; `merge.verifySignatures`, `merge.autoStash` turned off, `merge.ff`
   only). It changes nothing (`pull-unavailable`, with the pull for a terminal) unless the branch has no commit of its
-  own the upstream lacks, no merge, rebase, cherry-pick or revert is in progress, no incoming file is a secret by
-  its name (the page never writes one), no incoming file has a filter attribute (by the attributes of now and of
-  what comes — the guarded git would leave Git LFS pointers), at most `limits.maxGitPaths` files come, and every
+  own the upstream lacks, no merge, rebase, cherry-pick or revert is in progress, no incoming file has a filter
+  attribute (by the attributes of now and of what comes — the guarded git would leave Git LFS pointers), at most `limits.maxGitPaths` files come, and every
   incoming path is HEAD's version on disk and in the index (not changed, staged, new, ignored or deleted). No "before"
-  copies: every file it writes is HEAD's version, kept by git. git runs at the top of the working
+  copies: every file it writes is HEAD's version, kept by git. A secret by its name comes in as any file: git
+  writes the bytes already committed, the page authors nothing (the page's own writes of secrets stay refused,
+  `secret-file`). git runs at the top of the working
   tree, so these checks read the repository's paths; in a project inside a larger repository they cover the files
   outside the project too, the page gets the project's paths and a count of the others (never their names).
 - **Told and journaled**: `project.changed` with no data to the subscribed connections after either; the journal has
@@ -346,15 +347,16 @@ D73: the page's menu of branches switches, makes, renames and deletes local bran
   a name; a short id that a branch or a tag would answer instead is `not-found`. A remote's branch is named only as
   `refs/remotes/<the branch git.refs listed>`.
 - **A switch writes files**, so it is checked as a pull is: no merge, rebase, cherry-pick or revert in progress, at
-  most `limits.maxGitPaths` files, none a secret by its name (the page never writes one), none with a filter
-  attribute, and every file it writes or deletes HEAD's version on disk and in the index (not changed, staged, new,
+  most `limits.maxGitPaths` files, none with a filter attribute (a secret by its name is written as any file, as
+  for a pull), and every file it writes or deletes HEAD's version on disk and in the index (not changed, staged, new,
   ignored or deleted — git itself would overwrite an ignored file). Changes to other files go along, as in a terminal;
   nothing is stashed, nothing is forced (`--force`, `--discard-changes`, `--merge` are never built). No "before"
   copies: every file it writes or deletes is HEAD's version, kept by git. Only when the person chose Smart or Force
   Checkout on the page (`mode`, D78) are the files in the way moved aside: a "before" copy of each first, then a
-  stash of exactly those paths by the guarded git (no hook, no filter: a filter or a secret among them is refused
-  as without a mode), the switch, and the stash put back (`smart`; what cannot come back stays in the stash) or
-  dropped (`force`; kept when a copy could not hold a file's content). Nothing else is stashed or discarded. A project that is a folder
+  stash of exactly those paths by the guarded git (no hook, no filter: a filter among them is refused as without a
+  mode; a secret gets no copy, the local history never holds one), the switch, and the stash put back (`smart`; what
+  cannot come back stays in the stash) or dropped (`force`; kept when a copy could not hold a file's content, a
+  secret's among them). Nothing else is stashed or discarded. A project that is a folder
   of a larger repository gets its own files named and the others counted.
 - **Deleting** only a local branch that is not checked out here or in another working tree; one with commits the
   current branch lacks only with `unmerged` (the person confirmed on the page). The answer gives the commit it was on,

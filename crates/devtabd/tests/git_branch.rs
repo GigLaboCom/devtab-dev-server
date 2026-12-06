@@ -424,9 +424,8 @@ fn a_switch_refuses_what_it_would_overwrite_with_nothing_changed() {
     let (r, _) = reason(create(&h, "edit2", Some(&tip), true));
     assert_eq!(r, "branch-unavailable:local-changes");
     assert!(rev(&h.root, "refs/heads/edit2").is_none());
-    // A secret by its name, a file a filter would smudge: refused before anything is looked at on disk.
+    // A file a filter would smudge: refused before anything is looked at on disk.
     commit_on(&h.root, "key", "Key", &[("keys/id_rsa", Some("theirs\n"))]);
-    assert_eq!(reason(checkout(&h, "key")).0, "branch-unavailable:secret");
     commit_on(
         &h.root,
         "lfs",
@@ -1132,21 +1131,79 @@ fn force_checkout_keeps_the_stash_when_a_copy_cannot_keep_a_file() {
 }
 
 #[test]
-fn a_mode_still_refuses_a_secret_and_changes_nothing() {
-    let h = mine("br-mode-secret");
+fn a_switch_writes_committed_secrets_as_any_file() {
+    let h = mine("br-secret");
+    let key = std::fs::read_to_string(h.root.join("keys/id_rsa")).unwrap();
+    commit_on(
+        &h.root,
+        "key",
+        "Key",
+        &[
+            ("keys/id_rsa", Some("theirs\n")),
+            ("certs/test.pem", Some("a committed test certificate\n")),
+        ],
+    );
+    // git writes what was committed; the page writes nothing of its own.
+    assert_eq!(result(checkout(&h, "key"))["files"], 2);
+    assert_eq!(current(&h.root), "key");
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("keys/id_rsa")).unwrap(),
+        "theirs\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("certs/test.pem")).unwrap(),
+        "a committed test certificate\n"
+    );
+    assert_eq!(result(checkout(&h, "main"))["files"], 2);
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("keys/id_rsa")).unwrap(),
+        key
+    );
+    assert!(!h.root.join("certs/test.pem").exists());
+    assert!(no_switch_copies(&h), "a clean switch took copies");
+    // A secret changed on disk is in the way, as any file.
     std::fs::write(h.root.join("keys/id_rsa"), "my key\n").unwrap();
-    commit_on(&h.root, "key", "Key", &[("keys/id_rsa", Some("theirs\n"))]);
-    for mode in ["smart", "force"] {
-        assert_eq!(
-            reason(checkout_with(&h, "key", mode)).0,
-            "branch-unavailable:secret"
-        );
-    }
+    let (r, data) = reason(checkout(&h, "key"));
+    assert_eq!(r, "branch-unavailable:local-changes", "{data}");
+    assert_eq!(data["paths"], json!(["keys/id_rsa"]), "{data}");
     assert_eq!(current(&h.root), "main");
     assert_eq!(
         std::fs::read_to_string(h.root.join("keys/id_rsa")).unwrap(),
         "my key\n"
     );
-    assert!(stashes(&h.root).is_empty());
+}
+
+#[test]
+fn a_mode_keeps_no_copy_of_a_secret_and_keeps_its_changes_in_the_stash() {
+    // Force: the switch goes, the secret gets no copy in the local history, so the stash stays with its bytes.
+    let h = mine("br-force-secret");
+    std::fs::write(h.root.join("keys/id_rsa"), "my key\n").unwrap();
+    commit_on(&h.root, "key", "Key", &[("keys/id_rsa", Some("theirs\n"))]);
+    let done = result(checkout_with(&h, "key", "force"));
+    assert_eq!(current(&h.root), "key");
+    let changes = &done["changes"];
+    assert_eq!(changes["paths"], json!(["keys/id_rsa"]), "{changes}");
+    assert_eq!(changes["group"], Value::Null, "{changes}");
+    let sha = changes["stash"].as_str().unwrap();
+    let kept = stashes(&h.root);
+    assert!(kept.len() == 1 && kept[0].starts_with(sha), "{kept:?}");
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("keys/id_rsa")).unwrap(),
+        "theirs\n"
+    );
+    let out = plain_git(&h.root, &["show", &format!("{sha}:keys/id_rsa")]);
+    assert_eq!(out.stdout, b"my key\n");
+    assert!(switch_copies(&h).is_empty());
+    // Smart: the switch goes and the stash is put back; the person's key against the branch's is a conflict, left
+    // in the stash and named.
+    let h = mine("br-smart-secret");
+    std::fs::write(h.root.join("keys/id_rsa"), "my key\n").unwrap();
+    commit_on(&h.root, "key", "Key", &[("keys/id_rsa", Some("theirs\n"))]);
+    let done = result(checkout_with(&h, "key", "smart"));
+    assert_eq!(current(&h.root), "key");
+    let changes = &done["changes"];
+    assert_eq!(changes["conflicts"], json!(["keys/id_rsa"]), "{changes}");
+    assert_eq!(changes["restored"], false, "{changes}");
+    assert!(changes["stash"].is_string(), "{changes}");
     assert!(switch_copies(&h).is_empty());
 }

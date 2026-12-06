@@ -3,7 +3,7 @@
   "params": {
     "$defs": {
       "CheckoutMode": {
-        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D78, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history), and a secret among them, a\nfilter or too many files are refused as without a mode.",
+        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D78, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history; none for a secret by its\nname, whose changes `force` then keeps in the stash), and a filter or too many files are refused as without a\nmode.",
         "oneOf": [
           {
             "const": "smart",
@@ -140,7 +140,7 @@
         "type": "object"
       },
       "CheckoutMode": {
-        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D78, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history), and a secret among them, a\nfilter or too many files are refused as without a mode.",
+        "description": "How `git.checkout` moves uncommitted changes out of a switch's way (D78, as Smart and Force Checkout of `IntelliJ`).\nEither way the files in the way get copies first (one group of the local history; none for a secret by its\nname, whose changes `force` then keeps in the stash), and a filter or too many files are refused as without a\nmode.",
         "oneOf": [
           {
             "const": "smart",

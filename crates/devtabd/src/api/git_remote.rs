@@ -255,15 +255,8 @@ pub fn pull(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .git_dir()
         .map_err(|e| git_error(call, &e, "read the repository"))?;
     let folder = folder(call, project);
-    let secrets = sup.secret_names();
-    let plan = match pull::plan(
-        &tree,
-        &git_dir,
-        &folder,
-        sup.limits.max_git_paths,
-        &|name| secrets.is_secret(name),
-    )
-    .map_err(|e| pull_error(call, e))?
+    let plan = match pull::plan(&tree, &git_dir, &folder, sup.limits.max_git_paths)
+        .map_err(|e| pull_error(call, e))?
     {
         Ok(plan) => plan,
         Err(done) => {

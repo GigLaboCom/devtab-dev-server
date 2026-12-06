@@ -8,8 +8,9 @@
 //! them checked out, and the remote-tracking branches.
 //!
 //! A switch is planned as a pull is ([`plan_switch`]): the files it writes or deletes (`diff-tree` of HEAD and the
-//! commit it goes to) — at most `limits.maxGitPaths`, none a secret by its name, none going through a filter of the
-//! repository, each still HEAD's version on disk and in the index; changes to other files go along, as in a
+//! commit it goes to) — at most `limits.maxGitPaths`, none going through a filter of the repository, each still
+//! HEAD's version on disk and in the index (a secret by its name is written as any file: git writes what was
+//! committed); changes to other files go along, as in a
 //! terminal, and nothing is stashed. git checks the working tree once more as it writes; what it refuses maps to the
 //! same reasons ([`run`]). Paths are the repository's: git runs at the top of the working tree, and a project inside
 //! a larger repository names its own files and counts the others.
@@ -89,10 +90,6 @@ pub fn unavailable(reason: &str, command: Option<&str>, extra: Option<Value>) ->
         "local-changes" => {
             "files that the switch would overwrite are changed, staged, new, ignored or deleted on disk; commit or \
              discard them, or switch in a terminal"
-        }
-        "secret" => {
-            "a file the switch would write is a secret by its name, and the companion never writes secrets from \
-             the page; switch in a terminal"
         }
         "filter" => {
             "a file the switch would write goes through a filter of the repository (such as Git LFS), which the \
@@ -326,15 +323,14 @@ pub struct Plan {
 }
 
 /// The paths a switch from `old` (`None` on a branch without commits) to `new` writes or deletes, when it may
-/// switch: refusals as `git.pull`'s (`too-many-files`, `secret`, `filter`, `local-changes`). With `allow_in_the_way`
-/// files with uncommitted changes are not refused but listed (the page's Smart or Force Checkout); a secret among
-/// them is still refused, as any secret the switch writes. `command` is the switch for a terminal.
+/// switch: refusals as `git.pull`'s (`too-many-files`, `filter`, `local-changes`). With `allow_in_the_way` files
+/// with uncommitted changes are not refused but listed (the page's Smart or Force Checkout). `command` is the
+/// switch for a terminal.
 pub fn plan_switch(
     repo: &Repo,
     old: Option<&str>,
     new: &str,
     max_paths: u64,
-    is_secret: &dyn Fn(&str) -> bool,
     allow_in_the_way: bool,
     command: Option<&str>,
 ) -> Result<Plan, BranchError> {
@@ -366,12 +362,6 @@ pub fn plan_switch(
         .collect();
     if paths.len() as u64 > max_paths {
         return Err(unavailable("too-many-files", command, None).into());
-    }
-    if paths
-        .iter()
-        .any(|p| is_secret(p.rsplit('/').next().unwrap_or(p)))
-    {
-        return Err(unavailable("secret", command, None).into());
     }
     if pull::filtered(&repo.tree.git, &paths, new)? {
         return Err(unavailable("filter", command, None).into());
@@ -802,7 +792,6 @@ mod tests {
             "not-merged",
             "operation",
             "local-changes",
-            "secret",
             "filter",
             "too-many-files",
         ] {

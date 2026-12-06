@@ -39,7 +39,8 @@ Pull moves your branch to what the last fetch brought — `git merge --ff-only`,
 only when your branch has no commits of its own that the remote lacks; merging, rebasing and conflicts stay in your
 terminal. It runs no hook (`post-merge`, `post-checkout`) and no filter, verifies no signature and makes no stash.
 It keeps no copies of the files it writes: Pull goes only when each of them is the committed version, which git
-keeps in the commit you were on.
+keeps in the commit you were on. Committed secrets (`.env`, keys, test certificates) come in as any file: git writes
+what was committed; the page still never edits a secret.
 
 When the project is a folder inside a larger repository, Pull moves the whole working tree, as `git pull` in a
 terminal does: the checks below cover every file it writes, also outside the project. The page names only the
@@ -55,7 +56,6 @@ Pull changes nothing, and names the pull to run in your terminal, when:
 | `detached` | HEAD is detached | check a branch out |
 | `operation` | a merge, rebase, cherry-pick or revert is in progress | finish it in a terminal |
 | `filter` | an incoming file goes through a filter of the repository, such as Git LFS, which the companion does not run | pull in a terminal |
-| `secret` | an incoming file is a secret by its name (`.env`, keys), which the page never writes | pull in a terminal |
 | `too-many-files` | more files come than the page handles at once (5000) | pull in a terminal |
 
 Up to date is not an error: Pull says nothing came.
