@@ -38,12 +38,12 @@ fi
 
 while read -r local_ref local_oid remote_ref remote_oid; do
   [[ "$local_oid" == "$zero" ]] && continue # a deletion
-  # What the remote lacks: past its current tip when we have that commit, otherwise everything not on a branch
-  # already fetched from this remote.
+  # What the remote lacks: everything not on a branch already fetched from this remote, nor under the ref's current
+  # tip when we have that commit. A commit the remote has on another branch has left the machine already: a merge of
+  # that branch into this one checks only its own new commits.
+  range=("$local_oid" --not "--remotes=$remote")
   if [[ "$remote_oid" != "$zero" ]] && git cat-file -e "$remote_oid^{commit}" 2>/dev/null; then
-    range=("$remote_oid..$local_oid")
-  else
-    range=("$local_oid" --not "--remotes=$remote")
+    range+=("$remote_oid")
   fi
   count="$(git rev-list --count "${range[@]}")"
   [[ "$count" -eq 0 ]] && continue
