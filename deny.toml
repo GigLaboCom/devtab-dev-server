@@ -15,6 +15,28 @@ ignore = [
   # rsa 0.10.0-rc.18 through the server's SSH code (russh, ssh-key: ide-ssh) and its MySQL client (ide-db). The fixed
   # rsa 0.10.0 cannot be taken: ide-db asks rsa for a feature `sha2` that 0.10.0 does not have.
   { id = "RUSTSEC-2023-0071", reason = "rsa 0.10.0-rc.18 of the server's SSH code and MySQL client; the fixed 0.10.0 lacks the feature `sha2` the server asks for" },
+  # wasmtime and wasmtime-wasi 49.0.7, the server's plugin runtime (ide-plugin asks for `^49.0.4`). The 49 line gets
+  # no fix: the fixes are in other majors (crates.io: 48.0.11, 50.0.4 and 51.0.1, published 2026-12-04), so taking
+  # them needs wasmtime raised in OpenIDEA itself; upstream moved to 51.0.1 at 32fa8b6 (2026-12-05), and a raise of
+  # the pinned commit to it or later drops these entries. Not reachable in the companion: its server starts the
+  # plugin host (a wasmtime engine and its linker, no component), which loads only packages installed in
+  # `server-home/data/remote-plugins`, linked there, or found in a trusted project; nothing installs or links one
+  # (`plugin_sync_packages` and every other plugin command are outside the command enum) and the trust list is
+  # always empty, so no guest code is ever compiled or run.
+  { id = "RUSTSEC-2026-0633", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0634", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0635", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0636", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0637", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0638", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0639", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0640", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0641", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0642", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0643", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0646", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0647", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0648", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
   # url 2.5.8. Temporary: the fix is younger than two weeks.
   { id = "RUSTSEC-2026-0592", reason = "url 2.5.8; fixed in 2.5.9 (published 2026-11-20), younger than two weeks" },
   # curve25519-dalek 5.0.0, only its AVX-512 backend (x86_64). Temporary: the fix is younger than two weeks.

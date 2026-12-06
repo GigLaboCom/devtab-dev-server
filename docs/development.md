@@ -342,7 +342,11 @@ With a companion release, in this order:
    runtime stands above upstream's `Cargo.lock`: `wasmtime`, `wasmtime-wasi`, `pulley-*` and `wasmtime-internal-*` at
    49.0.7 and `cranelift-*` at 0.136.7 (upstream: 49.0.5 and 0.136.5), the fix of RUSTSEC-2026-0566 to 0573 and 0587
    taken once it was two weeks old. The next raise of the commit looks at this difference again and drops it where
-   upstream's lock has caught up.
+   upstream's lock has caught up. The 49 line has no fix of RUSTSEC-2026-0633 to 0643 and 0646 to 0648 (fixed in
+   48.0.11, 50.0.4 and 51.0.1, published 2026-12-04): `ide-plugin` asks for `^49.0.4`, so they are ignored until
+   OpenIDEA raises wasmtime itself. Upstream did at `32fa8b6` (51.0.1, 2026-12-05); a raise of the commit to it or
+   later drops those entries. They are not reachable meanwhile: the server starts its plugin host, but no plugin is
+   ever installed, linked or trusted, so no guest code is compiled or run (`deny.toml` says why).
 5. `script/golden`, review the diff of the answers and the vectors; the contract tests; and a read of what the new
    server allows in restricted mode.
 6. Where the server starts programs that the restricted mode reaches: today only git, from `ide_vcs::cli`, and
