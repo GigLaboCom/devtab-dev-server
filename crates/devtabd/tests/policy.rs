@@ -11814,6 +11814,98 @@ mod terminal_find_path {
         assert_eq!(find(&h, rooted(&session, &text, "19.29"))["found"], true);
     }
 
+    fn open(session: &str, text: &str, action: &str, base: Option<&str>) -> Value {
+        let mut v = json!({"session": session, "text": text, "action": action});
+        if let Some(b) = base {
+            v["base"] = json!(b);
+        }
+        v
+    }
+
+    /// `terminal.openPath` with a base, and a name with U+202F opened from a plain space: resolved again from the
+    /// text, never from an answer of the probe.
+    #[test]
+    fn open_from_a_base_and_across_kinds_of_space() {
+        let (h, session) = harness("fp-open");
+        tree(&h);
+        let home = h.home();
+        let shot = "Screenshot 2023-03-03 at 19.29.00.png";
+        // A relative text from the base, not the session's folder (it has none).
+        assert_eq!(
+            h.code("terminal.openPath", open(&session, shot, "reveal", None)),
+            "not-found"
+        );
+        let answer = h.result(
+            "terminal.openPath",
+            open(&session, shot, "reveal", Some("~/Desktop/screens")),
+        );
+        assert_eq!(answer, json!({"opened": "reveal"}));
+        let shown = h.opener.calls().last().unwrap().1.clone();
+        assert!(shown.ends_with(shot), "{shown}");
+        // A base does not change an absolute or `~/` text.
+        assert_eq!(
+            h.code(
+                "terminal.openPath",
+                open(&session, "~/decoy/report", "reveal", Some("~/nowhere"))
+            ),
+            "ok"
+        );
+        // U+202F on disk, a plain space in the text: found by the walk, opened as the image it is.
+        let page = h.page(
+            2,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        );
+        let answer = page.result(
+            "terminal.openPath",
+            open(
+                &session,
+                "~/Desktop/screens/Screenshot 2023-03-10 at 7.05.12 PM.png",
+                "editor",
+                None,
+            ),
+        );
+        assert_eq!(answer["opened"], "image", "{answer}");
+        let read = page.result("terminal.readImage", json!({"image": answer["image"]}));
+        assert_eq!(read["type"], "image/png", "{read}");
+        // From a base too.
+        let answer = page.result(
+            "terminal.openPath",
+            open(
+                &session,
+                "Screenshot 2023-03-10 at 7.05.12 PM.png",
+                "reveal",
+                Some("~/Desktop/screens"),
+            ),
+        );
+        assert_eq!(answer, json!({"opened": "reveal"}));
+        // Only the whole text: a longer text whose first name is there is not.
+        assert_eq!(
+            h.code(
+                "terminal.openPath",
+                open(&session, "~/decoy/report extra", "reveal", None)
+            ),
+            "not-found"
+        );
+        // A secret place through a base answers as a missing file.
+        write(&home.join(".ssh/id key"), b"secret\n");
+        assert_eq!(
+            page.code(
+                "terminal.openPath",
+                open(&session, "id key", "editor", Some("~/.ssh"))
+            ),
+            "not-found"
+        );
+        // A base out of the rules names its field.
+        let e = h.error(
+            "terminal.openPath",
+            open(&session, shot, "reveal", Some("a\nb")),
+        );
+        assert_eq!(
+            (e.code.as_str(), e.data.unwrap_or_default()),
+            ("invalid-params", json!({"field": "base"}))
+        );
+    }
+
     /// A file in an added project: its place, as `terminal.resolvePath` tells it.
     #[test]
     fn place_in_a_project() {

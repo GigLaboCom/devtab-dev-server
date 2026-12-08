@@ -2331,7 +2331,13 @@ fn contract_vectors_of_the_links_in_a_terminal() {
         "terminal.openAddress",
         json!({"url": "https://example.com/docs"}),
     );
-    assert_eq!(h.opener.calls().len(), 5, "{:?}", h.opener.calls());
+    let based = record(
+        &mut calls,
+        "terminal.openPath",
+        json!({"session": session, "text": "report.pdf", "action": "reveal", "base": "~/notes"}),
+    );
+    assert_eq!(based["result"]["opened"], "reveal", "{based}");
+    assert_eq!(h.opener.calls().len(), 6, "{:?}", h.opener.calls());
     write_or_compare(&vectors, h.dir.path());
 }
 
@@ -2514,6 +2520,12 @@ fn contract_vectors_of_the_images_in_a_terminal() {
     let mut heic = vec![0, 0, 0, 0x18];
     heic.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");
     std::fs::write(pics.join("photo.heic"), heic).unwrap();
+    // A name with U+202F, opened from a base with a plain space (`terminal.openPath`'s `base`).
+    std::fs::write(
+        pics.join("Screenshot 2023-03-10 at 7.05.12\u{202f}PM.png"),
+        common::png(2, 2, 3),
+    )
+    .unwrap();
     std::fs::write(
         pics.join("logo.svg"),
         "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n",
@@ -2579,6 +2591,14 @@ fn contract_vectors_of_the_images_in_a_terminal() {
         "terminal.openPath",
         open("~/pics/photo.heic"),
     );
+    let spaced = record(
+        &mut calls,
+        "terminal.openPath.image",
+        "terminal.openPath",
+        json!({"session": session, "text": "Screenshot 2023-03-10 at 7.05.12 PM.png", "action": "editor",
+               "base": "~/pics"}),
+    );
+    assert_eq!(spaced["result"]["opened"], "image", "{spaced}");
     let read = record(
         &mut calls,
         "terminal.readImage",

@@ -635,6 +635,7 @@ fn locate(
     call: &Call,
     session: &str,
     text: &str,
+    base: Option<&str>,
 ) -> Result<Result<Located, TerminalPathMissingReason>, ErrorBody> {
     let sup = &call.sup;
     if !links::text_allowed(text, sup.limits.max_terminal_path_chars) {
@@ -643,15 +644,72 @@ fn locate(
             "text is 1 to limits.maxTerminalPathChars characters, no control character",
         ));
     }
-    let folder = sup.terminals.folder_of(session).map_err(term_error)?;
+    if base.is_some_and(|b| !links::text_allowed(b, sup.limits.max_terminal_path_chars)) {
+        return Err(invalid_field(
+            "base",
+            "base is 1 to limits.maxTerminalPathChars characters, no control character",
+        ));
+    }
+    let session_folder = sup.terminals.folder_of(session).map_err(term_error)?;
     let Some(parsed) = links::parse_path_text(text) else {
         return Ok(Err(TerminalPathMissingReason::Missing));
     };
     let home = sup.terminals.home();
+    // A base stands for the session's folder: it changes only a relative text.
+    let folder = match base {
+        Some(b) => links::locate(b, &home, session_folder.as_deref()),
+        None => session_folder,
+    };
     let Some(given) = links::locate(&parsed.path, &home, folder.as_deref()) else {
         return Ok(Err(TerminalPathMissingReason::NoDirectory));
     };
-    Ok(on_disk(sup, given, parsed.line, parsed.column).ok_or(TerminalPathMissingReason::Missing))
+    if let Some(found) = on_disk(sup, given, parsed.line, parsed.column) {
+        return Ok(Ok(found));
+    }
+    // Not there as written, but written with a space: perhaps a name with another kind of space (U+202F before
+    // `PM`), or in another case, read as a plain space on the screen. The same walk as `terminal.findPath`, from
+    // the start of the text, on the session's thread; only a path that is the whole text counts.
+    let spaced = parsed.path.chars().any(char::is_whitespace)
+        && !parsed.path.starts_with(char::is_whitespace);
+    if !spaced {
+        return Ok(Err(TerminalPathMissingReason::Missing));
+    }
+    let chars: Vec<char> = parsed.path.chars().collect();
+    let kind = match links::form(&parsed.path) {
+        links::PathForm::Relative => StartKind::Line,
+        _ => StartKind::Root,
+    };
+    let job_sup = Arc::clone(sup);
+    let job = move || {
+        let starts = [find_path::Start { at: 0, kind }];
+        let ask = Ask {
+            text: &chars,
+            hover: 0,
+            starts: &starts,
+            bases: &[],
+            folder: folder.as_deref(),
+            home: &home,
+            views: &[ViewKind::Plain],
+        };
+        let (outcome, _) = find_path::find(
+            &ask,
+            &walk_limits(&job_sup),
+            &mut FsSource::new(job_sup.clock.clone()),
+        );
+        match outcome {
+            Outcome::Found(hit) if hit.start == 0 && hit.end == chars.len() => Some(hit.path),
+            _ => None,
+        }
+    };
+    let walked = sup
+        .path_workers
+        .submit(session, job)
+        .ok()
+        .and_then(|p| p.wait(&*sup.clock, sup.limits.terminal_path_ms + 5))
+        .flatten();
+    Ok(walked
+        .and_then(|path| on_disk(sup, path, parsed.line, parsed.column))
+        .ok_or(TerminalPathMissingReason::Missing))
 }
 
 /// A path joined to its folder, looked up: its canonical path, a file or a folder, its place among the projects.
@@ -703,7 +761,7 @@ fn project_place(sup: &Supervisor, canonical: &Path) -> Option<TerminalPathPlace
 /// where among the added projects. Never an absolute path. No journal line when it answers (there are many).
 pub fn resolve_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: TerminalResolvePathParams = params(raw)?;
-    let answer = match locate(call, &p.session, &p.text)? {
+    let answer = match locate(call, &p.session, &p.text, None)? {
         Ok(found) => TerminalPathResolved::Found(TerminalPathFound {
             found: true,
             kind: found.kind,
@@ -745,19 +803,24 @@ fn find_field(field: &str) -> ErrorBody {
     invalid_field(field, message)
 }
 
+/// The ceilings of a walk, from `limits.terminalPath*`.
+fn walk_limits(sup: &Supervisor) -> Limits {
+    let l = &sup.limits;
+    Limits {
+        readdirs: u32::try_from(l.terminal_path_readdirs).unwrap_or(u32::MAX),
+        dir_entries: usize::try_from(l.terminal_path_dir_entries).unwrap_or(usize::MAX),
+        stats: u32::try_from(l.terminal_path_stats).unwrap_or(u32::MAX),
+        ms: l.terminal_path_ms,
+    }
+}
+
 /// What the session's thread answers: the answer, and what the walk cost.
 type Walked = (TerminalPathFoundIn, Counts);
 
 /// The walk of `terminal.findPath` on the session's thread, and what it found looked up as `terminal.resolvePath`
 /// looks a path up.
 fn walk(sup: &Supervisor, ask: &Ask<'_>) -> Walked {
-    let l = &sup.limits;
-    let limits = Limits {
-        readdirs: u32::try_from(l.terminal_path_readdirs).unwrap_or(u32::MAX),
-        dir_entries: usize::try_from(l.terminal_path_dir_entries).unwrap_or(usize::MAX),
-        stats: u32::try_from(l.terminal_path_stats).unwrap_or(u32::MAX),
-        ms: l.terminal_path_ms,
-    };
+    let limits = walk_limits(sup);
     let mut source = FsSource::new(sup.clock.clone());
     let (outcome, counts) = find_path::find(ask, &limits, &mut source);
     let missing = |reason| {
@@ -1114,7 +1177,8 @@ pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: TerminalOpenPathParams =
         params_with_choices(raw, &[("action", &["editor", "reveal", "system"], false)])?;
     let sup = &call.sup;
-    let found = locate(call, &p.session, &p.text)?.map_err(|_| no_such_path())?;
+    let found =
+        locate(call, &p.session, &p.text, p.base.as_deref())?.map_err(|_| no_such_path())?;
     let in_project = found.place.is_some();
     let action = match (found.kind, p.action) {
         (TerminalPathKind::Folder, _) | (_, TerminalOpenAction::Reveal) => {

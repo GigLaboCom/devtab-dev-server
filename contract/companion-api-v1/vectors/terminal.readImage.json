@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 5,
+      "id": 6,
       "method": "terminal.readImage",
       "params": {
         "image": "i_<ID>"
@@ -9,7 +9,7 @@
       "type": "call"
     },
     "response": {
-      "id": 5,
+      "id": 6,
       "result": {
         "data": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAPklEQVR4AQEzAMz/AAAAB/8BAAf/AgAH/wMAB/8AAAEH/wEBB/8CAQf/AwEH/wAAAgf/AQIH/wICB/8DAgf/KbAMZxFSGHQAAAAASUVORK5CYII=",
         "mtimeMs": 1764806400000.0,
@@ -23,7 +23,7 @@
   },
   {
     "request": {
-      "id": 6,
+      "id": 7,
       "method": "terminal.readImage",
       "params": {
         "image": "i_aaaaaaaaaa"
@@ -35,13 +35,13 @@
         "code": "not-found",
         "message": "no such image for this page: open it again from the terminal"
       },
-      "id": 6,
+      "id": 7,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 7,
+      "id": 8,
       "method": "terminal.readImage",
       "params": {
         "image": "logo.png"
@@ -56,7 +56,7 @@
         },
         "message": "image is i_ and 10 base32 characters, as terminal.openPath gives it"
       },
-      "id": 7,
+      "id": 8,
       "type": "error"
     }
   }

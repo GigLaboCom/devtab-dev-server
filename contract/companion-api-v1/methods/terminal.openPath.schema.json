@@ -30,6 +30,13 @@
       "action": {
         "$ref": "#/$defs/TerminalOpenAction"
       },
+      "base": {
+        "description": "The folder a relative `text` is taken from instead of the session's: as a base of `terminal.findPath`\n(`bases[base]` of the question that found it), and under the same rules; it does not change an absolute or\n`~/…` text. A text with a space that is not there as written is looked for as `terminal.findPath` looks\n(any kind of space, the volume's case), the whole text one path.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "session": {
         "type": "string"
       },

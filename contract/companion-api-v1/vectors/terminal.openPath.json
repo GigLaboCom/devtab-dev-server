@@ -99,5 +99,25 @@
       "id": 9,
       "type": "error"
     }
+  },
+  {
+    "request": {
+      "id": 13,
+      "method": "terminal.openPath",
+      "params": {
+        "action": "reveal",
+        "base": "~/notes",
+        "session": "t_<ID>",
+        "text": "report.pdf"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 13,
+      "result": {
+        "opened": "reveal"
+      },
+      "type": "result"
+    }
   }
 ]

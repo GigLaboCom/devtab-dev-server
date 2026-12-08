@@ -3327,6 +3327,12 @@ pub struct TerminalOpenPathParams {
     #[schemars(length(min = 1))]
     pub text: String,
     pub action: TerminalOpenAction,
+    /// The folder a relative `text` is taken from instead of the session's: as a base of `terminal.findPath`
+    /// (`bases[base]` of the question that found it), and under the same rules; it does not change an absolute or
+    /// `~/…` text. A text with a space that is not there as written is looked for as `terminal.findPath` looks
+    /// (any kind of space, the volume's case), the whole text one path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// `terminal.openPath`: what was done.

@@ -41,5 +41,26 @@
       "id": 4,
       "type": "error"
     }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "terminal.openPath",
+      "params": {
+        "action": "editor",
+        "base": "~/pics",
+        "session": "t_<ID>",
+        "text": "Screenshot 2023-03-10 at 7.05.12 PM.png"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "image": "i_<ID>",
+        "opened": "image"
+      },
+      "type": "result"
+    }
   }
 ]
