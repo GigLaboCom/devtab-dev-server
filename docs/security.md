@@ -695,6 +695,24 @@ its own on top of the terminal's budget. The journal has a line for each opening
 or a folder, whether it is in a project, and the project's id) and for an address its scheme only — never a path, an
 address or a host; a successful `terminal.resolvePath` leaves no line.
 
+**Paths with spaces in the output.** At `allow` the page may also ask where a path with spaces under the pointer
+ends (`terminal.findPath`, scope `terminal-input`, never at `watch`): it sends the text, where a path may start in it
+and up to four folders a bare name may be in. To answer, **the companion may read the names in a folder to match a
+path the page read on screen; names never leave the companion** — read-only, never a write, never a file's content
+(but the first bytes of an image it may open, as for `terminal.resolvePath`). The answer is offsets into the text the
+page sent, a file or a folder, the line and column, the added project and the path inside it, which base it was found
+in and how the text was read — never a name read in a folder and never an absolute path. The walk
+(`crates/devtabd/src/terminal/find_path.rs`) reads a folder only where a space comes before the next `/`, at most 16
+folders and 4 096 names in each per call; a bigger folder, or one on a network or removable volume (or one whose
+volume the system cannot tell), is not read: the text up to each end after the pointer is looked up instead, at most
+64 lookups. It runs on one thread per session (`terminal/path_worker.rs`) and the call waits for it at most 30 ms:
+past 25 ms of its own, or while the session's thread is still on its previous question (a disk that hangs), the
+answer is `too-slow` at once — no queue, no second thread. Each call takes one unit of the terminal's budget and one
+of the 20 a second it shares with `terminal.resolvePath`. Beyond `terminal.resolvePath`, a name may match without
+case on a volume without case and with any kind of space (U+202F, U+00A0): less than `ls` in the session's shell. An
+answer leaves no line in the journal; `too-slow` leaves one with the session, why, the numbers of starts and bases,
+the folders read, the lookups and the time — never the text, a base or a path.
+
 **Images in the output.** At `allow` the page may also read the bytes of an image it opened from the terminal, up to
 5 MiB, read-only — no more than `cat` in its shell; never at `watch` (`terminal.readImage`, scope `terminal-input`).
 An image is a file whose first 64 bytes are PNG, JPEG, GIF, WebP, AVIF, BMP or ICO
@@ -906,7 +924,9 @@ registrations with Launch Services.
   every session and its last 4 MiB, and opens http(s) addresses in the system's browser (below). The companion builds
   no protection beyond the position, the check of the peer and the journal: the position is the permission, and the
   page may set it.
-- At `allow`, a compromised page can learn whether any path exists (`terminal.resolvePath`, 20 a second), open any
+- At `allow`, a compromised page can learn whether any path exists (`terminal.resolvePath` and `terminal.findPath`,
+  20 a second together; `terminal.findPath` tells which of the pieces of one text it sent is there, matched in names
+  the companion read), open any
   file that is not a secret place or a file that runs by itself read-only, show any folder in the file manager, hand
   any such file — a script with its executable bit, a program — to the system's default program for its type, which
   may run it, and read the bytes of any such file whose first bytes are an image, up to 5 MiB. All of it is less than the shell it has at `allow`; nothing of it is possible at `watch` or `off`.

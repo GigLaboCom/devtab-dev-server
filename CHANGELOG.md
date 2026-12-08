@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- API (additive, announced in `welcome.methods`): `terminal.findPath` finds where a path with spaces under the
+  pointer ends by reading the names in folders (read-only, never told); limits `maxTerminalPathStarts`,
+  `maxTerminalPathBases`, `terminalPathReaddirs`, `terminalPathDirEntries`, `terminalPathStats`, `terminalPathMs`;
+  `terminal.openPath.base`, and a name with another kind of space (U+202F) opens from a plain space.
 - The read-only companion: the supervisor `devtabd`, the Native Messaging relay `devtab-host`, the command line
   `devtab` (`init`, `add`, `remove`, `list`, `status`, `doctor`, `journal`, `install-host`, `start`, `stop`, `about`,
   `completions`), API version 1 with the read methods, pinned `openidea-server` 0.1.44.

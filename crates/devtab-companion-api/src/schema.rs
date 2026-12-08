@@ -1898,6 +1898,7 @@ fn terminal_section(s: &mut String) {
          apart from the reads.\n\n",
     );
     terminal_kept_told_and_opened(s);
+    terminal_paths_with_spaces(s);
 }
 
 /// The part of the terminal's section of `docs/api.md` after its sessions and streams: sessions without a view, the
@@ -2040,6 +2041,37 @@ fn reference_tables(s: &mut String) {
             c.description()
         );
     }
+}
+
+/// The paragraph of `docs/api.md` on `terminal.findPath` and `terminal.openPath`'s base, after the terminal's
+/// section.
+fn terminal_paths_with_spaces(s: &mut String) {
+    s.push_str(
+        "**Paths with spaces in the output.** At `allow` the page may ask where a path with spaces under the pointer \
+         ends: `terminal.findPath` takes the text (as `terminal.resolvePath`'s), `hover` (a character of it that is not \
+         white space), 1 to `limits.maxTerminalPathStarts` starts at or before `hover` (`root`, `quoted`, `line`, \
+         `word`, `style`; a relative path from a `root` start is taken from the session's folder only, from any other \
+         from the session's folder and then each base), 0 to `limits.maxTerminalPathBases` bases (as \
+         `terminal.resolvePath`'s text; one that is not a folder finds nothing) and the views to try (`plain`, \
+         `unescaped` for a shell's `\\ `, `percent` for a `file://` address); offsets count Unicode scalar values. The \
+         companion walks the folders from each start, reading the names in a folder only where a space comes before the \
+         next `/` and comparing them with the text in NFD, any white space equal to any other, without case where the \
+         volume has none: at most `limits.terminalPathReaddirs` folders and `limits.terminalPathDirEntries` names in \
+         each (a bigger folder, or one on a network or removable volume, is looked up by the text up to each end \
+         instead, at most `limits.terminalPathStats` lookups), within `limits.terminalPathMs`. The first path there in \
+         the order of views, then starts, then the session's folder and the bases, the longest of its start, comes back \
+         as `start` and `end` in the text (its line suffix and trailing punctuation left out, escapes in it included), \
+         `kind`, `image`, `line`, `column`, `place` as `terminal.resolvePath`'s, `base` (its place in `bases`, or null) \
+         and `view` — never a name read in a folder, never an absolute path. Else `missing`, `no-directory` (relative \
+         starts only and no folder to take them from) or `too-slow` (the time ran out, or the session's previous \
+         question is still being answered: never queued). It counts one unit of the terminal's budget and one of \
+         `limits.terminalResolvesPerSecond`, shared with `terminal.resolvePath`; an answer leaves no journal line, \
+         `too-slow` one with counts only. To open what it found, the page sends `terminal.openPath` the found text \
+         (with its suffix; escapes and `%XX` taken out) and `base` (the base it was found in): a relative text is \
+         resolved from that base instead of the session's folder, and a text with a space that is not there as \
+         written is looked for by the same walk, the whole text one path (a name with U+202F opens from a plain \
+         space).\n\n",
+    );
 }
 
 #[cfg(test)]
