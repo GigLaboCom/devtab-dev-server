@@ -16,6 +16,7 @@
 
 pub mod attach;
 pub mod coalesce;
+pub mod find_path;
 pub mod image;
 pub mod images;
 pub mod notice;
@@ -31,6 +32,8 @@ pub mod switch;
 pub mod lease;
 pub mod lost;
 
+#[cfg(test)]
+mod find_path_tests;
 #[cfg(test)]
 mod real_tests;
 #[cfg(test)]
