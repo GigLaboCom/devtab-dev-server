@@ -31,8 +31,9 @@ use crate::methods::{
     TerminalState, TreeList, UndoParams, UndoneCommit, Written,
 };
 use crate::methods::{
-    TerminalAddressOpened, TerminalImage, TerminalOpenAddressParams, TerminalOpenPathParams,
-    TerminalPathOpened, TerminalPathResolved, TerminalReadImageParams, TerminalResolvePathParams,
+    TerminalAddressOpened, TerminalFindPathParams, TerminalImage, TerminalOpenAddressParams,
+    TerminalOpenPathParams, TerminalPathFoundIn, TerminalPathOpened, TerminalPathResolved,
+    TerminalReadImageParams, TerminalResolvePathParams,
 };
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
@@ -880,6 +881,17 @@ pub const METHODS: &[MethodInfo] = &[
                   session's program in front is.",
         params: || schema_for!(TerminalResolvePathParams),
         result: || schema_for!(TerminalPathResolved),
+        stream: None,
+    },
+    MethodInfo {
+        name: "terminal.findPath",
+        scope: Scope::TerminalInput,
+        summary: "Finds the path with spaces under the pointer in a session's output: the companion walks the folders \
+                  from each start the page sent and compares the names in them with the text, read-only; the longest \
+                  path that is there and covers the pointer, as offsets into the text — never a name or an absolute \
+                  path.",
+        params: || schema_for!(TerminalFindPathParams),
+        result: || schema_for!(TerminalPathFoundIn),
         stream: None,
     },
     MethodInfo {

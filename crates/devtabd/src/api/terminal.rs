@@ -15,11 +15,13 @@ use super::{Call, invalid_field, params, to_value};
 use crate::open_files::{Counted, FileEntry, Target, read_text_bytes};
 use crate::policy::paths::{self, not_found};
 use crate::policy::places::{self, Decision, Entry, Facts, Place};
-use crate::state::lock;
+use crate::state::{Supervisor, lock};
 use crate::sys::Unavailable;
+use crate::terminal::find_path::{self, Ask, Counts, Limits, Outcome, StartKind, ViewKind};
 use crate::terminal::image::{self, ImageKind, Sniffed};
 use crate::terminal::images;
 use crate::terminal::notice::{self, NoticeEvent};
+use crate::terminal::path_worker::{Busy, FsSource};
 use crate::terminal::paths as links;
 use crate::terminal::pty::PtyStage;
 use crate::terminal::shell::Background;
@@ -31,19 +33,21 @@ use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{
     AttachEndReason, Empty, FileMode, NoParams, NoticeKind, OpenedVia, SessionOrigin, SessionState,
     TerminalAckParams, TerminalAddressOpened, TerminalAttachEnd, TerminalAttachParams,
-    TerminalAttachPart, TerminalBackground, TerminalEndParams, TerminalImage, TerminalImageType,
+    TerminalAttachPart, TerminalBackground, TerminalEndParams, TerminalFindPathMissing,
+    TerminalFindPathMissingReason, TerminalFindPathParams, TerminalImage, TerminalImageType,
     TerminalInputParams, TerminalNotified, TerminalNotifyParams, TerminalOpenAction,
     TerminalOpenAddressParams, TerminalOpenParams, TerminalOpenPathParams, TerminalOpened,
-    TerminalPathFound, TerminalPathKind, TerminalPathMissing, TerminalPathMissingReason,
-    TerminalPathOpened, TerminalPathPlace, TerminalPathResolved, TerminalPositionSet,
+    TerminalPathFound, TerminalPathFoundIn, TerminalPathKind, TerminalPathMissing,
+    TerminalPathMissingReason, TerminalPathOpened, TerminalPathPlace, TerminalPathResolved,
+    TerminalPathSpan, TerminalPathStartKind, TerminalPathView, TerminalPositionSet,
     TerminalReadImageParams, TerminalResizeParams, TerminalResized, TerminalResolvePathParams,
     TerminalSession, TerminalSessionEnded, TerminalSetPositionParams, TerminalStart, TerminalState,
 };
 use serde_json::{Value, json};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 
 /// The one translation of the sessions' errors into the contract's.
 pub fn term_error(e: TermError) -> ErrorBody {
@@ -647,31 +651,39 @@ fn locate(
     let Some(given) = links::locate(&parsed.path, &home, folder.as_deref()) else {
         return Ok(Err(TerminalPathMissingReason::NoDirectory));
     };
-    let Ok(canonical) = devtab_companion_api::platform::canonicalize(&given) else {
-        return Ok(Err(TerminalPathMissingReason::Missing));
-    };
+    Ok(on_disk(sup, given, parsed.line, parsed.column).ok_or(TerminalPathMissingReason::Missing))
+}
+
+/// A path joined to its folder, looked up: its canonical path, a file or a folder, its place among the projects.
+/// `None` when it is not there, or is a device, a socket or a pipe (none of these is opened or shown).
+fn on_disk(
+    sup: &Supervisor,
+    given: PathBuf,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> Option<Located> {
+    let canonical = devtab_companion_api::platform::canonicalize(&given).ok()?;
     let kind = match std::fs::symlink_metadata(&canonical) {
         Ok(m) if m.is_file() => TerminalPathKind::File,
         Ok(m) if m.is_dir() => TerminalPathKind::Folder,
-        // A device, a socket, a pipe: none of these is opened or shown.
-        _ => return Ok(Err(TerminalPathMissingReason::Missing)),
+        _ => return None,
     };
-    let place = project_place(call, &canonical);
-    Ok(Ok(Located {
+    let place = project_place(sup, &canonical);
+    Some(Located {
         given,
         canonical,
         kind,
-        line: parsed.line,
-        column: parsed.column,
+        line,
+        column,
         place,
-    }))
+    })
 }
 
 /// The added project whose root holds `canonical` (the deepest one) and the path inside it, by the companion's
 /// path rules: nothing inside `.git`, nothing not written in UTF-8.
-fn project_place(call: &Call, canonical: &Path) -> Option<TerminalPathPlace> {
+fn project_place(sup: &Supervisor, canonical: &Path) -> Option<TerminalPathPlace> {
     let (project, root) = {
-        let config = lock(&call.sup.config);
+        let config = lock(&sup.config);
         config
             .projects
             .iter()
@@ -695,10 +707,7 @@ pub fn resolve_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         Ok(found) => TerminalPathResolved::Found(TerminalPathFound {
             found: true,
             kind: found.kind,
-            image: (found.kind == TerminalPathKind::File
-                && may_open(call, &found)
-                && matches!(sniff_head(&found.canonical), Sniffed::Image(_)))
-            .then_some(true),
+            image: shows_image(&call.sup, &found),
             line: found.line,
             column: found.column,
             place: found.place,
@@ -709,6 +718,202 @@ pub fn resolve_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         }),
     };
     call.journal_skip();
+    to_value(&answer)
+}
+
+/// `image: true` of an answer: a file the page may open whose first bytes are an image it shows.
+fn shows_image(sup: &Supervisor, found: &Located) -> Option<bool> {
+    (found.kind == TerminalPathKind::File
+        && may_open(sup, found)
+        && matches!(sniff_head(&found.canonical), Sniffed::Image(_)))
+    .then_some(true)
+}
+
+/// A field of `terminal.findPath` out of its rules.
+fn find_field(field: &str) -> ErrorBody {
+    let message = match field {
+        "hover" => "hover is a character of text that is not white space",
+        "starts" => {
+            "starts are 1 to limits.maxTerminalPathStarts, each at or before hover, no two of one kind at one place"
+        }
+        "bases" => {
+            "bases are 0 to limits.maxTerminalPathBases texts of 1 to limits.maxTerminalPathChars characters, no \
+             control character"
+        }
+        _ => "views are not empty and have no repeats",
+    };
+    invalid_field(field, message)
+}
+
+/// What the session's thread answers: the answer, and what the walk cost.
+type Walked = (TerminalPathFoundIn, Counts);
+
+/// The walk of `terminal.findPath` on the session's thread, and what it found looked up as `terminal.resolvePath`
+/// looks a path up.
+fn walk(sup: &Supervisor, ask: &Ask<'_>) -> Walked {
+    let l = &sup.limits;
+    let limits = Limits {
+        readdirs: u32::try_from(l.terminal_path_readdirs).unwrap_or(u32::MAX),
+        dir_entries: usize::try_from(l.terminal_path_dir_entries).unwrap_or(usize::MAX),
+        stats: u32::try_from(l.terminal_path_stats).unwrap_or(u32::MAX),
+        ms: l.terminal_path_ms,
+    };
+    let mut source = FsSource::new(sup.clock.clone());
+    let (outcome, counts) = find_path::find(ask, &limits, &mut source);
+    let missing = |reason| {
+        TerminalPathFoundIn::Missing(TerminalFindPathMissing {
+            found: false,
+            reason,
+        })
+    };
+    let answer = match outcome {
+        Outcome::Found(hit) => match on_disk(sup, hit.path, hit.line, hit.column) {
+            Some(found) => TerminalPathFoundIn::Found(TerminalPathSpan {
+                found: true,
+                start: u32::try_from(hit.start).unwrap_or(u32::MAX),
+                end: u32::try_from(hit.end).unwrap_or(u32::MAX),
+                kind: found.kind,
+                image: shows_image(sup, &found),
+                line: found.line,
+                column: found.column,
+                place: found.place,
+                base: hit.base.and_then(|b| u32::try_from(b).ok()),
+                view: match hit.view {
+                    ViewKind::Plain => TerminalPathView::Plain,
+                    ViewKind::Unescaped => TerminalPathView::Unescaped,
+                    ViewKind::Percent => TerminalPathView::Percent,
+                },
+            }),
+            None => missing(TerminalFindPathMissingReason::Missing),
+        },
+        Outcome::Missing => missing(TerminalFindPathMissingReason::Missing),
+        Outcome::NoDirectory => missing(TerminalFindPathMissingReason::NoDirectory),
+        Outcome::TooSlow => missing(TerminalFindPathMissingReason::TooSlow),
+    };
+    (answer, counts)
+}
+
+/// `terminal.findPath`: where the path with spaces under the pointer ends. The companion walks the folders from
+/// each start on the session's own thread (`terminal::path_worker`), reading the names in them to compare with the
+/// text (`terminal::find_path`), and answers offsets into the text — never a name it read, never an absolute path.
+/// No journal line when it answers but `too-slow`, whose line has counts only: never the text, a base or a path.
+#[allow(clippy::too_many_lines)] // the checks of the question, in their order, then the walk
+pub fn find_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: TerminalFindPathParams = params(raw)?;
+    let sup = &call.sup;
+    let l = &sup.limits;
+    if !links::text_allowed(&p.text, l.max_terminal_path_chars) {
+        return Err(invalid_field(
+            "text",
+            "text is 1 to limits.maxTerminalPathChars characters, no control character",
+        ));
+    }
+    let text: Vec<char> = p.text.chars().collect();
+    let hover = usize::try_from(p.hover)
+        .ok()
+        .filter(|&h| h < text.len() && !text[h].is_whitespace())
+        .ok_or_else(|| find_field("hover"))?;
+    let mut starts = Vec::with_capacity(p.starts.len());
+    for s in &p.starts {
+        let at = usize::try_from(s.at).unwrap_or(usize::MAX);
+        let kind = match s.kind {
+            TerminalPathStartKind::Root => StartKind::Root,
+            TerminalPathStartKind::Quoted => StartKind::Quoted,
+            TerminalPathStartKind::Line => StartKind::Line,
+            TerminalPathStartKind::Word => StartKind::Word,
+            TerminalPathStartKind::Style => StartKind::Style,
+        };
+        let start = find_path::Start { at, kind };
+        if at > hover || starts.contains(&start) {
+            return Err(find_field("starts"));
+        }
+        starts.push(start);
+    }
+    if starts.is_empty() || starts.len() as u64 > l.max_terminal_path_starts {
+        return Err(find_field("starts"));
+    }
+    if p.bases.len() as u64 > l.max_terminal_path_bases
+        || !p
+            .bases
+            .iter()
+            .all(|b| links::text_allowed(b, l.max_terminal_path_chars))
+    {
+        return Err(find_field("bases"));
+    }
+    let mut views = Vec::with_capacity(p.views.len());
+    for v in &p.views {
+        let v = match v {
+            TerminalPathView::Plain => ViewKind::Plain,
+            TerminalPathView::Unescaped => ViewKind::Unescaped,
+            TerminalPathView::Percent => ViewKind::Percent,
+        };
+        if views.contains(&v) {
+            return Err(find_field("views"));
+        }
+        views.push(v);
+    }
+    if views.is_empty() {
+        return Err(find_field("views"));
+    }
+    let folder = sup.terminals.folder_of(&p.session).map_err(term_error)?;
+    let home = sup.terminals.home();
+    // A base that names no folder finds nothing in the walk: left out without a word.
+    let bases: Vec<(usize, PathBuf)> = p
+        .bases
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| links::locate(b, &home, folder.as_deref()).map(|at| (i, at)))
+        .collect();
+    sup.path_workers
+        .retain(|session| sup.terminals.line_of(session).is_some());
+    let (n_starts, n_bases) = (starts.len(), p.bases.len());
+    let job_sup = Arc::clone(sup);
+    let job = move || {
+        let ask = Ask {
+            text: &text,
+            hover,
+            starts: &starts,
+            bases: &bases,
+            folder: folder.as_deref(),
+            home: &home,
+            views: &views,
+        };
+        walk(&job_sup, &ask)
+    };
+    let began = sup.clock.now_ms();
+    let (answer, counts, why) = match sup.path_workers.submit(&p.session, job) {
+        Err(Busy) => (None, None, "busy"),
+        // The walk keeps to the time itself; a little more for the looking up of what it found.
+        Ok(pending) => match pending.wait(&*sup.clock, l.terminal_path_ms + 5) {
+            Some((answer, counts)) => (Some(answer), Some(counts), "time"),
+            None => (None, None, "time"),
+        },
+    };
+    let answer = answer.unwrap_or(TerminalPathFoundIn::Missing(TerminalFindPathMissing {
+        found: false,
+        reason: TerminalFindPathMissingReason::TooSlow,
+    }));
+    match &answer {
+        TerminalPathFoundIn::Missing(TerminalFindPathMissing {
+            reason: TerminalFindPathMissingReason::TooSlow,
+            ..
+        }) => {
+            let mut detail = json!({
+                "session": p.session,
+                "reason": "too-slow",
+                "why": why,
+                "starts": n_starts,
+                "bases": n_bases,
+                "ms": sup.clock.now_ms().saturating_sub(began),
+            });
+            if let Some(c) = counts {
+                detail["readdirs"] = json!(c.readdirs);
+                detail["stats"] = json!(c.stats);
+            }
+            call.journal_detail(detail);
+        }
+        _ => call.journal_skip(),
+    }
     to_value(&answer)
 }
 
@@ -750,14 +955,14 @@ fn unavailable(code: ErrorCode, why: Unavailable) -> ErrorBody {
 
 /// The mode a file outside the added projects (or inside a project's `.git`) opens in by the rules of links, given
 /// as the text named it and canonical; `None` for a secret place or a file that runs by itself, never opened that way.
-fn link_mode(call: &Call, canonical: &Path, given: &Path) -> Option<FileMode> {
+fn link_mode(sup: &Supervisor, canonical: &Path, given: &Path) -> Option<FileMode> {
     let any = Facts {
         local: true,
         utf8: true,
         writable: true,
         requested_read: false,
     };
-    let place = call.sup.place_for_page(canonical, given);
+    let place = sup.place_for_page(canonical, given);
     match places::decide(Entry::Link, place, FileMode::Edit, &any) {
         Decision::Open { mode, .. } => Some(mode),
         Decision::Refused => None,
@@ -766,8 +971,8 @@ fn link_mode(call: &Call, canonical: &Path, given: &Path) -> Option<FileMode> {
 
 /// Whether an `editor` click may open the file for the page: any file of an added project, another by the rules of
 /// links. The companion reads nothing of a file it would not open (not even the first bytes of an image).
-fn may_open(call: &Call, found: &Located) -> bool {
-    found.place.is_some() || link_mode(call, &found.canonical, &found.given).is_some()
+fn may_open(sup: &Supervisor, found: &Located) -> bool {
+    found.place.is_some() || link_mode(sup, &found.canonical, &found.given).is_some()
 }
 
 /// The type of a file from its first bytes (`terminal::image`), read without following a symlink in its last name;
@@ -803,7 +1008,7 @@ fn unsupported_image(format: &'static str) -> ErrorBody {
 /// `limits.maxTerminalImageBytes` `too-large`, a file not opened that way `not-found` — nothing is kept for any.
 fn editor_image(call: &Call, found: &Located) -> Result<Option<String>, ErrorBody> {
     let sup = &call.sup;
-    if !may_open(call, found) {
+    if !may_open(&call.sup, found) {
         return Err(no_such_path());
     }
     match sniff_head(&found.canonical) {
@@ -847,7 +1052,7 @@ fn outside_target<'a>(
     found: &Located,
 ) -> Result<Box<dyn FnOnce() -> Result<Target, ErrorBody> + 'a>, ErrorBody> {
     let sup = &call.sup;
-    let mode = link_mode(call, &found.canonical, &found.given).ok_or_else(no_such_path)?;
+    let mode = link_mode(&call.sup, &found.canonical, &found.given).ok_or_else(no_such_path)?;
     sup.prune_open_files();
     if let Some(entry) = sup.open_files.at(&found.canonical) {
         return Ok(Box::new(move || Ok(Target::File(entry.id))));
@@ -1032,8 +1237,8 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .ok()
         .filter(|c| *c == open.canonical)
         .ok_or_else(no_such_path)?;
-    let place = project_place(call, &canonical);
-    if place.is_none() && link_mode(call, &canonical, &open.given).is_none() {
+    let place = project_place(&call.sup, &canonical);
+    if place.is_none() && link_mode(&call.sup, &canonical, &open.given).is_none() {
         return Err(no_such_path());
     }
     let limit = sup.limits.max_terminal_image_bytes;

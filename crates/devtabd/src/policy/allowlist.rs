@@ -664,6 +664,14 @@ pub const METHODS: &[MethodRule] = &[
         &[],
         terminal::resolve_path,
     ),
+    // The page's question where a path with spaces under the pointer ends: the companion reads the names in
+    // folders to answer it, never tells one.
+    row(
+        "terminal.findPath",
+        Scope::TerminalInput,
+        &[],
+        terminal::find_path,
+    ),
     row(
         "terminal.openPath",
         Scope::TerminalInput,
@@ -737,6 +745,7 @@ pub const TERMINAL: &[&str] = &[
     "terminal.notify",
     "terminal.end",
     "terminal.resolvePath",
+    "terminal.findPath",
     "terminal.openPath",
     "terminal.openAddress",
     "terminal.readImage",
@@ -748,8 +757,9 @@ pub fn terminal_budget(name: &str) -> bool {
 }
 
 /// The methods counted against `limits.terminalResolvesPerSecond` as well, on top of the terminal's budget: the
-/// page asks whether a path is there while the pointer rests on it with the modifier held.
-pub const RESOLVES: &[&str] = &["terminal.resolvePath"];
+/// page asks whether a path is there (or where one with spaces ends) while the pointer rests on it with the
+/// modifier held. One unit each per call.
+pub const RESOLVES: &[&str] = &["terminal.resolvePath", "terminal.findPath"];
 
 /// Whether a method takes a token of the resolves' budget too.
 pub fn resolve_budget(name: &str) -> bool {
@@ -1121,16 +1131,17 @@ mod tests {
             "terminal.resize",
             "terminal.end",
             "terminal.resolvePath",
+            "terminal.findPath",
             "terminal.openPath",
             "terminal.readImage",
         ] {
             assert_eq!(scope(name), Scope::TerminalInput, "{name}");
         }
-        // Only the question whether a path is there has a budget of its own besides.
+        // Only the questions about a path have a budget of their own besides.
         for r in METHODS {
             assert_eq!(
                 resolve_budget(r.name),
-                r.name == "terminal.resolvePath",
+                matches!(r.name, "terminal.resolvePath" | "terminal.findPath"),
                 "{}",
                 r.name
             );

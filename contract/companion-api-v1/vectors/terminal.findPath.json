@@ -1,0 +1,360 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [],
+        "hover": 44,
+        "session": "t_<ID>",
+        "starts": [
+          {
+            "at": 0,
+            "kind": "root"
+          }
+        ],
+        "text": "~/Desktop/screens/Screenshot 2023-03-03 at 19.29.00.png",
+        "views": [
+          "plain"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "base": null,
+        "column": null,
+        "end": 55,
+        "found": true,
+        "image": true,
+        "kind": "file",
+        "line": null,
+        "place": null,
+        "start": 0,
+        "view": "plain"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [],
+        "hover": 44,
+        "session": "t_<ID>",
+        "starts": [
+          {
+            "at": 14,
+            "kind": "root"
+          }
+        ],
+        "text": "I saved it to ~/Desktop/screens/Screenshot 2023-03-03 at 19.29.00.png, then resized it.",
+        "views": [
+          "plain"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "base": null,
+        "column": null,
+        "end": 69,
+        "found": true,
+        "image": true,
+        "kind": "file",
+        "line": null,
+        "place": null,
+        "start": 14,
+        "view": "plain"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [],
+        "hover": 13,
+        "session": "t_<ID>",
+        "starts": [
+          {
+            "at": 4,
+            "kind": "root"
+          }
+        ],
+        "text": "See ~/decoy/report final.pdf for details.",
+        "views": [
+          "plain"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "base": null,
+        "column": null,
+        "end": 28,
+        "found": true,
+        "kind": "file",
+        "line": null,
+        "place": null,
+        "start": 4,
+        "view": "plain"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [],
+        "hover": 50,
+        "session": "t_<ID>",
+        "starts": [
+          {
+            "at": 6,
+            "kind": "root"
+          }
+        ],
+        "text": "Found ~/Desktop/screens/Screenshot 2023-03-10 at 7.05.12 PM.png too.",
+        "views": [
+          "plain"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "base": null,
+        "column": null,
+        "end": 63,
+        "found": true,
+        "image": true,
+        "kind": "file",
+        "line": null,
+        "place": null,
+        "start": 6,
+        "view": "plain"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [],
+        "hover": 47,
+        "session": "t_<ID>",
+        "starts": [
+          {
+            "at": 0,
+            "kind": "root"
+          }
+        ],
+        "text": "~/Desktop/screens/Screenshot\\ 2023-03-03\\ at\\ 19.29.00.png",
+        "views": [
+          "plain",
+          "unescaped"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "base": null,
+        "column": null,
+        "end": 58,
+        "found": true,
+        "image": true,
+        "kind": "file",
+        "line": null,
+        "place": null,
+        "start": 0,
+        "view": "unescaped"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 6,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [
+          "~/Desktop/screens"
+        ],
+        "hover": 31,
+        "session": "t_<ID>",
+        "starts": [
+          {
+            "at": 5,
+            "kind": "line"
+          }
+        ],
+        "text": "  ⎿  Screenshot 2023-03-03 at 19.29.00.png",
+        "views": [
+          "plain"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 6,
+      "result": {
+        "base": 0,
+        "column": null,
+        "end": 42,
+        "found": true,
+        "image": true,
+        "kind": "file",
+        "line": null,
+        "place": null,
+        "start": 5,
+        "view": "plain"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 7,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [],
+        "hover": 30,
+        "session": "t_<ID>",
+        "starts": [
+          {
+            "at": 7,
+            "kind": "root"
+          }
+        ],
+        "text": "error: ~/notes/My Notes/todo list.md:12:3: bad",
+        "views": [
+          "plain"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 7,
+      "result": {
+        "base": null,
+        "column": 3,
+        "end": 36,
+        "found": true,
+        "kind": "file",
+        "line": 12,
+        "place": null,
+        "start": 7,
+        "view": "plain"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 8,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [],
+        "hover": 47,
+        "session": "t_<ID>",
+        "starts": [
+          {
+            "at": 3,
+            "kind": "root"
+          }
+        ],
+        "text": "5. ~/Desktop/screens/Screenshot 2024-01-01 at 10.00.00.png",
+        "views": [
+          "plain"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 8,
+      "result": {
+        "found": false,
+        "reason": "missing"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 9,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [],
+        "hover": 44,
+        "session": "t_<ID>",
+        "starts": [],
+        "text": "~/Desktop/screens/Screenshot 2023-03-03 at 19.29.00.png",
+        "views": [
+          "plain"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "starts"
+        },
+        "message": "starts are 1 to limits.maxTerminalPathStarts, each at or before hover, no two of one kind at one place"
+      },
+      "id": 9,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 10,
+      "method": "terminal.findPath",
+      "params": {
+        "bases": [],
+        "hover": 200,
+        "session": "t_<ID>",
+        "starts": [
+          {
+            "at": 0,
+            "kind": "root"
+          }
+        ],
+        "text": "~/Desktop/screens/Screenshot 2023-03-03 at 19.29.00.png",
+        "views": [
+          "plain"
+        ]
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "hover"
+        },
+        "message": "hover is a character of text that is not white space"
+      },
+      "id": 10,
+      "type": "error"
+    }
+  }
+]

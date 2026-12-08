@@ -63,7 +63,7 @@ pub struct Supervisor {
     pub writes: RateLimiter,
     /// The terminal's methods (`terminal.*`), apart from the reads (`limits.terminalCallsPerSecond`).
     pub terminal_calls: RateLimiter,
-    /// `terminal.resolvePath`, on top of the terminal's own budget (`limits.terminalResolvesPerSecond`).
+    /// `terminal.resolvePath` and `terminal.findPath`, on top of the terminal's own budget (`limits.terminalResolvesPerSecond`).
     pub terminal_resolves: RateLimiter,
     /// What a click in a terminal's output is handed to: the system's file manager, default browser and default
     /// program (`sys::SystemOpener`); a recording one in tests.
@@ -169,6 +169,8 @@ pub struct Supervisor {
     pub terminals: crate::terminal::Terminals,
     /// The images `terminal.openPath` opened for pages (`terminal.readImage`), until the companion restarts.
     pub terminal_images: crate::terminal::images::Images,
+    /// The threads that read the disk for `terminal.findPath`, one per session.
+    pub path_workers: crate::terminal::path_worker::PathWorkers,
     /// The terminal's system notifications (`terminal.notify`), waiting for the menu bar program.
     pub notices: crate::terminal::notice::Notices,
 }
@@ -210,6 +212,7 @@ fn browser_intake(layout: &Layout, config: &Config) -> devtab_log::browser::Inta
 }
 
 impl Supervisor {
+    #[allow(clippy::too_many_lines)] // every part of the supervisor, made in one place
     pub fn new(
         layout: Layout,
         config: Config,
@@ -233,6 +236,7 @@ impl Supervisor {
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone(), &limits, layout.shell()),
             terminal_images: crate::terminal::images::Images::default(),
+            path_workers: crate::terminal::path_worker::PathWorkers::default(),
             notices: crate::terminal::notice::Notices::system(clock.clone(), &limits),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
             terminal_resolves: RateLimiter::new(limits.terminal_resolves_per_second, clock.clone()),

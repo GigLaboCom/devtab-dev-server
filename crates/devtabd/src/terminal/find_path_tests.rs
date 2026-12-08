@@ -385,7 +385,7 @@ fn bare_allowed(start: Start, t: &[char], end: usize) -> bool {
 }
 
 /// The `cd` targets in up to 30 rows above: the bases of bare names.
-fn bases_of(lines: &[Vec<char>], row: usize, cwd: &Path) -> Vec<PathBuf> {
+fn bases_of(lines: &[Vec<char>], row: usize, cwd: &Path, home: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for r in (row.saturating_sub(30)..row).rev() {
         let l = &lines[r];
@@ -398,7 +398,7 @@ fn bases_of(lines: &[Vec<char>], row: usize, cwd: &Path) -> Vec<PathBuf> {
                 .take_while(|c| !is_space(**c) && !";&|)".contains(**c))
                 .collect();
             let at = if let Some(rest) = arg.strip_prefix("~/") {
-                Path::new(HOME).join(rest)
+                home.join(rest)
             } else if arg.starts_with('/') {
                 PathBuf::from(&arg)
             } else {
@@ -421,6 +421,7 @@ struct Asked {
     bases: Vec<(usize, PathBuf)>,
     views: Vec<ViewKind>,
     cwd: PathBuf,
+    home: PathBuf,
 }
 
 impl Asked {
@@ -431,15 +432,19 @@ impl Asked {
             starts: &self.starts,
             bases: &self.bases,
             folder: Some(&self.cwd),
-            home: Path::new(HOME),
+            home: &self.home,
             views: &self.views,
         }
     }
 }
 
 fn ask_of(c: &Case) -> Option<Asked> {
+    ask_in(c, Path::new(HOME))
+}
+
+/// The question of a case whose home folder is `home`.
+fn ask_in(c: &Case, home: &Path) -> Option<Asked> {
     let lines: Vec<Vec<char>> = c.lines.iter().map(|l| l.chars().collect()).collect();
-    let row = &lines[c.row];
     let at = c.lines[c.row].find(c.at).expect(c.id);
     let hover = c.lines[c.row][..at].chars().count() + 1;
     let (text, hover) = window(&lines, c.row, hover, c.width);
@@ -455,7 +460,6 @@ fn ask_of(c: &Case) -> Option<Asked> {
     if starts.is_empty() {
         return None;
     }
-    let _ = row;
     let mut views = vec![ViewKind::Plain];
     if text.contains(&'\\') {
         views.push(ViewKind::Unescaped);
@@ -465,7 +469,7 @@ fn ask_of(c: &Case) -> Option<Asked> {
         views.push(ViewKind::Percent);
     }
     let cwd = PathBuf::from(c.cwd);
-    let bases = bases_of(&lines, c.row, &cwd)
+    let bases = bases_of(&lines, c.row, &cwd, home)
         .into_iter()
         .enumerate()
         .collect();
@@ -476,6 +480,7 @@ fn ask_of(c: &Case) -> Option<Asked> {
         bases,
         views,
         cwd,
+        home: home.to_path_buf(),
     })
 }
 
@@ -1191,4 +1196,102 @@ fn suffixes_and_ends() {
     assert!(!ends_at(&t("a.png.x"), 5));
     assert!(ends_at(&t("a\u{202f}b"), 1));
     assert!(ends_at(&t("a'"), 1));
+}
+
+/// Times of `find` on the disk, printed for the record (`cargo test --release -p devtabd --lib find_path_on_disk --
+/// --ignored --nocapture`): the tree of the cases in a temporary folder, read through `FsSource`. Never a check of
+/// speed: it checks only that the cases find what they find in memory.
+#[test]
+#[ignore = "prints timings of the disk"]
+#[cfg(not(windows))]
+fn find_path_on_disk() {
+    use crate::terminal::path_worker::FsSource;
+    let dir = std::env::temp_dir().join(format!("devtab-find-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = dir.join("me");
+    // The tree of the cases, and a folder of 4 000 names (under the cap: read and compared).
+    let mut files = vec![
+        "Desktop/screens/Screenshot 2023-03-03 at 19.29.00.png".to_owned(),
+        "Desktop/screens/Screenshot 2023-03-09 at 22.33.59.png".to_owned(),
+        format!("Desktop/screens/Screenshot 2023-03-10 at 7.05.12{NNBSP}PM.png"),
+        "Screen Studio Projects/Demo 1.screenstudio/project.json".to_owned(),
+        "Movies/.keep".to_owned(),
+        "decoy/report".to_owned(),
+        "decoy/report final.pdf".to_owned(),
+        "a b.txt".to_owned(),
+        "c d.txt".to_owned(),
+        "proj/My Notes/todo list.md".to_owned(),
+        "proj/My Scripts/run job.py".to_owned(),
+        "proj/docs/User Guide.md".to_owned(),
+        "proj/src/main.rs".to_owned(),
+        "big/file 2999 final.txt".to_owned(),
+    ];
+    files.extend((0..5000).map(|i| format!("big/file {i:04}.txt")));
+    files.extend((0..4000).map(|i| format!("wide/name {i:04}.txt")));
+    for f in &files {
+        let path = home.join(f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"x").unwrap();
+    }
+    let home_text = home.to_string_lossy().into_owned();
+    let leak = |t: String| -> &'static str { Box::leak(t.into_boxed_str()) };
+    let clock: std::sync::Arc<dyn crate::clock::Clock> =
+        std::sync::Arc::new(crate::clock::SystemClock);
+    let limits = Limits {
+        ms: 10_000,
+        ..LIMITS
+    };
+    let time = |asked: &Asked, runs: usize| -> (Vec<u128>, Outcome) {
+        let mut times = Vec::with_capacity(runs);
+        let mut last = Outcome::Missing;
+        for _ in 0..runs {
+            let mut src = FsSource::new(clock.clone());
+            let t = std::time::Instant::now();
+            let (outcome, _) = find(&asked.ask(), &limits, &mut src);
+            times.push(t.elapsed().as_micros());
+            last = outcome;
+        }
+        (times, last)
+    };
+    let pct = |mut v: Vec<u128>| {
+        v.sort_unstable();
+        (v[v.len() / 2], v[v.len() * 95 / 100], v[v.len() - 1])
+    };
+    let mut all = Vec::new();
+    let mut found = 0;
+    for c in cases() {
+        let mut c = c;
+        c.lines = c
+            .lines
+            .iter()
+            .map(|l| l.replace(HOME, &home_text))
+            .collect();
+        c.cwd = leak(c.cwd.replace(HOME, &home_text));
+        let Some(asked) = ask_in(&c, &home) else {
+            continue;
+        };
+        let (times, outcome) = time(&asked, 200);
+        if matches!(outcome, Outcome::Found(_)) {
+            found += 1;
+        }
+        let (p50, p95, _) = pct(times.clone());
+        println!("{:26} p50 {p50:>6} µs  p95 {p95:>6} µs  {outcome:?}", c.id);
+        all.extend(times);
+    }
+    let (p50, p95, max) = pct(all);
+    println!(
+        "all cases: p50 {p50} µs, p95 {p95} µs, max {max} µs; found {found} of 30 with a path"
+    );
+    // A folder of 4 000 names, read and compared.
+    let text = format!("Wrote {home_text}/wide/name 3999.txt now");
+    let c = Case {
+        lines: vec![text],
+        ..case("wide", &[""], "3999", None, 3)
+    };
+    let asked = ask_in(&c, &home).unwrap();
+    let (times, outcome) = time(&asked, 200);
+    let (p50, p95, max) = pct(times);
+    println!("4 000 names read: p50 {p50} µs, p95 {p95} µs, max {max} µs  {outcome:?}");
+    assert_eq!(found, 30);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

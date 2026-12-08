@@ -20,6 +20,7 @@ pub mod find_path;
 pub mod image;
 pub mod images;
 pub mod notice;
+pub mod path_worker;
 pub mod paths;
 pub mod policy;
 pub mod pty;

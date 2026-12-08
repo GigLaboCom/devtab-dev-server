@@ -170,12 +170,26 @@ pub struct Limits {
     /// Calls of `terminal.*` per second, for the whole supervisor (`rate-limited` above it). Counted apart from
     /// `readsPerSecond`: acknowledgements and typing never eat the reads of projects.
     pub terminal_calls_per_second: u64,
-    /// Longest text of `terminal.resolvePath` and `terminal.openPath`, in characters (`invalid-params` above it): a
+    /// Longest text of `terminal.resolvePath`, `terminal.findPath` and `terminal.openPath` (and of each base), in characters (`invalid-params` above it): a
     /// longer text in a terminal's output is not a link.
     pub max_terminal_path_chars: u64,
-    /// Calls of `terminal.resolvePath` per second, for the whole supervisor (`rate-limited` above it). Counted on top
+    /// Calls of `terminal.resolvePath` and `terminal.findPath` per second, for the whole supervisor (`rate-limited` above it). Counted on top
     /// of `terminalCallsPerSecond`: the page asks only when the pointer rests on a path with the gesture's key held.
     pub terminal_resolves_per_second: u64,
+    /// Most starts of one `terminal.findPath` (`invalid-params` above it).
+    pub max_terminal_path_starts: u64,
+    /// Most bases of one `terminal.findPath` (`invalid-params` above it).
+    pub max_terminal_path_bases: u64,
+    /// Folders `terminal.findPath` reads at most in one call, to compare their names with the text; past them a
+    /// branch of the walk is given up.
+    pub terminal_path_readdirs: u64,
+    /// Names `terminal.findPath` reads at most in one folder: a bigger folder is not read, the text up to each end
+    /// after the pointer is looked up in it instead.
+    pub terminal_path_dir_entries: u64,
+    /// Lookups of a path `terminal.findPath` makes at most in one call.
+    pub terminal_path_stats: u64,
+    /// Milliseconds one `terminal.findPath` may take: past them it answers `too-slow`.
+    pub terminal_path_ms: u64,
     /// Longest address of `terminal.openAddress`, in characters (`invalid-params` above it).
     pub max_terminal_address_chars: u64,
     /// Largest image `terminal.openPath` opens for the page and `terminal.readImage` reads, in bytes (`too-large`
@@ -267,6 +281,12 @@ impl Default for Limits {
             terminal_calls_per_second: 2000,
             max_terminal_path_chars: 1024,
             terminal_resolves_per_second: 20,
+            max_terminal_path_starts: 8,
+            max_terminal_path_bases: 4,
+            terminal_path_readdirs: 16,
+            terminal_path_dir_entries: 4096,
+            terminal_path_stats: 64,
+            terminal_path_ms: 25,
             max_terminal_address_chars: 2048,
             max_terminal_image_bytes: 5 * MIB,
             max_terminal_notice_title_chars: 64,

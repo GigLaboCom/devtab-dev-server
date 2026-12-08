@@ -9884,8 +9884,9 @@ mod terminal_links {
 
     const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
     const OTHER: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/";
-    const METHODS: [&str; 3] = [
+    const METHODS: [&str; 4] = [
         "terminal.resolvePath",
+        "terminal.findPath",
         "terminal.openPath",
         "terminal.openAddress",
     ];
@@ -9946,11 +9947,16 @@ mod terminal_links {
     }
 
     /// Parameters of each method that would pass.
-    fn calls(session: &str, file: &str) -> [(&'static str, Value); 3] {
+    fn calls(session: &str, file: &str) -> [(&'static str, Value); 4] {
         [
             (
                 "terminal.resolvePath",
                 json!({"session": session, "text": file}),
+            ),
+            (
+                "terminal.findPath",
+                json!({"session": session, "text": file, "hover": 1,
+                       "starts": [{"at": 0, "kind": "root"}], "views": ["plain"]}),
             ),
             ("terminal.openPath", open_path(session, file, "system")),
             ("terminal.openAddress", address("https://example.com/")),
@@ -11477,5 +11483,348 @@ mod terminal_images {
         for word in ["secret-name", "docs/", &text(&h.home()), &id] {
             assert!(!journal.contains(word), "{word}");
         }
+    }
+}
+
+/// Paths with spaces in a terminal's output (`terminal.findPath`): the companion walks the folders of a temporary
+/// home from each start the page sent and answers the longest path there as offsets into the text — never a name
+/// it read, never an absolute path, and no journal line but for `too-slow`, which has counts only.
+mod terminal_find_path {
+    use super::*;
+    use common::png;
+    use devtab_companion_api::admin::TerminalPosition;
+    use devtabd::terminal::switch::SetBy;
+    use std::path::PathBuf;
+
+    const SHOT: &str = "Desktop/screens/Screenshot 2023-03-03 at 19.29.00.png";
+
+    fn harness(label: &str) -> (Harness, String) {
+        with(label, |_| {})
+    }
+
+    fn with(label: &str, change: impl FnOnce(&mut devtabd::config::Config)) -> (Harness, String) {
+        let h = Harness::with_config(label, change);
+        let _host = h.fake_terminals();
+        h.sup
+            .set_terminal_position(TerminalPosition::Allow, SetBy::Terminal, true)
+            .unwrap();
+        let session = h.result(
+            "terminal.open",
+            json!({"columns": 80, "rows": 24, "start": {"kind": "home"}}),
+        )["session"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (h, session)
+    }
+
+    fn write(path: &Path, bytes: &[u8]) -> PathBuf {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        path.to_path_buf()
+    }
+
+    /// The tree of the cases in the temporary home.
+    fn tree(h: &Harness) {
+        let home = h.home();
+        write(&home.join(SHOT), &png(2, 2, 3));
+        write(
+            &home.join("Desktop/screens/Screenshot 2023-03-10 at 7.05.12\u{202f}PM.png"),
+            &png(2, 2, 3),
+        );
+        write(&home.join("decoy/report"), b"decoy\n");
+        write(&home.join("decoy/report final.pdf"), b"%PDF\n");
+        write(&home.join("notes/My Notes/todo list.md"), b"# todo\n");
+        write(&home.join("notes/zz-secret-entry-name"), b"never told\n");
+    }
+
+    /// Characters, as the method counts them.
+    fn at(text: &str, piece: &str) -> u32 {
+        let byte = text.find(piece).unwrap();
+        u32::try_from(text[..byte].chars().count()).unwrap()
+    }
+
+    fn len(text: &str) -> u32 {
+        u32::try_from(text.chars().count()).unwrap()
+    }
+
+    fn ask(session: &str, text: &str, hover_on: &str, starts: Value) -> Value {
+        json!({"session": session, "text": text, "hover": at(text, hover_on) + 1,
+               "starts": starts, "views": ["plain"]})
+    }
+
+    fn rooted(session: &str, text: &str, hover_on: &str) -> Value {
+        let start = text
+            .char_indices()
+            .find(|(i, c)| *c == '/' || text[*i..].starts_with("~/"))
+            .map(|(i, _)| text[..i].chars().count())
+            .unwrap();
+        ask(
+            session,
+            text,
+            hover_on,
+            json!([{"at": start, "kind": "root"}]),
+        )
+    }
+
+    fn find(h: &Harness, params: Value) -> Value {
+        h.result("terminal.findPath", params)
+    }
+
+    fn found(start: u32, end: u32, kind: &str, image: bool) -> Value {
+        let mut v = json!({"found": true, "start": start, "end": end, "kind": kind, "line": null,
+                           "column": null, "place": null, "base": null, "view": "plain"});
+        if image {
+            v["image"] = json!(true);
+        }
+        v
+    }
+
+    #[test]
+    fn finds_the_longest_path_there() {
+        let (h, session) = harness("fp-found");
+        tree(&h);
+        let home = h.home().to_string_lossy().into_owned();
+        // The whole path, an image.
+        let text = format!("{home}/{SHOT}");
+        let answer = find(&h, rooted(&session, &text, "19.29"));
+        assert_eq!(answer, found(0, len(&text), "file", true));
+        // In a sentence: the comma is not the path's.
+        let text = format!("I saved it to ~/{SHOT}, then resized it.");
+        let answer = find(&h, rooted(&session, &text, "2023"));
+        assert_eq!(answer, found(14, at(&text, ", then"), "file", true));
+        // `report final.pdf` over `report`, the pointer on `report`.
+        let text = format!("See {home}/decoy/report final.pdf for details.");
+        let answer = find(&h, rooted(&session, &text, "report"));
+        assert_eq!(answer, found(4, at(&text, " for"), "file", false));
+        // U+202F on disk, a plain space in the text.
+        let text =
+            format!("Found {home}/Desktop/screens/Screenshot 2023-03-10 at 7.05.12 PM.png too.");
+        let answer = find(&h, rooted(&session, &text, "7.05"));
+        assert_eq!(answer, found(6, at(&text, " too"), "file", true));
+        // Shell escapes: found in the unescaped view, the backslashes inside the piece.
+        let text = format!("~/{}", SHOT.replace(' ', "\\ "));
+        let mut params = rooted(&session, &text, "19.29");
+        params["views"] = json!(["plain", "unescaped"]);
+        let mut expect = found(0, len(&text), "file", true);
+        expect["view"] = json!("unescaped");
+        assert_eq!(find(&h, params), expect);
+        // A file address.
+        let text = format!("file://{home}/{}", SHOT.replace(' ', "%20"));
+        let mut params = rooted(&session, &text, "19.29");
+        params["views"] = json!(["plain", "percent"]);
+        params["starts"] = json!([{"at": 0, "kind": "root"}]);
+        let mut expect = found(0, len(&text), "file", true);
+        expect["view"] = json!("percent");
+        assert_eq!(find(&h, params), expect);
+        // A bare name in a base, by its place in the list; a base that is not there is left out.
+        let text = "  ⎿  Screenshot 2023-03-03 at 19.29.00.png";
+        let mut params = ask(&session, text, "19.29", json!([{"at": 5, "kind": "line"}]));
+        params["bases"] = json!(["~/nowhere at all", "~/Desktop/screens"]);
+        let mut expect = found(5, len(text), "file", true);
+        expect["base"] = json!(1);
+        assert_eq!(find(&h, params), expect);
+        // The line and column after the path.
+        let text = format!("error: {home}/notes/My Notes/todo list.md:12:3: bad heading");
+        let answer = find(&h, rooted(&session, &text, "list"));
+        let mut expect = found(7, at(&text, ":12"), "file", false);
+        expect["line"] = json!(12);
+        expect["column"] = json!(3);
+        assert_eq!(answer, expect);
+        // A folder.
+        let text = "in ~/notes/My Notes and more";
+        let answer = find(&h, rooted(&session, text, "Notes"));
+        assert_eq!(answer, found(3, at(text, " and"), "folder", false));
+    }
+
+    #[test]
+    fn missing_no_directory_and_refusals() {
+        let (h, session) = harness("fp-missing");
+        tree(&h);
+        let text = "5. ~/Desktop/screens/Screenshot 2024-01-01 at 10.00.00.png";
+        assert_eq!(
+            find(&h, rooted(&session, text, "10.00")),
+            json!({"found": false, "reason": "missing"})
+        );
+        // A bare name and no folder of the session (the stand-in's program has none), no base.
+        let text = "Screenshot 2023-03-03 at 19.29.00.png";
+        assert_eq!(
+            find(
+                &h,
+                ask(&session, text, "19.29", json!([{"at": 0, "kind": "line"}]))
+            ),
+            json!({"found": false, "reason": "no-directory"})
+        );
+        let refused = |params: Value| {
+            let e = h.error("terminal.findPath", params);
+            (e.code.as_str().to_owned(), e.data.unwrap_or_default())
+        };
+        let field = |f: &str| ("invalid-params".to_owned(), json!({ "field": f }));
+        let good = rooted(&session, "~/a b.txt", "b.txt");
+        let with = |key: &str, value: Value| {
+            let mut p = good.clone();
+            p[key] = value;
+            p
+        };
+        let long = "a".repeat(1025);
+        for bad in [json!(""), json!(long), json!("a\u{7}b")] {
+            assert_eq!(refused(with("text", bad)), field("text"));
+        }
+        for bad in [json!(9), json!(100), json!(3)] {
+            // Past the end, and on the space.
+            assert_eq!(refused(with("hover", bad.clone())), field("hover"), "{bad}");
+        }
+        let nine: Vec<Value> = (0..9)
+            .map(|i| json!({"at": 0, "kind": if i == 0 { "root" } else { "word" }}))
+            .collect();
+        for bad in [
+            json!([]),
+            json!([{"at": 7, "kind": "root"}]),
+            json!([{"at": 0, "kind": "root"}, {"at": 0, "kind": "root"}]),
+            json!(nine),
+        ] {
+            assert_eq!(
+                refused(with("starts", bad.clone())),
+                field("starts"),
+                "{bad}"
+            );
+        }
+        for bad in [
+            json!(["a", "b", "c", "d", "e"]),
+            json!(["a\nb"]),
+            json!([""]),
+        ] {
+            assert_eq!(refused(with("bases", bad.clone())), field("bases"), "{bad}");
+        }
+        for bad in [json!([]), json!(["plain", "plain"])] {
+            assert_eq!(refused(with("views", bad.clone())), field("views"), "{bad}");
+        }
+        assert_eq!(refused(with("views", json!(["raw"]))).0, "invalid-params");
+        assert_eq!(
+            refused(with("starts", json!([{"at": 0, "kind": "guess"}]))).0,
+            "invalid-params"
+        );
+        // No such session.
+        assert_eq!(
+            refused(with("session", json!("t_zzzzzzzzzz"))),
+            (
+                "session-gone".to_owned(),
+                json!({"session": "t_zzzzzzzzzz"})
+            )
+        );
+    }
+
+    #[test]
+    fn one_unit_of_each_budget() {
+        let (h, session) = with("fp-rate", |c| {
+            c.limits.terminal_resolves_per_second = 20;
+        });
+        tree(&h);
+        let params = rooted(&session, &format!("~/{SHOT}"), "19.29");
+        // The resolves' budget is shared with `terminal.resolvePath`: 10 of each, then the 21st call is refused.
+        for _ in 0..10 {
+            assert_eq!(h.code("terminal.findPath", params.clone()), "ok");
+            assert_eq!(
+                h.code(
+                    "terminal.resolvePath",
+                    json!({"session": session, "text": "~/notes"})
+                ),
+                "ok"
+            );
+        }
+        let e = h.error("terminal.findPath", params.clone());
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert_eq!(h.code("terminal.state", json!({})), "ok");
+        h.clock.advance(1000);
+        assert_eq!(h.code("terminal.findPath", params), "ok");
+    }
+
+    #[test]
+    fn answers_and_journal_tell_no_name_and_no_path() {
+        let (h, session) = harness("fp-journal");
+        tree(&h);
+        let home = h.home().to_string_lossy().into_owned();
+        let texts = [
+            format!("{home}/notes/My Notes/todo list.md"),
+            format!("{home}/notes/zz-secret-entry-name"),
+            format!("{home}/notes/zz-secret nothing"),
+        ];
+        for text in &texts {
+            let answer = find(&h, rooted(&session, text, "o"));
+            let said = answer.to_string();
+            assert!(
+                !said.contains(&home) && !said.contains("secret") && !said.contains("todo"),
+                "{said}"
+            );
+        }
+        assert!(
+            h.journal()
+                .iter()
+                .all(|l| !l.contains("\"terminal.findPath\"")),
+            "an answer leaves no line"
+        );
+        // The session's thread is busy: the next question is `too-slow` at once, and its line has counts only.
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let pending = h
+            .sup
+            .path_workers
+            .submit(&session, move || {
+                let _ = gate.recv();
+            })
+            .unwrap();
+        let text = format!("{home}/{SHOT}");
+        assert_eq!(
+            find(&h, rooted(&session, &text, "19.29")),
+            json!({"found": false, "reason": "too-slow"})
+        );
+        release.send(()).unwrap();
+        assert_eq!(pending.wait(&*h.clock, 30), Some(()));
+        let lines: Vec<Value> = h
+            .journal()
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["method"] == "terminal.findPath")
+            .collect();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["outcome"], "ok");
+        let detail = &lines[0]["detail"];
+        assert_eq!(
+            (
+                &detail["reason"],
+                &detail["why"],
+                &detail["starts"],
+                &detail["bases"]
+            ),
+            (&json!("too-slow"), &json!("busy"), &json!(1), &json!(0))
+        );
+        // No piece of a text or a path longer than three characters.
+        let line = lines[0].to_string();
+        for text in texts.iter().chain([&text]) {
+            let chars: Vec<char> = text.chars().collect();
+            for w in chars.windows(4) {
+                let piece: String = w.iter().collect();
+                if piece.chars().all(|c| c.is_ascii_alphanumeric())
+                    && !["true", "fals", "alse", "busy", "slow", "outc"].contains(&piece.as_str())
+                {
+                    assert!(!line.contains(&piece), "{piece} in {line}");
+                }
+            }
+        }
+        // Once free, the thread answers again.
+        assert_eq!(find(&h, rooted(&session, &text, "19.29"))["found"], true);
+    }
+
+    /// A file in an added project: its place, as `terminal.resolvePath` tells it.
+    #[test]
+    fn place_in_a_project() {
+        let (h, session) = harness("fp-place");
+        let root = h.root.to_string_lossy().into_owned();
+        write(&h.root.join("docs/a b.md"), b"# a\n");
+        let text = format!("{root}/docs/a b.md");
+        let answer = find(&h, rooted(&session, &text, "b.md"));
+        assert_eq!(
+            answer["place"],
+            json!({"project": PROJECT, "path": "docs/a b.md"})
+        );
     }
 }

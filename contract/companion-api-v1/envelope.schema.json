@@ -454,8 +454,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxTerminalPathBases": {
+            "description": "Most bases of one `terminal.findPath` (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxTerminalPathChars": {
-            "description": "Longest text of `terminal.resolvePath` and `terminal.openPath`, in characters (`invalid-params` above it): a\nlonger text in a terminal's output is not a link.",
+            "description": "Longest text of `terminal.resolvePath`, `terminal.findPath` and `terminal.openPath` (and of each base), in characters (`invalid-params` above it): a\nlonger text in a terminal's output is not a link.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxTerminalPathStarts": {
+            "description": "Most starts of one `terminal.findPath` (`invalid-params` above it).",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -586,8 +598,32 @@
             "minimum": 0,
             "type": "integer"
           },
+          "terminalPathDirEntries": {
+            "description": "Names `terminal.findPath` reads at most in one folder: a bigger folder is not read, the text up to each end\nafter the pointer is looked up in it instead.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terminalPathMs": {
+            "description": "Milliseconds one `terminal.findPath` may take: past them it answers `too-slow`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terminalPathReaddirs": {
+            "description": "Folders `terminal.findPath` reads at most in one call, to compare their names with the text; past them a\nbranch of the walk is given up.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terminalPathStats": {
+            "description": "Lookups of a path `terminal.findPath` makes at most in one call.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "terminalResolvesPerSecond": {
-            "description": "Calls of `terminal.resolvePath` per second, for the whole supervisor (`rate-limited` above it). Counted on top\nof `terminalCallsPerSecond`: the page asks only when the pointer rests on a path with the gesture's key held.",
+            "description": "Calls of `terminal.resolvePath` and `terminal.findPath` per second, for the whole supervisor (`rate-limited` above it). Counted on top\nof `terminalCallsPerSecond`: the page asks only when the pointer rests on a path with the gesture's key held.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -659,7 +695,9 @@
           "maxTerminalInputBytes",
           "maxTerminalNoticeBodyChars",
           "maxTerminalNoticeTitleChars",
+          "maxTerminalPathBases",
           "maxTerminalPathChars",
+          "maxTerminalPathStarts",
           "maxTerminalRows",
           "maxTerminalSessions",
           "maxTerminalViewers",
@@ -681,6 +719,10 @@
           "terminalCreditBytes",
           "terminalFrameBytes",
           "terminalNoticesPerMinute",
+          "terminalPathDirEntries",
+          "terminalPathMs",
+          "terminalPathReaddirs",
+          "terminalPathStats",
           "terminalResolvesPerSecond",
           "terminalRingBytes",
           "writesPerSecond"

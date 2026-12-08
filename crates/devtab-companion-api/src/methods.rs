@@ -3178,6 +3178,132 @@ pub enum TerminalPathMissingReason {
     NoDirectory,
 }
 
+/// `terminal.findPath` parameters: the text under the pointer, where a path may start in it, the folders a bare
+/// name may be in and the ways of reading it. Offsets count characters (Unicode scalar values) of `text`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalFindPathParams {
+    pub session: String,
+    /// 1 to `limits.maxTerminalPathChars` characters, no control character: the rows under the pointer as the page
+    /// joined them (a row the program wrapped joined with one space).
+    #[schemars(length(min = 1))]
+    pub text: String,
+    /// The character under the pointer: less than the text's length, not white space.
+    pub hover: u32,
+    /// 1 to `limits.maxTerminalPathStarts`, each at or before `hover`, no two of one kind at one place; tried in
+    /// this order.
+    #[schemars(length(min = 1))]
+    pub starts: Vec<TerminalPathStart>,
+    /// 0 to `limits.maxTerminalPathBases` folders a bare name may be in, each as `terminal.resolvePath`'s text (an
+    /// absolute path, `~/…`, or from the session's folder); one that is not a folder is left out without a word.
+    /// Tried after the session's folder, in this order.
+    #[serde(default)]
+    pub bases: Vec<String>,
+    /// The ways of reading the text, tried in this order: not empty, no repeats.
+    #[schemars(length(min = 1))]
+    pub views: Vec<TerminalPathView>,
+}
+
+/// Where a path may start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalPathStart {
+    /// A character of `text`, at or before `hover`.
+    pub at: u32,
+    pub kind: TerminalPathStartKind,
+}
+
+/// How the page found a start. A relative path from a `root` start is taken from the session's folder only; from
+/// any other, from the session's folder and then each base. A start whose text is absolute or `~/…` is taken from
+/// there, whatever its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPathStartKind {
+    /// `/`, `~/`, `./`, `../`, `file:///`, a path after `a/` or `b/` of a diff, a drive on Windows.
+    Root,
+    /// Just inside an opening quote.
+    Quoted,
+    /// The line's content after its list marker.
+    Line,
+    /// The start of a word left of the pointer.
+    Word,
+    /// The start of a run of one style.
+    Style,
+}
+
+/// A way of reading the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPathView {
+    /// As printed.
+    Plain,
+    /// Without a shell's backslash escapes (`\ ` is a space).
+    Unescaped,
+    /// `%XX` decoded as UTF-8 (a `file://` address).
+    Percent,
+}
+
+/// `terminal.findPath`: the longest path that is there and covers the pointer, as offsets into the text. Never a
+/// name read in a folder, never an absolute path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum TerminalPathFoundIn {
+    Found(TerminalPathSpan),
+    Missing(TerminalFindPathMissing),
+}
+
+/// A path found in the text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalPathSpan {
+    /// Always true.
+    #[schemars(extend("const" = true))]
+    pub found: bool,
+    /// The first character of the path in `text` (its start, `file://` included).
+    pub start: u32,
+    /// The character after the path, its line suffix and trailing punctuation left out (escapes in it included).
+    pub end: u32,
+    pub kind: TerminalPathKind,
+    /// As `terminal.resolvePath`'s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("const" = true))]
+    pub image: Option<bool>,
+    /// The line the suffix after `end` named, counted from 1.
+    pub line: Option<u32>,
+    /// The column the suffix after `end` named, counted from 1.
+    pub column: Option<u32>,
+    /// As `terminal.resolvePath`'s.
+    pub place: Option<TerminalPathPlace>,
+    /// The base the path was found in, its place in `bases` from 0; null for a path from its root or the session's
+    /// folder.
+    pub base: Option<u32>,
+    /// The way of reading the text it was found in.
+    pub view: TerminalPathView,
+}
+
+/// No path found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalFindPathMissing {
+    /// Always false.
+    #[schemars(extend("const" = false))]
+    pub found: bool,
+    pub reason: TerminalFindPathMissingReason,
+}
+
+/// Why `terminal.findPath` found nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalFindPathMissingReason {
+    /// Nothing there covers the pointer.
+    Missing,
+    /// Only relative starts, and neither the session's folder nor a base to take them from.
+    NoDirectory,
+    /// `limits.terminalPathMs` ran out, or the session's previous question is still being answered: asked again
+    /// later, it may be found.
+    TooSlow,
+}
+
 /// What `terminal.openPath` does with a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]

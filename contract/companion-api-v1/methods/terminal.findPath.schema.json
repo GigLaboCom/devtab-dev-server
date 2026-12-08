@@ -1,0 +1,315 @@
+{
+  "method": "terminal.findPath",
+  "params": {
+    "$defs": {
+      "TerminalPathStart": {
+        "additionalProperties": false,
+        "description": "Where a path may start.",
+        "properties": {
+          "at": {
+            "description": "A character of `text`, at or before `hover`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/$defs/TerminalPathStartKind"
+          }
+        },
+        "required": [
+          "at",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "TerminalPathStartKind": {
+        "description": "How the page found a start. A relative path from a `root` start is taken from the session's folder only; from\nany other, from the session's folder and then each base. A start whose text is absolute or `~/…` is taken from\nthere, whatever its kind.",
+        "oneOf": [
+          {
+            "const": "root",
+            "description": "`/`, `~/`, `./`, `../`, `file:///`, a path after `a/` or `b/` of a diff, a drive on Windows.",
+            "type": "string"
+          },
+          {
+            "const": "quoted",
+            "description": "Just inside an opening quote.",
+            "type": "string"
+          },
+          {
+            "const": "line",
+            "description": "The line's content after its list marker.",
+            "type": "string"
+          },
+          {
+            "const": "word",
+            "description": "The start of a word left of the pointer.",
+            "type": "string"
+          },
+          {
+            "const": "style",
+            "description": "The start of a run of one style.",
+            "type": "string"
+          }
+        ]
+      },
+      "TerminalPathView": {
+        "description": "A way of reading the text.",
+        "oneOf": [
+          {
+            "const": "plain",
+            "description": "As printed.",
+            "type": "string"
+          },
+          {
+            "const": "unescaped",
+            "description": "Without a shell's backslash escapes (`\\ ` is a space).",
+            "type": "string"
+          },
+          {
+            "const": "percent",
+            "description": "`%XX` decoded as UTF-8 (a `file://` address).",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`terminal.findPath` parameters: the text under the pointer, where a path may start in it, the folders a bare\nname may be in and the ways of reading it. Offsets count characters (Unicode scalar values) of `text`.",
+    "properties": {
+      "bases": {
+        "default": [],
+        "description": "0 to `limits.maxTerminalPathBases` folders a bare name may be in, each as `terminal.resolvePath`'s text (an\nabsolute path, `~/…`, or from the session's folder); one that is not a folder is left out without a word.\nTried after the session's folder, in this order.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "hover": {
+        "description": "The character under the pointer: less than the text's length, not white space.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "session": {
+        "type": "string"
+      },
+      "starts": {
+        "description": "1 to `limits.maxTerminalPathStarts`, each at or before `hover`, no two of one kind at one place; tried in\nthis order.",
+        "items": {
+          "$ref": "#/$defs/TerminalPathStart"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "text": {
+        "description": "1 to `limits.maxTerminalPathChars` characters, no control character: the rows under the pointer as the page\njoined them (a row the program wrapped joined with one space).",
+        "minLength": 1,
+        "type": "string"
+      },
+      "views": {
+        "description": "The ways of reading the text, tried in this order: not empty, no repeats.",
+        "items": {
+          "$ref": "#/$defs/TerminalPathView"
+        },
+        "minItems": 1,
+        "type": "array"
+      }
+    },
+    "required": [
+      "session",
+      "text",
+      "hover",
+      "starts",
+      "views"
+    ],
+    "title": "TerminalFindPathParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "TerminalFindPathMissing": {
+        "additionalProperties": false,
+        "description": "No path found.",
+        "properties": {
+          "found": {
+            "const": false,
+            "description": "Always false.",
+            "type": "boolean"
+          },
+          "reason": {
+            "$ref": "#/$defs/TerminalFindPathMissingReason"
+          }
+        },
+        "required": [
+          "found",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "TerminalFindPathMissingReason": {
+        "description": "Why `terminal.findPath` found nothing.",
+        "oneOf": [
+          {
+            "const": "missing",
+            "description": "Nothing there covers the pointer.",
+            "type": "string"
+          },
+          {
+            "const": "no-directory",
+            "description": "Only relative starts, and neither the session's folder nor a base to take them from.",
+            "type": "string"
+          },
+          {
+            "const": "too-slow",
+            "description": "`limits.terminalPathMs` ran out, or the session's previous question is still being answered: asked again\nlater, it may be found.",
+            "type": "string"
+          }
+        ]
+      },
+      "TerminalPathKind": {
+        "description": "What a path names.",
+        "enum": [
+          "file",
+          "folder"
+        ],
+        "type": "string"
+      },
+      "TerminalPathPlace": {
+        "additionalProperties": false,
+        "description": "Where a path is: an added project and the path inside it.",
+        "properties": {
+          "path": {
+            "description": "The path inside the project (`\"\"` for its root).",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "path"
+        ],
+        "type": "object"
+      },
+      "TerminalPathSpan": {
+        "additionalProperties": false,
+        "description": "A path found in the text.",
+        "properties": {
+          "base": {
+            "description": "The base the path was found in, its place in `bases` from 0; null for a path from its root or the session's\nfolder.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "column": {
+            "description": "The column the suffix after `end` named, counted from 1.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "end": {
+            "description": "The character after the path, its line suffix and trailing punctuation left out (escapes in it included).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "found": {
+            "const": true,
+            "description": "Always true.",
+            "type": "boolean"
+          },
+          "image": {
+            "const": true,
+            "description": "As `terminal.resolvePath`'s.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/$defs/TerminalPathKind"
+          },
+          "line": {
+            "description": "The line the suffix after `end` named, counted from 1.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TerminalPathPlace"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As `terminal.resolvePath`'s."
+          },
+          "start": {
+            "description": "The first character of the path in `text` (its start, `file://` included).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "view": {
+            "$ref": "#/$defs/TerminalPathView",
+            "description": "The way of reading the text it was found in."
+          }
+        },
+        "required": [
+          "found",
+          "start",
+          "end",
+          "kind",
+          "view"
+        ],
+        "type": "object"
+      },
+      "TerminalPathView": {
+        "description": "A way of reading the text.",
+        "oneOf": [
+          {
+            "const": "plain",
+            "description": "As printed.",
+            "type": "string"
+          },
+          {
+            "const": "unescaped",
+            "description": "Without a shell's backslash escapes (`\\ ` is a space).",
+            "type": "string"
+          },
+          {
+            "const": "percent",
+            "description": "`%XX` decoded as UTF-8 (a `file://` address).",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "$ref": "#/$defs/TerminalPathSpan"
+      },
+      {
+        "$ref": "#/$defs/TerminalFindPathMissing"
+      }
+    ],
+    "description": "`terminal.findPath`: the longest path that is there and covers the pointer, as offsets into the text. Never a\nname read in a folder, never an absolute path.",
+    "title": "TerminalPathFoundIn"
+  },
+  "scope": "terminal-input",
+  "summary": "Finds the path with spaces under the pointer in a session's output: the companion walks the folders from each start the page sent and compares the names in them with the text, read-only; the longest path that is there and covers the pointer, as offsets into the text — never a name or an absolute path."
+}

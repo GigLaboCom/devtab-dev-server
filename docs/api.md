@@ -85,7 +85,9 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxTerminalInputBytes` | 65536 |
 | `maxTerminalNoticeBodyChars` | 240 |
 | `maxTerminalNoticeTitleChars` | 64 |
+| `maxTerminalPathBases` | 4 |
 | `maxTerminalPathChars` | 1024 |
+| `maxTerminalPathStarts` | 8 |
 | `maxTerminalRows` | 300 |
 | `maxTerminalSessions` | 20 |
 | `maxTerminalViewers` | 8 |
@@ -107,6 +109,10 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `terminalCreditBytes` | 262144 |
 | `terminalFrameBytes` | 65536 |
 | `terminalNoticesPerMinute` | 6 |
+| `terminalPathDirEntries` | 4096 |
+| `terminalPathMs` | 25 |
+| `terminalPathReaddirs` | 16 |
+| `terminalPathStats` | 64 |
 | `terminalResolvesPerSecond` | 20 |
 | `terminalRingBytes` | 4194304 |
 | `writesPerSecond` | 10 |
@@ -435,6 +441,7 @@ The companion keeps terminal sessions of its own: a session of the page (`origin
 | `terminal.notify` | terminal (watch or allow) | A system notification about a session through the companion's menu bar program: the companion's own words by default, the program's (`text`) only in `allow`; a click comes back as `terminal.reveal`. Counted per connection and per session. |
 | `terminal.end` | terminal (allow) | Ends a page's session: a hang-up, then a kill if its program is still there; an exited one's record goes. |
 | `terminal.resolvePath` | terminal (allow) | Whether a path the page read in a session's output is there: a file or a folder, the line and column it named, and the added project it is in; never an absolute path. A relative path starts where the session's program in front is. |
+| `terminal.findPath` | terminal (allow) | Finds the path with spaces under the pointer in a session's output: the companion walks the folders from each start the page sent and compares the names in them with the text, read-only; the longest path that is there and covers the pointer, as offsets into the text — never a name or an absolute path. |
 | `terminal.openPath` | terminal (allow) | Opens a path the person clicked in a session's output: a file in the page's editor (outside the projects read-only), the path in the system's file manager, or a file with the system's default program for its type. |
 | `terminal.openAddress` | terminal (watch or allow) | Opens an `http` or `https` address the person clicked in a session's output in the system's default browser. |
 | `terminal.readImage` | terminal (allow) | The bytes of an image `terminal.openPath` opened for this connection's extension, read again from disk: its last name, its type by its first bytes, its size and the added project it is in. |

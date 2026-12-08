@@ -244,6 +244,10 @@ fn check_type(method: &str, frame: &Value) {
         "terminal.resize" => serde_json::from_value::<TerminalResized>(result).is_ok(),
         "terminal.end" => serde_json::from_value::<TerminalSessionEnded>(result).is_ok(),
         "terminal.resolvePath" => serde_json::from_value::<TerminalPathResolved>(result).is_ok(),
+        "terminal.findPath" => {
+            serde_json::from_value::<devtab_companion_api::methods::TerminalPathFoundIn>(result)
+                .is_ok()
+        }
         "terminal.openPath" => serde_json::from_value::<TerminalPathOpened>(result).is_ok(),
         "terminal.openAddress" => serde_json::from_value::<TerminalAddressOpened>(result).is_ok(),
         "terminal.readImage" => serde_json::from_value::<TerminalImage>(result).is_ok(),
@@ -2328,6 +2332,150 @@ fn contract_vectors_of_the_links_in_a_terminal() {
         json!({"url": "https://example.com/docs"}),
     );
     assert_eq!(h.opener.calls().len(), 5, "{:?}", h.opener.calls());
+    write_or_compare(&vectors, h.dir.path());
+}
+
+/// Paths with spaces in a terminal's output (`terminal.findPath`), in a temporary home: a whole path, one in a
+/// sentence, the longer of two names, U+202F on disk, shell escapes, a bare name in a base, a line and column, a
+/// path that is not there and two refusals. Every text starts with `~/` or none, so the offsets are the same on
+/// every machine.
+#[test]
+fn contract_vectors_of_paths_with_spaces() {
+    let h = common::Harness::new("contract-find-path");
+    let _host = h.fake_terminals();
+    h.sup
+        .set_terminal_position(
+            devtab_companion_api::admin::TerminalPosition::Allow,
+            devtabd::terminal::switch::SetBy::Terminal,
+            true,
+        )
+        .unwrap();
+    let session = h
+        .sup
+        .terminals
+        .open(devtabd::terminal::Start::Home, 80, 24)
+        .unwrap()
+        .session;
+    let home = h.home();
+    let put = |rel: &str, bytes: &[u8]| {
+        let path = home.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    };
+    put(
+        "Desktop/screens/Screenshot 2023-03-03 at 19.29.00.png",
+        &common::png(2, 2, 3),
+    );
+    put(
+        "Desktop/screens/Screenshot 2023-03-10 at 7.05.12\u{202f}PM.png",
+        &common::png(2, 2, 3),
+    );
+    put("decoy/report", b"decoy\n");
+    put("decoy/report final.pdf", b"%PDF\n");
+    put("notes/My Notes/todo list.md", b"# todo\n");
+    let mut calls = Calls {
+        page: h.page(
+            2,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        ),
+        next: 1,
+        held: Vec::new(),
+        events: Vec::new(),
+    };
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut record = |calls: &mut Calls, params: Value| -> Value {
+        let (request, response, _) = calls.call("terminal.findPath", params);
+        check_type("terminal.findPath", &response);
+        vectors
+            .entry("terminal.findPath".to_owned())
+            .or_default()
+            .push(json!({
+                "request": normalise_terminal(request),
+                "response": normalise_terminal(response.clone()),
+            }));
+        response
+    };
+    let chars = |t: &str, piece: &str| t[..t.find(piece).unwrap()].chars().count();
+    let ask = |text: &str, on: &str, starts: Value, views: Value, bases: Value| {
+        json!({"session": session, "text": text, "hover": chars(text, on) + 1, "starts": starts,
+               "views": views, "bases": bases})
+    };
+    let shot = "~/Desktop/screens/Screenshot 2023-03-03 at 19.29.00.png";
+    let root = |at: usize| json!([{"at": at, "kind": "root"}]);
+    let plain = json!(["plain"]);
+    let none = json!([]);
+    let r = record(
+        &mut calls,
+        ask(shot, "19.29", root(0), plain.clone(), none.clone()),
+    );
+    assert_eq!(r["result"]["image"], true, "{r}");
+    let text = format!("I saved it to {shot}, then resized it.");
+    let r = record(
+        &mut calls,
+        ask(&text, "2023", root(14), plain.clone(), none.clone()),
+    );
+    assert_eq!(r["result"]["end"], chars(&text, ", then"), "{r}");
+    let text = "See ~/decoy/report final.pdf for details.";
+    let r = record(
+        &mut calls,
+        ask(text, "report", root(4), plain.clone(), none.clone()),
+    );
+    assert_eq!(r["result"]["end"], chars(text, " for"), "{r}");
+    let text = "Found ~/Desktop/screens/Screenshot 2023-03-10 at 7.05.12 PM.png too.";
+    let r = record(
+        &mut calls,
+        ask(text, "7.05", root(6), plain.clone(), none.clone()),
+    );
+    assert_eq!(r["result"]["found"], true, "{r}");
+    let text = shot.replace(' ', "\\ ");
+    let r = record(
+        &mut calls,
+        ask(
+            &text,
+            "19.29",
+            root(0),
+            json!(["plain", "unescaped"]),
+            none.clone(),
+        ),
+    );
+    assert_eq!(r["result"]["view"], "unescaped", "{r}");
+    let text = "  ⎿  Screenshot 2023-03-03 at 19.29.00.png";
+    let r = record(
+        &mut calls,
+        ask(
+            text,
+            "19.29",
+            json!([{"at": 5, "kind": "line"}]),
+            plain.clone(),
+            json!(["~/Desktop/screens"]),
+        ),
+    );
+    assert_eq!(r["result"]["base"], 0, "{r}");
+    let text = "error: ~/notes/My Notes/todo list.md:12:3: bad";
+    let r = record(
+        &mut calls,
+        ask(text, "list", root(7), plain.clone(), none.clone()),
+    );
+    assert_eq!(
+        (&r["result"]["line"], &r["result"]["column"]),
+        (&json!(12), &json!(3)),
+        "{r}"
+    );
+    let text = "5. ~/Desktop/screens/Screenshot 2024-01-01 at 10.00.00.png";
+    let r = record(
+        &mut calls,
+        ask(text, "10.00", root(3), plain.clone(), none.clone()),
+    );
+    assert_eq!(r["result"]["reason"], "missing", "{r}");
+    let r = record(
+        &mut calls,
+        ask(shot, "19.29", json!([]), plain.clone(), none.clone()),
+    );
+    assert_eq!(r["error"]["data"]["field"], "starts", "{r}");
+    let mut past = ask(shot, "19.29", root(0), plain, none);
+    past["hover"] = json!(200);
+    let r = record(&mut calls, past);
+    assert_eq!(r["error"]["data"]["field"], "hover", "{r}");
     write_or_compare(&vectors, h.dir.path());
 }
 
