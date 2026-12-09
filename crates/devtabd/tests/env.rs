@@ -41,11 +41,13 @@ fn every_file(dir: &std::path::Path, out: &mut String) {
 fn only_the_named_variables_are_kept_and_the_shell_runs_at_home() {
     let h = Harness::new("env");
     let shell_dir = h.dir.path().join("shell");
+    // A DYLD_ variable that does not stop programs from loading: on a machine without SIP (GitHub's macOS
+    // runners) DYLD_INSERT_LIBRARIES with a missing library kills /bin/sh and env before they print anything.
     let shell = fake_shell(
         &shell_dir,
         "export PATH=\":relative/bin:/opt/tools/bin:/usr/bin:.:/opt/tools/bin\"\n\
          export LANG=en_US.UTF-8\nexport LC_CTYPE=UTF-8\nexport GNUPGHOME=/somewhere/gnupg\n\
-         export API_TOKEN=secret-token-value\nexport GIT_CONFIG_COUNT=1\nexport DYLD_INSERT_LIBRARIES=/x.dylib\n\
+         export API_TOKEN=secret-token-value\nexport GIT_CONFIG_COUNT=1\nexport DYLD_FALLBACK_LIBRARY_PATH=/nowhere/lib\n\
          echo 'motd: welcome'",
     );
     h.sup.set_login_shell(Some(shell.clone()));
@@ -73,7 +75,7 @@ fn only_the_named_variables_are_kept_and_the_shell_runs_at_home() {
         "secret-token-value",
         "API_TOKEN",
         "GIT_CONFIG_COUNT",
-        "DYLD_INSERT",
+        "DYLD_FALLBACK",
         "motd",
     ] {
         assert!(

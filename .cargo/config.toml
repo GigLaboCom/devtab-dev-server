@@ -4,3 +4,9 @@
 # built-in library fails on such a rewrite ("failed to authenticate when downloading repository").
 [net]
 git-fetch-with-cli = true
+
+# macOS: the debug test binaries' unwind tables are over the 16 MB that ld's compact unwind can encode, and ld says so
+# on stderr ("__eh_frame section too large"). Rust reports linker stderr as the `linker_messages` warning, which CI's
+# `build.warnings = deny` turns into a failure. The message is about exception-handling speed only, not correctness.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-A", "linker_messages"]
