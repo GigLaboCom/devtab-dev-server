@@ -215,7 +215,11 @@ use devtab_companion_api::platform::{ServiceAction, service_commands};
 const LOAD: &str = "bootstrap";
 #[cfg(target_os = "linux")]
 const LOAD: &str = "enable --now";
+#[cfg(not(target_os = "linux"))]
 const AGENTS_AT_INIT: usize = 2;
+/// Linux: only the companion's unit; the menu bar program starts at login from its XDG autostart entry.
+#[cfg(target_os = "linux")]
+const AGENTS_AT_INIT: usize = 1;
 /// A line of the agent file that says it starts at login.
 #[cfg(target_os = "macos")]
 const AT_LOGIN: &str = "<key>RunAtLoad</key>";
@@ -1535,70 +1539,63 @@ fn the_debug_log_is_set_by_logging_toml_while_the_companion_runs() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn init_and_menubar_on_have_systemd_read_a_unit_again_that_they_wrote_while_it_is_enabled() {
+fn init_and_menubar_on_ask_systemd_only_about_the_companion_s_unit() {
     let h = Home::new("reload-linux");
-    // The first init enables both units: `daemon-reload`, then `enable --now`, each.
     let first = h.devtab(&["init", "--yes"], &h.home());
     assert!(first.status.success(), "{}", text(&first));
-    // Again, both unit files are written while enabled: systemd reads them again right after it says they are
-    // enabled, before the tray program is started again (else systemd keeps the old definition).
+    // Again: the companion's unit file is written while enabled, so systemd reads it again; the tray program has its
+    // XDG autostart entry and no unit, so nothing about it goes to systemd.
     let before = h.launchctl_calls().len();
     let again = h.devtab(&["init", "--yes"], &h.home());
     assert!(again.status.success(), "{}", text(&again));
     let calls = h.launchctl_calls()[before..].to_owned();
-    assert_eq!(
-        calls.lines().collect::<Vec<_>>(),
-        [
-            "--user is-enabled --quiet dev.devtab.companion.service",
-            "--user daemon-reload",
-            "--user is-enabled --quiet dev.devtab.menubar.service",
-            "--user daemon-reload",
-            "--user restart dev.devtab.menubar.service"
-        ],
+    assert!(
+        calls.starts_with(
+            "--user is-enabled --quiet dev.devtab.companion.service\n--user daemon-reload\n"
+        ),
         "{calls}"
     );
-    // `menubar on` alone: the same.
+    // Asked at most whether a unit of an earlier install is enabled; none is written, enabled or started.
+    assert!(
+        calls
+            .lines()
+            .filter(|l| l.contains("menubar"))
+            .all(|l| l == "--user is-enabled --quiet dev.devtab.menubar.service"),
+        "{calls}"
+    );
+    // `menubar on` alone: no unit of an earlier install, so systemd is asked only whether one is enabled.
     let before = h.launchctl_calls().len();
     assert!(h.devtab(&["menubar", "on"], &h.home()).status.success());
     let calls = h.launchctl_calls()[before..].to_owned();
     assert_eq!(
         calls.lines().collect::<Vec<_>>(),
-        [
-            "--user is-enabled --quiet dev.devtab.menubar.service",
-            "--user daemon-reload",
-            "--user restart dev.devtab.menubar.service"
-        ],
+        ["--user is-enabled --quiet dev.devtab.menubar.service"],
         "{calls}"
     );
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn menubar_on_off_and_status_write_and_enable_the_unit_of_the_program_with_the_graphical_session() {
+fn menubar_on_off_and_status_write_and_remove_the_xdg_autostart_entry_of_the_program() {
     let h = Home::new("menubar-linux");
-    let unit = h
+    let entry = h
         .home()
-        .join(".config/systemd/user/dev.devtab.menubar.service");
-    // A dry run writes and enables nothing.
+        .join(".config/autostart/dev.devtab.menubar.desktop");
+    // A dry run writes nothing and asks systemd nothing.
     let dry = h.devtab(&["menubar", "on", "--dry-run"], &h.home());
     assert!(dry.status.success(), "{}", text(&dry));
     assert!(
         text(&dry).contains(
-            "would run: systemctl --user daemon-reload && systemctl --user enable --now dev.devtab.menubar.service"
+            "would write the autostart entry ~/.config/autostart/dev.devtab.menubar.desktop"
         ),
         "{}",
         text(&dry)
     );
-    assert!(text(&dry).contains("WantedBy=graphical-session.target"));
-    assert!(!unit.exists());
-    assert!(!h.launchctl_calls().contains("enable"));
-    // Off: no unit, not enabled; no StatusNotifierItem host on this (stand-in) desktop, which the status says.
+    assert!(!entry.exists());
+    assert_eq!(h.launchctl_calls(), "");
+    // Off: no entry; no StatusNotifierItem host on this (stand-in) desktop, which the status says.
     let off = text(&h.devtab(&["menubar", "status"], &h.home()));
-    assert!(off.contains("agent file   not there"), "{off}");
-    assert!(
-        off.contains("systemd      dev.devtab.menubar is not enabled"),
-        "{off}"
-    );
+    assert!(off.contains("autostart    off ("), "{off}");
     assert!(
         off.contains(
             "tray         no StatusNotifierItem host on this desktop: the icon does not show"
@@ -1636,7 +1633,7 @@ fn menubar_on_off_and_status_write_and_enable_the_unit_of_the_program_with_the_g
         hosted.contains("tray         a StatusNotifierItem host is running: the icon can show"),
         "{hosted}"
     );
-    // On: the unit names the program in the state folder's bin/, with the graphical session; enabled once.
+    // On: the entry starts the program in the state folder's bin/ with --autostart; no unit, nothing enabled.
     let on = h.devtab(&["menubar", "on"], &h.home());
     assert!(on.status.success(), "{}", text(&on));
     assert!(
@@ -1644,55 +1641,29 @@ fn menubar_on_off_and_status_write_and_enable_the_unit_of_the_program_with_the_g
         "{}",
         text(&on)
     );
-    let written = std::fs::read_to_string(&unit).unwrap();
+    let written = std::fs::read_to_string(&entry).unwrap();
     assert!(
-        written.contains("/.local/share/devtab/bin/devtab-menubar\"\n")
-            && written.contains("PartOf=graphical-session.target"),
+        written.contains("/.local/share/devtab/bin/devtab-menubar")
+            && written.contains("--autostart"),
         "{written}"
     );
-    // Its stderr is a log like the others: made 0600 before systemd would create it, so `doctor` is quiet.
-    let stderr = h.state().join("logs/devtab-menubar.stderr.log");
-    assert!(written.contains(&stderr.display().to_string()), "{written}");
-    assert_eq!(
-        std::fs::metadata(&stderr).unwrap().permissions().mode() & 0o777,
-        0o600
+    assert!(
+        !h.home()
+            .join(".config/systemd/user/dev.devtab.menubar.service")
+            .exists()
     );
     assert!(
-        h.launchctl_calls()
-            .contains("--user enable --now dev.devtab.menubar.service"),
+        !h.launchctl_calls().contains("enable --now"),
         "{}",
         h.launchctl_calls()
     );
     let status = text(&h.devtab(&["menubar", "status"], &h.home()));
-    assert!(
-        status.contains("systemd      dev.devtab.menubar is enabled"),
-        "{status}"
-    );
-    // On again: started again (a new build takes over), not enabled twice.
-    assert!(h.devtab(&["menubar", "on"], &h.home()).status.success());
-    let calls = h.launchctl_calls();
-    assert_eq!(
-        calls.matches("enable --now dev.devtab.menubar").count(),
-        1,
-        "{calls}"
-    );
-    assert!(
-        calls.contains("--user restart dev.devtab.menubar.service"),
-        "{calls}"
-    );
-    // Off: disabled and removed; off again says so.
+    assert!(status.contains("autostart    on ("), "{status}");
+    // Off: the entry goes; off again says so.
     let off = h.devtab(&["menubar", "off"], &h.home());
     assert!(off.status.success(), "{}", text(&off));
     assert!(text(&off).contains("gone from the tray"), "{}", text(&off));
-    assert!(!unit.exists());
-    assert!(
-        h.launchctl_calls()
-            .contains("--user disable --now dev.devtab.menubar.service"),
-        "{}",
-        h.launchctl_calls()
-    );
-    let again = h.devtab(&["menubar", "off"], &h.home());
-    assert!(text(&again).contains("off already"), "{}", text(&again));
+    assert!(!entry.exists());
     // `init --no-menubar` leaves it off.
     let init = h.devtab(&["init", "--yes", "--no-menubar"], &h.home());
     assert!(init.status.success(), "{}", text(&init));
@@ -1701,7 +1672,7 @@ fn menubar_on_off_and_status_write_and_enable_the_unit_of_the_program_with_the_g
         "{}",
         text(&init)
     );
-    assert!(!unit.exists());
+    assert!(!entry.exists());
 }
 
 #[cfg(target_os = "macos")]

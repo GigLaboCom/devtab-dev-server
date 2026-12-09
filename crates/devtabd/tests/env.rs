@@ -158,6 +158,10 @@ fn a_shell_that_does_not_finish_is_stopped_with_what_it_started() {
 fn no_known_shell_and_a_shell_that_prints_nothing_are_failures() {
     let h = Harness::new("env-none");
     let answer = h.admin_no_tty(AdminRequest::EnvCapture, None);
+    // With no known shell: on Windows the environment is read from the registry and that works; elsewhere it fails.
+    #[cfg(windows)]
+    assert_eq!(h.admin_code(&answer), "ok");
+    #[cfg(not(windows))]
     assert_eq!(h.admin_code(&answer), "failed");
     let dir = h.dir.path().join("silent");
     std::fs::create_dir_all(&dir).unwrap();

@@ -550,6 +550,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // "/x" is not an absolute path on Windows
     fn the_autostart_folder_follows_xdg_config_home_when_absolute() {
         let home = Path::new("/h");
         assert_eq!(

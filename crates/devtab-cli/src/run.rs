@@ -2223,10 +2223,9 @@ fn menu_bar_checks(layout: &Layout) -> Vec<Check> {
     let mut out = Vec::new();
     if let Some(program) = menu_bar_program(layout) {
         let entry = devtab_companion_api::autostart::os::read(layout, &program);
+        // Whenever the program is installed: it is also started by hand and by `devtab menubar on`, not only at login.
         #[cfg(target_os = "linux")]
-        if entry.registered
-            && let Some(missing) = crate::install::menu_bar_missing_libraries(&program)
-        {
+        if let Some(missing) = crate::install::menu_bar_missing_libraries(&program) {
             out.push(check("fail", "menu bar program", missing));
         }
         let level = if entry.stale { "warn" } else { "ok" };
@@ -2924,8 +2923,18 @@ fn spawn_menu_bar(layout: &Layout, program: &Path) {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::io::AsHandle as _;
         use std::os::windows::process::CommandExt as _;
         let _ = layout;
+        // Windows passes a child every inheritable handle of its parent, whatever its own three are. This process's
+        // standard handles — a pipe when `devtab init` is read by another program — would stay open in the tray
+        // program for as long as it runs, and the reader would never see the end. The tray program gets none of
+        // them; a child started later with inherited standard handles still gets them (the standard library passes
+        // copies of its own).
+        devtab_fds::mark_not_inherited(std::io::stdin().as_handle());
+        devtab_fds::mark_not_inherited(std::io::stdout().as_handle());
+        devtab_fds::mark_not_inherited(std::io::stderr().as_handle());
+        devtab_fds::mark_all_above_stderr_close_on_exec();
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         cmd.creation_flags(0x0000_0008 | 0x0000_0200)
             .arg(devtab_companion_api::autostart::AUTOSTART_ARG)
@@ -2959,7 +2968,12 @@ fn menubar_on_entry(layout: &Layout, dry_run: bool) -> Done {
     if let Some(missing) = crate::install::menu_bar_missing_libraries(&program) {
         return Err(fail(EXIT_FAILED, missing));
     }
-    let old = menu_bar_old_agent(layout);
+    // A dry run asks the service manager nothing: the agent file alone says whether there is one.
+    let old = if dry_run {
+        layout.menu_bar_agent_plist().is_file()
+    } else {
+        menu_bar_old_agent(layout)
+    };
     if dry_run {
         if old {
             println!(

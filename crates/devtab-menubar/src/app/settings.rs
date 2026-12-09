@@ -64,8 +64,9 @@ pub fn open(shortcuts: Entity<Shortcuts>, companion: Companion, cx: &mut App) {
         }),
         focus: true,
         show: true,
-        is_resizable: false,
+        is_resizable: true,
         is_minimizable: false,
+        window_min_size: Some(size(px(420.), px(240.))),
         ..WindowOptions::default()
     };
     let opened = cx.open_window(options, |window, cx| {
@@ -499,8 +500,12 @@ impl Render for SettingsView {
             .map(|(action, recorder)| self.section(*action, recorder, cx))
             .collect();
 
+        // Scrolls when the window is shorter than its content: a Linux desktop (Wayland) may give the window less
+        // than the height asked for, and the person may make it smaller.
         v_flex()
+            .id("settings")
             .size_full()
+            .overflow_y_scroll()
             .bg(background)
             .text_color(foreground)
             .p_5()
