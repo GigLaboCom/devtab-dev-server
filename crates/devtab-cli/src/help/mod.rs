@@ -1989,13 +1989,15 @@ the state folder (macOS: ~/Library/Application Support/DevTab.Dev/, Linux: ~/.lo
 %LOCALAPPDATA%\\DevTab.Dev\\), \
 which its Settings window writes; the companion does not read it.
 
-  devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does it)
-  devtab menubar off      take it away
-  devtab menubar status   whether it is on
+  devtab menubar on          put the icon in the menu bar, now and at every login (`devtab init` does it)
+  devtab menubar off         take it away
+  devtab menubar status      whether it is on
+  devtab menubar autostart   whether it starts at login, as Settings' \"Start at login\" (on, off, status)
 
-What changes on this machine: the agent that starts it at login (`on` writes it, `off` removes it) — macOS: \
-~/Library/LaunchAgents/dev.devtab.menubar.plist; Linux: ~/.config/systemd/user/dev.devtab.menubar.service; Windows: \
-the task \\DevTab.Dev\\dev.devtab.menubar; menubar.toml when you change the shortcut in Settings.
+What changes on this machine: what starts it at login (`on` writes it, `off` removes it) — macOS: the launchd agent \
+~/Library/LaunchAgents/dev.devtab.menubar.plist; Linux: the autostart entry \
+~/.config/autostart/dev.devtab.menubar.desktop; Windows: the value dev.devtab.menubar of \
+HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run; menubar.toml when you change the shortcut in Settings.
 
 To undo: `devtab menubar off`; the shortcut: Settings → Use the default, or remove menubar.toml.";
 
@@ -2011,21 +2013,20 @@ pub const MENUBAR_ON_ABOUT: &str =
     "Put the companion's icon in the menu bar (or the tray), now and at every login";
 
 pub const MENUBAR_ON_LONG: &str = "\
-Writes the agent dev.devtab.menubar for the menu bar program (in the state folder's bin/, where the install put it; \
-on macOS inside DevTab.Dev Companion.app in bin/helpers.noindex/) and has the system's service manager start it now, \
-at every login, and again if it fails — not after its own Quit. When it is there already, it is started again, so \
-that a newly installed one takes over (on Windows its task is registered again first when the one there is another \
-build's, and the running program is asked to quit, its icon with it, before the task is ended). After its Quit it \
-is started again. On Windows a program of an older build, which knows neither the task's `--from-task` nor \
-`--quit`, gets no task: the command says so and fails. `devtab init` does this as its second step.
+Starts the menu bar program (in the state folder's bin/, where the install put it; on macOS inside DevTab.Dev \
+Companion.app in bin/helpers.noindex/) now and writes what starts it at every login, with `--autostart`. A running \
+one ends first, so that a newly installed one takes over; after its Quit it is started again. Start at login turned \
+off in the system (Windows' Startup apps, the desktop's startup applications, `devtab menubar autostart off`) stays \
+off. On Windows a program of an older build, which knows neither `--autostart` nor `--quit`, is not registered: \
+the command says so and fails. `devtab init` does this as its second step.
 
 What changes on this machine:
-  macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl bootstrap`)
-  Linux     ~/.config/systemd/user/dev.devtab.menubar.service, enabled (`systemctl --user enable --now`); it runs
-            with the graphical session (graphical-session.target)
-  Windows   the task \\DevTab.Dev\\dev.devtab.menubar of the Task Scheduler (`schtasks /create`), at sign-in and
-            every minute while the program is not running (not after its Quit, until the next sign-in); its
-            definition in the state folder's agent\\
+  macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl bootstrap`), which
+            also starts it again if it fails — not after its own Quit
+  Linux     ~/.config/autostart/dev.devtab.menubar.desktop (XDG Autostart): the desktop starts it once it is up;
+            the systemd user unit dev.devtab.menubar.service of an earlier install is disabled and removed
+  Windows   the value dev.devtab.menubar of HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run; the task
+            \\DevTab.Dev\\dev.devtab.menubar of an earlier install is deleted
   and logs/devtab-menubar.stderr.log in the state folder, the program's stderr (0600)
 
 To undo: `devtab menubar off`.";
@@ -2043,15 +2044,15 @@ desktop).";
 pub const MENUBAR_OFF_ABOUT: &str = "Take the companion's icon out of the menu bar (or the tray)";
 
 pub const MENUBAR_OFF_LONG: &str = "\
-Unloads the agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it does not start at \
-the next login: launchd's agent on macOS, the systemd user unit on Linux, the Task Scheduler's task on Windows (and \
-there the name its notifications came under). On Windows the program is asked to quit first (`devtab-menubar \
+Ends the menu bar program and removes what starts it at login, so that it does not start at the next login: \
+launchd's agent on macOS, the autostart entry on Linux, the Run value on Windows (and there the name its \
+notifications came under); an earlier install's systemd user unit or Task Scheduler's task goes too. On Windows the program is asked to quit first (`devtab-menubar \
 --quit`), so that its icon goes with it; the task is ended when it has not quit within 5 seconds. The companion itself keeps running; its notifications then wait unshown (`devtab journal` \
 lists them as browser.notify). Running `devtab init` again turns the icon back on unless you pass --no-menubar.
 
-What changes on this machine: the agent's file is removed (macOS: ~/Library/LaunchAgents/dev.devtab.menubar.plist; \
-Linux: ~/.config/systemd/user/dev.devtab.menubar.service; Windows: the task and its definition, and \
-HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar, with AppUserModelId itself when the program made it \
+What changes on this machine: macOS: ~/Library/LaunchAgents/dev.devtab.menubar.plist is removed; Linux: \
+~/.config/autostart/dev.devtab.menubar.desktop; Windows: the Run value dev.devtab.menubar and its StartupApproved \
+entry, and HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar, with AppUserModelId itself when the program made it \
 and it is left empty).
 
 To undo: `devtab menubar on`.";
@@ -2069,7 +2070,8 @@ pub const MENUBAR_STATUS_ABOUT: &str =
     "Print whether the companion's icon is in the menu bar (or the tray)";
 
 pub const MENUBAR_STATUS_LONG: &str = "\
-Prints whether the agent file is there, whether the service manager has it (launchd: loaded; systemd: enabled; the \
+Prints whether it starts at login, as the system has it (`devtab menubar autostart`), whether the agent file is \
+there (Linux, Windows: an earlier install's), whether the service manager has it (launchd: loaded; systemd: enabled; the \
 Task Scheduler: registered), where the menu bar program is, and its shortcuts of Open File and New Scratch as \
 menubar.toml sets them (the default, none, or the keys). On Linux also whether the desktop shows the icon (a \
 StatusNotifierItem host on the session's bus: plain GNOME has none) and whether the session is Wayland, where a \
@@ -2081,6 +2083,31 @@ Examples:
   $ devtab menubar status
 
 Exit codes: 0 done.";
+
+pub const MENUBAR_AUTOSTART_ABOUT: &str =
+    "Whether the menu bar program starts at login (Settings' \"Start at login\"): on, off, status";
+
+pub const MENUBAR_AUTOSTART_LONG: &str = "\
+Shows or changes whether the system starts the menu bar program at login, as its Settings window's \"Start at \
+login\" does. The system's own entry is the truth, read here and at every start of the program; an entry for a \
+program that moved is written again at its next start. On is the default: `devtab init` turns it on.
+
+  macOS     the launchd agent dev.devtab.menubar stays; off is launchd's own switch (`launchctl disable \
+gui/<uid>/dev.devtab.menubar`), on clears it. Needs the agent: `devtab menubar on`
+  Linux     ~/.config/autostart/dev.devtab.menubar.desktop (or under $XDG_CONFIG_HOME); turned off by the desktop \
+(Hidden=true, X-GNOME-Autostart-enabled=false) it counts as off, and on writes it again
+  Windows   the value dev.devtab.menubar of HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run; turned off in \
+Task Manager or Settings → Apps → Startup it counts as off, and on clears that
+
+Changes nothing of the program now running. To undo: the other one of on and off.";
+
+pub const MENUBAR_AUTOSTART_AFTER: &str = "\
+Examples:
+  $ devtab menubar autostart
+  $ devtab menubar autostart off
+  $ devtab menubar autostart on
+
+Exit codes: 0 done; 1 the program is not installed, or the system's entry could not be written; 2 wrong usage.";
 
 pub const INTEGRATE_ABOUT: &str = "How the companion meets your system: Finder's Open With, links devtab://, and what happens when no DevTab.Dev page is open";
 

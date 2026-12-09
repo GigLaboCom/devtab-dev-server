@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod admin;
+pub mod autostart;
 pub mod base64;
 pub mod chunk;
 pub mod command;

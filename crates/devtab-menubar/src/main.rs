@@ -17,15 +17,16 @@ fn usage() -> String {
     let started = if cfg!(target_os = "macos") {
         "its launchd agent (`devtab menubar on`, a step of `devtab init`) from inside DevTab.Dev Companion.app"
     } else if cfg!(windows) {
-        "its task of the Task Scheduler, \\DevTab.Dev\\dev.devtab.menubar (`devtab menubar on`, a step of `devtab init`)"
+        "its value dev.devtab.menubar of HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run (`devtab menubar on`, \
+         a step of `devtab init`)"
     } else {
-        "its systemd user unit dev.devtab.menubar.service, with the graphical session (`devtab menubar on`, a step \
-         of `devtab init`)"
+        "its autostart entry ~/.config/autostart/dev.devtab.menubar.desktop, once the desktop is up (`devtab menubar \
+         on`, a step of `devtab init`)"
     };
     let windows = if cfg!(windows) {
         "
-  --from-task  how its task starts it: then it ends at once while its Quit holds (until the next sign-in, \
-`devtab menubar on` or `devtab start`), or while another one runs
+  --from-task  the same as --autostart (the Task Scheduler's task of an earlier install): it ends at once \
+while its Quit holds (until the next sign-in, `devtab menubar on` or `devtab start`), or while another one runs
   --quit       ask the running one to quit, as its Quit does but without stopping the companion (`devtab menubar \
 off`), and wait for it up to 5 seconds: exit code 0 it quit, 1 none was running, 3 it still runs"
     } else {
@@ -37,8 +38,23 @@ devtab-menubar: the DevTab.Dev companion's menu bar program (its tray icon on Li
 
 It is started at login by {started}. `devtab menubar off` takes it away.
 
-  --settings   open the Settings window at start (development: to look at it without the menu){windows}"
+  --settings   open the Settings window at start (development: to look at it without the menu)
+  --autostart  how the system starts it at login (Settings' \"Start at login\", `devtab menubar autostart`): \
+it opens no window{windows}"
     )
+}
+
+/// Start at login, checked against the system at every start (an entry for a moved program is written again), said
+/// in the program's log.
+fn note_autostart(layout: &devtab_companion_api::layout::Layout, autostart: bool) {
+    if let Ok(me) = std::env::current_exe() {
+        let me = devtab_companion_api::platform::canonicalize(&me).unwrap_or(me);
+        let started = if autostart { "started at login; " } else { "" };
+        eprintln!(
+            "devtab-menubar: {started}{}",
+            devtab_companion_api::autostart::os::check_at_start(layout, &me)
+        );
+    }
 }
 
 fn main() -> ExitCode {
@@ -53,7 +69,7 @@ fn main() -> ExitCode {
             .map(devtab_companion_api::layout::Layout::menu_bar_stderr_log)
             .as_deref(),
     );
-    let mut settings = false;
+    let (mut settings, mut autostart) = (false, false);
     #[cfg(windows)]
     let (mut from_task, mut quit) = (false, false);
     // Older systems pass a process serial number (`-psn_…`) to a program Launch Services starts.
@@ -63,6 +79,10 @@ fn main() -> ExitCode {
     {
         if arg == "--settings" {
             settings = true;
+            continue;
+        }
+        if arg == devtab_companion_api::autostart::AUTOSTART_ARG {
+            autostart = true;
             continue;
         }
         #[cfg(windows)]
@@ -99,6 +119,7 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     let _running = {
         use devtab_menubar::startup::{Start, start};
+        let from_task = from_task || autostart;
         match start(&layout, from_task) {
             Start::Run(lock) => lock,
             Start::StaysQuit => return ExitCode::SUCCESS,
@@ -112,6 +133,7 @@ fn main() -> ExitCode {
             }
         }
     };
+    note_autostart(&layout, autostart);
     // The GPUI implementation, unless the program was built with the macOS alternative alone (D57).
     #[cfg(feature = "gpui")]
     {

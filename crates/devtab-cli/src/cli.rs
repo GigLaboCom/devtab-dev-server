@@ -688,6 +688,26 @@ pub enum MenubarCommand {
         after_long_help = h::MENUBAR_STATUS_AFTER
     )]
     Status,
+    #[command(
+        about = h::MENUBAR_AUTOSTART_ABOUT,
+        long_about = h::MENUBAR_AUTOSTART_LONG,
+        after_long_help = h::MENUBAR_AUTOSTART_AFTER
+    )]
+    Autostart(MenubarAutostartArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct MenubarAutostartArgs {
+    /// on, off, or status (the default)
+    #[arg(value_enum)]
+    pub state: Option<AutostartState>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum AutostartState {
+    On,
+    Off,
+    Status,
 }
 
 #[derive(Debug, Args)]

@@ -11,8 +11,8 @@ A running program cannot be replaced on Windows. A companion that runs is stoppe
 this build, so an older install without devtab.exe is stopped too; the supervisor writes run\stopped, so its task
 does not start the old one meanwhile) and started again after it (`devtab start`, which takes run\stopped away),
 as an installer does with its service. A companion that was stopped before stays stopped. A tray program that runs
-is asked to quit before its program is replaced (`devtab-menubar --quit`: its icon goes with it), else its task is
-ended; the task starts the new one within a minute, `devtab start` and `devtab menubar on` at once.
+is asked to quit before its program is replaced (`devtab-menubar --quit`: its icon goes with it), else the task of an
+earlier install is ended; `devtab start` and `devtab menubar on` start the new one (at sign-in its Run value does).
 
 -NoMenubar leaves the tray program out, and takes away the one an earlier install put in bin\: `devtab menubar off`
 (its task, its icon, its notifications' name in the registry), then the file.
@@ -21,7 +21,7 @@ cargo is taken from PATH, else from $env:CARGO_HOME\bin, else from %USERPROFILE%
 
 Writes (all under %USERPROFILE%):
   AppData\Local\DevTab.Dev\bin\{devtabd,devtab-host,devtab,devtab-open}.exe
-  AppData\Local\DevTab.Dev\bin\devtab-menubar.exe (the tray program, started by its task after `devtab menubar on`),
+  AppData\Local\DevTab.Dev\bin\devtab-menubar.exe (the tray program, started at sign-in by its Run value after `devtab menubar on`),
     unless -NoMenubar
   AppData\Local\DevTab.Dev\bin\devtab-git.exe, a hard link to devtab.exe (its second name: the git of the server
     inside devtabd, `[server] git`, `devtab server git`)
@@ -229,6 +229,6 @@ Write-Output "(Add $bin to your PATH to type devtab instead.)"
 Write-Output "Explorer's Open With, when you want it: devtab integrate on open-with"
 Write-Output "Links devtab://file/..., when you want them: devtab integrate on url"
 if (-not $NoMenubar) {
-  Write-Output 'The tray icon is a step of devtab init. After an update its task starts the new one within a minute,'
-  Write-Output 'devtab menubar on at once.'
+  Write-Output 'The tray icon is a step of devtab init. After an update devtab menubar on starts the new one'
+  Write-Output '(at the next sign-in its Run value does).'
 }

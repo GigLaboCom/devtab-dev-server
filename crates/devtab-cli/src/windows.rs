@@ -58,13 +58,13 @@ pub fn quit_menu_bar(program: &Path) -> MenuBarQuit {
     }
 }
 
-/// Whether the tray program `program` knows the keys its task and `devtab menubar off` give it: `--from-task` and
-/// `--quit`. Asked without running anything: followed by `--help`, they make a program that knows them print its
+/// Whether the tray program `program` knows the keys its autostart entry and `devtab menubar off` give it:
+/// `--autostart` and `--quit`. Asked without running anything: followed by `--help`, they make a program that knows them print its
 /// usage and end with 0, while one of an older build stops at the first it does not know (its usage, exit code 2).
-/// Under a task that passes `--from-task` such a program would end at each of the task's starts.
+/// Under a Run value that passes `--autostart` such a program would end at each sign-in.
 pub fn menu_bar_knows_task_keys(program: &Path) -> bool {
     std::process::Command::new(program)
-        .args(["--from-task", "--quit", "--help"])
+        .args(["--autostart", "--quit", "--help"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

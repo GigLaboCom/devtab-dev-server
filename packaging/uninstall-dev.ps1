@@ -41,6 +41,13 @@ if ($running.Count -gt 0) {
     }
   }
 }
+# Also without devtab: the tray's Run value and its StartupApproved entry (Task Manager's off).
+foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
+               'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run') {
+  if (Get-ItemProperty -Path $k -Name 'dev.devtab.menubar' -ErrorAction SilentlyContinue) {
+    Run "remove dev.devtab.menubar from $k" { Remove-ItemProperty -Path $k -Name 'dev.devtab.menubar' -ErrorAction SilentlyContinue }
+  }
+}
 # Also without devtab (an older install, a half-removed one): the tasks, each ended first.
 foreach ($t in $task, $menubarTask) {
   & schtasks.exe /query /tn $t *> $null
