@@ -6,7 +6,8 @@
 //! program then runs without an icon, its shortcuts still work, and `devtab menubar status` says the icon cannot
 //! show.
 
-use devtab_companion_api::menubar::Hotkey;
+use crate::tray_look::{self, Look, Surroundings};
+use devtab_companion_api::menubar::{Hotkey, System, TrayIconStyle};
 use gpui::{App, Window, WindowKind};
 use muda::accelerator::Accelerator;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -19,9 +20,20 @@ pub const MACHINE: &str = "computer";
 /// Why there are no system-wide shortcuts when the system gave the program no registrar.
 pub const NO_REGISTRAR: &str = "the desktop gave the program no system-wide shortcuts";
 
-/// The colour icons, 32 by 32 RGBA pixels (`build.rs`): lit while the companion answers, grey when it does not.
-static LIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-32.rgba"));
-static DIM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-32.rgba"));
+/// The icons, 32 by 32 RGBA pixels (`build.rs`), lit while the companion answers and dimmed when it does not: the
+/// colour icon, and the silhouette in white and in black.
+static COLOUR: [&[u8]; 2] = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-32.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-32.rgba")),
+];
+static WHITE: [&[u8]; 2] = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-lit-32.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-dim-32.rgba")),
+];
+static BLACK: [&[u8]; 2] = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-lit-32.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-dim-32.rgba")),
+];
 const SIDE: u32 = 32;
 
 /// The window of New Scratch…: a normal window. GPUI's `PopUp` on X11 is an override-redirect window the window
@@ -44,23 +56,48 @@ pub fn asked_to_quit() -> bool {
     false
 }
 
-fn icon(lit: bool) -> Result<Icon, String> {
-    Icon::from_rgba(if lit { LIT } else { DIM }.to_vec(), SIDE, SIDE)
+/// The look for the setting. Automatic: white on GNOME, elsewhere by the desktop's colour scheme, which GPUI reads
+/// from xdg-desktop-portal (`org.freedesktop.appearance color-scheme`) and keeps current, so a change of theme is
+/// followed at the next look.
+pub fn look(style: TrayIconStyle, cx: &App) -> Look {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    let dark_scheme = matches!(
+        cx.window_appearance(),
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    );
+    tray_look::look(
+        System::Linux,
+        style,
+        Surroundings {
+            desktop: desktop.as_deref(),
+            dark_scheme,
+            taskbar_light: false,
+        },
+    )
+}
+
+fn icon(look: Look, lit: bool) -> Result<Icon, String> {
+    let set = match look {
+        Look::White => &WHITE,
+        Look::Black => &BLACK,
+        Look::Colour | Look::Template => &COLOUR,
+    };
+    Icon::from_rgba(set[usize::from(!lit)].to_vec(), SIDE, SIDE)
         .map_err(|e| format!("the tray's image cannot be used: {e}"))
 }
 
 /// The `StatusNotifierItem`, lit; its title is what a desktop reads out or lists for it.
-pub fn new_tray(builder: TrayIconBuilder) -> Result<TrayIcon, String> {
+pub fn new_tray(builder: TrayIconBuilder, look: Look) -> Result<TrayIcon, String> {
     builder
-        .with_icon(icon(true)?)
+        .with_icon(icon(look, true)?)
         .with_title("DevTab.Dev")
         .build()
         .map_err(|e| format!("the tray icon cannot be made: {e}"))
 }
 
-/// The grey icon while the supervisor does not answer, the lit one when it does.
-pub fn dim(tray: &TrayIcon, dimmed: bool) {
-    if let Ok(icon) = icon(!dimmed) {
+/// Puts `look`'s image in the tray, lit while the supervisor answers, dimmed when not.
+pub fn show(tray: &TrayIcon, look: Look, lit: bool) {
+    if let Ok(icon) = icon(look, lit) {
         let _ = tray.set_icon(Some(icon));
     }
 }

@@ -656,6 +656,88 @@ pub struct MenuBarSettings {
     /// The languages chosen last in the window of New Scratch…, the latest first, at most [`MAX_RECENT_LANGUAGES`]:
     /// ids only (`[new-scratch] recent`).
     pub recent_languages: Vec<String>,
+    /// The tray icon's look (`[tray] icon`): Automatic unless the person chose another ([`TrayIconStyle`]).
+    pub tray_icon: TrayIconStyle,
+}
+
+/// The tray icon's look, as the person chose it in the settings window (`[tray] icon` in the file) — the setting of
+/// the owner's earlier tray application, carried over with its values and its default:
+///
+/// * **Automatic** (`auto`, the default): what the program picks by itself — the template image on macOS (the system
+///   paints it for the menu bar), a white or black silhouette by the taskbar's theme on Windows, and on Linux white
+///   on GNOME (its top bar is dark in the light theme too) and elsewhere by the desktop's colour scheme.
+/// * **White** / **Black** (`white`, `black`): that silhouette whatever the theme — Linux and Windows only, for a
+///   panel whose colour nothing reports (a light GNOME panel, a KDE panel themed apart from the colour scheme).
+/// * **Colour** (`colour`): the companion's own colour icon, readable on any panel.
+///
+/// A value this system does not offer (White or Black written on a Mac), or does not know, counts as Automatic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrayIconStyle {
+    #[default]
+    Auto,
+    White,
+    Black,
+    Colour,
+}
+
+impl TrayIconStyle {
+    /// Every style, in the order of the settings window.
+    pub const ALL: [TrayIconStyle; 4] = [
+        TrayIconStyle::Auto,
+        TrayIconStyle::White,
+        TrayIconStyle::Black,
+        TrayIconStyle::Colour,
+    ];
+
+    /// What the settings window offers on `system`: on macOS a fixed white or black would only be worse than the
+    /// template image the system paints.
+    pub fn offered_on(system: System) -> &'static [TrayIconStyle] {
+        match system {
+            System::MacOs => &[TrayIconStyle::Auto, TrayIconStyle::Colour],
+            System::Linux | System::Windows => &Self::ALL,
+        }
+    }
+
+    /// The style in effect on `system`: one it does not offer is Automatic.
+    #[must_use]
+    pub fn on(self, system: System) -> TrayIconStyle {
+        if Self::offered_on(system).contains(&self) {
+            self
+        } else {
+            TrayIconStyle::Auto
+        }
+    }
+
+    /// The value in the file.
+    pub fn key(self) -> &'static str {
+        match self {
+            TrayIconStyle::Auto => "auto",
+            TrayIconStyle::White => "white",
+            TrayIconStyle::Black => "black",
+            TrayIconStyle::Colour => "colour",
+        }
+    }
+
+    /// The settings window's word.
+    pub fn label(self) -> &'static str {
+        match self {
+            TrayIconStyle::Auto => "Automatic",
+            TrayIconStyle::White => "White",
+            TrayIconStyle::Black => "Black",
+            TrayIconStyle::Colour => "Colour",
+        }
+    }
+
+    /// A value of the file; `color` is `colour`; anything else is no style (Automatic is then used).
+    pub fn parse(text: &str) -> Option<TrayIconStyle> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "auto" | "automatic" => Some(TrayIconStyle::Auto),
+            "white" => Some(TrayIconStyle::White),
+            "black" => Some(TrayIconStyle::Black),
+            "colour" | "color" => Some(TrayIconStyle::Colour),
+            _ => None,
+        }
+    }
 }
 
 /// How many recent languages the window of New Scratch… keeps and offers first.
@@ -703,6 +785,15 @@ struct FileShape {
     shortcuts: ShortcutsShape,
     #[serde(default, rename = "new-scratch")]
     new_scratch: NewScratchShape,
+    #[serde(default)]
+    tray: TrayShape,
+}
+
+#[derive(Deserialize, Default)]
+struct TrayShape {
+    /// Anything but a known string is Automatic.
+    #[serde(default)]
+    icon: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -744,6 +835,13 @@ impl MenuBarSettings {
             open_file: Shortcut::from_value(system, shape.shortcuts.open_file.as_deref()),
             new_scratch: Shortcut::from_value(system, shape.shortcuts.new_scratch.as_deref()),
             recent_languages: recent,
+            tray_icon: shape
+                .tray
+                .icon
+                .as_ref()
+                .and_then(toml::Value::as_str)
+                .and_then(TrayIconStyle::parse)
+                .unwrap_or_default(),
         })
     }
 
@@ -836,6 +934,13 @@ impl MenuBarSettings {
             );
             text.push_str(&list.join(", "));
             text.push_str("]\n");
+        }
+        if self.tray_icon != TrayIconStyle::Auto {
+            text.push_str(
+                "\n# The tray icon: auto (the default), white, black (Linux and Windows) or colour.\n[tray]\nicon = \"",
+            );
+            text.push_str(self.tray_icon.key());
+            text.push_str("\"\n");
         }
         text
     }
@@ -1283,6 +1388,7 @@ mod tests {
                     open_file: open_file.clone(),
                     new_scratch: new_scratch.clone(),
                     recent_languages: Vec::new(),
+                    tray_icon: TrayIconStyle::Auto,
                 };
                 assert_eq!(
                     MenuBarSettings::parse_on(system, &settings.to_text_on(system)),
@@ -1332,6 +1438,7 @@ mod tests {
                 open_file: open_file.clone(),
                 new_scratch: new_scratch.clone(),
                 recent_languages: vec!["python".into(), "text".into()],
+                tray_icon: TrayIconStyle::Auto,
             };
             settings.write(&path).unwrap();
             assert_eq!(MenuBarSettings::read(&path).unwrap(), settings);
@@ -1377,5 +1484,46 @@ mod tests {
                 .to_text()
                 .contains("new-scratch]")
         );
+    }
+
+    #[test]
+    fn the_tray_icon_is_automatic_unless_the_file_names_a_style_this_system_offers() {
+        assert_eq!(MenuBarSettings::default().tray_icon, TrayIconStyle::Auto);
+        for (text, style) in [
+            ("[tray]\nicon = \"white\"\n", TrayIconStyle::White),
+            ("[tray]\nicon = \"Black\"\n", TrayIconStyle::Black),
+            ("[tray]\nicon = \"color\"\n", TrayIconStyle::Colour),
+            ("[tray]\nicon = \"auto\"\n", TrayIconStyle::Auto),
+            ("[tray]\nicon = \"pink\"\n", TrayIconStyle::Auto),
+            ("[tray]\nicon = 3\n", TrayIconStyle::Auto),
+            ("", TrayIconStyle::Auto),
+        ] {
+            assert_eq!(
+                MenuBarSettings::parse_on(LINUX, text).unwrap().tray_icon,
+                style,
+                "{text}"
+            );
+        }
+        assert_eq!(TrayIconStyle::White.on(MAC), TrayIconStyle::Auto);
+        assert_eq!(TrayIconStyle::Black.on(MAC), TrayIconStyle::Auto);
+        assert_eq!(TrayIconStyle::Colour.on(MAC), TrayIconStyle::Colour);
+        for system in PCS {
+            for style in TrayIconStyle::ALL {
+                assert_eq!(style.on(system), style);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tray_icon_style_is_written_only_when_not_the_default_and_read_back() {
+        let mut s = MenuBarSettings::default();
+        assert!(!s.to_text_on(WINDOWS).contains("[tray]"));
+        for style in TrayIconStyle::ALL {
+            s.tray_icon = style;
+            let text = s.to_text_on(WINDOWS);
+            assert_eq!(text.contains("[tray]"), style != TrayIconStyle::Auto);
+            assert_eq!(MenuBarSettings::parse_on(WINDOWS, &text).unwrap(), s);
+            assert_eq!(TrayIconStyle::parse(style.key()), Some(style));
+        }
     }
 }

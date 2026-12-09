@@ -2982,6 +2982,25 @@ fn menubar_status(layout: &Layout) {
     for line in menu_bar_shortcuts(layout) {
         println!("shortcut     {line}");
     }
+    println!("tray icon    {}", menu_bar_tray_icon(layout));
+}
+
+/// The tray icon setting of the menu bar program's settings file, in words.
+fn menu_bar_tray_icon(layout: &Layout) -> String {
+    use devtab_companion_api::menubar::{MenuBarSettings, System, TrayIconStyle};
+    let Ok(settings) = MenuBarSettings::read(&layout.menu_bar_settings()) else {
+        return "Automatic, the default (the settings file cannot be read)".to_owned();
+    };
+    let chosen = settings.tray_icon;
+    match chosen.on(System::CURRENT) {
+        TrayIconStyle::Auto if chosen != TrayIconStyle::Auto => format!(
+            "Automatic ({} is not offered on {}; Settings chooses another)",
+            chosen.label(),
+            System::CURRENT.name()
+        ),
+        TrayIconStyle::Auto => "Automatic, the default (Settings › Tray icon)".to_owned(),
+        style => format!("{} (chosen in Settings)", style.label()),
+    }
 }
 
 /// What the desktop lets the menu bar program do on Linux: whether a `StatusNotifierItem` host is on the session's

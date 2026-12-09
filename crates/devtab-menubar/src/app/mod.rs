@@ -36,10 +36,13 @@ pub mod settings;
 pub mod system;
 
 use crate::model::{self, Action, Shown};
+use crate::tray_look::Look;
 use crate::worker::{self, Job, Shared};
 use devtab_companion_api::admin::Notice;
 use devtab_companion_api::layout::Layout;
-use devtab_companion_api::menubar::{Hotkey, MenuBarSettings, Shortcut, ShortcutAction};
+use devtab_companion_api::menubar::{
+    Hotkey, MenuBarSettings, Shortcut, ShortcutAction, TrayIconStyle,
+};
 use gpui::{App, AppContext as _, Entity, Global, QuitMode};
 use hotkey::{Registrar, Registration};
 use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -98,6 +101,17 @@ impl Shortcuts {
         if !self.recording {
             self.register(cx);
         }
+        cx.notify();
+    }
+
+    /// The tray icon setting changed in the settings window: written to the file; the next look shows it.
+    pub fn set_tray_icon(&mut self, style: TrayIconStyle, cx: &mut gpui::Context<Self>) {
+        self.settings.tray_icon = style;
+        self.file_problem = self
+            .settings
+            .write(&self.file)
+            .err()
+            .map(|e| format!("The setting was not saved: {e}"));
         cx.notify();
     }
 
@@ -190,6 +204,8 @@ fn missing(cx: &App) -> String {
 struct Bar {
     tray: Option<TrayIcon>,
     drawn: Option<(Shown, Vec<(Action, Hotkey)>)>,
+    /// The image in the status item and whether it is lit (the supervisor answers), once shown.
+    look: Option<(Look, bool)>,
     notifier: Option<Notifier>,
 }
 
@@ -275,6 +291,7 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
             let bar = std::rc::Rc::new(std::cell::RefCell::new(Bar {
                 tray: None,
                 drawn: None,
+                look: None,
                 notifier: Notifier::new(cx, jobs.clone()),
             }));
 
@@ -401,17 +418,32 @@ fn look(shared: &Mutex<Shared>, shortcuts: &Entity<Shortcuts>, bar: &mut Bar, cx
         .filter_map(|(item, a)| s.chord(a).map(|c| (item, c)))
         .collect()
     };
+    // The image for the tray icon setting and, on Automatic, what the system reports now (the taskbar's or the
+    // desktop's theme): read at every look, so a change of either is followed within half a second.
+    let look = system::look(shortcuts.read(cx).settings.tray_icon, cx);
     let drawn = (shown, hints);
     if bar.drawn.as_ref() != Some(&drawn) {
-        draw(bar, &drawn.0, &drawn.1);
+        draw(bar, &drawn.0, &drawn.1, look);
         bar.drawn = Some(drawn);
+    }
+    let wanted = (look, bar.drawn.as_ref().is_some_and(|d| d.0.connected));
+    if let Some(tray) = bar.tray.as_ref()
+        && bar.look != Some(wanted)
+    {
+        // Dimmed while the supervisor does not answer (macOS: the template as the system draws a disabled one;
+        // elsewhere: the grey or faded drawing of the same look).
+        system::show(tray, wanted.0, wanted.1);
+        if bar.look.map(|l| l.0) != Some(look) {
+            crate::say!("devtab-menubar: tray icon: {}", look.name());
+        }
+        bar.look = Some(wanted);
     }
     false
 }
 
 /// Puts the menu, the tooltip and the icon's look in the menu bar or the tray (the status item is made the first
 /// time, with the system's image).
-fn draw(bar: &mut Bar, shown: &Shown, hints: &[(Action, Hotkey)]) {
+fn draw(bar: &mut Bar, shown: &Shown, hints: &[(Action, Hotkey)], look: Look) {
     let menu = menu(shown, hints);
     if let Some(tray) = bar.tray.as_ref() {
         tray.set_menu(Some(Box::new(menu)));
@@ -421,18 +453,13 @@ fn draw(bar: &mut Bar, shown: &Shown, hints: &[(Action, Hotkey)]) {
             .with_id("dev.devtab.menubar")
             .with_tooltip(&shown.tooltip)
             .with_menu(Box::new(menu));
-        match system::new_tray(builder) {
-            Ok(t) => bar.tray = Some(t),
-            Err(e) => {
-                crate::say!("devtab-menubar: {e}");
-                return;
+        match system::new_tray(builder, look) {
+            Ok(t) => {
+                bar.tray = Some(t);
+                bar.look = None;
             }
+            Err(e) => crate::say!("devtab-menubar: {e}"),
         }
-    }
-    // Dimmed while the supervisor does not answer (macOS: the template as the system draws a disabled one;
-    // elsewhere: the grey icon).
-    if let Some(tray) = bar.tray.as_ref() {
-        system::dim(tray, !shown.connected);
     }
 }
 

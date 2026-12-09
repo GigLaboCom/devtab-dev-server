@@ -23,6 +23,12 @@ commit in this table.
 
 ## Tray icons
 
+Which one shows is the menu bar program's tray icon setting (`[tray] icon` in `menubar.toml`: auto, white, black,
+colour; `crates/devtab-menubar/src/tray_look.rs`). Automatic: the template on macOS; on Linux and Windows the
+template's silhouette painted white or black for the panel (Windows: the taskbar's theme; Linux: white on GNOME,
+else the colour scheme), faded to 40 % alpha while the companion does not answer. Colour: the two colour drawings
+below, on every system.
+
 The companion's tray (menu bar) icon, 24×24, drawn in the look of the mark: the dark plate, the cyan → lime border,
 the arrow, the slash and the bar.
 

@@ -1,15 +1,17 @@
 //! Draws the status item's images from `packaging/icons/` into the build's output folder, as raw RGBA pixels the
-//! program includes; which ones depends on the system the program is built for:
+//! program includes; which ones depends on the system the program is built for. Each look (`src/tray_look.rs`) has a
+//! lit image (the companion answers) and a dimmed one (it does not):
 //!
 //! * **macOS** — the template image `companion-macos-template.svg`, 44 by 44 pixels, which the status item shows as
 //!   22 points at twice the resolution (the height of the menu bar). The 24-unit drawing takes 36 of them, centred,
 //!   so that its plate (21 units) is about 16 points, the weight Apple's guidelines give a menu bar icon. As a
-//!   template, only the alpha counts: macOS paints it for the light and the dark menu bar.
-//! * **Linux** — the colour icons `companion-tray.svg` (the companion answers) and `companion-tray-offline.svg` (it
-//!   does not), 32 by 32 pixels: the `StatusNotifierItem` hands the pixels to the desktop's tray, which scales them to
-//!   its panel (16 pixels at 1x, 32 at 2x).
-//! * **Windows** — the same two drawings at each size the notification area asks for at a common scale (16 pixels
-//!   at 100 %, 20, 24, 32 and 40 at 250 %): the program picks the one the system's small-icon size names.
+//!   template, only the alpha counts: macOS paints it for the light and the dark menu bar, and dims it itself. For
+//!   the Colour setting, the colour icons `companion-tray.svg` and `companion-tray-offline.svg` at the same size.
+//! * **Linux** — 32 by 32 pixels: the `StatusNotifierItem` hands the pixels to the desktop's tray, which scales them
+//!   to its panel (16 pixels at 1x, 32 at 2x). The colour icons, and the template's silhouette in white and in black
+//!   (Automatic, White, Black); a silhouette is dimmed by its alpha ([`DIM_ALPHA`]).
+//! * **Windows** — the same images at each size the notification area asks for at a common scale (16 pixels at
+//!   100 %, 20, 24, 32 and 40 at 250 %): the program picks the one the system's small-icon size names.
 //!
 //! The colour drawings fill their 24 units edge to edge; their plate already leaves a margin of 1.5 units.
 
@@ -23,6 +25,8 @@ const TEMPLATE_SIDE: f32 = 36.0;
 /// The sides of the colour icons for Linux and for Windows.
 const LINUX_SIDES: &[u32] = &[32];
 const WINDOWS_SIDES: &[u32] = &[16, 20, 24, 32, 40];
+/// A dimmed silhouette keeps this share of its alpha, about what macOS does to a disabled template.
+const DIM_ALPHA: f32 = 0.4;
 
 fn main() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
@@ -36,6 +40,16 @@ fn main() {
             &out.join("template-44.rgba"),
             &draw(&tree, TEMPLATE_SIZE, TEMPLATE_SIDE),
         );
+        for (name, file) in [
+            ("lit", "companion-tray.svg"),
+            ("dim", "companion-tray-offline.svg"),
+        ] {
+            let tree = read(&icons.join(file));
+            write(
+                &out.join(format!("colour-{name}-44.rgba")),
+                &draw(&tree, TEMPLATE_SIZE, TEMPLATE_SIDE),
+            );
+        }
         return;
     }
     let sides = if system == "windows" {
@@ -54,6 +68,33 @@ fn main() {
             write(&out.join(format!("tray-{name}-{side}.rgba")), &pixels);
         }
     }
+    let template = read(&icons.join("companion-macos-template.svg"));
+    for &side in sides {
+        #[allow(clippy::cast_precision_loss)] // at most 40
+        let silhouette = draw(&template, side, side as f32);
+        for (colour, value) in [("white", 255), ("black", 0)] {
+            for (state, share) in [("lit", 1.0), ("dim", DIM_ALPHA)] {
+                write(
+                    &out.join(format!("tray-{colour}-{state}-{side}.rgba")),
+                    &painted(&silhouette, value, share),
+                );
+            }
+        }
+    }
+}
+
+/// A silhouette painted one grey `value` (0 black, 255 white), its alpha kept at `share`.
+fn painted(pixels: &[u8], value: u8, share: f32) -> Vec<u8> {
+    pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0..=255
+            let alpha = (f32::from(p[3]) * share).round() as u8;
+            [value, value, value, alpha]
+        })
+        .collect()
 }
 
 fn read(source: &Path) -> resvg::usvg::Tree {

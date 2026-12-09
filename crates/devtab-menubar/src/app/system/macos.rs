@@ -2,9 +2,10 @@
 
 use super::Chosen;
 use crate::cocoa;
+use crate::tray_look::{self, Look, Surroundings};
 use crate::{TEMPLATE, TEMPLATE_SIDE};
 use devtab_companion_api::admin::Notice;
-use devtab_companion_api::menubar::Hotkey;
+use devtab_companion_api::menubar::{Hotkey, System, TrayIconStyle};
 use gpui::{App, Window, WindowKind, WindowingRequest};
 use muda::accelerator::Accelerator;
 use objc2::rc::Retained;
@@ -60,19 +61,44 @@ pub fn open_folder(path: &Path, _cx: &App) -> bool {
     cocoa::open_folder(path)
 }
 
-/// The status item, with the template image: macOS paints it for the light and the dark menu bar.
-pub fn new_tray(builder: TrayIconBuilder) -> Result<TrayIcon, String> {
-    let icon = Icon::from_rgba(TEMPLATE.to_vec(), TEMPLATE_SIDE, TEMPLATE_SIDE)
-        .map_err(|e| format!("the menu bar's image cannot be used: {e}"))?;
-    builder
-        .with_icon_templated(icon)
-        .build()
-        .map_err(|e| format!("the status item cannot be made: {e}"))
+/// The colour icons at the template's size (`build.rs`), for the Colour setting: lit while the companion answers,
+/// grey when it does not.
+static COLOUR_LIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/colour-lit-44.rgba"));
+static COLOUR_DIM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/colour-dim-44.rgba"));
+
+/// The look for the setting: the template on Automatic (the system paints it for the menu bar, so nothing here is
+/// read or followed), the colour icon on Colour.
+pub fn look(style: TrayIconStyle, _cx: &App) -> Look {
+    tray_look::look(System::MacOs, style, Surroundings::default())
 }
 
-/// Dimmed while the supervisor does not answer: the same template, as the system draws a disabled one.
-pub fn dim(tray: &TrayIcon, dimmed: bool) {
-    cocoa::dim(tray, dimmed);
+/// The status item, with the image of `look`.
+pub fn new_tray(builder: TrayIconBuilder, look: Look) -> Result<TrayIcon, String> {
+    let tray = builder
+        .build()
+        .map_err(|e| format!("the status item cannot be made: {e}"))?;
+    show(&tray, look, true);
+    Ok(tray)
+}
+
+/// Puts `look`'s image in the status item, lit or dimmed: the template as the system draws a disabled one
+/// (`appearsDisabled`), the colour icon in its grey drawing.
+pub fn show(tray: &TrayIcon, look: Look, lit: bool) {
+    let (pixels, template) = match look {
+        Look::Colour => (if lit { COLOUR_LIT } else { COLOUR_DIM }, false),
+        Look::Template | Look::White | Look::Black => (TEMPLATE, true),
+    };
+    match Icon::from_rgba(pixels.to_vec(), TEMPLATE_SIDE, TEMPLATE_SIDE) {
+        Ok(icon) => {
+            let _ = if template {
+                tray.set_icon_templated(Some(icon))
+            } else {
+                tray.set_icon(Some(icon))
+            };
+        }
+        Err(e) => crate::say!("devtab-menubar: the menu bar's image cannot be used: {e}"),
+    }
+    cocoa::dim(tray, template && !lit);
 }
 
 /// The application in front before the program asked for the keyboard.

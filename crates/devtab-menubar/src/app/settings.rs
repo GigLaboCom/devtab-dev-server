@@ -12,7 +12,7 @@ use crate::app::hotkey::Registration;
 use crate::app::recorder::{Recorder, RecorderEvent};
 use crate::app::system::{self, FilePanel};
 use crate::worker::{self, Folder, FolderJob, Job, Shared};
-use devtab_companion_api::menubar::{Shortcut, ShortcutAction, known_use};
+use devtab_companion_api::menubar::{Shortcut, ShortcutAction, System, TrayIconStyle, known_use};
 use devtab_companion_api::scratch::{ScratchDirShown, ScratchDirSource};
 use gpui::prelude::*;
 use gpui::{
@@ -54,7 +54,7 @@ pub fn open(shortcuts: Entity<Shortcuts>, companion: Companion, cx: &mut App) {
     {
         return;
     }
-    let bounds = Bounds::centered(None, size(px(520.), px(760.)), cx);
+    let bounds = Bounds::centered(None, size(px(520.), px(880.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -498,5 +498,53 @@ impl Render for SettingsView {
                     ))),
             )
             .child(self.folder_section(cx))
+            .child(self.tray_icon_section(cx))
+    }
+}
+
+impl SettingsView {
+    /// The tray icon setting: one button per style this system offers, the chosen one primary.
+    fn tray_icon_section(&self, cx: &Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let chosen = self
+            .shortcuts
+            .read(cx)
+            .settings
+            .tray_icon
+            .on(System::CURRENT);
+        let mut row = h_flex().gap_2();
+        for &style in TrayIconStyle::offered_on(System::CURRENT) {
+            let shortcuts = self.shortcuts.clone();
+            let button = Button::new(SharedString::from(format!("tray-icon-{}", style.key())))
+                .small()
+                .label(style.label())
+                .on_click(move |_, _, cx| {
+                    shortcuts.update(cx, |s, cx| s.set_tray_icon(style, cx));
+                });
+            row = row.child(if style == chosen {
+                button.primary()
+            } else {
+                button.ghost()
+            });
+        }
+        let words = match System::CURRENT {
+            System::MacOs => {
+                "Automatic: the menu bar paints the icon for its own colour. Colour: the companion's colour icon."
+            }
+            System::Windows => {
+                "Automatic: white on a dark taskbar, black on a light one, following Windows' theme. White or \
+                 Black: always that. Colour: the companion's colour icon."
+            }
+            System::Linux => {
+                "Automatic: white on GNOME, elsewhere white on a dark colour scheme and black on a light one. \
+                 Nothing tells a program the panel's colour: if the icon disappears, choose White or Black. \
+                 Colour: the companion's colour icon."
+            }
+        };
+        v_flex()
+            .gap_2()
+            .child(div().text_lg().child("Tray icon"))
+            .child(div().text_sm().text_color(muted).child(words))
+            .child(row)
     }
 }
