@@ -114,6 +114,8 @@ impl PtyHost for PortablePtyHost {
             reader: Mutex::new(reader),
             writer: Mutex::new(writer),
             reaped: AtomicBool::new(false),
+            #[cfg(unix)]
+            hung_up: Mutex::new(Vec::new()),
         }))
     }
 }
@@ -128,6 +130,10 @@ struct PortablePty {
     pid: Option<u32>,
     /// Set once the program was waited for: its pid may belong to another process from then on.
     reaped: AtomicBool,
+    /// The groups found at the hang-up, before the program got its signal: the kill reaches them even when the
+    /// program was reaped in between (`groups` is empty then) and a child of its group outlived the hang-up.
+    #[cfg(unix)]
+    hung_up: Mutex<Vec<i32>>,
 }
 
 impl PortablePty {
@@ -198,13 +204,20 @@ impl Pty for PortablePty {
 
     fn hang_up(&self) {
         // The program itself too: right after the start it may not have made its own group yet.
+        // The groups first: once the program has its signal it may be reaped at once, and `groups` is empty then.
+        #[cfg(unix)]
+        let groups = self.groups();
         #[cfg(unix)]
         if !self.reaped.load(Ordering::SeqCst) {
             let _ = lock(&self.killer).kill();
         }
         #[cfg(unix)]
-        for group in self.groups() {
+        for &group in &groups {
             crate::sys::hangup_group(group);
+        }
+        #[cfg(unix)]
+        {
+            *lock(&self.hung_up) = groups;
         }
         // Windows has no hang-up: the pseudo console closes, which ends the programs attached to it.
         #[cfg(windows)]
@@ -219,8 +232,16 @@ impl Pty for PortablePty {
             crate::sys::kill_process(pid);
         }
         #[cfg(unix)]
-        for group in self.groups() {
-            crate::sys::kill_group(group);
+        {
+            let mut groups = self.groups();
+            for group in std::mem::take(&mut *lock(&self.hung_up)) {
+                if !groups.contains(&group) {
+                    groups.push(group);
+                }
+            }
+            for group in groups {
+                crate::sys::kill_group(group);
+            }
         }
         // The killer holds the process's handle: its id cannot have gone to another process.
         #[cfg(windows)]
