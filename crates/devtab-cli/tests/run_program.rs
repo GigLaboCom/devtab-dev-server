@@ -313,7 +313,9 @@ fn cli_answers_the_cursor_without_a_terminal() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.starts_with("ab"), "{}", text(&out));
-    assert!(stdout.contains("1b 5b 31 3b 31 52"), "{}", text(&out));
+    // od's spacing between bytes differs between systems: compare the bytes only.
+    let bytes = stdout.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(bytes.contains("1b 5b 31 3b 31 52"), "{}", text(&out));
 }
 
 #[test]
