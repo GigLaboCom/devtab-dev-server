@@ -136,10 +136,20 @@ pub fn tray_hidden_by_policy() -> bool {
 
 /// Where the icon is, as `devtab menubar on` and `status` say it on Windows: Windows 11 puts a new program's icon
 /// among the hidden icons, and a policy may hide the whole area.
-pub fn tray_place_words() -> String {
+/// `running`: whether the tray program runs now (`status` asks; `on` has just started it).
+pub fn tray_place_words(running: bool) -> String {
     if tray_hidden_by_policy() {
-        "the program runs, but a policy of this computer (NoTrayItemsDisplay) hides the whole notification area: \
-         no icon can show; ask whoever set it, or use the shortcuts"
+        let head = if running {
+            "the program runs, but a policy"
+        } else {
+            "the program is not running, and a policy"
+        };
+        format!(
+            "{head} of this computer (NoTrayItemsDisplay) hides the whole notification area: no icon can show; ask \
+             whoever set it, or use the shortcuts"
+        )
+    } else if !running {
+        "no icon: the program is not running (`devtab start` or `devtab menubar on` starts it)"
             .to_owned()
     } else {
         "the icon is in the notification area; Windows may first put it among the hidden icons (the ^ arrow on the \

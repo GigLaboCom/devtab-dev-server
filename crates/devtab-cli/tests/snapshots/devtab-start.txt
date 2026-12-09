@@ -1,7 +1,9 @@
 Asks launchd to start the agent dev.devtab.companion (`launchctl kickstart`) and waits until it
 answers. The agent must be registered first (`devtab init`). The extension starts the companion the
 same way when it is not running. When the menu bar's icon is on (`devtab menubar on`) but gone after
-its Quit, it is started too.
+its Quit, it is started too. On Linux and Windows that is whenever its autostart entry exists, even
+if the system's own switch turned the start at login off (X-GNOME-Autostart-enabled=false, Task
+Manager's Startup apps); an entry deleted with Hidden=true counts as none.
 
 Changes nothing on disk.
 

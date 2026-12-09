@@ -32,11 +32,11 @@ pub const APPROVED_KEY: &str =
 /// What the system has.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OsEntry {
-    /// An entry exists and is not turned off in its own file (Linux `Hidden`): the system starts the program at login,
-    /// unless `blocked`.
+    /// An entry exists and is not deleted in its own file (Linux `Hidden=true`): the system starts the program at
+    /// login, unless `blocked`; `devtab start` starts it either way.
     pub registered: bool,
-    /// Registered, but turned off where the system lists such entries (Windows Startup apps, macOS `launchctl
-    /// disable`): no start at login until the person turns it on there or in Settings.
+    /// Registered, but turned off by the system's own switch (Linux `X-GNOME-Autostart-enabled=false`, Windows
+    /// Startup apps, macOS `launchctl disable`): no start at login until the person turns it on there or in Settings.
     pub blocked: bool,
     /// Registered for another program or other arguments (a moved install): to be written again.
     pub stale: bool,
@@ -54,7 +54,7 @@ impl OsEntry {
     pub fn words(&self) -> String {
         let head = match (self.registered, self.blocked, self.stale) {
             (false, _, _) => "off",
-            (true, true, _) => "off (turned off in the system's list of startup apps)",
+            (true, true, _) => "off (turned off by the system's own switch)",
             (true, false, true) => {
                 "on, for another program (written again at the program's next start)"
             }
@@ -167,23 +167,29 @@ pub fn linux_state(text: Option<&str>, program: &Path) -> OsEntry {
         return OsEntry::default();
     };
     let e = parse_desktop_entry(text);
-    if key(&e, "Hidden") == Some("true") || key(&e, "X-GNOME-Autostart-enabled") == Some("false") {
+    // `Hidden=true` is XDG's "deleted": no entry. `X-GNOME-Autostart-enabled=false` is the desktop's off switch for an
+    // entry that stays, as Windows' Startup apps and `launchctl disable` are: registered and blocked, so that an
+    // explicit `devtab start` still starts the program on every system.
+    if key(&e, "Hidden") == Some("true") {
         return OsEntry {
-            detail: Some(
-                "turned off in the autostart entry (Hidden / X-GNOME-Autostart-enabled)".into(),
-            ),
+            detail: Some("deleted in the autostart entry (Hidden=true)".into()),
             ..OsEntry::default()
         };
     }
+    let blocked = key(&e, "X-GNOME-Autostart-enabled") == Some("false");
     let wanted = desktop_entry(program).map(|w| parse_desktop_entry(&w));
     let wanted_exec = wanted.as_deref().and_then(|w| key(w, "Exec"));
     let exec = key(&e, "Exec");
     let stale = exec != wanted_exec;
     OsEntry {
         registered: true,
-        blocked: false,
+        blocked,
         stale,
-        detail: stale.then(|| format!("Exec={}", exec.unwrap_or(""))),
+        detail: if stale {
+            Some(format!("Exec={}", exec.unwrap_or("")))
+        } else {
+            blocked.then(|| "X-GNOME-Autostart-enabled=false".into())
+        },
     }
 }
 
@@ -355,10 +361,17 @@ pub mod os {
             }
             let now = read(layout, program);
             if !over && !now.registered && path.exists() {
-                return Ok(()); // turned off by the person in the entry itself
+                return Ok(()); // deleted by the person in the entry itself (Hidden=true)
             }
-            let text =
+            let mut text =
                 desktop_entry(program).ok_or("the program's path has a control character")?;
+            if !over && now.blocked {
+                // A repair keeps the desktop's off switch.
+                text = text.replace(
+                    "X-GNOME-Autostart-enabled=true",
+                    "X-GNOME-Autostart-enabled=false",
+                );
+            }
             let dir = path.parent().ok_or("no folder")?;
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             let tmp = path.with_extension("desktop.tmp");
@@ -540,7 +553,15 @@ mod tests {
             "X-GNOME-Autostart-enabled=true",
             "X-GNOME-Autostart-enabled=false",
         );
-        assert!(!linux_state(Some(&gnome), p).registered);
+        let s = linux_state(Some(&gnome), p);
+        assert!(s.registered && s.blocked && !s.starts() && s.stale);
+        let gnome_here = desktop_entry(p).unwrap().replace(
+            "X-GNOME-Autostart-enabled=true",
+            "X-GNOME-Autostart-enabled=false",
+        );
+        let s = linux_state(Some(&gnome_here), p);
+        assert!(s.registered && s.blocked && !s.stale);
+        assert_eq!(s.detail.as_deref(), Some("X-GNOME-Autostart-enabled=false"));
         // Keys of another group do not count.
         let other = format!(
             "{}\n[Desktop Action x]\nHidden=true\n",

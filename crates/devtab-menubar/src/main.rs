@@ -25,7 +25,8 @@ fn usage() -> String {
     };
     let windows = if cfg!(windows) {
         "
-  --from-task  the same as --autostart (the Task Scheduler's task of an earlier install): it ends at once \
+  --from-task  the same as --autostart without \"started at login\" in the log (`devtab start`, `devtab menubar on`, \
+the Task Scheduler's task of an earlier install): it ends at once \
 while its Quit holds (until the next sign-in, `devtab menubar on` or `devtab start`), or while another one runs
   --quit       ask the running one to quit, as its Quit does but without stopping the companion (`devtab menubar \
 off`), and wait for it up to 5 seconds: exit code 0 it quit, 1 none was running, 3 it still runs"

@@ -512,15 +512,26 @@ fn print_env(e: &EnvShown) {
             .as_deref()
             .unwrap_or("not found on PATH (/usr/bin/git is used)")
     );
+    let from_registry = from_windows_login(e);
     println!(
         "shell      {}",
-        e.shell.as_deref().unwrap_or("unknown (SHELL is not set)")
+        match e.shell.as_deref() {
+            Some(shell) => shell,
+            None if from_registry =>
+                "none: Windows has no login shell; a capture takes the environment Windows built at sign-in",
+            None => "unknown (SHELL is not set)",
+        }
     );
     for dir in &e.path_add {
         println!("added      PATH {dir} (every project, in front)");
     }
+    let kept_from = if from_registry {
+        "the environment Windows built at sign-in"
+    } else {
+        "your login shell"
+    };
     for name in &e.keep {
-        println!("kept       {name} (taken from your login shell at a capture)");
+        println!("kept       {name} (taken from {kept_from} at a capture)");
     }
     for p in &e.projects {
         for dir in &p.path_add {
@@ -535,11 +546,24 @@ fn print_env(e: &EnvShown) {
     }
 }
 
+/// Whether the values came not from a login shell but from what Windows built at sign-in (Windows, no shell known):
+/// the supervisor captures so there (`capture::from_inherited`).
+fn from_windows_login(e: &EnvShown) -> bool {
+    cfg!(windows) && e.shell.is_none()
+}
+
 fn env(layout: &Layout, a: &EnvArgs) -> Done {
     match &a.command {
         EnvCommand::Capture => {
             let e: EnvShown = parse(admin(layout, &AdminRequest::EnvCapture)?)?;
-            println!("Captured from your login shell:");
+            if from_windows_login(&e) {
+                println!(
+                    "Captured from the environment Windows built at sign-in (your variables and the system's, from \
+                     the registry):"
+                );
+            } else {
+                println!("Captured from your login shell:");
+            }
             print_env(&e);
         }
         EnvCommand::Show => {
@@ -2711,7 +2735,8 @@ fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
 }
 
 /// Starts the menu bar program too when its agent is loaded and it is not running (after its Quit); nothing when it
-/// is off.
+/// is off. Linux and Windows: whenever the autostart entry exists, the system's login-time off switch or not (one rule
+/// for both: `registered`, not `starts()`).
 fn start_menu_bar(layout: &Layout, uid: u32) {
     #[cfg(not(target_os = "macos"))]
     {
@@ -2900,7 +2925,8 @@ fn stop_menu_bar(program: &Path) {
 }
 
 /// Starts the menu bar program, apart from this command (Linux: its own process group, stderr into its log;
-/// Windows: detached). With `--autostart` on Windows, so that one running already makes it end saying nothing.
+/// Windows: detached). With `--from-task` on Windows, so that one running already makes it end saying nothing, as
+/// `--autostart` does, but without its log saying "started at login".
 #[cfg(not(target_os = "macos"))]
 fn spawn_menu_bar(layout: &Layout, program: &Path) {
     let mut cmd = std::process::Command::new(program);
@@ -2937,7 +2963,7 @@ fn spawn_menu_bar(layout: &Layout, program: &Path) {
         devtab_fds::mark_all_above_stderr_close_on_exec();
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         cmd.creation_flags(0x0000_0008 | 0x0000_0200)
-            .arg(devtab_companion_api::autostart::AUTOSTART_ARG)
+            .arg("--from-task")
             .stderr(std::process::Stdio::null());
     }
     if let Err(e) = cmd.spawn() {
@@ -3012,7 +3038,7 @@ fn menubar_on_entry(layout: &Layout, dry_run: bool) -> Done {
     stop_menu_bar(&program);
     spawn_menu_bar(layout, &program);
     #[cfg(windows)]
-    let place = crate::windows::tray_place_words();
+    let place = crate::windows::tray_place_words(true);
     #[cfg(not(windows))]
     let place = format!("the icon is in the {MENU_BAR_PLACE}");
     println!("   started; {place}");
@@ -3170,7 +3196,7 @@ fn menubar_on_agent(layout: &Layout, dry_run: bool) -> Done {
         }
     } else if run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
         #[cfg(windows)]
-        let place = crate::windows::tray_place_words();
+        let place = crate::windows::tray_place_words(true);
         #[cfg(not(windows))]
         let place = format!("the icon is in the {MENU_BAR_PLACE}");
         println!("   loaded: {}; {place}", loaded_words(&load));
@@ -3187,13 +3213,30 @@ fn menubar_on_agent(layout: &Layout, dry_run: bool) -> Done {
     Ok(())
 }
 
-/// What `devtab menubar on` says of a tray program of an older build (Windows), and registers no task for it.
+/// What `devtab menubar on` says of a tray program of an older build (Windows), and registers nothing for it: a Run
+/// value written earlier, which would start that program at each sign-in only for it to end at once, is taken away.
 #[cfg(windows)]
 fn menu_bar_too_old(layout: &Layout, program: &Path) -> String {
+    use devtab_companion_api::autostart::os;
+    let earlier = if os::read(layout, program).registered {
+        match os::write(layout, program, false, false) {
+            Ok(()) => format!(
+                "Nothing was registered, and the Run value written earlier ({}) was taken away",
+                os::place(layout)
+            ),
+            Err(e) => format!(
+                "Nothing was registered; the Run value written earlier ({}) stays and still starts it at sign-in, \
+                 it cannot be taken away: {e}",
+                os::place(layout)
+            ),
+        }
+    } else {
+        "Nothing was registered".to_owned()
+    };
     format!(
         "{} is of an older build: it knows neither `--autostart` nor `--quit`, which its Run value and `devtab \
-         menubar off` give it, and at each sign-in it would end at once. Nothing was registered; install the tray \
-         program of this build (packaging\\install-dev.ps1), then run `devtab menubar on` again",
+         menubar off` give it, and at each sign-in it would end at once. {earlier}; install the tray program of this \
+         build (packaging\\install-dev.ps1), then run `devtab menubar on` again",
         layout.display(program)
     )
 }
@@ -3324,7 +3367,10 @@ fn menubar_status_rest(layout: &Layout) {
         println!("libraries    {missing}");
     }
     #[cfg(windows)]
-    println!("icon         {}", crate::windows::tray_place_words());
+    println!(
+        "icon         {}",
+        crate::windows::tray_place_words(menu_bar_running())
+    );
     #[cfg(target_os = "linux")]
     for line in linux_desktop_lines() {
         println!("{line}");
