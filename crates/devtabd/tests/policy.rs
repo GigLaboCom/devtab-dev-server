@@ -11797,9 +11797,12 @@ mod terminal_find_path {
             ),
             (&json!("too-slow"), &json!("busy"), &json!(1), &json!(0))
         );
-        // No piece of a text or a path longer than three characters.
+        // No piece of a text or a path longer than three characters. The home folder is where the checkout is
+        // (a worktree named `…-autostart` holds "star", as in "starts"): it is checked whole, its pieces only below.
         let line = lines[0].to_string();
+        assert!(!line.contains(&home), "{home} in {line}");
         for text in texts.iter().chain([&text]) {
+            let text = text.strip_prefix(&home).unwrap_or(text);
             let chars: Vec<char> = text.chars().collect();
             for w in chars.windows(4) {
                 let piece: String = w.iter().collect();
