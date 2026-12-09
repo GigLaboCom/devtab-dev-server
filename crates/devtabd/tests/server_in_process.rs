@@ -85,6 +85,9 @@ fn exercise(invoke: &dyn Fn(&Command) -> serde_json::Value, root: &Path) -> u64 
 }
 
 fn main() {
+    // As `devtabd::run` does first: what this process inherited (a CI runner leaves descriptors such as 131-146
+    // open without close-on-exec) is not passed on to either server's children.
+    devtabd::sys::close_inherited_on_exec();
     let dir = common::TempDir::new("in-process");
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
