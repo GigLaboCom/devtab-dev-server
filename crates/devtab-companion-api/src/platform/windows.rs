@@ -138,6 +138,8 @@ pub const BROWSERS: &[(&str, &str)] = &[
     ("Brave", r"BraveSoftware\Brave-Browser\User Data"),
     ("Microsoft Edge", r"Microsoft\Edge\User Data"),
 ];
+/// Browsers in a sandbox that cannot start a Native Messaging host (Linux: Snap, Flatpak): none here.
+pub const SANDBOXED_BROWSERS: &[(&str, &str)] = &[];
 /// Where each browser of [`BROWSERS`] looks for host manifests: a key under `HKEY_CURRENT_USER\Software`, whose
 /// subkey named after the host holds the manifest's path. Chrome's three channels share Google's key.
 pub const NATIVE_HOSTS_IN_REGISTRY: &[(&str, &str)] = &[

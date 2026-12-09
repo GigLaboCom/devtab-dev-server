@@ -8,6 +8,9 @@ Description=DevTab.Dev companion's tray icon (devtab-menubar)
 PartOf=graphical-session.target
 After=graphical-session.target
 Requisite=graphical-session.target
+# A program that ends at once (a library the system lacks) is not started again without end: five tries a minute.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple

@@ -101,6 +101,53 @@ fn reg(args: &[&str]) -> Result<bool, Fail> {
         .map_err(|e| fail(EXIT_FAILED, format!("reg.exe cannot be run: {e}")))
 }
 
+/// The policy that hides the whole notification area, in the person's registry and the machine's.
+const TRAY_POLICY_KEYS: &[&str] = &[
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer",
+    r"HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer",
+];
+
+/// Whether `reg query <key> /v NoTrayItemsDisplay` lists the value set (a `REG_DWORD` other than 0).
+fn policy_on(listed: &str) -> bool {
+    listed.lines().any(|l| {
+        let mut words = l.split_whitespace();
+        words
+            .next()
+            .is_some_and(|n| n.eq_ignore_ascii_case("NoTrayItemsDisplay"))
+            && words.next() == Some("REG_DWORD")
+            && words
+                .next()
+                .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
+                .is_some_and(|v| v != 0)
+    })
+}
+
+/// Whether a policy (`NoTrayItemsDisplay`) hides the notification area, and with it every icon there.
+pub fn tray_hidden_by_policy() -> bool {
+    TRAY_POLICY_KEYS.iter().any(|key| {
+        std::process::Command::new(reg_exe())
+            .args(["query", key, "/v", "NoTrayItemsDisplay"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|o| o.status.success() && policy_on(&String::from_utf8_lossy(&o.stdout)))
+    })
+}
+
+/// Where the icon is, as `devtab menubar on` and `status` say it on Windows: Windows 11 puts a new program's icon
+/// among the hidden icons, and a policy may hide the whole area.
+pub fn tray_place_words() -> String {
+    if tray_hidden_by_policy() {
+        "the program runs, but a policy of this computer (NoTrayItemsDisplay) hides the whole notification area: \
+         no icon can show; ask whoever set it, or use the shortcuts"
+            .to_owned()
+    } else {
+        "the icon is in the notification area; Windows may first put it among the hidden icons (the ^ arrow on the \
+         taskbar): drag it out, or turn it on in Settings, Personalization, Taskbar, Other system tray icons"
+            .to_owned()
+    }
+}
+
 /// The keys between `HKCU\Software` and `key` (outermost first, `key` itself not among them):
 /// `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\dev.devtab.companion` has `HKCU\Software\Microsoft`,
 /// `HKCU\Software\Microsoft\Edge` and `…\NativeMessagingHosts`.
@@ -174,7 +221,9 @@ pub fn register_host(
     };
     if targets.is_empty() {
         if !required {
-            println!("   no browser found: later, `devtab install-host --dev --extension-id <id>`");
+            println!(
+                "   no browser found: install Chrome, Edge, Brave or Chromium, open it once, then run `devtab init` again"
+            );
             return Ok(());
         }
         return Err(fail(
@@ -329,6 +378,21 @@ pub fn remove_app_user_model_id(dry_run: bool, note: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_policy_that_hides_the_notification_area_is_read() {
+        let key = "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\r\n";
+        assert!(policy_on(&format!(
+            "{key}    NoTrayItemsDisplay    REG_DWORD    0x1\r\n"
+        )));
+        assert!(!policy_on(&format!(
+            "{key}    NoTrayItemsDisplay    REG_DWORD    0x0\r\n"
+        )));
+        assert!(!policy_on(&format!(
+            "{key}    NoDriveTypeAutoRun    REG_DWORD    0x91\r\n"
+        )));
+        assert!(!policy_on(""));
+    }
 
     #[test]
     fn every_browser_has_a_key_of_the_person_s_registry_named_after_the_host() {

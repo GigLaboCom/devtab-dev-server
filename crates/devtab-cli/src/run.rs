@@ -1679,6 +1679,13 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
         }
     }
     out.extend(crate::log::doctor_checks(layout, verbose));
+    #[cfg(target_os = "linux")]
+    if layout.menu_bar_agent_plist().is_file()
+        && let Some(missing) =
+            menu_bar_program(layout).and_then(|p| crate::install::menu_bar_missing_libraries(&p))
+    {
+        out.push(check("fail", "menu bar program", missing));
+    }
     // S18: the extension has no store id yet, so every allowed id is a development id; a released companion
     // allows only the store's.
     if !host.allowed_origins.is_empty() {
@@ -2586,14 +2593,15 @@ fn register_host(
     };
     if targets.is_empty() {
         if !required {
-            println!(
-                "   no browser found: later, `devtab install-host --dev --extension-id <id>` (or --browser-dir)"
-            );
+            println!("   {}", crate::install::no_browser_hint(layout));
             return Ok(());
         }
         return Err(fail(
             EXIT_FAILED,
-            "no browser found; name a profile folder with --browser-dir",
+            format!(
+                "{}; or name a profile folder with --browser-dir",
+                crate::install::no_browser_hint(layout)
+            ),
         ));
     }
     let text = manifest(&relay, origins);
@@ -2776,6 +2784,11 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     if !crate::windows::menu_bar_knows_task_keys(&program) {
         return Err(fail(EXIT_FAILED, menu_bar_too_old(layout, &program)));
     }
+    // Linux: a program the system lacks a library for ends at once; its unit would be "loaded" and the icon never show.
+    #[cfg(target_os = "linux")]
+    if let Some(missing) = crate::install::menu_bar_missing_libraries(&program) {
+        return Err(fail(EXIT_FAILED, missing));
+    }
     let path = layout.menu_bar_agent_plist();
     let text = menu_bar_plist(layout, &program);
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
@@ -2834,10 +2847,11 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
             println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
         }
     } else if run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
-        println!(
-            "   loaded: {}; the icon is in the {MENU_BAR_PLACE}",
-            loaded_words(&load)
-        );
+        #[cfg(windows)]
+        let place = crate::windows::tray_place_words();
+        #[cfg(not(windows))]
+        let place = format!("the icon is in the {MENU_BAR_PLACE}");
+        println!("   loaded: {}; {place}", loaded_words(&load));
     } else {
         return Err(fail(
             EXIT_FAILED,
@@ -2954,6 +2968,14 @@ fn menubar_status(layout: &Layout) {
         )
     );
     #[cfg(target_os = "linux")]
+    if let Some(missing) =
+        menu_bar_program(layout).and_then(|p| crate::install::menu_bar_missing_libraries(&p))
+    {
+        println!("libraries    {missing}");
+    }
+    #[cfg(windows)]
+    println!("icon         {}", crate::windows::tray_place_words());
+    #[cfg(target_os = "linux")]
     for line in linux_desktop_lines() {
         println!("{line}");
     }
@@ -2985,7 +3007,7 @@ fn linux_desktop_lines() -> Vec<String> {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
     let tray = match host.as_deref() {
-        Some("b true") => "a StatusNotifierItem host is running: the icon shows".to_owned(),
+        Some("b true") => "a StatusNotifierItem host is running: the icon can show".to_owned(),
         Some("b false") => "no StatusNotifierItem host on this desktop: the icon does not show (on GNOME, the \
                             AppIndicator extension shows it; the menu bar program runs without its icon)"
             .to_owned(),

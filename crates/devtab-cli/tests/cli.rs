@@ -1633,7 +1633,7 @@ fn menubar_on_off_and_status_write_and_enable_the_unit_of_the_program_with_the_g
     std::fs::write(h.dir.join("sni-host"), "").unwrap();
     let hosted = text(&h.devtab(&["menubar", "status"], &h.home()));
     assert!(
-        hosted.contains("tray         a StatusNotifierItem host is running: the icon shows"),
+        hosted.contains("tray         a StatusNotifierItem host is running: the icon can show"),
         "{hosted}"
     );
     // On: the unit names the program in the state folder's bin/, with the graphical session; enabled once.

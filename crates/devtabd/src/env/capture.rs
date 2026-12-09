@@ -166,6 +166,27 @@ pub fn capture(
     Ok(keep(&pairs, extra))
 }
 
+/// Windows, where no login shell prints an environment: the supervisor's own start environment, which Windows built
+/// at login from the person's variables and the system's (the registry's `Environment` keys), kept as a shell's
+/// would be. Hooks then see the `PATH` a new terminal sees.
+pub fn from_inherited(extra: &[String]) -> Captured {
+    keep(&windows_pairs(crate::env::inherited::vars()), extra)
+}
+
+/// The pairs of an environment, `Path` (Windows writes any case) named `PATH` as [`keep`] knows it.
+fn windows_pairs(vars: Vec<(std::ffi::OsString, std::ffi::OsString)>) -> Vec<(String, String)> {
+    vars.into_iter()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .map(|(k, v)| {
+            if k.eq_ignore_ascii_case("PATH") {
+                ("PATH".to_owned(), v)
+            } else {
+                (k, v)
+            }
+        })
+        .collect()
+}
+
 /// The `NAME=value` pairs printed by `env -0` between the two markers.
 pub fn between_markers(out: &[u8], mark: &str) -> Option<Vec<(String, String)>> {
     let mark = mark.as_bytes();
@@ -233,6 +254,16 @@ pub fn find_git(path: &[String]) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_windows_path_in_any_case_is_kept_as_path() {
+        let pairs = windows_pairs(vec![
+            ("Path".into(), "x".into()),
+            ("LANG".into(), "de_DE".into()),
+        ]);
+        assert_eq!(pairs[0], ("PATH".to_owned(), "x".to_owned()));
+        assert_eq!(pairs[1].0, "LANG");
+    }
 
     #[test]
     #[cfg(unix)] // a unix PATH (`:` between folders)
