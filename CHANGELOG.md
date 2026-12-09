@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0
+
+The first release: macOS (Apple silicon and Intel) and Linux (x86_64 and arm64).
+
 - API (additive, announced in `welcome.methods`): `terminal.findPath` finds where a path with spaces under the
   pointer ends by reading the names in folders (read-only, never told); limits `maxTerminalPathStarts`,
   `maxTerminalPathBases`, `terminalPathReaddirs`, `terminalPathDirEntries`, `terminalPathStats`, `terminalPathMs`;

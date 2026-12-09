@@ -1,0 +1,225 @@
+# A tag cuts the release. Push `v0.1.0` (the workspace's version in Cargo.toml) and this builds the companion on each
+# system, packs it with script/package, and opens the GitHub release with the archives, SHA256SUMS, and the notes of
+# that version from CHANGELOG.md.
+#
+#   git tag -a v0.1.0 -m "0.1.0" && git push origin v0.1.0
+#
+# Assets: devtab-<version>-<os>-<arch>.<ext>, os macos | linux | windows, arch arm64 | x86_64, ext tar.gz (zip on
+# Windows). Windows is built when it builds: its job may fail without stopping the release.
+#
+# Signing: macOS programs are signed and notarized when the six APPLE_* secrets are set (none: unsigned; some: the
+# job fails). Linux and Windows archives are not signed; SHA256SUMS vouches for every archive.
+#
+# Every action is pinned to a full commit SHA, its tag in the comment.
+
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The tag is the workspace's version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if [[ "v$version" != "$TAG" ]]; then
+            echo "::error::tag $TAG is not the version in Cargo.toml ($version)"
+            exit 1
+          fi
+          grep -q "^## $version\b" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section ## $version"; exit 1; }
+      # No tag ships from a history that carries a secret. The release binary, checked against its published SHA-256.
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Secrets in the git history
+        run: gitleaks git --config .gitleaks.toml --redact --no-banner --verbose .
+
+  build:
+    name: build (${{ matrix.os }}-${{ matrix.arch }})
+    needs: secrets
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos, arch: arm64, runner: macos-15 }
+          - { os: macos, arch: x86_64, runner: macos-15-intel }
+          - { os: linux, arch: x86_64, runner: ubuntu-24.04 }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { os: windows, arch: x86_64, runner: windows-2025, optional: true }
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional == true }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+          rustflags: ''
+      # The tray program's build needs the desktop's development packages (docs/linux.md).
+      - name: Linux development packages
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev \
+            libfreetype-dev
+      # All six or none: a half set up signing would publish something between a signed release and an unsigned one.
+      # None: the macOS archives ship unsigned.
+      - name: Signing secrets
+        id: signing
+        if: matrix.os == 'macos'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+        run: |
+          have=(); missing=()
+          for n in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+                   APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_CONTENT; do
+            if [ -n "${!n:-}" ]; then have+=("$n"); else missing+=("$n"); fi
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "mode=developer-id" >> "$GITHUB_OUTPUT"
+            echo "DEVTAB_SIGN=1" >> "$GITHUB_ENV"
+            echo "All six APPLE_* secrets are set: Developer ID and notarization."
+          elif [ "${#have[@]}" -eq 0 ]; then
+            echo "mode=unsigned" >> "$GITHUB_OUTPUT"
+            echo "::warning title=macOS not signed::No APPLE_* secret is set: the macOS archives are not signed."
+          else
+            echo "::error title=macOS signing half set up::Set: ${have[*]}. Missing: ${missing[*]}. Set all six or none."
+            exit 1
+          fi
+      - name: Import macOS certificate
+        if: steps.signing.outputs.mode == 'developer-id'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          CERTIFICATE_PATH=$RUNNER_TEMP/certificate.p12
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+
+          echo -n "$APPLE_CERTIFICATE" | base64 --decode -o "$CERTIFICATE_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          security import "$CERTIFICATE_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: \
+            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" > /dev/null
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          rm -f "$CERTIFICATE_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+      # The App Store Connect key where notarytool reads it (script/sign).
+      - name: Write Apple API key for notarization
+        if: steps.signing.outputs.mode == 'developer-id'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+        run: |
+          umask 077
+          mkdir -p ~/private_keys
+          echo -n "$APPLE_API_KEY_CONTENT" > ~/private_keys/AuthKey_"$APPLE_API_KEY".p8
+      # Signs and notarizes on macOS when DEVTAB_SIGN=1 (script/sign).
+      - name: Build and pack
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: script/package --out dist
+      - name: Forget the certificate and the key
+        if: always() && steps.signing.outputs.mode == 'developer-id'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+          rm -rf ~/private_keys
+      - name: The archive has the expected name
+        env:
+          TAG: ${{ github.ref_name }}
+          OS: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          ext=tar.gz; [[ $OS == windows ]] && ext=zip
+          ls -l "dist/devtab-${TAG#v}-$OS-$ARCH.$ext"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devtab-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/devtab-*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: devtab-*
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS and the notes of this version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          for required in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
+            ls "dist/devtab-$version-$required.tar.gz" >/dev/null
+          done
+          (cd dist && sha256sum devtab-* > SHA256SUMS && cat SHA256SUMS)
+          awk -v v="$version" '
+            $0 ~ "^## " { if (on) exit; if ($2 == v) { on = 1; next } }
+            on { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          {
+            echo
+            echo "Verify a download: \`sha256sum --check --ignore-missing SHA256SUMS\` (macOS: \`shasum -a 256 -c\`)."
+          } >> "$RUNNER_TEMP/notes.md"
+      - name: Open the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --verify-tag \
+            --notes-file "$RUNNER_TEMP/notes.md" dist/devtab-* dist/SHA256SUMS

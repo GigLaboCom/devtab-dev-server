@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+#
+# Builds the release programs for this machine and packs them as one archive of a release, as the release workflow
+# (.github/workflows/release.yml) does on each runner; run it locally to see the same archive.
+#
+#   script/package [--no-build] [--no-menubar] [--out <folder>]
+#
+# Writes <out>/devtab-<version>-<os>-<arch>.<ext> (out: dist/), where
+#   version  the workspace's version in Cargo.toml
+#   os       macos | linux | windows
+#   arch     arm64 | x86_64
+#   ext      tar.gz (macOS, Linux) | zip (Windows)
+# The archive holds one folder of the same name: bin/ laid out as packaging/install-dev.sh lays out the companion's
+# bin/ folder (the programs, devtab-git, the helpers, the server's licences), and LICENSE.md, README.md, CHANGELOG.md.
+#
+# On macOS with DEVTAB_SIGN=1, script/sign runs on the folder before it is packed (Developer ID signature and
+# notarization). Without it, and on Linux and Windows, nothing is signed.
+#
+# cargo is taken from PATH, else from $CARGO_HOME/bin, else from ~/.cargo/bin.
+
+set -euo pipefail
+
+root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+cd "$root"
+build=1
+menubar=1
+out="$root/dist"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-build) build=0; shift ;;
+    --no-menubar) menubar=0; shift ;;
+    --out) out="$2"; shift 2 ;;
+    -h | --help) sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "package: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+
+version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+[[ -n $version ]] || { echo "package: no version in Cargo.toml [workspace.package]" >&2; exit 2; }
+case "$(uname -s)" in
+  Darwin) os=macos; ext=tar.gz; exe='' ;;
+  Linux) os=linux; ext=tar.gz; exe='' ;;
+  MINGW* | MSYS* | CYGWIN*) os=windows; ext=zip; exe='.exe' ;;
+  *) echo "package: unknown system $(uname -s)" >&2; exit 2 ;;
+esac
+case "$(uname -m)" in
+  arm64 | aarch64) arch=arm64 ;;
+  x86_64 | amd64) arch=x86_64 ;;
+  *) echo "package: unknown architecture $(uname -m)" >&2; exit 2 ;;
+esac
+name="devtab-$version-$os-$arch"
+
+if [[ $build -eq 1 ]]; then
+  # shellcheck source=script/lib.sh
+  source script/lib.sh
+  find_cargo package || exit 2
+  cargo build --locked --release -p devtabd -p devtab-host -p devtab-cli -p devtab-open
+  # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
+  if [[ $menubar -eq 1 ]]; then
+    cargo build --locked --release -p devtab-menubar
+    cargo run --locked --quiet -p xtask -- assemble-apps --release
+  else
+    cargo run --locked --quiet -p xtask -- assemble-apps --release --no-menubar
+  fi
+fi
+
+release="$root/target/release"
+mkdir -p "$out"
+stage="$out/$name"
+rm -rf "${stage:?}" "${out:?}/$name.$ext"
+mkdir -p "$stage/bin/licenses/openidea-server"
+for program in devtabd devtab-host devtab devtab-open; do
+  install -m 0755 "$release/$program$exe" "$stage/bin/$program$exe"
+done
+case "$os" in
+  macos)
+    cp -R "$release/helpers.noindex" "$stage/bin/"
+    rm -f "$stage/bin/helpers.noindex/AppIcon.icns"
+    ln -s devtab "$stage/bin/devtab-git"
+    ;;
+  linux)
+    cp -R "$release/helpers" "$stage/bin/"
+    [[ $menubar -eq 1 ]] && install -m 0755 "$release/devtab-menubar" "$stage/bin/devtab-menubar"
+    ln -s devtab "$stage/bin/devtab-git"
+    ;;
+  windows)
+    cp -R "$release/helpers.noindex" "$stage/bin/"
+    [[ $menubar -eq 1 ]] && cp "$release/devtab-menubar.exe" "$stage/bin/"
+    # install-dev.ps1 makes it a hard link; an archive holds a copy.
+    cp "$release/devtab.exe" "$stage/bin/devtab-git.exe"
+    ;;
+esac
+for file in LICENSE NOTICE THIRD_PARTY_LICENSES.md; do
+  install -m 0644 "licenses/openidea-server/$file" "$stage/bin/licenses/openidea-server/$file"
+done
+cp LICENSE.md README.md CHANGELOG.md "$stage/"
+
+if [[ $os == macos && ${DEVTAB_SIGN:-0} == 1 ]]; then
+  script/sign "$stage"
+fi
+
+case "$ext" in
+  tar.gz) tar -C "$out" -czf "$out/$name.$ext" "$name" ;;
+  zip) (cd "$out" && 7z a -tzip -bso0 "$name.$ext" "$name") ;;
+esac
+rm -rf "$stage"
+echo "$out/$name.$ext"

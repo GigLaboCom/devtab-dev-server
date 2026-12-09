@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+#
+# Signs the macOS folder of a release archive before script/package packs it (DEVTAB_SIGN=1).
+#
+#   script/sign <folder>
+#
+# Every program and application bundle gets the Developer ID signature with the hardened runtime and a secure
+# timestamp, the signatures are checked, then the whole folder goes to Apple's notary service and the bundles get the
+# ticket stapled (a bare program cannot hold one; Gatekeeper asks the service for it). Needs, in the environment:
+#   APPLE_SIGNING_IDENTITY  "Developer ID Application: … (TEAMID)", already in a keychain
+#   APPLE_API_KEY           the App Store Connect key's id; the key itself at ~/private_keys/AuthKey_<id>.p8
+#   APPLE_API_ISSUER        the key's issuer
+# Linux and Windows archives are not signed: the release's SHA256SUMS vouches for them.
+
+set -euo pipefail
+
+stage="$1"
+: "${APPLE_SIGNING_IDENTITY:?sign: APPLE_SIGNING_IDENTITY is not set}"
+: "${APPLE_API_KEY:?sign: APPLE_API_KEY is not set}" "${APPLE_API_ISSUER:?sign: APPLE_API_ISSUER is not set}"
+key_path="$HOME/private_keys/AuthKey_$APPLE_API_KEY.p8"
+[[ -f $key_path ]] || { echo "sign: no key at ~/private_keys/AuthKey_<APPLE_API_KEY>.p8" >&2; exit 2; }
+
+sign() { codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$@"; }
+apps() { find "$stage/bin/helpers.noindex" -maxdepth 1 -name '*.app' -print0; }
+
+xattr -cr "$stage"
+# Inside out: the programs inside the bundles first, then the bundles, then the bare programs.
+while IFS= read -r -d '' app; do
+  while IFS= read -r -d '' program; do sign "$program"; done < <(find "$app/Contents/MacOS" -type f -print0)
+  sign "$app"
+  codesign --verify --deep --strict "$app"
+done < <(apps)
+for program in devtabd devtab-host devtab devtab-open; do
+  sign "$stage/bin/$program"
+  codesign --verify --strict "$stage/bin/$program"
+done
+
+zip="$(mktemp -d)/notarize.zip"
+ditto -c -k --keepParent "$stage" "$zip"
+xcrun notarytool submit "$zip" --key "$key_path" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" \
+  --wait --timeout 60m
+while IFS= read -r -d '' app; do xcrun stapler staple "$app"; done < <(apps)
