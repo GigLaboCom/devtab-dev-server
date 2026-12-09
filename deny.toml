@@ -41,6 +41,11 @@ ignore = [
   { id = "RUSTSEC-2026-0592", reason = "url 2.5.8; fixed in 2.5.9 (published 2026-11-20), younger than two weeks" },
   # curve25519-dalek 5.0.0, only its AVX-512 backend (x86_64). Temporary: the fix is younger than two weeks.
   { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 5.0.0, AVX-512 backend only; fixed in 5.1.0 (published 2026-11-29), younger than two weeks" },
+  # serde_json 1.0.154 (the workspace's pin). Temporary: the fix is younger than two weeks; raise the pin to 1.0.157
+  # on 2026-12-21.
+  { id = "RUSTSEC-2026-0649", reason = "serde_json 1.0.154; fixed in 1.0.155-1.0.157 (published 2026-12-06/07), younger than two weeks" },
+  { id = "RUSTSEC-2026-0650", reason = "serde_json 1.0.154; fixed in 1.0.155-1.0.157 (published 2026-12-06/07), younger than two weeks" },
+  { id = "RUSTSEC-2026-0659", reason = "serde_json 1.0.154; fixed in 1.0.155-1.0.157 (published 2026-12-06/07), younger than two weeks" },
 ]
 
 [licenses]
