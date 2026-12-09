@@ -316,8 +316,23 @@ pub(crate) fn filtered(git: &Git, paths: &[String], new: &str) -> Result<bool, G
         None,
         Some(input),
     )?;
-    // An older git without `--source`: the attributes of now decided.
-    Ok(out.ok() && set(&out.stdout))
+    if out.ok() {
+        return Ok(set(&out.stdout));
+    }
+    // An older git without `--source` (Apple's 2.39 of Xcode 16): any `.gitattributes` of `new` that names a filter
+    // decides, read as text — wider than git's own matching, never narrower.
+    let listed = git.guarded(&["ls-tree", "-r", "-z", "--name-only", new], None, None)?;
+    for name in records(&listed) {
+        if name != b".gitattributes" && !name.ends_with(b"/.gitattributes") {
+            continue;
+        }
+        let spec = format!("{new}:{}", String::from_utf8_lossy(name));
+        let text = git.guarded(&["cat-file", "blob", &spec], None, None)?;
+        if text.windows(7).any(|w| w == b"filter=") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The paths among `paths` that are not HEAD's version on disk and in the index: changed, staged, new, ignored or
