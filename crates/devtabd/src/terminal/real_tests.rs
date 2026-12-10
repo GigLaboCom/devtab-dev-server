@@ -135,6 +135,36 @@ fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
     }
 }
 
+/// Waits until no process of these groups is left; a failure tells which are and their state (`E` is one that
+/// cannot finish exiting).
+#[cfg(unix)]
+fn wait_gone(groups: &[i32]) {
+    let deadline = Instant::now() + PATIENCE;
+    while groups.iter().any(|&g| crate::sys::group_alive(g)) {
+        if Instant::now() >= deadline {
+            let ps = std::process::Command::new("ps")
+                .args(["-A", "-o", "pid=,ppid=,pgid=,stat=,command="])
+                .output()
+                .map_or_else(
+                    |e| format!("no ps: {e}"),
+                    |o| String::from_utf8_lossy(&o.stdout).into_owned(),
+                );
+            let left: Vec<&str> = ps
+                .lines()
+                .filter(|l| {
+                    let mut words = l.split_whitespace().map(str::parse::<i32>);
+                    matches!(words.nth(2), Some(Ok(g)) if groups.contains(&g))
+                })
+                .collect();
+            panic!(
+                "left of the groups {groups:?} (pid, ppid, pgid, stat, command):\n{}",
+                left.join("\n")
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The output of a PTY, read on a thread of its own, until it closes. A request for the cursor's position is
 /// answered, as a terminal answers it.
 struct Output {
@@ -503,10 +533,35 @@ fn real_end_leaves_nothing() {
         assert!(crate::sys::group_alive(pid));
     }
     terminals.stop_all();
-    wait_until("no shell left", || {
-        shells.iter().all(|&pid| !crate::sys::group_alive(pid))
-    });
+    wait_gone(&shells);
     assert_eq!(terminals.live_count(), 0);
+}
+
+/// On macOS a program that leads a session does not finish exiting, whatever it is sent, while its terminal holds
+/// output nobody read: a stop with the reader held at the gate still reads it.
+#[cfg(unix)]
+#[test]
+fn real_end_with_unread_output_leaves_nothing() {
+    let home = Home::new("unread");
+    let (terminals, _clock) = registry(&home);
+    let id = terminals
+        .open_request(&home.request(
+            Path::new("/bin/sh"),
+            &["-c", "read x; exec head -c 2000000 /dev/zero"],
+            80,
+            24,
+        ))
+        .unwrap()
+        .session;
+    let pid = i32::try_from(terminals.pids(&id).0.unwrap()).unwrap();
+    let att = terminals.attach(&id, None, true).unwrap();
+    terminals.input(&att.id, b"\n").unwrap();
+    // Nothing is acknowledged: the gate closes, and the program writes on until the terminal is full.
+    terminals.wait_state(&id, "the reader at the gate", |st| {
+        st.reader == session::Reader::AtGate
+    });
+    terminals.stop_all();
+    wait_gone(&[pid]);
 }
 
 /// Every file of a folder with its bytes.

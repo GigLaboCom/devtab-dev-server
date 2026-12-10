@@ -46,8 +46,9 @@ pub trait Pty: Send + Sync {
     fn pid(&self) -> Option<u32>;
     /// The process the terminal shows in front: on unix the PTY's foreground process group leader; Windows has none.
     fn foreground(&self) -> Option<u32>;
-    /// Whether what the PTY gives after its session closed must still be read, to its end, and dropped: a pseudo
-    /// console (Windows) closes only once its last output is read.
+    /// Whether what the PTY gives after its session closed must still be read and dropped (asked before each read): a
+    /// pseudo console (Windows) closes only once its last output is read; on macOS a program that leads a session
+    /// cannot finish exiting, not even after SIGKILL, while its terminal holds unread output.
     fn read_to_close(&self) -> bool {
         false
     }
@@ -280,7 +281,9 @@ impl Pty for PortablePty {
     }
 
     fn read_to_close(&self) -> bool {
-        cfg!(windows)
+        // Windows: to the console's end. Unix: until the program is waited for; a process that outlives it and
+        // holds the terminal is not read for ever.
+        cfg!(windows) || !self.reaped.load(Ordering::SeqCst)
     }
 }
 
