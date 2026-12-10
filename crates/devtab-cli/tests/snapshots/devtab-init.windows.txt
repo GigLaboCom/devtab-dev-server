@@ -1,25 +1,22 @@
 One-time setup after installing; every step can be run again, and running init again breaks nothing.
 
 Steps:
-  1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and
-  waits for it.
-     On Windows it is a task of the Task Scheduler, registered again when the one there is another
-     build's. A
-     companion that was stopped is started, and the helpers `devtab integrate on` placed are copied
-     again when they
-     are another build's (nothing is turned on). On macOS and Linux a companion that runs another
-     build than the
-     installed devtabd (an update replaced it) is stopped and started again, so an update needs no
-     `devtab stop`.
-  2. Puts the companion's icon in the menu bar (the same as `devtab menubar on`); --no-menubar skips
-  it.
+  1. Registers the Task Scheduler task \DevTab.Dev\dev.devtab.companion (it starts devtabd now and
+  at every
+     sign-in) and waits for it; the task is registered again when the one there is another build's.
+     A companion
+     that was stopped is started, and the helpers `devtab integrate on` placed are copied again when
+     they are
+     another build's (nothing is turned on).
+  2. Puts the companion's icon in the notification area (the same as `devtab menubar on`);
+  --no-menubar skips it.
   3. With --extension-id: registers the Native Messaging host for the extension in every browser
   found
      (the same as `devtab install-host --dev --extension-id <id>`).
   4. Captures the environment for git hooks from the environment Windows built at sign-in (the same
   as
-     `devtab env capture`; Windows has no login shell) and prints
-     the PATH folders it took and the git it found.
+     `devtab env capture`; Windows has no login shell) and prints the PATH folders it took and the
+     git it found.
   5. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The
   answer goes
      through the same rules as `devtab trust`, and for a folder other than the current one you type
@@ -29,28 +26,24 @@ Steps:
   7. Prints the companion's state and what to do in the browser.
 With --yes, or without a terminal, steps 5 and 6 are skipped: nothing is asked.
 
-What changes on this machine:
-  ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl
-  bootstrap`)
-  ~/Library/LaunchAgents/dev.devtab.menubar.plist     the menu bar program's agent, unless
-  --no-menubar
-  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with --extension-id, one per
-  browser
-  ~/Library/Application Support/DevTab.Dev/           the companion's state (created by devtabd);
-  config.toml
-                                                      gets the captured environment, and the trusted
-                                                      folder and
-                                                      project if you answered yes
+What changes on this machine (nothing under HKEY_LOCAL_MACHINE, no administrator):
+  the task \DevTab.Dev\dev.devtab.companion of the Task Scheduler: the companion, at every sign-in
+  HKCU\Software\Microsoft\Windows\CurrentVersion\Run, value dev.devtab.menubar: the notification
+    area program, unless --no-menubar
+  HKCU\Software\<browser>\NativeMessagingHosts\dev.devtab.companion: with --extension-id, one key
+    per browser, naming %LOCALAPPDATA%\DevTab.Dev\NativeMessagingHosts\dev.devtab.companion.json
+  %LOCALAPPDATA%\DevTab.Dev\: the companion's state (created by devtabd); config.toml gets the
+    captured environment, and the trusted folder and project if you answered yes
 The environment Windows built at sign-in is read once to capture it (or the shell SHELL names runs
 once, in your home folder, when set); only PATH, LANG, LC_CTYPE and GNUPGHOME are kept.
 
 No window asks you anything: the command itself is your consent.
 
 To undo: `devtab untrust <folder>` and `devtab remove` for what step 5 and 6 added; `devtab menubar
-off`; `devtab install-host --remove`, then
-  launchctl bootout gui/$(id -u)/dev.devtab.companion
-  rm ~/Library/LaunchAgents/dev.devtab.companion.plist
-(packaging/uninstall-dev.sh does all of it for a development install).
+off`; `devtab stop`; `devtab install-host --remove`, then
+  schtasks /delete /tn \DevTab.Dev\dev.devtab.companion /f
+For a development install, packaging\uninstall-dev.ps1 does all of it:
+  powershell -ExecutionPolicy Bypass -File packaging\uninstall-dev.ps1
 
 Usage: devtab init [OPTIONS]
 
