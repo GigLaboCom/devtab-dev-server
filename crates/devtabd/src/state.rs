@@ -167,6 +167,8 @@ pub struct Supervisor {
     pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
     /// The terminal's sessions (`crate::terminal`): PTYs of the system, on the supervisor's clock; a stop ends them.
     pub terminals: crate::terminal::Terminals,
+    /// Where the automounter mounts hosts by name, never looked into from a terminal's text (`terminal::local_path`).
+    automount_roots: Mutex<Vec<PathBuf>>,
     /// The images `terminal.openPath` opened for pages (`terminal.readImage`), until the companion restarts.
     pub terminal_images: crate::terminal::images::Images,
     /// The threads that read the disk for `terminal.findPath`, one per session.
@@ -235,6 +237,7 @@ impl Supervisor {
             crate::terminal::lost::LostSetting::load(layout.terminal_lost());
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone(), &limits, layout.shell()),
+            automount_roots: Mutex::new(crate::terminal::local_path::automount_roots()),
             terminal_images: crate::terminal::images::Images::default(),
             path_workers: crate::terminal::path_worker::PathWorkers::default(),
             notices: crate::terminal::notice::Notices::system(clock.clone(), &limits),
@@ -712,6 +715,16 @@ impl Supervisor {
     /// What a click in a terminal's output is handed to (a test's records what it was given and opens nothing).
     pub fn set_opener(&self, opener: Arc<dyn crate::sys::Opener>) {
         *lock(&self.opener) = opener;
+    }
+
+    /// Replaces the automounter's folders (tests: a folder that stands in for `/net`).
+    pub fn set_automount_roots(&self, roots: Vec<PathBuf>) {
+        *lock(&self.automount_roots) = roots;
+    }
+
+    /// What follows the paths of a terminal's text, for one question.
+    pub fn local_paths(&self) -> crate::terminal::local_path::Resolver {
+        crate::terminal::local_path::Resolver::new(lock(&self.automount_roots).clone())
     }
 
     pub fn opener(&self) -> Arc<dyn crate::sys::Opener> {

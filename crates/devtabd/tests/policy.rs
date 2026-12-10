@@ -11620,7 +11620,11 @@ mod terminal_find_path {
         assert_eq!(find(&h, params), expect);
         // A file address.
         let text = if cfg!(windows) {
-            format!("file:///{}/{}", home.replace('\\', "/"), SHOT.replace(' ', "%20"))
+            format!(
+                "file:///{}/{}",
+                home.replace('\\', "/"),
+                SHOT.replace(' ', "%20")
+            )
         } else {
             format!("file://{home}/{}", SHOT.replace(' ', "%20"))
         };
@@ -11836,6 +11840,251 @@ mod terminal_find_path {
             v["base"] = json!(b);
         }
         v
+    }
+
+    const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+
+    /// A folder of the home that stands in for `/net` once `shut`, where looking a name up would mount the computer it
+    /// spells (D88). What the cases name is there, so finding it shows that it was looked up.
+    struct Automount {
+        h: Harness,
+        session: String,
+    }
+
+    impl Automount {
+        fn new(label: &str) -> Automount {
+            let (h, session) = harness(label);
+            for name in ["x.png", "a b.png"] {
+                write(&h.home().join("auto/host").join(name), &png(2, 2, 3));
+            }
+            write(&h.home().join("my dir/f.txt"), b"x\n");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("auto/host", h.home().join("link")).unwrap();
+            Automount { h, session }
+        }
+
+        fn shut(&self, shut: bool) {
+            let auto = self.h.home().join("auto").canonical().unwrap();
+            self.h
+                .sup
+                .set_automount_roots(if shut { vec![auto] } else { Vec::new() });
+        }
+
+        /// The ways to the files from the home: plain, through `..`, through a link.
+        fn texts() -> Vec<&'static str> {
+            let mut texts = vec![
+                "~/auto/host/x.png",
+                "~/auto/host/a b.png",
+                "~/auto/host/../../auto/host/x.png",
+                "~/my dir/../auto/host/x.png",
+                "~/my dir/../auto/host/a b.png",
+            ];
+            if cfg!(unix) {
+                texts.extend(["~/link/x.png", "~/link/a b.png"]);
+            }
+            texts
+        }
+
+        /// A folder and a text in it.
+        const BASES: [(&str, &str); 3] = [
+            ("~/auto/..", "my dir/../auto/host/a b.png"),
+            ("~/auto", "host/x.png"),
+            ("~/auto/host", "a b.png"),
+        ];
+    }
+
+    #[test]
+    fn find_path_and_bases_never_look_up_another_computer() {
+        let a = Automount::new("fp-net-find");
+        for shut in [false, true, false] {
+            a.shut(shut);
+            for text in Automount::texts() {
+                let answer = find(&a.h, rooted(&a.session, text, "png"));
+                assert_eq!(answer["found"], !shut, "{text}: {answer}");
+            }
+            for (base, text) in Automount::BASES {
+                let mut params = ask(&a.session, text, "png", json!([{"at": 0, "kind": "line"}]));
+                params["bases"] = json!([base]);
+                let answer = find(&a.h, params);
+                assert_eq!(answer["found"], !shut, "{base} {text}: {answer}");
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_path_never_looks_up_another_computer() {
+        let a = Automount::new("fp-net-resolve");
+        for shut in [false, true, false] {
+            a.shut(shut);
+            for text in Automount::texts() {
+                let answer = a.h.result(
+                    "terminal.resolvePath",
+                    json!({"session": a.session, "text": text}),
+                );
+                assert_eq!(answer["found"], !shut, "{text}: {answer}");
+                if shut {
+                    assert_eq!(answer, json!({"found": false, "reason": "missing"}));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn open_path_and_its_base_never_look_up_another_computer() {
+        let a = Automount::new("fp-net-open");
+        for shut in [false, true] {
+            a.shut(shut);
+            let want = if shut { "not-found" } else { "ok" };
+            for text in Automount::texts() {
+                a.h.clock.advance(10_000);
+                let params = open(&a.session, text, "reveal", None);
+                assert_eq!(a.h.code("terminal.openPath", params), want, "{text}");
+            }
+            for (base, text) in Automount::BASES {
+                a.h.clock.advance(10_000);
+                let params = open(&a.session, text, "reveal", Some(base));
+                assert_eq!(a.h.code("terminal.openPath", params), want, "{base} {text}");
+            }
+        }
+        assert!(
+            a.h.journal().iter().all(|l| !l.contains("host")),
+            "the journal never names the computer"
+        );
+    }
+
+    #[test]
+    fn read_image_never_looks_up_another_computer() {
+        let a = Automount::new("fp-net-image");
+        a.shut(false);
+        let page = a.h.page(2, Some(ORIGIN));
+        for text in Automount::texts() {
+            a.h.clock.advance(10_000);
+            let answer = page.result("terminal.openPath", open(&a.session, text, "editor", None));
+            let read = json!({"image": answer["image"]});
+            assert_eq!(
+                page.code("terminal.readImage", read.clone()),
+                "ok",
+                "{text}"
+            );
+            a.shut(true);
+            assert_eq!(page.code("terminal.readImage", read), "not-found", "{text}");
+            a.shut(false);
+        }
+        // A share put in the list by hand.
+        let share = PathBuf::from(r"\\.\C:\..\UNC\localhost\C$\Windows\x.png");
+        let id =
+            a.h.sup
+                .terminal_images
+                .keep(
+                    share.clone(),
+                    share,
+                    ORIGIN,
+                    0,
+                    devtabd::config::new_image_id,
+                )
+                .unwrap();
+        assert_eq!(
+            page.code("terminal.readImage", json!({ "image": id })),
+            "not-found"
+        );
+    }
+
+    /// Windows: a drive's extended form is found as the drive; whatever climbs out of it to a share is not (on this
+    /// very computer, `localhost`, whose `C$` an administrator could read).
+    #[cfg(windows)]
+    #[test]
+    fn extended_drive_paths_are_drives_and_never_shares() {
+        let (h, session) = harness("fp-extended");
+        tree(&h);
+        let shot = h.home().join(SHOT).canonical().unwrap();
+        let shot = shot.to_string_lossy().into_owned();
+        let (drive, rest) = (&shot[..1], &shot[3..]);
+        for (path, there) in [
+            (format!(r"\\?\{shot}"), true),
+            (format!(r"\\.\{shot}"), true),
+            (format!("//./{}", shot.replace('\\', "/")), true),
+            (format!(r"\\localhost\{drive}$\{rest}"), false),
+            (format!(r"\\?\UNC\localhost\{drive}$\{rest}"), false),
+            (
+                format!(r"\\.\{drive}:\..\UNC\localhost\{drive}$\{rest}"),
+                false,
+            ),
+            (
+                format!("//?/{drive}:/../UNC/localhost/{drive}$/{rest}"),
+                false,
+            ),
+            (
+                format!("//./{drive}:/../UNC/localhost/{drive}$/{rest}"),
+                false,
+            ),
+            (format!(r"\??\UNC\localhost\{drive}$\{rest}"), false),
+        ] {
+            let starts = json!([{"at": 0, "kind": "root"}]);
+            let answer = find(&h, ask(&session, &path, "19.29", starts));
+            assert_eq!(answer["found"], there, "findPath {path}: {answer}");
+            let mut params = ask(
+                &session,
+                "x/../Screenshot 2023-03-03 at 19.29.00.png",
+                "19.29",
+                json!([{"at": 0, "kind": "line"}]),
+            );
+            let folder = &path[..path.len() - "Screenshot 2023-03-03 at 19.29.00.png".len()];
+            params["bases"] = json!([folder]);
+            let answer = find(&h, params);
+            assert_eq!(answer["found"], there, "findPath in {folder}: {answer}");
+            let answer = h.result(
+                "terminal.resolvePath",
+                json!({"session": session, "text": path}),
+            );
+            assert_eq!(answer["found"], there, "resolvePath {path}: {answer}");
+            let want = if there { "ok" } else { "not-found" };
+            h.clock.advance(10_000);
+            let params = open(&session, &path, "reveal", None);
+            assert_eq!(h.code("terminal.openPath", params), want, "{path}");
+            let params = open(
+                &session,
+                "Screenshot 2023-03-03 at 19.29.00.png",
+                "reveal",
+                Some(folder),
+            );
+            assert_eq!(h.code("terminal.openPath", params), want, "in {folder}");
+        }
+    }
+
+    /// The disk is asked on the session's own thread: while that hangs, a path is missing at once and the connection
+    /// answers its other calls.
+    #[test]
+    fn a_disk_that_hangs_holds_no_call() {
+        let (h, session) = harness("fp-hang");
+        tree(&h);
+        let resolve = json!({"session": session, "text": "~/decoy/report"});
+        assert_eq!(
+            h.result("terminal.resolvePath", resolve.clone())["found"],
+            true
+        );
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let pending = h
+            .sup
+            .path_workers
+            .submit(&session, move || {
+                let _ = gate.recv();
+            })
+            .unwrap();
+        assert_eq!(
+            h.result("terminal.resolvePath", resolve.clone()),
+            json!({"found": false, "reason": "missing"})
+        );
+        assert_eq!(
+            h.code(
+                "terminal.openPath",
+                open(&session, "~/decoy/report", "reveal", None)
+            ),
+            "not-found"
+        );
+        assert_eq!(h.code("terminal.state", json!({})), "ok");
+        release.send(()).unwrap();
+        assert_eq!(pending.wait(&*h.clock, 30), Some(()));
+        assert_eq!(h.result("terminal.resolvePath", resolve)["found"], true);
     }
 
     /// `terminal.openPath` with a base, and a name with U+202F opened from a plain space: resolved again from the

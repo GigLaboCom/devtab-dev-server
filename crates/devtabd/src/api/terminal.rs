@@ -20,6 +20,7 @@ use crate::sys::Unavailable;
 use crate::terminal::find_path::{self, Ask, Counts, Limits, Outcome, StartKind, ViewKind};
 use crate::terminal::image::{self, ImageKind, Sniffed};
 use crate::terminal::images;
+use crate::terminal::local_path::allowed;
 use crate::terminal::notice::{self, NoticeEvent};
 use crate::terminal::path_worker::{Busy, FsSource};
 use crate::terminal::paths as links;
@@ -631,12 +632,17 @@ struct Located {
 /// The text the page read in a session's output, taken apart and looked up on disk (`terminal.resolvePath`, and
 /// again for `terminal.openPath`: the companion does not take the page's word for it). `session-gone` when there
 /// is no such session; a text out of the rules is `invalid-params` (`text`).
-fn locate(
+///
+/// The disk is asked on the session's path thread, for no longer than `terminal.findPath` has: a disk that hangs (a
+/// mapped drive whose server is gone) holds neither the connection nor its other calls. Past that time, or while the
+/// thread is on another question, the path is `missing`. `also` is asked there about what was found.
+fn locate<T: Send + 'static>(
     call: &Call,
     session: &str,
     text: &str,
     base: Option<&str>,
-) -> Result<Result<Located, TerminalPathMissingReason>, ErrorBody> {
+    also: impl FnOnce(&Supervisor, &Located) -> T + Send + 'static,
+) -> Result<Result<(Located, T), TerminalPathMissingReason>, ErrorBody> {
     let sup = &call.sup;
     if !links::text_allowed(text, sup.limits.max_terminal_path_chars) {
         return Err(invalid_field(
@@ -650,38 +656,32 @@ fn locate(
             "base is 1 to limits.maxTerminalPathChars characters, no control character",
         ));
     }
-    // A folder on a network root (the program's own, or a base) is never looked up from the text.
+    // A folder on a network (the program's own, or a base) is never looked up from the text.
     let session_folder = sup
         .terminals
         .folder_of(session)
         .map_err(term_error)?
-        .filter(|f| !on_network(f));
+        .and_then(|f| allowed(&f));
     let Some(parsed) = links::parse_path_text(text) else {
         return Ok(Err(TerminalPathMissingReason::Missing));
     };
     let home = sup.terminals.home();
     // A base stands for the session's folder: it changes only a relative text.
     let folder = match base {
-        Some(b) => links::locate(b, &home, session_folder.as_deref()).filter(|f| !on_network(f)),
+        Some(b) => links::locate(b, &home, session_folder.as_deref()).and_then(|f| allowed(&f)),
         None => session_folder,
     };
     let Some(given) = links::locate(&parsed.path, &home, folder.as_deref()) else {
         return Ok(Err(TerminalPathMissingReason::NoDirectory));
     };
-    if on_network(&given) {
+    let Some(given) = allowed(&given) else {
         return Ok(Err(TerminalPathMissingReason::Missing));
-    }
-    if let Some(found) = on_disk(sup, given, parsed.line, parsed.column) {
-        return Ok(Ok(found));
-    }
+    };
     // Not there as written, but written with a space: perhaps a name with another kind of space (U+202F before
     // `PM`), or in another case, read as a plain space on the screen. The same walk as `terminal.findPath`, from
     // the start of the text, on the session's thread; only a path that is the whole text counts.
     let spaced = parsed.path.chars().any(char::is_whitespace)
         && !parsed.path.starts_with(char::is_whitespace);
-    if !spaced {
-        return Ok(Err(TerminalPathMissingReason::Missing));
-    }
     let chars: Vec<char> = parsed.path.chars().collect();
     let kind = match links::form(&parsed.path) {
         links::PathForm::Relative => StartKind::Line,
@@ -689,57 +689,68 @@ fn locate(
     };
     let job_sup = Arc::clone(sup);
     let job = move || {
-        let starts = [find_path::Start { at: 0, kind }];
-        let ask = Ask {
-            text: &chars,
-            hover: 0,
-            starts: &starts,
-            bases: &[],
-            folder: folder.as_deref(),
-            home: &home,
-            views: &[ViewKind::Plain],
-        };
-        let (outcome, _) = find_path::find(
-            &ask,
-            &walk_limits(&job_sup),
-            &mut FsSource::new(job_sup.clock.clone()),
-        );
-        match outcome {
-            Outcome::Found(hit) if hit.start == 0 && hit.end == chars.len() => Some(hit.path),
-            _ => None,
-        }
+        let found = on_disk(&job_sup, &given, parsed.line, parsed.column).or_else(|| {
+            let path =
+                spaced.then(|| walk_whole(&job_sup, &chars, kind, folder.as_deref(), &home))??;
+            on_disk(&job_sup, &path, parsed.line, parsed.column)
+        })?;
+        let more = also(&job_sup, &found);
+        Some((found, more))
     };
-    let walked = sup
+    sup.path_workers
+        .retain(|session| sup.terminals.line_of(session).is_some());
+    Ok(sup
         .path_workers
         .submit(session, job)
         .ok()
         .and_then(|p| p.wait(&*sup.clock, sup.limits.terminal_path_ms + 5))
-        .flatten();
-    Ok(walked
-        .and_then(|path| on_disk(sup, path, parsed.line, parsed.column))
+        .flatten()
         .ok_or(TerminalPathMissingReason::Missing))
 }
 
-/// A path joined to its folder, looked up: its canonical path, a file or a folder, its place among the projects.
-/// `None` when it is not there, or is a device, a socket or a pipe (none of these is opened or shown).
-/// Whether a path is on a network root (`links::network_root`), never looked up from a terminal's text.
-fn on_network(path: &Path) -> bool {
-    links::network_root(&path.to_string_lossy(), cfg!(windows))
+/// The path `chars` spells as a whole, walked as `terminal.findPath` does.
+fn walk_whole(
+    sup: &Supervisor,
+    chars: &[char],
+    kind: StartKind,
+    folder: Option<&Path>,
+    home: &Path,
+) -> Option<PathBuf> {
+    let starts = [find_path::Start { at: 0, kind }];
+    let ask = Ask {
+        text: chars,
+        hover: 0,
+        starts: &starts,
+        bases: &[],
+        folder,
+        home,
+        views: &[ViewKind::Plain],
+    };
+    let mut source = FsSource::new(sup.clock.clone(), sup.local_paths());
+    let (outcome, _) = find_path::find(&ask, &walk_limits(sup), &mut source);
+    match outcome {
+        Outcome::Found(hit) if hit.start == 0 && hit.end == chars.len() => Some(hit.path),
+        _ => None,
+    }
 }
 
+/// A path joined to its folder, looked up: its canonical path, a file or a folder, its place among the projects.
+/// `None` when it is not there, is a device, a socket or a pipe (none of these is opened or shown), or would lead to
+/// another computer (`terminal::local_path`).
 fn on_disk(
     sup: &Supervisor,
-    given: PathBuf,
+    given: &Path,
     line: Option<u32>,
     column: Option<u32>,
 ) -> Option<Located> {
-    let canonical = devtab_companion_api::platform::canonicalize(&given).ok()?;
-    // A symbolic link or a junction that leads to a share: not followed further, nothing found.
-    if on_network(&canonical) {
-        return None;
-    }
+    let given = allowed(given)?;
+    let there = sup.local_paths().resolve(&given)?;
+    let canonical = devtab_companion_api::platform::canonicalize(there).ok()?;
     let kind = match std::fs::symlink_metadata(&canonical) {
-        Ok(m) if m.is_file() => TerminalPathKind::File,
+        // A name written with a slash after it is a folder's.
+        Ok(m) if m.is_file() && !given.as_os_str().as_encoded_bytes().ends_with(b"/") => {
+            TerminalPathKind::File
+        }
         Ok(m) if m.is_dir() => TerminalPathKind::Folder,
         _ => return None,
     };
@@ -778,11 +789,11 @@ fn project_place(sup: &Supervisor, canonical: &Path) -> Option<TerminalPathPlace
 /// where among the added projects. Never an absolute path. No journal line when it answers (there are many).
 pub fn resolve_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: TerminalResolvePathParams = params(raw)?;
-    let answer = match locate(call, &p.session, &p.text, None)? {
-        Ok(found) => TerminalPathResolved::Found(TerminalPathFound {
+    let answer = match locate(call, &p.session, &p.text, None, shows_image)? {
+        Ok((found, image)) => TerminalPathResolved::Found(TerminalPathFound {
             found: true,
             kind: found.kind,
-            image: shows_image(&call.sup, &found),
+            image,
             line: found.line,
             column: found.column,
             place: found.place,
@@ -838,7 +849,7 @@ type Walked = (TerminalPathFoundIn, Counts);
 /// looks a path up.
 fn walk(sup: &Supervisor, ask: &Ask<'_>) -> Walked {
     let limits = walk_limits(sup);
-    let mut source = FsSource::new(sup.clock.clone());
+    let mut source = FsSource::new(sup.clock.clone(), sup.local_paths());
     let (outcome, counts) = find_path::find(ask, &limits, &mut source);
     let missing = |reason| {
         TerminalPathFoundIn::Missing(TerminalFindPathMissing {
@@ -847,7 +858,7 @@ fn walk(sup: &Supervisor, ask: &Ask<'_>) -> Walked {
         })
     };
     let answer = match outcome {
-        Outcome::Found(hit) => match on_disk(sup, hit.path, hit.line, hit.column) {
+        Outcome::Found(hit) => match on_disk(sup, &hit.path, hit.line, hit.column) {
             Some(found) => TerminalPathFoundIn::Found(TerminalPathSpan {
                 found: true,
                 start: u32::try_from(hit.start).unwrap_or(u32::MAX),
@@ -939,7 +950,7 @@ pub fn find_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .terminals
         .folder_of(&p.session)
         .map_err(term_error)?
-        .filter(|f| !on_network(f));
+        .and_then(|f| allowed(&f));
     let home = sup.terminals.home();
     // A base that names no folder finds nothing in the walk: left out without a word.
     let bases: Vec<(usize, PathBuf)> = p
@@ -947,7 +958,7 @@ pub fn find_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .iter()
         .enumerate()
         .filter_map(|(i, b)| links::locate(b, &home, folder.as_deref()).map(|at| (i, at)))
-        .filter(|(_, at)| !on_network(at))
+        .filter_map(|(i, at)| allowed(&at).map(|at| (i, at)))
         .collect();
     sup.path_workers
         .retain(|session| sup.terminals.line_of(session).is_some());
@@ -1199,8 +1210,8 @@ pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: TerminalOpenPathParams =
         params_with_choices(raw, &[("action", &["editor", "reveal", "system"], false)])?;
     let sup = &call.sup;
-    let found =
-        locate(call, &p.session, &p.text, p.base.as_deref())?.map_err(|_| no_such_path())?;
+    let (found, ()) = locate(call, &p.session, &p.text, p.base.as_deref(), |_, _| ())?
+        .map_err(|_| no_such_path())?;
     let in_project = found.place.is_some();
     let action = match (found.kind, p.action) {
         (TerminalPathKind::Folder, _) | (_, TerminalOpenAction::Reveal) => {
@@ -1319,11 +1330,11 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 "no such image for this page: open it again from the terminal",
             )
         })?;
-    if on_network(&open.canonical) {
-        return Err(no_such_path());
-    }
-    let canonical = devtab_companion_api::platform::canonicalize(&open.canonical)
-        .ok()
+    // From the path as it was named: the canonical one of a mapped drive is its share, which the person connected.
+    let canonical = sup
+        .local_paths()
+        .resolve(&open.given)
+        .and_then(|there| devtab_companion_api::platform::canonicalize(there).ok())
         .filter(|c| *c == open.canonical)
         .ok_or_else(no_such_path)?;
     let place = project_place(&call.sup, &canonical);

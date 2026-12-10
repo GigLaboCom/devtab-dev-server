@@ -1,4 +1,4 @@
-//! The thread that reads the disk for `terminal.findPath`, one per session: the connection's thread hands it the
+//! The thread that reads the disk for `terminal.findPath`, `terminal.resolvePath` and `terminal.openPath`, one per session: the connection's thread hands it the
 //! walk and waits no longer than the method's time, so a folder on a disk that hangs holds neither the connection
 //! nor more than one thread per session. A session's thread that is still busy takes no new question: the question
 //! is answered `too-slow` at once, never queued. The thread ends when its session is gone (`PathWorkers::retain`).
@@ -6,6 +6,7 @@
 use crate::clock::Clock;
 use crate::state::lock;
 use crate::terminal::find_path::{DirSource, Entry, Kind, Listing, Volume};
+use crate::terminal::local_path::Resolver;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -120,22 +121,28 @@ impl PathWorkers {
     }
 }
 
-/// The disk as `find_path` reads it: the system's own calls, links followed, the time on the supervisor's clock.
+/// The disk as `find_path` reads it: the system's own calls, the time on the supervisor's clock. Every path goes
+/// through `local_path::Resolver` first: its links followed, never to another computer.
 pub struct FsSource {
+    local: Resolver,
     clock: Arc<dyn Clock>,
     began: u64,
 }
 
 impl FsSource {
-    pub fn new(clock: Arc<dyn Clock>) -> FsSource {
+    pub fn new(clock: Arc<dyn Clock>, local: Resolver) -> FsSource {
         let began = clock.now_ms();
-        FsSource { clock, began }
+        FsSource {
+            local,
+            clock,
+            began,
+        }
     }
 }
 
 impl DirSource for FsSource {
     fn stat(&mut self, path: &Path) -> Option<Kind> {
-        let meta = std::fs::metadata(path).ok()?;
+        let meta = std::fs::metadata(self.local.resolve(path)?).ok()?;
         Some(if meta.is_file() {
             Kind::File
         } else if meta.is_dir() {
@@ -146,7 +153,7 @@ impl DirSource for FsSource {
     }
 
     fn list(&mut self, dir: &Path, cap: usize) -> Listing {
-        let Ok(read) = std::fs::read_dir(dir) else {
+        let Some(Ok(read)) = self.local.resolve(dir).map(std::fs::read_dir) else {
             return Listing::Unreadable;
         };
         let mut entries = Vec::new();
@@ -170,10 +177,16 @@ impl DirSource for FsSource {
     }
 
     fn volume(&mut self, dir: &Path) -> Volume {
+        let Some(dir) = self.local.resolve(dir) else {
+            return Volume {
+                local: false,
+                case_sensitive: cfg!(target_os = "linux"),
+            };
+        };
         Volume {
             // A volume the system cannot tell is taken as a network one: only looked up.
-            local: crate::sys::is_local_volume(dir).unwrap_or(false),
-            case_sensitive: crate::sys::case_sensitive(dir).unwrap_or(cfg!(target_os = "linux")),
+            local: crate::sys::is_local_volume(&dir).unwrap_or(false),
+            case_sensitive: crate::sys::case_sensitive(&dir).unwrap_or(cfg!(target_os = "linux")),
         }
     }
 

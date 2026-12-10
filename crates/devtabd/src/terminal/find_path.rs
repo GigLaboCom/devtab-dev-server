@@ -13,6 +13,7 @@
 //! equal to any other, without case where the volume has none. Nothing read here leaves the companion but the
 //! place of the path in the text: the method answers offsets, never a name or a path.
 
+use crate::terminal::local_path::{EXTENDED_DRIVE_CHARS, extended_drive};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -246,10 +247,15 @@ fn roots(
         Some(FileUrl::Path(p)) => at = p,
         None => {}
     }
-    // A network root is never looked up from the text: no folder to walk from at all.
-    let rest: String = s[at..].iter().take_while(|c| !c.is_whitespace()).collect();
-    if super::paths::network_root(&rest, cfg!(windows)) {
-        return Vec::new();
+    if cfg!(windows) && has_two_seps(s, at) {
+        // A drive's extended form is that drive; a share or a device has no folder to walk from (D88).
+        return extended_drive(&s[at..])
+            .map(|drive| {
+                let root = PathBuf::from(format!("{drive}:\\"));
+                (root, at + EXTENDED_DRIVE_CHARS, None)
+            })
+            .into_iter()
+            .collect();
     }
     if let Some((root, len)) = root_at(s, at) {
         return vec![(root, at + len, None)];
@@ -306,8 +312,13 @@ pub(crate) fn file_url(s: &[char], at: usize, windows: bool) -> Option<FileUrl> 
     }))
 }
 
-/// An absolute root at `i` and its length: `/` on unix; `X:\` and `X:/` on Windows (never a share: see
-/// `paths::network_root`).
+fn has_two_seps(s: &[char], i: usize) -> bool {
+    [i, i + 1]
+        .iter()
+        .all(|&k| s.get(k).is_some_and(|&c| is_sep(c)))
+}
+
+/// An absolute root at `i` and its length: `/` on unix; `X:\` and `X:/` on Windows.
 fn root_at(s: &[char], i: usize) -> Option<(PathBuf, usize)> {
     if cfg!(windows) {
         let drive = s.get(i).is_some_and(char::is_ascii_alphabetic)

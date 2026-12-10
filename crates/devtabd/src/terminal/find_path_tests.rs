@@ -1251,7 +1251,10 @@ fn find_path_on_disk() {
         let mut times = Vec::with_capacity(runs);
         let mut last = Outcome::Missing;
         for _ in 0..runs {
-            let mut src = FsSource::new(clock.clone());
+            let mut src = FsSource::new(
+                clock.clone(),
+                crate::terminal::local_path::Resolver::new(Vec::new()),
+            );
             let t = std::time::Instant::now();
             let (outcome, _) = find(&asked.ask(), &limits, &mut src);
             times.push(t.elapsed().as_micros());
