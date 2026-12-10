@@ -5,7 +5,8 @@
 //! is answered `too-slow` at once, never queued — but a click and an image wait for their turn (`PathWorkers::ask`),
 //! within their own time. The thread ends when its session is gone (`PathWorkers::retain`).
 //!
-//! A drive whose server is gone holds a lookup for over a minute on Windows, and nothing takes the thread out of it. So:
+//! A drive whose server is gone holds a lookup for over a minute on Windows. Cancelling it there is no way out
+//! (`CancelSynchronousIo` waits itself, for up to twenty seconds, and for as long as the read of an open file). So:
 //!
 //! - **Few threads go there.** Before a thread asks the disk about a name it says so ([`may_touch`]). On a network drive
 //!   no more than [`MAX_AT_DRIVE`] are at once, those whose time is out included. The next click or image waits for its
