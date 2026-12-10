@@ -174,6 +174,13 @@ impl Home {
     fn devtab(&self, args: &[&str], cwd: &Path) -> Output {
         Command::new(env!("CARGO_BIN_EXE_devtab"))
             .args(args)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env_remove("XDG_DATA_DIRS")
+            .env_remove("XDG_CONFIG_DIRS")
             .env("HOME", self.home())
             .env(
                 "PATH",
@@ -218,6 +225,13 @@ impl Drop for Home {
     fn drop(&mut self) {
         let _ = Command::new(env!("CARGO_BIN_EXE_devtab"))
             .arg("stop")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env_remove("XDG_DATA_DIRS")
+            .env_remove("XDG_CONFIG_DIRS")
             .env("HOME", self.home())
             .env(
                 "PATH",
@@ -377,6 +391,13 @@ fn init_without_the_menu_bar_program_says_how_to_leave_the_step_out() {
     let devtab = solo.join("devtab");
     let out = Command::new(&devtab)
         .args(["init", "--dry-run"])
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env_remove("XDG_DATA_DIRS")
+        .env_remove("XDG_CONFIG_DIRS")
         .env("HOME", h.home())
         .env(
             "PATH",

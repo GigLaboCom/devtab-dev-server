@@ -273,8 +273,7 @@ pub struct EnvPathAddArgs {
 
 #[derive(Debug, Args)]
 pub struct EnvKeepArgs {
-    /// NAME to take from your login shell (every project), or NAME=VALUE with --project
-    #[arg(value_name = "NAME[=VALUE]")]
+    #[arg(value_name = "NAME[=VALUE]", help = h::ENV_KEEP_NAME)]
     pub name: String,
     /// Only for this project: its folder or its id from `devtab list`
     #[arg(long, value_name = "PATH|ID")]

@@ -67,6 +67,7 @@ Exit codes:
 pub const INIT_ABOUT: &str =
     "Set up the companion once: start its background agent and connect it to the browser";
 
+#[cfg(not(windows))]
 pub const INIT_LONG: &str = "\
 One-time setup after installing; every step can be run again, and running init again breaks nothing.
 
@@ -97,6 +98,47 @@ What changes on this machine:
                                                       project if you answered yes
 Your login shell runs once, in your home folder, to capture the environment; only PATH, LANG, LC_CTYPE and \
 GNUPGHOME are kept.
+
+No window asks you anything: the command itself is your consent.
+
+To undo: `devtab untrust <folder>` and `devtab remove` for what step 5 and 6 added; `devtab menubar off`; \
+`devtab install-host --remove`, then
+  launchctl bootout gui/$(id -u)/dev.devtab.companion
+  rm ~/Library/LaunchAgents/dev.devtab.companion.plist
+(packaging/uninstall-dev.sh does all of it for a development install).";
+
+#[cfg(windows)]
+pub const INIT_LONG: &str = "\
+One-time setup after installing; every step can be run again, and running init again breaks nothing.
+
+Steps:
+  1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and waits for it.
+     On Windows it is a task of the Task Scheduler, registered again when the one there is another build's. A
+     companion that was stopped is started, and the helpers `devtab integrate on` placed are copied again when they
+     are another build's (nothing is turned on). On macOS and Linux a companion that runs another build than the
+     installed devtabd (an update replaced it) is stopped and started again, so an update needs no `devtab stop`.
+  2. Puts the companion's icon in the menu bar (the same as `devtab menubar on`); --no-menubar skips it.
+  3. With --extension-id: registers the Native Messaging host for the extension in every browser found
+     (the same as `devtab install-host --dev --extension-id <id>`).
+  4. Captures the environment for git hooks from the environment Windows built at sign-in (the same as
+     `devtab env capture`; Windows has no login shell) and prints
+     the PATH folders it took and the git it found.
+  5. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The answer goes
+     through the same rules as `devtab trust`, and for a folder other than the current one you type its name to
+     confirm.
+  6. When run inside a git repository, offers to add it read-only (`devtab add`).
+  7. Prints the companion's state and what to do in the browser.
+With --yes, or without a terminal, steps 5 and 6 are skipped: nothing is asked.
+
+What changes on this machine:
+  ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl bootstrap`)
+  ~/Library/LaunchAgents/dev.devtab.menubar.plist     the menu bar program's agent, unless --no-menubar
+  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with --extension-id, one per browser
+  ~/Library/Application Support/DevTab.Dev/           the companion's state (created by devtabd); config.toml
+                                                      gets the captured environment, and the trusted folder and
+                                                      project if you answered yes
+The environment Windows built at sign-in is read once to capture it (or the shell SHELL names runs once, in your \
+home folder, when set); only PATH, LANG, LC_CTYPE and GNUPGHOME are kept.
 
 No window asks you anything: the command itself is your consent.
 
@@ -362,6 +404,13 @@ Examples:
   $ devtab env path-add --remove /opt/tools/bin
 
 Exit codes: 0 done; 1 the folder is refused or no such project; 3 not confirmed; 4 the companion is not running.";
+
+#[cfg(not(windows))]
+pub const ENV_KEEP_NAME: &str = "NAME to take from your login shell (every project), or NAME=VALUE with --project";
+
+#[cfg(windows)]
+pub const ENV_KEEP_NAME: &str =
+    "NAME to take from the environment Windows built at sign-in (every project), or NAME=VALUE with --project";
 
 #[cfg(not(windows))]
 pub const ENV_KEEP_ABOUT: &str = "Keep a variable for git and its hooks: a name from your login shell, or NAME=VALUE for one project";

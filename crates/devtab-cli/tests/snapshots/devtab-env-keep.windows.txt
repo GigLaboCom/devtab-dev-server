@@ -1,0 +1,48 @@
+Without --project, NAME is taken from the environment Windows built at sign-in (or the shell SHELL
+names, when set) at every capture, besides PATH, LANG, LC_CTYPE and GNUPGHOME (run `devtab env
+capture` afterwards to take its value now). With --project, NAME=VALUE is set for that project only
+— what direnv would set inside it (.envrc is never loaded by the companion).
+
+Refused, because they change what git runs, where git looks or what a program loads: every GIT_*
+name (GIT_CONFIG_COUNT, GIT_DIR, GIT_SSH_COMMAND, …), DYLD_*, NODE_OPTIONS, BASH_ENV, ENV,
+PYTHONSTARTUP, PERL5OPT, RUBYOPT, XDG_CONFIG_HOME, SSH_ASKPASS*. Refused because the companion sets
+them itself: HOME, USER, LOGNAME, SHELL, TMPDIR, SSH_AUTH_SOCK, GIT_TERMINAL_PROMPT, GIT_EDITOR,
+GIT_PAGER, SSH_ASKPASS_REQUIRE; PATH is changed with `devtab env path-add`.
+
+For a project other than the one of your current folder, you type the project's folder name on this
+terminal to confirm; without a terminal it is refused. Values are kept in config.toml (0600) and
+shown by `devtab env show`: do not keep secrets this way.
+
+What changes on this machine: the name (and value) in config.toml.
+
+To undo: the same command with --remove and the name only.
+
+Usage: devtab env keep [OPTIONS] <NAME[=VALUE]>
+
+Arguments:
+  <NAME[=VALUE]>
+          NAME to take from the environment Windows built at sign-in (every project), or NAME=VALUE
+          with --project
+
+Options:
+      --project <PATH|ID>
+          Only for this project: its folder or its id from `devtab list`
+
+      --remove
+          Forget the name instead (give the name only)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Take JAVA_HOME from the captured environment for every project:
+  $ devtab env keep JAVA_HOME && devtab env capture
+
+  Set a variable for the project you are in:
+  $ cd ~/code/app && devtab env keep --project . NODE_ENV=development
+
+  Forget it:
+  $ devtab env keep --project . --remove NODE_ENV
+
+Exit codes: 0 done; 1 the name or value is refused or no such project; 3 not confirmed; 4 the
+companion is not running.

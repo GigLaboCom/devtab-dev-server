@@ -622,8 +622,12 @@ fn env(layout: &Layout, a: &EnvArgs) -> Done {
                      <PATH|ID> --remove {name}"
                 );
             } else {
+                #[cfg(not(windows))]
+                let source = "your login shell";
+                #[cfg(windows)]
+                let source = "the environment Windows built at sign-in";
                 println!(
-                    "{name} is taken from your login shell at the next capture: run `devtab env capture`. To undo: \
+                    "{name} is taken from {source} at the next capture: run `devtab env capture`. To undo: \
                      devtab env keep --remove {name}"
                 );
             }
