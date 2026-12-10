@@ -13,6 +13,7 @@
 //! equal to any other, without case where the volume has none. Nothing read here leaves the companion but the
 //! place of the path in the text: the method answers offsets, never a name or a path.
 
+use crate::terminal::local_path::{EXTENDED_DRIVE_CHARS, extended_drive};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -242,8 +243,19 @@ fn roots(
     let s = &view.s;
     let has = |i: usize, p: &str| p.chars().enumerate().all(|(k, c)| s.get(i + k) == Some(&c));
     let mut at = at;
-    if has(at, "file:///") {
-        at += 7;
+    match file_url(s, at, cfg!(windows)) {
+        Some(FileUrl::Path(p)) => at = p,
+        None => {}
+    }
+    if cfg!(windows) && has_two_seps(s, at) {
+        // A drive's extended form is that drive; a share or a device has no folder to walk from (D88).
+        return extended_drive(&s[at..])
+            .map(|drive| {
+                let root = PathBuf::from(format!("{drive}:\\"));
+                (root, at + EXTENDED_DRIVE_CHARS, None)
+            })
+            .into_iter()
+            .collect();
     }
     if let Some((root, len)) = root_at(s, at) {
         return vec![(root, at + len, None)];
@@ -262,7 +274,51 @@ fn roots(
     out
 }
 
-/// An absolute root at `i` and its length: `/` on unix; `X:\`, `X:/` and `\\server\share\` on Windows.
+/// What a `file:` address at a start holds.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FileUrl {
+    /// The path begins here: the `/` of `file:///etc` on unix, the drive of `file:///C:/Users` on Windows.
+    Path(usize),
+}
+
+/// A `file:` address at `at` (RFC 8089): `file:///path` and `file://localhost/path`; on Windows the path's drive
+/// comes after that `/` (`file:///C:/…`). Any other host gives `None` (specs/terminal/21-links.md): text in a terminal
+/// must not make the companion contact a computer it names. `windows` is `cfg!(windows)`, a parameter so that both
+/// forms are tested everywhere.
+pub(crate) fn file_url(s: &[char], at: usize, windows: bool) -> Option<FileUrl> {
+    let has = |i: usize, p: &str| {
+        p.chars()
+            .enumerate()
+            .all(|(k, c)| s.get(i + k).is_some_and(|x| x.eq_ignore_ascii_case(&c)))
+    };
+    if !has(at, "file://") {
+        return None;
+    }
+    let host = at + 7;
+    let slash = if has(host, "/") {
+        host
+    } else if has(host, "localhost/") {
+        host + 9
+    } else {
+        return None;
+    };
+    let drive = s.get(slash + 1).is_some_and(char::is_ascii_alphabetic)
+        && s.get(slash + 2) == Some(&':')
+        && matches!(s.get(slash + 3), Some('/' | '\\'));
+    Some(FileUrl::Path(if windows && drive {
+        slash + 1
+    } else {
+        slash
+    }))
+}
+
+fn has_two_seps(s: &[char], i: usize) -> bool {
+    [i, i + 1]
+        .iter()
+        .all(|&k| s.get(k).is_some_and(|&c| is_sep(c)))
+}
+
+/// An absolute root at `i` and its length: `/` on unix; `X:\` and `X:/` on Windows.
 fn root_at(s: &[char], i: usize) -> Option<(PathBuf, usize)> {
     if cfg!(windows) {
         let drive = s.get(i).is_some_and(char::is_ascii_alphabetic)
@@ -270,22 +326,6 @@ fn root_at(s: &[char], i: usize) -> Option<(PathBuf, usize)> {
             && matches!(s.get(i + 2), Some('\\' | '/'));
         if drive {
             return Some((PathBuf::from(format!("{}:\\", s[i])), 3));
-        }
-        if s.get(i) == Some(&'\\') && s.get(i + 1) == Some(&'\\') {
-            // \\server\share\ : two names, each without a space.
-            let mut k = i + 2;
-            for _ in 0..2 {
-                let from = k;
-                while k < s.len() && !is_sep(s[k]) && !s[k].is_whitespace() {
-                    k += 1;
-                }
-                if k == from || k >= s.len() || !is_sep(s[k]) {
-                    return None;
-                }
-                k += 1;
-            }
-            let root: String = s[i..k].iter().collect();
-            return Some((PathBuf::from(root), k - i));
         }
         None
     } else {

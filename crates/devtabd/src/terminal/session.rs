@@ -235,17 +235,15 @@ impl State {
 /// reading, so the program stops on its own writes) while the gate is closed. While no attachment can type, the
 /// companion answers the program's requests for the cursor's position ([`CursorRequests`]); an attachment that can
 /// type answers them itself, as the page's terminal does. Once the session is done, a PTY that asks for it
-/// ([`Pty::read_to_close`]) is still read to its end, and what comes is dropped.
+/// ([`Pty::read_to_close`]) is still read, and what comes is dropped.
 pub(crate) fn read_loop(inner: &Arc<Inner>, session: &Arc<Session>, pty: &Arc<dyn Pty>) {
     let mut buf = vec![0u8; inner.limits.frame_data_bytes];
     read_while_running(inner, session, pty.as_ref(), &mut buf);
-    if pty.read_to_close() {
-        loop {
-            match pty.read(&mut buf) {
-                Ok(n) if n > 0 => {}
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                _ => break,
-            }
+    while pty.read_to_close() {
+        match pty.read(&mut buf) {
+            Ok(n) if n > 0 => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            _ => break,
         }
     }
 }

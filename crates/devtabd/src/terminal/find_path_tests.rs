@@ -3,6 +3,9 @@
 //! page would ask (`ask_of`: the text, the starts, the bases, the views — the page's part, written here only to
 //! drive the walk) and the path that should come back, and a ceiling of reads and lookups for the hover.
 
+// The cases are unix paths (`/` is a root); on Windows their tests do not run, and the helpers only they use are unused.
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
+
 use super::find_path::*;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -978,6 +981,7 @@ fn a_big_folder_is_looked_up_not_read() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn the_ceilings_hold() {
     // 17 levels, each with a space: the 17th folder is never read.
     let deep = (1..=17).fold(String::new(), |mut d, i| {
@@ -996,13 +1000,13 @@ fn the_ceilings_hold() {
     assert!(counts.limited);
     assert_eq!(src.lists, 16);
     // 64 lookups at most, on a volume that is only looked up.
-    let mut src = Mem::new(&["/net/x"], true);
-    src.remote.push(PathBuf::from("/net"));
+    let mut src = Mem::new(&["/srv/x"], true);
+    src.remote.push(PathBuf::from("/srv"));
     let words = (0..200).fold(String::new(), |mut d, i| {
         let _ = write!(d, " w{i}");
         d
     });
-    let text: Vec<char> = format!("/net/a{words}").chars().collect();
+    let text: Vec<char> = format!("/srv/a{words}").chars().collect();
     let starts = [Start {
         at: 0,
         kind: StartKind::Root,
@@ -1071,6 +1075,7 @@ fn a_network_volume_is_only_looked_up() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn names_compare_in_nfd_any_space_and_by_the_volume_case() {
     let nfd: String = "/r/café menu.txt".nfd().collect();
     let files = [nfd.as_str(), "/r/Report\u{a0}Final.pdf", "/r/a\u{2009}b.md"];
@@ -1100,6 +1105,7 @@ fn names_compare_in_nfd_any_space_and_by_the_volume_case() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn percent_decodes_utf8_and_bases_and_folders() {
     let mut src = Mem::new(&["/r/é x.txt", "/w/base one/bare name.md"], true);
     let text: Vec<char> = "file:///r/%C3%A9%20x.txt".chars().collect();
@@ -1245,7 +1251,10 @@ fn find_path_on_disk() {
         let mut times = Vec::with_capacity(runs);
         let mut last = Outcome::Missing;
         for _ in 0..runs {
-            let mut src = FsSource::new(clock.clone());
+            let mut src = FsSource::new(
+                clock.clone(),
+                crate::terminal::local_path::Resolver::new(Vec::new()),
+            );
             let t = std::time::Instant::now();
             let (outcome, _) = find(&asked.ask(), &limits, &mut src);
             times.push(t.elapsed().as_micros());
@@ -1294,4 +1303,40 @@ fn find_path_on_disk() {
     println!("4 000 names read: p50 {p50} µs, p95 {p95} µs, max {max} µs  {outcome:?}");
     assert_eq!(found, 30);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn chars(s: &str) -> Vec<char> {
+    s.chars().collect()
+}
+
+#[test]
+fn file_addresses_begin_at_the_root_of_each_system() {
+    let t = chars("see file:///srv/me/a.png");
+    assert_eq!(file_url(&t, 4, false), Some(FileUrl::Path(11)));
+    let t = chars("file://localhost/etc/hosts");
+    assert_eq!(file_url(&t, 0, false), Some(FileUrl::Path(16)));
+    // Another host on unix, or no address: nothing to step over.
+    assert_eq!(file_url(&chars("file://server/share/a"), 0, false), None);
+    assert_eq!(file_url(&chars("/etc/hosts"), 0, false), None);
+    assert_eq!(file_url(&chars("files:///x"), 0, true), None);
+    // Windows: the drive after the third `/`, also with localhost and in capitals.
+    let t = chars("file:///C:/work/a.png");
+    assert_eq!(file_url(&t, 0, true), Some(FileUrl::Path(8)));
+    let t = chars("FILE://LocalHost/d:/x");
+    assert_eq!(file_url(&t, 0, true), Some(FileUrl::Path(17)));
+    // Windows without a drive: the `/` as on unix (no root there, so nothing is found).
+    assert_eq!(
+        file_url(&chars("file:///etc"), 0, true),
+        Some(FileUrl::Path(7))
+    );
+    // Another host is never a share (specs/terminal/21-links.md): nothing on any system.
+    for windows in [false, true] {
+        assert_eq!(file_url(&chars("file://server/share/x"), 0, windows), None);
+        assert_eq!(
+            file_url(&chars("file://192.168.1.2/share/dir/a.txt"), 0, windows),
+            None
+        );
+    }
+    assert_eq!(file_url(&chars("file://server/"), 0, true), None);
+    assert_eq!(file_url(&chars("file://server"), 0, true), None);
 }

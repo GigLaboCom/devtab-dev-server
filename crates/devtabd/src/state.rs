@@ -167,10 +167,16 @@ pub struct Supervisor {
     pub(crate) integration_system: Mutex<Arc<dyn crate::integration::IntegrationSystem>>,
     /// The terminal's sessions (`crate::terminal`): PTYs of the system, on the supervisor's clock; a stop ends them.
     pub terminals: crate::terminal::Terminals,
+    /// Where the automounter mounts hosts by name, never looked into from a terminal's text (`terminal::local_path`).
+    automount_roots: Mutex<Vec<PathBuf>>,
     /// The images `terminal.openPath` opened for pages (`terminal.readImage`), until the companion restarts.
     pub terminal_images: crate::terminal::images::Images,
-    /// The threads that read the disk for `terminal.findPath`, one per session.
+    /// The threads that read the disk for `terminal.findPath` and `terminal.resolvePath`, one per session.
     pub path_workers: crate::terminal::path_worker::PathWorkers,
+    /// The same for `terminal.openPath`, apart: a click that waits for a slow disk holds up no hover, nor a hover it.
+    pub click_workers: crate::terminal::path_worker::PathWorkers,
+    /// The same for `terminal.readImage`, one per image being read.
+    pub image_workers: crate::terminal::path_worker::PathWorkers,
     /// The terminal's system notifications (`terminal.notify`), waiting for the menu bar program.
     pub notices: crate::terminal::notice::Notices,
 }
@@ -233,10 +239,14 @@ impl Supervisor {
             crate::terminal::switch::TerminalSwitch::load(layout.terminal());
         let (terminal_lost, lost_problem) =
             crate::terminal::lost::LostSetting::load(layout.terminal_lost());
+        let stuck_paths = Arc::default();
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone(), &limits, layout.shell()),
+            automount_roots: Mutex::new(crate::terminal::local_path::automount_roots()),
             terminal_images: crate::terminal::images::Images::default(),
-            path_workers: crate::terminal::path_worker::PathWorkers::default(),
+            path_workers: crate::terminal::path_worker::PathWorkers::new(&stuck_paths, false),
+            click_workers: crate::terminal::path_worker::PathWorkers::new(&stuck_paths, true),
+            image_workers: crate::terminal::path_worker::PathWorkers::new(&stuck_paths, true),
             notices: crate::terminal::notice::Notices::system(clock.clone(), &limits),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
             terminal_resolves: RateLimiter::new(limits.terminal_resolves_per_second, clock.clone()),
@@ -712,6 +722,16 @@ impl Supervisor {
     /// What a click in a terminal's output is handed to (a test's records what it was given and opens nothing).
     pub fn set_opener(&self, opener: Arc<dyn crate::sys::Opener>) {
         *lock(&self.opener) = opener;
+    }
+
+    /// Replaces the automounter's folders (tests: a folder that stands in for `/net`).
+    pub fn set_automount_roots(&self, roots: Vec<PathBuf>) {
+        *lock(&self.automount_roots) = roots;
+    }
+
+    /// What follows the paths of a terminal's text, for one question.
+    pub fn local_paths(&self) -> crate::terminal::local_path::Resolver {
+        crate::terminal::local_path::Resolver::new(lock(&self.automount_roots).clone())
     }
 
     pub fn opener(&self) -> Arc<dyn crate::sys::Opener> {

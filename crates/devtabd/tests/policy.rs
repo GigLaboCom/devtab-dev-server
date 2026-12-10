@@ -11554,9 +11554,18 @@ mod terminal_find_path {
     }
 
     fn rooted(session: &str, text: &str, hover_on: &str) -> Value {
+        // The root: `/` or `~/`, and on Windows `X:\` or `X:/` too (the temporary home is `C:\…` there; its first
+        // `/` is the one joined after it, and a start there is no root).
         let start = text
             .char_indices()
-            .find(|(i, c)| *c == '/' || text[*i..].starts_with("~/"))
+            .find(|(i, c)| {
+                let rest = &text[*i..];
+                *c == '/'
+                    || rest.starts_with("~/")
+                    || (cfg!(windows)
+                        && c.is_ascii_alphabetic()
+                        && (rest[1..].starts_with(":\\") || rest[1..].starts_with(":/")))
+            })
             .map(|(i, _)| text[..i].chars().count())
             .unwrap();
         ask(
@@ -11610,7 +11619,15 @@ mod terminal_find_path {
         expect["view"] = json!("unescaped");
         assert_eq!(find(&h, params), expect);
         // A file address.
-        let text = format!("file://{home}/{}", SHOT.replace(' ', "%20"));
+        let text = if cfg!(windows) {
+            format!(
+                "file:///{}/{}",
+                home.replace('\\', "/"),
+                SHOT.replace(' ', "%20")
+            )
+        } else {
+            format!("file://{home}/{}", SHOT.replace(' ', "%20"))
+        };
         let mut params = rooted(&session, &text, "19.29");
         params["views"] = json!(["plain", "percent"]);
         params["starts"] = json!([{"at": 0, "kind": "root"}]);
@@ -11778,7 +11795,7 @@ mod terminal_find_path {
             json!({"found": false, "reason": "too-slow"})
         );
         release.send(()).unwrap();
-        assert_eq!(pending.wait(&*h.clock, 30), Some(()));
+        assert_eq!(pending.wait(&*h.clock, 30), Ok(()));
         let lines: Vec<Value> = h
             .journal()
             .iter()
@@ -11823,6 +11840,358 @@ mod terminal_find_path {
             v["base"] = json!(b);
         }
         v
+    }
+
+    const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+
+    /// A folder of the home that stands in for `/net` once `shut`, where looking a name up would mount the computer it
+    /// spells (D88). What the cases name is there, so finding it shows that it was looked up.
+    struct Automount {
+        h: Harness,
+        session: String,
+    }
+
+    impl Automount {
+        fn new(label: &str) -> Automount {
+            let (h, session) = harness(label);
+            for name in ["x.png", "a b.png"] {
+                write(&h.home().join("auto/host").join(name), &png(2, 2, 3));
+            }
+            write(&h.home().join("my dir/f.txt"), b"x\n");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("auto/host", h.home().join("link")).unwrap();
+            Automount { h, session }
+        }
+
+        fn shut(&self, shut: bool) {
+            let auto = self.h.home().join("auto").canonical().unwrap();
+            self.h
+                .sup
+                .set_automount_roots(if shut { vec![auto] } else { Vec::new() });
+        }
+
+        /// The ways to the files from the home: plain, through `..`, through a link.
+        fn texts() -> Vec<&'static str> {
+            let mut texts = vec![
+                "~/auto/host/x.png",
+                "~/auto/host/a b.png",
+                "~/auto/host/../../auto/host/x.png",
+                "~/my dir/../auto/host/x.png",
+                "~/my dir/../auto/host/a b.png",
+            ];
+            if cfg!(unix) {
+                texts.extend(["~/link/x.png", "~/link/a b.png"]);
+            }
+            texts
+        }
+
+        /// A folder and a text in it.
+        const BASES: [(&str, &str); 3] = [
+            ("~/auto/..", "my dir/../auto/host/a b.png"),
+            ("~/auto", "host/x.png"),
+            ("~/auto/host", "a b.png"),
+        ];
+    }
+
+    #[test]
+    fn find_path_and_bases_never_look_up_another_computer() {
+        let a = Automount::new("fp-net-find");
+        for shut in [false, true, false] {
+            a.shut(shut);
+            for text in Automount::texts() {
+                let answer = find(&a.h, rooted(&a.session, text, "png"));
+                assert_eq!(answer["found"], !shut, "{text}: {answer}");
+            }
+            for (base, text) in Automount::BASES {
+                let mut params = ask(&a.session, text, "png", json!([{"at": 0, "kind": "line"}]));
+                params["bases"] = json!([base]);
+                let answer = find(&a.h, params);
+                assert_eq!(answer["found"], !shut, "{base} {text}: {answer}");
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_path_never_looks_up_another_computer() {
+        let a = Automount::new("fp-net-resolve");
+        for shut in [false, true, false] {
+            a.shut(shut);
+            for text in Automount::texts() {
+                let answer = a.h.result(
+                    "terminal.resolvePath",
+                    json!({"session": a.session, "text": text}),
+                );
+                assert_eq!(answer["found"], !shut, "{text}: {answer}");
+                if shut {
+                    assert_eq!(answer, json!({"found": false, "reason": "missing"}));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn open_path_and_its_base_never_look_up_another_computer() {
+        let a = Automount::new("fp-net-open");
+        for shut in [false, true] {
+            a.shut(shut);
+            let want = if shut { "not-found" } else { "ok" };
+            for text in Automount::texts() {
+                a.h.clock.advance(10_000);
+                let params = open(&a.session, text, "reveal", None);
+                assert_eq!(a.h.code("terminal.openPath", params), want, "{text}");
+            }
+            for (base, text) in Automount::BASES {
+                a.h.clock.advance(10_000);
+                let params = open(&a.session, text, "reveal", Some(base));
+                assert_eq!(a.h.code("terminal.openPath", params), want, "{base} {text}");
+            }
+        }
+        assert!(
+            a.h.journal().iter().all(|l| !l.contains("host")),
+            "the journal never names the computer"
+        );
+    }
+
+    #[test]
+    fn read_image_never_looks_up_another_computer() {
+        let a = Automount::new("fp-net-image");
+        a.shut(false);
+        let page = a.h.page(2, Some(ORIGIN));
+        for text in Automount::texts() {
+            a.h.clock.advance(10_000);
+            let answer = page.result("terminal.openPath", open(&a.session, text, "editor", None));
+            let read = json!({"image": answer["image"]});
+            assert_eq!(
+                page.code("terminal.readImage", read.clone()),
+                "ok",
+                "{text}"
+            );
+            a.shut(true);
+            assert_eq!(page.code("terminal.readImage", read), "not-found", "{text}");
+            a.shut(false);
+        }
+        // A share put in the list by hand.
+        let share = PathBuf::from(r"\\.\C:\..\UNC\localhost\C$\Windows\x.png");
+        let id =
+            a.h.sup
+                .terminal_images
+                .keep(
+                    share.clone(),
+                    share,
+                    ORIGIN,
+                    0,
+                    devtabd::config::new_image_id,
+                )
+                .unwrap();
+        assert_eq!(
+            page.code("terminal.readImage", json!({ "image": id })),
+            "not-found"
+        );
+    }
+
+    /// Windows: a drive's extended form is found as the drive; whatever climbs out of it to a share is not (on this
+    /// very computer, `localhost`, whose `C$` an administrator could read).
+    #[cfg(windows)]
+    #[test]
+    fn extended_drive_paths_are_drives_and_never_shares() {
+        let (h, session) = harness("fp-extended");
+        tree(&h);
+        let shot = h.home().join(SHOT).canonical().unwrap();
+        let shot = shot.to_string_lossy().into_owned();
+        let (drive, rest) = (&shot[..1], &shot[3..]);
+        for (path, there) in [
+            (format!(r"\\?\{shot}"), true),
+            (format!(r"\\.\{shot}"), true),
+            (format!("//./{}", shot.replace('\\', "/")), true),
+            (format!(r"\\localhost\{drive}$\{rest}"), false),
+            (format!(r"\\?\UNC\localhost\{drive}$\{rest}"), false),
+            (
+                format!(r"\\.\{drive}:\..\UNC\localhost\{drive}$\{rest}"),
+                false,
+            ),
+            (
+                format!("//?/{drive}:/../UNC/localhost/{drive}$/{rest}"),
+                false,
+            ),
+            (
+                format!("//./{drive}:/../UNC/localhost/{drive}$/{rest}"),
+                false,
+            ),
+            (format!(r"\??\UNC\localhost\{drive}$\{rest}"), false),
+        ] {
+            let starts = json!([{"at": 0, "kind": "root"}]);
+            let answer = find(&h, ask(&session, &path, "19.29", starts));
+            assert_eq!(answer["found"], there, "findPath {path}: {answer}");
+            let mut params = ask(
+                &session,
+                "x/../Screenshot 2023-03-03 at 19.29.00.png",
+                "19.29",
+                json!([{"at": 0, "kind": "line"}]),
+            );
+            let folder = &path[..path.len() - "Screenshot 2023-03-03 at 19.29.00.png".len()];
+            params["bases"] = json!([folder]);
+            let answer = find(&h, params);
+            assert_eq!(answer["found"], there, "findPath in {folder}: {answer}");
+            let answer = h.result(
+                "terminal.resolvePath",
+                json!({"session": session, "text": path}),
+            );
+            assert_eq!(answer["found"], there, "resolvePath {path}: {answer}");
+            let want = if there { "ok" } else { "not-found" };
+            h.clock.advance(10_000);
+            let params = open(&session, &path, "reveal", None);
+            assert_eq!(h.code("terminal.openPath", params), want, "{path}");
+            let params = open(
+                &session,
+                "Screenshot 2023-03-03 at 19.29.00.png",
+                "reveal",
+                Some(folder),
+            );
+            assert_eq!(h.code("terminal.openPath", params), want, "in {folder}");
+        }
+    }
+
+    /// A thread of the disk kept busy until the sender is used or dropped.
+    fn hang(
+        workers: &devtabd::terminal::path_worker::PathWorkers,
+        key: &str,
+    ) -> std::sync::mpsc::Sender<()> {
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        workers
+            .submit(key, move || {
+                let _ = gate.recv();
+            })
+            .unwrap();
+        release
+    }
+
+    /// A call that is answered later.
+    fn ask_later(page: &common::Page, id: u64, method: &str, params: &Value) {
+        page.send(json!({"type": "call", "id": id, "method": method, "params": params}));
+    }
+
+    /// What the page is told next: the call's id and the result, or the error's code.
+    fn told(page: &common::Page) -> (u64, Result<Value, String>) {
+        match page.recv() {
+            ServerFrame::Result { id, result } => (id, Ok(result)),
+            ServerFrame::Error { id, error } => (id.unwrap(), Err(error.code.as_str().to_owned())),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A hover on a disk that hangs: not `missing`, which the page would keep, but an error, at once. A click has a
+    /// thread of its own and does not mind.
+    #[test]
+    fn a_hover_on_a_disk_that_hangs_cannot_tell() {
+        let (h, session) = harness("fp-hang-hover");
+        tree(&h);
+        let resolve = json!({"session": session, "text": "~/decoy/report"});
+        assert_eq!(
+            h.result("terminal.resolvePath", resolve.clone())["found"],
+            true
+        );
+        let release = hang(&h.sup.path_workers, &session);
+        let e = h.error("terminal.resolvePath", resolve.clone());
+        assert_eq!(
+            (e.code.as_str(), e.data.unwrap_or_default()),
+            ("rate-limited", json!({"retryAfterMs": 1000}))
+        );
+        assert_eq!(h.code("terminal.state", json!({})), "ok");
+        let click = open(&session, "~/decoy/report", "reveal", None);
+        assert_eq!(h.code("terminal.openPath", click), "ok");
+        drop(release);
+    }
+
+    /// A click waits for a slow disk: the page's other calls and its hovers are answered meanwhile, on the same
+    /// connection, and the click once the disk answers.
+    #[test]
+    fn a_click_on_a_slow_disk_holds_up_nothing() {
+        let (h, session) = harness("fp-hang-click");
+        tree(&h);
+        let page = h.page(2, Some(ORIGIN));
+        let release = hang(&h.sup.click_workers, &session);
+        let click = open(&session, "~/decoy/report", "reveal", None);
+        ask_later(&page, 700, "terminal.openPath", &click);
+        ask_later(&page, 701, "terminal.state", &json!({}));
+        assert_eq!(told(&page).0, 701);
+        let hover = rooted(&session, "~/decoy/report final.pdf", "report");
+        ask_later(&page, 702, "terminal.findPath", &hover);
+        let (id, answer) = told(&page);
+        assert_eq!((id, &answer.unwrap()["found"]), (702, &json!(true)));
+        let resolve = json!({"session": session, "text": "~/decoy/report"});
+        ask_later(&page, 703, "terminal.resolvePath", &resolve);
+        let (id, answer) = told(&page);
+        assert_eq!((id, &answer.unwrap()["found"]), (703, &json!(true)));
+        assert!(h.opener.calls().is_empty());
+        drop(release);
+        assert_eq!(told(&page), (700, Ok(json!({"opened": "reveal"}))));
+    }
+
+    /// A thread the disk holds past its time is left behind: the session's other files are found and open at once.
+    #[test]
+    fn a_stuck_disk_does_not_hold_the_session_s_other_files() {
+        let (h, session) = harness("fp-left");
+        tree(&h);
+        let mut held = Vec::new();
+        for workers in [&h.sup.path_workers, &h.sup.click_workers] {
+            let (release, gate) = std::sync::mpsc::channel::<()>();
+            let pending = workers.submit(&session, move || gate.recv().is_ok());
+            pending.unwrap().give_up();
+            held.push(release);
+        }
+        let resolve = json!({"session": session, "text": "~/decoy/report"});
+        assert_eq!(h.result("terminal.resolvePath", resolve)["found"], true);
+        let hover = rooted(&session, "~/decoy/report final.pdf", "report");
+        assert_eq!(find(&h, hover)["found"], true);
+        let click = open(&session, "~/decoy/report", "reveal", None);
+        assert_eq!(h.code("terminal.openPath", click), "ok");
+        assert_eq!(h.opener.calls().len(), 1);
+    }
+
+    /// A click whose turn does not come in its time is told so (not that the file is not there), and opens nothing,
+    /// then or later.
+    #[test]
+    fn a_click_on_a_disk_that_hangs_ends_and_opens_nothing() {
+        let (h, session) = harness("fp-hang-end");
+        tree(&h);
+        let page = h.page(2, Some(ORIGIN));
+        let release = hang(&h.sup.click_workers, &session);
+        let click = open(&session, "~/decoy/report", "reveal", None);
+        ask_later(&page, 700, "terminal.openPath", &click);
+        let frame = loop {
+            if let Some(frame) = page.waiting() {
+                break frame;
+            }
+            h.clock.advance(100);
+            std::thread::yield_now();
+        };
+        assert!(
+            matches!(&frame, ServerFrame::Error { id: Some(700), error } if error.code == ErrorCode::RateLimited),
+            "{frame:?}"
+        );
+        drop(release);
+        // The thread is free again: this click comes after whatever it still had to do.
+        assert_eq!(page.code("terminal.openPath", click), "ok");
+        assert_eq!(h.opener.calls().len(), 1);
+    }
+
+    #[test]
+    fn an_image_on_a_slow_disk_holds_up_nothing() {
+        let (h, session) = harness("fp-hang-image");
+        tree(&h);
+        let page = h.page(2, Some(ORIGIN));
+        let opened = page.result(
+            "terminal.openPath",
+            open(&session, &format!("~/{SHOT}"), "editor", None),
+        );
+        let id = opened["image"].as_str().unwrap();
+        let release = hang(&h.sup.image_workers, id);
+        ask_later(&page, 700, "terminal.readImage", &json!({ "image": id }));
+        ask_later(&page, 701, "terminal.state", &json!({}));
+        assert_eq!(told(&page).0, 701);
+        drop(release);
+        let (id, answer) = told(&page);
+        assert_eq!((id, &answer.unwrap()["type"]), (700, &json!("image/png")));
     }
 
     /// `terminal.openPath` with a base, and a name with U+202F opened from a plain space: resolved again from the

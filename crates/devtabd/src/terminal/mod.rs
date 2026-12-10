@@ -19,6 +19,7 @@ pub mod coalesce;
 pub mod find_path;
 pub mod image;
 pub mod images;
+pub mod local_path;
 pub mod notice;
 pub mod path_worker;
 pub mod paths;
