@@ -1301,3 +1301,34 @@ fn find_path_on_disk() {
     assert_eq!(found, 30);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn chars(s: &str) -> Vec<char> {
+    s.chars().collect()
+}
+
+#[test]
+fn file_addresses_begin_at_the_root_of_each_system() {
+    let t = chars("see file:///srv/me/a.png");
+    assert_eq!(file_url(&t, 4, false), Some(FileUrl::Path(11)));
+    let t = chars("file://localhost/etc/hosts");
+    assert_eq!(file_url(&t, 0, false), Some(FileUrl::Path(16)));
+    // Another host on unix, or no address: nothing to step over.
+    assert_eq!(file_url(&chars("file://server/share/a"), 0, false), None);
+    assert_eq!(file_url(&chars("/etc/hosts"), 0, false), None);
+    assert_eq!(file_url(&chars("files:///x"), 0, true), None);
+    // Windows: the drive after the third `/`, also with localhost and in capitals.
+    let t = chars("file:///C:/work/a.png");
+    assert_eq!(file_url(&t, 0, true), Some(FileUrl::Path(8)));
+    let t = chars("FILE://LocalHost/d:/x");
+    assert_eq!(file_url(&t, 0, true), Some(FileUrl::Path(17)));
+    // Windows without a drive: the `/` as on unix (no root there, so nothing is found).
+    assert_eq!(file_url(&chars("file:///etc"), 0, true), Some(FileUrl::Path(7)));
+    // A share.
+    let t = chars("file://server/share/dir/a.txt");
+    assert_eq!(
+        file_url(&t, 0, true),
+        Some(FileUrl::Share(PathBuf::from("\\\\server\\share\\"), 20))
+    );
+    assert_eq!(file_url(&chars("file://server/"), 0, true), None);
+    assert_eq!(file_url(&chars("file://server"), 0, true), None);
+}

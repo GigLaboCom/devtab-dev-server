@@ -242,8 +242,10 @@ fn roots(
     let s = &view.s;
     let has = |i: usize, p: &str| p.chars().enumerate().all(|(k, c)| s.get(i + k) == Some(&c));
     let mut at = at;
-    if has(at, "file:///") {
-        at += 7;
+    match file_url(s, at, cfg!(windows)) {
+        Some(FileUrl::Path(p)) => at = p,
+        Some(FileUrl::Share(root, end)) => return vec![(root, end, None)],
+        None => {}
     }
     if let Some((root, len)) = root_at(s, at) {
         return vec![(root, at + len, None)];
@@ -260,6 +262,60 @@ fn roots(
         out.extend(ask.bases.iter().map(|(i, b)| (b.clone(), at, Some(*i))));
     }
     out
+}
+
+/// What a `file:` address at a start holds.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FileUrl {
+    /// The path begins here: the `/` of `file:///etc` on unix, the drive of `file:///C:/Users` on Windows.
+    Path(usize),
+    /// A share on Windows (`file://server/share/…`): its root `\\server\share\` and where the walk goes on.
+    Share(PathBuf, usize),
+}
+
+/// A `file:` address at `at` (RFC 8089): `file:///path` and `file://localhost/path`; on Windows the path's drive
+/// comes after that `/` (`file:///C:/…`), and another host names a share (`file://server/share/…`). `windows` is
+/// `cfg!(windows)`, a parameter so that both forms are tested everywhere.
+pub(crate) fn file_url(s: &[char], at: usize, windows: bool) -> Option<FileUrl> {
+    let has = |i: usize, p: &str| {
+        p.chars()
+            .enumerate()
+            .all(|(k, c)| s.get(i + k).is_some_and(|x| x.eq_ignore_ascii_case(&c)))
+    };
+    if !has(at, "file://") {
+        return None;
+    }
+    let host = at + 7;
+    let slash = if has(host, "/") {
+        host
+    } else if has(host, "localhost/") {
+        host + 9
+    } else if windows {
+        // file://server/share/ : two names, each without a space or a separator.
+        let mut k = host;
+        let mut names = Vec::new();
+        for _ in 0..2 {
+            let from = k;
+            while k < s.len() && !is_sep(s[k]) && !s[k].is_whitespace() {
+                k += 1;
+            }
+            if k == from || s.get(k) != Some(&'/') {
+                return None;
+            }
+            names.push(s[from..k].iter().collect::<String>());
+            k += 1;
+        }
+        return Some(FileUrl::Share(
+            PathBuf::from(format!("\\\\{}\\{}\\", names[0], names[1])),
+            k,
+        ));
+    } else {
+        return None;
+    };
+    let drive = s.get(slash + 1).is_some_and(char::is_ascii_alphabetic)
+        && s.get(slash + 2) == Some(&':')
+        && matches!(s.get(slash + 3), Some('/' | '\\'));
+    Some(FileUrl::Path(if windows && drive { slash + 1 } else { slash }))
 }
 
 /// An absolute root at `i` and its length: `/` on unix; `X:\`, `X:/` and `\\server\share\` on Windows.

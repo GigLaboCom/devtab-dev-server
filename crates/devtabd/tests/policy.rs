@@ -11619,7 +11619,11 @@ mod terminal_find_path {
         expect["view"] = json!("unescaped");
         assert_eq!(find(&h, params), expect);
         // A file address.
-        let text = format!("file://{home}/{}", SHOT.replace(' ', "%20"));
+        let text = if cfg!(windows) {
+            format!("file:///{}/{}", home.replace('\\', "/"), SHOT.replace(' ', "%20"))
+        } else {
+            format!("file://{home}/{}", SHOT.replace(' ', "%20"))
+        };
         let mut params = rooted(&session, &text, "19.29");
         params["views"] = json!(["plain", "percent"]);
         params["starts"] = json!([{"at": 0, "kind": "root"}]);
