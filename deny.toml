@@ -46,6 +46,10 @@ ignore = [
   { id = "RUSTSEC-2026-0649", reason = "serde_json 1.0.154; fixed in 1.0.155-1.0.157 (published 2026-12-06/07), younger than two weeks" },
   { id = "RUSTSEC-2026-0650", reason = "serde_json 1.0.154; fixed in 1.0.155-1.0.157 (published 2026-12-06/07), younger than two weeks" },
   { id = "RUSTSEC-2026-0659", reason = "serde_json 1.0.154; fixed in 1.0.155-1.0.157 (published 2026-12-06/07), younger than two weeks" },
+  # ecdsa 0.17.0 under p521 0.14.0, through the server's SSH code (russh, ssh-key: ide-ssh). Temporary: the fix is
+  # younger than two weeks; on 2026-12-24 raise ecdsa to 0.17.1 (p521 0.14.1) and drop this entry. Only deterministic
+  # signing of a prehash of 66 bytes or more is affected; the SSH code signs SHA-512's 64 bytes.
+  { id = "RUSTSEC-2026-0662", reason = "ecdsa 0.17.0 under p521 0.14.0 of the server's SSH code; fixed in ecdsa 0.17.1 and p521 0.14.1 (published 2026-12-09/10), younger than two weeks; only prehashes of 66 bytes or more are affected, SSH signs 64 (SHA-512)" },
 ]
 
 [licenses]
