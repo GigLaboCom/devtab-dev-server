@@ -11795,7 +11795,7 @@ mod terminal_find_path {
             json!({"found": false, "reason": "too-slow"})
         );
         release.send(()).unwrap();
-        assert_eq!(pending.wait(&*h.clock, 30), Some(()));
+        assert_eq!(pending.wait(&*h.clock, 30), Ok(()));
         let lines: Vec<Value> = h
             .journal()
             .iter()
@@ -12127,7 +12127,29 @@ mod terminal_find_path {
         assert_eq!(told(&page), (700, Ok(json!({"opened": "reveal"}))));
     }
 
-    /// A click whose time runs out opens nothing, then or later.
+    /// A thread the disk holds past its time is left behind: the session's other files are found and open at once.
+    #[test]
+    fn a_stuck_disk_does_not_hold_the_session_s_other_files() {
+        let (h, session) = harness("fp-left");
+        tree(&h);
+        let mut held = Vec::new();
+        for workers in [&h.sup.path_workers, &h.sup.click_workers] {
+            let (release, gate) = std::sync::mpsc::channel::<()>();
+            let pending = workers.submit(&session, move || gate.recv().is_ok());
+            pending.unwrap().give_up();
+            held.push(release);
+        }
+        let resolve = json!({"session": session, "text": "~/decoy/report"});
+        assert_eq!(h.result("terminal.resolvePath", resolve)["found"], true);
+        let hover = rooted(&session, "~/decoy/report final.pdf", "report");
+        assert_eq!(find(&h, hover)["found"], true);
+        let click = open(&session, "~/decoy/report", "reveal", None);
+        assert_eq!(h.code("terminal.openPath", click), "ok");
+        assert_eq!(h.opener.calls().len(), 1);
+    }
+
+    /// A click whose turn does not come in its time is told so (not that the file is not there), and opens nothing,
+    /// then or later.
     #[test]
     fn a_click_on_a_disk_that_hangs_ends_and_opens_nothing() {
         let (h, session) = harness("fp-hang-end");
@@ -12144,7 +12166,7 @@ mod terminal_find_path {
             std::thread::yield_now();
         };
         assert!(
-            matches!(&frame, ServerFrame::Error { id: Some(700), error } if error.code == ErrorCode::NotFound),
+            matches!(&frame, ServerFrame::Error { id: Some(700), error } if error.code == ErrorCode::RateLimited),
             "{frame:?}"
         );
         drop(release);

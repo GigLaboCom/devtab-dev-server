@@ -12,6 +12,7 @@
 //! Mapped drive letters and mounted folders (`/Volumes`, GVFS) are left: the person connected them, the text names no
 //! new computer.
 
+use crate::terminal::path_worker;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
@@ -36,8 +37,37 @@ pub fn extended_drive(s: &[char]) -> Option<char> {
 /// The characters of `\\?\C:\`.
 pub const EXTENDED_DRIVE_CHARS: usize = 7;
 
+/// Whether Windows may take a name in a path for a device, in whatever folder it is (opening `C:\x\COM1` opens the
+/// serial port): what is before the first dot or colon, without the spaces at its end, in any case.
+fn device_name(name: &str) -> bool {
+    let name = name.split(['.', ':']).next().unwrap_or_default();
+    let name = name.trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(
+        name.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let mut digits = match name
+        .strip_prefix("COM")
+        .or_else(|| name.strip_prefix("LPT"))
+    {
+        Some(digits) => digits.chars(),
+        None => return false,
+    };
+    matches!(digits.next(), Some('1'..='9' | '¹' | '²' | '³')) && digits.next().is_none()
+}
+
+/// A volume's own path on Windows, `\\?\Volume{…}\`, and what is after it.
+fn volume_path(text: &str) -> Option<(&str, &str)> {
+    let id = text.strip_prefix(r"\\?\Volume{")?;
+    let len = id.find('}')?;
+    let plain = id[..len].chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    (plain && id[len..].starts_with(r"}\")).then(|| text.split_at(text.len() - id.len() + len + 2))
+}
+
 /// A Windows path as a plain drive path, `X:\a\b`; `None` for any other: a share, a device, a path relative to a drive
-/// or without one. Text only, so that it is tested on every system.
+/// or without one, one with a device's name in it. Text only, so that it is tested on every system.
 pub fn drive_path(path: &str) -> Option<String> {
     let chars: Vec<char> = path.chars().collect();
     let (drive, names) = match chars.as_slice() {
@@ -53,7 +83,13 @@ pub fn drive_path(path: &str) -> Option<String> {
             ['.', '.'] => {
                 kept.pop();
             }
-            name => kept.push(name.iter().collect()),
+            name => {
+                let name: String = name.iter().collect();
+                if device_name(&name) {
+                    return None;
+                }
+                kept.push(name);
+            }
         }
     }
     Some(format!("{drive}:\\{}", kept.join("\\")))
@@ -97,8 +133,10 @@ fn inside(path: &Path, roots: &[PathBuf], any_case: bool) -> bool {
 /// What a name on the way is.
 enum Step {
     Missing,
-    /// A file or a folder — or one that could not be asked about: the lookup itself says.
+    /// A file or a folder.
     Plain,
+    /// It may be a link, and where it leads cannot be read: the system would follow it.
+    Unread,
     Link(PathBuf),
 }
 
@@ -106,14 +144,32 @@ enum Step {
 fn step(path: &Path) -> Step {
     match std::fs::read_link(path) {
         // A volume mounted in a folder (Windows): local, and no path to go on with.
-        Ok(target) if cfg!(windows) && target.to_string_lossy().starts_with(r"\\?\Volume{") => {
+        Ok(target)
+            if cfg!(windows)
+                && target
+                    .to_str()
+                    .and_then(volume_path)
+                    .is_some_and(|(_, rest)| rest.is_empty()) =>
+        {
             Step::Plain
         }
         Ok(target) => Step::Link(target),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             Step::Missing
         }
-        Err(_) => Step::Plain,
+        Err(e) if no_link(e.raw_os_error(), cfg!(windows)) => Step::Plain,
+        Err(_) => Step::Unread,
+    }
+}
+
+/// Whether an error of reading a link (the system's code) says that the name is none: on unix `EINVAL`; on Windows
+/// "not a reparse point" (4390), a volume that has none ("incorrect function" 1, "not supported" 50, "invalid
+/// parameter" 87), or a reparse point that is no link (`OneDrive`'s files), an error of the standard library's own.
+fn no_link(code: Option<i32>, windows: bool) -> bool {
+    match code {
+        None => true,
+        Some(code) if windows => matches!(code, 1 | 50 | 87 | 4390),
+        Some(code) => code == 22,
     }
 }
 
@@ -156,6 +212,9 @@ impl Resolver {
     /// The same place as `path` with no link on the way; `None` when it is not there, or is never looked up.
     pub fn resolve(&mut self, path: &Path) -> Option<PathBuf> {
         let path = allowed(path)?;
+        if !path_worker::may_touch(&path) {
+            return None;
+        }
         let (Some(folder), Some(Component::Normal(name))) =
             (path.parent(), path.components().next_back())
         else {
@@ -182,12 +241,18 @@ impl Resolver {
                 }
                 Name::Down(name) => name,
             };
+            if cfg!(windows) && name.to_str().is_none_or(device_name) {
+                return None;
+            }
             let next = at.join(&name);
             if inside(&next, &self.roots, cfg!(target_os = "macos")) {
                 return None;
             }
+            if !path_worker::may_touch(&next) {
+                return None;
+            }
             match step(&next) {
-                Step::Missing => return None,
+                Step::Missing | Step::Unread => return None,
                 Step::Plain => at = next,
                 Step::Link(target) => {
                     links += 1;
@@ -215,6 +280,20 @@ fn link_target(at: &Path, target: &OsStr) -> Option<PathBuf> {
         return Some(target.to_path_buf());
     }
     let text = target.to_str()?;
+    if let Some((volume, rest)) = volume_path(text) {
+        // Its names one at a time, as any other's; `..` does not climb over the volume.
+        let mut at = PathBuf::from(volume);
+        for name in rest.split(sep) {
+            match name {
+                "" | "." => {}
+                ".." => {
+                    at.pop();
+                }
+                name => at.push(name),
+            }
+        }
+        return Some(at);
+    }
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
         // `\a`: from the root of the drive the link is on.
@@ -267,8 +346,67 @@ mod tests {
             "x",
             "",
             r"é:\x",
+            // A device, in whatever folder.
+            r"C:\COM1",
+            "c:/a/aux/b",
+            r"C:\Nul.txt",
+            r"C:\con :x",
+            r"C:\PRN  .x.y",
+            r"C:\LPT9:",
+            r"C:\com¹",
+            r"C:\CONIN$",
+            r"C:\conout$.x",
+            r"\\?\C:\COM3",
+            r"C:\NUL\..\x",
         ] {
             assert_eq!(drive_path(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_devices_are_devices() {
+        for name in [
+            "COM", "COM0", "COM10", "LPT", "console", "xCOM1", "x.COM1", " NUL", "AUXx", "null",
+        ] {
+            assert!(!device_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_volume_s_path_and_what_is_after_it() {
+        let id = "{0a1b-22}";
+        let of = |rest: &str| {
+            let text = format!(r"\\?\Volume{id}{rest}");
+            volume_path(&text).map(|(v, r)| (v.len(), r.to_owned()))
+        };
+        let len = r"\\?\Volume\".len() + id.len();
+        assert_eq!(of(r"\"), Some((len, String::new())));
+        assert_eq!(of(r"\a\link"), Some((len, r"a\link".into())));
+        // A device, not a folder.
+        assert_eq!(of(""), None);
+        assert_eq!(of("x"), None);
+        for text in [
+            r"\\?\Volume{x}\",
+            r"\\h\Volume{1}\",
+            r"C:\",
+            r"\\?\Volume{1",
+        ] {
+            assert_eq!(volume_path(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_cannot_be_read_is_not_a_plain_name() {
+        for code in [None, Some(4390), Some(1), Some(50), Some(87)] {
+            assert!(no_link(code, true), "{code:?}");
+        }
+        // Access denied, sharing, the network's.
+        for code in [5, 32, 53, 59, 64, 65, 67, 121, 1231, 1326] {
+            assert!(!no_link(Some(code), true), "{code}");
+        }
+        assert!(no_link(Some(22), false));
+        for code in [1, 5, 13] {
+            assert!(!no_link(Some(code), false), "{code}");
         }
     }
 

@@ -22,7 +22,7 @@ use crate::terminal::image::{self, ImageKind, Sniffed};
 use crate::terminal::images;
 use crate::terminal::local_path::allowed;
 use crate::terminal::notice::{self, NoticeEvent};
-use crate::terminal::path_worker::{Busy, FsSource};
+use crate::terminal::path_worker::{Busy, FsSource, Late};
 use crate::terminal::paths as links;
 use crate::terminal::pty::PtyStage;
 use crate::terminal::shell::Background;
@@ -653,7 +653,7 @@ const IMAGE_MS: u64 = 10_000;
 /// is no such session; a text out of the rules is `invalid-params` (`text`).
 ///
 /// The disk is asked on a thread of the session's and for no longer than `patience` allows: a disk that hangs (a mapped
-/// drive whose server is gone) holds no other call of the page. `None` past that time. `also` is asked there, in the
+/// drive whose server is gone) holds no other call of the page. `Late` past that time. `also` is asked there, in the
 /// same time, about what was found.
 fn locate<T: Send + 'static>(
     call: &Call,
@@ -662,7 +662,7 @@ fn locate<T: Send + 'static>(
     base: Option<&str>,
     patience: Patience,
     also: impl FnOnce(&Supervisor, &Located) -> T + Send + 'static,
-) -> Result<Option<Looked<T>>, ErrorBody> {
+) -> Result<Result<Looked<T>, Late>, ErrorBody> {
     let sup = &call.sup;
     if !links::text_allowed(text, sup.limits.max_terminal_path_chars) {
         return Err(invalid_field(
@@ -683,7 +683,7 @@ fn locate<T: Send + 'static>(
         .map_err(term_error)?
         .and_then(|f| allowed(&f));
     let Some(parsed) = links::parse_path_text(text) else {
-        return Ok(Some(Err(TerminalPathMissingReason::Missing)));
+        return Ok(Ok(Err(TerminalPathMissingReason::Missing)));
     };
     let home = sup.terminals.home();
     // A base stands for the session's folder: it changes only a relative text.
@@ -692,10 +692,10 @@ fn locate<T: Send + 'static>(
         None => session_folder,
     };
     let Some(given) = links::locate(&parsed.path, &home, folder.as_deref()) else {
-        return Ok(Some(Err(TerminalPathMissingReason::NoDirectory)));
+        return Ok(Ok(Err(TerminalPathMissingReason::NoDirectory)));
     };
     let Some(given) = allowed(&given) else {
-        return Ok(Some(Err(TerminalPathMissingReason::Missing)));
+        return Ok(Ok(Err(TerminalPathMissingReason::Missing)));
     };
     // Not there as written, but written with a space: perhaps a name with another kind of space (U+202F before
     // `PM`), or in another case, read as a plain space on the screen. The same walk as `terminal.findPath`, from
@@ -723,7 +723,7 @@ fn locate<T: Send + 'static>(
             sup.path_workers.retain(alive);
             sup.path_workers
                 .submit(session, job)
-                .ok()
+                .map_err(|Busy| Late::Busy)
                 .and_then(|p| p.wait(&*sup.clock, sup.limits.terminal_path_ms + 5))
         }
         Patience::Click => {
@@ -732,6 +732,19 @@ fn locate<T: Send + 'static>(
         }
     };
     Ok(answer.map(|found| found.ok_or(TerminalPathMissingReason::Missing)))
+}
+
+/// It could not be told, and may be asked again.
+fn disk_busy(message: &str) -> ErrorBody {
+    ErrorBody::new(ErrorCode::RateLimited, message).with_data(json!({"retryAfterMs": 1000}))
+}
+
+/// A click or an image with no answer: `not-found` when the disk did not answer, `rate-limited` when it was not asked.
+fn too_late(late: Late) -> ErrorBody {
+    match late {
+        Late::Busy => disk_busy("the disk is busy; try again"),
+        Late::Time => ErrorBody::new(ErrorCode::NotFound, "the disk did not answer in time"),
+    }
 }
 
 /// The path `chars` spells as a whole, walked as `terminal.findPath` does.
@@ -824,13 +837,7 @@ pub fn resolve_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         shows_image,
     )?;
     // Not `missing`, which the page keeps: it could not be told, and is asked again at the next hover.
-    let Some(found) = found else {
-        return Err(ErrorBody::new(
-            ErrorCode::RateLimited,
-            "the disk did not answer in time; ask again",
-        )
-        .with_data(json!({"retryAfterMs": 1000})));
-    };
+    let found = found.map_err(|_| disk_busy("the disk did not answer in time; ask again"))?;
     let answer = match found {
         Ok((found, image)) => TerminalPathResolved::Found(TerminalPathFound {
             found: true,
@@ -1023,8 +1030,9 @@ pub fn find_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         Err(Busy) => (None, None, "busy"),
         // The walk keeps to the time itself; a little more for the looking up of what it found.
         Ok(pending) => match pending.wait(&*sup.clock, l.terminal_path_ms + 5) {
-            Some((answer, counts)) => (Some(answer), Some(counts), "time"),
-            None => (None, None, "time"),
+            Ok((answer, counts)) => (Some(answer), Some(counts), "time"),
+            Err(Late::Busy) => (None, None, "busy"),
+            Err(Late::Time) => (None, None, "time"),
         },
     };
     let answer = answer.unwrap_or(TerminalPathFoundIn::Missing(TerminalFindPathMissing {
@@ -1298,7 +1306,7 @@ pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             (editor && found.kind == TerminalPathKind::File).then(|| look_into(sup, found))
         },
     )?
-    .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "the disk did not answer in time"))?
+    .map_err(too_late)?
     .map_err(|_| no_such_path())?;
     let in_project = found.place.is_some();
     let action = match (found.kind, p.action) {
@@ -1424,12 +1432,8 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .ask(&p.image, &*sup.clock, IMAGE_MS, move || {
             image_now(&job_sup, &open.canonical, &open.given)
         });
-    // A thread the disk still holds stays, so that the next reading waits for it instead of starting another.
-    if read.is_some() {
-        sup.image_workers.forget(&p.image);
-    }
-    let image = read
-        .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "the disk did not answer in time"))??;
+    sup.image_workers.forget(&p.image);
+    let image = read.map_err(too_late)??;
     call.journal_skip();
     to_value(&image)
 }
