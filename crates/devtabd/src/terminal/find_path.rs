@@ -244,7 +244,6 @@ fn roots(
     let mut at = at;
     match file_url(s, at, cfg!(windows)) {
         Some(FileUrl::Path(p)) => at = p,
-        Some(FileUrl::Share(root, end)) => return vec![(root, end, None)],
         None => {}
     }
     if let Some((root, len)) = root_at(s, at) {
@@ -269,13 +268,12 @@ fn roots(
 pub(crate) enum FileUrl {
     /// The path begins here: the `/` of `file:///etc` on unix, the drive of `file:///C:/Users` on Windows.
     Path(usize),
-    /// A share on Windows (`file://server/share/…`): its root `\\server\share\` and where the walk goes on.
-    Share(PathBuf, usize),
 }
 
 /// A `file:` address at `at` (RFC 8089): `file:///path` and `file://localhost/path`; on Windows the path's drive
-/// comes after that `/` (`file:///C:/…`), and another host names a share (`file://server/share/…`). `windows` is
-/// `cfg!(windows)`, a parameter so that both forms are tested everywhere.
+/// comes after that `/` (`file:///C:/…`). Any other host gives `None` (specs/terminal/21-links.md): text in a terminal
+/// must not make the companion contact a computer it names. `windows` is `cfg!(windows)`, a parameter so that both
+/// forms are tested everywhere.
 pub(crate) fn file_url(s: &[char], at: usize, windows: bool) -> Option<FileUrl> {
     let has = |i: usize, p: &str| {
         p.chars()
@@ -290,25 +288,6 @@ pub(crate) fn file_url(s: &[char], at: usize, windows: bool) -> Option<FileUrl> 
         host
     } else if has(host, "localhost/") {
         host + 9
-    } else if windows {
-        // file://server/share/ : two names, each without a space or a separator.
-        let mut k = host;
-        let mut names = Vec::new();
-        for _ in 0..2 {
-            let from = k;
-            while k < s.len() && !is_sep(s[k]) && !s[k].is_whitespace() {
-                k += 1;
-            }
-            if k == from || s.get(k) != Some(&'/') {
-                return None;
-            }
-            names.push(s[from..k].iter().collect::<String>());
-            k += 1;
-        }
-        return Some(FileUrl::Share(
-            PathBuf::from(format!("\\\\{}\\{}\\", names[0], names[1])),
-            k,
-        ));
     } else {
         return None;
     };

@@ -1323,12 +1323,11 @@ fn file_addresses_begin_at_the_root_of_each_system() {
     assert_eq!(file_url(&t, 0, true), Some(FileUrl::Path(17)));
     // Windows without a drive: the `/` as on unix (no root there, so nothing is found).
     assert_eq!(file_url(&chars("file:///etc"), 0, true), Some(FileUrl::Path(7)));
-    // A share.
-    let t = chars("file://server/share/dir/a.txt");
-    assert_eq!(
-        file_url(&t, 0, true),
-        Some(FileUrl::Share(PathBuf::from("\\\\server\\share\\"), 20))
-    );
+    // Another host is never a share (specs/terminal/21-links.md): nothing on any system.
+    for windows in [false, true] {
+        assert_eq!(file_url(&chars("file://server/share/x"), 0, windows), None);
+        assert_eq!(file_url(&chars("file://192.168.1.2/share/dir/a.txt"), 0, windows), None);
+    }
     assert_eq!(file_url(&chars("file://server/"), 0, true), None);
     assert_eq!(file_url(&chars("file://server"), 0, true), None);
 }
