@@ -404,9 +404,12 @@ pub fn system_uses_light_theme() -> Option<u32> {
 /// to attach to, the file `log` (appended to, in the private state folder): what launchd's `StandardErrorPath` and
 /// systemd's `StandardError=append:` do on the other systems. The standard library looks up the handle at every
 /// write, so this holds for every `eprintln!` after it.
-pub fn stderr_to_console_or(log: Option<&Path>) -> bool {
+///
+/// `attach` false (a start by `devtab` or at sign-in): straight to the log, never the parent's console, whose window
+/// closing would end this program.
+pub fn stderr_to_console_or(attach: bool, log: Option<&Path>) -> bool {
     // SAFETY: a plain call with a constant; it fails when the parent has no console.
-    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0 {
+    if attach && unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0 {
         return true;
     }
     let Some(log) = log else {

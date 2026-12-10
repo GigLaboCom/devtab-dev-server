@@ -267,6 +267,7 @@ Exit codes: 0 done; 1 no such trusted folder; 4 the companion is not running.";
 pub const ENV_ABOUT: &str =
     "The environment git and its hooks run with: capture it, show it, add folders and variables";
 
+#[cfg(not(windows))]
 pub const ENV_LONG: &str = "\
 When the Projects page commits in a writable project, the companion runs your git, and git runs the repository's \
 hooks; hooks need your tools (node, npx, linters) on PATH. The companion takes PATH and a few named variables from \
@@ -283,6 +284,23 @@ What changes on this machine: `capture`, `path-add` and `keep` write config.toml
 
 To undo: capture again after changing your shell's startup files; `path-add --remove`, `keep --remove`.";
 
+#[cfg(windows)]
+pub const ENV_LONG: &str = "\
+When the Projects page commits in a writable project, the companion runs your git, and git runs the repository's \
+hooks; hooks need your tools (node, npx, linters) on PATH. The companion takes PATH and a few named variables from \
+the environment Windows built at sign-in (or the shell SHELL names, when set) once, when you say so, and keeps them; it never reads them in the background. Git and the \
+hooks get only: the captured PATH, LANG, LC_CTYPE and GNUPGHOME, the names you keep, HOME, USER, LOGNAME, SHELL, \
+TMPDIR, SSH_AUTH_SOCK, GIT_TERMINAL_PROMPT=0, GIT_EDITOR=:, GIT_PAGER=cat and SSH_ASKPASS_REQUIRE=never.
+
+  devtab env capture    capture now and keep PATH, LANG, LC_CTYPE, GNUPGHOME (and kept names)
+  devtab env show       print what was captured and added
+  devtab env path-add   put a folder in front of PATH, for every project or one
+  devtab env keep       keep a variable: a name from the capture, or NAME=VALUE for one project
+
+What changes on this machine: `capture`, `path-add` and `keep` write config.toml; `show` changes nothing.
+
+To undo: capture again after changing your environment; `path-add --remove`, `keep --remove`.";
+
 pub const ENV_AFTER: &str = "\
 Examples:
   $ devtab env capture
@@ -296,8 +314,27 @@ project other than the current folder's without a terminal to confirm on); 4 the
 pub const ENV_PATH_ADD_ABOUT: &str =
     "Put a folder in front of PATH for git and its hooks, in every project or one";
 
+#[cfg(not(windows))]
 pub const ENV_PATH_ADD_LONG: &str = "\
 For what your login shell's PATH does not give: a version manager that sets PATH only inside a project (nvm with an \
+.nvmrc, mise without shims), a tool installed somewhere of its own. The folder goes in front of the captured PATH \
+when git and the hooks run: with --project only for that project (its folder or id), otherwise for every project. \
+Project folders come first, then folders for every project, then the captured PATH.
+
+The folder must be an absolute path without `:`, `.` or `..`. A folder inside an added project is refused unless \
+you add --inside-project: hooks run in the project's root, and a PATH into the project runs programs from its own \
+files (anything the page wrote there too). Folders inside projects that come from the captured PATH are dropped.
+
+For a project other than the one of your current folder, you type the project's folder name on this terminal to \
+confirm; without a terminal it is refused.
+
+What changes on this machine: the folder in config.toml.
+
+To undo: the same command with --remove.";
+
+#[cfg(windows)]
+pub const ENV_PATH_ADD_LONG: &str = "\
+For what the captured PATH does not give: a version manager that sets PATH only inside a project (nvm with an \
 .nvmrc, mise without shims), a tool installed somewhere of its own. The folder goes in front of the captured PATH \
 when git and the hooks run: with --project only for that project (its folder or id), otherwise for every project. \
 Project folders come first, then folders for every project, then the captured PATH.
@@ -326,8 +363,13 @@ Examples:
 
 Exit codes: 0 done; 1 the folder is refused or no such project; 3 not confirmed; 4 the companion is not running.";
 
+#[cfg(not(windows))]
 pub const ENV_KEEP_ABOUT: &str = "Keep a variable for git and its hooks: a name from your login shell, or NAME=VALUE for one project";
 
+#[cfg(windows)]
+pub const ENV_KEEP_ABOUT: &str = "Keep a variable for git and its hooks: a name from the captured environment, or NAME=VALUE for one project";
+
+#[cfg(not(windows))]
 pub const ENV_KEEP_LONG: &str = "\
 Without --project, NAME is taken from your login shell at every capture, besides PATH, LANG, LC_CTYPE and \
 GNUPGHOME (run `devtab env capture` afterwards to take its value now). With --project, NAME=VALUE is set for that \
@@ -347,6 +389,27 @@ What changes on this machine: the name (and value) in config.toml.
 
 To undo: the same command with --remove and the name only.";
 
+#[cfg(windows)]
+pub const ENV_KEEP_LONG: &str = "\
+Without --project, NAME is taken from the environment Windows built at sign-in (or the shell SHELL names, when set) at every capture, besides PATH, LANG, LC_CTYPE and \
+GNUPGHOME (run `devtab env capture` afterwards to take its value now). With --project, NAME=VALUE is set for that \
+project only — what direnv would set inside it (.envrc is never loaded by the companion).
+
+Refused, because they change what git runs, where git looks or what a program loads: every GIT_* name \
+(GIT_CONFIG_COUNT, GIT_DIR, GIT_SSH_COMMAND, …), DYLD_*, NODE_OPTIONS, BASH_ENV, ENV, PYTHONSTARTUP, PERL5OPT, \
+RUBYOPT, XDG_CONFIG_HOME, SSH_ASKPASS*. Refused because the companion sets them itself: HOME, USER, LOGNAME, SHELL, \
+TMPDIR, SSH_AUTH_SOCK, GIT_TERMINAL_PROMPT, GIT_EDITOR, GIT_PAGER, SSH_ASKPASS_REQUIRE; PATH is changed with \
+`devtab env path-add`.
+
+For a project other than the one of your current folder, you type the project's folder name on this terminal to \
+confirm; without a terminal it is refused. Values are kept in config.toml (0600) and shown by `devtab env show`: do \
+not keep secrets this way.
+
+What changes on this machine: the name (and value) in config.toml.
+
+To undo: the same command with --remove and the name only.";
+
+#[cfg(not(windows))]
 pub const ENV_KEEP_AFTER: &str = "\
 Examples:
   Take JAVA_HOME from your login shell for every project:
@@ -361,13 +424,49 @@ Examples:
 Exit codes: 0 done; 1 the name or value is refused or no such project; 3 not confirmed; 4 the companion is not \
 running.";
 
+#[cfg(windows)]
+pub const ENV_KEEP_AFTER: &str = "\
+Examples:
+  Take JAVA_HOME from the captured environment for every project:
+  $ devtab env keep JAVA_HOME && devtab env capture
+
+  Set a variable for the project you are in:
+  $ cd ~/code/app && devtab env keep --project . NODE_ENV=development
+
+  Forget it:
+  $ devtab env keep --project . --remove NODE_ENV
+
+Exit codes: 0 done; 1 the name or value is refused or no such project; 3 not confirmed; 4 the companion is not \
+running.";
+
+#[cfg(not(windows))]
 pub const ENV_CAPTURE_ABOUT: &str = "Capture PATH and named variables from your login shell now";
 
+#[cfg(windows)]
+pub const ENV_CAPTURE_ABOUT: &str =
+    "Capture PATH and named variables from the environment Windows built at sign-in now";
+
+#[cfg(not(windows))]
 pub const ENV_CAPTURE_LONG: &str = "\
 The supervisor runs your login shell (SHELL, or your account's shell) as `-ilc`, in your home folder — not here: \
 version managers read the current folder's settings — with stdin closed, and gives it 10 seconds. It keeps only \
 PATH (empty and relative entries dropped), LANG, LC_CTYPE and GNUPGHOME, and remembers the first git on that PATH. \
 Everything else your shell prints, tokens and keys included, is dropped at once: never stored, never logged.
+
+The page can ask for the same (\"capture again\"); that needs the companion's window, which this version does not \
+have.
+
+What changes on this machine: the captured values and their time in config.toml.
+
+To undo: capture again.";
+
+#[cfg(windows)]
+pub const ENV_CAPTURE_LONG: &str = "\
+Windows has no login shell: the supervisor takes the environment Windows gave the companion at sign-in, not \
+this terminal's. When SHELL names a shell, it runs that one instead as \
+`-ilc`, in your home folder, with stdin closed, and gives it 10 seconds. It keeps only \
+PATH (empty and relative entries dropped), LANG, LC_CTYPE and GNUPGHOME, and remembers the first git on that PATH. \
+Everything else it finds or a shell prints, tokens and keys included, is dropped at once: never stored, never logged.
 
 The page can ask for the same (\"capture again\"); that needs the companion's window, which this version does not \
 have.
@@ -384,9 +483,18 @@ Exit codes: 0 captured; 1 the shell did not finish or printed nothing; 4 the com
 
 pub const ENV_SHOW_ABOUT: &str = "Print the captured environment and what was added to it";
 
+#[cfg(not(windows))]
 pub const ENV_SHOW_LONG: &str = "\
 Prints when the environment was captured, the PATH folders in order, LANG, LC_CTYPE, GNUPGHOME and kept names if \
 set, the git found, the login shell the companion runs to capture, and the folders and variables added for every \
+project and for single projects.
+
+Changes nothing.";
+
+#[cfg(windows)]
+pub const ENV_SHOW_LONG: &str = "\
+Prints when the environment was captured, the PATH folders in order, LANG, LC_CTYPE, GNUPGHOME and kept names if \
+set, the git found, the shell the companion runs to capture (none: the environment Windows built at sign-in), and the folders and variables added for every \
 project and for single projects.
 
 Changes nothing.";

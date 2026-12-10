@@ -130,6 +130,31 @@ impl Home {
             .unwrap();
             std::fs::set_permissions(&busctl, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        // Stand-in `pgrep` and `pkill` (Linux, where `devtab` looks for and ends the menu bar program by name): they
+        // see only processes whose executable lies in this test's folder, so a test never ends the developer's own
+        // tray program, nor another test's. In a folder of their own, first on PATH also for `Drop`'s `devtab stop`.
+        #[cfg(target_os = "linux")]
+        {
+            let guard = dir.join("guard");
+            std::fs::create_dir_all(&guard).unwrap();
+            let pids = format!(
+                "for d in /proc/[0-9]*; do e=$(readlink \"$d/exe\" 2>/dev/null) || continue; case \"$e\" in '{dir}'/*) \
+                 [ \"$(basename \"$e\")\" = \"$name\" ] && echo \"${{d#/proc/}}\" ;; esac; done",
+                dir = dir.display()
+            );
+            for (tool, act) in [
+                ("pgrep", "[ -n \"$found\" ]"),
+                ("pkill", "[ -n \"$found\" ] && kill $found"),
+            ] {
+                let path = guard.join(tool);
+                std::fs::write(
+                    &path,
+                    format!("#!/bin/sh\nfor a; do name=$a; done\nfound=$({pids})\n{act}\n"),
+                )
+                .unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
         // The menu bar program, where an install puts it (never run: the menu bar's agent starts nothing here).
         let program = dir
             .join("home")
@@ -152,7 +177,11 @@ impl Home {
             .env("HOME", self.home())
             .env(
                 "PATH",
-                format!("{}:/usr/bin:/bin", self.dir.join("bin").display()),
+                format!(
+                    "{}:{}:/usr/bin:/bin",
+                    self.dir.join("guard").display(),
+                    self.dir.join("bin").display()
+                ),
             )
             .current_dir(cwd)
             .output()
@@ -190,7 +219,10 @@ impl Drop for Home {
         let _ = Command::new(env!("CARGO_BIN_EXE_devtab"))
             .arg("stop")
             .env("HOME", self.home())
-            .env("PATH", "/usr/bin:/bin")
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.dir.join("guard").display()),
+            )
             .output();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -348,7 +380,11 @@ fn init_without_the_menu_bar_program_says_how_to_leave_the_step_out() {
         .env("HOME", h.home())
         .env(
             "PATH",
-            format!("{}:/usr/bin:/bin", h.dir.join("bin").display()),
+            format!(
+                "{}:{}:/usr/bin:/bin",
+                h.dir.join("guard").display(),
+                h.dir.join("bin").display()
+            ),
         )
         .current_dir(h.home())
         .output()
@@ -639,7 +675,11 @@ fn init_leaves_a_companion_from_a_terminal_alone_whatever_its_parent_is_named() 
         .env("HOME", h.home())
         .env(
             "PATH",
-            format!("{}:/usr/bin:/bin", h.dir.join("bin").display()),
+            format!(
+                "{}:{}:/usr/bin:/bin",
+                h.dir.join("guard").display(),
+                h.dir.join("bin").display()
+            ),
         )
         .env("SHELL", h.dir.join("bin/fake-shell"))
         .env("DEVTAB_APPLICATIONS", h.dir.join("Applications"))

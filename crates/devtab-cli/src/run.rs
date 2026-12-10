@@ -2743,7 +2743,7 @@ fn start_menu_bar(layout: &Layout, uid: u32) {
         let _ = uid;
         if let Some(program) = menu_bar_program(layout)
             && devtab_companion_api::autostart::os::read(layout, &program).registered
-            && !menu_bar_running()
+            && !menu_bar_running(layout)
         {
             end_menu_bar_quit(layout);
             spawn_menu_bar(layout, &program);
@@ -2878,12 +2878,13 @@ fn menubar_autostart(layout: &Layout, state: Option<AutostartState>) -> Done {
     Ok(())
 }
 
-/// Whether a menu bar program of this user runs (Linux: `pgrep`; Windows: its lock is taken, so a second start ends
-/// at once and the answer can stay "no").
+/// Whether a menu bar program of this user runs (Linux: `pgrep`; Windows: the lock `run\\menubar.lock` is held — a
+/// running program keeps it locked for its whole life, `startup::start` of `devtab-menubar`).
 #[cfg(not(target_os = "macos"))]
-fn menu_bar_running() -> bool {
+fn menu_bar_running(layout: &Layout) -> bool {
     #[cfg(target_os = "linux")]
     {
+        let _ = layout;
         std::process::Command::new("pgrep")
             .args(["-x", "-u", &uid_string(), "devtab-menubar"])
             .stdout(std::process::Stdio::null())
@@ -2893,7 +2894,9 @@ fn menu_bar_running() -> bool {
     }
     #[cfg(windows)]
     {
-        false
+        // Opened for reading only, never created: no file, no program. Its lock is released with the handle.
+        std::fs::File::open(layout.menu_bar_lock())
+            .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
     }
 }
 
@@ -2906,7 +2909,7 @@ fn uid_string() -> String {
 
 /// Ends the running menu bar program (Linux: SIGTERM, then a wait of up to 3 seconds; Windows: its `--quit`).
 #[cfg(not(target_os = "macos"))]
-fn stop_menu_bar(program: &Path) {
+fn stop_menu_bar(layout: &Layout, program: &Path) {
     #[cfg(target_os = "linux")]
     {
         let _ = program;
@@ -2914,13 +2917,16 @@ fn stop_menu_bar(program: &Path) {
             .args(["-x", "-u", &uid_string(), "devtab-menubar"])
             .status();
         let deadline = Instant::now() + Duration::from_secs(3);
-        while menu_bar_running() && Instant::now() < deadline {
+        while menu_bar_running(layout) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
     #[cfg(windows)]
-    if crate::windows::quit_menu_bar(program) == crate::windows::MenuBarQuit::StillRunning {
-        println!("   the menu bar program did not quit within 5 seconds");
+    {
+        let _ = layout;
+        if crate::windows::quit_menu_bar(program) == crate::windows::MenuBarQuit::StillRunning {
+            println!("   the menu bar program did not quit within 5 seconds");
+        }
     }
 }
 
@@ -3035,7 +3041,7 @@ fn menubar_on_entry(layout: &Layout, dry_run: bool) -> Done {
     end_menu_bar_quit(layout);
     #[cfg(windows)]
     crate::windows::note_app_user_model_ids(&crate::windows::app_user_model_ids_note(layout));
-    stop_menu_bar(&program);
+    stop_menu_bar(layout, &program);
     spawn_menu_bar(layout, &program);
     #[cfg(windows)]
     let place = crate::windows::tray_place_words(true);
@@ -3067,7 +3073,7 @@ fn menubar_off_entry(layout: &Layout, dry_run: bool) -> Done {
         return Ok(());
     }
     if let Some(p) = &program {
-        stop_menu_bar(p);
+        stop_menu_bar(layout, p);
     }
     if old {
         menubar_off_agent(layout, false, false)?;
@@ -3369,7 +3375,7 @@ fn menubar_status_rest(layout: &Layout) {
     #[cfg(windows)]
     println!(
         "icon         {}",
-        crate::windows::tray_place_words(menu_bar_running())
+        crate::windows::tray_place_words(menu_bar_running(layout))
     );
     #[cfg(target_os = "linux")]
     for line in linux_desktop_lines() {

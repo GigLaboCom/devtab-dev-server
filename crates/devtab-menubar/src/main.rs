@@ -58,18 +58,30 @@ fn note_autostart(layout: &devtab_companion_api::layout::Layout, autostart: bool
     }
 }
 
-fn main() -> ExitCode {
-    let layout = devtab_menubar::layout();
-    // Windows: the terminal's console when started from one, else stderr into the program's log (not for `--quit`,
-    // which asks another program and writes nothing).
-    #[cfg(windows)]
+/// Windows: the terminal's console when started from one by hand, else stderr into the program's log (not for
+/// `--quit`, which asks another program and writes nothing). A start by `devtab` (`--from-task`) or at sign-in
+/// (`--autostart`) never joins a console: Windows ends every process of a console when its window closes, and
+/// `devtab init` or `devtab menubar on` usually still runs in it when the program starts.
+#[cfg(windows)]
+fn stderr_place(layout: Option<&devtab_companion_api::layout::Layout>) {
+    let args: Vec<_> = std::env::args_os().collect();
+    let quit = args.iter().any(|a| a == "--quit");
+    let attach = !args
+        .iter()
+        .any(|a| a == "--from-task" || a == devtab_companion_api::autostart::AUTOSTART_ARG);
     devtab_menubar::win32::stderr_to_console_or(
+        attach,
         layout
-            .as_ref()
-            .filter(|_| !std::env::args_os().any(|a| a == "--quit"))
+            .filter(|_| !quit)
             .map(devtab_companion_api::layout::Layout::menu_bar_stderr_log)
             .as_deref(),
     );
+}
+
+fn main() -> ExitCode {
+    let layout = devtab_menubar::layout();
+    #[cfg(windows)]
+    stderr_place(layout.as_ref());
     let (mut settings, mut autostart) = (false, false);
     #[cfg(windows)]
     let (mut from_task, mut quit) = (false, false);
