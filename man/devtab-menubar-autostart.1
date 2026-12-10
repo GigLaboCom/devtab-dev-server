@@ -1,0 +1,41 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-menubar-autostart 1  "devtab-menubar-autostart " 
+.SH NAME
+devtab\-menubar\-autostart \- Whether the menu bar program starts at login (Settings\*(Aq "Start at login"): on, off, status
+.SH SYNOPSIS
+\fBdevtab menubar autostart\fR [\fB\-h\fR|\fB\-\-help\fR] [\fISTATE\fR] 
+.SH DESCRIPTION
+Shows or changes whether the system starts the menu bar program at login, as its Settings window\*(Aqs "Start at login" does. The system\*(Aqs own entry is the truth, read here and at every start of the program; an entry for a program that moved is written again at its next start. On is the default: `devtab init` turns it on.
+.PP
+  macOS     the launchd agent dev.devtab.menubar stays; off is launchd\*(Aqs own switch (`launchctl disable gui/<uid>/dev.devtab.menubar`), on clears it. Needs the agent: `devtab menubar on`
+  Linux     ~/.config/autostart/dev.devtab.menubar.desktop (or under $XDG_CONFIG_HOME); turned off by the desktop (Hidden=true, X\-GNOME\-Autostart\-enabled=false) it counts as off, and on writes it again
+  Windows   the value dev.devtab.menubar of HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run; turned off in Task Manager or Settings → Apps → Startup it counts as off, and on clears that
+.PP
+Changes nothing of the program now running. To undo: the other one of on and off.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fISTATE\fR]
+on, off, or status (the default)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+on
+.IP \(bu 2
+off
+.IP \(bu 2
+status
+.RE
+.SH EXTRA
+Examples:
+  $ devtab menubar autostart
+  $ devtab menubar autostart off
+  $ devtab menubar autostart on
+
+Exit codes: 0 done; 1 the program is not installed, or the system\*(Aqs entry could not be written; 2 wrong usage.

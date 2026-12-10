@@ -382,6 +382,9 @@ _devtab() {
             devtab__subcmd__help__subcmd__log,tail)
                 cmd="devtab__subcmd__help__subcmd__log__subcmd__tail"
                 ;;
+            devtab__subcmd__help__subcmd__menubar,autostart)
+                cmd="devtab__subcmd__help__subcmd__menubar__subcmd__autostart"
+                ;;
             devtab__subcmd__help__subcmd__menubar,off)
                 cmd="devtab__subcmd__help__subcmd__menubar__subcmd__off"
                 ;;
@@ -541,6 +544,9 @@ _devtab() {
             devtab__subcmd__log__subcmd__help,tail)
                 cmd="devtab__subcmd__log__subcmd__help__subcmd__tail"
                 ;;
+            devtab__subcmd__menubar,autostart)
+                cmd="devtab__subcmd__menubar__subcmd__autostart"
+                ;;
             devtab__subcmd__menubar,help)
                 cmd="devtab__subcmd__menubar__subcmd__help"
                 ;;
@@ -552,6 +558,9 @@ _devtab() {
                 ;;
             devtab__subcmd__menubar,status)
                 cmd="devtab__subcmd__menubar__subcmd__status"
+                ;;
+            devtab__subcmd__menubar__subcmd__help,autostart)
+                cmd="devtab__subcmd__menubar__subcmd__help__subcmd__autostart"
                 ;;
             devtab__subcmd__menubar__subcmd__help,help)
                 cmd="devtab__subcmd__menubar__subcmd__help__subcmd__help"
@@ -1800,8 +1809,22 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__help__subcmd__menubar)
-            opts="on off status"
+            opts="on off status autostart"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__help__subcmd__menubar__subcmd__autostart)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
@@ -2984,7 +3007,7 @@ _devtab() {
             return 0
             ;;
         devtab__subcmd__menubar)
-            opts="-h --help on off status help"
+            opts="-h --help on off status autostart help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2997,9 +3020,37 @@ _devtab() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
-        devtab__subcmd__menubar__subcmd__help)
-            opts="on off status help"
+        devtab__subcmd__menubar__subcmd__autostart)
+            opts="-h --help on off status"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__menubar__subcmd__help)
+            opts="on off status autostart help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        devtab__subcmd__menubar__subcmd__help__subcmd__autostart)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
