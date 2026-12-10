@@ -930,6 +930,36 @@ pub const TERMINAL_MIRROR_UNSAFE_PEER: &str = "the companion cannot tell whether
 /// The largest frame on a mirror.
 const MIRROR_FRAME_BYTES: usize = 1 << 20;
 
+/// How long one wait of the mirror's reader lasts before it looks whether the companion closed the mirror.
+const MIRROR_READ_TURN: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// A reader that waits out read timeouts: a `TimedOut` or `WouldBlock` is tried again, so a frame's bytes already read
+/// are never lost, until `closing` is set; then it gives the end of the stream (inside a frame `read_frame` makes that
+/// an error, which ends the mirror all the same). Windows needs it: a `shutdown` there does not wake a `recv` on the
+/// same socket.
+struct PatientReader<'a, R> {
+    inner: &'a mut R,
+    closing: &'a std::sync::atomic::AtomicBool,
+}
+
+impl<R: std::io::Read> std::io::Read for PatientReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.closing.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok(0);
+            }
+            match self.inner.read(buf) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    ) => {}
+                other => return other,
+            }
+        }
+    }
+}
+
 /// `devtab run`'s mirror (`terminal-mirror`) on its own connection: the checks, the `ok` answer with the session,
 /// then the frames of `devtab` until `exit` or the end of the connection. A frame above 1 MiB or not a
 /// [`MirrorFrame`] closes the connection; a session whose mirror ends without `exit`, or with a code outside
@@ -977,8 +1007,13 @@ pub fn terminal_mirror(
         mirror.exit(None);
         return;
     }
+    // On Windows a `shutdown` does not wake a `recv` blocked on the same socket (the peer still sees the end), so the
+    // reader waits in short turns and looks at `closing` between them; see `PatientReader`.
+    let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = stream.set_read_timeout(Some(MIRROR_READ_TURN));
     let watcher = stream.try_clone().ok().and_then(|mut closer| {
         let mirror = mirror.clone();
+        let closing = closing.clone();
         std::thread::Builder::new()
             .name("devtabd-mirror-close".into())
             .spawn(move || {
@@ -995,13 +1030,18 @@ pub fn terminal_mirror(
                 if let Ok(bytes) = serde_json::to_vec(&frame) {
                     let _ = write_frame(&mut closer, &bytes, MIRROR_FRAME_BYTES);
                 }
+                closing.store(true, std::sync::atomic::Ordering::SeqCst);
                 let _ = closer.shutdown(std::net::Shutdown::Both);
             })
             .ok()
     });
     let limits = sup.terminals.limits();
+    let mut reader = PatientReader {
+        inner: &mut stream,
+        closing: &closing,
+    };
     let code = loop {
-        let Ok(Some(bytes)) = read_frame(&mut stream, MIRROR_FRAME_BYTES) else {
+        let Ok(Some(bytes)) = read_frame(&mut reader, MIRROR_FRAME_BYTES) else {
             break None;
         };
         match serde_json::from_slice::<MirrorFrame>(&bytes) {
@@ -2149,6 +2189,75 @@ fn started_by_service_manager() -> bool {
 #[cfg(target_os = "linux")]
 fn started_by_service_manager() -> bool {
     sys::started_by_service_manager()
+}
+
+#[cfg(test)]
+mod patient_reader_tests {
+    use super::PatientReader;
+    use devtab_companion_api::frames::read_frame;
+    use std::collections::VecDeque;
+    use std::io::{self, ErrorKind, Read};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Gives its steps in order: bytes, or a timeout of the given kind; then the end of the stream.
+    struct Steps(VecDeque<Result<Vec<u8>, ErrorKind>>);
+
+    impl Read for Steps {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop_front() {
+                None => Ok(0),
+                Some(Err(kind)) => Err(io::Error::from(kind)),
+                Some(Ok(bytes)) => {
+                    buf[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn timeouts_inside_a_frame_lose_no_bytes() {
+        let mut steps = Steps(VecDeque::from([
+            Ok(vec![5, 0]),
+            Err(ErrorKind::TimedOut),
+            Ok(vec![0, 0]),
+            Err(ErrorKind::WouldBlock),
+            Ok(b"he".to_vec()),
+            Err(ErrorKind::TimedOut),
+            Ok(b"llo".to_vec()),
+        ]));
+        let closing = AtomicBool::new(false);
+        let mut reader = PatientReader {
+            inner: &mut steps,
+            closing: &closing,
+        };
+        let len = u32::from_ne_bytes([5, 0, 0, 0]).to_ne_bytes();
+        reader.inner.0[0] = Ok(len[..2].to_vec());
+        reader.inner.0[2] = Ok(len[2..].to_vec());
+        assert_eq!(read_frame(&mut reader, 64).unwrap().unwrap(), b"hello");
+        assert_eq!(read_frame(&mut reader, 64).unwrap(), None);
+    }
+
+    #[test]
+    fn closing_ends_the_wait_and_other_errors_pass() {
+        let mut steps = Steps(VecDeque::from([Err(ErrorKind::TimedOut)]));
+        let closing = AtomicBool::new(true);
+        let mut reader = PatientReader {
+            inner: &mut steps,
+            closing: &closing,
+        };
+        assert_eq!(read_frame(&mut reader, 64).unwrap(), None);
+        closing.store(false, Ordering::SeqCst);
+        let mut broken = Steps(VecDeque::from([Err(ErrorKind::BrokenPipe)]));
+        let mut reader = PatientReader {
+            inner: &mut broken,
+            closing: &closing,
+        };
+        assert_eq!(
+            read_frame(&mut reader, 64).unwrap_err().kind(),
+            ErrorKind::BrokenPipe
+        );
+    }
 }
 
 #[cfg(test)]

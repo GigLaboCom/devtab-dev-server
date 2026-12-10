@@ -3,6 +3,9 @@
 //! page would ask (`ask_of`: the text, the starts, the bases, the views — the page's part, written here only to
 //! drive the walk) and the path that should come back, and a ceiling of reads and lookups for the hover.
 
+// The cases are unix paths (`/` is a root); on Windows their tests do not run, and the helpers only they use are unused.
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
+
 use super::find_path::*;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -978,6 +981,7 @@ fn a_big_folder_is_looked_up_not_read() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn the_ceilings_hold() {
     // 17 levels, each with a space: the 17th folder is never read.
     let deep = (1..=17).fold(String::new(), |mut d, i| {
@@ -1071,6 +1075,7 @@ fn a_network_volume_is_only_looked_up() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn names_compare_in_nfd_any_space_and_by_the_volume_case() {
     let nfd: String = "/r/café menu.txt".nfd().collect();
     let files = [nfd.as_str(), "/r/Report\u{a0}Final.pdf", "/r/a\u{2009}b.md"];
@@ -1100,6 +1105,7 @@ fn names_compare_in_nfd_any_space_and_by_the_volume_case() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn percent_decodes_utf8_and_bases_and_folders() {
     let mut src = Mem::new(&["/r/é x.txt", "/w/base one/bare name.md"], true);
     let text: Vec<char> = "file:///r/%C3%A9%20x.txt".chars().collect();

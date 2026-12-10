@@ -11554,9 +11554,18 @@ mod terminal_find_path {
     }
 
     fn rooted(session: &str, text: &str, hover_on: &str) -> Value {
+        // The root: `/` or `~/`, and on Windows `X:\` or `X:/` too (the temporary home is `C:\…` there; its first
+        // `/` is the one joined after it, and a start there is no root).
         let start = text
             .char_indices()
-            .find(|(i, c)| *c == '/' || text[*i..].starts_with("~/"))
+            .find(|(i, c)| {
+                let rest = &text[*i..];
+                *c == '/'
+                    || rest.starts_with("~/")
+                    || (cfg!(windows)
+                        && c.is_ascii_alphabetic()
+                        && (rest[1..].starts_with(":\\") || rest[1..].starts_with(":/")))
+            })
             .map(|(i, _)| text[..i].chars().count())
             .unwrap();
         ask(
