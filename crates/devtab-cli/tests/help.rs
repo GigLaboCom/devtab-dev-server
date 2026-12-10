@@ -153,11 +153,27 @@ fn help_texts_match_their_snapshots() {
     }
     let mut drift = Vec::new();
     for (name, text) in texts {
-        let file = snapshot_dir().join(format!("{name}.txt"));
+        // Windows words some texts of its own: there `<name>.windows.txt` comes first, `<name>.txt` (shared with
+        // macOS and Linux) otherwise; an update on Windows writes a `.windows.txt` only where the shared text differs.
+        let shared = snapshot_dir().join(format!("{name}.txt"));
+        let windows = snapshot_dir().join(format!("{name}.windows.txt"));
+        let file = if cfg!(windows) && windows.exists() {
+            &windows
+        } else {
+            &shared
+        };
         if update {
             std::fs::create_dir_all(snapshot_dir()).unwrap();
-            std::fs::write(&file, &text).unwrap();
-        } else if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+            if cfg!(windows) {
+                if std::fs::read_to_string(&shared).ok().as_deref() == Some(text.as_str()) {
+                    let _ = std::fs::remove_file(&windows);
+                } else {
+                    std::fs::write(&windows, &text).unwrap();
+                }
+            } else {
+                std::fs::write(&shared, &text).unwrap();
+            }
+        } else if std::fs::read_to_string(file).ok().as_deref() != Some(text.as_str()) {
             drift.push(name);
         }
     }
@@ -269,6 +285,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "menubar on",
             "menubar off",
             "menubar status",
+            "menubar autostart",
             "server git",
             "server line-separator",
             "log status",

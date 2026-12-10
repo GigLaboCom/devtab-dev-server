@@ -1133,20 +1133,26 @@ impl Supervisor {
     }
 
     fn capture_now(&self, ctx: &Ctx<'_>) -> Result<EnvShown> {
-        let shell = self
-            .login_shell()
-            .ok_or_else(|| ChangeError::Failed(capture::CaptureError::NoShell.to_string()))?;
         let limit = *lock(&self.capture_limit);
         let started = self.clock.now_ms();
         let extra = lock(&self.config).env_add.keep.clone();
-        let captured = capture::capture(
-            &shell,
-            &self.layout.home,
-            limit,
-            self.clock.as_ref(),
-            &extra,
-        )
-        .map_err(|e| ChangeError::Failed(e.to_string()))?;
+        let captured = match self.login_shell() {
+            Some(shell) => capture::capture(
+                &shell,
+                &self.layout.home,
+                limit,
+                self.clock.as_ref(),
+                &extra,
+            )
+            .map_err(|e| ChangeError::Failed(e.to_string()))?,
+            // Windows has no login shell to ask: the environment Windows gave the companion at login.
+            None if cfg!(windows) => capture::from_inherited(&extra),
+            None => {
+                return Err(ChangeError::Failed(
+                    capture::CaptureError::NoShell.to_string(),
+                ));
+            }
+        };
         let now = self.clock.now_ms();
         let names: Vec<String> = captured.vars.keys().cloned().collect();
         let entries = captured.path.len();

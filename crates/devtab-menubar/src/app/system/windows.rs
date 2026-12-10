@@ -2,8 +2,9 @@
 //! shortcuts through `RegisterHotKey` (`global-hotkey`), both on the main thread, whose messages GPUI's loop
 //! dispatches; the few calls neither makes are `win32`'s, the window that asks the program to quit among them.
 
+use crate::tray_look::{self, Look, Surroundings};
 use crate::win32;
-use devtab_companion_api::menubar::Hotkey;
+use devtab_companion_api::menubar::{Hotkey, System, TrayIconStyle};
 use gpui::{App, Window, WindowKind};
 use muda::accelerator::Accelerator;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -19,22 +20,51 @@ pub const NO_REGISTRAR: &str = "Windows gave the program no system-wide shortcut
 /// `HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar` (`DisplayName`); `devtab menubar off` removes it.
 pub const APP_ID: &str = devtab_companion_api::MENU_BAR_LAUNCHD_LABEL;
 
-/// The colour icons at the notification area's sizes (`build.rs`): lit while the companion answers, grey when it
-/// does not.
+/// The icons at the notification area's sizes (`build.rs`), lit while the companion answers and dimmed when it does
+/// not: the colour icon, and the silhouette in white and in black.
 const SIDES: [u32; 5] = [16, 20, 24, 32, 40];
-static LIT: [&[u8]; 5] = [
+type Sizes = [&'static [u8]; 5];
+static COLOUR_LIT: Sizes = [
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-16.rgba")),
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-20.rgba")),
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-24.rgba")),
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-32.rgba")),
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-lit-40.rgba")),
 ];
-static DIM: [&[u8]; 5] = [
+static COLOUR_DIM: Sizes = [
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-16.rgba")),
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-20.rgba")),
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-24.rgba")),
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-32.rgba")),
     include_bytes!(concat!(env!("OUT_DIR"), "/tray-dim-40.rgba")),
+];
+static WHITE_LIT: Sizes = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-lit-16.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-lit-20.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-lit-24.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-lit-32.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-lit-40.rgba")),
+];
+static WHITE_DIM: Sizes = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-dim-16.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-dim-20.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-dim-24.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-dim-32.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-white-dim-40.rgba")),
+];
+static BLACK_LIT: Sizes = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-lit-16.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-lit-20.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-lit-24.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-lit-32.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-lit-40.rgba")),
+];
+static BLACK_DIM: Sizes = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-dim-16.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-dim-20.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-dim-24.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-dim-32.rgba")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tray-black-dim-40.rgba")),
 ];
 
 /// The window of New Scratch…: GPUI's `PopUp`, a tool window above the others and without a button on the taskbar.
@@ -71,25 +101,49 @@ fn side_for(wanted: u32) -> usize {
         .unwrap_or(SIDES.len() - 1)
 }
 
-fn icon(lit: bool) -> Result<Icon, String> {
+/// The look for the setting. Automatic: by the taskbar's theme (`SystemUsesLightTheme`), read again at every look,
+/// so a change in Settings › Personalization › Colors is followed within a look.
+pub fn look(style: TrayIconStyle, _cx: &App) -> Look {
+    tray_look::look(
+        System::Windows,
+        style,
+        Surroundings {
+            desktop: None,
+            dark_scheme: false,
+            taskbar_light: tray_look::taskbar_light_from(win32::system_uses_light_theme()),
+        },
+    )
+}
+
+fn sizes(look: Look, lit: bool) -> &'static Sizes {
+    match (look, lit) {
+        (Look::White, true) => &WHITE_LIT,
+        (Look::White, false) => &WHITE_DIM,
+        (Look::Black, true) => &BLACK_LIT,
+        (Look::Black, false) => &BLACK_DIM,
+        (Look::Colour | Look::Template, true) => &COLOUR_LIT,
+        (Look::Colour | Look::Template, false) => &COLOUR_DIM,
+    }
+}
+
+fn icon(look: Look, lit: bool) -> Result<Icon, String> {
     let at = side_for(win32::small_icon_side().max(16));
-    let pixels = if lit { LIT[at] } else { DIM[at] };
-    Icon::from_rgba(pixels.to_vec(), SIDES[at], SIDES[at])
+    Icon::from_rgba(sizes(look, lit)[at].to_vec(), SIDES[at], SIDES[at])
         .map_err(|e| format!("the notification area's image cannot be used: {e}"))
 }
 
 /// The icon in the notification area, lit. Started before the taskbar (at sign-in), `tray-icon` adds it when the
 /// taskbar comes (`TaskbarCreated`), and again after Explorer restarts.
-pub fn new_tray(builder: TrayIconBuilder) -> Result<TrayIcon, String> {
+pub fn new_tray(builder: TrayIconBuilder, look: Look) -> Result<TrayIcon, String> {
     builder
-        .with_icon(icon(true)?)
+        .with_icon(icon(look, true)?)
         .build()
         .map_err(|e| format!("the notification area's icon cannot be made: {e}"))
 }
 
-/// The grey icon while the supervisor does not answer, the lit one when it does.
-pub fn dim(tray: &TrayIcon, dimmed: bool) {
-    if let Ok(icon) = icon(!dimmed) {
+/// Puts `look`'s image in the notification area, lit while the supervisor answers, dimmed when not.
+pub fn show(tray: &TrayIcon, look: Look, lit: bool) {
+    if let Ok(icon) = icon(look, lit) {
         let _ = tray.set_icon(Some(icon));
     }
 }
@@ -142,11 +196,12 @@ mod tests {
         assert_eq!(SIDES[side_for(24)], 24);
         assert_eq!(SIDES[side_for(32)], 32);
         assert_eq!(SIDES[side_for(64)], 40);
-        for (lit, dim) in LIT.iter().zip(DIM.iter()) {
-            assert_eq!(lit.len(), dim.len());
-        }
-        for (at, side) in SIDES.iter().enumerate() {
-            assert_eq!(LIT[at].len(), (side * side * 4) as usize);
+        for look in [Look::White, Look::Black, Look::Colour] {
+            for lit in [true, false] {
+                for (at, side) in SIDES.iter().enumerate() {
+                    assert_eq!(sizes(look, lit)[at].len(), (side * side * 4) as usize);
+                }
+            }
         }
     }
 }

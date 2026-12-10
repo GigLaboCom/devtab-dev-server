@@ -12,7 +12,8 @@ use crate::app::hotkey::Registration;
 use crate::app::recorder::{Recorder, RecorderEvent};
 use crate::app::system::{self, FilePanel};
 use crate::worker::{self, Folder, FolderJob, Job, Shared};
-use devtab_companion_api::menubar::{Shortcut, ShortcutAction, known_use};
+use devtab_companion_api::autostart;
+use devtab_companion_api::menubar::{Shortcut, ShortcutAction, System, TrayIconStyle, known_use};
 use devtab_companion_api::scratch::{ScratchDirShown, ScratchDirSource};
 use gpui::prelude::*;
 use gpui::{
@@ -54,7 +55,7 @@ pub fn open(shortcuts: Entity<Shortcuts>, companion: Companion, cx: &mut App) {
     {
         return;
     }
-    let bounds = Bounds::centered(None, size(px(520.), px(760.)), cx);
+    let bounds = Bounds::centered(None, size(px(520.), px(1000.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -63,8 +64,9 @@ pub fn open(shortcuts: Entity<Shortcuts>, companion: Companion, cx: &mut App) {
         }),
         focus: true,
         show: true,
-        is_resizable: false,
+        is_resizable: true,
         is_minimizable: false,
+        window_min_size: Some(size(px(420.), px(240.))),
         ..WindowOptions::default()
     };
     let opened = cx.open_window(options, |window, cx| {
@@ -95,7 +97,32 @@ pub struct SettingsView {
     folder_seen: u64,
     folder_busy: bool,
     choosing: Option<FilePanel>,
+    /// Start at login as the system has it, read when the window opens and after each change; the last failure.
+    autostart: Option<AutostartEntry>,
+    autostart_failed: Option<String>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What the window knows of start at login: the state folder, this program and what the system has.
+struct AutostartEntry {
+    layout: devtab_companion_api::layout::Layout,
+    program: std::path::PathBuf,
+    entry: autostart::OsEntry,
+}
+
+impl AutostartEntry {
+    /// Asks the system; `None` without a home folder or a path of this program.
+    fn read() -> Option<Self> {
+        let layout = crate::layout()?;
+        let me = std::env::current_exe().ok()?;
+        let program = devtab_companion_api::platform::canonicalize(&me).unwrap_or(me);
+        let entry = autostart::os::read(&layout, &program);
+        Some(Self {
+            layout,
+            program,
+            entry,
+        })
+    }
 }
 
 /// What a section says under its title.
@@ -178,6 +205,8 @@ impl SettingsView {
             folder_seen,
             folder_busy: true,
             choosing: None,
+            autostart: AutostartEntry::read(),
+            autostart_failed: None,
             _subscriptions: subscriptions,
         }
     }
@@ -471,8 +500,12 @@ impl Render for SettingsView {
             .map(|(action, recorder)| self.section(*action, recorder, cx))
             .collect();
 
+        // Scrolls when the window is shorter than its content: a Linux desktop (Wayland) may give the window less
+        // than the height asked for, and the person may make it smaller.
         v_flex()
+            .id("settings")
             .size_full()
+            .overflow_y_scroll()
             .bg(background)
             .text_color(foreground)
             .p_5()
@@ -498,5 +531,124 @@ impl Render for SettingsView {
                     ))),
             )
             .child(self.folder_section(cx))
+            .child(self.tray_icon_section(cx))
+            .child(self.autostart_section(cx))
+    }
+}
+
+impl SettingsView {
+    /// Turns start at login on or off, the person's own choice (an off switch of the system's list goes too), then
+    /// reads the system again.
+    fn set_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(a) = &self.autostart {
+            self.autostart_failed = autostart::os::write(&a.layout, &a.program, on, true)
+                .err()
+                .map(|e| format!("Not changed: {e}"));
+        }
+        self.autostart = AutostartEntry::read();
+        cx.notify();
+    }
+
+    /// "Start at login": On and Off, the state in effect primary, and what the system has in words.
+    fn autostart_section(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let starts = self.autostart.as_ref().map(|a| a.entry.starts());
+        let mut row = h_flex().gap_2();
+        for (on, label) in [(true, "On"), (false, "Off")] {
+            let view = cx.entity();
+            let button = Button::new(SharedString::from(format!("autostart-{label}")))
+                .small()
+                .label(label)
+                .disabled(starts.is_none())
+                .on_click(move |_, _, cx| view.update(cx, |v, cx| v.set_autostart(on, cx)));
+            row = row.child(if starts == Some(on) {
+                button.primary()
+            } else {
+                button.ghost()
+            });
+        }
+        let state = self.autostart.as_ref().map_or_else(
+            || SharedString::from("The system cannot be asked: no home folder."),
+            |a| {
+                SharedString::from(format!(
+                    "Now: {} ({}). `devtab menubar autostart` does the same in a terminal.",
+                    a.entry.words(),
+                    autostart::os::place(&a.layout)
+                ))
+            },
+        );
+        let words = match System::CURRENT {
+            System::MacOs => {
+                "Starts the menu bar icon when you log in (its launchd agent; Off keeps it from starting)."
+            }
+            System::Windows => {
+                "Starts the tray icon when you sign in (Startup apps in Windows' Settings and Task Manager list it; \
+                 turned off there, it shows Off here)."
+            }
+            System::Linux => {
+                "Starts the tray icon when you log in, once the desktop is up (its autostart entry; turned off in \
+                 the desktop's startup applications, it shows Off here)."
+            }
+        };
+        v_flex()
+            .gap_2()
+            .child(div().text_lg().child("Start at login"))
+            .child(div().text_sm().text_color(muted).child(words))
+            .child(row)
+            .child(div().text_xs().text_color(muted).child(state))
+            .children(self.autostart_failed.clone().map(|t| {
+                div()
+                    .text_sm()
+                    .text_color(danger)
+                    .child(SharedString::from(t))
+            }))
+    }
+}
+
+impl SettingsView {
+    /// The tray icon setting: one button per style this system offers, the chosen one primary.
+    fn tray_icon_section(&self, cx: &Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let chosen = self
+            .shortcuts
+            .read(cx)
+            .settings
+            .tray_icon
+            .on(System::CURRENT);
+        let mut row = h_flex().gap_2();
+        for &style in TrayIconStyle::offered_on(System::CURRENT) {
+            let shortcuts = self.shortcuts.clone();
+            let button = Button::new(SharedString::from(format!("tray-icon-{}", style.key())))
+                .small()
+                .label(style.label())
+                .on_click(move |_, _, cx| {
+                    shortcuts.update(cx, |s, cx| s.set_tray_icon(style, cx));
+                });
+            row = row.child(if style == chosen {
+                button.primary()
+            } else {
+                button.ghost()
+            });
+        }
+        let words = match System::CURRENT {
+            System::MacOs => {
+                "Automatic: the menu bar paints the icon for its own colour. Colour: the companion's colour icon."
+            }
+            System::Windows => {
+                "Automatic: white on a dark taskbar, black on a light one, following Windows' theme. White or \
+                 Black: always that. Colour: the companion's colour icon."
+            }
+            System::Linux => {
+                "Automatic: white on GNOME, elsewhere white on a dark colour scheme and black on a light one. \
+                 Nothing tells a program the panel's colour: if the icon disappears, choose White or Black. \
+                 Colour: the companion's colour icon."
+            }
+        };
+        v_flex()
+            .gap_2()
+            .child(div().text_lg().child("Tray icon"))
+            .child(div().text_sm().text_color(muted).child(words))
+            .child(row)
     }
 }

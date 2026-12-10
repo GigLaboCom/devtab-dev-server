@@ -119,11 +119,20 @@ pushing and local history, for people: [docs/guide/writes.md](docs/guide/writes.
 [docs/guide/open-with.md](docs/guide/open-with.md); which files are secrets and how to add your own:
 [docs/guide/secrets.md](docs/guide/secrets.md).
 
+## Install from a release
+
+A release has one archive per system: `devtab-<version>-macos-arm64.tar.gz`, `-macos-x86_64.tar.gz`,
+`-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz`, and the **Windows preview** `-windows-x86_64.zip` (not signed yet),
+with `SHA256SUMS`. There is no installer: unpack the archive, put its `bin/` where the guide says, then run
+`devtab init`. The steps for each system: [docs/guide/install.md](docs/guide/install.md) (the site's
+«Install the companion» page). On Linux use a browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's
+own Chromium and Firefox) cannot start the companion.
+
 ## Install (development)
 
 Platform: **macOS** (Apple silicon) and **Linux** (x86_64, arm64; `systemd --user`), Chrome or another Chromium
-browser. Windows is planned: what depends on the system is kept behind one boundary in the code (see
-[docs/development.md](docs/development.md)). What differs on Linux, and what is not supported there:
+browser; **Windows** (x86_64) as a preview, with `packaging/install-dev.ps1`. What depends on the system is kept
+behind one boundary in the code (see [docs/development.md](docs/development.md)). What differs on Linux, and what is not supported there:
 [docs/linux.md](docs/linux.md).
 
 ```sh

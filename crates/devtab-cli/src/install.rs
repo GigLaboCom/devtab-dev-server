@@ -188,10 +188,92 @@ pub fn companion_binary(layout: &Layout, name: &str) -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
+/// The browsers in a sandbox (Snap, Flatpak) installed for this user, which cannot start the relay: named when no
+/// browser was found, so that the person knows why.
+pub fn sandboxed_browsers(layout: &Layout) -> Vec<String> {
+    devtab_companion_api::platform::SANDBOXED_BROWSERS
+        .iter()
+        .filter(|(_, dir)| layout.home.join(dir).is_dir())
+        .map(|(name, _)| (*name).to_owned())
+        .collect()
+}
+
+/// What `devtab init` and `install-host` say when no browser that can start the relay was found.
+pub fn no_browser_hint(layout: &Layout) -> String {
+    let sandboxed = sandboxed_browsers(layout);
+    let why = if sandboxed.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " that can start the companion: {} run(s) in a sandbox that does not start it; install Google Chrome \
+             (or Chromium, Brave, Edge) from its deb or rpm package",
+            sandboxed.join(", ")
+        )
+    };
+    format!("no browser found{why}: open the browser once, then run `devtab init` again")
+}
+
+/// The shared libraries `ldd` cannot find for a program, from its output: the lines `name => not found`.
+pub fn not_found_libraries(ldd_output: &str) -> Vec<String> {
+    ldd_output
+        .lines()
+        .filter_map(|l| l.trim().strip_suffix("=> not found"))
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The packages that give a missing library, as a sentence names them (Ubuntu and Debian, then Fedora).
+pub fn library_packages(library: &str) -> String {
+    let stem = library.split(".so").next().unwrap_or(library);
+    match stem {
+        "libxkbcommon-x11" => {
+            "libxkbcommon-x11-0 (Ubuntu, Debian; libxkbcommon-x11 on Fedora)".to_owned()
+        }
+        "libxkbcommon" => "libxkbcommon0 (Ubuntu, Debian; libxkbcommon on Fedora)".to_owned(),
+        "libxcb" => "libxcb1 (Ubuntu, Debian; libxcb on Fedora)".to_owned(),
+        "libwayland-client" => {
+            "libwayland-client0 (Ubuntu, Debian; libwayland-client on Fedora)".to_owned()
+        }
+        _ => format!("the package that has {library}"),
+    }
+}
+
+/// Linux: the libraries the menu bar program needs and the system lacks (`ldd`), with what to install; `None` when
+/// none is missing or `ldd` cannot be run. Without them the program ends at once and the tray shows no icon.
+#[cfg(target_os = "linux")]
+pub fn menu_bar_missing_libraries(program: &Path) -> Option<String> {
+    let out = std::process::Command::new("ldd")
+        .arg(program)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let missing = not_found_libraries(&String::from_utf8_lossy(&out.stdout));
+    if missing.is_empty() {
+        return None;
+    }
+    let packages: Vec<String> = missing.iter().map(|l| library_packages(l)).collect();
+    Some(format!(
+        "the tray program cannot start: the system lacks {}; install {} (`sudo apt install …`), then run \
+         `devtab menubar on`",
+        missing.join(", "),
+        packages.join(", ")
+    ))
+}
+
+/// The text the documentation shows until the Chrome Web Store gives the extension its id.
+const STORE_ID_PLACEHOLDER: &str = "STORE_EXTENSION_ID_PENDING";
+
 /// Checks an extension id and gives its origin.
 pub fn origin_for(id: &str) -> Result<String, String> {
     if valid_extension_id(id) {
         Ok(extension_origin(id))
+    } else if id == STORE_ID_PLACEHOLDER || id.contains("{{") {
+        Err(format!(
+            "`{id}` stands for the store's extension id, which the Chrome Web Store has not given yet: run \
+             `devtab init` without --extension-id, or give the id of your development build from chrome://extensions"
+        ))
     } else {
         Err(format!(
             "`{id}` is not an extension id: it must be 32 letters a to p, as chrome://extensions shows it"
@@ -253,6 +335,45 @@ pub fn write_file(path: &Path, contents: &str, mode: u32) -> std::io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_ldd_cannot_find_is_named_with_its_package() {
+        let out = "\tlinux-vdso.so.1 (0x00007ffd)\n\tlibxkbcommon-x11.so.0 => not found\n\
+                   \tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f)\n";
+        assert_eq!(not_found_libraries(out), vec!["libxkbcommon-x11.so.0"]);
+        assert!(not_found_libraries("\tlibc.so.6 => /lib/libc.so.6 (0x1)\n").is_empty());
+        assert!(library_packages("libxkbcommon-x11.so.0").starts_with("libxkbcommon-x11-0 "));
+        assert_eq!(
+            library_packages("libfoo.so.3"),
+            "the package that has libfoo.so.3"
+        );
+    }
+
+    #[test]
+    fn the_documentation_placeholder_is_explained_and_a_real_id_is_taken() {
+        assert!(origin_for("abcdefghijklmnopabcdefghijklmnop").is_ok());
+        let e = origin_for("STORE_EXTENSION_ID_PENDING").unwrap_err();
+        assert!(e.contains("has not given yet"), "{e}");
+        assert!(e.contains("without --extension-id"), "{e}");
+        let e = origin_for("ABC").unwrap_err();
+        assert!(e.contains("32 letters a to p"), "{e}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_snap_browser_is_named_when_no_browser_is_found() {
+        let home = std::env::temp_dir().join(format!("devtab-snap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let layout = Layout::for_home(&home);
+        assert!(!no_browser_hint(&layout).contains("sandbox"));
+        std::fs::create_dir_all(home.join("snap/firefox")).unwrap();
+        let hint = no_browser_hint(&layout);
+        assert!(hint.contains("Firefox (Snap)"), "{hint}");
+        assert!(hint.contains("deb or rpm"), "{hint}");
+        assert!(hint.contains("`devtab init` again"), "{hint}");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn the_manifest_is_json_with_exactly_the_given_origins() {

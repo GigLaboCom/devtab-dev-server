@@ -1,13 +1,13 @@
 //! What each command does.
 
 use crate::cli::{
-    AboutArgs, AddArgs, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command, CompletionsArgs,
-    DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs, FilesCommand,
-    HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs, IntegrateCommand,
-    JournalArgs, LineSeparatorMode, LogArgs, MenubarArgs, MenubarCommand, OpenArgs, PushAllowArgs,
-    PushForgetArgs, ReadOnlyArgs, RemoveArgs, ScratchArgs, ScratchCommand, ScratchDirArgs,
-    SecretsArgs, SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell, StatusArgs,
-    TerminalArgs, TerminalCommand, TrustArgs, UntrustArgs, WhenClosedChoice,
+    AboutArgs, AddArgs, AutostartState, BrowserArgs, BrowserChoice, BrowserCommand, Cli, Command,
+    CompletionsArgs, DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs,
+    FilesCommand, HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs,
+    IntegrateCommand, JournalArgs, LineSeparatorMode, LogArgs, MenubarArgs, MenubarCommand,
+    OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, ScratchArgs, ScratchCommand,
+    ScratchDirArgs, SecretsArgs, SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell,
+    StatusArgs, TerminalArgs, TerminalCommand, TrustArgs, UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -512,15 +512,26 @@ fn print_env(e: &EnvShown) {
             .as_deref()
             .unwrap_or("not found on PATH (/usr/bin/git is used)")
     );
+    let from_registry = from_windows_login(e);
     println!(
         "shell      {}",
-        e.shell.as_deref().unwrap_or("unknown (SHELL is not set)")
+        match e.shell.as_deref() {
+            Some(shell) => shell,
+            None if from_registry =>
+                "none: Windows has no login shell; a capture takes the environment Windows built at sign-in",
+            None => "unknown (SHELL is not set)",
+        }
     );
     for dir in &e.path_add {
         println!("added      PATH {dir} (every project, in front)");
     }
+    let kept_from = if from_registry {
+        "the environment Windows built at sign-in"
+    } else {
+        "your login shell"
+    };
     for name in &e.keep {
-        println!("kept       {name} (taken from your login shell at a capture)");
+        println!("kept       {name} (taken from {kept_from} at a capture)");
     }
     for p in &e.projects {
         for dir in &p.path_add {
@@ -535,11 +546,24 @@ fn print_env(e: &EnvShown) {
     }
 }
 
+/// Whether the values came not from a login shell but from what Windows built at sign-in (Windows, no shell known):
+/// the supervisor captures so there (`capture::from_inherited`).
+fn from_windows_login(e: &EnvShown) -> bool {
+    cfg!(windows) && e.shell.is_none()
+}
+
 fn env(layout: &Layout, a: &EnvArgs) -> Done {
     match &a.command {
         EnvCommand::Capture => {
             let e: EnvShown = parse(admin(layout, &AdminRequest::EnvCapture)?)?;
-            println!("Captured from your login shell:");
+            if from_windows_login(&e) {
+                println!(
+                    "Captured from the environment Windows built at sign-in (your variables and the system's, from \
+                     the registry):"
+                );
+            } else {
+                println!("Captured from your login shell:");
+            }
             print_env(&e);
         }
         EnvCommand::Show => {
@@ -598,8 +622,12 @@ fn env(layout: &Layout, a: &EnvArgs) -> Done {
                      <PATH|ID> --remove {name}"
                 );
             } else {
+                #[cfg(not(windows))]
+                let source = "your login shell";
+                #[cfg(windows)]
+                let source = "the environment Windows built at sign-in";
                 println!(
-                    "{name} is taken from your login shell at the next capture: run `devtab env capture`. To undo: \
+                    "{name} is taken from {source} at the next capture: run `devtab env capture`. To undo: \
                      devtab env keep --remove {name}"
                 );
             }
@@ -1679,6 +1707,7 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
         }
     }
     out.extend(crate::log::doctor_checks(layout, verbose));
+    out.extend(menu_bar_checks(layout));
     // S18: the extension has no store id yet, so every allowed id is a development id; a released companion
     // allows only the store's.
     if !host.allowed_origins.is_empty() {
@@ -2211,6 +2240,28 @@ const MENU_BAR_MISSING: &str = "devtab-menubar is neither in the state folder's 
 const MENU_BAR_MISSING: &str = "devtab-menubar.exe is neither in the state folder's bin\\ nor next to devtab.exe: \
                                 build it (`cargo build --release -p devtab-menubar`) and copy it there";
 
+/// `devtab doctor`'s lines of the menu bar program: whether it starts at login, as the system has it; on Linux a
+/// library the system lacks.
+fn menu_bar_checks(layout: &Layout) -> Vec<Check> {
+    let check = |level: &str, name: &str, detail: String| Check {
+        level: level.into(),
+        name: name.into(),
+        detail,
+    };
+    let mut out = Vec::new();
+    if let Some(program) = menu_bar_program(layout) {
+        let entry = devtab_companion_api::autostart::os::read(layout, &program);
+        // Whenever the program is installed: it is also started by hand and by `devtab menubar on`, not only at login.
+        #[cfg(target_os = "linux")]
+        if let Some(missing) = crate::install::menu_bar_missing_libraries(&program) {
+            out.push(check("fail", "menu bar program", missing));
+        }
+        let level = if entry.stale { "warn" } else { "ok" };
+        out.push(check(level, "menu bar start at login", entry.words()));
+    }
+    out
+}
+
 /// What the service manager's answer about the menu bar's agent is called: launchd loads an agent, systemd enables a
 /// unit, the Task Scheduler has a task registered.
 #[cfg(target_os = "macos")]
@@ -2586,14 +2637,15 @@ fn register_host(
     };
     if targets.is_empty() {
         if !required {
-            println!(
-                "   no browser found: later, `devtab install-host --dev --extension-id <id>` (or --browser-dir)"
-            );
+            println!("   {}", crate::install::no_browser_hint(layout));
             return Ok(());
         }
         return Err(fail(
             EXIT_FAILED,
-            "no browser found; name a profile folder with --browser-dir",
+            format!(
+                "{}; or name a profile folder with --browser-dir",
+                crate::install::no_browser_hint(layout)
+            ),
         ));
     }
     let text = manifest(&relay, origins);
@@ -2687,8 +2739,21 @@ fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
 }
 
 /// Starts the menu bar program too when its agent is loaded and it is not running (after its Quit); nothing when it
-/// is off.
+/// is off. Linux and Windows: whenever the autostart entry exists, the system's login-time off switch or not (one rule
+/// for both: `registered`, not `starts()`).
 fn start_menu_bar(layout: &Layout, uid: u32) {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = uid;
+        if let Some(program) = menu_bar_program(layout)
+            && devtab_companion_api::autostart::os::read(layout, &program).registered
+            && !menu_bar_running(layout)
+        {
+            end_menu_bar_quit(layout);
+            spawn_menu_bar(layout, &program);
+        }
+    }
+    #[cfg(target_os = "macos")]
     if launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true) {
         end_menu_bar_quit(layout);
         let _ = run_service(
@@ -2762,19 +2827,304 @@ fn menubar(layout: &Layout, a: &MenubarArgs) -> Done {
             menubar_status(layout);
             Ok(())
         }
+        MenubarCommand::Autostart(s) => menubar_autostart(layout, s.state),
     }
 }
 
-/// `devtab menubar on`, also step 2 of `init`: writes the agent dev.devtab.menubar for the program (macOS: the
-/// launchd agent of the program inside `DevTab.Dev Companion.app`; Linux: its `systemd --user` unit, with the
-/// graphical session; Windows: its task of the Task Scheduler) and loads it, which starts the program now and at
-/// every login; loaded already, it is started again (a new build takes over).
+/// `devtab menubar on`, also step 2 of `init`: on macOS the launchd agent ([`menubar_on_agent`]); on Linux and
+/// Windows the autostart entry ([`menubar_on_entry`]).
 fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
+    #[cfg(target_os = "macos")]
+    {
+        menubar_on_agent(layout, dry_run)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        menubar_on_entry(layout, dry_run)
+    }
+}
+
+/// `devtab menubar off`.
+fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
+    #[cfg(target_os = "macos")]
+    {
+        menubar_off_agent(layout, dry_run, true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        menubar_off_entry(layout, dry_run)
+    }
+}
+
+/// `devtab menubar autostart [on|off|status]`: Settings' "Start at login" — the person's own choice, which also
+/// clears an off switch of the system's list (Windows Startup apps, the desktop's `Hidden`, launchd's disabled).
+fn menubar_autostart(layout: &Layout, state: Option<AutostartState>) -> Done {
+    use devtab_companion_api::autostart::os;
+    let program = menu_bar_program(layout).ok_or_else(|| fail(EXIT_FAILED, MENU_BAR_MISSING))?;
+    let on = match state {
+        None | Some(AutostartState::Status) => {
+            println!(
+                "Start at login: {} ({})",
+                os::read(layout, &program).words(),
+                os::place(layout)
+            );
+            return Ok(());
+        }
+        Some(AutostartState::On) => true,
+        Some(AutostartState::Off) => false,
+    };
+    os::write(layout, &program, on, true).map_err(|e| fail(EXIT_FAILED, e))?;
+    println!(
+        "Start at login: {} ({}). The program now running is left as it is.",
+        os::read(layout, &program).words(),
+        os::place(layout)
+    );
+    Ok(())
+}
+
+/// Whether a menu bar program of this user runs (Linux: `pgrep`; Windows: the lock `run\\menubar.lock` is held — a
+/// running program keeps it locked for its whole life, `startup::start` of `devtab-menubar`).
+#[cfg(not(target_os = "macos"))]
+fn menu_bar_running(layout: &Layout) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = layout;
+        std::process::Command::new("pgrep")
+            .args(["-x", "-u", &uid_string(), "devtab-menubar"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(windows)]
+    {
+        // Opened for reading only, never created: no file, no program. Its lock is released with the handle.
+        std::fs::File::open(layout.menu_bar_lock())
+            .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn uid_string() -> String {
+    std::env::var_os("HOME")
+        .and_then(|h| devtab_companion_api::platform::user_id(Path::new(&h)))
+        .map_or_else(|| "0".to_owned(), |u| u.to_string())
+}
+
+/// Ends the running menu bar program (Linux: SIGTERM, then a wait of up to 3 seconds; Windows: its `--quit`).
+#[cfg(not(target_os = "macos"))]
+fn stop_menu_bar(layout: &Layout, program: &Path) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = program;
+        let _ = std::process::Command::new("pkill")
+            .args(["-x", "-u", &uid_string(), "devtab-menubar"])
+            .status();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while menu_bar_running(layout) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = layout;
+        if crate::windows::quit_menu_bar(program) == crate::windows::MenuBarQuit::StillRunning {
+            println!("   the menu bar program did not quit within 5 seconds");
+        }
+    }
+}
+
+/// Starts the menu bar program, apart from this command (Linux: its own process group, stderr into its log;
+/// Windows: detached). With `--from-task` on Windows, so that one running already makes it end saying nothing, as
+/// `--autostart` does, but without its log saying "started at login".
+#[cfg(not(target_os = "macos"))]
+fn spawn_menu_bar(layout: &Layout, program: &Path) {
+    let mut cmd = std::process::Command::new(program);
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null());
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt as _;
+        cmd.process_group(0);
+        match prepare_menu_bar_stderr_log(layout) {
+            Ok(()) => match std::fs::OpenOptions::new()
+                .append(true)
+                .open(layout.menu_bar_stderr_log())
+            {
+                Ok(f) => cmd.stderr(f),
+                Err(_) => cmd.stderr(std::process::Stdio::null()),
+            },
+            Err(_) => cmd.stderr(std::process::Stdio::null()),
+        };
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle as _;
+        use std::os::windows::process::CommandExt as _;
+        let _ = layout;
+        // Windows passes a child every inheritable handle of its parent, whatever its own three are. This process's
+        // standard handles — a pipe when `devtab init` is read by another program — would stay open in the tray
+        // program for as long as it runs, and the reader would never see the end. The tray program gets none of
+        // them; a child started later with inherited standard handles still gets them (the standard library passes
+        // copies of its own).
+        devtab_fds::mark_not_inherited(std::io::stdin().as_handle());
+        devtab_fds::mark_not_inherited(std::io::stdout().as_handle());
+        devtab_fds::mark_not_inherited(std::io::stderr().as_handle());
+        devtab_fds::mark_all_above_stderr_close_on_exec();
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        cmd.creation_flags(0x0000_0008 | 0x0000_0200)
+            .arg("--from-task")
+            .stderr(std::process::Stdio::null());
+    }
+    if let Err(e) = cmd.spawn() {
+        println!("   {} cannot be started: {e}", layout.display(program));
+    }
+}
+
+/// Whether the agent of an earlier install is there: the `systemd --user` unit (Linux) or the Task Scheduler's task
+/// (Windows) that started the program before its autostart entry.
+#[cfg(not(target_os = "macos"))]
+fn menu_bar_old_agent(layout: &Layout) -> bool {
+    layout.menu_bar_agent_plist().is_file()
+        || launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true)
+}
+
+/// `devtab menubar on` on Linux and Windows: takes away the agent of an earlier install (the unit, the task), writes
+/// the autostart entry — kept off when the person turned it off in the system's list — and starts the program now
+/// (a running one ends first, so that a newly installed one takes over).
+#[cfg(not(target_os = "macos"))]
+fn menubar_on_entry(layout: &Layout, dry_run: bool) -> Done {
+    use devtab_companion_api::autostart::os;
+    let program = menu_bar_program(layout).ok_or_else(|| fail(EXIT_FAILED, MENU_BAR_MISSING))?;
+    #[cfg(windows)]
+    if !crate::windows::menu_bar_knows_task_keys(&program) {
+        return Err(fail(EXIT_FAILED, menu_bar_too_old(layout, &program)));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(missing) = crate::install::menu_bar_missing_libraries(&program) {
+        return Err(fail(EXIT_FAILED, missing));
+    }
+    // A dry run asks the service manager nothing: the agent file alone says whether there is one.
+    let old = if dry_run {
+        layout.menu_bar_agent_plist().is_file()
+    } else {
+        menu_bar_old_agent(layout)
+    };
+    if dry_run {
+        if old {
+            println!(
+                "   would take away the {SERVICE_MANAGER_NAME} agent of an earlier install: {}",
+                layout.display(&layout.menu_bar_agent_plist())
+            );
+        }
+        println!("   would write the autostart entry {}", os::place(layout));
+        println!("   would start {}", layout.display(&program));
+        return Ok(());
+    }
+    if old {
+        println!(
+            "   the {SERVICE_MANAGER_NAME} agent of an earlier install is taken away (the autostart entry starts \
+             the program now)"
+        );
+        menubar_off_agent(layout, false, false)?;
+    }
+    os::write(layout, &program, true, false).map_err(|e| {
+        fail(
+            EXIT_FAILED,
+            format!(
+                "cannot write the autostart entry {}: {e}",
+                os::place(layout)
+            ),
+        )
+    })?;
+    println!(
+        "   start at login: {} ({})",
+        os::read(layout, &program).words(),
+        os::place(layout)
+    );
+    end_menu_bar_quit(layout);
+    #[cfg(windows)]
+    crate::windows::note_app_user_model_ids(&crate::windows::app_user_model_ids_note(layout));
+    stop_menu_bar(layout, &program);
+    spawn_menu_bar(layout, &program);
+    #[cfg(windows)]
+    let place = crate::windows::tray_place_words(true);
+    #[cfg(not(windows))]
+    let place = format!("the icon is in the {MENU_BAR_PLACE}");
+    println!("   started; {place}");
+    println!("   To undo: devtab menubar off");
+    Ok(())
+}
+
+/// `devtab menubar off` on Linux and Windows: the program ends, its autostart entry goes, and so does the agent of an
+/// earlier install if one is left.
+#[cfg(not(target_os = "macos"))]
+fn menubar_off_entry(layout: &Layout, dry_run: bool) -> Done {
+    use devtab_companion_api::autostart::os;
+    let program = menu_bar_program(layout);
+    let old = menu_bar_old_agent(layout);
+    if dry_run {
+        if old {
+            println!(
+                "would take away the {SERVICE_MANAGER_NAME} agent of an earlier install: {}",
+                layout.display(&layout.menu_bar_agent_plist())
+            );
+        }
+        println!(
+            "would end the menu bar program and remove {}",
+            os::place(layout)
+        );
+        return Ok(());
+    }
+    if let Some(p) = &program {
+        stop_menu_bar(layout, p);
+    }
+    if old {
+        menubar_off_agent(layout, false, false)?;
+    } else {
+        #[cfg(windows)]
+        crate::windows::remove_app_user_model_id(
+            false,
+            &crate::windows::app_user_model_ids_note(layout),
+        );
+    }
+    end_menu_bar_quit(layout);
+    os::write(
+        layout,
+        program.as_deref().unwrap_or(Path::new("")),
+        false,
+        false,
+    )
+    .map_err(|e| {
+        fail(
+            EXIT_FAILED,
+            format!("cannot remove {}: {e}", os::place(layout)),
+        )
+    })?;
+    println!(
+        "The menu bar program is off: its icon is gone from the {MENU_BAR_PLACE}, and it does not start at login. \
+         To undo: devtab menubar on"
+    );
+    Ok(())
+}
+
+/// `devtab menubar on` on macOS: writes the launchd agent dev.devtab.menubar for the program inside `DevTab.Dev
+/// Companion.app` and loads it, which starts the program now and at every login; loaded already, it is started
+/// again (a new build takes over). Start at login turned off (`launchctl disable`, Settings) stays off: launchd
+/// loads no disabled agent, so the program is started for this session alone. Before the autostart entries the
+/// same code wrote the `systemd --user` unit (Linux) and the Task Scheduler's task (Windows); there it is left unused.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn menubar_on_agent(layout: &Layout, dry_run: bool) -> Done {
     let program = menu_bar_program(layout).ok_or_else(|| fail(EXIT_FAILED, MENU_BAR_MISSING))?;
     // Windows: no task for a program of an older build, which would end at each of its starts (`--from-task`).
     #[cfg(windows)]
     if !crate::windows::menu_bar_knows_task_keys(&program) {
         return Err(fail(EXIT_FAILED, menu_bar_too_old(layout, &program)));
+    }
+    // Linux: a program the system lacks a library for ends at once; its unit would be "loaded" and the icon never show.
+    #[cfg(target_os = "linux")]
+    if let Some(missing) = crate::install::menu_bar_missing_libraries(&program) {
+        return Err(fail(EXIT_FAILED, missing));
     }
     let path = layout.menu_bar_agent_plist();
     let text = menu_bar_plist(layout, &program);
@@ -2799,6 +3149,27 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
         .map_err(|e| fail(EXIT_FAILED, format!("cannot write the agent file: {e}")))?;
     println!("   wrote {}", layout.display(&path));
     end_menu_bar_quit(layout);
+    #[cfg(target_os = "macos")]
+    if devtab_companion_api::autostart::os::read(layout, &program).blocked {
+        let _ = prepare_menu_bar_stderr_log(layout);
+        let started = std::process::Command::new(&program)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .is_ok();
+        println!(
+            "   start at login is off (launchctl disable; Settings or `devtab menubar autostart on` turns it on): \
+             {}",
+            if started {
+                "the program is started for this session"
+            } else {
+                "the program cannot be started"
+            }
+        );
+        println!("   To undo: devtab menubar off");
+        return Ok(());
+    }
     // launchd would create the file of the program's stderr world-readable; `devtab doctor` names such a log.
     let _ = prepare_menu_bar_stderr_log(layout);
     // Before the program runs: it makes the key of its notifications' name, and the one above it when no program
@@ -2834,10 +3205,11 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
             println!("   already loaded in {SERVICE_MANAGER_NAME}: started again");
         }
     } else if run_service(uid, ServiceAction::Load, MENU_BAR_LAUNCHD_LABEL, &path)? {
-        println!(
-            "   loaded: {}; the icon is in the {MENU_BAR_PLACE}",
-            loaded_words(&load)
-        );
+        #[cfg(windows)]
+        let place = crate::windows::tray_place_words(true);
+        #[cfg(not(windows))]
+        let place = format!("the icon is in the {MENU_BAR_PLACE}");
+        println!("   loaded: {}; {place}", loaded_words(&load));
     } else {
         return Err(fail(
             EXIT_FAILED,
@@ -2851,20 +3223,38 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     Ok(())
 }
 
-/// What `devtab menubar on` says of a tray program of an older build (Windows), and registers no task for it.
+/// What `devtab menubar on` says of a tray program of an older build (Windows), and registers nothing for it: a Run
+/// value written earlier, which would start that program at each sign-in only for it to end at once, is taken away.
 #[cfg(windows)]
 fn menu_bar_too_old(layout: &Layout, program: &Path) -> String {
+    use devtab_companion_api::autostart::os;
+    let earlier = if os::read(layout, program).registered {
+        match os::write(layout, program, false, false) {
+            Ok(()) => format!(
+                "Nothing was registered, and the Run value written earlier ({}) was taken away",
+                os::place(layout)
+            ),
+            Err(e) => format!(
+                "Nothing was registered; the Run value written earlier ({}) stays and still starts it at sign-in, \
+                 it cannot be taken away: {e}",
+                os::place(layout)
+            ),
+        }
+    } else {
+        "Nothing was registered".to_owned()
+    };
     format!(
-        "{} is of an older build: it knows neither `--from-task` nor `--quit`, which its task and `devtab menubar \
-         off` give it, and under the task it would end at each start. Nothing was registered; install the tray \
-         program of this build (packaging\\install-dev.ps1), then run `devtab menubar on` again",
+        "{} is of an older build: it knows neither `--autostart` nor `--quit`, which its Run value and `devtab \
+         menubar off` give it, and at each sign-in it would end at once. {earlier}; install the tray program of this \
+         build (packaging\\install-dev.ps1), then run `devtab menubar on` again",
         layout.display(program)
     )
 }
 
-/// `devtab menubar off`: unloads the agent (the program ends) and removes its file; on Windows also the name its
-/// notifications came under (`windows::remove_app_user_model_id`).
-fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
+/// `devtab menubar off` on macOS, and the agent of an earlier install on Linux and Windows: unloads the agent (the
+/// program ends) and removes its file; on Windows also the name its notifications came under
+/// (`windows::remove_app_user_model_id`). `say`: the command's own words (not when it takes away an older agent).
+fn menubar_off_agent(layout: &Layout, dry_run: bool, say: bool) -> Done {
     let path = layout.menu_bar_agent_plist();
     let uid = uid(layout).ok_or_else(|| fail(EXIT_FAILED, "the home folder cannot be read"))?;
     let target = service_line(
@@ -2882,7 +3272,9 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
         &crate::windows::app_user_model_ids_note(layout),
     );
     if !loaded && !there {
-        println!("The menu bar program is off already.");
+        if say {
+            println!("The menu bar program is off already.");
+        }
         return Ok(());
     }
     if dry_run {
@@ -2918,17 +3310,37 @@ fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
             )
         })?;
     }
-    println!(
-        "The menu bar program is off: its icon is gone from the {MENU_BAR_PLACE}, and it does not start at login. \
-         To undo: devtab menubar on"
-    );
+    if say {
+        println!(
+            "The menu bar program is off: its icon is gone from the {MENU_BAR_PLACE}, and it does not start at \
+             login. To undo: devtab menubar on"
+        );
+    }
     Ok(())
 }
 
 /// `devtab menubar status`.
 fn menubar_status(layout: &Layout) {
+    if let Some(program) = menu_bar_program(layout) {
+        use devtab_companion_api::autostart::os;
+        println!(
+            "autostart    {} ({})",
+            os::read(layout, &program).words(),
+            os::place(layout)
+        );
+    }
     let path = layout.menu_bar_agent_plist();
     let there = path.is_file();
+    // Linux and Windows: the agent is an earlier install's, which `devtab menubar on` takes away.
+    #[cfg(not(target_os = "macos"))]
+    if !there && launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) != Some(true) {
+        menubar_status_rest(layout);
+        return;
+    }
+    #[cfg(not(target_os = "macos"))]
+    println!(
+        "earlier      an agent of an earlier install is left: `devtab menubar on` takes it away"
+    );
     println!(
         "agent file   {}",
         if there {
@@ -2946,6 +3358,11 @@ fn menubar_status(layout: &Layout) {
             None => format!("{SERVICE_TOOL} cannot be run"),
         }
     );
+    menubar_status_rest(layout);
+}
+
+/// The lines of `devtab menubar status` after the agent's.
+fn menubar_status_rest(layout: &Layout) {
     println!(
         "program      {}",
         menu_bar_program(layout).map_or_else(
@@ -2954,11 +3371,41 @@ fn menubar_status(layout: &Layout) {
         )
     );
     #[cfg(target_os = "linux")]
+    if let Some(missing) =
+        menu_bar_program(layout).and_then(|p| crate::install::menu_bar_missing_libraries(&p))
+    {
+        println!("libraries    {missing}");
+    }
+    #[cfg(windows)]
+    println!(
+        "icon         {}",
+        crate::windows::tray_place_words(menu_bar_running(layout))
+    );
+    #[cfg(target_os = "linux")]
     for line in linux_desktop_lines() {
         println!("{line}");
     }
     for line in menu_bar_shortcuts(layout) {
         println!("shortcut     {line}");
+    }
+    println!("tray icon    {}", menu_bar_tray_icon(layout));
+}
+
+/// The tray icon setting of the menu bar program's settings file, in words.
+fn menu_bar_tray_icon(layout: &Layout) -> String {
+    use devtab_companion_api::menubar::{MenuBarSettings, System, TrayIconStyle};
+    let Ok(settings) = MenuBarSettings::read(&layout.menu_bar_settings()) else {
+        return "Automatic, the default (the settings file cannot be read)".to_owned();
+    };
+    let chosen = settings.tray_icon;
+    match chosen.on(System::CURRENT) {
+        TrayIconStyle::Auto if chosen != TrayIconStyle::Auto => format!(
+            "Automatic ({} is not offered on {}; Settings chooses another)",
+            chosen.label(),
+            System::CURRENT.name()
+        ),
+        TrayIconStyle::Auto => "Automatic, the default (Settings › Tray icon)".to_owned(),
+        style => format!("{} (chosen in Settings)", style.label()),
     }
 }
 
@@ -2985,7 +3432,7 @@ fn linux_desktop_lines() -> Vec<String> {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
     let tray = match host.as_deref() {
-        Some("b true") => "a StatusNotifierItem host is running: the icon shows".to_owned(),
+        Some("b true") => "a StatusNotifierItem host is running: the icon can show".to_owned(),
         Some("b false") => "no StatusNotifierItem host on this desktop: the icon does not show (on GNOME, the \
                             AppIndicator extension shows it; the menu bar program runs without its icon)"
             .to_owned(),

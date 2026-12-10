@@ -41,6 +41,7 @@ pub mod model;
 pub mod picker;
 #[cfg(target_os = "windows")]
 pub mod startup;
+pub mod tray_look;
 #[cfg(target_os = "windows")]
 pub mod win32;
 pub mod worker;

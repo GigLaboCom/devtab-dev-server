@@ -18,6 +18,8 @@ pub const BROWSERS: &[(&str, &str)] = &[
     ("Brave", "BraveSoftware/Brave-Browser"),
     ("Microsoft Edge", "Microsoft Edge"),
 ];
+/// Browsers in a sandbox that cannot start a Native Messaging host (Linux: Snap, Flatpak): none here.
+pub const SANDBOXED_BROWSERS: &[(&str, &str)] = &[];
 /// The folder inside a browser's profile folder that holds host manifests.
 pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 /// The menu bar program inside its application bundle, relative to the folder of the companion's binaries (the

@@ -26,6 +26,19 @@ pub const BROWSERS: &[(&str, &str)] = &[
     ("Microsoft Edge", "microsoft-edge"),
     ("Vivaldi", "vivaldi"),
 ];
+/// Browsers in a sandbox (Snap, Flatpak) and the folder, relative to the home folder, that shows one is installed for
+/// this person. Their sandbox does not start a Native Messaging host outside it, so the companion cannot be
+/// registered with them: `devtab init` names the one it sees and says to install a browser's deb or rpm package.
+/// Ubuntu's own Firefox and Chromium are Snaps.
+pub const SANDBOXED_BROWSERS: &[(&str, &str)] = &[
+    ("Chromium (Snap)", "snap/chromium"),
+    ("Firefox (Snap)", "snap/firefox"),
+    ("Chromium (Flatpak)", ".var/app/org.chromium.Chromium"),
+    ("Google Chrome (Flatpak)", ".var/app/com.google.Chrome"),
+    ("Brave (Flatpak)", ".var/app/com.brave.Browser"),
+    ("Microsoft Edge (Flatpak)", ".var/app/com.microsoft.Edge"),
+    ("Firefox (Flatpak)", ".var/app/org.mozilla.firefox"),
+];
 /// The folder inside a browser's configuration folder that holds host manifests.
 pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 /// The menu bar program, relative to the folder of the companion's binaries: on Linux its icon is in the desktop's

@@ -273,8 +273,7 @@ pub struct EnvPathAddArgs {
 
 #[derive(Debug, Args)]
 pub struct EnvKeepArgs {
-    /// NAME to take from your login shell (every project), or NAME=VALUE with --project
-    #[arg(value_name = "NAME[=VALUE]")]
+    #[arg(value_name = "NAME[=VALUE]", help = h::ENV_KEEP_NAME)]
     pub name: String,
     /// Only for this project: its folder or its id from `devtab list`
     #[arg(long, value_name = "PATH|ID")]
@@ -687,6 +686,26 @@ pub enum MenubarCommand {
         long_about = h::MENUBAR_STATUS_LONG,
         after_long_help = h::MENUBAR_STATUS_AFTER
     )]
+    Status,
+    #[command(
+        about = h::MENUBAR_AUTOSTART_ABOUT,
+        long_about = h::MENUBAR_AUTOSTART_LONG,
+        after_long_help = h::MENUBAR_AUTOSTART_AFTER
+    )]
+    Autostart(MenubarAutostartArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct MenubarAutostartArgs {
+    /// on, off, or status (the default)
+    #[arg(value_enum)]
+    pub state: Option<AutostartState>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum AutostartState {
+    On,
+    Off,
     Status,
 }
 

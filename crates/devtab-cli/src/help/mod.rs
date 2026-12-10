@@ -67,6 +67,7 @@ Exit codes:
 pub const INIT_ABOUT: &str =
     "Set up the companion once: start its background agent and connect it to the browser";
 
+#[cfg(not(windows))]
 pub const INIT_LONG: &str = "\
 One-time setup after installing; every step can be run again, and running init again breaks nothing.
 
@@ -97,6 +98,47 @@ What changes on this machine:
                                                       project if you answered yes
 Your login shell runs once, in your home folder, to capture the environment; only PATH, LANG, LC_CTYPE and \
 GNUPGHOME are kept.
+
+No window asks you anything: the command itself is your consent.
+
+To undo: `devtab untrust <folder>` and `devtab remove` for what step 5 and 6 added; `devtab menubar off`; \
+`devtab install-host --remove`, then
+  launchctl bootout gui/$(id -u)/dev.devtab.companion
+  rm ~/Library/LaunchAgents/dev.devtab.companion.plist
+(packaging/uninstall-dev.sh does all of it for a development install).";
+
+#[cfg(windows)]
+pub const INIT_LONG: &str = "\
+One-time setup after installing; every step can be run again, and running init again breaks nothing.
+
+Steps:
+  1. Registers the launchd agent dev.devtab.companion (it starts devtabd now and at every login) and waits for it.
+     On Windows it is a task of the Task Scheduler, registered again when the one there is another build's. A
+     companion that was stopped is started, and the helpers `devtab integrate on` placed are copied again when they
+     are another build's (nothing is turned on). On macOS and Linux a companion that runs another build than the
+     installed devtabd (an update replaced it) is stopped and started again, so an update needs no `devtab stop`.
+  2. Puts the companion's icon in the menu bar (the same as `devtab menubar on`); --no-menubar skips it.
+  3. With --extension-id: registers the Native Messaging host for the extension in every browser found
+     (the same as `devtab install-host --dev --extension-id <id>`).
+  4. Captures the environment for git hooks from the environment Windows built at sign-in (the same as
+     `devtab env capture`; Windows has no login shell) and prints
+     the PATH folders it took and the git it found.
+  5. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The answer goes
+     through the same rules as `devtab trust`, and for a folder other than the current one you type its name to
+     confirm.
+  6. When run inside a git repository, offers to add it read-only (`devtab add`).
+  7. Prints the companion's state and what to do in the browser.
+With --yes, or without a terminal, steps 5 and 6 are skipped: nothing is asked.
+
+What changes on this machine:
+  ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl bootstrap`)
+  ~/Library/LaunchAgents/dev.devtab.menubar.plist     the menu bar program's agent, unless --no-menubar
+  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with --extension-id, one per browser
+  ~/Library/Application Support/DevTab.Dev/           the companion's state (created by devtabd); config.toml
+                                                      gets the captured environment, and the trusted folder and
+                                                      project if you answered yes
+The environment Windows built at sign-in is read once to capture it (or the shell SHELL names runs once, in your \
+home folder, when set); only PATH, LANG, LC_CTYPE and GNUPGHOME are kept.
 
 No window asks you anything: the command itself is your consent.
 
@@ -267,6 +309,7 @@ Exit codes: 0 done; 1 no such trusted folder; 4 the companion is not running.";
 pub const ENV_ABOUT: &str =
     "The environment git and its hooks run with: capture it, show it, add folders and variables";
 
+#[cfg(not(windows))]
 pub const ENV_LONG: &str = "\
 When the Projects page commits in a writable project, the companion runs your git, and git runs the repository's \
 hooks; hooks need your tools (node, npx, linters) on PATH. The companion takes PATH and a few named variables from \
@@ -283,6 +326,23 @@ What changes on this machine: `capture`, `path-add` and `keep` write config.toml
 
 To undo: capture again after changing your shell's startup files; `path-add --remove`, `keep --remove`.";
 
+#[cfg(windows)]
+pub const ENV_LONG: &str = "\
+When the Projects page commits in a writable project, the companion runs your git, and git runs the repository's \
+hooks; hooks need your tools (node, npx, linters) on PATH. The companion takes PATH and a few named variables from \
+the environment Windows built at sign-in (or the shell SHELL names, when set) once, when you say so, and keeps them; it never reads them in the background. Git and the \
+hooks get only: the captured PATH, LANG, LC_CTYPE and GNUPGHOME, the names you keep, HOME, USER, LOGNAME, SHELL, \
+TMPDIR, SSH_AUTH_SOCK, GIT_TERMINAL_PROMPT=0, GIT_EDITOR=:, GIT_PAGER=cat and SSH_ASKPASS_REQUIRE=never.
+
+  devtab env capture    capture now and keep PATH, LANG, LC_CTYPE, GNUPGHOME (and kept names)
+  devtab env show       print what was captured and added
+  devtab env path-add   put a folder in front of PATH, for every project or one
+  devtab env keep       keep a variable: a name from the capture, or NAME=VALUE for one project
+
+What changes on this machine: `capture`, `path-add` and `keep` write config.toml; `show` changes nothing.
+
+To undo: capture again after changing your environment; `path-add --remove`, `keep --remove`.";
+
 pub const ENV_AFTER: &str = "\
 Examples:
   $ devtab env capture
@@ -296,8 +356,27 @@ project other than the current folder's without a terminal to confirm on); 4 the
 pub const ENV_PATH_ADD_ABOUT: &str =
     "Put a folder in front of PATH for git and its hooks, in every project or one";
 
+#[cfg(not(windows))]
 pub const ENV_PATH_ADD_LONG: &str = "\
 For what your login shell's PATH does not give: a version manager that sets PATH only inside a project (nvm with an \
+.nvmrc, mise without shims), a tool installed somewhere of its own. The folder goes in front of the captured PATH \
+when git and the hooks run: with --project only for that project (its folder or id), otherwise for every project. \
+Project folders come first, then folders for every project, then the captured PATH.
+
+The folder must be an absolute path without `:`, `.` or `..`. A folder inside an added project is refused unless \
+you add --inside-project: hooks run in the project's root, and a PATH into the project runs programs from its own \
+files (anything the page wrote there too). Folders inside projects that come from the captured PATH are dropped.
+
+For a project other than the one of your current folder, you type the project's folder name on this terminal to \
+confirm; without a terminal it is refused.
+
+What changes on this machine: the folder in config.toml.
+
+To undo: the same command with --remove.";
+
+#[cfg(windows)]
+pub const ENV_PATH_ADD_LONG: &str = "\
+For what the captured PATH does not give: a version manager that sets PATH only inside a project (nvm with an \
 .nvmrc, mise without shims), a tool installed somewhere of its own. The folder goes in front of the captured PATH \
 when git and the hooks run: with --project only for that project (its folder or id), otherwise for every project. \
 Project folders come first, then folders for every project, then the captured PATH.
@@ -326,8 +405,20 @@ Examples:
 
 Exit codes: 0 done; 1 the folder is refused or no such project; 3 not confirmed; 4 the companion is not running.";
 
+#[cfg(not(windows))]
+pub const ENV_KEEP_NAME: &str = "NAME to take from your login shell (every project), or NAME=VALUE with --project";
+
+#[cfg(windows)]
+pub const ENV_KEEP_NAME: &str =
+    "NAME to take from the environment Windows built at sign-in (every project), or NAME=VALUE with --project";
+
+#[cfg(not(windows))]
 pub const ENV_KEEP_ABOUT: &str = "Keep a variable for git and its hooks: a name from your login shell, or NAME=VALUE for one project";
 
+#[cfg(windows)]
+pub const ENV_KEEP_ABOUT: &str = "Keep a variable for git and its hooks: a name from the captured environment, or NAME=VALUE for one project";
+
+#[cfg(not(windows))]
 pub const ENV_KEEP_LONG: &str = "\
 Without --project, NAME is taken from your login shell at every capture, besides PATH, LANG, LC_CTYPE and \
 GNUPGHOME (run `devtab env capture` afterwards to take its value now). With --project, NAME=VALUE is set for that \
@@ -347,6 +438,27 @@ What changes on this machine: the name (and value) in config.toml.
 
 To undo: the same command with --remove and the name only.";
 
+#[cfg(windows)]
+pub const ENV_KEEP_LONG: &str = "\
+Without --project, NAME is taken from the environment Windows built at sign-in (or the shell SHELL names, when set) at every capture, besides PATH, LANG, LC_CTYPE and \
+GNUPGHOME (run `devtab env capture` afterwards to take its value now). With --project, NAME=VALUE is set for that \
+project only — what direnv would set inside it (.envrc is never loaded by the companion).
+
+Refused, because they change what git runs, where git looks or what a program loads: every GIT_* name \
+(GIT_CONFIG_COUNT, GIT_DIR, GIT_SSH_COMMAND, …), DYLD_*, NODE_OPTIONS, BASH_ENV, ENV, PYTHONSTARTUP, PERL5OPT, \
+RUBYOPT, XDG_CONFIG_HOME, SSH_ASKPASS*. Refused because the companion sets them itself: HOME, USER, LOGNAME, SHELL, \
+TMPDIR, SSH_AUTH_SOCK, GIT_TERMINAL_PROMPT, GIT_EDITOR, GIT_PAGER, SSH_ASKPASS_REQUIRE; PATH is changed with \
+`devtab env path-add`.
+
+For a project other than the one of your current folder, you type the project's folder name on this terminal to \
+confirm; without a terminal it is refused. Values are kept in config.toml (0600) and shown by `devtab env show`: do \
+not keep secrets this way.
+
+What changes on this machine: the name (and value) in config.toml.
+
+To undo: the same command with --remove and the name only.";
+
+#[cfg(not(windows))]
 pub const ENV_KEEP_AFTER: &str = "\
 Examples:
   Take JAVA_HOME from your login shell for every project:
@@ -361,13 +473,49 @@ Examples:
 Exit codes: 0 done; 1 the name or value is refused or no such project; 3 not confirmed; 4 the companion is not \
 running.";
 
+#[cfg(windows)]
+pub const ENV_KEEP_AFTER: &str = "\
+Examples:
+  Take JAVA_HOME from the captured environment for every project:
+  $ devtab env keep JAVA_HOME && devtab env capture
+
+  Set a variable for the project you are in:
+  $ cd ~/code/app && devtab env keep --project . NODE_ENV=development
+
+  Forget it:
+  $ devtab env keep --project . --remove NODE_ENV
+
+Exit codes: 0 done; 1 the name or value is refused or no such project; 3 not confirmed; 4 the companion is not \
+running.";
+
+#[cfg(not(windows))]
 pub const ENV_CAPTURE_ABOUT: &str = "Capture PATH and named variables from your login shell now";
 
+#[cfg(windows)]
+pub const ENV_CAPTURE_ABOUT: &str =
+    "Capture PATH and named variables from the environment Windows built at sign-in now";
+
+#[cfg(not(windows))]
 pub const ENV_CAPTURE_LONG: &str = "\
 The supervisor runs your login shell (SHELL, or your account's shell) as `-ilc`, in your home folder — not here: \
 version managers read the current folder's settings — with stdin closed, and gives it 10 seconds. It keeps only \
 PATH (empty and relative entries dropped), LANG, LC_CTYPE and GNUPGHOME, and remembers the first git on that PATH. \
 Everything else your shell prints, tokens and keys included, is dropped at once: never stored, never logged.
+
+The page can ask for the same (\"capture again\"); that needs the companion's window, which this version does not \
+have.
+
+What changes on this machine: the captured values and their time in config.toml.
+
+To undo: capture again.";
+
+#[cfg(windows)]
+pub const ENV_CAPTURE_LONG: &str = "\
+Windows has no login shell: the supervisor takes the environment Windows gave the companion at sign-in, not \
+this terminal's. When SHELL names a shell, it runs that one instead as \
+`-ilc`, in your home folder, with stdin closed, and gives it 10 seconds. It keeps only \
+PATH (empty and relative entries dropped), LANG, LC_CTYPE and GNUPGHOME, and remembers the first git on that PATH. \
+Everything else it finds or a shell prints, tokens and keys included, is dropped at once: never stored, never logged.
 
 The page can ask for the same (\"capture again\"); that needs the companion's window, which this version does not \
 have.
@@ -384,9 +532,18 @@ Exit codes: 0 captured; 1 the shell did not finish or printed nothing; 4 the com
 
 pub const ENV_SHOW_ABOUT: &str = "Print the captured environment and what was added to it";
 
+#[cfg(not(windows))]
 pub const ENV_SHOW_LONG: &str = "\
 Prints when the environment was captured, the PATH folders in order, LANG, LC_CTYPE, GNUPGHOME and kept names if \
 set, the git found, the login shell the companion runs to capture, and the folders and variables added for every \
+project and for single projects.
+
+Changes nothing.";
+
+#[cfg(windows)]
+pub const ENV_SHOW_LONG: &str = "\
+Prints when the environment was captured, the PATH folders in order, LANG, LC_CTYPE, GNUPGHOME and kept names if \
+set, the git found, the shell the companion runs to capture (none: the environment Windows built at sign-in), and the folders and variables added for every \
 project and for single projects.
 
 Changes nothing.";
@@ -1227,7 +1384,9 @@ pub const START_ABOUT: &str = "Start the companion through launchd";
 pub const START_LONG: &str = "\
 Asks launchd to start the agent dev.devtab.companion (`launchctl kickstart`) and waits until it answers. The agent \
 must be registered first (`devtab init`). The extension starts the companion the same way when it is not running. \
-When the menu bar's icon is on (`devtab menubar on`) but gone after its Quit, it is started too.
+When the menu bar's icon is on (`devtab menubar on`) but gone after its Quit, it is started too. On Linux and \
+Windows that is whenever its autostart entry exists, even if the system's own switch turned the start at login off \
+(X-GNOME-Autostart-enabled=false, Task Manager's Startup apps); an entry deleted with Hidden=true counts as none.
 
 Changes nothing on disk.
 
@@ -1989,13 +2148,15 @@ the state folder (macOS: ~/Library/Application Support/DevTab.Dev/, Linux: ~/.lo
 %LOCALAPPDATA%\\DevTab.Dev\\), \
 which its Settings window writes; the companion does not read it.
 
-  devtab menubar on       put the icon in the menu bar, now and at every login (`devtab init` does it)
-  devtab menubar off      take it away
-  devtab menubar status   whether it is on
+  devtab menubar on          put the icon in the menu bar, now and at every login (`devtab init` does it)
+  devtab menubar off         take it away
+  devtab menubar status      whether it is on
+  devtab menubar autostart   whether it starts at login, as Settings' \"Start at login\" (on, off, status)
 
-What changes on this machine: the agent that starts it at login (`on` writes it, `off` removes it) — macOS: \
-~/Library/LaunchAgents/dev.devtab.menubar.plist; Linux: ~/.config/systemd/user/dev.devtab.menubar.service; Windows: \
-the task \\DevTab.Dev\\dev.devtab.menubar; menubar.toml when you change the shortcut in Settings.
+What changes on this machine: what starts it at login (`on` writes it, `off` removes it) — macOS: the launchd agent \
+~/Library/LaunchAgents/dev.devtab.menubar.plist; Linux: the autostart entry \
+~/.config/autostart/dev.devtab.menubar.desktop; Windows: the value dev.devtab.menubar of \
+HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run; menubar.toml when you change the shortcut in Settings.
 
 To undo: `devtab menubar off`; the shortcut: Settings → Use the default, or remove menubar.toml.";
 
@@ -2011,21 +2172,20 @@ pub const MENUBAR_ON_ABOUT: &str =
     "Put the companion's icon in the menu bar (or the tray), now and at every login";
 
 pub const MENUBAR_ON_LONG: &str = "\
-Writes the agent dev.devtab.menubar for the menu bar program (in the state folder's bin/, where the install put it; \
-on macOS inside DevTab.Dev Companion.app in bin/helpers.noindex/) and has the system's service manager start it now, \
-at every login, and again if it fails — not after its own Quit. When it is there already, it is started again, so \
-that a newly installed one takes over (on Windows its task is registered again first when the one there is another \
-build's, and the running program is asked to quit, its icon with it, before the task is ended). After its Quit it \
-is started again. On Windows a program of an older build, which knows neither the task's `--from-task` nor \
-`--quit`, gets no task: the command says so and fails. `devtab init` does this as its second step.
+Starts the menu bar program (in the state folder's bin/, where the install put it; on macOS inside DevTab.Dev \
+Companion.app in bin/helpers.noindex/) now and writes what starts it at every login, with `--autostart`. A running \
+one ends first, so that a newly installed one takes over; after its Quit it is started again. Start at login turned \
+off in the system (Windows' Startup apps, the desktop's startup applications, `devtab menubar autostart off`) stays \
+off. On Windows a program of an older build, which knows neither `--autostart` nor `--quit`, is not registered: \
+the command says so and fails. `devtab init` does this as its second step.
 
 What changes on this machine:
-  macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl bootstrap`)
-  Linux     ~/.config/systemd/user/dev.devtab.menubar.service, enabled (`systemctl --user enable --now`); it runs
-            with the graphical session (graphical-session.target)
-  Windows   the task \\DevTab.Dev\\dev.devtab.menubar of the Task Scheduler (`schtasks /create`), at sign-in and
-            every minute while the program is not running (not after its Quit, until the next sign-in); its
-            definition in the state folder's agent\\
+  macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl bootstrap`), which
+            also starts it again if it fails — not after its own Quit
+  Linux     ~/.config/autostart/dev.devtab.menubar.desktop (XDG Autostart): the desktop starts it once it is up;
+            the systemd user unit dev.devtab.menubar.service of an earlier install is disabled and removed
+  Windows   the value dev.devtab.menubar of HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run; the task
+            \\DevTab.Dev\\dev.devtab.menubar of an earlier install is deleted
   and logs/devtab-menubar.stderr.log in the state folder, the program's stderr (0600)
 
 To undo: `devtab menubar off`.";
@@ -2043,15 +2203,15 @@ desktop).";
 pub const MENUBAR_OFF_ABOUT: &str = "Take the companion's icon out of the menu bar (or the tray)";
 
 pub const MENUBAR_OFF_LONG: &str = "\
-Unloads the agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it does not start at \
-the next login: launchd's agent on macOS, the systemd user unit on Linux, the Task Scheduler's task on Windows (and \
-there the name its notifications came under). On Windows the program is asked to quit first (`devtab-menubar \
+Ends the menu bar program and removes what starts it at login, so that it does not start at the next login: \
+launchd's agent on macOS, the autostart entry on Linux, the Run value on Windows (and there the name its \
+notifications came under); an earlier install's systemd user unit or Task Scheduler's task goes too. On Windows the program is asked to quit first (`devtab-menubar \
 --quit`), so that its icon goes with it; the task is ended when it has not quit within 5 seconds. The companion itself keeps running; its notifications then wait unshown (`devtab journal` \
 lists them as browser.notify). Running `devtab init` again turns the icon back on unless you pass --no-menubar.
 
-What changes on this machine: the agent's file is removed (macOS: ~/Library/LaunchAgents/dev.devtab.menubar.plist; \
-Linux: ~/.config/systemd/user/dev.devtab.menubar.service; Windows: the task and its definition, and \
-HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar, with AppUserModelId itself when the program made it \
+What changes on this machine: macOS: ~/Library/LaunchAgents/dev.devtab.menubar.plist is removed; Linux: \
+~/.config/autostart/dev.devtab.menubar.desktop; Windows: the Run value dev.devtab.menubar and its StartupApproved \
+entry, and HKCU\\Software\\Classes\\AppUserModelId\\dev.devtab.menubar, with AppUserModelId itself when the program made it \
 and it is left empty).
 
 To undo: `devtab menubar on`.";
@@ -2069,7 +2229,8 @@ pub const MENUBAR_STATUS_ABOUT: &str =
     "Print whether the companion's icon is in the menu bar (or the tray)";
 
 pub const MENUBAR_STATUS_LONG: &str = "\
-Prints whether the agent file is there, whether the service manager has it (launchd: loaded; systemd: enabled; the \
+Prints whether it starts at login, as the system has it (`devtab menubar autostart`), whether the agent file is \
+there (Linux, Windows: an earlier install's), whether the service manager has it (launchd: loaded; systemd: enabled; the \
 Task Scheduler: registered), where the menu bar program is, and its shortcuts of Open File and New Scratch as \
 menubar.toml sets them (the default, none, or the keys). On Linux also whether the desktop shows the icon (a \
 StatusNotifierItem host on the session's bus: plain GNOME has none) and whether the session is Wayland, where a \
@@ -2081,6 +2242,31 @@ Examples:
   $ devtab menubar status
 
 Exit codes: 0 done.";
+
+pub const MENUBAR_AUTOSTART_ABOUT: &str =
+    "Whether the menu bar program starts at login (Settings' \"Start at login\"): on, off, status";
+
+pub const MENUBAR_AUTOSTART_LONG: &str = "\
+Shows or changes whether the system starts the menu bar program at login, as its Settings window's \"Start at \
+login\" does. The system's own entry is the truth, read here and at every start of the program; an entry for a \
+program that moved is written again at its next start. On is the default: `devtab init` turns it on.
+
+  macOS     the launchd agent dev.devtab.menubar stays; off is launchd's own switch (`launchctl disable \
+gui/<uid>/dev.devtab.menubar`), on clears it. Needs the agent: `devtab menubar on`
+  Linux     ~/.config/autostart/dev.devtab.menubar.desktop (or under $XDG_CONFIG_HOME); turned off by the desktop \
+(Hidden=true, X-GNOME-Autostart-enabled=false) it counts as off, and on writes it again
+  Windows   the value dev.devtab.menubar of HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run; turned off in \
+Task Manager or Settings → Apps → Startup it counts as off, and on clears that
+
+Changes nothing of the program now running. To undo: the other one of on and off.";
+
+pub const MENUBAR_AUTOSTART_AFTER: &str = "\
+Examples:
+  $ devtab menubar autostart
+  $ devtab menubar autostart off
+  $ devtab menubar autostart on
+
+Exit codes: 0 done; 1 the program is not installed, or the system's entry could not be written; 2 wrong usage.";
 
 pub const INTEGRATE_ABOUT: &str = "How the companion meets your system: Finder's Open With, links devtab://, and what happens when no DevTab.Dev page is open";
 

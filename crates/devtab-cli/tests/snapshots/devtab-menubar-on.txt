@@ -1,23 +1,22 @@
-Writes the agent dev.devtab.menubar for the menu bar program (in the state folder's bin/, where the
-install put it; on macOS inside DevTab.Dev Companion.app in bin/helpers.noindex/) and has the
-system's service manager start it now, at every login, and again if it fails — not after its own
-Quit. When it is there already, it is started again, so that a newly installed one takes over (on
-Windows its task is registered again first when the one there is another build's, and the running
-program is asked to quit, its icon with it, before the task is ended). After its Quit it is started
-again. On Windows a program of an older build, which knows neither the task's `--from-task` nor
-`--quit`, gets no task: the command says so and fails. `devtab init` does this as its second step.
+Starts the menu bar program (in the state folder's bin/, where the install put it; on macOS inside
+DevTab.Dev Companion.app in bin/helpers.noindex/) now and writes what starts it at every login, with
+`--autostart`. A running one ends first, so that a newly installed one takes over; after its Quit it
+is started again. Start at login turned off in the system (Windows' Startup apps, the desktop's
+startup applications, `devtab menubar autostart off`) stays off. On Windows a program of an older
+build, which knows neither `--autostart` nor `--quit`, is not registered: the command says so and
+fails. `devtab init` does this as its second step.
 
 What changes on this machine:
   macOS     ~/Library/LaunchAgents/dev.devtab.menubar.plist, loaded into launchd (`launchctl
-  bootstrap`)
-  Linux     ~/.config/systemd/user/dev.devtab.menubar.service, enabled (`systemctl --user enable
-  --now`); it runs
-            with the graphical session (graphical-session.target)
-  Windows   the task \DevTab.Dev\dev.devtab.menubar of the Task Scheduler (`schtasks /create`), at
-  sign-in and
-            every minute while the program is not running (not after its Quit, until the next
-            sign-in); its
-            definition in the state folder's agent\
+  bootstrap`), which
+            also starts it again if it fails — not after its own Quit
+  Linux     ~/.config/autostart/dev.devtab.menubar.desktop (XDG Autostart): the desktop starts it
+  once it is up;
+            the systemd user unit dev.devtab.menubar.service of an earlier install is disabled and
+            removed
+  Windows   the value dev.devtab.menubar of HKCU\Software\Microsoft\Windows\CurrentVersion\Run; the
+  task
+            \DevTab.Dev\dev.devtab.menubar of an earlier install is deleted
   and logs/devtab-menubar.stderr.log in the state folder, the program's stderr (0600)
 
 To undo: `devtab menubar off`.

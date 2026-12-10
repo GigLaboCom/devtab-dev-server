@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Windows: a release also has the Windows preview, `devtab-<version>-windows-x86_64.zip` (not signed yet); the
+  release notes and the README in the archives say so.
+- Changed: `devtab init --extension-id STORE_EXTENSION_ID_PENDING` (the documentation's text until the store gives
+  the extension its id) says what it stands for and to run `devtab init` without `--extension-id`.
+- Changed (Linux): `devtab menubar on` (and `init`) refuses to register the tray program when the system lacks a
+  library it needs (`ldd`), naming the package (`libxkbcommon-x11-0` on Ubuntu); `devtab menubar status` and
+  `devtab doctor` name it too; the tray program's unit stops after five failed starts a minute.
+- Changed (Linux): when no browser is found, `devtab init` names a Snap or Flatpak browser it sees (Ubuntu's own
+  Chromium and Firefox), which cannot start the companion, and says to install a deb or rpm browser and run
+  `devtab init` again.
+- Changed (Windows): `devtab env capture` and `init` take the environment for git hooks from the one Windows gave the
+  companion at login (the person's and the system's variables) instead of failing for want of a login shell.
+- Changed (Windows): `devtab menubar on` and `status` say that Windows may put the icon among the hidden icons, and
+  when a policy (`NoTrayItemsDisplay`) hides the whole notification area.
+
 ## 0.1.0
 
 The first release: macOS (Apple silicon and Intel) and Linux (x86_64 and arm64).

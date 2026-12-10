@@ -5,7 +5,7 @@
 //! |---|---|---|---|
 //! | the application | GPUI's, without a Dock icon (the `Accessory` policy) | GPUI's, on X11 or Wayland | GPUI's |
 //! | its name to the system | the bundle's | "DevTab.Dev" in its notifications | the `AppUserModelID` `dev.devtab.menubar`, "DevTab.Dev" |
-//! | the status item's image | the template, dimmed by the system | colour icons, swapped | colour icons at the notification area's size, swapped |
+//! | the status item's image (`tray_look`) | the template, dimmed by the system; or the colour icon | a white or black silhouette (GNOME, else the portal's colour scheme) or the colour icon, swapped | a white or black silhouette by the taskbar's theme (`SystemUsesLightTheme`) or the colour icon, at the notification area's size, swapped |
 //! | notifications | `UNUserNotificationCenter`, inside the bundle only | freedesktop notifications (GPUI) | toasts (GPUI) |
 //! | the about window | the standard panel | the program's own window (`about.rs`) | the same |
 //! | the logs folder | Finder | the file manager (GPUI: `xdg-open`) | Explorer (GPUI) |

@@ -134,6 +134,15 @@ unsafe extern "system" {
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
+    fn RegGetValueW(
+        key: isize,
+        sub_key: *const u16,
+        value: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut c_void,
+        size: *mut u32,
+    ) -> i32;
     fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
     fn GetTokenInformation(
         token: *mut c_void,
@@ -363,14 +372,44 @@ pub fn small_icon_side() -> u32 {
     u32::try_from(side).unwrap_or(0)
 }
 
+/// `HKEY_CURRENT_USER` and `RRF_RT_REG_DWORD`.
+const HKEY_CURRENT_USER: isize = -0x7FFF_FFFF; // (HKEY)(ULONG_PTR)(LONG)0x80000001
+const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+
+/// `SystemUsesLightTheme` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`: the theme of
+/// the taskbar and its notification area ("Windows mode" in Settings › Personalization › Colors), not the apps'.
+/// `None` when the value is missing (Windows 10 before 1903: a dark taskbar) or cannot be read.
+pub fn system_uses_light_theme() -> Option<u32> {
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let value = wide("SystemUsesLightTheme");
+    let mut data: u32 = 0;
+    let mut size = u32::try_from(std::mem::size_of::<u32>()).unwrap_or(4);
+    // SAFETY: the strings are NUL-terminated and live through the call; `data` is a DWORD and `size` says so.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            std::ptr::from_mut(&mut data).cast(),
+            &raw mut size,
+        )
+    };
+    (status == 0).then_some(data)
+}
+
 /// Gives the program a place for what it writes on stderr. Started from a terminal, that terminal's console (`true`):
 /// a program of the Windows subsystem gets none by itself. Started by the Task Scheduler at sign-in, with no console
 /// to attach to, the file `log` (appended to, in the private state folder): what launchd's `StandardErrorPath` and
 /// systemd's `StandardError=append:` do on the other systems. The standard library looks up the handle at every
 /// write, so this holds for every `eprintln!` after it.
-pub fn stderr_to_console_or(log: Option<&Path>) -> bool {
+///
+/// `attach` false (a start by `devtab` or at sign-in): straight to the log, never the parent's console, whose window
+/// closing would end this program.
+pub fn stderr_to_console_or(attach: bool, log: Option<&Path>) -> bool {
     // SAFETY: a plain call with a constant; it fails when the parent has no console.
-    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0 {
+    if attach && unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0 {
         return true;
     }
     let Some(log) = log else {

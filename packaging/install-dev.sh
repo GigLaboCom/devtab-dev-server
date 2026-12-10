@@ -29,7 +29,8 @@
 # On Linux the state folder is ~/.local/share/devtab, the helpers are bin/helpers/dev.devtab.open and
 # bin/helpers/dev.devtab.link (each a folder with its desktop entry, the helper and its icon; nothing reads them
 # there before `devtab integrate on`), and the menu bar program is bin/devtab-menubar (its tray icon, started by its
-# systemd user unit after `devtab menubar on`). `devtab init` writes the systemd user units.
+# autostart entry ~/.config/autostart/dev.devtab.menubar.desktop after `devtab menubar on`). `devtab init` writes
+# the companion's systemd user unit.
 # Undo: packaging/uninstall-dev.sh
 
 set -euo pipefail
@@ -151,18 +152,22 @@ start_companion() {
       ;;
   esac
 }
-# Linux: whether the tray program runs under its unit (`devtab menubar on` wrote it). One that its Quit ended does not.
+# Linux: whether the tray program runs and starts at login (`devtab menubar on` wrote its autostart entry, or the
+# systemd user unit of an earlier install). One that its Quit ended does not.
 # macOS: step 2 of `devtab init` starts the menu bar program again.
 menubar_runs() {
   case "$system" in
     linux)
       [[ $menubar -eq 1 && -n "$(program_pid devtab-menubar)" ]] &&
-        [[ -f "$HOME/.config/systemd/user/dev.devtab.menubar.service" ]]
+        [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/dev.devtab.menubar.desktop" ||
+          -f "$HOME/.config/autostart/dev.devtab.menubar.desktop" ||
+          -f "$HOME/.config/systemd/user/dev.devtab.menubar.service" ]]
       ;;
     *) return 1 ;;
   esac
 }
-# Linux: the tray program takes the new build: `devtab menubar on` restarts its unit.
+# Linux: the tray program takes the new build: `devtab menubar on` ends it and starts the new one (and moves an
+# earlier install's unit to the autostart entry).
 restart_menubar() {
   case "$system" in
     linux)

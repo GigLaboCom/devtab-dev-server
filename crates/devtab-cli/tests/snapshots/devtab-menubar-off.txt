@@ -1,16 +1,15 @@
-Unloads the agent dev.devtab.menubar (the menu bar program ends) and removes its file, so that it
-does not start at the next login: launchd's agent on macOS, the systemd user unit on Linux, the Task
-Scheduler's task on Windows (and there the name its notifications came under). On Windows the
-program is asked to quit first (`devtab-menubar --quit`), so that its icon goes with it; the task is
-ended when it has not quit within 5 seconds. The companion itself keeps running; its notifications
-then wait unshown (`devtab journal` lists them as browser.notify). Running `devtab init` again turns
-the icon back on unless you pass --no-menubar.
+Ends the menu bar program and removes what starts it at login, so that it does not start at the next
+login: launchd's agent on macOS, the autostart entry on Linux, the Run value on Windows (and there
+the name its notifications came under); an earlier install's systemd user unit or Task Scheduler's
+task goes too. On Windows the program is asked to quit first (`devtab-menubar --quit`), so that its
+icon goes with it; the task is ended when it has not quit within 5 seconds. The companion itself
+keeps running; its notifications then wait unshown (`devtab journal` lists them as browser.notify).
+Running `devtab init` again turns the icon back on unless you pass --no-menubar.
 
-What changes on this machine: the agent's file is removed (macOS:
-~/Library/LaunchAgents/dev.devtab.menubar.plist; Linux:
-~/.config/systemd/user/dev.devtab.menubar.service; Windows: the task and its definition, and
-HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar, with AppUserModelId itself when the program
-made it and it is left empty).
+What changes on this machine: macOS: ~/Library/LaunchAgents/dev.devtab.menubar.plist is removed;
+Linux: ~/.config/autostart/dev.devtab.menubar.desktop; Windows: the Run value dev.devtab.menubar and
+its StartupApproved entry, and HKCU\Software\Classes\AppUserModelId\dev.devtab.menubar, with
+AppUserModelId itself when the program made it and it is left empty).
 
 To undo: `devtab menubar on`.
 

@@ -2,8 +2,8 @@
 #
 # Removes a development install: takes DevTab.Dev out of Finder's Open With and stops links devtab://
 # (`devtab integrate off all`), takes the icon out of the menu bar (`devtab menubar off`), stops the companion,
-# removes the browser host manifests, unloads and removes the launchd agents (Linux: the systemd user units), the
-# binaries and the devtab link. The state — projects, the server's local history, the journal and logs — stays unless
+# removes the browser host manifests, unloads and removes the launchd agents (Linux: the systemd user units, and the
+# tray's autostart entry ~/.config/autostart/dev.devtab.menubar.desktop), the binaries and the devtab link. The state — projects, the server's local history, the journal and logs — stays unless
 # --purge.
 #
 #   packaging/uninstall-dev.sh [--purge] [--dry-run]
@@ -28,6 +28,8 @@ case "$(uname -s)" in
     state="$HOME/.local/share/devtab"
     unit="$HOME/.config/systemd/user/dev.devtab.companion.service"
     menubar_unit="$HOME/.config/systemd/user/dev.devtab.menubar.service"
+    menubar_desktop="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/dev.devtab.menubar.desktop"
+    [[ "${XDG_CONFIG_HOME:-}" == /* ]] || menubar_desktop="$HOME/.config/autostart/dev.devtab.menubar.desktop"
     ;;
   *) system=macos; state="$HOME/Library/Application Support/DevTab.Dev" ;;
 esac
@@ -45,8 +47,13 @@ if [[ -x "$bin/devtab" ]]; then
   run "$bin/devtab" stop || true
   run "$bin/devtab" install-host --remove || true
 fi
-# Also without devtab (an older install, a half-removed one): on Linux the menu bar's unit, then the companion's.
+# Also without devtab (an older install, a half-removed one): on Linux the menu bar's autostart entry and running
+# program, the unit of an earlier install, then the companion's unit.
 if [[ $system == linux ]]; then
+  [[ -f "$menubar_desktop" ]] && run rm -f "$menubar_desktop"
+  if pgrep -x -u "$(id -u)" devtab-menubar >/dev/null 2>&1; then
+    run pkill -x -u "$(id -u)" devtab-menubar || true
+  fi
   for name in dev.devtab.menubar dev.devtab.companion; do
     if systemctl --user is-enabled --quiet "$name.service" 2>/dev/null; then
       run systemctl --user disable --now "$name.service" || true
@@ -62,6 +69,10 @@ elif launchctl print "$menubar_label" >/dev/null 2>&1; then
 fi
 if [[ $system == macos ]]; then
   [[ -f "$menubar_plist" ]] && run rm -f "$menubar_plist"
+  # Start at login turned off (`launchctl disable`) is kept by launchd past the agent: cleared.
+  if launchctl print-disabled "gui/$(id -u)" 2>/dev/null | grep -q '"dev.devtab.menubar" => \(disabled\|true\)'; then
+    run launchctl enable "$menubar_label" || true
+  fi
   if launchctl print "$label" >/dev/null 2>&1; then
     run launchctl bootout "$label" || true
   fi

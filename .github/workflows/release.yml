@@ -212,6 +212,13 @@ jobs:
             $0 ~ "^## " { if (on) exit; if ($2 == v) { on = 1; next } }
             on { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ls "dist/devtab-$version-windows-x86_64.zip" >/dev/null 2>&1; then
+            {
+              echo
+              echo "Windows (x86_64): a preview, \`devtab-$version-windows-x86_64.zip\`. It is not signed yet, so check it" \
+                "against SHA256SUMS; the steps are in docs/guide/install.md."
+            } >> "$RUNNER_TEMP/notes.md"
+          fi
           {
             echo
             echo "Verify a download: \`sha256sum --check --ignore-missing SHA256SUMS\` (macOS: \`shasum -a 256 -c\`)."

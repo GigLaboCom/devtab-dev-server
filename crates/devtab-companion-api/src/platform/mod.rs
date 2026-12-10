@@ -28,8 +28,9 @@ use windows as imp;
 pub use imp::{
     AGENT_DIR_IN_HOME, AGENT_KIND, BROWSER_PROFILES_IN_HOME, BROWSERS, DATA_CLOSED_BY,
     FILE_MANAGER, MENU_BAR_IN_BIN, MENU_BAR_PLACE, NATIVE_HOSTS_DIR, OPEN_WITH_MENU,
-    SERVICE_MANAGER, SERVICE_MANAGER_NAME, SERVICE_TOOL, STATE_IN_HOME, SYSTEM_GUARDED,
-    SYSTEM_GUARDED_IN_HOME, agent_file_name, browser_bundle_id, reload_commands, service_commands,
+    SANDBOXED_BROWSERS, SERVICE_MANAGER, SERVICE_MANAGER_NAME, SERVICE_TOOL, STATE_IN_HOME,
+    SYSTEM_GUARDED, SYSTEM_GUARDED_IN_HOME, agent_file_name, browser_bundle_id, reload_commands,
+    service_commands,
 };
 
 #[cfg(unix)]

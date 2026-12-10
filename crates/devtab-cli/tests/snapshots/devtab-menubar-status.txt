@@ -1,9 +1,11 @@
-Prints whether the agent file is there, whether the service manager has it (launchd: loaded;
-systemd: enabled; the Task Scheduler: registered), where the menu bar program is, and its shortcuts
-of Open File and New Scratch as menubar.toml sets them (the default, none, or the keys). On Linux
-also whether the desktop shows the icon (a StatusNotifierItem host on the session's bus: plain GNOME
-has none) and whether the session is Wayland, where a program gets no system-wide shortcut. Whether
-the system registered a shortcut only the program knows: its Settings window says. Changes nothing.
+Prints whether it starts at login, as the system has it (`devtab menubar autostart`), whether the
+agent file is there (Linux, Windows: an earlier install's), whether the service manager has it
+(launchd: loaded; systemd: enabled; the Task Scheduler: registered), where the menu bar program is,
+and its shortcuts of Open File and New Scratch as menubar.toml sets them (the default, none, or the
+keys). On Linux also whether the desktop shows the icon (a StatusNotifierItem host on the session's
+bus: plain GNOME has none) and whether the session is Wayland, where a program gets no system-wide
+shortcut. Whether the system registered a shortcut only the program knows: its Settings window says.
+Changes nothing.
 
 Usage: devtab menubar status
 
