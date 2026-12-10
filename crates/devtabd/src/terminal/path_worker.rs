@@ -16,6 +16,8 @@
 //! - **It is nobody else's trouble.** A thread whose question ran out of time is left to itself, and so is one that is on
 //!   a network drive when its session asks the next question: that one gets a new thread. No question is refused a thread
 //!   because others are stuck, and one about a drive of this computer is refused nothing.
+//! - **No answer is not "no such file".** After a while Windows takes the server for gone and says so at once, as one kind
+//!   of "not found": such an error is noted ([`note`]), and what was not found may be there ([`unanswered`]).
 
 use crate::clock::Clock;
 use crate::state::lock;
@@ -24,6 +26,7 @@ use crate::terminal::find_path::{DirSource, Entry, Kind, Listing, Volume};
 use crate::terminal::local_path::Resolver;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -69,6 +72,8 @@ struct Question {
     patient: bool,
     /// It came to a place that takes no more: its answer tells nothing.
     blocked: AtomicBool,
+    /// The disk gave no answer about some name ([`no_answer`]).
+    unanswered: AtomicBool,
 }
 
 /// Where on the disk a question is.
@@ -261,6 +266,68 @@ pub fn may_touch(path: &Path) -> bool {
         }
         may
     })
+}
+
+/// What the disk said, `None` for an error ([`note`]).
+pub fn heard<T>(said: io::Result<T>) -> Option<T> {
+    said.inspect_err(note).ok()
+}
+
+/// Keeps for [`unanswered`] that an error of the disk is no answer.
+pub fn note(error: &io::Error) {
+    if no_answer(error.kind(), error.raw_os_error(), cfg!(windows)) {
+        ASKED.with_borrow(|asked| {
+            if let Some((question, _)) = asked {
+                question.unanswered.store(true, Ordering::SeqCst);
+            }
+        });
+    }
+}
+
+/// Whether the disk gave this thread's question no answer about some name: what it did not find may be there.
+pub fn unanswered() -> bool {
+    ASKED.with_borrow(|asked| {
+        asked
+            .as_ref()
+            .is_some_and(|(question, _)| question.unanswered.load(Ordering::SeqCst))
+    })
+}
+
+/// Whether an error of the disk (its kind, the system's code) tells nothing about the file: whoever holds it, another
+/// computer, could not be asked. Windows has many codes for it, some of which Rust takes for "not found" (53 and 67).
+fn no_answer(kind: ErrorKind, code: Option<i32>, windows: bool) -> bool {
+    matches!(
+        kind,
+        ErrorKind::ConnectionAborted
+            | ErrorKind::ConnectionRefused
+            | ErrorKind::ConnectionReset
+            | ErrorKind::HostUnreachable
+            | ErrorKind::NetworkDown
+            | ErrorKind::NetworkUnreachable
+            | ErrorKind::NotConnected
+            | ErrorKind::StaleNetworkFileHandle
+            | ErrorKind::TimedOut
+    ) || (windows
+        && matches!(
+            code,
+            Some(
+                51
+                | 53..=55
+                | 57..=59
+                | 64
+                | 67
+                | 121
+                | 240
+                | 1203
+                | 1222
+                | 1225
+                | 1231..=1233
+                | 1236
+                | 1256
+                | 1460
+                | 2250,
+            )
+        ))
 }
 
 fn comparable(path: &Path) -> PathBuf {
@@ -633,7 +700,7 @@ impl FsSource {
 
 impl DirSource for FsSource {
     fn stat(&mut self, path: &Path) -> Option<Kind> {
-        let meta = std::fs::metadata(self.local.resolve(path)?).ok()?;
+        let meta = heard(std::fs::metadata(self.local.resolve(path)?))?;
         Some(if meta.is_file() {
             Kind::File
         } else if meta.is_dir() {
@@ -644,7 +711,8 @@ impl DirSource for FsSource {
     }
 
     fn list(&mut self, dir: &Path, cap: usize) -> Listing {
-        let Some(Ok(read)) = self.local.resolve(dir).map(std::fs::read_dir) else {
+        let folder = self.local.resolve(dir);
+        let Some(read) = folder.and_then(|folder| heard(std::fs::read_dir(folder))) else {
             return Listing::Unreadable;
         };
         let mut entries = Vec::new();
@@ -939,6 +1007,46 @@ mod tests {
         assert_eq!(first.give_up(), Late::Time);
         a.send(()).unwrap();
         assert_eq!(gone.recv(), Ok(false));
+    }
+
+    #[test]
+    fn what_no_answer_is() {
+        // The codes of a server that is gone, with the kind Rust gives them there.
+        for (kind, code) in [
+            (ErrorKind::NotFound, 53),
+            (ErrorKind::NotFound, 67),
+            (ErrorKind::TimedOut, 121),
+            (ErrorKind::Other, 64),
+        ] {
+            assert!(no_answer(kind, Some(code), true), "{code}");
+        }
+        for (kind, code) in [
+            (ErrorKind::NotFound, 2),
+            (ErrorKind::NotFound, 3),
+            (ErrorKind::PermissionDenied, 5),
+        ] {
+            assert!(!no_answer(kind, Some(code), true), "{code}");
+        }
+        // Another system's numbers mean something else.
+        assert!(!no_answer(ErrorKind::Other, Some(53), false));
+        assert!(no_answer(ErrorKind::TimedOut, Some(110), false));
+    }
+
+    #[test]
+    fn no_answer_is_noted_for_the_question_it_was_given_to() {
+        let workers = pool();
+        let clock = ManualClock::at(0);
+        let ask = |said: ErrorKind| {
+            workers.ask("t_a", &clock, 1000, move || {
+                heard::<()>(Err(said.into()));
+                // The next name is there; the one before may be.
+                heard(Ok(()));
+                unanswered()
+            })
+        };
+        assert_eq!(ask(ErrorKind::HostUnreachable), Ok(true));
+        assert_eq!(ask(ErrorKind::NotFound), Ok(false));
+        assert!(!unanswered(), "no question");
     }
 
     #[test]

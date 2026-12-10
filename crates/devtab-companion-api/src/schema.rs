@@ -1977,8 +1977,8 @@ fn terminal_kept_told_and_opened(s: &mut String) {
          `limits.maxTerminalAddressChars` characters without a space or a control character (every other scheme: \
          `invalid-params` with `field: url`), in the system's default browser (`browser-unavailable`); the companion \
          never fetches it. The openings of both methods count together against `limits.opensPerTenSeconds`, apart from \
-         a person's openings and the links' (`rate-limited`). A disk that does not answer in time, or is still busy \
-         with an earlier question (a mapped drive whose server is gone), is `rate-limited` too, for \
+         a person's openings and the links' (`rate-limited`). A disk that does not answer (a mapped drive whose \
+         server is gone), or not in time, or is still busy with an earlier question, is `rate-limited` too, for \
          `terminal.resolvePath`, `terminal.openPath` and `terminal.readImage` alike — never `not-found`, for it is not \
          known; nothing opens, then or later. The journal records each opening with what it did, \
          whether it was a file or a folder and whether it was in a project, and an address's scheme — never a path, an \

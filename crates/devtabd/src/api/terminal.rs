@@ -22,7 +22,7 @@ use crate::terminal::image::{self, ImageKind, Sniffed};
 use crate::terminal::images;
 use crate::terminal::local_path::allowed;
 use crate::terminal::notice::{self, NoticeEvent};
-use crate::terminal::path_worker::{Busy, FsSource, Late};
+use crate::terminal::path_worker::{self, Busy, FsSource, Late};
 use crate::terminal::paths as links;
 use crate::terminal::pty::PtyStage;
 use crate::terminal::shell::Background;
@@ -713,9 +713,16 @@ fn locate<T: Send + 'static>(
             let path =
                 spaced.then(|| walk_whole(&job_sup, &chars, kind, folder.as_deref(), &home))??;
             on_disk(&job_sup, &path, parsed.line, parsed.column)
-        })?;
+        });
+        let Some(found) = found else {
+            return if path_worker::unanswered() {
+                Err(Late::Time)
+            } else {
+                Ok(Err(TerminalPathMissingReason::Missing))
+            };
+        };
         let more = also(&job_sup, &found);
-        Some((found, more))
+        Ok(Ok((found, more)))
     };
     let alive = |session: &str| sup.terminals.line_of(session).is_some();
     let answer = match patience {
@@ -731,7 +738,7 @@ fn locate<T: Send + 'static>(
             sup.click_workers.ask(session, &*sup.clock, CLICK_MS, job)
         }
     };
-    Ok(answer.map(|found| found.ok_or(TerminalPathMissingReason::Missing)))
+    Ok(answer.flatten())
 }
 
 /// It could not be told, and may be asked again.
@@ -746,6 +753,22 @@ fn too_late(late: Late) -> ErrorBody {
         Late::Busy => disk_busy("the disk is busy; try again"),
         Late::Time => disk_busy("the disk did not answer in time; try again"),
     }
+}
+
+/// On the question's thread: its answer, but for a "no such file" that only says that the disk did not answer.
+fn known<T>(answer: Result<T, ErrorBody>) -> Result<T, ErrorBody> {
+    answer.map_err(|e| {
+        if e.code == ErrorCode::NotFound && path_worker::unanswered() {
+            too_late(Late::Time)
+        } else {
+            e
+        }
+    })
+}
+
+/// Why a file could not be read is not told by its reader: the disk is asked about it once more.
+fn ask_why(path: &Path) {
+    let _ = path_worker::heard(std::fs::symlink_metadata(path));
 }
 
 /// The path `chars` spells as a whole, walked as `terminal.findPath` does.
@@ -785,14 +808,15 @@ fn on_disk(
 ) -> Option<Located> {
     let given = allowed(given)?;
     let there = sup.local_paths().resolve(&given)?;
-    let canonical = devtab_companion_api::platform::canonicalize(there).ok()?;
-    let kind = match std::fs::symlink_metadata(&canonical) {
-        // A name written with a slash after it is a folder's.
-        Ok(m) if m.is_file() && !given.as_os_str().as_encoded_bytes().ends_with(b"/") => {
-            TerminalPathKind::File
-        }
-        Ok(m) if m.is_dir() => TerminalPathKind::Folder,
-        _ => return None,
+    let canonical = path_worker::heard(devtab_companion_api::platform::canonicalize(there))?;
+    let meta = path_worker::heard(std::fs::symlink_metadata(&canonical))?;
+    // A name written with a slash after it is a folder's.
+    let kind = if meta.is_file() && !given.as_os_str().as_encoded_bytes().ends_with(b"/") {
+        TerminalPathKind::File
+    } else if meta.is_dir() {
+        TerminalPathKind::Folder
+    } else {
+        return None;
     };
     let place = project_place(sup, &canonical);
     Some(Located {
@@ -907,6 +931,14 @@ fn walk(sup: &Supervisor, ask: &Ask<'_>) -> Walked {
             reason,
         })
     };
+    // `too-slow` may be asked again, `missing` the page keeps.
+    let not_found = || {
+        missing(if path_worker::unanswered() {
+            TerminalFindPathMissingReason::TooSlow
+        } else {
+            TerminalFindPathMissingReason::Missing
+        })
+    };
     let answer = match outcome {
         Outcome::Found(hit) => match on_disk(sup, &hit.path, hit.line, hit.column) {
             Some(found) => TerminalPathFoundIn::Found(TerminalPathSpan {
@@ -925,9 +957,9 @@ fn walk(sup: &Supervisor, ask: &Ask<'_>) -> Walked {
                     ViewKind::Percent => TerminalPathView::Percent,
                 },
             }),
-            None => missing(TerminalFindPathMissingReason::Missing),
+            None => not_found(),
         },
-        Outcome::Missing => missing(TerminalFindPathMissingReason::Missing),
+        Outcome::Missing => not_found(),
         Outcome::NoDirectory => missing(TerminalFindPathMissingReason::NoDirectory),
         Outcome::TooSlow => missing(TerminalFindPathMissingReason::TooSlow),
     };
@@ -1169,7 +1201,10 @@ fn look_into(sup: &Supervisor, found: &Located) -> Seen {
     match sniff_head(path) {
         Sniffed::Image(_) => Seen::Image(std::fs::symlink_metadata(path).ok().map(|m| m.len())),
         Sniffed::Unsupported(format) => Seen::Unsupported(format),
-        Sniffed::Other => Seen::Other(found.place.is_none().then(|| outside_text(sup, path))),
+        Sniffed::Other => {
+            let outside = found.place.is_none();
+            Seen::Other(outside.then(|| known(outside_text(sup, path))))
+        }
     }
 }
 
@@ -1182,10 +1217,12 @@ fn outside_text(sup: &Supervisor, path: &Path) -> Result<(u64, u64), ErrorBody> 
     )
     .map_err(|e| match e.code {
         ErrorCode::TooLarge | ErrorCode::Binary => e,
-        _ => no_such_path(),
+        _ => {
+            ask_why(path);
+            no_such_path()
+        }
     })?;
-    let meta = std::fs::symlink_metadata(path)
-        .ok()
+    let meta = path_worker::heard(std::fs::symlink_metadata(path))
         .filter(|m| m.file_type().is_file())
         .ok_or_else(no_such_path)?;
     Ok(crate::sys::file_id(path, &meta))
@@ -1431,7 +1468,7 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let read = sup
         .image_workers
         .ask(&p.image, &*sup.clock, IMAGE_MS, move || {
-            image_now(&job_sup, &open.canonical, &open.given)
+            known(image_now(&job_sup, &open.canonical, &open.given))
         });
     sup.image_workers.let_go();
     let image = read.map_err(too_late)??;
@@ -1445,7 +1482,7 @@ fn image_now(sup: &Supervisor, opened: &Path, given: &Path) -> Result<TerminalIm
     let canonical = sup
         .local_paths()
         .resolve(given)
-        .and_then(|there| devtab_companion_api::platform::canonicalize(there).ok())
+        .and_then(|there| path_worker::heard(devtab_companion_api::platform::canonicalize(there)))
         .filter(|c| *c == opened)
         .ok_or_else(no_such_path)?;
     let place = project_place(sup, &canonical);
@@ -1453,14 +1490,16 @@ fn image_now(sup: &Supervisor, opened: &Path, given: &Path) -> Result<TerminalIm
         return Err(no_such_path());
     }
     let limit = sup.limits.max_terminal_image_bytes;
-    let meta = std::fs::symlink_metadata(&canonical)
-        .ok()
+    let meta = path_worker::heard(std::fs::symlink_metadata(&canonical))
         .filter(|m| m.file_type().is_file())
         .ok_or_else(no_such_path)?;
     if meta.len() > limit {
         return Err(too_large(meta.len(), limit));
     }
-    let bytes = read_bytes(&canonical, limit).map_err(|_| no_such_path())?;
+    let bytes = read_bytes(&canonical, limit).map_err(|_| {
+        ask_why(&canonical);
+        no_such_path()
+    })?;
     let size = bytes.len() as u64;
     if size > limit {
         return Err(too_large(size, limit));
@@ -1481,6 +1520,33 @@ fn image_now(sup: &Supervisor, opened: &Path, given: &Path) -> Result<TerminalIm
         place,
         data: base64::encode(&bytes),
     })
+}
+
+#[cfg(test)]
+mod no_answer_tests {
+    use super::*;
+    use crate::terminal::path_worker::PathWorkers;
+    use std::io;
+
+    /// What a question tells that found no file, the disk having said `said`.
+    fn not_found_after(said: io::ErrorKind) -> &'static str {
+        let workers = PathWorkers::new(&Arc::default(), true);
+        let clock = crate::clock::ManualClock::at(0);
+        let answer = workers.ask("t_a", &clock, 1000, move || {
+            path_worker::heard::<()>(Err(said.into()));
+            known::<()>(Err(no_such_path()))
+        });
+        answer.unwrap().unwrap_err().code.as_str()
+    }
+
+    #[test]
+    fn no_file_is_not_found_and_no_answer_is_not() {
+        assert_eq!(not_found_after(io::ErrorKind::NotFound), "not-found");
+        assert_eq!(
+            not_found_after(io::ErrorKind::HostUnreachable),
+            "rate-limited"
+        );
+    }
 }
 
 #[cfg(test)]
