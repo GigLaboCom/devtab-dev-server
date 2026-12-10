@@ -406,11 +406,11 @@ Examples:
 Exit codes: 0 done; 1 the folder is refused or no such project; 3 not confirmed; 4 the companion is not running.";
 
 #[cfg(not(windows))]
-pub const ENV_KEEP_NAME: &str = "NAME to take from your login shell (every project), or NAME=VALUE with --project";
+pub const ENV_KEEP_NAME: &str =
+    "NAME to take from your login shell (every project), or NAME=VALUE with --project";
 
 #[cfg(windows)]
-pub const ENV_KEEP_NAME: &str =
-    "NAME to take from the environment Windows built at sign-in (every project), or NAME=VALUE with --project";
+pub const ENV_KEEP_NAME: &str = "NAME to take from the environment Windows built at sign-in (every project), or NAME=VALUE with --project";
 
 #[cfg(not(windows))]
 pub const ENV_KEEP_ABOUT: &str = "Keep a variable for git and its hooks: a name from your login shell, or NAME=VALUE for one project";
