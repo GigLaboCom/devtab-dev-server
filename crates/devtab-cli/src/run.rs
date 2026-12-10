@@ -2498,13 +2498,22 @@ fn refresh_helpers(layout: &Layout) {
     }
 }
 
+/// What `init --dry-run` says of the capture. Windows has no login shell: `capture::from_inherited` of the supervisor,
+/// which alone knows whether a shell is named there.
+pub(crate) fn would_capture(windows: bool) -> &'static str {
+    if windows {
+        "would read the environment Windows built at sign-in once (or run the shell SHELL names, when set), and keep \
+         PATH, LANG, LC_CTYPE and GNUPGHOME"
+    } else {
+        "would run your login shell once, in your home folder, and keep PATH, LANG, LC_CTYPE and GNUPGHOME"
+    }
+}
+
 /// Steps 4–6 of `init`: the environment, then — only with a terminal and without `--yes` — the questions.
 fn init_environment_and_questions(layout: &Layout, a: &InitArgs) {
     println!("4. Environment for git hooks");
     if a.dry_run {
-        println!(
-            "   would run your login shell once, in your home folder, and keep PATH, LANG, LC_CTYPE and GNUPGHOME"
-        );
+        println!("   {}", would_capture(cfg!(windows)));
     } else {
         match admin(layout, &AdminRequest::EnvCapture).and_then(parse::<EnvShown>) {
             Ok(e) => {

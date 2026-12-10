@@ -7,10 +7,17 @@ use crate::run::{EXIT_FAILED, Fail, admin, project_key};
 use devtab_companion_api::admin::{AdminRequest, CommitCheck};
 use devtab_companion_api::layout::Layout;
 
-fn captured(at: Option<u64>) -> String {
+/// When the environment was captured, and from where; on Windows (no login shell) the answer does not say whether it
+/// was what Windows built at sign-in or a shell `SHELL` names, so neither does this.
+fn captured(at: Option<u64>, windows: bool) -> String {
     match at {
         Some(ms) => format!(
-            "captured from your login shell at {} (Unix time, seconds)",
+            "captured{} at {} (Unix time, seconds)",
+            if windows {
+                ""
+            } else {
+                " from your login shell"
+            },
             ms / 1000
         ),
         None => "not captured: the default PATH is used (run `devtab env capture`)".to_owned(),
@@ -50,7 +57,7 @@ pub fn report(c: &CommitCheck) -> (Vec<String>, Option<String>) {
     let mut out = vec![
         format!("project    {} ({})", c.id, c.display_path),
         format!("git        {}", c.git),
-        format!("PATH       {}", captured(c.captured_at)),
+        format!("PATH       {}", captured(c.captured_at, cfg!(windows))),
     ];
     out.extend(c.path.iter().map(|d| format!("           {d}")));
     out.push(format!("variables  {}", c.names.join(" ")));
@@ -96,7 +103,7 @@ pub fn report(c: &CommitCheck) -> (Vec<String>, Option<String>) {
             ));
             out.push(format!(
                 "      The companion runs hooks with the PATH above ({}).",
-                captured(c.captured_at)
+                captured(c.captured_at, cfg!(windows))
             ));
             out.push(format!(
                 "      Find the folder that holds it, in your terminal:  command -v {tool}"
@@ -160,6 +167,21 @@ mod tests {
             "the hook's output is shown"
         );
         assert!(failure.unwrap().contains("npx"));
+    }
+
+    #[test]
+    fn only_unix_has_a_login_shell() {
+        let at = Some(1_700_000_000_000);
+        assert_eq!(
+            captured(at, false),
+            "captured from your login shell at 1700000000 (Unix time, seconds)"
+        );
+        assert_eq!(
+            captured(at, true),
+            "captured at 1700000000 (Unix time, seconds)"
+        );
+        assert!(crate::run::would_capture(false).contains("your login shell"));
+        assert!(!crate::run::would_capture(true).contains("login shell"));
     }
 
     #[test]
