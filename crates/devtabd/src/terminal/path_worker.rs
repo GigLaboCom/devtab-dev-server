@@ -1,7 +1,9 @@
-//! The thread that reads the disk for `terminal.findPath`, `terminal.resolvePath` and `terminal.openPath`, one per session: the connection's thread hands it the
+//! The thread that reads the disk for a terminal's paths, one per session for the hover (`terminal.findPath`,
+//! `terminal.resolvePath`), another for its clicks (`terminal.openPath`), one per image read (`terminal.readImage`): the connection's thread hands it the
 //! walk and waits no longer than the method's time, so a folder on a disk that hangs holds neither the connection
 //! nor more than one thread per session. A session's thread that is still busy takes no new question: the question
-//! is answered `too-slow` at once, never queued. The thread ends when its session is gone (`PathWorkers::retain`).
+//! is answered `too-slow` at once, never queued — but a click and an image wait for their turn (`PathWorkers::ask`),
+//! within their own time. The thread ends when its session is gone (`PathWorkers::retain`).
 
 use crate::clock::Clock;
 use crate::state::lock;
@@ -11,14 +13,21 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 type Job = Box<dyn FnOnce() + Send>;
 
+/// How often a wait looks at the clock.
+const LOOK: Duration = Duration::from_millis(20);
+
+/// Questions that wait for one thread's turn at once; one more is `Busy`.
+const MAX_WAITING: usize = 8;
+
 struct Worker {
     jobs: Sender<Job>,
     busy: Arc<AtomicBool>,
+    waiting: usize,
 }
 
 impl Worker {
@@ -35,6 +44,7 @@ impl Worker {
         Some(Worker {
             jobs,
             busy: Arc::new(AtomicBool::new(false)),
+            waiting: 0,
         })
     }
 }
@@ -60,7 +70,7 @@ impl<T> Pending<T> {
             }
             match self
                 .answer
-                .recv_timeout(Duration::from_millis((ms - spent).max(1)))
+                .recv_timeout(Duration::from_millis((ms - spent).max(1)).min(LOOK))
             {
                 Ok(answer) => return Some(answer),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -74,6 +84,8 @@ impl<T> Pending<T> {
 #[derive(Default)]
 pub struct PathWorkers {
     workers: Mutex<HashMap<String, Worker>>,
+    /// Told when a thread has answered.
+    freed: Arc<Condvar>,
 }
 
 impl PathWorkers {
@@ -83,7 +95,56 @@ impl PathWorkers {
         session: &str,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<Pending<T>, Busy> {
+        self.hand(&mut lock(&self.workers), session, job)
+    }
+
+    /// Asks the thread of `key` and waits for the answer, `ms` of `clock` in all: for the thread's turn, when it is on
+    /// another question, then for the answer. `None` past that time, or when too many wait already.
+    pub fn ask<T: Send + 'static>(
+        &self,
+        key: &str,
+        clock: &dyn Clock,
+        ms: u64,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let began = clock.now_ms();
+        let spent = || clock.now_ms().saturating_sub(began);
         let mut workers = lock(&self.workers);
+        let busy =
+            |w: &HashMap<String, Worker>| w.get(key).is_some_and(|w| w.busy.load(Ordering::SeqCst));
+        if busy(&workers) {
+            let worker = workers.get_mut(key)?;
+            if worker.waiting >= MAX_WAITING {
+                return None;
+            }
+            worker.waiting += 1;
+            while busy(&workers) && spent() <= ms {
+                workers = self
+                    .freed
+                    .wait_timeout(workers, LOOK)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+            if let Some(worker) = workers.get_mut(key) {
+                worker.waiting = worker.waiting.saturating_sub(1);
+            }
+        }
+        let pending = self.hand(&mut workers, key, job).ok()?;
+        drop(workers);
+        pending.wait(clock, ms.saturating_sub(spent()))
+    }
+
+    /// Lets the thread of `key` go: it ends once its question is answered.
+    pub fn forget(&self, key: &str) {
+        lock(&self.workers).remove(key);
+    }
+
+    fn hand<T: Send + 'static>(
+        &self,
+        workers: &mut MutexGuard<'_, HashMap<String, Worker>>,
+        session: &str,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<Pending<T>, Busy> {
         if !workers.contains_key(session) {
             let worker = Worker::start().ok_or(Busy)?;
             workers.insert(session.to_owned(), worker);
@@ -94,10 +155,12 @@ impl PathWorkers {
         }
         let (tell, answer) = mpsc::channel();
         let busy = Arc::clone(&worker.busy);
+        let freed = Arc::clone(&self.freed);
         let run: Job = Box::new(move || {
             let answer = job();
             // Free before the answer goes: whoever has the answer may ask again.
             busy.store(false, Ordering::SeqCst);
+            freed.notify_all();
             let _ = tell.send(answer);
         });
         if worker.jobs.send(run).is_err() {
@@ -228,6 +291,42 @@ mod tests {
         assert_eq!(workers.sessions(), ["t_a", "t_b"]);
         workers.retain(|s| s == "t_b");
         assert_eq!(workers.sessions(), ["t_b"]);
+    }
+
+    #[test]
+    fn a_question_waits_for_its_turn_within_its_time() {
+        let workers = Arc::new(PathWorkers::default());
+        let clock = Arc::new(ManualClock::at(0));
+        let hang = || {
+            let (release, gate) = mpsc::channel::<()>();
+            let held = workers.submit("t_a", move || gate.recv().is_ok()).unwrap();
+            (release, held)
+        };
+        let asking = |answer: u32| {
+            let (workers, clock) = (Arc::clone(&workers), Arc::clone(&clock));
+            std::thread::spawn(move || workers.ask("t_a", &*clock, 2000, move || answer))
+        };
+        // In its turn once the thread is free.
+        let (release, held) = hang();
+        let asked = asking(7);
+        release.send(()).unwrap();
+        assert_eq!(held.wait(&*clock, 30), Some(true));
+        assert_eq!(asked.join().unwrap(), Some(7));
+        // Its time runs out first.
+        let (release, _held) = hang();
+        let asked = asking(8);
+        while !asked.is_finished() {
+            clock.advance(100);
+            std::thread::yield_now();
+        }
+        assert_eq!(asked.join().unwrap(), None);
+        // No more than so many wait: the next has its answer at once, on a clock that stands still.
+        lock(&workers.workers).get_mut("t_a").unwrap().waiting = MAX_WAITING;
+        assert_eq!(workers.ask("t_a", &*clock, 2000, || 9), None);
+        release.send(()).unwrap();
+        workers.forget("t_a");
+        assert!(workers.sessions().is_empty());
+        assert_eq!(workers.ask("t_a", &*clock, 2000, || 10), Some(10));
     }
 
     #[test]

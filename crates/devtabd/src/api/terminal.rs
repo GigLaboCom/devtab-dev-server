@@ -629,20 +629,40 @@ struct Located {
     place: Option<TerminalPathPlace>,
 }
 
+/// What looking a path up gave: what is there and what else was asked of it, or why nothing is.
+type Looked<T> = Result<(Located, T), TerminalPathMissingReason>;
+
+/// How long a path may take the disk.
+#[derive(Clone, Copy)]
+enum Patience {
+    /// The pointer rests on it: as `terminal.findPath` (`limits.terminalPathMs`), and not at all while the session's
+    /// thread is on another question. The page asks again at the next hover.
+    Hover,
+    /// The person clicked: [`CLICK_MS`], the session's click before it included.
+    Click,
+}
+
+/// How long a click waits for a slow disk (one that has to wake, a file being scanned), in ms.
+const CLICK_MS: u64 = 2000;
+
+/// How long an image of at most `limits.maxTerminalImageBytes` may take to read, in ms.
+const IMAGE_MS: u64 = 10_000;
+
 /// The text the page read in a session's output, taken apart and looked up on disk (`terminal.resolvePath`, and
 /// again for `terminal.openPath`: the companion does not take the page's word for it). `session-gone` when there
 /// is no such session; a text out of the rules is `invalid-params` (`text`).
 ///
-/// The disk is asked on the session's path thread, for no longer than `terminal.findPath` has: a disk that hangs (a
-/// mapped drive whose server is gone) holds neither the connection nor its other calls. Past that time, or while the
-/// thread is on another question, the path is `missing`. `also` is asked there about what was found.
+/// The disk is asked on a thread of the session's and for no longer than `patience` allows: a disk that hangs (a mapped
+/// drive whose server is gone) holds no other call of the page. `None` past that time. `also` is asked there, in the
+/// same time, about what was found.
 fn locate<T: Send + 'static>(
     call: &Call,
     session: &str,
     text: &str,
     base: Option<&str>,
+    patience: Patience,
     also: impl FnOnce(&Supervisor, &Located) -> T + Send + 'static,
-) -> Result<Result<(Located, T), TerminalPathMissingReason>, ErrorBody> {
+) -> Result<Option<Looked<T>>, ErrorBody> {
     let sup = &call.sup;
     if !links::text_allowed(text, sup.limits.max_terminal_path_chars) {
         return Err(invalid_field(
@@ -663,7 +683,7 @@ fn locate<T: Send + 'static>(
         .map_err(term_error)?
         .and_then(|f| allowed(&f));
     let Some(parsed) = links::parse_path_text(text) else {
-        return Ok(Err(TerminalPathMissingReason::Missing));
+        return Ok(Some(Err(TerminalPathMissingReason::Missing)));
     };
     let home = sup.terminals.home();
     // A base stands for the session's folder: it changes only a relative text.
@@ -672,10 +692,10 @@ fn locate<T: Send + 'static>(
         None => session_folder,
     };
     let Some(given) = links::locate(&parsed.path, &home, folder.as_deref()) else {
-        return Ok(Err(TerminalPathMissingReason::NoDirectory));
+        return Ok(Some(Err(TerminalPathMissingReason::NoDirectory)));
     };
     let Some(given) = allowed(&given) else {
-        return Ok(Err(TerminalPathMissingReason::Missing));
+        return Ok(Some(Err(TerminalPathMissingReason::Missing)));
     };
     // Not there as written, but written with a space: perhaps a name with another kind of space (U+202F before
     // `PM`), or in another case, read as a plain space on the screen. The same walk as `terminal.findPath`, from
@@ -697,15 +717,21 @@ fn locate<T: Send + 'static>(
         let more = also(&job_sup, &found);
         Some((found, more))
     };
-    sup.path_workers
-        .retain(|session| sup.terminals.line_of(session).is_some());
-    Ok(sup
-        .path_workers
-        .submit(session, job)
-        .ok()
-        .and_then(|p| p.wait(&*sup.clock, sup.limits.terminal_path_ms + 5))
-        .flatten()
-        .ok_or(TerminalPathMissingReason::Missing))
+    let alive = |session: &str| sup.terminals.line_of(session).is_some();
+    let answer = match patience {
+        Patience::Hover => {
+            sup.path_workers.retain(alive);
+            sup.path_workers
+                .submit(session, job)
+                .ok()
+                .and_then(|p| p.wait(&*sup.clock, sup.limits.terminal_path_ms + 5))
+        }
+        Patience::Click => {
+            sup.click_workers.retain(alive);
+            sup.click_workers.ask(session, &*sup.clock, CLICK_MS, job)
+        }
+    };
+    Ok(answer.map(|found| found.ok_or(TerminalPathMissingReason::Missing)))
 }
 
 /// The path `chars` spells as a whole, walked as `terminal.findPath` does.
@@ -789,7 +815,23 @@ fn project_place(sup: &Supervisor, canonical: &Path) -> Option<TerminalPathPlace
 /// where among the added projects. Never an absolute path. No journal line when it answers (there are many).
 pub fn resolve_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: TerminalResolvePathParams = params(raw)?;
-    let answer = match locate(call, &p.session, &p.text, None, shows_image)? {
+    let found = locate(
+        call,
+        &p.session,
+        &p.text,
+        None,
+        Patience::Hover,
+        shows_image,
+    )?;
+    // Not `missing`, which the page keeps: it could not be told, and is asked again at the next hover.
+    let Some(found) = found else {
+        return Err(ErrorBody::new(
+            ErrorCode::RateLimited,
+            "the disk did not answer in time; ask again",
+        )
+        .with_data(json!({"retryAfterMs": 1000})));
+    };
+    let answer = match found {
         Ok((found, image)) => TerminalPathResolved::Found(TerminalPathFound {
             found: true,
             kind: found.kind,
@@ -1098,24 +1140,67 @@ fn unsupported_image(format: &'static str) -> ErrorBody {
     ErrorBody::new(ErrorCode::UnsupportedImage, message).with_data(json!({ "format": format }))
 }
 
+/// What an `editor` click has to know of the file it opens, read with it on the click's thread.
+enum Seen {
+    /// The page may not open it: nothing of it was read.
+    Shut,
+    /// An image the page shows, and its size.
+    Image(Option<u64>),
+    /// An image it does not show.
+    Unsupported(&'static str),
+    /// Another file; outside the projects (and inside `.git`) its id, once read as text, or why it is not one.
+    Other(Option<Result<(u64, u64), ErrorBody>>),
+}
+
+fn look_into(sup: &Supervisor, found: &Located) -> Seen {
+    if !may_open(sup, found) {
+        return Seen::Shut;
+    }
+    let path = &found.canonical;
+    match sniff_head(path) {
+        Sniffed::Image(_) => Seen::Image(std::fs::symlink_metadata(path).ok().map(|m| m.len())),
+        Sniffed::Unsupported(format) => Seen::Unsupported(format),
+        Sniffed::Other => Seen::Other(found.place.is_none().then(|| outside_text(sup, path))),
+    }
+}
+
+/// The id of a text file outside the projects, read as far as its checks need.
+fn outside_text(sup: &Supervisor, path: &Path) -> Result<(u64, u64), ErrorBody> {
+    read_text_bytes(
+        path,
+        sup.limits.max_text_bytes,
+        sup.limits.binary_sniff_bytes,
+    )
+    .map_err(|e| match e.code {
+        ErrorCode::TooLarge | ErrorCode::Binary => e,
+        _ => no_such_path(),
+    })?;
+    let meta = std::fs::symlink_metadata(path)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .ok_or_else(no_such_path)?;
+    Ok(crate::sys::file_id(path, &meta))
+}
+
 /// An `editor` click on a file whose first bytes are an image the page shows: kept open for the extension of the
 /// connection (`terminal::images`), counted with the terminal's other openings; its id. `None` for any other file,
 /// which opens in the editor (an SVG among them: it is text). HEIC and TIFF are `unsupported-image`, a file above
 /// `limits.maxTerminalImageBytes` `too-large`, a file not opened that way `not-found` — nothing is kept for any.
-fn editor_image(call: &Call, found: &Located) -> Result<Option<String>, ErrorBody> {
+fn editor_image(
+    call: &Call,
+    found: &Located,
+    seen: Option<&Seen>,
+) -> Result<Option<String>, ErrorBody> {
     let sup = &call.sup;
     if !may_open(&call.sup, found) {
         return Err(no_such_path());
     }
-    match sniff_head(&found.canonical) {
-        Sniffed::Image(_) => {}
-        Sniffed::Unsupported(format) => return Err(unsupported_image(format)),
-        Sniffed::Other => return Ok(None),
-    }
+    let size = match seen.ok_or_else(no_such_path)? {
+        Seen::Image(size) => size.ok_or_else(no_such_path)?,
+        Seen::Unsupported(format) => return Err(unsupported_image(format)),
+        Seen::Shut | Seen::Other(_) => return Ok(None),
+    };
     let limit = sup.limits.max_terminal_image_bytes;
-    let size = std::fs::symlink_metadata(&found.canonical)
-        .map_err(|_| no_such_path())?
-        .len();
     if size > limit {
         return Err(too_large(size, limit));
     }
@@ -1146,6 +1231,7 @@ fn editor_image(call: &Call, found: &Located) -> Result<Option<String>, ErrorBod
 fn outside_target<'a>(
     call: &'a Call,
     found: &Located,
+    seen: Option<Seen>,
 ) -> Result<Box<dyn FnOnce() -> Result<Target, ErrorBody> + 'a>, ErrorBody> {
     let sup = &call.sup;
     let mode = link_mode(&call.sup, &found.canonical, &found.given).ok_or_else(no_such_path)?;
@@ -1153,20 +1239,10 @@ fn outside_target<'a>(
     if let Some(entry) = sup.open_files.at(&found.canonical) {
         return Ok(Box::new(move || Ok(Target::File(entry.id))));
     }
-    read_text_bytes(
-        &found.canonical,
-        sup.limits.max_text_bytes,
-        sup.limits.binary_sniff_bytes,
-    )
-    .map_err(|e| match e.code {
-        ErrorCode::TooLarge | ErrorCode::Binary => e,
-        _ => no_such_path(),
-    })?;
-    let meta = std::fs::symlink_metadata(&found.canonical)
-        .ok()
-        .filter(|m| m.file_type().is_file())
-        .ok_or_else(no_such_path)?;
-    let id = crate::sys::file_id(&found.canonical, &meta);
+    let id = match seen {
+        Some(Seen::Other(Some(read))) => read?,
+        _ => return Err(no_such_path()),
+    };
     let path = found.canonical.clone();
     Ok(Box::new(move || {
         let entry = sup.keep_open_file(FileEntry {
@@ -1187,7 +1263,7 @@ fn outside_target<'a>(
 
 /// An `editor` click on a file that is not an image the page shows: an opening waiting for a page of the
 /// connection's extension, at the line and column the text named; its token.
-fn editor_token(call: &Call, found: &Located) -> Result<String, ErrorBody> {
+fn editor_token(call: &Call, found: &Located, seen: Option<Seen>) -> Result<String, ErrorBody> {
     let sup = &call.sup;
     let (line, column) = (found.line.map(|l| l - 1), found.column.map(|c| c - 1));
     let origin = call.conn.origin();
@@ -1198,7 +1274,7 @@ fn editor_token(call: &Call, found: &Located) -> Result<String, ErrorBody> {
         };
         sup.open_for_page(move || Ok(target), line, column, origin.as_deref())
     } else {
-        let target = outside_target(call, found)?;
+        let target = outside_target(call, found, seen)?;
         sup.open_for_page(target, line, column, origin.as_deref())
     }
 }
@@ -1210,8 +1286,20 @@ pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: TerminalOpenPathParams =
         params_with_choices(raw, &[("action", &["editor", "reveal", "system"], false)])?;
     let sup = &call.sup;
-    let (found, ()) = locate(call, &p.session, &p.text, p.base.as_deref(), |_, _| ())?
-        .map_err(|_| no_such_path())?;
+    let editor = matches!(p.action, TerminalOpenAction::Editor);
+    let base = p.base.as_deref();
+    let (found, seen) = locate(
+        call,
+        &p.session,
+        &p.text,
+        base,
+        Patience::Click,
+        move |sup, found| {
+            (editor && found.kind == TerminalPathKind::File).then(|| look_into(sup, found))
+        },
+    )?
+    .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "the disk did not answer in time"))?
+    .map_err(|_| no_such_path())?;
     let in_project = found.place.is_some();
     let action = match (found.kind, p.action) {
         (TerminalPathKind::Folder, _) | (_, TerminalOpenAction::Reveal) => {
@@ -1239,10 +1327,10 @@ pub fn open_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             TerminalPathOpened::System
         }
         // Only a file is opened in the editor: a folder was shown above.
-        TerminalOpenAction::Editor => match editor_image(call, &found)? {
+        TerminalOpenAction::Editor => match editor_image(call, &found, seen.as_ref())? {
             Some(image) => TerminalPathOpened::Image { image },
             None => TerminalPathOpened::Editor {
-                token: editor_token(call, &found)?,
+                token: editor_token(call, &found, seen)?,
             },
         },
     };
@@ -1330,15 +1418,33 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 "no such image for this page: open it again from the terminal",
             )
         })?;
+    let job_sup = Arc::clone(sup);
+    let read = sup
+        .image_workers
+        .ask(&p.image, &*sup.clock, IMAGE_MS, move || {
+            image_now(&job_sup, &open.canonical, &open.given)
+        });
+    // A thread the disk still holds stays, so that the next reading waits for it instead of starting another.
+    if read.is_some() {
+        sup.image_workers.forget(&p.image);
+    }
+    let image = read
+        .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "the disk did not answer in time"))??;
+    call.journal_skip();
+    to_value(&image)
+}
+
+/// The image at `canonical`, opened as `given`, as it is on disk now (`terminal.readImage`).
+fn image_now(sup: &Supervisor, opened: &Path, given: &Path) -> Result<TerminalImage, ErrorBody> {
     // From the path as it was named: the canonical one of a mapped drive is its share, which the person connected.
     let canonical = sup
         .local_paths()
-        .resolve(&open.given)
+        .resolve(given)
         .and_then(|there| devtab_companion_api::platform::canonicalize(there).ok())
-        .filter(|c| *c == open.canonical)
+        .filter(|c| *c == opened)
         .ok_or_else(no_such_path)?;
-    let place = project_place(&call.sup, &canonical);
-    if place.is_none() && link_mode(&call.sup, &canonical, &open.given).is_none() {
+    let place = project_place(sup, &canonical);
+    if place.is_none() && link_mode(sup, &canonical, given).is_none() {
         return Err(no_such_path());
     }
     let limit = sup.limits.max_terminal_image_bytes;
@@ -1362,8 +1468,7 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let name = canonical
         .file_name()
         .map_or_default(|n| n.to_string_lossy().into_owned());
-    call.journal_skip();
-    to_value(&TerminalImage {
+    Ok(TerminalImage {
         name,
         media_type,
         size,

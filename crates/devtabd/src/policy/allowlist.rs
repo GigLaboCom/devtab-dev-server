@@ -18,8 +18,8 @@ pub struct MethodRule {
     pub scope: Scope,
     /// Runs on its own thread and may send `stream` frames.
     pub streams: bool,
-    /// Runs on its own thread without streaming: it may wait for the person, or for a long read of the server, and
-    /// `cancel` must reach it.
+    /// Runs on its own thread without streaming: it may wait for the person, for a long read of the server, or for a
+    /// slow disk, and `cancel` must reach it or the page's other calls must not wait for it.
     pub waits: bool,
     /// The server commands this method may send, in the project's window (the supervisor's own opening and
     /// closing of a project it adds or removes included).
@@ -43,7 +43,8 @@ const fn row(
     }
 }
 
-/// A method that may wait for the person's confirmation, or for a long read of the server that `cancel` stops.
+/// A method that may wait for the person's confirmation, for a long read of the server that `cancel` stops, or for a
+/// slow disk.
 const fn waiting(
     name: &'static str,
     scope: Scope,
@@ -672,7 +673,8 @@ pub const METHODS: &[MethodRule] = &[
         &[],
         terminal::find_path,
     ),
-    row(
+    // Off the connection's thread: a click may wait for a slow disk, the page's other calls not for it.
+    waiting(
         "terminal.openPath",
         Scope::TerminalInput,
         &[],
@@ -685,7 +687,7 @@ pub const METHODS: &[MethodRule] = &[
         &[],
         terminal::open_address,
     ),
-    row(
+    waiting(
         "terminal.readImage",
         Scope::TerminalInput,
         &[],
@@ -1112,7 +1114,9 @@ mod tests {
             );
             assert!(!completion(r.name), "{}", r.name);
             assert_eq!(r.streams, r.name == "terminal.attach", "{}", r.name);
-            assert!(!r.waits, "{}", r.name);
+            // For a slow disk: neither holds up the connection.
+            let reads = ["terminal.openPath", "terminal.readImage"].contains(&r.name);
+            assert_eq!(r.waits, reads, "{}", r.name);
         }
         let scope = |name: &str| rule(name).unwrap().scope;
         assert_eq!(scope("terminal.state"), Scope::Companion);

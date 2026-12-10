@@ -171,8 +171,12 @@ pub struct Supervisor {
     automount_roots: Mutex<Vec<PathBuf>>,
     /// The images `terminal.openPath` opened for pages (`terminal.readImage`), until the companion restarts.
     pub terminal_images: crate::terminal::images::Images,
-    /// The threads that read the disk for `terminal.findPath`, one per session.
+    /// The threads that read the disk for `terminal.findPath` and `terminal.resolvePath`, one per session.
     pub path_workers: crate::terminal::path_worker::PathWorkers,
+    /// The same for `terminal.openPath`, apart: a click that waits for a slow disk holds up no hover, nor a hover it.
+    pub click_workers: crate::terminal::path_worker::PathWorkers,
+    /// The same for `terminal.readImage`, one per image being read.
+    pub image_workers: crate::terminal::path_worker::PathWorkers,
     /// The terminal's system notifications (`terminal.notify`), waiting for the menu bar program.
     pub notices: crate::terminal::notice::Notices,
 }
@@ -240,6 +244,8 @@ impl Supervisor {
             automount_roots: Mutex::new(crate::terminal::local_path::automount_roots()),
             terminal_images: crate::terminal::images::Images::default(),
             path_workers: crate::terminal::path_worker::PathWorkers::default(),
+            click_workers: crate::terminal::path_worker::PathWorkers::default(),
+            image_workers: crate::terminal::path_worker::PathWorkers::default(),
             notices: crate::terminal::notice::Notices::system(clock.clone(), &limits),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
             terminal_resolves: RateLimiter::new(limits.terminal_resolves_per_second, clock.clone()),
