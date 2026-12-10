@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.1.1
+
+Installing on Linux and Windows, the tray icon, and the terminal's links. Windows is a preview.
+
+- New: `devtab menubar autostart on|off|status`, and a Start at login setting: the tray program starts at login by the
+  system's own list — the desktop's autostart folder on Linux, the Run key on Windows, launchd on macOS — and follows
+  what the person switches off there. `devtab menubar on` moves an earlier install's unit or task to it.
+- New: a Tray icon setting: Automatic (by the taskbar's or the desktop's theme), White, Black or Colour.
+- Changed: the tray program's Settings window scrolls and can be resized.
+- Changed: a path in a terminal's output is looked up only on this computer: no network share, device path, `/net`
+  folder or link that leads there is ever asked (D88), and a `file:` address of another computer is not opened.
+- Changed: a click on a path waits up to two seconds for a slow disk; a path or an image a disk does not answer in time
+  is `rate-limited`, not `not-found`.
+- Fixed: on a git without `check-attr --source` (Apple's 2.39), a switch to a branch whose `.gitattributes` adds a
+  filter is refused, as on a newer git.
+- Fixed: a closed terminal session no longer leaves its program waiting or a child of its group behind.
+- Changed (Windows): the help and messages of `init`, `env` and `doctor` describe Windows.
+- Fixed (Windows): `devtab init` and `devtab menubar on` end when their output is piped, and closing the terminal that
+  ran them no longer ends the tray program.
 - Windows: a release also has the Windows preview, `devtab-<version>-windows-x86_64.zip` (not signed yet); the
   release notes and the README in the archives say so.
 - Changed: `devtab init --extension-id STORE_EXTENSION_ID_PENDING` (the documentation's text until the store gives

@@ -114,6 +114,12 @@ fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
                         )
                         .replace(devtab_companion_api::platform::FILE_MANAGER, "Finder")
                     ),
+                    // The vectors name one companion, whatever release this one is.
+                    ("companion", Value::String(s))
+                        if s == devtab_companion_api::COMPANION_VERSION =>
+                    {
+                        json!("0.1.0")
+                    }
                     // The vectors were taken on macOS; `welcome.platform` names the system the companion runs on.
                     ("platform", Value::String(s)) if s == devtabd::sys::PLATFORM => json!("macos"),
                     (_, other) => normalise(other),
