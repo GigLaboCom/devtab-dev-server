@@ -142,7 +142,11 @@ enum Step {
 
 /// Asks the disk about the last name of `path`; a link is not followed.
 fn step(path: &Path) -> Step {
-    match std::fs::read_link(path) {
+    let said = std::fs::read_link(path);
+    if let Err(e) = &said {
+        path_worker::note(e);
+    }
+    match said {
         // A volume mounted in a folder (Windows): local, and no path to go on with.
         Ok(target)
             if cfg!(windows)

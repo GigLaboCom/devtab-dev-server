@@ -706,8 +706,10 @@ in and how the text was read — never a name read in a folder and never an abso
 folders and 4 096 names in each per call; a bigger folder, or one on a network or removable volume (or one whose
 volume the system cannot tell), is not read: the text up to each end after the pointer is looked up instead, at most
 64 lookups. It runs on one thread per session (`terminal/path_worker.rs`) and the call waits for it at most 30 ms:
-past 25 ms of its own, or while the session's thread is still on its previous question (a disk that hangs), the
-answer is `too-slow` at once — no queue, no second thread. Each call takes one unit of the terminal's budget and one
+past 25 ms of its own, or while the session's thread is still on its previous question, the answer is `too-slow` at
+once, never queued. A thread that a disk holds past its time (a mapped drive whose server is gone) is left to itself,
+what it answers goes nowhere, and the next question has a new thread; on Windows at most two threads at a time are on
+one network drive, elsewhere at most 32 are left behind in all. Each call takes one unit of the terminal's budget and one
 of the 20 a second it shares with `terminal.resolvePath`. Beyond `terminal.resolvePath`, a name may match without
 case on a volume without case and with any kind of space (U+202F, U+00A0): less than `ls` in the session's shell. An
 answer leaves no line in the journal; `too-slow` leaves one with the session, why, the numbers of starts and bases,

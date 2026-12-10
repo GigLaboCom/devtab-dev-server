@@ -243,7 +243,7 @@
     {
       "code": "rate-limited",
       "data": "{retryAfterMs}",
-      "description": "Too many calls; retry after the given time.",
+      "description": "Too many calls, or a disk that is busy or did not answer in time (a path or an image from a terminal's output); retry after the given time.",
       "since": "read"
     },
     {
