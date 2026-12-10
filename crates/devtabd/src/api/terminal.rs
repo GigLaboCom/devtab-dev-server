@@ -650,19 +650,27 @@ fn locate(
             "base is 1 to limits.maxTerminalPathChars characters, no control character",
         ));
     }
-    let session_folder = sup.terminals.folder_of(session).map_err(term_error)?;
+    // A folder on a network root (the program's own, or a base) is never looked up from the text.
+    let session_folder = sup
+        .terminals
+        .folder_of(session)
+        .map_err(term_error)?
+        .filter(|f| !on_network(f));
     let Some(parsed) = links::parse_path_text(text) else {
         return Ok(Err(TerminalPathMissingReason::Missing));
     };
     let home = sup.terminals.home();
     // A base stands for the session's folder: it changes only a relative text.
     let folder = match base {
-        Some(b) => links::locate(b, &home, session_folder.as_deref()),
+        Some(b) => links::locate(b, &home, session_folder.as_deref()).filter(|f| !on_network(f)),
         None => session_folder,
     };
     let Some(given) = links::locate(&parsed.path, &home, folder.as_deref()) else {
         return Ok(Err(TerminalPathMissingReason::NoDirectory));
     };
+    if on_network(&given) {
+        return Ok(Err(TerminalPathMissingReason::Missing));
+    }
     if let Some(found) = on_disk(sup, given, parsed.line, parsed.column) {
         return Ok(Ok(found));
     }
@@ -714,6 +722,11 @@ fn locate(
 
 /// A path joined to its folder, looked up: its canonical path, a file or a folder, its place among the projects.
 /// `None` when it is not there, or is a device, a socket or a pipe (none of these is opened or shown).
+/// Whether a path is on a network root (`links::network_root`), never looked up from a terminal's text.
+fn on_network(path: &Path) -> bool {
+    links::network_root(&path.to_string_lossy(), cfg!(windows))
+}
+
 fn on_disk(
     sup: &Supervisor,
     given: PathBuf,
@@ -721,6 +734,10 @@ fn on_disk(
     column: Option<u32>,
 ) -> Option<Located> {
     let canonical = devtab_companion_api::platform::canonicalize(&given).ok()?;
+    // A symbolic link or a junction that leads to a share: not followed further, nothing found.
+    if on_network(&canonical) {
+        return None;
+    }
     let kind = match std::fs::symlink_metadata(&canonical) {
         Ok(m) if m.is_file() => TerminalPathKind::File,
         Ok(m) if m.is_dir() => TerminalPathKind::Folder,
@@ -918,7 +935,11 @@ pub fn find_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     if views.is_empty() {
         return Err(find_field("views"));
     }
-    let folder = sup.terminals.folder_of(&p.session).map_err(term_error)?;
+    let folder = sup
+        .terminals
+        .folder_of(&p.session)
+        .map_err(term_error)?
+        .filter(|f| !on_network(f));
     let home = sup.terminals.home();
     // A base that names no folder finds nothing in the walk: left out without a word.
     let bases: Vec<(usize, PathBuf)> = p
@@ -926,6 +947,7 @@ pub fn find_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .iter()
         .enumerate()
         .filter_map(|(i, b)| links::locate(b, &home, folder.as_deref()).map(|at| (i, at)))
+        .filter(|(_, at)| !on_network(at))
         .collect();
     sup.path_workers
         .retain(|session| sup.terminals.line_of(session).is_some());
@@ -1297,6 +1319,9 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 "no such image for this page: open it again from the terminal",
             )
         })?;
+    if on_network(&open.canonical) {
+        return Err(no_such_path());
+    }
     let canonical = devtab_companion_api::platform::canonicalize(&open.canonical)
         .ok()
         .filter(|c| *c == open.canonical)

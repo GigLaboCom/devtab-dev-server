@@ -246,6 +246,11 @@ fn roots(
         Some(FileUrl::Path(p)) => at = p,
         None => {}
     }
+    // A network root is never looked up from the text: no folder to walk from at all.
+    let rest: String = s[at..].iter().take_while(|c| !c.is_whitespace()).collect();
+    if super::paths::network_root(&rest, cfg!(windows)) {
+        return Vec::new();
+    }
     if let Some((root, len)) = root_at(s, at) {
         return vec![(root, at + len, None)];
     }
@@ -294,10 +299,15 @@ pub(crate) fn file_url(s: &[char], at: usize, windows: bool) -> Option<FileUrl> 
     let drive = s.get(slash + 1).is_some_and(char::is_ascii_alphabetic)
         && s.get(slash + 2) == Some(&':')
         && matches!(s.get(slash + 3), Some('/' | '\\'));
-    Some(FileUrl::Path(if windows && drive { slash + 1 } else { slash }))
+    Some(FileUrl::Path(if windows && drive {
+        slash + 1
+    } else {
+        slash
+    }))
 }
 
-/// An absolute root at `i` and its length: `/` on unix; `X:\`, `X:/` and `\\server\share\` on Windows.
+/// An absolute root at `i` and its length: `/` on unix; `X:\` and `X:/` on Windows (never a share: see
+/// `paths::network_root`).
 fn root_at(s: &[char], i: usize) -> Option<(PathBuf, usize)> {
     if cfg!(windows) {
         let drive = s.get(i).is_some_and(char::is_ascii_alphabetic)
@@ -305,22 +315,6 @@ fn root_at(s: &[char], i: usize) -> Option<(PathBuf, usize)> {
             && matches!(s.get(i + 2), Some('\\' | '/'));
         if drive {
             return Some((PathBuf::from(format!("{}:\\", s[i])), 3));
-        }
-        if s.get(i) == Some(&'\\') && s.get(i + 1) == Some(&'\\') {
-            // \\server\share\ : two names, each without a space.
-            let mut k = i + 2;
-            for _ in 0..2 {
-                let from = k;
-                while k < s.len() && !is_sep(s[k]) && !s[k].is_whitespace() {
-                    k += 1;
-                }
-                if k == from || k >= s.len() || !is_sep(s[k]) {
-                    return None;
-                }
-                k += 1;
-            }
-            let root: String = s[i..k].iter().collect();
-            return Some((PathBuf::from(root), k - i));
         }
         None
     } else {

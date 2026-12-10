@@ -1000,13 +1000,13 @@ fn the_ceilings_hold() {
     assert!(counts.limited);
     assert_eq!(src.lists, 16);
     // 64 lookups at most, on a volume that is only looked up.
-    let mut src = Mem::new(&["/net/x"], true);
-    src.remote.push(PathBuf::from("/net"));
+    let mut src = Mem::new(&["/srv/x"], true);
+    src.remote.push(PathBuf::from("/srv"));
     let words = (0..200).fold(String::new(), |mut d, i| {
         let _ = write!(d, " w{i}");
         d
     });
-    let text: Vec<char> = format!("/net/a{words}").chars().collect();
+    let text: Vec<char> = format!("/srv/a{words}").chars().collect();
     let starts = [Start {
         at: 0,
         kind: StartKind::Root,
@@ -1322,11 +1322,17 @@ fn file_addresses_begin_at_the_root_of_each_system() {
     let t = chars("FILE://LocalHost/d:/x");
     assert_eq!(file_url(&t, 0, true), Some(FileUrl::Path(17)));
     // Windows without a drive: the `/` as on unix (no root there, so nothing is found).
-    assert_eq!(file_url(&chars("file:///etc"), 0, true), Some(FileUrl::Path(7)));
+    assert_eq!(
+        file_url(&chars("file:///etc"), 0, true),
+        Some(FileUrl::Path(7))
+    );
     // Another host is never a share (specs/terminal/21-links.md): nothing on any system.
     for windows in [false, true] {
         assert_eq!(file_url(&chars("file://server/share/x"), 0, windows), None);
-        assert_eq!(file_url(&chars("file://192.168.1.2/share/dir/a.txt"), 0, windows), None);
+        assert_eq!(
+            file_url(&chars("file://192.168.1.2/share/dir/a.txt"), 0, windows),
+            None
+        );
     }
     assert_eq!(file_url(&chars("file://server/"), 0, true), None);
     assert_eq!(file_url(&chars("file://server"), 0, true), None);

@@ -13,6 +13,48 @@ pub struct ParsedPath {
     pub column: Option<u32>,
 }
 
+/// Whether `path` names a network root, which text in a terminal never makes the companion look up (D88,
+/// specs/terminal/21-links.md): a log or a program over ssh can print a path that names another computer, and a
+/// lookup there contacts it (SMB on Windows, an NFS mount by autofs). On Windows (`windows`, a parameter so that both
+/// are tested everywhere) every path that begins with two separators: `\\server\share`, `//server/share`,
+/// `\\?\UNC\…`, `\\.\…`, except the local drive forms `\\?\C:\` and `\\.\C:\`. On macOS and Linux `/net/…`, the
+/// automounter's map of hosts. Mapped drive letters and mounted folders (`/Volumes`, GVFS) are left: the person
+/// connected them, the text names no new computer. Nothing is looked up.
+pub fn network_root(path: &str, windows: bool) -> bool {
+    if windows {
+        let c: Vec<char> = path.chars().take(7).collect();
+        let sep = |i: usize| matches!(c.get(i), Some('\\' | '/'));
+        if !(sep(0) && sep(1)) {
+            return false;
+        }
+        let local_drive = matches!(c.get(2), Some('?' | '.'))
+            && sep(3)
+            && c.get(4).is_some_and(char::is_ascii_alphabetic)
+            && c.get(5) == Some(&':')
+            && (c.len() == 6 || sep(6));
+        return !local_drive;
+    }
+    // The path's own names, `.` and `..` worked out on the text: `/a/../net/h` and `//net/h` are `/net/h` too.
+    if !path.starts_with('/') {
+        return false;
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for n in path.split('/') {
+        match n {
+            "" | "." => {}
+            ".." => {
+                names.pop();
+            }
+            n => names.push(n),
+        }
+        // `/net` itself is a folder; a host under it is mounted when looked up.
+        if names.len() >= 2 && names[0] == "net" {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether a text the page sent may be taken apart at all: 1 to `max_chars` characters, none of them a control
 /// character.
 pub fn text_allowed(text: &str, max_chars: u64) -> bool {
@@ -142,6 +184,53 @@ mod tests {
     fn parsed(text: &str) -> (String, Option<u32>, Option<u32>) {
         let p = parse_path_text(text).unwrap();
         (p.path, p.line, p.column)
+    }
+
+    #[test]
+    fn network_roots_are_never_looked_up() {
+        for p in [
+            r"\\server\share\x",
+            "//server/share/x",
+            r"\\?\UNC\server\share\x",
+            r"\\.\UNC\server\share",
+            r"\\.\PhysicalDrive0",
+            r"\\?\Volume{1}\x",
+            r"\\192.168.1.2\s",
+        ] {
+            assert!(network_root(p, true), "{p}");
+        }
+        for p in [
+            r"C:\x",
+            "C:/x",
+            r"\\?\C:\x",
+            r"\\.\d:\",
+            r"\\?\C:",
+            r"\x",
+            "/net/h",
+            "rel",
+        ] {
+            assert!(!network_root(p, true), "{p}");
+        }
+        for p in [
+            "/net/host/x",
+            "/net/host",
+            "//net/h",
+            "/a/../net/h",
+            "/./net/h/x",
+        ] {
+            assert!(network_root(p, false), "{p}");
+        }
+        for p in [
+            "/net",
+            "/net/",
+            "/net/../x",
+            "/Volumes/s/x",
+            "/srv/net/h",
+            "net/h",
+            "//server/share",
+        ] {
+            assert!(!network_root(p, false), "{p}");
+        }
     }
 
     #[test]
