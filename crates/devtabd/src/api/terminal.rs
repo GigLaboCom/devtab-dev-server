@@ -739,11 +739,12 @@ fn disk_busy(message: &str) -> ErrorBody {
     ErrorBody::new(ErrorCode::RateLimited, message).with_data(json!({"retryAfterMs": 1000}))
 }
 
-/// A click or an image with no answer: `not-found` when the disk did not answer, `rate-limited` when it was not asked.
+/// A click or an image with no answer: `rate-limited`, as the hover's, and the words say whether the disk was asked at
+/// all. Never `not-found`: whether the file is there is not known.
 fn too_late(late: Late) -> ErrorBody {
     match late {
         Late::Busy => disk_busy("the disk is busy; try again"),
-        Late::Time => ErrorBody::new(ErrorCode::NotFound, "the disk did not answer in time"),
+        Late::Time => disk_busy("the disk did not answer in time; try again"),
     }
 }
 
@@ -1432,7 +1433,7 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .ask(&p.image, &*sup.clock, IMAGE_MS, move || {
             image_now(&job_sup, &open.canonical, &open.given)
         });
-    sup.image_workers.forget(&p.image);
+    sup.image_workers.let_go();
     let image = read.map_err(too_late)??;
     call.journal_skip();
     to_value(&image)

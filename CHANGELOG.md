@@ -14,6 +14,9 @@
   `devtab init` again.
 - Changed (Windows): `devtab env capture` and `init` take the environment for git hooks from the one Windows gave the
   companion at login (the person's and the system's variables) instead of failing for want of a login shell.
+- Fixed (Windows): a mapped network drive whose server is gone no longer stops the terminal's links to this computer's
+  files, nor its images. A click on a path of such a drive says that the disk did not answer, not that the file is not
+  there.
 - Changed (Windows): `devtab menubar on` and `status` say that Windows may put the icon among the hidden icons, and
   when a policy (`NoTrayItemsDisplay`) hides the whole notification area.
 

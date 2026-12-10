@@ -76,6 +76,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FileAttributeTagInfo, FileCaseSensitiveInfo, GetDiskFreeSpaceExW,
     GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx, GetVolumePathNameW,
+    QueryDosDeviceW,
 };
 use windows_sys::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE,
@@ -1100,6 +1101,24 @@ pub fn is_local_volume(path: &Path) -> io::Result<bool> {
         kind,
         DRIVE_REMOTE | DRIVE_UNKNOWN | DRIVE_NO_ROOT_DIR
     ))
+}
+
+/// What the drive `letter` stands for in Windows's table of names: a disk (`\Device\HarddiskVolume3`), a network's
+/// part (`\Device\LanmanRedirector\;Z:…`), a folder of another drive (`\??\C:\folder`, `subst`). `None` when it stands
+/// for nothing. Neither the disk nor the server is asked, so one that does not answer holds nothing up.
+pub fn drive_device(letter: char) -> Option<String> {
+    let name = wide(OsStr::new(&format!("{letter}:")));
+    let mut target = vec![0u16; 1024];
+    let len = u32::try_from(target.len()).unwrap_or(0);
+    // SAFETY: `name` is NUL-terminated; `target` is writable for `len` wide characters.
+    if unsafe { QueryDosDeviceW(name.as_ptr(), target.as_mut_ptr(), len) } == 0 {
+        return None;
+    }
+    // The first of a list: the newest.
+    target
+        .split(|&c| c == 0)
+        .next()
+        .map(String::from_utf16_lossy)
 }
 
 /// The bytes free for this user on the volume of `path`.
@@ -2146,6 +2165,10 @@ mod tests {
     fn volume_queries_answer_for_the_temporary_directory() {
         assert!(is_local_volume(&std::env::temp_dir()).unwrap());
         assert_eq!(case_sensitive(&std::env::temp_dir()), Some(false));
+        let drive = std::env::temp_dir().to_string_lossy().chars().next();
+        let device = drive_device(drive.unwrap()).unwrap();
+        assert!(device.starts_with(r"\Device\HarddiskVolume"), "{device}");
+        assert!(drive_device('!').is_none());
         assert!(thread_count().is_some_and(|n| n >= 1));
     }
 

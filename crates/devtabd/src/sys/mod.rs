@@ -20,6 +20,7 @@
 //! | `has_child_processes` (Windows) | whether a terminal session's shell runs another program: Windows has no foreground process group |
 //! | `pass_only_standard_descriptors` | a child the supervisor starts gets descriptors 0–2 and nothing else, whatever another thread is opening (`new_process_group` and `new_session` include it) |
 //! | `is_local_volume`, `case_sensitive`, `free_bytes` | about the volume of a path |
+//! | `drive_device` (Windows) | what a drive letter stands for, without asking the drive |
 //! | `open_read_nofollow` | opens a file for reading without following a symlink in its last component |
 //! | `create_new_nofollow` | creates a new file, never over an existing entry nor through a symlink |
 //! | `set_umask`, `close_inherited_on_exec`, `uid`, `thread_count`, `replace_environment`, `SYSTEM_VARIABLES` | the process itself (the environment is replaced once, at start, while the process has one thread; the system's own variables stay) |
@@ -92,14 +93,14 @@ pub use imp::{
 pub use imp::{open_address, open_file, reveal};
 
 pub use each::awake_ms;
-#[cfg(target_os = "windows")]
-pub use imp::has_child_processes;
 #[cfg(test)]
 pub use imp::inheritable_pipe;
 #[cfg(unix)]
 pub use imp::kill_process;
 #[cfg(all(test, target_os = "windows"))]
 pub use imp::{WatchedProcess, child_processes};
+#[cfg(target_os = "windows")]
+pub use imp::{drive_device, has_child_processes};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

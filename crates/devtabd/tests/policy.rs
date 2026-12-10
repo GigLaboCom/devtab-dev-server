@@ -12175,6 +12175,46 @@ mod terminal_find_path {
         assert_eq!(h.opener.calls().len(), 1);
     }
 
+    /// A click whose file the disk does not tell about in its time: not `not-found`, for it may be there, and it does not
+    /// open later either.
+    #[test]
+    fn a_click_the_disk_does_not_answer_in_time_is_no_missing_file() {
+        let (h, session) = harness("fp-late");
+        tree(&h);
+        let page = h.page(2, Some(ORIGIN));
+        // The last thing the click's thread needs stands still, as a disk would.
+        let stands = h.sup.config.lock().unwrap();
+        let click = open(&session, "~/decoy/report", "reveal", None);
+        ask_later(&page, 700, "terminal.openPath", &click);
+        let frame = loop {
+            if let Some(frame) = page.waiting() {
+                break frame;
+            }
+            h.clock.advance(100);
+            std::thread::yield_now();
+        };
+        let ServerFrame::Error { id, error } = frame else {
+            panic!("{frame:?}")
+        };
+        assert_eq!(
+            (id, error.code.as_str(), error.message.as_str()),
+            (
+                Some(700),
+                "rate-limited",
+                "the disk did not answer in time; try again"
+            )
+        );
+        assert_eq!(
+            error.data.unwrap_or_default(),
+            json!({"retryAfterMs": 1000})
+        );
+        drop(stands);
+        // The same click again: it alone opens the folder.
+        h.clock.advance(10_000);
+        assert_eq!(page.code("terminal.openPath", click), "ok");
+        assert_eq!(h.opener.calls().len(), 1);
+    }
+
     #[test]
     fn an_image_on_a_slow_disk_holds_up_nothing() {
         let (h, session) = harness("fp-hang-image");

@@ -1977,7 +1977,10 @@ fn terminal_kept_told_and_opened(s: &mut String) {
          `limits.maxTerminalAddressChars` characters without a space or a control character (every other scheme: \
          `invalid-params` with `field: url`), in the system's default browser (`browser-unavailable`); the companion \
          never fetches it. The openings of both methods count together against `limits.opensPerTenSeconds`, apart from \
-         a person's openings and the links' (`rate-limited`). The journal records each opening with what it did, \
+         a person's openings and the links' (`rate-limited`). A disk that does not answer in time, or is still busy \
+         with an earlier question (a mapped drive whose server is gone), is `rate-limited` too, for \
+         `terminal.resolvePath`, `terminal.openPath` and `terminal.readImage` alike — never `not-found`, for it is not \
+         known; nothing opens, then or later. The journal records each opening with what it did, \
          whether it was a file or a folder and whether it was in a project, and an address's scheme — never a path, an \
          address or a host.\n\n\
          **Images in the output.** At `allow` the page may also read the bytes of an image it opened from the \
@@ -2064,7 +2067,7 @@ fn terminal_paths_with_spaces(s: &mut String) {
          `kind`, `image`, `line`, `column`, `place` as `terminal.resolvePath`'s, `base` (its place in `bases`, or null) \
          and `view` — never a name read in a folder, never an absolute path. Else `missing`, `no-directory` (relative \
          starts only and no folder to take them from) or `too-slow` (the time ran out, or the session's previous \
-         question is still being answered: never queued). It counts one unit of the terminal's budget and one of \
+         question is still being answered, or the drive is busy: never queued). It counts one unit of the terminal's budget and one of \
          `limits.terminalResolvesPerSecond`, shared with `terminal.resolvePath`; an answer leaves no journal line, \
          `too-slow` one with counts only. To open what it found, the page sends `terminal.openPath` the found text \
          (with its suffix; escapes and `%XX` taken out) and `base` (the base it was found in): a relative text is \

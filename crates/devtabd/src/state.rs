@@ -239,14 +239,14 @@ impl Supervisor {
             crate::terminal::switch::TerminalSwitch::load(layout.terminal());
         let (terminal_lost, lost_problem) =
             crate::terminal::lost::LostSetting::load(layout.terminal_lost());
-        let stuck_paths = Arc::default();
+        let path_disks = Arc::default();
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone(), &limits, layout.shell()),
             automount_roots: Mutex::new(crate::terminal::local_path::automount_roots()),
             terminal_images: crate::terminal::images::Images::default(),
-            path_workers: crate::terminal::path_worker::PathWorkers::new(&stuck_paths, false),
-            click_workers: crate::terminal::path_worker::PathWorkers::new(&stuck_paths, true),
-            image_workers: crate::terminal::path_worker::PathWorkers::new(&stuck_paths, true),
+            path_workers: crate::terminal::path_worker::PathWorkers::new(&path_disks, false),
+            click_workers: crate::terminal::path_worker::PathWorkers::new(&path_disks, true),
+            image_workers: crate::terminal::path_worker::PathWorkers::new(&path_disks, true),
             notices: crate::terminal::notice::Notices::system(clock.clone(), &limits),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
             terminal_resolves: RateLimiter::new(limits.terminal_resolves_per_second, clock.clone()),
