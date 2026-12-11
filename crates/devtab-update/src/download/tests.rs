@@ -254,7 +254,7 @@ fn the_other_source_without_the_file_is_said() {
         Response::status(404),
     );
     transport.route(
-        world.endpoints.releases_url(20).unwrap().as_str(),
+        world.endpoints.releases_url(10).unwrap().as_str(),
         Response::ok("[]"),
     );
     assert_eq!(
@@ -265,7 +265,7 @@ fn the_other_source_without_the_file_is_said() {
         ]))
     );
     transport.route(
-        world.endpoints.releases_url(20).unwrap().as_str(),
+        world.endpoints.releases_url(10).unwrap().as_str(),
         Response::rate_limited(),
     );
     assert_eq!(
@@ -279,7 +279,7 @@ fn the_other_source_without_the_file_is_said() {
     let mut value: serde_json::Value = serde_json::from_str(&world.release_list()).unwrap();
     value[0]["assets"][0]["browser_download_url"] = "https://evil.example/devtab.tar.gz".into();
     transport.route(
-        world.endpoints.releases_url(20).unwrap().as_str(),
+        world.endpoints.releases_url(10).unwrap().as_str(),
         Response::ok(value.to_string()),
     );
     assert_eq!(

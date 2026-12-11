@@ -456,10 +456,15 @@ impl SourceSetting {
 /// What a check reads at most, as data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// The most of a manifest, a release list or a `.update` file read: a body over it is a source that failed
+    /// The most of the release service's manifest or a `.update` file read: a body over it is a source that failed
     /// (`bad-body`), never a truncated parse. 256 KiB (spec §1.3).
     pub body: u64,
-    /// How many releases GitHub lists, the newest first (spec §1.2: 20).
+    /// The most of GitHub's release list read: 1 MiB. A release in the list takes 15–25 KB (its files, each with
+    /// its uploader, and its notes), so 256 KiB would overflow after about ten releases; the main session's default
+    /// (2026-12-11), not the specification's number.
+    pub list_body: u64,
+    /// How many releases GitHub lists, the newest first: 10 (the main session's default; the specification says 20).
+    /// Only the newest matter: a check takes the newest verified version above the running one.
     pub per_page: u8,
     /// How many redirects GitHub may take a request through, each to a host of the list, https only (spec §1.3: two).
     /// The release service takes none.
@@ -470,7 +475,8 @@ impl Default for Limits {
     fn default() -> Self {
         Limits {
             body: 256 * 1024,
-            per_page: 20,
+            list_body: 1024 * 1024,
+            per_page: 10,
             redirects: 2,
         }
     }
@@ -902,10 +908,11 @@ mod tests {
     }
 
     #[test]
-    fn the_limits_are_the_specifications() {
+    fn the_limits_are_the_defaults() {
         let limits = Limits::default();
         assert_eq!(limits.body, 262_144);
-        assert_eq!(limits.per_page, 20);
+        assert_eq!(limits.list_body, 1_048_576);
+        assert_eq!(limits.per_page, 10);
         assert_eq!(limits.redirects, 2);
     }
 }

@@ -137,7 +137,7 @@ fn a_source_whose_body_is_not_its_shape_is_left_for_the_other() {
     let mut over = br#"{"versions":[]}"#.to_vec();
     over.resize(256 * 1024 + 1, b' ');
     let mut over_list = b"[]".to_vec();
-    over_list.resize(256 * 1024 + 1, b' ');
+    over_list.resize(1024 * 1024 + 1, b' ');
     for source in ORDERS {
         let [first, _] = source.order();
         let too_long = match first {
@@ -173,6 +173,21 @@ fn a_source_whose_body_is_not_its_shape_is_left_for_the_other() {
         outcome.verdict,
         Verdict::NothingNewer {
             source: SourceId::Service
+        }
+    );
+    // GitHub's list has its own limit, 1 MiB: a list over 256 KiB and at that limit is read.
+    let mut long_list = b"[]".to_vec();
+    long_list.resize(1024 * 1024, b' ');
+    let transport = Arc::new(Scripted::of(&world.routes()));
+    transport.route(
+        world.endpoints.releases_url(10).unwrap().as_str(),
+        Response::ok(long_list),
+    );
+    let outcome = check(&world, Source::Github, &transport);
+    assert_eq!(
+        outcome.verdict,
+        Verdict::NothingNewer {
+            source: SourceId::Github
         }
     );
 }
@@ -611,7 +626,7 @@ fn an_unsigned_github_release_or_another_channel_is_not_a_refusal() {
         .unwrap()
         .retain(|asset| !asset["name"].as_str().unwrap().ends_with(".update"));
     transport.route(
-        world.endpoints.releases_url(20).unwrap().as_str(),
+        world.endpoints.releases_url(10).unwrap().as_str(),
         Response::ok(value.to_string()),
     );
     let outcome = check(&world, Source::Github, &transport);

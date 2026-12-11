@@ -121,7 +121,7 @@ fn every_request_carries_nothing_but_the_get() {
             let accept = if request.target.starts_with("/downloads/") {
                 Accept::Json
             } else if request.target.starts_with("/github/releases") {
-                assert_eq!(request.target, "/github/releases?per_page=20");
+                assert_eq!(request.target, "/github/releases?per_page=10");
                 Accept::GithubJson
             } else {
                 assert!(!request.target.contains('?'), "{}", request.target);
@@ -161,9 +161,9 @@ fn a_failing_source_is_left_over_a_real_connection() {
     );
 
     let mut long = b"[".to_vec();
-    long.resize(256 * 1024 + 10, b' ');
+    long.resize(1024 * 1024 + 10, b' ');
     server.route(
-        &world.endpoints.releases_url(20).unwrap(),
+        &world.endpoints.releases_url(10).unwrap(),
         Response::chunked(long),
     );
     server.routes(&world.service_routes());

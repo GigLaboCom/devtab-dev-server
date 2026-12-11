@@ -1,6 +1,6 @@
 //! Source B: GitHub Releases of the companion's repository (spec §1.2).
 //!
-//! `GET <api>/repos/<owner>/<repository>/releases?per_page=20` with `Accept: application/vnd.github+json` and no
+//! `GET <api>/repos/<owner>/<repository>/releases?per_page=10` with `Accept: application/vnd.github+json` and no
 //! token — none is ever taken or sent, from `gh`, the environment or anywhere. Drafts are not listed without one: what
 //! is not published is not seen.
 //!

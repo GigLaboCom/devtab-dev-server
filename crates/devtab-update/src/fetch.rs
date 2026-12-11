@@ -165,7 +165,8 @@ impl Fetch<'_> {
         }
     }
 
-    /// `GET` a small body — a manifest, a release list, a `.update` file — read to the limit and no further.
+    /// `GET` a small body — a manifest, a release list, a `.update` file — read to its limit and no further: GitHub's
+    /// list (the one request that accepts GitHub's JSON) to [`Limits::list_body`], the others to [`Limits::body`].
     pub fn small(
         &self,
         url: &Url,
@@ -173,7 +174,10 @@ impl Fetch<'_> {
         redirects: Redirects,
     ) -> Result<Vec<u8>, Reason> {
         let reply = self.get(url, accept, redirects)?;
-        let cap = self.limits.body;
+        let cap = match accept {
+            Accept::GithubJson => self.limits.list_body,
+            Accept::Json | Accept::Bytes => self.limits.body,
+        };
         if reply.length.is_some_and(|length| length > cap) {
             return Err(Reason::BadBody);
         }
@@ -374,24 +378,30 @@ mod tests {
         let endpoints = https_endpoints();
         let limits = Limits {
             body: 10,
+            list_body: 20,
             ..Limits::default()
         };
         let url = endpoints.manifest_url().unwrap();
         let transport = Scripted::new();
-        for (body, expected) in [
-            (vec![b'x'; 10], Ok(vec![b'x'; 10])),
-            (vec![b'x'; 11], Err(Reason::BadBody)),
+        // The manifest and a `.update` file to `body`; GitHub's list (the one GitHub JSON) to `list_body`.
+        for (accept, cap) in [
+            (Accept::Json, 10),
+            (Accept::Bytes, 10),
+            (Accept::GithubJson, 20),
         ] {
-            for response in [Response::ok(body.clone()), Response::chunked(body.clone())] {
-                transport.route(url.as_str(), response);
-                assert_eq!(
-                    fetch(&transport, &endpoints, &limits).small(
-                        &url,
-                        Accept::Json,
-                        Redirects::None
-                    ),
-                    expected
-                );
+            for (body, expected) in [
+                (vec![b'x'; cap], Ok(vec![b'x'; cap])),
+                (vec![b'x'; cap + 1], Err(Reason::BadBody)),
+            ] {
+                for response in [Response::ok(body.clone()), Response::chunked(body.clone())] {
+                    transport.route(url.as_str(), response);
+                    assert_eq!(
+                        fetch(&transport, &endpoints, &limits).small(&url, accept, Redirects::None),
+                        expected,
+                        "{accept:?} {}",
+                        body.len()
+                    );
+                }
             }
         }
         // A body that breaks off, or stops in its time.
