@@ -35,7 +35,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 # The same as rust-toolchain.toml: the companion is a program, not a library, so it declares what it is built with
 # (D61). Raise both together.
@@ -54,7 +54,7 @@ devtab-host = { path = "crates/devtab-host" }
 devtab-fds = { path = "crates/devtab-fds" }
 devtab-log = { path = "crates/devtab-log" }
 devtab-update = { path = "crates/devtab-update" }
-serde ={ version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 schemars = "=1.2.3"
 toml = "=1.2.1"

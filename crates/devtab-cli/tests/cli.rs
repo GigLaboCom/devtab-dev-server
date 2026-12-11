@@ -172,8 +172,15 @@ impl Home {
     }
 
     fn devtab(&self, args: &[&str], cwd: &Path) -> Output {
+        self.devtab_of_stores("", args, cwd)
+    }
+
+    /// The same for a companion whose extension has the ids `store` in the browsers' stores (separated by commas;
+    /// `devtab`: none, whatever this version knows).
+    fn devtab_of_stores(&self, store: &str, args: &[&str], cwd: &Path) -> Output {
         Command::new(env!("CARGO_BIN_EXE_devtab"))
             .args(args)
+            .env(devtab_companion_api::store::TEST_VAR, store)
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_STATE_HOME")
@@ -354,6 +361,127 @@ fn install_host_writes_validated_manifests_and_removes_them() {
     );
 }
 
+/// The ids two browsers' stores could give (no extension has them).
+const CHROME_STORE: &str = "cccccccccccccccccccccccccccccccc";
+const EDGE_STORE: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+/// The origins the manifest in Chrome's folder allows, and those of `host.toml`, which the relay checks: the same.
+fn allowed(h: &Home) -> Vec<String> {
+    let manifest = h
+        .home()
+        .join(chrome_dir())
+        .join("NativeMessagingHosts/dev.devtab.companion.json");
+    let m: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
+    let in_manifest: Vec<String> = serde_json::from_value(m["allowed_origins"].clone()).unwrap();
+    let host: devtab_companion_api::layout::HostConfig =
+        toml::from_str(&std::fs::read_to_string(h.state().join("host.toml")).unwrap()).unwrap();
+    assert_eq!(host.allowed_origins, in_manifest);
+    in_manifest
+}
+
+fn origins(ids: &[&str]) -> Vec<String> {
+    ids.iter()
+        .map(|id| devtab_companion_api::layout::extension_origin(id))
+        .collect()
+}
+
+#[test]
+fn with_a_store_id_init_and_install_host_need_no_extension_id() {
+    for (label, args) in [
+        ("store-init", &["init", "--yes", "--no-menubar"][..]),
+        ("store-host", &["install-host"][..]),
+    ] {
+        let h = Home::new(label);
+        std::fs::create_dir_all(h.home().join(chrome_dir())).unwrap();
+        let out = h.devtab_of_stores(CHROME_STORE, args, &h.home());
+        let t = text(&out);
+        assert!(out.status.success(), "{t}");
+        assert!(
+            t.contains(&format!("allowed: chrome-extension://{CHROME_STORE}/\n")),
+            "{t}"
+        );
+        assert!(!t.contains("--extension-id"), "{t}");
+        assert_eq!(allowed(&h), origins(&[CHROME_STORE]));
+        // Nothing of development in it for `doctor` to warn of.
+        let doctor = text(&h.devtab_of_stores(CHROME_STORE, &["doctor"], &h.home()));
+        assert!(!doctor.contains("development extension id"), "{doctor}");
+        assert!(!doctor.contains("from the browser's store"), "{doctor}");
+        // The second store's id, in a later version, joins it.
+        let both = format!("{CHROME_STORE},{EDGE_STORE}");
+        let out = h.devtab_of_stores(&both, args, &h.home());
+        assert!(out.status.success(), "{}", text(&out));
+        assert_eq!(allowed(&h), origins(&[CHROME_STORE, EDGE_STORE]));
+    }
+}
+
+#[test]
+fn a_store_id_and_a_development_id_do_not_remove_each_other() {
+    let h = Home::new("store-and-dev");
+    std::fs::create_dir_all(h.home().join(chrome_dir())).unwrap();
+    let run = |store: &str, args: &[&str]| {
+        let out = h.devtab_of_stores(store, args, &h.home());
+        assert!(out.status.success(), "{}", text(&out));
+        text(&out)
+    };
+    // Set up by a companion that knew no store id, for the development extension.
+    run("", &["init", "--extension-id", ID, "--yes", "--no-menubar"]);
+    assert_eq!(allowed(&h), origins(&[ID]));
+    let doctor = text(&h.devtab_of_stores(CHROME_STORE, &["doctor"], &h.home()));
+    assert!(
+        doctor.contains("does not let the extension from the browser's store connect"),
+        "{doctor}"
+    );
+    // A dry run of the version that knows one says both and changes nothing.
+    let dry = run(CHROME_STORE, &["install-host", "--dry-run"]);
+    assert!(dry.contains(CHROME_STORE) && dry.contains(ID), "{dry}");
+    assert_eq!(allowed(&h), origins(&[ID]));
+    // `init` of that version keeps the development id, and again.
+    for _ in 0..2 {
+        run(CHROME_STORE, &["init", "--yes", "--no-menubar"]);
+        assert_eq!(allowed(&h), origins(&[CHROME_STORE, ID]));
+    }
+    let doctor = text(&h.devtab_of_stores(CHROME_STORE, &["doctor"], &h.home()));
+    assert!(doctor.contains("development extension id"), "{doctor}");
+    // The store's own id given by hand is not a development id: no --dev, and the development one stays.
+    run(
+        CHROME_STORE,
+        &["install-host", "--extension-id", CHROME_STORE],
+    );
+    assert_eq!(allowed(&h), origins(&[CHROME_STORE, ID]));
+    // Another development id takes the place of the one before it, beside the store's.
+    run(
+        CHROME_STORE,
+        &["install-host", "--dev", "--extension-id", EDGE_STORE],
+    );
+    assert_eq!(allowed(&h), origins(&[CHROME_STORE, EDGE_STORE]));
+    // Any other id still asks for --dev.
+    let out = h.devtab_of_stores(
+        CHROME_STORE,
+        &["install-host", "--extension-id", ID],
+        &h.home(),
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(text(&out).contains("add --dev"), "{}", text(&out));
+}
+
+#[test]
+fn without_a_store_id_the_host_waits_for_a_development_id() {
+    let h = Home::new("no-store-id");
+    std::fs::create_dir_all(h.home().join(chrome_dir())).unwrap();
+    let out = h.devtab(&["install-host"], &h.home());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(text(&out).contains("store id does not exist yet"));
+    let out = h.devtab(&["init", "--yes", "--no-menubar"], &h.home());
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert!(
+        t.contains("3. Browser host\n   skipped: run `devtab install-host --dev"),
+        "{t}"
+    );
+    assert!(!h.state().join("host.toml").exists());
+}
+
 #[test]
 fn init_dry_run_writes_nothing_and_runs_nothing() {
     let h = Home::new("dry");
@@ -391,6 +519,7 @@ fn init_without_the_menu_bar_program_says_how_to_leave_the_step_out() {
     let devtab = solo.join("devtab");
     let out = Command::new(&devtab)
         .args(["init", "--dry-run"])
+        .env(devtab_companion_api::store::TEST_VAR, "")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("XDG_DATA_HOME")
         .env_remove("XDG_STATE_HOME")

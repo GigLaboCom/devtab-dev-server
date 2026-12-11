@@ -23,8 +23,15 @@ the installed `devtabd`, so an update never needs `devtab stop` first.
 
 ## 2. Set up once: `devtab init`
 
+With the extension from a browser's store nothing needs naming: its ids there are built in.
+
+```sh
+devtab init
+```
+
 The extension you develop with is unpacked, so Chrome gives it an id of its own (32 letters a–p, shown on
-`chrome://extensions` with Developer mode on). The browser host must name that id; it is not built in.
+`chrome://extensions` with Developer mode on). The browser host must name that id; a version of the companion that does
+not know the store's id yet needs it too.
 
 ```sh
 devtab init --extension-id <id>
@@ -37,7 +44,7 @@ devtab init --extension-id <id>
 2. puts the companion's icon in the menu bar: `~/Library/LaunchAgents/dev.devtab.menubar.plist`, loaded the same
    way (`devtab menubar on`; `--no-menubar` skips it; [the menu bar](menu-bar.md));
 3. writes the Native Messaging host manifest `dev.devtab.companion.json` into each browser it finds (Chrome, Chrome
-   Beta and Canary, Chromium, Brave, Edge), allowing that extension id;
+   Beta and Canary, Chromium, Brave, Edge), allowing the extension from the stores and the id you gave;
 4. captures the environment for git hooks from your login shell and prints the `PATH` folders it took and the `git`
    it found ([details](environment.md));
 5. asks whether to trust a folder of projects, such as `~/work`, and its name (Enter skips;
@@ -48,7 +55,8 @@ devtab init --extension-id <id>
 
 `devtab init --yes` asks nothing: steps 1–4 and 7 (for scripts; without a terminal init does the same).
 `devtab init --dry-run` prints what it would do without writing or running anything. Every step can be run again:
-running `init` again loads nothing twice and breaks nothing. Without `--extension-id` it skips the browser;
+running `init` again loads nothing twice and breaks nothing. An id given once stays allowed when you run it without
+`--extension-id`. A companion that knows no id of a store and got none skips the browser;
 `devtab install-host --dev --extension-id <id>` does that part later.
 
 ## 3. Check

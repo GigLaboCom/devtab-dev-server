@@ -54,7 +54,7 @@ Documentation: docs/guide/ in the companion's repository; `devtab help <command>
 
 pub const ROOT_AFTER: &str = "\
 Examples:
-  $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop
+  $ devtab init
   $ cd ~/code/app && devtab add
   $ devtab trust ~/work --name Work
 
@@ -79,8 +79,9 @@ Steps:
      are another build's (nothing is turned on). On macOS and Linux a companion that runs another build than the
      installed devtabd (an update replaced it) is stopped and started again, so an update needs no `devtab stop`.
   2. Puts the companion's icon in the menu bar (the same as `devtab menubar on`); --no-menubar skips it.
-  3. With --extension-id: registers the Native Messaging host for the extension in every browser found
-     (the same as `devtab install-host --dev --extension-id <id>`).
+  3. Registers the Native Messaging host in every browser found (the same as `devtab install-host`):
+     for the extension from the browsers' stores, when this version knows its id there, and with
+     --extension-id for a development one. With neither, the step is skipped.
   4. Captures the environment for git hooks from your login shell (the same as `devtab env capture`) and prints
      the PATH folders it took and the git it found.
   5. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The answer goes
@@ -95,7 +96,7 @@ With --yes, or without a terminal, steps 5 and 6 are skipped: nothing is asked.
 What changes on this machine:
   ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl bootstrap`)
   ~/Library/LaunchAgents/dev.devtab.menubar.plist     the menu bar program's agent, unless --no-menubar
-  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with --extension-id, one per browser
+  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser, by step 3
   ~/Library/Application Support/DevTab.Dev/           the companion's state (created by devtabd); config.toml
                                                       gets the captured environment, and the trusted folder and
                                                       project if you answered yes
@@ -120,8 +121,9 @@ Steps:
      that was stopped is started, and the helpers `devtab integrate on` placed are copied again when they are
      another build's (nothing is turned on).
   2. Puts the companion's icon in the notification area (the same as `devtab menubar on`); --no-menubar skips it.
-  3. With --extension-id: registers the Native Messaging host for the extension in every browser found
-     (the same as `devtab install-host --dev --extension-id <id>`).
+  3. Registers the Native Messaging host in every browser found (the same as `devtab install-host`):
+     for the extension from the browsers' stores, when this version knows its id there, and with
+     --extension-id for a development one. With neither, the step is skipped.
   4. Captures the environment for git hooks from the environment Windows built at sign-in (the same as
      `devtab env capture`; Windows has no login shell) and prints the PATH folders it took and the git it found.
   5. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The answer goes
@@ -137,8 +139,8 @@ What changes on this machine (nothing under HKEY_LOCAL_MACHINE, no administrator
   the task \\DevTab.Dev\\dev.devtab.companion of the Task Scheduler: the companion, at every sign-in
   HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run, value dev.devtab.menubar: the notification
     area program, unless --no-menubar
-  HKCU\\Software\\<browser>\\NativeMessagingHosts\\dev.devtab.companion: with --extension-id, one key
-    per browser, naming %LOCALAPPDATA%\\DevTab.Dev\\NativeMessagingHosts\\dev.devtab.companion.json
+  HKCU\\Software\\<browser>\\NativeMessagingHosts\\dev.devtab.companion: one key per browser,
+    by step 3, naming %LOCALAPPDATA%\\DevTab.Dev\\NativeMessagingHosts\\dev.devtab.companion.json
   %LOCALAPPDATA%\\DevTab.Dev\\: the companion's state (created by devtabd); config.toml gets the
     captured environment, and the trusted folder and project if you answered yes
 The environment Windows built at sign-in is read once to capture it (or the shell SHELL names runs once, in your \
@@ -154,20 +156,20 @@ For a development install, packaging\\uninstall-dev.ps1 does all of it:
 
 pub const INIT_AFTER: &str = "\
 Examples:
+  Set up with the extension from the browser's store:
+  $ devtab init
+
   Set up with the development build of the extension (its id is on chrome://extensions):
   $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop
 
   Set up without questions (a script, a session without a terminal):
-  $ devtab init --yes --extension-id abcdefghijklmnopabcdefghijklmnop
+  $ devtab init --yes
 
   See what would be written, without writing anything:
-  $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop --dry-run
-
-  Set up the agent only; register the browser later:
-  $ devtab init
+  $ devtab init --dry-run
 
   Without the icon in the menu bar:
-  $ devtab init --no-menubar --extension-id abcdefghijklmnopabcdefghijklmnop
+  $ devtab init --no-menubar
 
 Exit codes: 0 set up; 1 a step failed (the others are reported); 2 wrong usage.";
 
@@ -1355,8 +1357,12 @@ Writes the Native Messaging host manifest dev.devtab.companion.json into each br
 Beta, Chrome Canary, Chromium, Brave, Microsoft Edge), so that the extension can reach the relay devtab-host. The \
 manifest names the relay's path and the extension ids allowed to connect; nothing else can connect.
 
+Without an id it allows the extension from the browsers' stores, by the ids this version knows there (a version that \
+knows none asks for one). A development id allowed before stays allowed.
+
 An unpacked (development) extension has no fixed id unless its manifest has a key: give the id shown on \
-chrome://extensions with --dev --extension-id. The id is checked: 32 letters a to p.
+chrome://extensions with --dev --extension-id. It is allowed beside the stores', in place of the development id given \
+before. The id is checked: 32 letters a to p.
 
 What changes on this machine:
   <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser found
@@ -1369,6 +1375,9 @@ To undo: `devtab install-host --remove`.";
 
 pub const INSTALL_HOST_AFTER: &str = "\
 Examples:
+  Register the extension from the browser's store in every browser found:
+  $ devtab install-host
+
   Register the development extension in every browser found:
   $ devtab install-host --dev --extension-id abcdefghijklmnopabcdefghijklmnop
 

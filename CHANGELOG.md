@@ -6,8 +6,9 @@
   answer, for a newer version signed by its own key, downloads and checks it, and in the mode `auto` restarts into it
   when nothing is busy; a version that does not start with its server running is taken back. `devtab update` checks,
   installs and shows the state; `devtab update mode|channel|source` chooses how; the menu bar has Check for Updates…
-  and an Updates submenu; `devtab init` says which mode is in effect. Versions 0.1.0 and 0.1.1 do not update
-  themselves: the first version with the updater is installed by hand ([docs/guide/updates.md](docs/guide/updates.md)).
+  and an Updates submenu; `devtab init` says which mode is in effect. Versions 0.1.0, 0.1.1 and 0.1.2 do not
+  update themselves: the first version with the updater is installed by hand
+  ([docs/guide/updates.md](docs/guide/updates.md)).
 - New (macOS, Linux): an update puts the new `bin` folder in the old one's place in one step and keeps the old one as
   `bin.previous`; on macOS every new program must be signed by the same Apple developer team as the running one. On a
   Linux file system that cannot exchange two folders, `bin` becomes a link at the first update.
@@ -23,6 +24,17 @@
 - Changed: a release's archives carry a build provenance attestation (`gh attestation verify <archive> --repo
   <owner>/<name>`), and, once the update's keys are set up, a signed `<archive>.update` beside each: the statement the
   companion's own update will check.
+
+## 0.1.2
+
+The extension from the Chrome Web Store connects without its id being given.
+
+- New: `devtab init` and `devtab install-host` register the browsers for the extension from their stores without
+  `--extension-id`, and `devtab open`, the file manager's Open With and the menu bar find it. Run `devtab init` once
+  after updating. A development id given before stays allowed beside it, and `devtab install-host --dev --extension-id`
+  adds one beside it.
+- New: `devtab doctor` says when the browsers are registered only for a development extension and the extension from
+  the store could not connect.
 
 ## 0.1.1
 

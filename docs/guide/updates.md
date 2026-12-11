@@ -5,7 +5,7 @@ downloads it, checks it, and restarts into it when nothing you are doing would b
 you, or ask nothing at all (`devtab update mode off`). A development install (`packaging/install-dev.sh`) never
 updates itself: run the script again.
 
-**The first version with the updater is installed by hand.** Versions before it (0.1.0, 0.1.1) do not update
+**The first version with the updater is installed by hand.** Versions before it (0.1.0–0.1.2) do not update
 themselves; install the next release as the first time
 ([Install from a release](../../README.md#install-from-a-release)), and from then on it updates itself.
 
@@ -232,7 +232,7 @@ that newer versions fix.
 
 ## Known limits
 
-- Versions before the updater (0.1.0, 0.1.1) do not update themselves.
+- Versions before the updater (0.1.0–0.1.2) do not update themselves.
 - Only the channel `stable` has versions. `devtab update channel beta` is accepted and offers the same versions until
   a beta is published.
 - The system's proxy settings are not used, only a proxy kept by `devtab env capture` (above).

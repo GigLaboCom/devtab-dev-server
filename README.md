@@ -133,7 +133,7 @@ A release has one archive per system: `devtab-<version>-macos-arm64.tar.gz`, `-m
 with `SHA256SUMS`; beside each archive, `<archive>.update` is its signed statement for the companion's own update,
 nothing to do by hand. There is no installer: unpack the archive, put its `bin/` where the guide says, then run
 `devtab init`. From then on the companion updates itself ([docs/guide/updates.md](docs/guide/updates.md)); versions
-before the updater (0.1.0, 0.1.1) do not, so the first version with it is installed this way, by hand. The steps for
+before the updater (0.1.0–0.1.2) do not, so the first version with it is installed this way, by hand. The steps for
 each system: [docs/guide/install.md](docs/guide/install.md) (the site's «Install the companion» page). On Linux use a
 browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's own Chromium and Firefox) cannot start the
 companion.
@@ -151,6 +151,9 @@ devtab init --extension-id <the development extension's id, from chrome://extens
 cd ~/code/your-project && devtab add            # read-only; `devtab add --write` for writable
 devtab trust ~/work --name Work                 # optional: projects added in ~/work are writable
 ```
+
+`--extension-id` is for the extension you build yourself; with the one from a browser's store `devtab init` is enough,
+once the companion's version knows its id there (`STORE_EXTENSION_IDS` in `crates/devtab-companion-api/src/lib.rs`).
 
 `devtab init` registers the launchd agent (Linux: the systemd user unit) and the browser host, captures the environment for git hooks from your
 login shell and offers to trust a folder; `devtab help init` says exactly what it writes.

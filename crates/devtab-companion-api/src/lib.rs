@@ -33,6 +33,7 @@ pub mod platform;
 pub mod schema;
 pub mod scratch;
 pub mod shell_marks;
+pub mod store;
 pub mod test_clock;
 pub mod updates;
 
@@ -51,10 +52,11 @@ pub const LAUNCHD_LABEL: &str = "dev.devtab.companion";
 /// The launchd label of the menu bar program's agent (`devtab menubar on`).
 pub const MENU_BAR_LAUNCHD_LABEL: &str = "dev.devtab.menubar";
 
-/// The extension's ids in the browsers' stores. None yet: the extension is not published (Edge's store will give
-/// an id of its own). Until then only a development build can start the browser on the page, with the development
-/// ids `devtab install-host --dev` allowed.
-pub const STORE_EXTENSION_IDS: &[&str] = &[];
+/// The extension's ids in the browsers' stores, one for each store: an id is added when a store gives it (the Chrome
+/// Web Store's first, then Microsoft Edge Add-ons'), none is taken out. This is the one place: with an id here `devtab
+/// init` and `devtab install-host` register the browsers for it without `--extension-id`, and an opening finds the
+/// extension by it. Read through [`store::ids`]. The first is the Chrome Web Store's.
+pub const STORE_EXTENSION_IDS: &[&str] = &["mnfcfkpleneokhfpkimoogljdhighhfn"];
 
 /// The extension's main page, relative to its root.
 pub const EXTENSION_PAGE: &str = "src/app/index.html";

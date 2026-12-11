@@ -262,7 +262,7 @@ pub fn menu_bar_missing_libraries(program: &Path) -> Option<String> {
     ))
 }
 
-/// The text the documentation shows until the Chrome Web Store gives the extension its id.
+/// The text the documentation showed before the Chrome Web Store gave the extension its id.
 const STORE_ID_PLACEHOLDER: &str = "STORE_EXTENSION_ID_PENDING";
 
 /// Checks an extension id and gives its origin.
@@ -271,8 +271,8 @@ pub fn origin_for(id: &str) -> Result<String, String> {
         Ok(extension_origin(id))
     } else if id == STORE_ID_PLACEHOLDER || id.contains("{{") {
         Err(format!(
-            "`{id}` stands for the store's extension id, which the Chrome Web Store has not given yet: run \
-             `devtab init` without --extension-id, or give the id of your development build from chrome://extensions"
+            "`{id}` only stands for the store's extension id: run `devtab init` without --extension-id, or give the id \
+             of your development build from chrome://extensions"
         ))
     } else {
         Err(format!(
@@ -353,7 +353,7 @@ mod tests {
     fn the_documentation_placeholder_is_explained_and_a_real_id_is_taken() {
         assert!(origin_for("abcdefghijklmnopabcdefghijklmnop").is_ok());
         let e = origin_for("STORE_EXTENSION_ID_PENDING").unwrap_err();
-        assert!(e.contains("has not given yet"), "{e}");
+        assert!(e.contains("only stands for"), "{e}");
         assert!(e.contains("without --extension-id"), "{e}");
         let e = origin_for("ABC").unwrap_err();
         assert!(e.contains("32 letters a to p"), "{e}");

@@ -746,6 +746,8 @@ impl Harness {
             fail: std::sync::atomic::AtomicBool::new(false),
         });
         sup.set_browser_system(browser.clone());
+        // No extension in a store, whatever this version knows; a test of one sets it.
+        sup.set_store_ids(&[]);
         let opener = Arc::new(RecordingOpener::default());
         sup.set_opener(opener.clone());
         let (tx, out) = mpsc::sync_channel(1024);

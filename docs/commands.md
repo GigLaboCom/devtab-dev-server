@@ -213,7 +213,7 @@ Options:
           Print version
 
 Examples:
-  $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop
+  $ devtab init
   $ cd ~/code/app && devtab add
   $ devtab trust ~/work --name Work
 
@@ -243,9 +243,9 @@ Steps:
      `devtab stop`.
   2. Puts the companion's icon in the menu bar (the same as `devtab menubar on`); --no-menubar skips
   it.
-  3. With --extension-id: registers the Native Messaging host for the extension in every browser
-  found
-     (the same as `devtab install-host --dev --extension-id <id>`).
+  3. Registers the Native Messaging host in every browser found (the same as `devtab install-host`):
+     for the extension from the browsers' stores, when this version knows its id there, and with
+     --extension-id for a development one. With neither, the step is skipped.
   4. Captures the environment for git hooks from your login shell (the same as `devtab env capture`)
   and prints
      the PATH folders it took and the git it found.
@@ -266,8 +266,7 @@ What changes on this machine:
   bootstrap`)
   ~/Library/LaunchAgents/dev.devtab.menubar.plist     the menu bar program's agent, unless
   --no-menubar
-  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with --extension-id, one per
-  browser
+  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser, by step 3
   ~/Library/Application Support/DevTab.Dev/           the companion's state (created by devtabd);
   config.toml
                                                       gets the captured environment, and the trusted
@@ -305,20 +304,20 @@ Options:
           Print help (see a summary with '-h')
 
 Examples:
+  Set up with the extension from the browser's store:
+  $ devtab init
+
   Set up with the development build of the extension (its id is on chrome://extensions):
   $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop
 
   Set up without questions (a script, a session without a terminal):
-  $ devtab init --yes --extension-id abcdefghijklmnopabcdefghijklmnop
+  $ devtab init --yes
 
   See what would be written, without writing anything:
-  $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop --dry-run
-
-  Set up the agent only; register the browser later:
-  $ devtab init
+  $ devtab init --dry-run
 
   Without the icon in the menu bar:
-  $ devtab init --no-menubar --extension-id abcdefghijklmnopabcdefghijklmnop
+  $ devtab init --no-menubar
 
 Exit codes: 0 set up; 1 a step failed (the others are reported); 2 wrong usage.
 ```
@@ -3310,8 +3309,12 @@ Chrome, Chrome Beta, Chrome Canary, Chromium, Brave, Microsoft Edge), so that th
 reach the relay devtab-host. The manifest names the relay's path and the extension ids allowed to
 connect; nothing else can connect.
 
+Without an id it allows the extension from the browsers' stores, by the ids this version knows there
+(a version that knows none asks for one). A development id allowed before stays allowed.
+
 An unpacked (development) extension has no fixed id unless its manifest has a key: give the id shown
-on chrome://extensions with --dev --extension-id. The id is checked: 32 letters a to p.
+on chrome://extensions with --dev --extension-id. It is allowed beside the stores', in place of the
+development id given before. The id is checked: 32 letters a to p.
 
 What changes on this machine:
   <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser found
@@ -3347,6 +3350,9 @@ Options:
           Print help (see a summary with '-h')
 
 Examples:
+  Register the extension from the browser's store in every browser found:
+  $ devtab install-host
+
   Register the development extension in every browser found:
   $ devtab install-host --dev --extension-id abcdefghijklmnopabcdefghijklmnop
 
