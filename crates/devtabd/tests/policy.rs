@@ -12510,7 +12510,8 @@ mod update {
         assert_eq!(state.handed.unwrap().by, "page");
     }
 
-    /// `update.changed` carries `update.status`'s answer when it changes, never the same twice.
+    /// `update.changed` carries `update.status`'s answer when it changes, never the same twice; the first look tells
+    /// nothing (a page reads `update.status` when it connects).
     #[test]
     fn the_pages_hear_each_change_once() {
         let (h, _stand) = harness("update-page-changed", &["0.2.0"], Some("notify"));
@@ -12525,9 +12526,9 @@ mod update {
                 changed.push(frame["data"].clone());
             }
         }
-        assert_eq!(changed.len(), 2, "{changed:?}");
-        assert_eq!(changed[1]["state"], "ready");
-        assert_eq!(changed[1], h.result("update.status", json!({})));
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert_eq!(changed[0]["state"], "ready");
+        assert_eq!(changed[0], h.result("update.status", json!({})));
     }
 
     /// No method of the page changes the mode, the channel or the source: the three methods are all there is of

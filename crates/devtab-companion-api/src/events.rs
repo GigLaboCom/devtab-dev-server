@@ -231,8 +231,9 @@ pub const EVENTS: &[EventInfo] = &[
         name: "update.changed",
         summary: "Sent to every connection (`project` null) when what `update.status` answers changed: a check, a \
                   version found, downloading or ready, what a ready version waits for, a setting the person \
-                  changed. The data is `update.status`'s answer; the same state is not sent twice. Its name in \
-                  `welcome.events` tells the page it need not ask `update.status` on a timer.",
+                  changed. The data is `update.status`'s answer; the same state is not sent twice, and the state a \
+                  page connects to is not sent (it asks `update.status` then). Its name in `welcome.events` tells \
+                  the page it need not ask `update.status` on a timer.",
         schema: || schemars::schema_for!(crate::updates::UpdatePageStatus),
     },
     EventInfo {

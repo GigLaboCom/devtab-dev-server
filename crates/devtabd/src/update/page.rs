@@ -80,13 +80,23 @@ impl Supervisor {
         }
     }
 
-    /// Every page hears `update.changed` when what `update.status` answers changed (never the same twice).
+    /// Every page hears `update.changed` when what `update.status` answers changed since it was last looked at (never
+    /// the same twice). The first look only notes the state: a page reads `update.status` when it connects.
     pub fn update_tell_pages(&self) {
         let Ok(data) = serde_json::to_value(self.update_page_status()) else {
             return;
         };
-        self.hub
-            .broadcast_changed("update.changed", |_| data.clone());
+        let first = {
+            let mut told = lock(&self.updates.told);
+            if told.as_ref() == Some(&data) {
+                return;
+            }
+            told.replace(data.clone()).is_none()
+        };
+        if !first {
+            self.hub
+                .broadcast_changed("update.changed", |_| data.clone());
+        }
     }
 
     /// `update.check`: the person's check from a page, at most once per `limits.minUpdateCheckIntervalMs` from the

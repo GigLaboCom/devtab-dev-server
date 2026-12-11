@@ -74,6 +74,9 @@ pub struct Updates {
     pub(crate) leave_after_reply: Mutex<Option<u8>>,
     /// When the page was last typed into or asked to write, on the awake clock.
     pub(crate) activity_awake: Mutex<Option<u64>>,
+    /// What `update.changed` last told the pages; the first look tells nothing (a page reads `update.status` when it
+    /// connects).
+    pub(crate) told: Mutex<Option<serde_json::Value>>,
 }
 
 impl Default for Updates {
@@ -85,6 +88,7 @@ impl Default for Updates {
             worker: AtomicBool::new(false),
             leave_after_reply: Mutex::new(None),
             activity_awake: Mutex::new(None),
+            told: Mutex::new(None),
         }
     }
 }
