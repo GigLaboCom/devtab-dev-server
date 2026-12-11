@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Changed: a release's archives carry a build provenance attestation (`gh attestation verify <archive> --repo
+  <owner>/<name>`), and, once the update's keys are set up, a signed `<archive>.update` beside each: the statement the
+  companion's own update will check.
+
 ## 0.1.1
 
 Installing on Linux and Windows, the tray icon, and the terminal's links. Windows is a preview.
