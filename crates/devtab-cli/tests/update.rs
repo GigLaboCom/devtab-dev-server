@@ -41,6 +41,16 @@ fn built(name: &str) -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name(name)
 }
 
+/// `devtab-git` next to the built programs, as the install puts it there (a link to `devtab`, D52): the "newer"
+/// version runs this build's `devtabd`, whose server is not started without it, and no build makes it. Another test
+/// making it at the same moment is as good.
+fn devtab_git() {
+    let link = built("devtab-git");
+    if std::fs::symlink_metadata(&link).is_err() {
+        let _ = std::os::unix::fs::symlink("devtab", &link);
+    }
+}
+
 /// The public half of the key the stand-in sources sign with, as `DEVTAB_UPDATE_TEST_KEY` takes it (64 hex).
 fn key_hex(world: &World) -> String {
     use std::fmt::Write as _;
@@ -74,6 +84,7 @@ impl Stand {
         std::fs::create_dir_all(dir.join("home")).unwrap();
         std::fs::create_dir_all(dir.join("sbin")).unwrap();
         std::fs::create_dir_all(dir.join("Applications")).unwrap();
+        devtab_git();
         let dir = dir.canonicalize().unwrap();
         let layout = Layout::for_home(&dir.join("home"));
         let platform = Platform::this().unwrap();
