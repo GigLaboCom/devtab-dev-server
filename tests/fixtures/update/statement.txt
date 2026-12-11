@@ -1,0 +1,8 @@
+devtab-companion-update 1
+channel stable
+version 0.2.0
+platform macos-aarch64
+format tar.gz
+file devtab-0.2.0-macos-arm64.tar.gz
+size 41234567
+sha256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

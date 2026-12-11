@@ -1,0 +1,32 @@
+[package]
+name = "devtab-update"
+description = "Whether a newer companion exists, proved: the release service's manifest and GitHub Releases, one signed statement for both, the order of the sources and the fall-over, the download held to its sha256, update-state.json"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+# A leaf: it knows nothing of the supervisor. It is handed the running version, the platform, what
+# update-state.json says, the free space of a folder and the network's settings, and it hands back an outcome in a
+# machine's terms; devtabd and devtab word it. Its one workspace dependency is the API crate, for what depends on the
+# system (files 0600, folders 0700: `platform`) and its base64.
+
+[dependencies]
+devtab-companion-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+ring.workspace = true
+semver.workspace = true
+
+[features]
+# The loopback server, the key pairs made at run time and the signed manifest, release list and `.update` files of
+# `testing`, for another crate's tests. Only a `[dev-dependencies]` entry names it, so nothing that ships carries it.
+test-support = []
+
+[lints]
+workspace = true

@@ -2226,6 +2226,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "devtab-update"
+version = "0.1.1"
+dependencies = [
+ "devtab-companion-api",
+ "reqwest",
+ "ring",
+ "rustls",
+ "rustls-platform-verifier",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "devtabd"
 version = "0.1.1"
 dependencies = [
@@ -9094,7 +9109,9 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "encoding_rs",
+ "futures-channel",
  "futures-core",
+ "futures-util",
  "h2",
  "http",
  "http-body",

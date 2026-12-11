@@ -5,6 +5,7 @@ members = [
   "crates/devtab-server",
   "crates/devtab-fds",
   "crates/devtab-log",
+  "crates/devtab-update",
   "crates/devtabd",
   "crates/devtab-host",
   "crates/devtab-cli",
@@ -24,6 +25,7 @@ default-members = [
   "crates/devtab-server",
   "crates/devtab-fds",
   "crates/devtab-log",
+  "crates/devtab-update",
   "crates/devtabd",
   "crates/devtab-host",
   "crates/devtab-cli",
@@ -51,7 +53,7 @@ devtab-cli = { path = "crates/devtab-cli" }
 devtab-host = { path = "crates/devtab-host" }
 devtab-fds = { path = "crates/devtab-fds" }
 devtab-log = { path = "crates/devtab-log" }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde ={ version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 schemars = "=1.2.3"
 toml = "=1.2.1"
@@ -105,6 +107,14 @@ tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "fmt"] }
 # `tracing`, the editing of logging.toml that keeps a person's comments, and the time of a record (UTC or local).
 tracing-log = "=0.2.0"
 toml_edit = "=0.25.17"
+# The updater (crates/devtab-update), at the versions Cargo.lock already holds through the server: its requests go
+# through reqwest's blocking client over rustls with ring and the system's trust store (rustls-platform-verifier),
+# built as the server's own HTTP client builds it (ide-http); Ed25519 is ring's; the order of versions is semver's.
+reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "=0.7.1"
+ring = "=0.17.14"
+semver = { version = "=1.0.28", features = ["serde"] }
 jiff = "=0.2.38"
 # AppKit for the helper of "Open With" only (crates/devtab-open, macOS): its event loop and the yield of activation.
 objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
