@@ -21,6 +21,8 @@ devtab-companion-api.workspace = true
 devtab-server-client.workspace = true
 devtab-fds.workspace = true
 devtab-log.workspace = true
+# `devtab update apply`, the helper of an update (src/update.rs).
+devtab-update.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -35,6 +37,10 @@ rustix = { workspace = true, features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[dev-dependencies]
+# The archives, the stand-in programs and the checks of an update's tests (`tests/update_apply.rs`).
+devtab-update = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

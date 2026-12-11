@@ -174,6 +174,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::About(a) => about(&layout, &a),
         Command::Completions(a) => completions(&a),
         Command::ShellIntegration(a) => shell_integration(&a),
+        Command::Update(a) => return crate::update::run(&layout, &a),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -2162,7 +2163,7 @@ fn launchctl() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(devtab_companion_api::platform::SERVICE_MANAGER))
 }
 
-fn uid(layout: &Layout) -> Option<u32> {
+pub(crate) fn uid(layout: &Layout) -> Option<u32> {
     devtab_companion_api::platform::user_id(&layout.home)
 }
 
@@ -2179,7 +2180,12 @@ fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
 
 /// Runs the service manager's commands for `action` on the agent `label` (file `file`), in order, stopping at the
 /// first that fails; true when all succeeded.
-fn run_service(uid: u32, action: ServiceAction, label: &str, file: &Path) -> Result<bool, Fail> {
+pub(crate) fn run_service(
+    uid: u32,
+    action: ServiceAction,
+    label: &str,
+    file: &Path,
+) -> Result<bool, Fail> {
     for args in service_commands(action, label, uid, &file.to_string_lossy()) {
         if !run_launchctl(&args)? {
             return Ok(false);
@@ -2485,7 +2491,7 @@ fn gone(layout: &Layout) -> bool {
 /// A step of `init` once the companion answers: the helpers of `devtab integrate` that are on and another build's
 /// are copied again (`integrate-refresh`, where the supervisor compares them: Windows, macOS and Linux). Says only what
 /// it did: nothing when every helper is this build's or none is on.
-fn refresh_helpers(layout: &Layout) {
+pub(crate) fn refresh_helpers(layout: &Layout) {
     match admin(layout, &AdminRequest::IntegrateRefresh)
         .and_then(parse::<devtab_companion_api::admin::IntegrationShown>)
     {
@@ -2771,6 +2777,30 @@ fn start_menu_bar(layout: &Layout, uid: u32) {
             MENU_BAR_LAUNCHD_LABEL,
             Path::new(""),
         );
+    }
+}
+
+/// After an update (`devtab update apply`): the menu bar program that runs is started again on its new file — on macOS
+/// its agent restarted when it is loaded (`launchctl kickstart -k`), on Linux and Windows the running program ended and
+/// started again. Nothing when it is off or does not run.
+pub(crate) fn restart_menu_bar(layout: &Layout) {
+    #[cfg(target_os = "macos")]
+    if let Some(uid) = uid(layout)
+        && launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true)
+    {
+        let _ = run_service(
+            uid,
+            ServiceAction::Restart,
+            MENU_BAR_LAUNCHD_LABEL,
+            Path::new(""),
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    if menu_bar_running(layout)
+        && let Some(program) = menu_bar_program(layout)
+    {
+        stop_menu_bar(layout, &program);
+        spawn_menu_bar(layout, &program);
     }
 }
 

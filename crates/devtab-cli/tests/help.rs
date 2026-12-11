@@ -250,6 +250,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "terminal",
         "trust",
         "untrust",
+        "update",
     ];
     assert_eq!(names, expected);
     let nested: Vec<String> = nested().into_iter().map(|(n, _)| n).collect();
@@ -301,7 +302,8 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "terminal off",
             "terminal lost-after",
             "terminal end",
-            "terminal reveal"
+            "terminal reveal",
+            "update apply"
         ]
     );
 }

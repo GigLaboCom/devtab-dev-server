@@ -144,6 +144,39 @@ pub enum Command {
         after_long_help = h::SHELL_INTEGRATION_AFTER
     )]
     ShellIntegration(ShellIntegrationArgs),
+    // Not in the listings: in this version its one command is the companion's own step (`devtab update apply`).
+    #[command(
+        about = h::UPDATE_ABOUT,
+        long_about = h::UPDATE_LONG,
+        after_long_help = h::UPDATE_AFTER,
+        subcommand_required = true,
+        hide = true
+    )]
+    Update(UpdateArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateArgs {
+    #[command(subcommand)]
+    pub command: UpdateCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum UpdateCommand {
+    #[command(
+        about = h::UPDATE_APPLY_ABOUT,
+        long_about = h::UPDATE_APPLY_LONG,
+        after_long_help = h::UPDATE_APPLY_AFTER,
+        hide = true
+    )]
+    Apply(UpdateApplyArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateApplyArgs {
+    /// The version the companion handed over (updates/VERSION/job.json in the companion's folder)
+    #[arg(value_name = "VERSION")]
+    pub version: String,
 }
 
 // Help texts name chrome://extensions as people type it.

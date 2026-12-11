@@ -18,6 +18,7 @@ pub mod server_git;
 #[cfg(any(windows, test))]
 pub mod task_definition;
 pub mod tty;
+pub mod update;
 #[cfg(windows)]
 pub mod windows;
 

@@ -1,0 +1,20 @@
+The companion's updates. In this version it holds one command, `devtab update apply`, which the
+companion runs by itself, apart from itself, to install a version it has downloaded and checked; you
+do not run it. The commands to check for a new version and to choose how updates happen come in a
+later version.
+
+What changes on this machine: see `devtab help update apply`.
+
+To undo: see `devtab help update apply`.
+
+Usage: devtab update
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  What the companion runs when it leaves to be updated to 0.2.0:
+  $ devtab update apply 0.2.0
+
+Exit codes: those of `devtab update apply`.
