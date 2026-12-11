@@ -773,7 +773,8 @@ fn init_yes_without_a_terminal_sets_up_captures_asks_nothing_and_is_idempotent()
         "4. Environment for git hooks",
         "5. Trusted folder",
         "6. This folder",
-        "7. State",
+        "7. Updates",
+        "8. State",
     ] {
         assert!(t.contains(step), "{step}: {t}");
     }

@@ -2384,7 +2384,8 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         ),
     }
     init_environment_and_questions(layout, a);
-    println!("7. State");
+    init_updates(layout, a.dry_run);
+    println!("8. State");
     if a.dry_run {
         println!("   (dry run: nothing was written or started)");
     } else {
@@ -2588,6 +2589,37 @@ fn init_environment_and_questions(layout: &Layout, a: &InitArgs) {
         }
         None => println!("   not a git repository; later, in a project's folder: devtab add"),
     }
+}
+
+/// Step 7 of `init`: how the companion updates itself, in one line, with how to change it (spec §10, question 4: the
+/// default `auto` is said, not asked).
+fn init_updates(layout: &Layout, dry_run: bool) {
+    println!("7. Updates");
+    let mode = if dry_run {
+        None
+    } else {
+        admin(layout, &AdminRequest::Status)
+            .and_then(parse::<Status>)
+            .ok()
+            .and_then(|s| s.update)
+            .map(|u| u.mode)
+    };
+    println!(
+        "   {}",
+        match mode {
+            Some(devtab_companion_api::updates::UpdateMode::Notify) => {
+                "notify: you are told of a new version, and `devtab update` installs it; `devtab update mode auto` \
+                 installs it by itself"
+            }
+            Some(devtab_companion_api::updates::UpdateMode::Off) => {
+                "off: nothing is asked unless you run `devtab update`; `devtab update mode auto` turns the checks on"
+            }
+            _ => {
+                "auto: once a day the companion asks for a new version and installs it when no terminal session is \
+                 busy; `devtab update mode notify` only tells you, `devtab update mode off` asks nothing"
+            }
+        }
+    );
 }
 
 /// Step 5 of `init`: the question about a trusted folder; the answer goes through `devtab trust`'s rules.

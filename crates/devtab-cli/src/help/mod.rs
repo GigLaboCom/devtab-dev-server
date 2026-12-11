@@ -86,7 +86,9 @@ Steps:
      through the same rules as `devtab trust`, and for a folder other than the current one you type its name to
      confirm.
   6. When run inside a git repository, offers to add it read-only (`devtab add`).
-  7. Prints the companion's state and what to do in the browser.
+  7. Says how the companion updates itself: auto, which installs a new version when no terminal session is busy
+     (`devtab update mode notify|off` changes it; nothing is written while it is the default).
+  8. Prints the companion's state and what to do in the browser.
 With --yes, or without a terminal, steps 5 and 6 are skipped: nothing is asked.
 
 What changes on this machine:
@@ -125,7 +127,9 @@ Steps:
      through the same rules as `devtab trust`, and for a folder other than the current one you type its name to
      confirm.
   6. When run inside a git repository, offers to add it read-only (`devtab add`).
-  7. Prints the companion's state and what to do in the browser.
+  7. Says how the companion updates itself: auto, which installs a new version when no terminal session is busy
+     (`devtab update mode notify|off` changes it; nothing is written while it is the default).
+  8. Prints the companion's state and what to do in the browser.
 With --yes, or without a terminal, steps 5 and 6 are skipped: nothing is asked.
 
 What changes on this machine (nothing under HKEY_LOCAL_MACHINE, no administrator):
