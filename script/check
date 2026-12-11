@@ -2,7 +2,8 @@
 #
 # Every check of the repository, in order; CI runs the same:
 #   rustfmt; clippy (pedantic, warnings as errors; the menu bar program's alternative too); the tests (the menu bar
-#   program in a run of its own); the generated documentation and contract are
+#   program in a run of its own); the update's release scripts against stand-ins (scripts/release/update/selftest.sh,
+#   which says SKIPPED on a machine without OpenSSL 3, python3 or curl); the generated documentation and contract are
 #   current (docs/commands.md, docs/api.md, man/, completions/, contract/companion-api-v1/); cargo deny.
 #
 #   script/check
@@ -35,6 +36,9 @@ step "tests"
 # companion is not built with (Cargo.toml, `default-members`), so its tests run as it ships. They pass in one run too.
 cargo test --locked --workspace --exclude devtab-menubar
 cargo test --locked -p devtab-menubar
+
+step "the update's release scripts"
+scripts/release/update/selftest.sh
 
 step "generated documentation and contract"
 cargo run --locked -q -p xtask -- gen-docs --check
