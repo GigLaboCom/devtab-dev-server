@@ -50,6 +50,13 @@ find_openssl() {
   return 1
 }
 
+# OpenSSL with nothing on its standard input. Given a password (-pass, -passin), OpenSSL 3 still opens its console
+# for it first, and fails to open an encrypted key when standard input is a socket, as some agents and terminals give:
+# every call that reads a key goes through here. A call that reads data from a pipe calls "$openssl" itself.
+ossl() {
+  "$openssl" "$@" </dev/null
+}
+
 openssl_ok() {
   local version
   version="$("$1" version 2>/dev/null)" || return 1
@@ -157,9 +164,9 @@ key_der_hex() {
   local -a pass=()
   if [[ $kind == private ]]; then
     if [[ -n $variable && -n "${!variable:-}" ]]; then pass=(-passin "env:$variable"); else pass=(-passin pass:); fi
-    der="$("$openssl" pkey -in "$file" "${pass[@]}" -pubout -outform DER 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    der="$(ossl pkey -in "$file" "${pass[@]}" -pubout -outform DER 2>/dev/null | od -An -tx1 | tr -d ' \n')"
   else
-    der="$("$openssl" pkey -pubin -in "$file" -outform DER 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    der="$(ossl pkey -pubin -in "$file" -outform DER 2>/dev/null | od -An -tx1 | tr -d ' \n')"
   fi
   [[ ${#der} -eq 88 && $der == 302a300506032b6570032100* ]] || return 1
   echo "$der"

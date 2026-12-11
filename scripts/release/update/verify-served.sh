@@ -122,7 +122,7 @@ verify_signature() {
   id="$(echo "$2" | cut -d: -f2)"
   pem="$(committed_key "$id")" || { fail "signed by key $id, which is not committed"; return 1; }
   printf '%s' "$2" | cut -d: -f3 | "$openssl" base64 -d -A >"$scratch/signature"
-  if "$openssl" pkeyutl -verify -rawin -pubin -inkey "$pem" -sigfile "$scratch/signature" -in "$1" >/dev/null 2>&1
+  if ossl pkeyutl -verify -rawin -pubin -inkey "$pem" -sigfile "$scratch/signature" -in "$1" >/dev/null 2>&1
   then
     echo "signature: verified with $(basename "$pem")"
   else

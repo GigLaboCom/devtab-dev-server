@@ -97,18 +97,18 @@ ask_password() {
 make_key() {
   local role="$1" path="$2" password="password_$1" der id
   export DEVTAB_UPDATE_NEW_KEY_PASSWORD="${!password}"
-  (umask 077 && "$openssl" genpkey -algorithm ed25519 -aes-256-cbc -pass env:DEVTAB_UPDATE_NEW_KEY_PASSWORD \
+  (umask 077 && ossl genpkey -algorithm ed25519 -aes-256-cbc -pass env:DEVTAB_UPDATE_NEW_KEY_PASSWORD \
     -out "$path" 2>/dev/null) || die "OpenSSL could not make the $role key"
   chmod 0600 "$path"
   # Encrypted: without its password OpenSSL cannot open it.
-  ! "$openssl" pkey -in "$path" -passin pass: -noout 2>/dev/null || die "the $role key's file is not encrypted"
+  ! ossl pkey -in "$path" -passin pass: -noout 2>/dev/null || die "the $role key's file is not encrypted"
   der="$(key_der_hex "$path" private DEVTAB_UPDATE_NEW_KEY_PASSWORD)" || die "the $role key cannot be read back"
   id="$(key_id_of "$der")"
   [[ $id =~ ^[0-9a-f]{16}$ ]] || die "the $role key's id could not be computed"
   ! first_file "$update_keys/"*-"$id".pem >/dev/null || die "a key with id $id is committed already"
   mkdir -p "$update_keys"
   # The public half as OpenSSL writes it: what the crate's PEM reader and the release workflow read.
-  "$openssl" pkey -in "$path" -passin env:DEVTAB_UPDATE_NEW_KEY_PASSWORD -pubout -out "$update_keys/$role-$id.pem"
+  ossl pkey -in "$path" -passin env:DEVTAB_UPDATE_NEW_KEY_PASSWORD -pubout -out "$update_keys/$role-$id.pem"
   unset DEVTAB_UPDATE_NEW_KEY_PASSWORD "$password"
   chmod 0644 "$update_keys/$role-$id.pem"
   [[ "$(key_der_hex "$update_keys/$role-$id.pem" public)" == "$der" ]] || die "the $role key's public half differs"

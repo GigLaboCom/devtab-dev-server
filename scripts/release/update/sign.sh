@@ -34,7 +34,7 @@ read_statement "$statement" || die "$statement is not a statement in the one for
 
 if ! der="$(key_der_hex "$key" private DEVTAB_UPDATE_SIGNING_KEY_PASSWORD)"; then
   # OpenSSL's own words (they never hold the key).
-  "$openssl" pkey -in "$key" -passin "env:DEVTAB_UPDATE_SIGNING_KEY_PASSWORD" -noout 2>&1 | head -n 3 >&2 || true
+  ossl pkey -in "$key" -passin "env:DEVTAB_UPDATE_SIGNING_KEY_PASSWORD" -noout 2>&1 | head -n 3 >&2 || true
   die "$key is not an Ed25519 private key this password opens"
 fi
 id="$(key_id_of "$der")"
@@ -51,13 +51,13 @@ if [[ -n "${DEVTAB_UPDATE_SIGNING_KEY_PASSWORD:-}" ]]; then
 else
   pass=(-passin pass:)
 fi
-"$openssl" pkeyutl -sign -rawin -inkey "$key" "${pass[@]}" -in "$statement" -out "$scratch/signature" 2>/dev/null ||
+ossl pkeyutl -sign -rawin -inkey "$key" "${pass[@]}" -in "$statement" -out "$scratch/signature" 2>/dev/null ||
   die "OpenSSL could not sign with $key"
 [[ "$(size_of "$scratch/signature")" -eq 64 ]] || die "the signature is not 64 bytes"
 # Checked with the committed half before it leaves: a signature no build would accept is never written.
-"$openssl" pkeyutl -verify -rawin -pubin -inkey "$committed" -sigfile "$scratch/signature" -in "$statement" \
+ossl pkeyutl -verify -rawin -pubin -inkey "$committed" -sigfile "$scratch/signature" -in "$statement" \
   >/dev/null 2>&1 || die "the signature does not verify with $(basename "$committed")"
-sig="dtc1:$id:$("$openssl" base64 -A -in "$scratch/signature")"
+sig="dtc1:$id:$(ossl base64 -A -in "$scratch/signature")"
 is_sig "$sig" || die "the signature is not in the dtc1 form"
 
 { cat "$statement"; printf 'sig %s\n' "$sig"; } >"$scratch/update"

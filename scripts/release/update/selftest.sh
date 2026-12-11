@@ -7,8 +7,9 @@
 #
 #   - statement.sh writes the bytes of tests/fixtures/update/statement.txt;
 #   - update-keys.sh makes a working and a backup key and writes their PEMs and the table (its refusals too);
-#   - for an archive of each platform, statement.sh and sign.sh write the statement and the `.update` file, and sign.sh
-#     refuses a key that is not committed, a wrong password, a statement not in its form;
+#   - for an archive of each platform, statement.sh and sign.sh write the statement and the `.update` file, the same
+#     when standard input is a socket, and sign.sh refuses a key that is not committed, a wrong password, a statement
+#     not in its form;
 #   - publish.sh puts each archive on a stand-in of the release service (open, presign, upload, finalize), and refuses
 #     an archive that is not its statement's, a missing token, an address that is not https, a slot that holds another
 #     file;
@@ -138,7 +139,7 @@ refuses "fewer than 12 characters" -- \
 [[ ! -e $work/private/next.pem ]] || bad "a refused key was written"
 # A key that is not committed: a stranger's.
 export OPENSSL_PASSWORD="$password"
-"$openssl" genpkey -algorithm ed25519 -aes-256-cbc -pass env:OPENSSL_PASSWORD \
+ossl genpkey -algorithm ed25519 -aes-256-cbc -pass env:OPENSSL_PASSWORD \
   -out "$work/private/stranger.pem" 2>/dev/null
 
 # --- the statements and the signatures -----------------------------------------------------------------------------
@@ -160,10 +161,18 @@ for archive in "${archives[@]}"; do
     bad "$name.update is not the statement and its signature"
   # Verified apart from sign.sh: OpenSSL and the committed PEM alone.
   printf '%s' "${sig##*:}" | "$openssl" base64 -d -A >"$work/signature"
-  "$openssl" pkeyutl -verify -rawin -pubin -inkey "$working_pem" -sigfile "$work/signature" \
+  ossl pkeyutl -verify -rawin -pubin -inkey "$working_pem" -sigfile "$work/signature" \
     -in "$work/statements/$name" >/dev/null 2>&1 || bad "the signature of $name does not verify"
 done
 ok "statement.sh and sign.sh: a .update for each of the five platforms, verified with the committed key"
+# Given a password, OpenSSL still opens its console for it, and fails when standard input is a socket.
+socket_input='import socket, subprocess, sys
+mine, theirs = socket.socketpair()
+sys.exit(subprocess.run(sys.argv[1:], stdin=theirs).returncode)'
+python3 -I -c "$socket_input" "$BASH" "$S/sign.sh" "$work/statements/$name" "$work/private/working.pem" \
+  "$work/socket.update" >/dev/null || bad "sign.sh does not sign when its standard input is a socket"
+cmp -s "$work/socket.update" "${archives[4]}.update" || bad "sign.sh signed another way on a socket"
+ok "sign.sh signs the same whatever its standard input is (a socket too)"
 refuses "is not committed" -- "$BASH" "$S/sign.sh" "$work/statements/$name" "$work/private/stranger.pem" "$work/x"
 refuses "this password opens" -- \
   env DEVTAB_UPDATE_SIGNING_KEY_PASSWORD=wrong-password "$BASH" "$S/sign.sh" "$work/statements/$name" \
@@ -497,9 +506,9 @@ exec(sys.argv[2])
 json.dump(s, open(sys.argv[1], "w"))' "$work/state/service.json" "$1"
 }
 stranger_der="$(key_der_hex "$work/private/stranger.pem" private OPENSSL_PASSWORD)"
-"$openssl" pkeyutl -sign -rawin -inkey "$work/private/stranger.pem" \
+ossl pkeyutl -sign -rawin -inkey "$work/private/stranger.pem" \
   -passin env:OPENSSL_PASSWORD -in "$work/statements/$(basename "$linux")" -out "$work/stranger.sig"
-stranger_sig="dtc1:$(key_id_of "$stranger_der"):$("$openssl" base64 -A -in "$work/stranger.sig")"
+stranger_sig="dtc1:$(key_id_of "$stranger_der"):$(ossl base64 -A -in "$work/stranger.sig")"
 edit_service "f['sig'] = '$stranger_sig'"
 refuses "which is not committed" -- "${service_only[@]}"
 /bin/cp -f "$work/service.json" "$work/state/service.json"
