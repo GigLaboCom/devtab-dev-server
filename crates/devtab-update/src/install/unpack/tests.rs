@@ -4,7 +4,7 @@
 use super::*;
 use crate::Platform;
 use crate::testing::TempDir;
-use crate::testing::install::{Entry, archive, release_entries};
+use crate::testing::install::{Entry, HERE, archive, release_entries};
 
 const MAC: Platform = Platform::MacosAarch64;
 const WINDOWS: Platform = Platform::WindowsX64;
@@ -31,6 +31,7 @@ fn nothing_left(dir: &TempDir) {
     assert!(!into.exists() && !part_of(&into).exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_release_archive_lands_in_its_version_folder() {
     let dir = TempDir::new("unpack-tar");
@@ -60,8 +61,11 @@ fn a_release_archive_lands_in_its_version_folder() {
         !into.join(TOP).exists(),
         "the top folder's content, not the folder"
     );
+}
 
-    // Windows' zip: deflated, `devtab-git.exe` a copy, the programs `.exe`.
+/// Windows' zip: deflated, `devtab-git.exe` a copy, the programs `.exe`.
+#[test]
+fn a_windows_archive_lands_in_its_version_folder() {
     let dir = TempDir::new("unpack-zip");
     let into = unpacked(
         &dir,
@@ -231,7 +235,7 @@ fn a_second_entry_for_a_file_is_refused() {
 /// More entries or bytes than the limits: refused; at the limits: unpacked.
 #[test]
 fn an_archive_over_its_limits_is_refused() {
-    let entries = release_entries("0.2.0", MAC);
+    let entries = release_entries("0.2.0", HERE);
     let count = entries.len();
     let dir = TempDir::new("unpack-count");
     let limits = Limits {
@@ -239,7 +243,7 @@ fn an_archive_over_its_limits_is_refused() {
         ..Limits::default()
     };
     assert_eq!(
-        unpacked(&dir, &entries, MAC, limits),
+        unpacked(&dir, &entries, HERE, limits),
         Err(Refused::TooManyEntries)
     );
     nothing_left(&dir);
@@ -247,7 +251,7 @@ fn an_archive_over_its_limits_is_refused() {
         entries: count,
         ..Limits::default()
     };
-    assert!(unpacked(&TempDir::new("unpack-count-ok"), &entries, MAC, limits).is_ok());
+    assert!(unpacked(&TempDir::new("unpack-count-ok"), &entries, HERE, limits).is_ok());
 
     let bytes: u64 = entries
         .iter()
@@ -262,7 +266,7 @@ fn an_archive_over_its_limits_is_refused() {
         ..Limits::default()
     };
     assert_eq!(
-        unpacked(&dir, &entries, MAC, limits),
+        unpacked(&dir, &entries, HERE, limits),
         Err(Refused::TooLarge)
     );
     nothing_left(&dir);
@@ -270,7 +274,7 @@ fn an_archive_over_its_limits_is_refused() {
         bytes,
         ..Limits::default()
     };
-    assert!(unpacked(&TempDir::new("unpack-bytes-ok"), &entries, MAC, limits).is_ok());
+    assert!(unpacked(&TempDir::new("unpack-bytes-ok"), &entries, HERE, limits).is_ok());
 }
 
 /// An archive without a program every release has, or that is not an archive at all.
@@ -317,7 +321,13 @@ fn an_earlier_attempt_is_replaced() {
     fs::write(into.join("bin/stale"), "x").unwrap();
     fs::create_dir_all(part_of(&into)).unwrap();
     fs::write(part_of(&into).join("stale"), "x").unwrap();
-    let into = unpacked(&dir, &release_entries("0.2.0", MAC), MAC, Limits::default()).unwrap();
+    let into = unpacked(
+        &dir,
+        &release_entries("0.2.0", HERE),
+        HERE,
+        Limits::default(),
+    )
+    .unwrap();
     assert!(!into.join("bin/stale").exists());
     assert!(!part_of(&into).exists());
 }

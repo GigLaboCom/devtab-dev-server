@@ -5,9 +5,8 @@
 use std::cell::RefCell;
 
 use super::*;
-use crate::Platform;
 use crate::install::swap::{Folders, System};
-use crate::testing::install::{Behaviour, Home, ManualClock, World};
+use crate::testing::install::{Behaviour, HERE, Home, ManualClock, World};
 
 const PID: u32 = 4242;
 
@@ -24,19 +23,24 @@ impl Folders for NoExchange {
     }
 }
 
-/// The three ways of swapping, as a mode and the file system it runs on.
-fn ways() -> [(Mode, &'static dyn Folders); 3] {
-    [
-        (Mode::Exchange, &System),
-        (Mode::Link, &NoExchange),
-        (Mode::Files, &System),
-    ]
+/// The ways of swapping this system has, as a mode and the file system it runs on: the exchange and the link mode
+/// where links and the exchange are (macOS, Linux), program by program everywhere (Windows' own).
+fn ways() -> Vec<(Mode, &'static dyn Folders)> {
+    if cfg!(unix) {
+        vec![
+            (Mode::Exchange, &System),
+            (Mode::Link, &NoExchange),
+            (Mode::Files, &System),
+        ]
+    } else {
+        vec![(Mode::Files, &System)]
+    }
 }
 
 /// 0.1.1 installed, 0.2.0 prepared and handed over by the supervisor `PID`.
 fn handed_over(label: &str) -> (Home, Offer) {
     let home = Home::installed(label, "0.1.1", true);
-    let offer = home.prepared("0.2.0", Platform::LinuxX64);
+    let offer = home.prepared("0.2.0", HERE);
     home.handed_over(&offer, "0.1.1", PID);
     (home, offer)
 }
@@ -124,12 +128,13 @@ fn an_update_is_installed_and_the_old_bin_kept() {
 
 /// The link mode's second update switches the link and keeps the version before as `bin.previous`; the one before
 /// that goes.
+#[cfg(unix)]
 #[test]
 fn a_second_update_in_the_link_mode_switches_the_link() {
     let (home, _) = handed_over("apply-link-twice");
     let world = World::new(&home, Behaviour::Healthy, "0.1.1", "0.2.0", PID).handed_over();
     run(&home, &world, &ManualClock::new(0), Mode::Link, &NoExchange).unwrap();
-    let offer = home.prepared("0.3.0", Platform::LinuxX64);
+    let offer = home.prepared("0.3.0", HERE);
     home.handed_over(&offer, "0.2.0", PID);
     let world = World::new(&home, Behaviour::Healthy, "0.2.0", "0.3.0", PID).handed_over();
     let clock = ManualClock::new(0);
@@ -186,9 +191,7 @@ fn a_version_that_does_not_answer_is_rolled_back_and_refused() {
         assert_eq!(state.refused_versions[0].reason, "not-healthy");
         assert_eq!(state.refused_versions[0].at_ms, 1_000_000 + HEALTH_WAIT_MS);
         assert_eq!(
-            state
-                .wanted(v("0.1.1"), Platform::LinuxX64, true)
-                .rolled_back,
+            state.wanted(v("0.1.1"), HERE, true).rolled_back,
             [v("0.2.0")]
         );
         assert_eq!(state.highest_installed, None);
@@ -227,7 +230,7 @@ fn the_helper_waits_for_the_supervisor_that_handed_over() {
     let world = World::new(&home, Behaviour::Healthy, "0.1.1", "0.2.0", PID);
     let clock = ManualClock::new(0);
     assert!(matches!(
-        run(&home, &world, &clock, Mode::Exchange, &System),
+        run(&home, &world, &clock, sys::swap_mode(), &System),
         Err(ApplyError::SupervisorStays)
     ));
     assert_eq!(clock.paused.get(), GONE_WAIT_MS);
@@ -240,7 +243,13 @@ fn the_helper_waits_for_the_supervisor_that_handed_over() {
     // The service manager started the old program again after it left: another pid, so the helper goes on.
     let world = World::new(&home, Behaviour::Healthy, "0.1.1", "0.2.0", PID + 1);
     assert!(matches!(
-        run(&home, &world, &ManualClock::new(0), Mode::Exchange, &System),
+        run(
+            &home,
+            &world,
+            &ManualClock::new(0),
+            sys::swap_mode(),
+            &System
+        ),
         Ok(Applied::Installed { .. })
     ));
 }
@@ -251,7 +260,13 @@ fn the_helper_refuses_before_anything_changes() {
     let home = Home::installed("apply-nojob", "0.1.1", true);
     let world = World::new(&home, Behaviour::Healthy, "0.1.1", "0.2.0", PID).handed_over();
     assert!(matches!(
-        run(&home, &world, &ManualClock::new(0), Mode::Exchange, &System),
+        run(
+            &home,
+            &world,
+            &ManualClock::new(0),
+            sys::swap_mode(),
+            &System
+        ),
         Err(ApplyError::NoJob)
     ));
 
@@ -262,7 +277,13 @@ fn the_helper_refuses_before_anything_changes() {
     fs::write(&archive, bytes).unwrap();
     let world = World::new(&home, Behaviour::Healthy, "0.1.1", "0.2.0", PID).handed_over();
     assert!(matches!(
-        run(&home, &world, &ManualClock::new(0), Mode::Exchange, &System),
+        run(
+            &home,
+            &world,
+            &ManualClock::new(0),
+            sys::swap_mode(),
+            &System
+        ),
         Err(ApplyError::Sha256)
     ));
     assert_eq!(home.working().as_deref(), Some("0.1.1"));
@@ -271,7 +292,13 @@ fn the_helper_refuses_before_anything_changes() {
     fs::remove_file(prepared_bin(&home.layout, &v("0.2.0")).join(swap::VERSION_MARKER)).unwrap();
     let world = World::new(&home, Behaviour::Healthy, "0.1.1", "0.2.0", PID).handed_over();
     assert!(matches!(
-        run(&home, &world, &ManualClock::new(0), Mode::Exchange, &System),
+        run(
+            &home,
+            &world,
+            &ManualClock::new(0),
+            sys::swap_mode(),
+            &System
+        ),
         Err(ApplyError::NotPrepared)
     ));
     assert_eq!(home.working().as_deref(), Some("0.1.1"));
@@ -316,6 +343,7 @@ fn next_start(home: &Home, folders: &dyn Folders, running: &str) -> Recovered {
 }
 
 /// The exchange: at every point `bin` works, and the next start installs what runs or finds nothing swapped.
+#[cfg(unix)]
 #[test]
 fn a_helper_that_dies_mid_exchange_leaves_a_working_bin() {
     for (point, n, outcome) in [
@@ -373,6 +401,7 @@ fn a_helper_that_dies_mid_exchange_leaves_a_working_bin() {
 
 /// The old version runs while the new one is in `bin` (the helper died before the restart, and the service manager
 /// started the old program again before the swap): the next start swaps back and refuses the version.
+#[cfg(unix)]
 #[test]
 fn the_old_version_running_over_a_new_bin_is_swapped_back() {
     let (home, _) = handed_over("apply-die-old");
@@ -391,6 +420,7 @@ fn the_old_version_running_over_a_new_bin_is_swapped_back() {
 
 /// The link mode: the one moment without `bin` is between the conversion's two renames; the next start (or the
 /// helper's way back) puts a link to the old version there.
+#[cfg(unix)]
 #[test]
 fn a_helper_that_dies_mid_link_leaves_a_working_bin_but_for_the_conversions_window() {
     for (point, outcome) in [
@@ -504,7 +534,7 @@ impl Launch for Launches {
 #[test]
 fn the_supervisor_hands_over_to_its_helper() {
     let home = Home::installed("hand-over", "0.1.1", true);
-    let offer = home.prepared("0.2.0", Platform::LinuxX64);
+    let offer = home.prepared("0.2.0", HERE);
     let launches = Launches::default();
     assert_eq!(
         hand_over(&home.layout, &offer, &v("0.1.1"), PID, &launches).unwrap(),
@@ -513,10 +543,21 @@ fn the_supervisor_hands_over_to_its_helper() {
     assert_eq!(
         *launches.calls.borrow(),
         [(
-            home.layout.bin().join("devtab"),
+            helper_program(&home.layout, &v("0.2.0")),
             vec!["update".to_owned(), "apply".to_owned(), "0.2.0".to_owned()]
         )]
     );
+    if sys::HELPER_COPIED {
+        assert!(
+            helper_program(&home.layout, &v("0.2.0")).is_file(),
+            "the copy beside the download"
+        );
+    } else {
+        assert_eq!(
+            helper_program(&home.layout, &v("0.2.0")),
+            home.layout.bin().join("devtab")
+        );
+    }
     let job = Job::read(&home.layout, &v("0.2.0")).unwrap().unwrap();
     assert_eq!(
         (job.step, job.supervisor_pid, job.from.clone()),
@@ -536,7 +577,7 @@ fn the_supervisor_hands_over_to_its_helper() {
     assert_eq!(Job::read(&home.layout, &v("0.2.0")).unwrap(), None);
 
     // A version not prepared is not handed over.
-    let other = crate::testing::install::offer_of("0.3.0", Platform::LinuxX64, b"x");
+    let other = crate::testing::install::offer_of("0.3.0", HERE, b"x");
     assert!(matches!(
         hand_over(&home.layout, &other, &v("0.1.1"), PID, &launches),
         Err(HandOverError::NotPrepared)

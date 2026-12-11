@@ -26,6 +26,19 @@ use crate::keys::PublicKey;
 use crate::statement::Statement;
 use crate::{CHANNEL, Platform, Version};
 
+/// The platform whose archives this machine's tests install: Windows' layout (programs `.exe`, no link) on Windows,
+/// Linux's elsewhere (which of the unix layouts does not matter to the installation).
+pub const HERE: Platform = if cfg!(windows) {
+    Platform::WindowsX64
+} else {
+    Platform::LinuxX64
+};
+
+/// The programs' suffix of [`HERE`].
+pub fn exe() -> &'static str {
+    crate::install::prepare::exe(HERE)
+}
+
 /// A stand-in program: a shell script that prints `<name> <version>`.
 pub fn program(name: &str, version: &str) -> Vec<u8> {
     format!("#!/bin/sh\necho '{name} {version}'\n").into_bytes()
@@ -216,10 +229,17 @@ impl Home {
         let layout = Layout::for_home(dir.path());
         let bin = layout.bin();
         fs::create_dir_all(&bin).unwrap();
+        let exe = exe();
         for name in ["devtabd", "devtab", "devtab-host", "devtab-open"] {
-            write_program(&bin.join(name), &program(name, version));
+            write_program(&bin.join(format!("{name}{exe}")), &program(name, version));
         }
-        sys::symlink(Path::new("devtab"), &bin.join("devtab-git")).unwrap();
+        // `devtab-git`: a link to `devtab` where the system makes one, a copy on Windows (as the archives have it).
+        if sys::symlink(Path::new("devtab"), &bin.join("devtab-git")).is_err() {
+            write_program(
+                &bin.join(format!("devtab-git{exe}")),
+                &program("devtab", version),
+            );
+        }
         if marked {
             fs::write(bin.join(VERSION_MARKER), format!("{version}\n")).unwrap();
         }
@@ -267,8 +287,9 @@ impl Home {
     /// there is no working `bin`.
     pub fn working(&self) -> Option<String> {
         let bin = self.layout.bin();
-        let daemon = says(&bin.join("devtabd")).ok()?;
-        let cli = says(&bin.join("devtab")).ok()?;
+        let exe = exe();
+        let daemon = says(&bin.join(format!("devtabd{exe}"))).ok()?;
+        let cli = says(&bin.join(format!("devtab{exe}"))).ok()?;
         let version = daemon.strip_prefix("devtabd ")?.to_owned();
         (cli == format!("devtab {version}")).then_some(version)
     }

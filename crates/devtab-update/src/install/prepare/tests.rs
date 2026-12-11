@@ -4,7 +4,7 @@
 use super::*;
 use crate::install::Team;
 use crate::install::swap::marker;
-use crate::testing::install::{Entry, FakeChecks, Home, archive, offer_of, release_entries};
+use crate::testing::install::{Entry, FakeChecks, HERE, Home, archive, offer_of, release_entries};
 
 /// `entries` written as the downloaded archive of `version` for `platform`; its offer and the archive's path.
 fn downloaded(
@@ -23,11 +23,17 @@ fn downloaded(
 
 #[test]
 fn a_checked_version_is_ready_with_its_marker() {
-    for platform in [
-        Platform::MacosAarch64,
-        Platform::LinuxX64,
-        Platform::WindowsX64,
-    ] {
+    // Every platform's archive where links can be made; Windows' own on Windows.
+    let platforms: &[Platform] = if cfg!(unix) {
+        &[
+            Platform::MacosAarch64,
+            Platform::LinuxX64,
+            Platform::WindowsX64,
+        ]
+    } else {
+        &[Platform::WindowsX64]
+    };
+    for &platform in platforms {
         let home = Home::installed("prepare-ok", "0.1.1", false);
         let (offer, path) = downloaded(
             &home,
@@ -60,15 +66,15 @@ fn a_checked_version_is_ready_with_its_marker() {
 fn a_program_of_another_version_is_refused() {
     for program in ["devtabd", "devtab"] {
         let home = Home::installed("prepare-version", "0.1.1", false);
-        let mut entries = release_entries("0.2.0", Platform::LinuxX64);
+        let mut entries = release_entries("0.2.0", HERE);
         for entry in &mut entries {
             if let Entry::File(path, bytes, _) = entry
-                && path.ends_with(&format!("/bin/{program}"))
+                && path.ends_with(&format!("/bin/{program}{}", crate::testing::install::exe()))
             {
                 *bytes = crate::testing::install::program(program, "0.2.1");
             }
         }
-        let (offer, path) = downloaded(&home, &entries, "0.2.0", Platform::LinuxX64);
+        let (offer, path) = downloaded(&home, &entries, "0.2.0", HERE);
         let refused = prepare(
             &home.layout,
             &offer,
@@ -92,6 +98,7 @@ fn a_program_of_another_version_is_refused() {
 
 /// macOS: every Mach-O under `bin` is held to the running program's team; one that is not refuses the version; a
 /// running program with no team refuses it outright.
+#[cfg(unix)]
 #[test]
 fn every_mach_o_is_held_to_the_running_programs_team() {
     let mach_o = |name: &str| {
