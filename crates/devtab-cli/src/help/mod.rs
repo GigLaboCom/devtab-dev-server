@@ -20,7 +20,8 @@ only ask; what it asks outside trusted folders needs the companion's window, whi
 (the page then shows the command to run instead).
 
 Pushing from the page sends the current branch to its remote with your git and your credentials; with \
-\"Check for new commits\" (a fetch, only where a push may go) it is the only time the companion uses the network. \
+\"Check for new commits\" (a fetch, only where a push may go) it is the only time the companion uses the network \
+for a project. Besides them, a release build asks once a day for a newer version of itself (`devtab update`). \
 The first push of a project to a remote needs your permission: `devtab push-allow` in the project's folder (the \
 companion's window, in a later version). The page's Pull only fast-forwards to what was fetched.
 

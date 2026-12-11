@@ -80,6 +80,10 @@ and a temporary `HOME` must move all of them (the tests, `devtab-probe`).
   the start time narrows it for the sandbox check. `SO_PEERPIDFD` (Linux 6.5) would close it; not used yet.
 - **The relay's and the helper's executables are checked by path**, as in a development build on macOS; Linux has no
   code signature to require.
+- **An update is held to its signed statement and the programs' version only**: on macOS every new program must also
+  be signed by the running one's Apple developer team. On a file system without `renameat2`'s exchange of two folders,
+  the first update turns `bin` into a link and there is no `bin` for the moment between two renames
+  ([guide/updates.md](guide/updates.md#on-each-system)).
 - **The synced folders** (`Desktop`, `Documents`, `Downloads`, never trusted themselves) are known by their English
   names; a desktop in another language names them otherwise (`~/.config/user-dirs.dirs`).
 - **Open With and NoDisplay.** Both desktop entries are `NoDisplay=true` (no menu entry). Whether GNOME's and KDE's

@@ -37,7 +37,9 @@ page can show it.
 - reads `.git` or follows a symlink out of the project — not even through the local history (it reads only
   `.git/HEAD`, the hooks' names and the keys of `.git/config` that name programs, to show you in a confirmation);
 - opens a network port or contacts any server — except your remote, through your git, when the page pushes or
-  checks for new commits ([Pushing](push.md), [Checking for new commits and pulling](fetch-pull.md));
+  checks for new commits ([Pushing](push.md), [Checking for new commits and pulling](fetch-pull.md)), and, in a
+  release build, the release service or GitHub, once a day, to ask for a newer version of itself — a request that
+  carries nothing of your projects or this computer ([Updates](updates.md));
 - writes paths or file contents into its journal.
 
 ## The server's git

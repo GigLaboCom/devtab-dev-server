@@ -13,7 +13,8 @@ repository's hooks as in your terminal. The companion keeps its own copies of wh
 writable project the page can push the current branch to its remote with your git and credentials — the first push to
 each remote only after you allowed it (`devtab push-allow`), check for new commits there and fast-forward to them,
 and switch, make, rename and delete local branches; pushing and that check are the only times the companion uses the
-network.
+network for a project. Besides them, a companion installed from a release checks once a day for a newer version of
+itself, signed by its own key, and installs it when nothing is busy ([docs/guide/updates.md](docs/guide/updates.md)).
 
 ## What it is
 
@@ -33,8 +34,9 @@ Five programs, all installed for one user:
   the environment for git hooks (`devtab env capture|show|path-add|keep`), local history
   (`devtab history purge|exclude|include`), opening one file outside the projects on the page (`devtab open`,
   `devtab files list|forget|policy`), the browser it starts when no page is open (`devtab browser
-  detect|set|show|open`, `devtab integrate --when-closed`), the menu bar's icon (`devtab menubar on|off|status`), Finder's Open With and links `devtab://` (`devtab integrate
-  on|off|status open-with|url`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's hooks).
+  detect|set|show|open`, `devtab integrate --when-closed`), the menu bar's icon (`devtab menubar on|off|status`), the
+  companion's own updates (`devtab update`, `devtab update --check|status|mode|channel|source`), Finder's Open With
+  and links `devtab://` (`devtab integrate on|off|status open-with|url`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's hooks).
 - **`devtab-open`, the helper of "Open With" and of links.** A small application without a window or a Dock icon, in
   two bundles: `DevTab.Dev Open.app`, in Finder's Open With menu for text and source files only after
   `devtab integrate on open-with` — never the default application; and `DevTab.Dev Link.app`, which takes links
@@ -58,8 +60,10 @@ all, never secrets), the last commit
 messages of each project (`messages/`), its journal and its debug log (`logs/`, set in `logging.toml`:
 [docs/guide/logs.md](docs/guide/logs.md)),
 and the three sockets (`run/browser.sock`, `run/admin.sock`, `run/open.sock`, mode 0600 in
-a 0700 folder). It opens no network port, and makes no network request of its own: the only traffic is your git's,
-when the page pushes or checks for new commits ([docs/guide/push.md](docs/guide/push.md),
+a 0700 folder). It opens no network port. Its only network requests of its own are its update's, in a release build:
+once a day it asks the release service, or GitHub when the service does not answer, whether a newer version exists,
+and downloads it ([docs/guide/updates.md](docs/guide/updates.md); `devtab update mode off` stops it). The rest is your
+git's, when the page pushes or checks for new commits ([docs/guide/push.md](docs/guide/push.md),
 [docs/guide/fetch-pull.md](docs/guide/fetch-pull.md)).
 
 ## What the browser can and cannot do
@@ -108,6 +112,9 @@ when the page pushes or checks for new commits ([docs/guide/push.md](docs/guide/
   force a push, merge, rebase, or reach the server's commands. In a read-only project it runs nothing at all.
 - Every path is resolved and checked on the canonical file system path, with names compared after Unicode
   normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
+- It can read the state of the companion's update, ask for a check, and ask for the restart into a version the
+  companion already downloaded and checked; it can never change how the companion updates, nor name a version, an
+  address or a file.
 - Only the relay may use the browser socket and only the helper the open socket; sandboxed processes are
   refused on every socket.
 
@@ -125,9 +132,11 @@ A release has one archive per system: `devtab-<version>-macos-arm64.tar.gz`, `-m
 `-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz`, and the **Windows preview** `-windows-x86_64.zip` (not signed yet),
 with `SHA256SUMS`; beside each archive, `<archive>.update` is its signed statement for the companion's own update,
 nothing to do by hand. There is no installer: unpack the archive, put its `bin/` where the guide says, then run
-`devtab init`. The steps for each system: [docs/guide/install.md](docs/guide/install.md) (the site's
-«Install the companion» page). On Linux use a browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's
-own Chromium and Firefox) cannot start the companion.
+`devtab init`. From then on the companion updates itself ([docs/guide/updates.md](docs/guide/updates.md)); versions
+before the updater (0.1.0, 0.1.1) do not, so the first version with it is installed this way, by hand. The steps for
+each system: [docs/guide/install.md](docs/guide/install.md) (the site's «Install the companion» page). On Linux use a
+browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's own Chromium and Firefox) cannot start the
+companion.
 
 ## Install (development)
 

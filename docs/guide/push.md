@@ -5,9 +5,10 @@ or Push after a commit. The companion does it with **your own git** and **your o
 terminal would. In a read-only ("view") project there is no push (`not-mine`).
 
 Pushing is the one thing that takes something off your computer, under your name. With "Check for new commits"
-([Checking for new commits and pulling](fetch-pull.md)) it is **the only time the companion uses the network**: only
-when the page asks, only to your remote, and only through your git. Nothing is fetched before a push; the extension
-itself still sends nothing anywhere.
+([Checking for new commits and pulling](fetch-pull.md)) it is **the only time the companion uses the network for a
+project**: only when the page asks, only to your remote, and only through your git. Nothing is fetched before a push;
+the extension itself still sends nothing anywhere. The companion's other use of the network is its own update, which
+carries nothing of your projects ([Updates](updates.md)).
 
 ## What goes, and where
 

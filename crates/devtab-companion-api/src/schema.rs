@@ -1476,8 +1476,9 @@ fn push_section(s: &mut String) {
     s.push_str(
         "`git.outgoing` and `git.push` work only in a `mine` project. Pushing is the one thing that takes something off \
          the machine — under the person's name, to the person's remote. With `git.fetch` (see Fetching and pulling) \
-         it is the only time the companion uses the network: through the person's git, when the page asks. Nothing \
-         is fetched before a push; `behindAtLastFetch` counts from the last fetch (the page's or the person's).\n\n\
+         it is the only time the companion uses the network for a project: through the person's git, when the page \
+         asks (its other use of the network is its own update: see Updates). Nothing is fetched before a push; \
+         `behindAtLastFetch` counts from the last fetch (the page's or the person's).\n\n\
          **What goes**: the current branch, to its upstream (the upstream's remote and branch). A branch without an \
          upstream is pushed to the branch of the same name and its upstream is set (`setUpstream`), on the remote \
          `branch.<name>.pushRemote` names, else `remote.pushDefault`, else the only remote, else `origin`; when none \
