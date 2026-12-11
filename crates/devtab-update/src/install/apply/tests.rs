@@ -742,3 +742,72 @@ fn a_helper_that_never_starts_is_given_up() {
     ));
     assert_eq!(Job::read(&home.layout, &v("0.2.0")).unwrap(), None);
 }
+
+/// Letting go of the helper's lock frees it even while another descriptor of the same open file lives — which is
+/// what a program another thread of the process is starting holds, between its fork and its exec (the stress run
+/// below counts it): the next start then finishes the job instead of taking it for a helper still at work.
+#[test]
+fn the_lock_let_go_is_free_while_another_descriptor_of_it_lives() {
+    let (home, _) = handed_over("apply-lock-shared");
+    let held = crate::install::job::hold_helper_lock(&home.layout).unwrap();
+    let copy = held.try_clone().unwrap();
+    drop(held);
+    assert!(!crate::install::job::helper_running(&home.layout));
+    assert_eq!(
+        next_start(&home, &System, "0.1.1"),
+        Recovered::NotSwapped {
+            version: v("0.2.0")
+        }
+    );
+    drop(copy);
+}
+
+/// A stress run by hand, not part of the suite: the helper's lock taken and let go again and again while other
+/// threads of this process start programs, as the suite's other tests do; it counts how often the lock still looks
+/// held right after it was let go. `DEVTAB_LOCK_STRESS_ROUNDS` sets the rounds (20 000 by default),
+/// `DEVTAB_LOCK_STRESS_STARTERS` the threads that start programs (8; 0 for none):
+/// `cargo test -p devtab-update --lib -- --ignored the_lock_let_go_is_free_while_other_threads_start_programs`.
+#[cfg(unix)]
+#[test]
+#[ignore = "a stress run by hand"]
+fn the_lock_let_go_is_free_while_other_threads_start_programs() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (home, _) = handed_over("apply-lock-stress");
+    let rounds: usize = std::env::var("DEVTAB_LOCK_STRESS_ROUNDS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(20_000);
+    let starting: usize = std::env::var("DEVTAB_LOCK_STRESS_STARTERS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(8);
+    let stop = Arc::new(AtomicBool::new(false));
+    let starters: Vec<_> = (0..starting)
+        .map(|_| {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let mut started = 0usize;
+                while !stop.load(Ordering::SeqCst) {
+                    let _ = std::process::Command::new("/usr/bin/true").status();
+                    started += 1;
+                }
+                started
+            })
+        })
+        .collect();
+    let mut still_held = 0;
+    for _ in 0..rounds {
+        let held = crate::install::job::hold_helper_lock(&home.layout).unwrap();
+        drop(held);
+        if crate::install::job::helper_running(&home.layout) {
+            still_held += 1;
+        }
+    }
+    stop.store(true, Ordering::SeqCst);
+    let started: usize = starters.into_iter().map(|t| t.join().unwrap()).sum();
+    eprintln!(
+        "the lock looked held after it was let go {still_held} times in {rounds} rounds ({started} programs started meanwhile)"
+    );
+    assert_eq!(still_held, 0);
+}

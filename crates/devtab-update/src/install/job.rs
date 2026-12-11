@@ -138,11 +138,34 @@ pub fn helper_lock(layout: &Layout) -> PathBuf {
     layout.run().join("update-helper.lock")
 }
 
-/// Takes the helper's lock, waiting for it; held until the file is dropped.
-pub fn hold_helper_lock(layout: &Layout) -> io::Result<fs::File> {
+/// Takes the helper's lock, waiting for it; held until the guard is dropped.
+pub fn hold_helper_lock(layout: &Layout) -> io::Result<HelperLock> {
     let file = open_lock(layout)?;
     file.lock()?;
-    Ok(file)
+    Ok(HelperLock(file))
+}
+
+/// The helper's lock, held while this lives, and let go explicitly when it is dropped. The lock belongs to the open
+/// file (`flock` on macOS and Linux), which every descriptor of it shares — also the copy a program another thread of
+/// the process is starting holds from its fork until its exec closes it. Closing this descriptor alone would leave
+/// the lock taken for that moment, and a start looking then would take the job for a helper still at work. On
+/// Windows (`LockFileEx`) the handle is never inherited; letting go first is the same there. A helper that dies
+/// lets go when the system closes its files.
+#[derive(Debug)]
+pub struct HelperLock(fs::File);
+
+impl HelperLock {
+    /// Another descriptor of the same open file, as a program being started holds one.
+    #[cfg(test)]
+    pub(crate) fn try_clone(&self) -> io::Result<fs::File> {
+        self.0.try_clone()
+    }
+}
+
+impl Drop for HelperLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 /// Whether a helper holds its lock now.
