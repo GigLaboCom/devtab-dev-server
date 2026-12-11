@@ -18,6 +18,8 @@ devtab-server-client.workspace = true
 devtab-server.workspace = true
 devtab-fds.workspace = true
 devtab-log.workspace = true
+# The update's installation: preparing a version, the hand-over to its helper, what a start finds (src/update.rs).
+devtab-update.workspace = true
 tracing.workspace = true
 serde.workspace = true
 serde_json.workspace = true

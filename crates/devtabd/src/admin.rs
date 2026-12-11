@@ -2174,20 +2174,20 @@ fn projects_and_folders(sup: &Supervisor, checks: &mut Vec<Check>) {
 
 /// Whether the service manager started this supervisor: on macOS launchd is its parent (pid 1).
 #[cfg(target_os = "macos")]
-fn started_by_service_manager() -> bool {
+pub(crate) fn started_by_service_manager() -> bool {
     std::os::unix::process::parent_id() == 1
 }
 
 /// Windows: its parent is the Task Scheduler's service host (`sys::started_by_service_manager`).
 #[cfg(target_os = "windows")]
-fn started_by_service_manager() -> bool {
+pub(crate) fn started_by_service_manager() -> bool {
     sys::started_by_service_manager()
 }
 
 /// Linux: it runs in the cgroup of the companion's unit (`sys::started_by_service_manager`), not only under a parent
 /// named `systemd`: the person's `systemd --user` also takes in a terminal's orphans.
 #[cfg(target_os = "linux")]
-fn started_by_service_manager() -> bool {
+pub(crate) fn started_by_service_manager() -> bool {
     sys::started_by_service_manager()
 }
 
