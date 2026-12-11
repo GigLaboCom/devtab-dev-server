@@ -54,8 +54,8 @@ pub const MENU_BAR_LAUNCHD_LABEL: &str = "dev.devtab.menubar";
 /// The extension's ids in the browsers' stores, one for each store: an id is added when a store gives it (the Chrome
 /// Web Store's first, then Microsoft Edge Add-ons'), none is taken out. This is the one place: with an id here `devtab
 /// init` and `devtab install-host` register the browsers for it without `--extension-id`, and an opening finds the
-/// extension by it. Read through [`store::ids`]. None yet: the extension is not published.
-pub const STORE_EXTENSION_IDS: &[&str] = &[];
+/// extension by it. Read through [`store::ids`]. The first is the Chrome Web Store's.
+pub const STORE_EXTENSION_IDS: &[&str] = &["mnfcfkpleneokhfpkimoogljdhighhfn"];
 
 /// The extension's main page, relative to its root.
 pub const EXTENSION_PAGE: &str = "src/app/index.html";
