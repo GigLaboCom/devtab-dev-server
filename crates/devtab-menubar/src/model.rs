@@ -7,6 +7,7 @@
 //! always had.
 
 use devtab_companion_api::admin::{LostAfter, MenuBarState, TerminalLine, TerminalPosition};
+use devtab_companion_api::updates::{UpdateChecked, UpdateLine, UpdateMode};
 
 /// What the last asking found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,17 @@ pub enum Action {
     TerminalLostAfterMenu,
     /// `devtab terminal lost-after <after>`.
     TerminalLostAfter(LostAfter),
+    /// `devtab update --check`; what it found comes back as a notification.
+    CheckForUpdates,
+    /// `devtab update`: "Restart to Update to X" (the mode `auto`) or "Update to X…" (the others); its words are
+    /// [`Shown::update_label`].
+    UpdateNow,
+    /// The submenu "Updates": its choices are [`Shown::updates`]; never sent.
+    UpdatesMenu,
+    /// `devtab update mode <mode>`.
+    UpdateMode(UpdateMode),
+    /// `devtab update source github`, or `auto` when it is GitHub already.
+    PreferGithub,
     OpenLogs,
     About,
     Settings,
@@ -54,7 +66,7 @@ pub enum Action {
 
 impl Action {
     /// Every choice.
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 28] = [
         Action::OpenPage,
         Action::OpenFile,
         Action::NewScratch,
@@ -72,6 +84,13 @@ impl Action {
         Action::TerminalLostAfter(LostAfter::Hours24),
         Action::TerminalLostAfter(LostAfter::Week1),
         Action::TerminalLostAfter(LostAfter::Never),
+        Action::CheckForUpdates,
+        Action::UpdateNow,
+        Action::UpdatesMenu,
+        Action::UpdateMode(UpdateMode::Auto),
+        Action::UpdateMode(UpdateMode::Notify),
+        Action::UpdateMode(UpdateMode::Off),
+        Action::PreferGithub,
         Action::OpenLogs,
         Action::About,
         Action::Settings,
@@ -100,6 +119,15 @@ impl Action {
                 LostAfter::Week1 => "terminal-lost-after-1w",
                 LostAfter::Never => "terminal-lost-after-never",
             },
+            Action::CheckForUpdates => "update-check",
+            Action::UpdateNow => "update-now",
+            Action::UpdatesMenu => "updates",
+            Action::UpdateMode(mode) => match mode {
+                UpdateMode::Auto => "update-mode-auto",
+                UpdateMode::Notify => "update-mode-notify",
+                UpdateMode::Off => "update-mode-off",
+            },
+            Action::PreferGithub => "update-prefer-github",
             Action::OpenLogs => "open-logs",
             Action::About => "about",
             Action::Settings => "settings",
@@ -126,6 +154,15 @@ impl Action {
             Action::TerminalEndWithoutView => "End Sessions Without a View",
             Action::TerminalLostAfterMenu => "End Sessions Without a View After",
             Action::TerminalLostAfter(after) => after.label(),
+            Action::CheckForUpdates => "Check for Updates…",
+            Action::UpdateNow => "Update Now…",
+            Action::UpdatesMenu => "Updates",
+            Action::UpdateMode(mode) => match mode {
+                UpdateMode::Auto => "Install Updates Automatically",
+                UpdateMode::Notify => "Only Tell Me About Updates",
+                UpdateMode::Off => "Do Not Check by Itself",
+            },
+            Action::PreferGithub => "Prefer GitHub",
             Action::OpenLogs => "Open Logs Folder",
             Action::About => "About DevTab.Dev Companion",
             Action::Settings => "Settings…",
@@ -147,8 +184,103 @@ pub struct Shown {
     /// The choices of the submenu "End Sessions Without a View After", each with whether it is the setting now
     /// (marked); empty without the submenu.
     pub lost_after: Vec<(Action, bool)>,
+    /// The choices of the submenu "Updates", each with whether it is the setting now (marked): the three modes,
+    /// then "Prefer GitHub" (after a separator); empty without the submenu.
+    pub updates: Vec<(Action, bool)>,
+    /// The words of [`Action::UpdateNow`] while it is there.
+    pub update_label: Option<String>,
     /// The icon's tooltip.
     pub tooltip: String,
+}
+
+impl Shown {
+    /// The words of a choice: its own, or for [`Action::UpdateNow`] the version's.
+    pub fn label(&self, action: Action) -> String {
+        match (action, &self.update_label) {
+            (Action::UpdateNow, Some(label)) => label.clone(),
+            _ => action.label().to_owned(),
+        }
+    }
+}
+
+/// The update's item of the menu for what the supervisor says, with whether it can be chosen; `None` while no newer
+/// version is known. A choice that cannot be made says why in its words.
+pub fn update_item(u: &UpdateLine) -> Option<(String, bool)> {
+    let version = u.version.as_deref()?;
+    let state = u.state.as_deref()?;
+    if u.never.is_some() {
+        return Some((format!("{version} Is Available: Install It by Hand"), false));
+    }
+    Some(match (state, u.mode) {
+        ("installing", _) => (format!("Updating to {version}…"), false),
+        ("downloading", _) => (format!("Downloading {version}…"), false),
+        ("ready", UpdateMode::Auto) => match u.waits_for.filter(|w| !w.is_empty()) {
+            Some(waits) => (
+                format!(
+                    "Restart to Update to {version} (waits for {})",
+                    waits.words()
+                ),
+                false,
+            ),
+            None => (format!("Restart to Update to {version}"), true),
+        },
+        _ => (format!("Update to {version}…"), true),
+    })
+}
+
+/// The update's part of the menu: "Check for Updates…", the update's item while a newer version is known, the
+/// submenu "Updates"; the submenu's choices with the setting marked; the update item's words.
+type UpdatePart = (
+    Vec<Option<(Action, bool)>>,
+    Vec<(Action, bool)>,
+    Option<String>,
+);
+
+fn update_of(link: &Link) -> UpdatePart {
+    match link {
+        Link::Connected(s) => s.update.as_deref().map_or_default(update_part),
+        _ => UpdatePart::default(),
+    }
+}
+
+fn update_part(u: &UpdateLine) -> UpdatePart {
+    let mut items = vec![Some((Action::CheckForUpdates, true))];
+    let mut label = None;
+    if let Some((words, enabled)) = update_item(u) {
+        items.push(Some((Action::UpdateNow, enabled)));
+        label = Some(words);
+    }
+    items.push(Some((Action::UpdatesMenu, true)));
+    let mut choices: Vec<(Action, bool)> = UpdateMode::ALL
+        .into_iter()
+        .map(|mode| (Action::UpdateMode(mode), mode == u.mode))
+        .collect();
+    choices.push((Action::PreferGithub, u.prefer_github));
+    (items, choices, label)
+}
+
+/// The notification after "Check for Updates…", for the mode `mode`.
+pub fn checked_words(checked: &UpdateChecked, mode: UpdateMode) -> String {
+    match (checked.verdict.as_str(), checked.version.as_deref()) {
+        ("newer", Some(v)) => match (&checked.never_words, mode) {
+            (Some(never), _) => format!("DevTab.Dev Companion {v} is available. {never}."),
+            (None, UpdateMode::Auto) => format!(
+                "DevTab.Dev Companion {v} is available. It installs itself when no terminal session is busy."
+            ),
+            (None, _) => format!(
+                "DevTab.Dev Companion {v} is available. Choose \"Update to {v}…\" to install it."
+            ),
+        },
+        ("nothing-newer", _) => format!(
+            "DevTab.Dev Companion {} is the newest version.",
+            checked.running
+        ),
+        ("refused", _) => format!(
+            "This companion does not check for updates: {}.",
+            checked.refusal_words.as_deref().unwrap_or("it cannot")
+        ),
+        _ => "Could not check for updates: no update source answered. Try again later.".to_owned(),
+    }
 }
 
 fn pages(n: usize) -> String {
@@ -255,6 +387,8 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
                 .collect();
         }
     }
+    let (update_items, updates, update_label) = update_of(link);
+    items.extend(update_items);
     items.push(Some((Action::OpenLogs, true)));
     items.push(None);
     if windows {
@@ -267,6 +401,8 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
         connected,
         items,
         lost_after,
+        updates,
+        update_label,
         tooltip,
     }
 }
@@ -671,5 +807,143 @@ mod tests {
         assert_eq!(ago(0, 119 * 60_000), "for 119 min");
         assert_eq!(ago(0, 180 * 60_000), "for 3 h");
         assert_eq!(ago(10, 0), "just now");
+    }
+
+    fn with_update(change: impl FnOnce(&mut UpdateLine)) -> MenuBarState {
+        let mut line = UpdateLine::default();
+        change(&mut line);
+        MenuBarState {
+            update: Some(Box::new(line)),
+            ..state()
+        }
+    }
+
+    fn update_items(s: &Shown) -> Vec<(String, bool)> {
+        s.items
+            .iter()
+            .flatten()
+            .filter(|(a, _)| {
+                matches!(
+                    a,
+                    Action::CheckForUpdates | Action::UpdateNow | Action::UpdatesMenu
+                )
+            })
+            .map(|(a, enabled)| (s.label(*a), *enabled))
+            .collect()
+    }
+
+    /// The update's items in each state; a choice that cannot be made says why; the submenu marks the setting.
+    #[test]
+    fn the_update_items_in_each_state() {
+        let menu = |st: MenuBarState| shown(&Link::Connected(st), 0, false);
+        let ready = |l: &mut UpdateLine| {
+            l.state = Some("ready".into());
+            l.version = Some("0.2.1".into());
+        };
+        let check = ("Check for Updates…".to_owned(), true);
+        let sub = ("Updates".to_owned(), true);
+        assert_eq!(
+            update_items(&menu(with_update(|_| {}))),
+            [check.clone(), sub.clone()]
+        );
+        assert_eq!(
+            update_items(&menu(with_update(ready))),
+            [
+                check.clone(),
+                ("Restart to Update to 0.2.1".into(), true),
+                sub.clone()
+            ]
+        );
+        let waiting = menu(with_update(|l| {
+            ready(l);
+            l.waits_for = Some(devtab_companion_api::updates::UpdateWaits {
+                sessions: 2,
+                ..Default::default()
+            });
+        }));
+        assert_eq!(
+            update_items(&waiting)[1],
+            (
+                "Restart to Update to 0.2.1 (waits for 2 busy terminal sessions)".into(),
+                false
+            )
+        );
+        let notify = menu(with_update(|l| {
+            ready(l);
+            l.mode = UpdateMode::Notify;
+        }));
+        assert_eq!(update_items(&notify)[1], ("Update to 0.2.1…".into(), true));
+        let never = menu(with_update(|l| {
+            ready(l);
+            l.state = Some("found".into());
+            l.never = Some("no-service-manager".into());
+        }));
+        assert_eq!(
+            update_items(&never)[1],
+            ("0.2.1 Is Available: Install It by Hand".into(), false)
+        );
+        let downloading = menu(with_update(|l| {
+            ready(l);
+            l.state = Some("downloading".into());
+        }));
+        assert_eq!(
+            update_items(&downloading)[1],
+            ("Downloading 0.2.1…".into(), false)
+        );
+        // The submenu: the mode now and "Prefer GitHub" marked as they are.
+        let github = menu(with_update(|l| {
+            l.mode = UpdateMode::Off;
+            l.prefer_github = true;
+        }));
+        assert_eq!(
+            github
+                .updates
+                .iter()
+                .map(|(a, marked)| (a.label(), *marked))
+                .collect::<Vec<_>>(),
+            [
+                ("Install Updates Automatically", false),
+                ("Only Tell Me About Updates", false),
+                ("Do Not Check by Itself", true),
+                ("Prefer GitHub", true)
+            ]
+        );
+        // An older supervisor, or none: no update item at all.
+        assert!(update_items(&menu(state())).is_empty());
+        assert!(update_items(&shown(&Link::NotRunning, 0, false)).is_empty());
+        for a in Action::ALL {
+            assert_eq!(Action::from_id(a.id()), Some(a));
+        }
+    }
+
+    #[test]
+    fn what_a_check_found_in_words() {
+        let checked = |verdict: &str, version: Option<&str>| UpdateChecked {
+            running: "0.2.0".into(),
+            verdict: verdict.into(),
+            version: version.map(str::to_owned),
+            ..UpdateChecked::default()
+        };
+        assert_eq!(
+            checked_words(&checked("newer", Some("0.2.1")), UpdateMode::Auto),
+            "DevTab.Dev Companion 0.2.1 is available. It installs itself when no terminal session is busy."
+        );
+        assert_eq!(
+            checked_words(&checked("newer", Some("0.2.1")), UpdateMode::Notify),
+            "DevTab.Dev Companion 0.2.1 is available. Choose \"Update to 0.2.1…\" to install it."
+        );
+        assert_eq!(
+            checked_words(&checked("nothing-newer", None), UpdateMode::Auto),
+            "DevTab.Dev Companion 0.2.0 is the newest version."
+        );
+        assert!(
+            checked_words(&checked("failed", None), UpdateMode::Off).starts_with("Could not check")
+        );
+        let mut refused = checked("refused", None);
+        refused.refusal_words = Some("this build carries no update key".into());
+        assert_eq!(
+            checked_words(&refused, UpdateMode::Auto),
+            "This companion does not check for updates: this build carries no update key."
+        );
     }
 }

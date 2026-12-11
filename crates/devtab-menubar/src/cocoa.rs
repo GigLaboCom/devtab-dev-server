@@ -222,9 +222,10 @@ mod alternative {
                 Some((Action::TerminalLostAfterMenu, enabled)) => {
                     menu.append(&lost_after_menu(shown, *enabled))
                 }
+                Some((Action::UpdatesMenu, enabled)) => menu.append(&updates_menu(shown, *enabled)),
                 Some((action, enabled)) => menu.append(&MenuItem::with_id(
                     action.id(),
-                    action.label(),
+                    shown.label(*action),
                     *enabled,
                     None,
                 )),
@@ -238,6 +239,25 @@ mod alternative {
         let action = Action::TerminalLostAfterMenu;
         let sub = Submenu::with_id(action.id(), action.label(), enabled);
         for (choice, marked) in &shown.lost_after {
+            let _ = sub.append(&CheckMenuItem::with_id(
+                choice.id(),
+                choice.label(),
+                true,
+                *marked,
+                None,
+            ));
+        }
+        sub
+    }
+
+    /// The submenu "Updates": the mode now marked, then "Prefer GitHub" marked when it is the setting.
+    fn updates_menu(shown: &Shown, enabled: bool) -> Submenu {
+        let action = Action::UpdatesMenu;
+        let sub = Submenu::with_id(action.id(), action.label(), enabled);
+        for (choice, marked) in &shown.updates {
+            if *choice == Action::PreferGithub {
+                let _ = sub.append(&PredefinedMenuItem::separator());
+            }
             let _ = sub.append(&CheckMenuItem::with_id(
                 choice.id(),
                 choice.label(),
@@ -271,7 +291,8 @@ mod alternative {
             Action::OpenFile
             | Action::NewScratch
             | Action::Settings
-            | Action::TerminalLostAfterMenu => {}
+            | Action::TerminalLostAfterMenu
+            | Action::UpdatesMenu => {}
             _ => {
                 let _ = jobs.send(Job::Act(action));
             }

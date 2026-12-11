@@ -15,6 +15,7 @@ use devtab_companion_api::layout::Layout;
 use devtab_companion_api::scratch::{
     ScratchDirShown, ScratchLanguage, ScratchLanguagesShown, ScratchOpened,
 };
+use devtab_companion_api::updates::{UpdateChecked, UpdateLine, UpdateStarted};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -180,8 +181,86 @@ fn terminal_lost_after(after: devtab_companion_api::admin::LostAfter) -> AdminRe
     }
 }
 
+/// The update's requests of the menu bar, as `devtab update …` sends them with the menu bar's word: the choice, the
+/// update's line the menu showed (for "Prefer GitHub", which turns the source the other way).
+pub fn update_request(action: Action, line: Option<&UpdateLine>) -> Option<AdminRequest> {
+    let via = Some("menu-bar".to_owned());
+    Some(match action {
+        Action::CheckForUpdates => AdminRequest::UpdateCheck { via },
+        Action::UpdateNow => AdminRequest::Update {
+            end_busy: false,
+            via,
+        },
+        Action::UpdateMode(mode) => AdminRequest::UpdateSet {
+            mode: Some(mode),
+            channel: None,
+            source: None,
+            via,
+        },
+        Action::PreferGithub => AdminRequest::UpdateSet {
+            mode: None,
+            channel: None,
+            source: Some(
+                if line.is_some_and(|l| l.prefer_github) {
+                    "auto"
+                } else {
+                    "github"
+                }
+                .to_owned(),
+            ),
+            via,
+        },
+        _ => return None,
+    })
+}
+
+/// A choice of the update: sent, and what it found or why it did not happen told as a notification.
+fn act_on_update(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
+    let line = match &lock(shared).link {
+        Link::Connected(state) => state.update.as_deref().cloned(),
+        _ => None,
+    };
+    let Some(request) = update_request(action, line.as_ref()) else {
+        return;
+    };
+    match client::ask(layout, &request) {
+        Ok(value) if action == Action::CheckForUpdates => {
+            if let Ok(checked) = serde_json::from_value::<UpdateChecked>(value) {
+                let mode = line.map_or_default(|l| l.mode);
+                tell(shared, crate::model::checked_words(&checked, mode));
+            }
+        }
+        Ok(value) if action == Action::UpdateNow => {
+            if let Ok(started) = serde_json::from_value::<UpdateStarted>(value)
+                && started.outcome == "nothing-newer"
+            {
+                tell(
+                    shared,
+                    format!(
+                        "DevTab.Dev Companion {} is the newest version.",
+                        started.running
+                    ),
+                );
+            }
+        }
+        Ok(_) => {}
+        Err(Failure::NotRunning) => tell(
+            shared,
+            "The DevTab.Dev companion is not running: start it with `devtab start`.".into(),
+        ),
+        Err(Failure::Said(message)) => tell(shared, message),
+    }
+}
+
 /// Does a choice the supervisor carries out, as `devtab` would; what went wrong becomes a notification.
 pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
+    if matches!(
+        action,
+        Action::CheckForUpdates | Action::UpdateNow | Action::UpdateMode(_) | Action::PreferGithub
+    ) {
+        act_on_update(layout, shared, action);
+        return;
+    }
     let request = match action {
         Action::OpenPage => AdminRequest::BrowserOpen,
         Action::Pause => AdminRequest::Pause,
@@ -208,7 +287,12 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         | Action::OpenLogs
         | Action::About
         | Action::Settings
-        | Action::TerminalLostAfterMenu => return,
+        | Action::TerminalLostAfterMenu
+        | Action::UpdatesMenu
+        | Action::CheckForUpdates
+        | Action::UpdateNow
+        | Action::UpdateMode(_)
+        | Action::PreferGithub => return,
     };
     match client::ask(layout, &request) {
         Ok(_) => {}
@@ -570,5 +654,47 @@ mod tests {
         assert_eq!(notices.len(), 1);
         assert!(notices[0].body.contains("`devtab start`"));
         assert!(!notices[0].body.contains("secret-project"));
+    }
+
+    /// The update's choices send what `devtab update` sends, with the menu bar's word; "Prefer GitHub" turns the
+    /// source the other way; the update's own submenu sends nothing.
+    #[test]
+    fn the_update_items_send_what_devtab_update_sends() {
+        use devtab_companion_api::updates::UpdateMode;
+        let sent = |action, line: Option<&UpdateLine>| {
+            serde_json::to_value(update_request(action, line).unwrap()).unwrap()
+        };
+        assert_eq!(
+            sent(Action::CheckForUpdates, None),
+            serde_json::json!({"command": "update-check", "via": "menu-bar"})
+        );
+        assert_eq!(
+            sent(Action::UpdateNow, None),
+            serde_json::json!({"command": "update", "end_busy": false, "via": "menu-bar"})
+        );
+        assert_eq!(
+            sent(Action::UpdateMode(UpdateMode::Off), None),
+            serde_json::json!({"command": "update-set", "mode": "off", "via": "menu-bar"})
+        );
+        let github = UpdateLine {
+            prefer_github: true,
+            ..UpdateLine::default()
+        };
+        assert_eq!(
+            sent(Action::PreferGithub, None)["source"],
+            serde_json::json!("github")
+        );
+        assert_eq!(
+            sent(Action::PreferGithub, Some(&github))["source"],
+            serde_json::json!("auto")
+        );
+        assert!(update_request(Action::UpdatesMenu, None).is_none());
+        // Without a supervisor a choice says how to start it.
+        let home = std::env::temp_dir().join(format!("dtmb-update-{}", std::process::id()));
+        let layout = Layout::for_home(&home);
+        let shared = Mutex::new(Shared::default());
+        act(&layout, &shared, Action::CheckForUpdates);
+        let notices = std::mem::take(&mut lock(&shared).notices);
+        assert!(notices[0].body.contains("`devtab start`"));
     }
 }
