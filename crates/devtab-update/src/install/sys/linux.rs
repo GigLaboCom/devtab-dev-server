@@ -13,11 +13,22 @@ use crate::install::Team;
 /// moves itself into the scope and runs the helper there). A scope, not a transient service: a service would end what
 /// the helper starts (the tray program) when the helper ends; a scope lasts while anything in it runs. `systemd-run`
 /// stays in the helper's place until it ends, so it is not waited for.
-pub fn launch_detached(program: &Path, args: &[String]) -> io::Result<()> {
-    Command::new("systemd-run")
+pub fn launch_detached(helper: Command) -> io::Result<()> {
+    let mut command = Command::new("systemd-run");
+    command
         .args(["--user", "--scope", "--collect", "--quiet", "--"])
-        .arg(program)
-        .args(args)
+        .arg(helper.get_program())
+        .args(helper.get_args());
+    // The helper's environment is systemd-run's: the scope's command inherits it.
+    if helper.get_envs().next().is_some() {
+        command.env_clear();
+        for (name, value) in helper.get_envs() {
+            if let Some(value) = value {
+                command.env(name, value);
+            }
+        }
+    }
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .process_group(0)

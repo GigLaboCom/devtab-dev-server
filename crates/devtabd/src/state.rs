@@ -179,6 +179,8 @@ pub struct Supervisor {
     pub image_workers: crate::terminal::path_worker::PathWorkers,
     /// The terminal's system notifications (`terminal.notify`), waiting for the menu bar program.
     pub notices: crate::terminal::notice::Notices,
+    /// The companion's update (`crate::update`): the clock's state, the version found, its seam.
+    pub updates: crate::update::Updates,
 }
 
 /// A subscriber of the terminal's position: called with the position before and after each change.
@@ -248,6 +250,7 @@ impl Supervisor {
             click_workers: crate::terminal::path_worker::PathWorkers::new(&path_disks, true),
             image_workers: crate::terminal::path_worker::PathWorkers::new(&path_disks, true),
             notices: crate::terminal::notice::Notices::system(clock.clone(), &limits),
+            updates: crate::update::Updates::default(),
             terminal_calls: RateLimiter::new(limits.terminal_calls_per_second, clock.clone()),
             terminal_resolves: RateLimiter::new(limits.terminal_resolves_per_second, clock.clone()),
             opener: Mutex::new(Arc::new(crate::sys::SystemOpener)),
@@ -504,6 +507,11 @@ impl Supervisor {
             )
         })?;
         Ok((git, composed))
+    }
+
+    /// How many projects have a git operation running (commit, rollback, undo, push, fetch, pull).
+    pub fn git_running(&self) -> u32 {
+        u32::try_from(lock(&self.git_busy).len()).unwrap_or(u32::MAX)
     }
 
     /// Takes the project's turn for a git operation, or `rate-limited` while another runs.

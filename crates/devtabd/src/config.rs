@@ -4,7 +4,7 @@
 //! longer used), how the server runs git (`[server] git`) and the line ends of new files (`[server] line_separator`),
 //! the deletion policy, the permissions to push
 //! (`[push_allowed]`), the setting of open files (`[files]`), the person's own secret names and exceptions
-//! (`[secrets]`), the scratches' folder (`[scratches]`). Versioned. The open files themselves are kept apart, in
+//! (`[secrets]`), the scratches' folder (`[scratches]`), how the companion updates itself (`[update]`). Versioned. The open files themselves are kept apart, in
 //! `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::admin::{
@@ -69,6 +69,14 @@ pub struct Config {
     /// Where the page's scratches are kept on disk (`devtab scratch dir`); unset: `scratches/` in the state folder.
     #[serde(default, skip_serializing_if = "ScratchesSection::is_default")]
     pub scratches: ScratchesSection,
+    /// How the companion updates itself (`devtab update mode|channel|source`, the menu bar's submenu Updates):
+    /// each value as written, read by `devtab_update::settings`, which says what it does not understand rather
+    /// than refusing the file. Not written while nothing is set.
+    #[serde(
+        default,
+        skip_serializing_if = "devtab_update::settings::Section::is_empty"
+    )]
+    pub update: devtab_update::settings::Section,
 }
 
 /// `[scratches]`: `dir`, the scratches' folder the person chose (absolute; `crate::scratches::check_dir` decided
@@ -378,6 +386,7 @@ impl Default for Config {
             browser: BrowserSection::default(),
             integration: IntegrationSection::default(),
             scratches: ScratchesSection::default(),
+            update: devtab_update::settings::Section::default(),
         }
     }
 }

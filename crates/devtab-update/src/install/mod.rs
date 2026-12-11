@@ -12,12 +12,13 @@
 //! 3. [`apply::hand_over`] (the supervisor, at the quiet moment): the job written (`updates/<version>/job.json`), the
 //!    helper `devtab update apply <version>` started apart ([`sys::launch_detached`]); the supervisor leaves with
 //!    [`EXIT_RESTART_FOR_UPDATE`].
-//! 4. [`apply::apply`] (the helper): it waits for that supervisor to be gone, checks the archive's sha256 again, swaps
-//!    `bin` ([`swap`]: the exchange of two folders on macOS and Linux, a link switched where the file system cannot,
-//!    program by program on Windows), restarts the service and waits up to 30 seconds for the new version to answer.
-//!    Healthy: the highest installed version rises, the menu bar program and the "Open With" helpers are renewed, the
-//!    leftovers of older updates go. Not healthy: the swap goes back, the service starts again, the version is refused
-//!    from then on (`refused_versions`).
+//! 4. [`apply::apply`] (the helper): it waits for that supervisor to be gone, checks the archive's sha256 again, keeps
+//!    the small state files ([`state_before`]), swaps `bin` ([`swap`]: the exchange of two folders on macOS and Linux,
+//!    a link switched where the file system cannot, program by program on Windows), restarts the service and waits
+//!    up to 120 seconds for the new version to answer with its server running. Healthy: the highest installed
+//!    version rises, the menu bar program and the "Open With" helpers are renewed, the kept files and the leftovers
+//!    of older updates go. Not healthy: the swap goes back, the kept files are put back, the service starts again,
+//!    the version is refused from then on (`refused_versions`).
 //! 5. [`apply::recover`] (the supervisor, at every start): what a helper that died left — finished one way or the
 //!    other, never a state folder without a working `bin`.
 //!
@@ -33,6 +34,7 @@ use crate::build_input;
 pub mod apply;
 pub mod job;
 pub mod prepare;
+pub mod state_before;
 pub mod swap;
 pub mod sys;
 pub mod unpack;
@@ -55,17 +57,31 @@ pub enum Build {
 }
 
 impl Build {
-    /// This program's.
+    /// This program's, with the stand-in read from this process's environment.
     pub fn this() -> Build {
-        let release = option_env!("DEVTAB_RELEASE")
-            .is_some_and(|value| build_input::release(value) == Ok(true));
-        let stand_in = cfg!(debug_assertions)
-            && std::env::var_os(TEST_RELEASE_VARIABLE).is_some_and(|value| value == "1");
-        if release || stand_in {
+        Build::with_stand_in(std::env::var_os(TEST_RELEASE_VARIABLE).as_deref())
+    }
+
+    /// This program's, `stand_in` being the value of [`TEST_RELEASE_VARIABLE`] as the caller read it (the
+    /// supervisor reads the environment it was started with, not the one it made for its server).
+    pub fn with_stand_in(stand_in: Option<&std::ffi::OsStr>) -> Build {
+        if Build::released() || Build::stands_in(stand_in) {
             Build::Release
         } else {
             Build::Development
         }
+    }
+
+    /// Whether the release workflow built this program (`DEVTAB_RELEASE=1`).
+    pub fn released() -> bool {
+        option_env!("DEVTAB_RELEASE").is_some_and(|value| build_input::release(value) == Ok(true))
+    }
+
+    /// Whether a debug build stands in for a release build: `stand_in` is `1`. It stands in for the release's
+    /// signature too: on macOS the tests' programs carry no team, so none is required of them
+    /// ([`Team::NotNeeded`]). A release build never does.
+    pub fn stands_in(stand_in: Option<&std::ffi::OsStr>) -> bool {
+        cfg!(debug_assertions) && stand_in.is_some_and(|value| value == "1")
     }
 }
 

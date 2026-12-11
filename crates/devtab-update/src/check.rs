@@ -190,6 +190,46 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// As `devtab update --check` shows it, for the running version `running`.
+    pub fn shown(&self, running: String) -> devtab_companion_api::updates::UpdateChecked {
+        use devtab_companion_api::updates::{UpdateAsked, UpdateChecked, UpdatePassed};
+        let (verdict, version) = match &self.verdict {
+            Verdict::Offer(offer) => ("newer", Some(offer.version.to_string())),
+            Verdict::NothingNewer { .. } => ("nothing-newer", None),
+            Verdict::Failed => ("failed", None),
+        };
+        UpdateChecked {
+            running,
+            verdict: verdict.into(),
+            version,
+            source: self.answered_by().map(|s| s.key().into()),
+            fell_over: self.fell_over().map(|r| r.code()),
+            asked: self
+                .asked
+                .iter()
+                .map(|a| UpdateAsked {
+                    source: a.source.key().into(),
+                    failed: a.failed.map(|r| r.code()),
+                })
+                .collect(),
+            refused: self
+                .refused
+                .iter()
+                .map(|r| UpdatePassed {
+                    version: r.version.to_string(),
+                    source: r.source.key().into(),
+                    why: r.why.code().into(),
+                })
+                .collect(),
+            held: self.held.as_ref().map(|h| UpdatePassed {
+                version: h.version.to_string(),
+                source: h.source.key().into(),
+                why: h.why.code().into(),
+            }),
+            ..UpdateChecked::default()
+        }
+    }
+
     pub fn offer(&self) -> Option<&Offer> {
         match &self.verdict {
             Verdict::Offer(offer) => Some(&**offer),

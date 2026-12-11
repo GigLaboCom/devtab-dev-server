@@ -51,7 +51,10 @@ fn apply_command(layout: &Layout, version: &str) -> ExitCode {
     if !ours {
         return refuse(&NeverInstalls::NotThisInstall);
     }
-    let world = Companion { layout };
+    let world = Companion {
+        layout,
+        looks: std::cell::Cell::new(0),
+    };
     let clock = SystemClock::new();
     let seams = Seams {
         service: &world,
@@ -61,7 +64,10 @@ fn apply_command(layout: &Layout, version: &str) -> ExitCode {
     };
     match apply::apply(layout, &version, sys::swap_mode(), &seams, &mut |_| false) {
         Ok(Applied::Installed { version }) => {
-            eprintln!("devtab update apply: {version} is installed");
+            eprintln!(
+                "devtab update apply: {version} is installed (the companion was asked {} times)",
+                world.looks.get()
+            );
             ExitCode::SUCCESS
         }
         Ok(Applied::RolledBack { version, reason }) => {
@@ -85,9 +91,11 @@ fn same(a: &Path, b: &Path) -> bool {
     matches!((canonical(a), canonical(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// The companion around the helper.
+/// The companion around the helper; how many times it was asked (said when the update is installed: what a start
+/// cost, in looks of [`apply::POLL_MS`]).
 struct Companion<'a> {
     layout: &'a Layout,
+    looks: std::cell::Cell<u32>,
 }
 
 impl Service for Companion<'_> {
@@ -114,12 +122,14 @@ impl Service for Companion<'_> {
 
 impl Supervisor for Companion<'_> {
     fn answer(&self) -> Option<Answer> {
+        self.looks.set(self.looks.get() + 1);
         let status: Status =
             serde_json::from_value(crate::run::admin(self.layout, &AdminRequest::Status).ok()?)
                 .ok()?;
         Some(Answer {
             version: status.companion,
             pid: status.pid,
+            server_running: status.server_state == "running",
         })
     }
 }

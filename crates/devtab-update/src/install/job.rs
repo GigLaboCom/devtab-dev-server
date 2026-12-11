@@ -130,3 +130,41 @@ impl Job {
         }
     }
 }
+
+/// The lock the helper holds for as long as it works: `run/update-helper.lock`. A supervisor that starts meanwhile
+/// (the service manager starts the old one again right after it left for its helper) finds it held and leaves the job
+/// alone ([`super::apply::recover`]); the system frees it when the helper ends, however it ends.
+pub fn helper_lock(layout: &Layout) -> PathBuf {
+    layout.run().join("update-helper.lock")
+}
+
+/// Takes the helper's lock, waiting for it; held until the file is dropped.
+pub fn hold_helper_lock(layout: &Layout) -> io::Result<fs::File> {
+    let file = open_lock(layout)?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Whether a helper holds its lock now.
+pub fn helper_running(layout: &Layout) -> bool {
+    let Ok(file) = open_lock(layout) else {
+        return false;
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.unlock();
+            false
+        }
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(fs::TryLockError::Error(_)) => false,
+    }
+}
+
+fn open_lock(layout: &Layout) -> io::Result<fs::File> {
+    devtab_companion_api::platform::create_dirs_with_mode(&layout.run(), 0o700)?;
+    devtab_companion_api::platform::with_mode(
+        fs::OpenOptions::new().read(true).write(true).create(true),
+        0o600,
+    )
+    .open(helper_lock(layout))
+}

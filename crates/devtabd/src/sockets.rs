@@ -316,6 +316,10 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
     if let Ok(bytes) = serde_json::to_vec(&answer) {
         let _ = write_frame(&mut stream, &bytes, MAX);
     }
+    // The person's `update` handed over: the supervisor leaves for its helper once the answer is out.
+    if let Some(code) = sup.updates.take_leave() {
+        sup.update_system().leave(sup, code);
+    }
     if stop {
         sup.journal.record("devtab", "stop", None, "ok", 0);
         // The person's stop: on Windows the task's repetition must not start the supervisor again.

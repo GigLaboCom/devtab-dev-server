@@ -13,9 +13,8 @@ const CODESIGN: &str = "/usr/bin/codesign";
 
 /// launchd ends what is left of a job's process group when the job's process ends (or `kickstart -k` ends it): the
 /// helper gets a group of its own. Its stderr is the supervisor's (its log).
-pub fn launch_detached(program: &Path, args: &[String]) -> io::Result<()> {
-    Command::new(program)
-        .args(args)
+pub fn launch_detached(mut command: Command) -> io::Result<()> {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .process_group(0)

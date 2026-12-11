@@ -78,14 +78,21 @@ pub fn server_env(layout: &Layout, git: Option<&std::path::Path>) -> ServerEnv {
 pub struct Startup {
     pub config: Result<Config, ConfigError>,
     pub server_git: ServerGitStart,
+    /// What a helper of an update left, finished before `config.toml` was read (`update::recover_at_start`).
+    pub recovered: std::io::Result<devtab_update::install::apply::Recovered>,
 }
 
 impl Startup {
     pub fn read(layout: &Layout) -> Self {
+        let recovered = update::recover_at_start(layout);
         let config = Config::load(layout);
         let way = config.as_ref().map_or_default(|c| c.server.git);
         let server_git = server_git::decide(way, server_git::next_to_me());
-        Self { config, server_git }
+        Self {
+            config,
+            server_git,
+            recovered,
+        }
     }
 }
 
@@ -139,7 +146,11 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     admin::note_program_build();
     let logging = start_logging(layout, echo);
     let clock: Arc<dyn Clock> = clock::for_process();
-    let Startup { config, server_git } = startup;
+    let Startup {
+        config,
+        server_git,
+        recovered,
+    } = startup;
     let (config, config_problem) = match config {
         Ok(c) => (c, None),
         Err(e) => (Config::default(), Some(e.0)),
@@ -171,6 +182,14 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
         peer::relay_next_to_me(),
     );
     let _ = slot.set(Arc::downgrade(&sup));
+    // The update's end before this start: the program running is a version just taken back (Windows) — the one in
+    // `bin` must start instead.
+    if let Some(code) = sup.update_started(recovered) {
+        tracing::warn!(
+            "update: this version was taken back; the service manager starts the one installed"
+        );
+        crate::leave(&sup, code);
+    }
     if let Some(logging) = logging {
         let _ = sup.logging.set(logging.clone());
         sup.apply_logging();
@@ -191,23 +210,10 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
         clock.clone(),
     ));
     let started_ms = Arc::new(AtomicU64::new(clock.now_ms()));
-    let failed_sup = Arc::downgrade(&sup);
-    let (failed_restarts, failed_started) = (restarts.clone(), started_ms.clone());
-    manager.set_on_failure(Box::new(move |failure| {
-        failed_restarts.record_failure(failed_started.load(Ordering::SeqCst));
-        match failed_sup.upgrade() {
-            Some(sup) => fail(&sup, failure),
-            None => std::process::exit(i32::from(EXIT_SERVER_FAILED)),
-        }
-    }));
-    let ready_sup = Arc::downgrade(&sup);
-    manager.set_on_ready(Box::new(move || {
-        if let Some(sup) = ready_sup.upgrade() {
-            sup.server_ready();
-        }
-    }));
+    watch_server(&manager, &sup, &restarts, &started_ms);
     sup.start_history_worker();
     sup.start_scratch_watch();
+    sup.start_update_worker();
     tracing::info!("the server runs git {}", server_git.words());
     if let Some(problem) = server_git.problem {
         manager.refuse(problem);
@@ -238,6 +244,31 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     Ok(())
 }
 
+/// What the server's failure and readiness do: a failure is recorded (`restarts`, since `started_ms`) and ends the
+/// supervisor ([`fail`]); readiness opens the projects.
+fn watch_server(
+    manager: &ServerManager,
+    sup: &Arc<Supervisor>,
+    restarts: &Arc<restarts::Restarts>,
+    started_ms: &Arc<AtomicU64>,
+) {
+    let failed_sup = Arc::downgrade(sup);
+    let (failed_restarts, failed_started) = (restarts.clone(), started_ms.clone());
+    manager.set_on_failure(Box::new(move |failure| {
+        failed_restarts.record_failure(failed_started.load(Ordering::SeqCst));
+        match failed_sup.upgrade() {
+            Some(sup) => fail(&sup, failure),
+            None => std::process::exit(i32::from(EXIT_SERVER_FAILED)),
+        }
+    }));
+    let ready_sup = Arc::downgrade(sup);
+    manager.set_on_ready(Box::new(move || {
+        if let Some(sup) = ready_sup.upgrade() {
+            sup.server_ready();
+        }
+    }));
+}
+
 /// The debug log (`logging`), before anything writes to it; and launchd's file of stderr made private and short. A
 /// subscriber that cannot be installed leaves the process without a debug log, said on stderr.
 fn start_logging(layout: &Layout, echo: bool) -> Option<Arc<logging::Logging>> {
@@ -258,13 +289,19 @@ fn start_logging(layout: &Layout, echo: bool) -> Option<Arc<logging::Logging>> {
 /// A clean stop: the terminal's sessions ended, the history notes when the companion stopped watching each project,
 /// the server's input closed and waited for, the sockets removed, the process ended.
 pub fn shutdown(sup: &Supervisor) -> ! {
+    leave(sup, 0)
+}
+
+/// The same clean stop, ending with `code`: 0 for the person's stop, [`devtab_update::install::EXIT_RESTART_FOR_UPDATE`]
+/// when the supervisor leaves for its update's helper.
+pub fn leave(sup: &Supervisor, code: u8) -> ! {
     sup.stopping.store(true, Ordering::SeqCst);
     tracing::info!("stopping");
     sup.terminals.stop_all();
     sup.history_watching();
     sup.server.stop();
     sockets::remove(&sup.layout);
-    std::process::exit(0);
+    std::process::exit(i32::from(code));
 }
 
 /// The stop after the server failed (`server`): its library keeps state for the whole process, so only a new process

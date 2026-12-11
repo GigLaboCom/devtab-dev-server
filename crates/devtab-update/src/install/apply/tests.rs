@@ -162,7 +162,7 @@ fn a_second_update_in_the_link_mode_switches_the_link() {
     assert_eq!(state(&home).highest_installed, Some(v("0.3.0")));
 }
 
-/// The new version never answers: after 30 seconds on the clock the old one is back, the service started again, and
+/// The new version never answers: after the health wait on the clock the old one is back, the service started again, and
 /// the version refused, so that an automatic check passes it over. Red by keeping a version that does not answer.
 #[test]
 fn a_version_that_does_not_answer_is_rolled_back_and_refused() {
@@ -613,4 +613,132 @@ fn a_start_without_an_installation_under_way_tidies() {
     ] {
         assert_eq!(reason.code(), code);
     }
+}
+
+/// A version that answers while its server never runs is not healthy: a supervisor whose server cannot start ends
+/// soon after, and the helper could not reach the old one then.
+#[test]
+fn a_version_whose_server_never_runs_is_rolled_back() {
+    let (home, _) = handed_over("apply-no-server");
+    let world =
+        World::new(&home, Behaviour::NewServerNeverRuns, "0.1.1", "0.2.0", PID).handed_over();
+    let clock = ManualClock::new(0);
+    let outcome = run(&home, &world, &clock, sys::swap_mode(), &System).unwrap();
+    assert_eq!(
+        outcome,
+        Applied::RolledBack {
+            version: v("0.2.0"),
+            reason: Rollback::NotHealthy
+        }
+    );
+    assert_eq!(clock.paused.get(), HEALTH_WAIT_MS);
+    assert_eq!(HEALTH_WAIT_MS, 120_000);
+    assert_eq!(home.working().as_deref(), Some("0.1.1"));
+}
+
+/// The new version rewrote `config.toml` as it started; taken back, the old one finds its own file again.
+#[test]
+fn a_rollback_puts_back_the_files_the_new_version_rewrote() {
+    let (home, _) = handed_over("apply-state-back");
+    std::fs::write(home.layout.config(), "version = 1\n").unwrap();
+    let world = World::new(&home, Behaviour::NewNeverAnswers, "0.1.1", "0.2.0", PID)
+        .handed_over()
+        .rewriting();
+    let outcome = run(
+        &home,
+        &world,
+        &ManualClock::new(0),
+        sys::swap_mode(),
+        &System,
+    )
+    .unwrap();
+    assert!(matches!(outcome, Applied::RolledBack { .. }), "{outcome:?}");
+    assert_eq!(
+        std::fs::read_to_string(home.layout.config()).unwrap(),
+        "version = 1\n"
+    );
+    assert!(!home.layout.updates().join("0.2.0").exists());
+}
+
+/// A healthy installation keeps the new version's files and leaves no copy behind.
+#[test]
+fn a_healthy_installation_leaves_nothing_behind() {
+    let (home, _) = handed_over("apply-state-gone");
+    std::fs::write(home.layout.config(), "version = 1\n").unwrap();
+    let world = World::new(&home, Behaviour::Healthy, "0.1.1", "0.2.0", PID)
+        .handed_over()
+        .rewriting();
+    let outcome = run(
+        &home,
+        &world,
+        &ManualClock::new(0),
+        sys::swap_mode(),
+        &System,
+    )
+    .unwrap();
+    assert!(matches!(outcome, Applied::Installed { .. }), "{outcome:?}");
+    assert_eq!(
+        std::fs::read_to_string(home.layout.config()).unwrap(),
+        "version = 2\n"
+    );
+    assert!(!home.layout.updates().join("0.2.0").exists());
+    assert!(!crate::install::state_before::folder(&home.layout, &v("0.2.0")).exists());
+}
+
+/// A helper that died after the restart of a version that did not stay: the next start (the old version) swaps
+/// back and puts the files back.
+#[test]
+fn a_helper_that_died_leaves_the_files_for_the_next_start_to_put_back() {
+    let (home, _) = handed_over("apply-state-died");
+    std::fs::write(home.layout.config(), "version = 1\n").unwrap();
+    die_at(&home, sys::swap_mode(), &System, "after-restart", 1);
+    std::fs::write(home.layout.config(), "version = 2\n").unwrap();
+    assert_eq!(
+        next_start(&home, &System, "0.1.1"),
+        Recovered::RolledBack {
+            version: v("0.2.0"),
+            reason: Rollback::Interrupted
+        }
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.layout.config()).unwrap(),
+        "version = 1\n"
+    );
+    assert_eq!(home.working().as_deref(), Some("0.1.1"));
+}
+
+/// A supervisor that starts while its helper works (the service manager started the old one again right after it
+/// left) leaves the job alone; once the helper has ended, the job is its to finish.
+#[test]
+fn a_start_while_the_helper_works_leaves_the_job_alone() {
+    let (home, _) = handed_over("apply-underway");
+    let held = crate::install::job::hold_helper_lock(&home.layout).unwrap();
+    assert!(crate::install::job::helper_running(&home.layout));
+    assert_eq!(
+        next_start(&home, &System, "0.1.1"),
+        Recovered::Underway {
+            version: v("0.2.0")
+        }
+    );
+    assert!(Job::read(&home.layout, &v("0.2.0")).unwrap().is_some());
+    drop(held);
+    assert!(!crate::install::job::helper_running(&home.layout));
+    assert_eq!(
+        next_start(&home, &System, "0.1.1"),
+        Recovered::NotSwapped {
+            version: v("0.2.0")
+        }
+    );
+}
+
+/// A helper that never takes its lock: the supervisor gives the hand-over up and removes the job.
+#[test]
+fn a_helper_that_never_starts_is_given_up() {
+    let (home, _) = handed_over("apply-no-helper");
+    assert!(!helper_took_over(
+        &home.layout,
+        &v("0.2.0"),
+        std::time::Duration::ZERO
+    ));
+    assert_eq!(Job::read(&home.layout, &v("0.2.0")).unwrap(), None);
 }

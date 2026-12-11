@@ -17,10 +17,19 @@ const ERROR_ACCESS_DENIED: i32 = 5;
 /// The Task Scheduler keeps a task's processes in a job object and may end the whole job: the helper asks to leave it
 /// (`CREATE_BREAKAWAY_FROM_JOB`). A job that does not allow it refuses the start with "access denied"; the helper is
 /// then started inside it, detached, and the report says what that leaves to try.
-pub fn launch_detached(program: &Path, args: &[String]) -> io::Result<()> {
+pub fn launch_detached(helper: Command) -> io::Result<()> {
     let start = |flags: u32| {
-        Command::new(program)
-            .args(args)
+        let mut command = Command::new(helper.get_program());
+        command.args(helper.get_args());
+        if helper.get_envs().next().is_some() {
+            command.env_clear();
+            for (name, value) in helper.get_envs() {
+                if let Some(value) = value {
+                    command.env(name, value);
+                }
+            }
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

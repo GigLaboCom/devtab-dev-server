@@ -4,11 +4,13 @@
 //!   installed `bin/devtab` on macOS and Linux (the running program keeps its file through the swap), a copy of it in
 //!   `updates/<version>/` on Windows (a running program's file cannot be replaced) — and returns
 //!   [`EXIT_RESTART_FOR_UPDATE`] for the supervisor to leave with.
-//! - [`apply`] (the helper): waits for that supervisor to be gone, checks the archive's sha256 again, swaps `bin`,
-//!   restarts the service, waits [`HEALTH_WAIT_MS`] for the new version to answer on `admin.sock` — then the highest
-//!   installed version rises, the menu bar program starts again, the "Open With" helpers are copied again as
-//!   `devtab init` does, and older leftovers go; or the swap goes back, the service starts again, and the version is
-//!   refused from then on (`refused_versions`, the reason a word for the journal's `update-rollback`).
+//! - [`apply`] (the helper): waits for that supervisor to be gone, checks the archive's sha256 again, keeps the small
+//!   state files the new version may rewrite ([`state_before`]), swaps `bin`, restarts the service, waits
+//!   [`HEALTH_WAIT_MS`] (120 s: a real start of the server fits in it) for the new version to answer on `admin.sock`
+//!   with its server running — then the highest installed version rises, the menu bar program starts again, the
+//!   "Open With" helpers are copied again as `devtab init` does, and the kept files and older leftovers go; or the
+//!   swap goes back, the kept files are put back, the service starts again, and the version is refused from then on
+//!   (`refused_versions`, the reason a word for the journal's `update-rollback`).
 //! - [`recover`] (the supervisor, at every start): finishes what a helper that died left — installed when the new
 //!   version is the one that runs, swapped back otherwise.
 //!
@@ -23,6 +25,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::EXIT_RESTART_FOR_UPDATE;
 use super::job::{Job, Step};
+use super::state_before;
 use super::swap::{self, Folders, Mode, Point, Stop, SwapError, marker, prepared_bin};
 use super::sys;
 use super::unpack::remove_all;
@@ -31,7 +34,7 @@ use crate::check::Offer;
 use crate::state::UpdateState;
 
 /// How long the helper waits for the new version to answer (spec §4.1 step 4).
-pub const HEALTH_WAIT_MS: u64 = 30_000;
+pub const HEALTH_WAIT_MS: u64 = 120_000;
 
 /// How long the helper waits for the supervisor that handed over to be gone.
 pub const GONE_WAIT_MS: u64 = 60_000;
@@ -89,6 +92,9 @@ impl Clock for SystemClock {
 pub struct Answer {
     pub version: String,
     pub pid: u32,
+    /// Its server runs (`status.serverState` is `running`): a supervisor whose server cannot start answers for a
+    /// moment and then ends, so an answer alone is not health (research §3.9).
+    pub server_running: bool,
 }
 
 /// The supervisor, asked over `admin.sock` (`status`).
@@ -113,12 +119,17 @@ pub trait Launch {
     fn launch(&self, program: &Path, args: &[String]) -> io::Result<()>;
 }
 
-/// The system's: apart from the supervisor ([`sys::launch_detached`]).
-pub struct Detached;
+/// The system's: apart from the supervisor ([`sys::launch_detached`]). `env`, when given, is the helper's whole
+/// environment: the supervisor hands the one it was started with (launchd's, systemd's, the Task Scheduler's, with
+/// what `systemctl --user` needs), since its own process's is its server's.
+#[derive(Debug, Clone, Default)]
+pub struct Detached {
+    pub env: Option<Vec<(std::ffi::OsString, std::ffi::OsString)>>,
+}
 
 impl Launch for Detached {
     fn launch(&self, program: &Path, args: &[String]) -> io::Result<()> {
-        sys::launch_detached(program, args)
+        sys::launch_detached(program, args, self.env.as_deref())
     }
 }
 
@@ -155,6 +166,23 @@ pub fn helper_program(layout: &Layout, version: &Version) -> PathBuf {
             .join(format!("{HELPER_COPY}{exe}"))
     } else {
         layout.bin().join(format!("devtab{exe}"))
+    }
+}
+
+/// After [`hand_over`] (the real supervisor only): waits up to `limit` for the helper to hold its lock, so that the
+/// supervisor leaves only once its helper works — a supervisor the service manager starts again meanwhile then
+/// leaves the job to it. `false`: the helper did not start; the job is removed and the supervisor stays.
+pub fn helper_took_over(layout: &Layout, version: &Version, limit: std::time::Duration) -> bool {
+    let started = std::time::Instant::now();
+    loop {
+        if super::job::helper_running(layout) {
+            return true;
+        }
+        if started.elapsed() >= limit {
+            let _ = Job::remove(layout, version);
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
@@ -208,7 +236,7 @@ pub fn hand_over(
 /// Why the update was undone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rollback {
-    /// The new version did not answer in [`HEALTH_WAIT_MS`].
+    /// The new version did not answer with its server running in [`HEALTH_WAIT_MS`].
     NotHealthy,
     /// The service manager did not start the service.
     RestartFailed(String),
@@ -290,6 +318,8 @@ pub fn apply(
     seams: &Seams<'_>,
     stop: Stop<'_>,
 ) -> Result<Applied, ApplyError> {
+    // Held for as long as this helper works: a supervisor that starts meanwhile leaves the job alone.
+    let _held = super::job::hold_helper_lock(layout).map_err(ApplyError::Job)?;
     let mut job = Job::read(layout, version)
         .map_err(ApplyError::Job)?
         .ok_or(ApplyError::NoJob)?;
@@ -303,6 +333,15 @@ pub fn apply(
     wait_gone(job.supervisor_pid, seams)?;
     if stop("after-gone") {
         return Err(ApplyError::Stopped("after-gone"));
+    }
+    // The files the new version may rewrite at its start, for a rollback to put back (nothing swapped yet).
+    if let Err(e) = state_before::keep(layout, version) {
+        return Ok(roll_back(
+            layout,
+            &mut job,
+            seams,
+            Rollback::SwapFailed(format!("the state files could not be kept: {e}")),
+        ));
     }
     match swap::swap_in(layout, &mut job, mode, seams.folders, &mut *stop) {
         Ok(()) => {}
@@ -353,7 +392,7 @@ fn wait_gone(pid: u32, seams: &Seams<'_>) -> Result<(), ApplyError> {
     }
 }
 
-/// Whether `version` answers within [`HEALTH_WAIT_MS`].
+/// Whether `version` answers with its server running within [`HEALTH_WAIT_MS`] (a start of the server fits in it).
 fn healthy(version: &Version, seams: &Seams<'_>) -> bool {
     let deadline = seams.clock.now_ms().saturating_add(HEALTH_WAIT_MS);
     let expected = version.to_string();
@@ -361,7 +400,7 @@ fn healthy(version: &Version, seams: &Seams<'_>) -> bool {
         if seams
             .supervisor
             .answer()
-            .is_some_and(|answer| answer.version == expected)
+            .is_some_and(|answer| answer.version == expected && answer.server_running)
         {
             return true;
         }
@@ -383,9 +422,11 @@ fn installed(layout: &Layout, version: &Version, seams: &Seams<'_>) -> Applied {
     }
 }
 
-/// Back to the old version: the swap undone, the service started again, the version refused.
+/// Back to the old version: the swap undone, the state files it had put back, the service started again, the version
+/// refused.
 fn roll_back(layout: &Layout, job: &mut Job, seams: &Seams<'_>, reason: Rollback) -> Applied {
     let _ = swap::swap_back(layout, job, seams.folders);
+    let _ = state_before::restore(layout, &job.version);
     let _ = seams.service.restart_companion();
     let at_ms = seams.clock.now_ms();
     refuse(layout, &job.version, &reason, at_ms);
@@ -438,6 +479,8 @@ fn sha256_of(path: &Path) -> Option<String> {
 pub enum Recovered {
     /// No installation was under way.
     Nothing,
+    /// The helper is still at work: nothing is touched.
+    Underway { version: Version },
     /// A version was handed over and never swapped in: it stays prepared.
     NotSwapped { version: Version },
     /// The new version is the one that runs: installed.
@@ -460,6 +503,10 @@ pub fn recover(
         return Ok(Recovered::Nothing);
     };
     let version = job.version.clone();
+    // Its helper still works (this is the old supervisor, started again by the service manager after it left).
+    if super::job::helper_running(layout) {
+        return Ok(Recovered::Underway { version });
+    }
     if job.step == Step::HandedOver {
         Job::remove(layout, &version)?;
         return Ok(Recovered::NotSwapped { version });
@@ -484,6 +531,7 @@ pub fn recover(
         Job::remove(layout, &version)?;
         return Ok(Recovered::NotSwapped { version });
     }
+    let _ = state_before::restore(layout, &version);
     refuse(layout, &version, &Rollback::Interrupted, at_ms);
     Ok(Recovered::RolledBack {
         version,

@@ -5,7 +5,9 @@
 //!   "highest_installed": "0.2.0",
 //!   "refused_versions": [{ "version": "0.2.1", "reason": "health", "at_ms": 1765000000000 }],
 //!   "last_check": { "at_ms": 1765000000000, "source": "github", "fell_over": "timeout" },
-//!   "waiting": { "version": "0.2.2", "file": "devtab-0.2.2-macos-arm64.tar.gz", "source": "github", "fell_over": "timeout" }
+//!   "waiting": { "version": "0.2.2", "file": "devtab-0.2.2-macos-arm64.tar.gz", "source": "github", "fell_over": "timeout" },
+//!   "handed": { "from": "0.2.0", "to": "0.2.2", "at_ms": 1765000000000, "by": "companion" },
+//!   "told": "0.2.2"
 //! }
 //! ```
 //!
@@ -14,6 +16,9 @@
 //! - `refused_versions`: versions this installation rolled back; an automatic check passes them over.
 //! - `last_check`: the last check a source answered, which source, and why the first was left when it was.
 //! - `waiting`: the version found and not yet installed, and the source it came from.
+//! - `handed`: the supervisor handed over to its helper, from which version to which; the next start says how it
+//!   ended (the journal's `update-install` or `update-rollback`) and removes it.
+//! - `told`: the last version the person was told of, so that each is told once.
 //!
 //! Written as the companion writes its other state files: a temporary file beside it (0600), flushed, renamed over
 //! it. Fields this version does not know — a newer version's, after a rollback — are kept as they are.
@@ -43,6 +48,14 @@ pub struct UpdateState {
     pub last_check: Option<LastCheck>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<Waiting>,
+    /// The hand-over the supervisor made, read by the next start: running `to`, the version was installed; running
+    /// `from`, it was taken back. Then it goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed: Option<Handed>,
+    /// The version the person was last told of (in the mode `notify`, or by an installation that does not install
+    /// itself): each version is told once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<Version>,
     /// Fields of a newer version, kept.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -75,6 +88,16 @@ pub struct Waiting {
     pub source: StateSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fell_over: Option<String>,
+}
+
+/// A hand-over to the helper.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handed {
+    pub from: Version,
+    pub to: Version,
+    pub at_ms: u64,
+    /// Who asked: `companion` (the mode `auto` at a quiet moment), `devtab` or `menu-bar`.
+    pub by: String,
 }
 
 /// A source as the file names it.

@@ -846,6 +846,22 @@ impl Terminals {
         find(&reg, session).map(|s| line(&s))
     }
 
+    /// Sessions running whose program runs another (`busy` of `terminal.state`: on unix a process group other than
+    /// the shell's in front; on Windows a child of the shell), of both origins: what holds an update's installation.
+    pub fn busy_count(&self) -> u32 {
+        let mut reg = lock(&self.inner.registry);
+        self.inner.prune(&mut reg);
+        let n = reg
+            .sessions
+            .iter()
+            .filter(|s| {
+                lock(&s.state).life == Life::Running
+                    && s.pty.as_ref().is_some_and(|p| busy(p.as_ref()))
+            })
+            .count();
+        u32::try_from(n).unwrap_or(u32::MAX)
+    }
+
     /// Sessions running, of both origins.
     pub fn live_count(&self) -> u32 {
         let mut reg = lock(&self.inner.registry);

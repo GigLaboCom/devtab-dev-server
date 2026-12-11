@@ -18,7 +18,6 @@ use crate::open_files::{FileEntry, reason_name};
 use crate::policy::classes;
 use crate::state::{Supervisor, class_name, lock, state_name, via_name};
 use crate::sys;
-use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, EXIT_CODES, FilesForgotten,
     FilesPolicyShown, LineSeparator, LineSeparatorShown, LogShown, MIRROR_DATA_BYTES, MenuBarState,
@@ -495,6 +494,35 @@ pub fn handle(
             note = Some((None, None, json!({ "copied": shown.done.len() })));
             ("integrate-refresh", ok(shown))
         }
+        AdminRequest::UpdateCheck { via } => (
+            "update-check",
+            ok(sup.update_check_now(crate::update::Asker::via(via.as_deref()))),
+        ),
+        AdminRequest::Update { end_busy, via } => (
+            "update",
+            match sup.update_now(crate::update::Asker::via(via.as_deref()), *end_busy) {
+                Ok(started) => ok(started),
+                Err(refused) => error(refused.code(), refused.sentence()),
+            },
+        ),
+        AdminRequest::UpdateStatus => ("update-status", ok(sup.update_shown())),
+        AdminRequest::UpdateSet {
+            mode,
+            channel,
+            source,
+            via,
+        } => (
+            "update-set",
+            match sup.update_set(
+                *mode,
+                channel.as_deref(),
+                source.as_deref(),
+                crate::update::Asker::via(via.as_deref()),
+            ) {
+                Ok(shown) => ok(shown),
+                Err((code, message)) => error(&code, message),
+            },
+        ),
         AdminRequest::Stop => ("stop", ok(Value::Null)),
     };
     let outcome = match &answer {
@@ -505,9 +533,16 @@ pub fn handle(
     let ms = sup.clock.now_ms().saturating_sub(started);
     // The menu bar program asks every few seconds and changes nothing: not journaled (each message it takes was
     // journaled when it was made, `browser.notify`); nor is a look at the terminal's position.
+    // The update's requests write their own lines (`update-check`, `update-install`, `update-setting`, …), and its
+    // status only reads.
     if matches!(
         request,
-        AdminRequest::MenuBar | AdminRequest::TerminalStatus
+        AdminRequest::MenuBar
+            | AdminRequest::TerminalStatus
+            | AdminRequest::UpdateCheck { .. }
+            | AdminRequest::Update { .. }
+            | AdminRequest::UpdateStatus
+            | AdminRequest::UpdateSet { .. }
     ) {
         return answer;
     }
@@ -1597,11 +1632,13 @@ pub(crate) fn note_program_build() {
 }
 
 fn status(sup: &Supervisor) -> Status {
+    // Before the line below that holds the configuration's lock: the update's line reads it too.
+    let update = sup.update_line();
     let server = sup.server.status();
     let mut problems = sup.all_problems();
     problems.extend(server.problem.clone());
     Status {
-        companion: COMPANION_VERSION.to_owned(),
+        companion: crate::update::companion_version(),
         pid: std::process::id(),
         started_by: if started_by_service_manager() {
             devtab_companion_api::platform::SERVICE_MANAGER_NAME.into()
@@ -1619,6 +1656,7 @@ fn status(sup: &Supervisor) -> Status {
         server_git: sup.server_git().map(|g| g.way),
         browser_log: Some(crate::api::log::level_name(sup.browser_log.level()).into()),
         terminal: Some(sup.terminal_line()),
+        update: Some(update),
     }
 }
 
@@ -1644,6 +1682,7 @@ fn menu_bar(sup: &Supervisor) -> MenuBarState {
         problems: s.problems.len(),
         notices,
         terminal: s.terminal,
+        update: s.update.map(Box::new),
     }
 }
 
@@ -1897,6 +1936,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
     log_checks(sup, &mut checks);
     sup.browser_checks(&mut checks);
     sup.integration_checks(&mut checks);
+    checks.push(sup.update_check_line());
     checks
 }
 

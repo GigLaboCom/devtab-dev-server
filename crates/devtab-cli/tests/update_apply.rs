@@ -2,7 +2,7 @@
 //! folder's `bin` (a stand-in `devtabd` beside it), version 0.2.0 prepared and handed over, a stand-in service manager on
 //! `PATH` that records what it is asked, and the test's clock in a file (`DEVTAB_TEST_CLOCK`). No companion answers on
 //! `admin.sock`, so the new version never does: once the helper has restarted the service and waits, the test moves
-//! the clock past the 30 seconds, and the helper must take the update back — for real, on this machine's file system.
+//! the clock past the 120 seconds (`HEALTH_WAIT_MS`), and the helper must take the update back — for real, on this machine's file system.
 
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code
@@ -148,8 +148,9 @@ fn the_helper_takes_back_a_version_that_never_answers() {
         "#!/bin/sh\necho 'devtabd 0.1.0'\n"
     );
 
-    // Thirty seconds pass on its clock, and nothing answered.
-    devtab_companion_api::test_clock::write(&clock, "1031000").unwrap();
+    // The health wait passes on its clock, and nothing answered.
+    let after = 1_000_000 + devtab_update::install::apply::HEALTH_WAIT_MS + 1_000;
+    devtab_companion_api::test_clock::write(&clock, &after.to_string()).unwrap();
     let status = loop {
         if let Some(status) = helper.try_wait().unwrap() {
             break status;
@@ -172,7 +173,7 @@ fn the_helper_takes_back_a_version_that_never_answers() {
     assert_eq!(state.refused_versions.len(), 1);
     assert_eq!(state.refused_versions[0].version, version);
     assert_eq!(state.refused_versions[0].reason, "not-healthy");
-    assert_eq!(state.refused_versions[0].at_ms, 1_031_000);
+    assert_eq!(state.refused_versions[0].at_ms, after);
     assert!(!layout.versions().join("0.2.0").exists());
     assert!(!layout.updates().join("0.2.0").exists());
 

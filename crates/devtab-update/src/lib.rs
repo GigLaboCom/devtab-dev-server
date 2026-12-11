@@ -46,6 +46,7 @@ pub mod github;
 pub mod install;
 pub mod keys;
 pub mod service;
+pub mod settings;
 pub mod state;
 pub mod statement;
 pub mod transport;
@@ -226,6 +227,20 @@ pub enum Refusal {
     /// The client could not be made: the system's trust store could not be read, or the proxy the environment names
     /// is not an address.
     Client(String),
+}
+
+impl Refusal {
+    /// The word of the journal and of `devtab update --check --json`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Refusal::NoKeys => "no-keys",
+            Refusal::NoAddresses => "no-addresses",
+            Refusal::BadAddress(_) => "bad-address",
+            Refusal::BaseRefused(_) => "base-refused",
+            Refusal::NoBuild => "no-build",
+            Refusal::Client(_) => "client",
+        }
+    }
 }
 
 impl std::fmt::Display for Refusal {

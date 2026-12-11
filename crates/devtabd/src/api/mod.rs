@@ -456,7 +456,7 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
         journal: Mutex::new(JournalNote::default()),
         after: Mutex::new(Vec::new()),
     };
-    if refused_while_paused(&call, started) {
+    if held_back(&call, started) {
         return;
     }
     if rule.streams || rule.waits {
@@ -524,6 +524,15 @@ fn refused_by_terminal(sup: &Supervisor, conn: &Conn, scope: Scope) -> Result<()
         .with_data(json!({"position": position.as_str(), "needs": needs.as_str()})));
     }
     Ok(())
+}
+
+/// What every call goes through before its handler: the person typing or writing in the page holds an update's
+/// installation for ten quiet minutes (`crate::update::is_activity`); a write while writing is paused is refused.
+fn held_back(call: &Call, started: u64) -> bool {
+    if crate::update::is_activity(call.rule.name) {
+        call.sup.update_activity();
+    }
+    refused_while_paused(call, started)
 }
 
 /// A write while writing is paused (`allowlist::PAUSED_WRITES`): answered `paused`, with its line in the journal

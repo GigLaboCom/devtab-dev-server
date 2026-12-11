@@ -71,6 +71,10 @@ windows = { workspace = true, features = [
 windows-core.workspace = true
 # The shell of a terminal session on Windows (`terminal/shell.rs`).
 ide-terminal.workspace = true
+[dev-dependencies]
+# The update's signed releases, archives, stand-in checks and scripted transport (`tests/update.rs`).
+devtab-update = { workspace = true, features = ["test-support"] }
+
 [[test]]
 name = "server_in_process"
 harness = false

@@ -1,13 +1,15 @@
 Run by the companion itself, apart from it, when it leaves to be updated: waits until the companion
-that handed over has ended, checks the downloaded archive's sha256 again, puts the new version's bin
-folder in the place of the companion's own (the old one is kept as bin.previous), starts the
-companion again through the service manager (launchd, systemd --user, the Task Scheduler) and waits
-up to 30 seconds for the new version to answer.
+that handed over has ended, checks the downloaded archive's sha256 again, keeps a copy of the
+companion's small settings files (updates/VERSION/state-before/), puts the new version's bin folder
+in the place of the companion's own (the old one is kept as bin.previous), starts the companion
+again through the service manager (launchd, systemd --user, the Task Scheduler) and waits up to 120
+seconds for the new version to answer with its server running.
 
-When it answers, update-state.json remembers it as the highest version installed, the menu bar
-program is started again on its new file, and the copies of the "Open With" helpers are renewed, as
-`devtab init` does. When it does not, the old bin folder is put back, the companion is started
-again, and that version is not offered again automatically.
+When it does, update-state.json remembers it as the highest version installed, the menu bar program
+is started again on its new file, the copies of the "Open With" helpers are renewed, as `devtab
+init` does, and the kept copies are removed. When it does not, the old bin folder and the kept
+settings files are put back, the companion is started again, and that version is not offered again
+automatically.
 
 Only a release build that runs from the companion's own bin folder does it, and only for a version
 the companion handed over (updates/VERSION/job.json in the companion's folder); anything else is

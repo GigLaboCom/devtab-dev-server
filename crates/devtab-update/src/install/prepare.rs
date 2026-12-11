@@ -97,6 +97,13 @@ pub struct Prepared {
     pub dir: PathBuf,
 }
 
+/// A prepared version dropped (no source offers it any more): `versions/<version>/` and its download in
+/// `updates/<version>/`. What cannot be removed is left for the next tidying.
+pub fn forget(layout: &Layout, version: &crate::Version) {
+    let _ = super::unpack::remove_all(&layout.versions().join(version.to_string()));
+    let _ = super::unpack::remove_all(&layout.updates().join(version.to_string()));
+}
+
 /// The programs' suffix on `platform`.
 pub fn exe(platform: Platform) -> &'static str {
     if platform == Platform::WindowsX64 {

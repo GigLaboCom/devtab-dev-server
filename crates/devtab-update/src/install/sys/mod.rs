@@ -73,8 +73,17 @@ pub fn symlink(target: &Path, link: &Path) -> io::Result<()> {
 
 /// Starts `program` with `args` apart from this process, so that it outlives it and the service manager's end of it.
 /// Returns once it is started.
-pub fn launch_detached(program: &Path, args: &[String]) -> io::Result<()> {
-    imp::launch_detached(program, args)
+pub fn launch_detached(
+    program: &Path,
+    args: &[String],
+    env: Option<&[(std::ffi::OsString, std::ffi::OsString)]>,
+) -> io::Result<()> {
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    if let Some(env) = env {
+        command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+    }
+    imp::launch_detached(command)
 }
 
 /// The team whose signature the running program carries: [`Team::Of`] on macOS when it is signed by a Developer ID

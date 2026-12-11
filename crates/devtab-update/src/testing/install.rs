@@ -368,6 +368,8 @@ pub enum Behaviour {
     Healthy,
     /// The new version never answers; the old one does once it is back in `bin`.
     NewNeverAnswers,
+    /// The new version answers, but its server never runs (it would end soon after).
+    NewServerNeverRuns,
     /// The service manager refuses to restart.
     RestartFails,
 }
@@ -380,6 +382,8 @@ pub struct World<'a> {
     pub new_version: String,
     answering: RefCell<Option<Answer>>,
     pub calls: RefCell<Vec<String>>,
+    /// The new version rewrites `config.toml` when it starts, as a new format would.
+    rewrites: bool,
 }
 
 impl<'a> World<'a> {
@@ -391,9 +395,18 @@ impl<'a> World<'a> {
             answering: RefCell::new(Some(Answer {
                 version: old.to_owned(),
                 pid,
+                server_running: true,
             })),
             calls: RefCell::new(Vec::new()),
+            rewrites: false,
         }
+    }
+
+    /// The new version rewrites `config.toml` when it starts.
+    #[must_use]
+    pub fn rewriting(mut self) -> World<'a> {
+        self.rewrites = true;
+        self
     }
 
     /// The supervisor that handed over has ended (as it does right after handing over).
@@ -411,11 +424,16 @@ impl Service for World<'_> {
             return Err("the service manager said no".to_owned());
         }
         let running = self.home.working();
+        if self.rewrites && running.as_deref() == Some(self.new_version.as_str()) {
+            std::fs::write(self.home.layout.config(), "version = 2\n").unwrap();
+        }
         let answers = match (&running, self.behaviour) {
             (Some(v), Behaviour::NewNeverAnswers) if *v == self.new_version => None,
             (Some(v), _) => Some(Answer {
                 version: v.clone(),
                 pid: 9000 + u32::try_from(self.calls.borrow().len()).unwrap(),
+                server_running: !(self.behaviour == Behaviour::NewServerNeverRuns
+                    && *v == self.new_version),
             }),
             (None, _) => None,
         };

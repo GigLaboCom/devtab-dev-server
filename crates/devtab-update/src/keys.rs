@@ -121,6 +121,9 @@ impl PublicKey {
     }
 }
 
+/// The variable of a debug build's test key ([`Keyring::chosen`]).
+pub const TEST_KEY_VARIABLE: &str = "DEVTAB_UPDATE_TEST_KEY";
+
 /// The keys a signature may be by. Nothing else is ever trusted, and an id not here is refused: there is no "first
 /// key" to fall back to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -136,6 +139,20 @@ impl Keyring {
             // The test below keeps a key that does not match its id from shipping; such a key is not trusted even so.
             (Some(key.id()) == KeyId::parse(id)).then_some(key)
         }))
+    }
+
+    /// The keys this program trusts: the compiled ones; in a debug build, the one public key `test_key` names
+    /// instead (`DEVTAB_UPDATE_TEST_KEY`, 64 hex), for the tests that run the real programs against a loopback
+    /// stand-in signed by a key made for the run. A release build never reads it.
+    pub fn chosen(test_key: Option<&str>) -> Keyring {
+        Keyring::chosen_in(test_key, cfg!(debug_assertions))
+    }
+
+    pub(crate) fn chosen_in(test_key: Option<&str>, debug: bool) -> Keyring {
+        match test_key.map(str::trim).and_then(PublicKey::from_hex) {
+            Some(key) if debug => Keyring::of([key]),
+            _ => Keyring::compiled(),
+        }
     }
 
     /// Exactly these keys.
@@ -277,5 +294,21 @@ mod tests {
         assert_eq!(KeyId::parse("0011223344556677aa"), None);
         assert_eq!(KeyId::parse("001122334455667G"), None);
         assert_eq!(KeyId::parse("00112233445566AA"), None);
+    }
+
+    /// A debug build may trust a key made for a test run instead of its own; a release build never does.
+    #[test]
+    fn only_a_debug_build_takes_a_test_key() {
+        let signer = Signer::new();
+        let hex = crate::hex(signer.public().raw());
+        let debug = Keyring::chosen_in(Some(&hex), true);
+        assert_eq!(debug.len(), 1);
+        assert!(debug.get(signer.id()).is_some());
+        assert_eq!(Keyring::chosen_in(Some(&hex), false), Keyring::compiled());
+        assert_eq!(
+            Keyring::chosen_in(Some("not a key"), true),
+            Keyring::compiled()
+        );
+        assert_eq!(Keyring::chosen_in(None, true), Keyring::compiled());
     }
 }

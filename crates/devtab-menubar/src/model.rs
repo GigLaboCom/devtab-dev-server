@@ -307,6 +307,7 @@ mod tests {
             problems: 0,
             notices: Vec::new(),
             terminal: None,
+            update: None,
         }
     }
 

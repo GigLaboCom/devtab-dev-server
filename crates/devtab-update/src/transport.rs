@@ -98,6 +98,25 @@ pub struct Proxy {
     pub no_proxy: Option<String>,
 }
 
+impl Proxy {
+    /// The proxy an environment's variables name: `HTTPS_PROXY` or `ALL_PROXY`, and `NO_PROXY`, in either case;
+    /// none when neither is set. The caller hands the environment snapshot `devtab env capture` keeps, never the
+    /// process's own.
+    pub fn from_vars(vars: Option<&std::collections::BTreeMap<String, String>>) -> Option<Proxy> {
+        let get = |names: &[&str]| {
+            names.iter().find_map(|name| {
+                vars.and_then(|v| v.get(*name))
+                    .filter(|v| !v.trim().is_empty())
+                    .cloned()
+            })
+        };
+        get(&["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]).map(|url| Proxy {
+            url,
+            no_proxy: get(&["NO_PROXY", "no_proxy"]),
+        })
+    }
+}
+
 /// The network's settings, as data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Network {
