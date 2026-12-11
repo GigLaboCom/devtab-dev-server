@@ -34,6 +34,8 @@ pub struct Stand {
     pub told: Mutex<Vec<String>>,
     pub left: Mutex<Vec<u8>>,
     pub free: std::sync::atomic::AtomicU64,
+    /// The helper cannot be started.
+    pub helper_fails: AtomicBool,
 }
 
 impl Stand {
@@ -49,6 +51,7 @@ impl Stand {
             told: Mutex::new(Vec::new()),
             left: Mutex::new(Vec::new()),
             free: std::sync::atomic::AtomicU64::new(u64::MAX),
+            helper_fails: AtomicBool::new(false),
         })
     }
 
@@ -165,6 +168,11 @@ impl UpdateSystem for Stand {
         offer: &Offer,
         _from: &Version,
     ) -> Result<u8, HandOverError> {
+        if self.helper_fails.load(Ordering::SeqCst) {
+            return Err(HandOverError::Helper(std::io::Error::other(
+                "the helper did not start",
+            )));
+        }
         self.handed.lock().unwrap().push(offer.version.clone());
         Ok(75)
     }

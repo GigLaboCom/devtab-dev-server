@@ -12467,6 +12467,21 @@ mod update {
             "no-service-manager"
         );
         assert!(stand.handed().is_empty());
+
+        // Ready, and then this installation no longer installs itself (its folder became read-only, say).
+        let (h, stand) = harness("update-page-never-later", &["0.2.0"], Some("notify"));
+        ready(&h);
+        *stand.never.lock().unwrap() = Some(devtab_update::install::NeverInstalls::NotWritable);
+        assert_eq!(reason(&h, json!({}))["reason"], "never");
+        assert!(stand.handed().is_empty());
+
+        // The helper cannot be started: nothing handed over, the companion stays, and the page may ask again.
+        let (h, stand) = harness("update-page-failed", &["0.2.0"], Some("notify"));
+        ready(&h);
+        stand.helper_fails.store(true, Ordering::SeqCst);
+        assert_eq!(reason(&h, json!({}))["reason"], "failed");
+        assert!(stand.handed().is_empty() && stand.left().is_empty());
+        assert_eq!(UpdateState::read(&h.sup.layout.root).unwrap().handed, None);
     }
 
     /// The restart into the ready version: every page hears `companion.restarting` before the answer, the
