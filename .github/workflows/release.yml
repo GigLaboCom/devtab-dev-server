@@ -245,9 +245,9 @@ jobs:
         run: |
           ext=tar.gz; [[ $OS == windows ]] && ext=zip
           ls -l "dist/devtab-${TAG#v}-$OS-$ARCH.$ext"
-      # THE UPDATE GATE goes here, a step added together with `devtab update --check`, which does not exist yet: the
-      # build's `devtab`, asked against a loopback stand-in that serves a manifest and a GitHub release signed by a key
-      # made for the run, finds the newer version in both orders of the sources (exit 1), or the build fails.
+      # THE UPDATE GATE: none in the release build, by decision. What stands for it: the job `publish-update` reads back
+      # what a companion will read from both sources and verifies it with the committed public key; and a live update
+      # of an installed companion, made by hand.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: devtab-${{ matrix.os }}-${{ matrix.arch }}
