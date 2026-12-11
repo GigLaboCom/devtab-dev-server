@@ -357,6 +357,8 @@ fn contract_vectors_of_every_method() {
     let home = layout.home.clone();
     let sup = Supervisor::new(layout, config, server, clock, None);
     sup.set_browser_system(Arc::new(common::NoBrowser(home)));
+    // The page of the vectors is of no browser's store.
+    sup.set_store_ids(&[]);
     // The companion's own git: away from the machine's configuration, a test identity and fixed dates (the commit
     // ids in the vectors do not change from run to run).
     let gitconfig = dir.path().join("test.gitconfig");

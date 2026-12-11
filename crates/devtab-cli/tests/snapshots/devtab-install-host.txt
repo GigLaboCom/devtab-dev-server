@@ -3,8 +3,12 @@ Chrome, Chrome Beta, Chrome Canary, Chromium, Brave, Microsoft Edge), so that th
 reach the relay devtab-host. The manifest names the relay's path and the extension ids allowed to
 connect; nothing else can connect.
 
+Without an id it allows the extension from the browsers' stores, by the ids this version knows there
+(a version that knows none asks for one). A development id allowed before stays allowed.
+
 An unpacked (development) extension has no fixed id unless its manifest has a key: give the id shown
-on chrome://extensions with --dev --extension-id. The id is checked: 32 letters a to p.
+on chrome://extensions with --dev --extension-id. It is allowed beside the stores', in place of the
+development id given before. The id is checked: 32 letters a to p.
 
 What changes on this machine:
   <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser found
@@ -40,6 +44,9 @@ Options:
           Print help (see a summary with '-h')
 
 Examples:
+  Register the extension from the browser's store in every browser found:
+  $ devtab install-host
+
   Register the development extension in every browser found:
   $ devtab install-host --dev --extension-id abcdefghijklmnopabcdefghijklmnop
 

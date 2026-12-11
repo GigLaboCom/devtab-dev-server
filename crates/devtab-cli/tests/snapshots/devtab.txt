@@ -113,7 +113,7 @@ Options:
           Print version
 
 Examples:
-  $ devtab init --extension-id abcdefghijklmnopabcdefghijklmnop
+  $ devtab init
   $ cd ~/code/app && devtab add
   $ devtab trust ~/work --name Work
 

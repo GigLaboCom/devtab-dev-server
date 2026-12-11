@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- New: `devtab init` and `devtab install-host` register the browsers for the extension from their stores without
+  `--extension-id`, and `devtab open`, the file manager's Open With and the menu bar find it. Run `devtab init` once
+  after updating. A development id given before stays allowed beside it, and `devtab install-host --dev --extension-id`
+  adds one beside it.
+- New: `devtab doctor` says when the browsers are registered only for a development extension and the extension from
+  the store could not connect.
+
 ## 0.1.1
 
 Installing on Linux and Windows, the tray icon, and the terminal's links. Windows is a preview.

@@ -142,6 +142,9 @@ cd ~/code/your-project && devtab add            # read-only; `devtab add --write
 devtab trust ~/work --name Work                 # optional: projects added in ~/work are writable
 ```
 
+`--extension-id` is for the extension you build yourself; with the one from a browser's store `devtab init` is enough,
+once the companion's version knows its id there (`STORE_EXTENSION_IDS` in `crates/devtab-companion-api/src/lib.rs`).
+
 `devtab init` registers the launchd agent (Linux: the systemd user unit) and the browser host, captures the environment for git hooks from your
 login shell and offers to trust a folder; `devtab help init` says exactly what it writes.
 Remove everything with `packaging/uninstall-dev.sh` (add `--purge` to remove the state too). The guide:

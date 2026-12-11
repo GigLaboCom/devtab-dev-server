@@ -766,6 +766,89 @@ fn doctor_says_whether_the_browser_the_profile_and_the_extension_are_there() {
     assert!(h.browser.launches().is_empty());
 }
 
+/// The ids of the extension in two browsers' stores (no extension has them).
+const STORE: &str = "cccccccccccccccccccccccccccccccc";
+const EDGE_STORE: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const STORE_EXT: &str = "chrome-extension://cccccccccccccccccccccccccccccccc/";
+
+#[test]
+fn the_extension_of_a_store_is_found_for_the_page_and_for_a_file() {
+    // As a person has it: the host registered for the stores' ids, no development extension.
+    let h = harness("browser-store");
+    h.sup.set_store_ids(&[STORE, EDGE_STORE]);
+    std::fs::write(
+        h.sup.layout.host_config(),
+        format!(
+            "allowed_origins = [\"{STORE_EXT}\", \"chrome-extension://{EDGE_STORE}/\"]\nmanifests = []\n"
+        ),
+    )
+    .unwrap();
+    let exe = chrome(&h);
+    let dir = profile(&h, chrome_data(), "Default", None);
+    std::fs::create_dir_all(dir.join("Extensions").join(STORE)).unwrap();
+    let started = |nth: usize| {
+        let (program, args, _) = h.browser.launches()[nth].clone();
+        assert_eq!(program, exe);
+        assert_eq!(args[0], "--profile-directory=Default");
+        args[1].clone()
+    };
+    // The menu bar's Open DevTab.Dev.
+    ok(h.admin_no_tty(AdminRequest::BrowserOpen, None));
+    let page = format!("{STORE_EXT}src/app/index.html");
+    assert_eq!(started(0), page);
+    // `devtab open` and Finder's Open With: the same opening; only a page of that extension may claim it.
+    claims_on_launch(&h, STORE_EXT, hello(None));
+    let answer = open(&h, &note(&h, "a.md"));
+    assert_eq!(answer["browser"]["outcome"], json!("claimed"), "{answer}");
+    assert!(
+        started(1).starts_with(&format!("{page}#/projects/open/")),
+        "{}",
+        started(1)
+    );
+    // A connected page of it takes the next one.
+    let connected = h.page(5, Some(STORE_EXT));
+    connected.focused(true, 10);
+    assert_eq!(open(&h, &note(&h, "b.md"))["delivered"], json!(true));
+    assert!(connected.open_requested().is_some());
+    assert_eq!(h.browser.launches().len(), 2);
+}
+
+#[test]
+fn a_store_id_and_a_development_id_are_found_side_by_side() {
+    let h = harness("browser-store-and-dev");
+    std::fs::write(
+        h.sup.layout.host_config(),
+        format!("allowed_origins = [\"{STORE_EXT}\", \"{EXT}\"]\nmanifests = []\n"),
+    )
+    .unwrap();
+    h.sup.set_store_ids(&[STORE]);
+    // Each once, the store's first, though host.toml names both.
+    assert_eq!(h.sup.expected_origins(), [STORE_EXT, EXT]);
+    for (n, origin) in [(5, STORE_EXT), (6, EXT)] {
+        let page = h.page(n, Some(origin));
+        page.focused(true, n);
+        assert_eq!(open(&h, &note(&h, "a.md"))["delivered"], json!(true));
+        assert!(page.open_requested().is_some(), "{origin}");
+    }
+    // `devtab browser set --extension` still chooses one of them.
+    for (extension, origin) in [
+        (ExtensionChannel::Store, STORE_EXT),
+        (ExtensionChannel::Dev, EXT),
+    ] {
+        ok(h.admin_no_tty(
+            AdminRequest::BrowserSet {
+                kind: None,
+                path: None,
+                profile: None,
+                extension: Some(extension),
+                reset: false,
+            },
+            None,
+        ));
+        assert_eq!(h.sup.expected_origins(), [origin]);
+    }
+}
+
 #[test]
 fn a_page_of_the_extension_set_takes_the_opening_before_any_start() {
     let h = harness("browser-connected");

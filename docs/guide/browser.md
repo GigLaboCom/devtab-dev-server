@@ -9,10 +9,11 @@ Supported: Google Chrome, Microsoft Edge, Brave, Vivaldi and Chromium. Arc is no
 
 ## Which extension
 
-The extension has no store id yet. Until it has, the companion looks for the development extension whose id you gave
-`devtab init --extension-id` (`devtab install-host --dev` allowed it), and only a development build of the companion
-does so — the development install is one. A companion that knows no extension id starts no browser and says "No
-extension id is known, so no browser was started: …".
+The extension from a browser's store, by the ids the companion's version knows there; and beside it the development
+extension whose id you gave `devtab init --extension-id` (`devtab install-host --dev` allowed it), which only a
+development build of the companion looks for — the development install is one. `devtab browser set --extension`
+chooses one of the two. A companion that knows no extension id starts no browser and says "No extension id is known, so
+no browser was started: …".
 
 ## Which profile
 

@@ -8,7 +8,9 @@ devtab\-install\-host \- Register the companion with the browsers (Native Messag
 .SH DESCRIPTION
 Writes the Native Messaging host manifest dev.devtab.companion.json into each browser found (Google Chrome, Chrome Beta, Chrome Canary, Chromium, Brave, Microsoft Edge), so that the extension can reach the relay devtab\-host. The manifest names the relay\*(Aqs path and the extension ids allowed to connect; nothing else can connect.
 .PP
-An unpacked (development) extension has no fixed id unless its manifest has a key: give the id shown on chrome://extensions with \-\-dev \-\-extension\-id. The id is checked: 32 letters a to p.
+Without an id it allows the extension from the browsers\*(Aq stores, by the ids this version knows there (a version that knows none asks for one). A development id allowed before stays allowed.
+.PP
+An unpacked (development) extension has no fixed id unless its manifest has a key: give the id shown on chrome://extensions with \-\-dev \-\-extension\-id. It is allowed beside the stores\*(Aq, in place of the development id given before. The id is checked: 32 letters a to p.
 .PP
 What changes on this machine:
   <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser found
@@ -38,6 +40,9 @@ Print what would be written, and change nothing
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .SH EXTRA
 Examples:
+  Register the extension from the browser\*(Aqs store in every browser found:
+  $ devtab install\-host
+
   Register the development extension in every browser found:
   $ devtab install\-host \-\-dev \-\-extension\-id abcdefghijklmnopabcdefghijklmnop
 

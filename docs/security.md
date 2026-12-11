@@ -581,7 +581,7 @@ asks) — so a link is **only a request**: its power is bounded by the superviso
 
 ## Starting the browser
 
-When an opening finds no connected page of the extension the settings name (`[browser] extension`: the store's, or
+When an opening finds no connected page of the extension the settings name (`[browser] extension`: the stores', and
 in a development build the development ids `devtab install-host --dev` allowed; when no id is known, any page the
 relay named, as before), the supervisor starts the browser on the extension's page, unless `[integration] when_closed
 = "notify"` (then it only tells the person). Neither the browser nor the profile can be chosen by a page: they are the

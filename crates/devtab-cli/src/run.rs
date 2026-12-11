@@ -1683,7 +1683,11 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
         out.push(check(
             "warn",
             "browser host",
-            "not registered: run `devtab install-host --dev --extension-id <id>`".into(),
+            if devtab_companion_api::store::ids().is_empty() {
+                "not registered: run `devtab install-host --dev --extension-id <id>`".into()
+            } else {
+                "not registered: run `devtab install-host`".into()
+            },
         ));
     }
     for path in &host.manifests {
@@ -1708,13 +1712,36 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
     }
     out.extend(crate::log::doctor_checks(layout, verbose));
     out.extend(menu_bar_checks(layout));
-    // S18: the extension has no store id yet, so every allowed id is a development id; a released companion
-    // allows only the store's.
-    if !host.allowed_origins.is_empty() {
-        out.push(check(
-            "warn",
+    out.extend(allowed_id_checks(&host));
+    out
+}
+
+/// `devtab doctor`'s lines of the extension ids the browser host allows.
+fn allowed_id_checks(host: &HostConfig) -> Vec<Check> {
+    let warn = |name: &str, detail: &str| Check {
+        level: "warn".into(),
+        name: name.into(),
+        detail: detail.into(),
+    };
+    let mut out = Vec::new();
+    // The browsers were registered by a companion that did not know the extension's store id yet.
+    let store = devtab_companion_api::store::ids();
+    let known = devtab_companion_api::store::origins_to_allow(&store, None, &[]);
+    if !host.manifests.is_empty() && known.iter().any(|o| !host.allowed_origins.contains(o)) {
+        out.push(warn(
+            "browser host",
+            "does not let the extension from the browser's store connect: run `devtab init`",
+        ));
+    }
+    // Every other allowed id is a development id (S18).
+    if host
+        .allowed_origins
+        .iter()
+        .any(|o| !devtab_companion_api::store::is_store_origin(&store, o))
+    {
+        out.push(warn(
             "development extension id",
-            "allowed in the browser host: fine for development only".into(),
+            "allowed in the browser host: fine for development only",
         ));
     }
     out
@@ -2355,11 +2382,13 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         }
     }
     println!("3. Browser host");
-    match origin {
-        Some(origin) => register_host(layout, &[origin], &[], a.dry_run, false)?,
-        None => println!(
+    let origins = origins_to_allow(layout, origin.as_deref());
+    if origins.is_empty() {
+        println!(
             "   skipped: run `devtab install-host --dev --extension-id <id>` (the id is on chrome://extensions)"
-        ),
+        );
+    } else {
+        register_host(layout, &origins, &[], a.dry_run, false)?;
     }
     init_environment_and_questions(layout, a);
     println!("7. State");
@@ -2606,6 +2635,16 @@ pub(crate) fn indent(text: &str) -> String {
         .join("\n")
 }
 
+/// The origins `init` and `install-host` allow: the extension's in the browsers' stores and the development one, `given`
+/// now or allowed before. Empty when none is known: there is nothing to register.
+fn origins_to_allow(layout: &Layout, given: Option<&str>) -> Vec<String> {
+    devtab_companion_api::store::origins_to_allow(
+        &devtab_companion_api::store::ids(),
+        given,
+        &read_host_config(layout).allowed_origins,
+    )
+}
+
 #[cfg(windows)]
 fn register_host(
     layout: &Layout,
@@ -2729,21 +2768,26 @@ fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
     let dev = a.dev;
     #[cfg(not(feature = "dev"))]
     let dev = false;
-    let origins = match (&a.extension_id, dev) {
-        (Some(id), true) => vec![origin_for(id).map_err(|m| fail(EXIT_USAGE, m))?],
-        (Some(_), false) => {
+    let store = devtab_companion_api::store::ids();
+    let given = match (&a.extension_id, dev) {
+        (Some(id), _) if dev || store.contains(id) => {
+            Some(origin_for(id).map_err(|m| fail(EXIT_USAGE, m))?)
+        }
+        (Some(_), _) => {
             return Err(fail(
                 EXIT_USAGE,
                 "an extension id is a development id: add --dev",
             ));
         }
-        (None, _) => {
+        (None, _) if store.is_empty() => {
             return Err(fail(
                 EXIT_USAGE,
                 "the extension's store id does not exist yet: use --dev --extension-id <id> with the development build",
             ));
         }
+        (None, _) => None,
     };
+    let origins = origins_to_allow(layout, given.as_deref());
     register_host(layout, &origins, &a.browser_dir, a.dry_run, true)
 }
 

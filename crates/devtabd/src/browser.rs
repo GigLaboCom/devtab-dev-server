@@ -30,7 +30,7 @@ use devtab_companion_api::admin::{
     DetectedBrowser, DetectedProfile, ExtensionChannel, IntegrateShown, WhenClosed,
 };
 use devtab_companion_api::layout::{HostConfig, extension_origin, valid_extension_id};
-use devtab_companion_api::{EXTENSION_PAGE, OPEN_ROUTE, SCRATCH_ROUTE, STORE_EXTENSION_IDS};
+use devtab_companion_api::{EXTENSION_PAGE, OPEN_ROUTE, SCRATCH_ROUTE};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -824,19 +824,19 @@ pub fn resolve(l: &Lookup) -> Resolved {
     out
 }
 
-/// Which extension ids an opening may start, by the setting: the store's; `dev`, the development ids; unset, the
-/// store's and in a development build also the development ids.
+/// Which extension ids an opening may start, by the setting: the stores' (`store_ids`); `dev`, the development ids;
+/// unset, the stores' and in a development build also the development ids.
 pub fn extension_ids(
     setting: Option<ExtensionChannel>,
     dev_build: bool,
+    store_ids: &[String],
     dev_ids: &[String],
 ) -> Result<Vec<String>, Problem> {
-    let store = || STORE_EXTENSION_IDS.iter().map(|s| (*s).to_owned());
     let ids: Vec<String> = match setting {
         Some(ExtensionChannel::Dev) if !dev_build => return Err(Problem::DevInRelease),
         Some(ExtensionChannel::Dev) => dev_ids.to_vec(),
-        None if dev_build => store().chain(dev_ids.iter().cloned()).collect(),
-        Some(ExtensionChannel::Store) | None => store().collect(),
+        None if dev_build => [store_ids, dev_ids].concat(),
+        Some(ExtensionChannel::Store) | None => store_ids.to_vec(),
     };
     if ids.is_empty() {
         Err(Problem::NoExtensionId)
@@ -845,8 +845,8 @@ pub fn extension_ids(
     }
 }
 
-/// The development ids: the origins `devtab install-host --dev` allowed in `host.toml`.
-fn dev_ids(layout: &devtab_companion_api::layout::Layout) -> Vec<String> {
+/// The development ids: the origins `devtab install-host --dev` allowed in `host.toml` (the stores' stand there too).
+fn dev_ids(layout: &devtab_companion_api::layout::Layout, store_ids: &[String]) -> Vec<String> {
     std::fs::read_to_string(layout.host_config())
         .ok()
         .and_then(|t| toml::from_str::<HostConfig>(&t).ok())
@@ -856,7 +856,7 @@ fn dev_ids(layout: &devtab_companion_api::layout::Layout) -> Vec<String> {
             o.strip_prefix("chrome-extension://")
                 .and_then(|r| r.strip_suffix('/'))
         })
-        .filter(|id| valid_extension_id(id))
+        .filter(|id| valid_extension_id(id) && !store_ids.iter().any(|s| s == id))
         .map(str::to_owned)
         .collect()
 }
@@ -1030,10 +1030,16 @@ impl Supervisor {
         lock(&self.browser_system).clone()
     }
 
+    /// Replaces the ids of the extension in the browsers' stores (tests: ids of their own, or none).
+    pub fn set_store_ids(&self, ids: &[&str]) {
+        *lock(&self.store_ids) = ids.iter().map(|id| (*id).to_owned()).collect();
+    }
+
     /// The extension ids an opening may start, by `[browser] extension`.
     pub fn expected_ids(&self) -> Result<Vec<String>, Problem> {
         let setting = lock(&self.config).browser.extension;
-        extension_ids(setting, dev_build(), &dev_ids(&self.layout))
+        let store = lock(&self.store_ids).clone();
+        extension_ids(setting, dev_build(), &store, &dev_ids(&self.layout, &store))
     }
 
     /// Their origins (none when none is known: then any page the relay named may take an opening, as before).
@@ -1676,27 +1682,43 @@ mod tests {
 
     #[test]
     fn which_extension_ids_by_the_setting_and_the_build() {
+        use ExtensionChannel::{Dev, Store};
         let dev = vec![ID.to_owned()];
-        assert_eq!(extension_ids(None, true, &dev), Ok(dev.clone()));
-        assert_eq!(
-            extension_ids(Some(ExtensionChannel::Dev), true, &dev),
-            Ok(dev.clone())
-        );
+        assert_eq!(extension_ids(None, true, &[], &dev), Ok(dev.clone()));
+        assert_eq!(extension_ids(Some(Dev), true, &[], &dev), Ok(dev.clone()));
         // A released companion never takes the development extension, whatever config.toml says.
         assert_eq!(
-            extension_ids(Some(ExtensionChannel::Dev), false, &dev),
+            extension_ids(Some(Dev), false, &[], &dev),
             Err(Problem::DevInRelease)
         );
-        // No store id exists yet.
+        // Without a store id.
+        for (setting, dev_build, dev) in [
+            (None, false, &dev[..]),
+            (Some(Store), true, &dev[..]),
+            (None, true, &[]),
+        ] {
+            assert_eq!(
+                extension_ids(setting, dev_build, &[], dev),
+                Err(Problem::NoExtensionId)
+            );
+        }
+        // With the ids of two stores: theirs first, then the development one.
+        let store = vec!["c".repeat(32), "e".repeat(32)];
+        let all = [&store[..], &dev[..]].concat();
+        assert_eq!(extension_ids(None, true, &store, &dev), Ok(all));
+        assert_eq!(extension_ids(None, false, &store, &dev), Ok(store.clone()));
+        assert_eq!(extension_ids(None, false, &store, &[]), Ok(store.clone()));
+        for dev_build in [false, true] {
+            assert_eq!(
+                extension_ids(Some(Store), dev_build, &store, &dev),
+                Ok(store.clone())
+            );
+        }
+        assert_eq!(extension_ids(Some(Dev), true, &store, &dev), Ok(dev));
         assert_eq!(
-            extension_ids(None, false, &dev),
+            extension_ids(Some(Dev), true, &store, &[]),
             Err(Problem::NoExtensionId)
         );
-        assert_eq!(
-            extension_ids(Some(ExtensionChannel::Store), true, &dev),
-            Err(Problem::NoExtensionId)
-        );
-        assert_eq!(extension_ids(None, true, &[]), Err(Problem::NoExtensionId));
     }
 
     #[test]

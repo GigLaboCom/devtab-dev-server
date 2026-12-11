@@ -1665,9 +1665,9 @@ fn open_files_section(s: &mut String) {
          origin of each connection to the companion; a connection without one is given nothing). The companion sends `open.requested {token}` to the connected \
          page that reported the latest focus with `page.activity` (a visible page before a hidden one); a page that \
          never sent `page.activity` gets no `open.requested`, so pages older than open files are left alone. A page \
-         that connects later asks `openFile.pending`. When the settings name the extension (`[browser] extension`; \
-         in this version only a development build knows an id: the development ids `devtab install-host --dev` \
-         allowed), only its pages are told.\n\n\
+         that connects later asks `openFile.pending`. When the companion knows the extension's id (`[browser] \
+         extension`: those of the browsers' stores, and in a development build the development ids `devtab \
+         install-host --dev` allowed), only its pages are told.\n\n\
          **No page connected.** The companion starts the browser in the profile that holds the extension, on \
          `chrome-extension://<id>/src/app/index.html#/projects/open/<token>`, and binds the token to that extension; \
          the page claims it as above (`openFile.claim` with the token from its address, or `openFile.pending`). Not \

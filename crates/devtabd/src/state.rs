@@ -146,6 +146,7 @@ pub struct Supervisor {
     pub terminal_lost: crate::terminal::lost::LostSetting,
     /// Where the browser part looks and how it starts a browser and tells the person (scripted in tests).
     pub(crate) browser_system: Mutex<Arc<dyn crate::browser::BrowserSystem>>,
+    pub(crate) store_ids: Mutex<Vec<String>>,
     /// The install numbers pages named, and the profiles they were found in; the profiles pages opened in after a
     /// start.
     pub browser_memory: crate::browser::BrowserMemory,
@@ -264,6 +265,7 @@ impl Supervisor {
             terminal_listeners: Mutex::new(Vec::new()),
             terminal_turn: Mutex::new(()),
             terminal_lost,
+            store_ids: Mutex::new(devtab_companion_api::store::ids()),
             browser_system: Mutex::new(Arc::new(crate::browser::RealSystem {
                 home: layout.home.clone(),
             })),

@@ -15,8 +15,9 @@ Steps:
      are another build\*(Aqs (nothing is turned on). On macOS and Linux a companion that runs another build than the
      installed devtabd (an update replaced it) is stopped and started again, so an update needs no `devtab stop`.
   2. Puts the companion\*(Aqs icon in the menu bar (the same as `devtab menubar on`); \-\-no\-menubar skips it.
-  3. With \-\-extension\-id: registers the Native Messaging host for the extension in every browser found
-     (the same as `devtab install\-host \-\-dev \-\-extension\-id <id>`).
+  3. Registers the Native Messaging host in every browser found (the same as `devtab install\-host`):
+     for the extension from the browsers\*(Aq stores, when this version knows its id there, and with
+     \-\-extension\-id for a development one. With neither, the step is skipped.
   4. Captures the environment for git hooks from your login shell (the same as `devtab env capture`) and prints
      the PATH folders it took and the git it found.
   5. Asks whether to trust a folder of projects (for example ~/work) and its name; Enter skips. The answer goes
@@ -29,7 +30,7 @@ With \-\-yes, or without a terminal, steps 5 and 6 are skipped: nothing is asked
 What changes on this machine:
   ~/Library/LaunchAgents/dev.devtab.companion.plist   the agent (loaded into launchd with `launchctl bootstrap`)
   ~/Library/LaunchAgents/dev.devtab.menubar.plist     the menu bar program\*(Aqs agent, unless \-\-no\-menubar
-  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   with \-\-extension\-id, one per browser
+  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser, by step 3
   ~/Library/Application Support/DevTab.Dev/           the companion\*(Aqs state (created by devtabd); config.toml
                                                       gets the captured environment, and the trusted folder and
                                                       project if you answered yes
@@ -59,19 +60,19 @@ Do not put the companion\*(Aqs icon in the menu bar (`devtab menubar on` does it
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .SH EXTRA
 Examples:
+  Set up with the extension from the browser\*(Aqs store:
+  $ devtab init
+
   Set up with the development build of the extension (its id is on chrome://extensions):
   $ devtab init \-\-extension\-id abcdefghijklmnopabcdefghijklmnop
 
   Set up without questions (a script, a session without a terminal):
-  $ devtab init \-\-yes \-\-extension\-id abcdefghijklmnopabcdefghijklmnop
+  $ devtab init \-\-yes
 
   See what would be written, without writing anything:
-  $ devtab init \-\-extension\-id abcdefghijklmnopabcdefghijklmnop \-\-dry\-run
-
-  Set up the agent only; register the browser later:
-  $ devtab init
+  $ devtab init \-\-dry\-run
 
   Without the icon in the menu bar:
-  $ devtab init \-\-no\-menubar \-\-extension\-id abcdefghijklmnopabcdefghijklmnop
+  $ devtab init \-\-no\-menubar
 
 Exit codes: 0 set up; 1 a step failed (the others are reported); 2 wrong usage.
