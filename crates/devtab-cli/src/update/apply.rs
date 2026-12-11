@@ -19,17 +19,10 @@ use devtab_update::install::apply::{
 };
 use devtab_update::install::{Build, NeverInstalls, swap, sys};
 
-use crate::cli::{UpdateArgs, UpdateCommand};
 use crate::run::{EXIT_FAILED, EXIT_USAGE};
 
-/// `devtab update …`.
-pub fn run(layout: &Layout, a: &UpdateArgs) -> ExitCode {
-    match &a.command {
-        UpdateCommand::Apply(args) => apply_command(layout, &args.version),
-    }
-}
-
-fn apply_command(layout: &Layout, version: &str) -> ExitCode {
+/// `devtab update apply <version>`.
+pub(crate) fn apply_command(layout: &Layout, version: &str) -> ExitCode {
     let refuse = |why: &dyn std::fmt::Display| {
         eprintln!("devtab update apply: {why}; nothing changed");
         ExitCode::from(EXIT_USAGE)

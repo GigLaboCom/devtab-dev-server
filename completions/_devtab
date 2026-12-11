@@ -1153,6 +1153,9 @@ pwsh\:"PowerShell (pwsh, and Windows PowerShell)"))' \
 ;;
 (update)
 _arguments "${_arguments_options[@]}" : \
+'--check[Only ask whether a newer version exists and say what was found; download and install nothing (exit 0\: none, 1\: there is one, 2\: the check failed or was refused)]' \
+'--json[With --check\: print the answer as JSON]' \
+'(--check)--yes[Install without asking, even while terminal sessions run programs (they end when the companion restarts)]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 ":: :_devtab__subcmd__update_commands" \
@@ -1165,7 +1168,38 @@ _arguments "${_arguments_options[@]}" : \
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:devtab-update-command-$line[1]:"
         case $line[1] in
-            (apply)
+            (status)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(mode)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':mode -- How updates happen from now on:((auto\:"Download and check a newer version and install it when nothing is busy (the default)"
+notify\:"Download and check a newer version, tell you once, and install it when you say so"
+off\:"Ask nothing unless you run \`devtab update\` or choose "Check for Updates…""))' \
+&& ret=0
+;;
+(channel)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':channel -- Which versions are offered:((stable\:"The released versions (the default)"
+beta\:"Beta versions too, when there are any; until then the same as stable"))' \
+&& ret=0
+;;
+(source)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':source -- Which source is asked first:((auto\:"The release service first, GitHub when it does not answer (the default)"
+github\:"GitHub first, the release service when GitHub does not answer"))' \
+&& ret=0
+;;
+(apply)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
@@ -1184,7 +1218,23 @@ _arguments "${_arguments_options[@]}" : \
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:devtab-update-help-command-$line[1]:"
         case $line[1] in
-            (apply)
+            (status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(mode)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(channel)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(source)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(apply)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1676,7 +1726,23 @@ _arguments "${_arguments_options[@]}" : \
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:devtab-help-update-command-$line[1]:"
         case $line[1] in
-            (apply)
+            (status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(mode)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(channel)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(source)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(apply)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1734,7 +1800,7 @@ _devtab_commands() {
 'about:Print versions, licences, and the pinned server'\''s notices' \
 'completions:Print shell completions for devtab' \
 'shell-integration:Print the marks of prompts and commands for your shell'\''s start file (DevTab.Dev'\''s terminal)' \
-'update:The companion'\''s updates (in this version\: the step the companion runs itself)' \
+'update:Check for a new version of the companion, install it, and choose how updates happen' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab commands' commands "$@"
@@ -1985,7 +2051,7 @@ _devtab__subcmd__help_commands() {
 'about:Print versions, licences, and the pinned server'\''s notices' \
 'completions:Print shell completions for devtab' \
 'shell-integration:Print the marks of prompts and commands for your shell'\''s start file (DevTab.Dev'\''s terminal)' \
-'update:The companion'\''s updates (in this version\: the step the companion runs itself)' \
+'update:Check for a new version of the companion, install it, and choose how updates happen' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab help commands' commands "$@"
@@ -2455,6 +2521,10 @@ _devtab__subcmd__help__subcmd__untrust_commands() {
 (( $+functions[_devtab__subcmd__help__subcmd__update_commands] )) ||
 _devtab__subcmd__help__subcmd__update_commands() {
     local commands; commands=(
+'status:Print the update'\''s mode, channel and source, where each comes from, the last check and the version waiting' \
+'mode:Choose how updates happen\: auto, notify or off' \
+'channel:Choose the channel\: stable, or beta (the stable versions until a beta is published)' \
+'source:Choose which source is asked first\: auto (the release service) or github' \
 'apply:Install a version the companion downloaded and checked (run by the companion, not by you)' \
     )
     _describe -t commands 'devtab help update commands' commands "$@"
@@ -2463,6 +2533,26 @@ _devtab__subcmd__help__subcmd__update_commands() {
 _devtab__subcmd__help__subcmd__update__subcmd__apply_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help update apply commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__update__subcmd__channel_commands] )) ||
+_devtab__subcmd__help__subcmd__update__subcmd__channel_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help update channel commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__update__subcmd__mode_commands] )) ||
+_devtab__subcmd__help__subcmd__update__subcmd__mode_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help update mode commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__update__subcmd__source_commands] )) ||
+_devtab__subcmd__help__subcmd__update__subcmd__source_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help update source commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__update__subcmd__status_commands] )) ||
+_devtab__subcmd__help__subcmd__update__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help update status commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__history_commands] )) ||
 _devtab__subcmd__history_commands() {
@@ -3134,6 +3224,10 @@ _devtab__subcmd__untrust_commands() {
 (( $+functions[_devtab__subcmd__update_commands] )) ||
 _devtab__subcmd__update_commands() {
     local commands; commands=(
+'status:Print the update'\''s mode, channel and source, where each comes from, the last check and the version waiting' \
+'mode:Choose how updates happen\: auto, notify or off' \
+'channel:Choose the channel\: stable, or beta (the stable versions until a beta is published)' \
+'source:Choose which source is asked first\: auto (the release service) or github' \
 'apply:Install a version the companion downloaded and checked (run by the companion, not by you)' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
@@ -3144,9 +3238,18 @@ _devtab__subcmd__update__subcmd__apply_commands() {
     local commands; commands=()
     _describe -t commands 'devtab update apply commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__update__subcmd__channel_commands] )) ||
+_devtab__subcmd__update__subcmd__channel_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update channel commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__update__subcmd__help_commands] )) ||
 _devtab__subcmd__update__subcmd__help_commands() {
     local commands; commands=(
+'status:Print the update'\''s mode, channel and source, where each comes from, the last check and the version waiting' \
+'mode:Choose how updates happen\: auto, notify or off' \
+'channel:Choose the channel\: stable, or beta (the stable versions until a beta is published)' \
+'source:Choose which source is asked first\: auto (the release service) or github' \
 'apply:Install a version the companion downloaded and checked (run by the companion, not by you)' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
@@ -3157,10 +3260,45 @@ _devtab__subcmd__update__subcmd__help__subcmd__apply_commands() {
     local commands; commands=()
     _describe -t commands 'devtab update help apply commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__update__subcmd__help__subcmd__channel_commands] )) ||
+_devtab__subcmd__update__subcmd__help__subcmd__channel_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update help channel commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__update__subcmd__help__subcmd__help_commands] )) ||
 _devtab__subcmd__update__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'devtab update help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__help__subcmd__mode_commands] )) ||
+_devtab__subcmd__update__subcmd__help__subcmd__mode_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update help mode commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__help__subcmd__source_commands] )) ||
+_devtab__subcmd__update__subcmd__help__subcmd__source_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update help source commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__help__subcmd__status_commands] )) ||
+_devtab__subcmd__update__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update help status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__mode_commands] )) ||
+_devtab__subcmd__update__subcmd__mode_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update mode commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__source_commands] )) ||
+_devtab__subcmd__update__subcmd__source_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update source commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__status_commands] )) ||
+_devtab__subcmd__update__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update status commands' commands "$@"
 }
 
 if [ "$funcstack[1]" = "_devtab" ]; then

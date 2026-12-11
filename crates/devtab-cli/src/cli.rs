@@ -144,25 +144,101 @@ pub enum Command {
         after_long_help = h::SHELL_INTEGRATION_AFTER
     )]
     ShellIntegration(ShellIntegrationArgs),
-    // Not in the listings: in this version its one command is the companion's own step (`devtab update apply`).
-    #[command(
-        about = h::UPDATE_ABOUT,
-        long_about = h::UPDATE_LONG,
-        after_long_help = h::UPDATE_AFTER,
-        subcommand_required = true,
-        hide = true
-    )]
+    #[command(about = h::UPDATE_ABOUT, long_about = h::UPDATE_LONG, after_long_help = h::UPDATE_AFTER)]
     Update(UpdateArgs),
 }
 
 #[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct UpdateArgs {
     #[command(subcommand)]
-    pub command: UpdateCommand,
+    pub command: Option<UpdateCommand>,
+    /// Only ask whether a newer version exists and say what was found; download and install nothing (exit 0: none,
+    /// 1: there is one, 2: the check failed or was refused)
+    #[arg(long)]
+    pub check: bool,
+    /// With --check: print the answer as JSON
+    #[arg(long, requires = "check")]
+    pub json: bool,
+    /// Install without asking, even while terminal sessions run programs (they end when the companion restarts)
+    #[arg(long, conflicts_with = "check")]
+    pub yes: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum UpdateModeChoice {
+    /// Download and check a newer version and install it when nothing is busy (the default)
+    Auto,
+    /// Download and check a newer version, tell you once, and install it when you say so
+    Notify,
+    /// Ask nothing unless you run `devtab update` or choose "Check for Updates…"
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum UpdateChannelChoice {
+    /// The released versions (the default)
+    Stable,
+    /// Beta versions too, when there are any; until then the same as stable
+    Beta,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum UpdateSourceChoice {
+    /// The release service first, GitHub when it does not answer (the default)
+    Auto,
+    /// GitHub first, the release service when GitHub does not answer
+    Github,
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateModeArgs {
+    /// How updates happen from now on
+    #[arg(value_enum, value_name = "MODE")]
+    pub mode: UpdateModeChoice,
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateChannelArgs {
+    /// Which versions are offered
+    #[arg(value_enum, value_name = "CHANNEL")]
+    pub channel: UpdateChannelChoice,
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateSourceArgs {
+    /// Which source is asked first
+    #[arg(value_enum, value_name = "SOURCE")]
+    pub source: UpdateSourceChoice,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum UpdateCommand {
+    #[command(
+        about = h::UPDATE_STATUS_ABOUT,
+        long_about = h::UPDATE_STATUS_LONG,
+        after_long_help = h::UPDATE_STATUS_AFTER
+    )]
+    Status,
+    #[command(
+        about = h::UPDATE_MODE_ABOUT,
+        long_about = h::UPDATE_MODE_LONG,
+        after_long_help = h::UPDATE_MODE_AFTER
+    )]
+    Mode(UpdateModeArgs),
+    #[command(
+        about = h::UPDATE_CHANNEL_ABOUT,
+        long_about = h::UPDATE_CHANNEL_LONG,
+        after_long_help = h::UPDATE_CHANNEL_AFTER
+    )]
+    Channel(UpdateChannelArgs),
+    #[command(
+        about = h::UPDATE_SOURCE_ABOUT,
+        long_about = h::UPDATE_SOURCE_LONG,
+        after_long_help = h::UPDATE_SOURCE_AFTER
+    )]
+    Source(UpdateSourceArgs),
+    // Not in the listings: the companion's own step.
     #[command(
         about = h::UPDATE_APPLY_ABOUT,
         long_about = h::UPDATE_APPLY_LONG,

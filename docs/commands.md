@@ -86,6 +86,10 @@ Every command's help, as `devtab <command> --help` prints it.
 - [`devtab completions`](#devtab-completions)
 - [`devtab shell-integration`](#devtab-shell-integration)
 - [`devtab update`](#devtab-update)
+  - [`devtab update status`](#devtab-update-status)
+  - [`devtab update mode`](#devtab-update-mode)
+  - [`devtab update channel`](#devtab-update-channel)
+  - [`devtab update source`](#devtab-update-source)
   - [`devtab update apply`](#devtab-update-apply)
 
 ## devtab
@@ -196,6 +200,8 @@ Commands:
   completions        Print shell completions for devtab
   shell-integration  Print the marks of prompts and commands for your shell's start file
                      (DevTab.Dev's terminal)
+  update             Check for a new version of the companion, install it, and choose how updates
+                     happen
   help               Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3511,26 +3517,224 @@ Exit codes: 0.
 ## devtab update
 
 ```text
-The companion's updates. In this version it holds one command, `devtab update apply`, which the
-companion runs by itself, apart from itself, to install a version it has downloaded and checked; you
-do not run it. The commands to check for a new version and to choose how updates happen come in a
-later version.
+Once a day the companion asks the release service whether a newer version exists, and GitHub when
+the service does not answer. The request carries nothing about you, your projects or this machine;
+those services see your IP address. A version is taken only when its statement is signed by a key
+built into the companion and it is newer than this one.
 
-What changes on this machine: see `devtab help update apply`.
+  devtab update --check       ask now and say what was found (downloads nothing)
+  devtab update               ask now, download and check a newer version, and install it
+  devtab update status        the mode, channel and source and where each comes from, the last
+  check, the version waiting
+  devtab update mode auto|notify|off
+  devtab update channel stable|beta
+  devtab update source auto|github
 
-To undo: see `devtab help update apply`.
+The modes: auto (the default) downloads and checks a newer version and installs it when no terminal
+session runs a program, no git operation runs, no confirmation waits and nothing was typed or
+written in the page for ten minutes; notify downloads and checks it, tells you once, and installs it
+when you run `devtab update` or choose it in the menu bar; off asks nothing unless you do.
 
-Usage: devtab update
+Installing restarts the companion: the shells of the page's terminal sessions close, and a session
+that runs a program is closed only after you say yes (or --yes). If the new version does not answer
+with its server running within two minutes, the version before comes back and the new one is not
+installed again by itself. Only a release build installed in the companion's own folder and started
+by the service manager installs itself; any other (a development build, a package, a companion
+started by hand) only tells you what it found.
+
+What changes on this machine: `devtab update` replaces the bin folder in ~/Library/Application
+Support/DevTab.Dev/ (the one before is kept as bin.previous) and restarts the companion; `mode`,
+`channel` and `source` write [update] in config.toml there.
+
+To undo: `devtab update mode off` stops the checks by the clock; a version taken back stays refused
+(`devtab update status` lists it), and `devtab update` offers it again only when you ask.
+
+Usage: devtab update [OPTIONS]
+       devtab update <COMMAND>
+
+Commands:
+  status   Print the update's mode, channel and source, where each comes from, the last check and
+           the version waiting
+  mode     Choose how updates happen: auto, notify or off
+  channel  Choose the channel: stable, or beta (the stable versions until a beta is published)
+  source   Choose which source is asked first: auto (the release service) or github
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --check
+          Only ask whether a newer version exists and say what was found; download and install
+          nothing (exit 0: none, 1: there is one, 2: the check failed or was refused)
+
+      --json
+          With --check: print the answer as JSON
+
+      --yes
+          Install without asking, even while terminal sessions run programs (they end when the
+          companion restarts)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Is there a newer version?
+  $ devtab update --check
+
+  The same, for a script:
+  $ devtab update --check --json
+
+  Install a newer version now, even if terminal sessions run programs:
+  $ devtab update --yes
+
+  Only tell me about new versions:
+  $ devtab update mode notify
+
+Exit codes: --check: 0 nothing newer, 1 a newer version, 2 the check failed or was refused. Without
+--check: 0 installed (or nothing newer); 2 refused, not installed, or taken back.
+```
+
+### devtab update status
+
+```text
+Prints the mode, the channel and the order of the sources, each with where it comes from
+(DEVTAB_UPDATE_SOURCE in the companion's environment, config.toml, or the default); what this build
+was given (a release build or not, the release service's host, the GitHub repository, how many
+update keys); whether a proxy is used (the one `devtab env capture` keeps, when you kept HTTPS_PROXY
+with `devtab env keep`); the highest version an update installed and the versions taken back; when a
+source last answered and which; and the version waiting and what it waits for.
+
+What changes on this machine: nothing.
+
+To undo: nothing to undo.
+
+Usage: devtab update status
 
 Options:
   -h, --help
           Print help (see a summary with '-h')
 
 Examples:
-  What the companion runs when it leaves to be updated to 0.2.0:
-  $ devtab update apply 0.2.0
+  $ devtab update status
 
-Exit codes: those of `devtab update apply`.
+Exit codes: 0 printed; 4 the companion is not running.
+```
+
+### devtab update mode
+
+```text
+auto (the default): once a day the companion asks for a newer version, downloads and checks it, and
+installs it when no terminal session runs a program, no git operation runs, no confirmation waits
+and nothing was typed or written in the page for ten minutes. You get one notification after it is
+installed.
+
+notify: the same up to the installation; you get one notification per version, and it is installed
+when you run `devtab update` or choose "Update to …" in the menu bar.
+
+off: nothing is asked unless you run `devtab update` or choose "Check for Updates…". A companion
+that stays on an old version keeps the problems that newer versions fix.
+
+The extension's page cannot change this setting.
+
+What changes on this machine: [update] mode in ~/Library/Application Support/DevTab.Dev/config.toml;
+the companion follows it within a second.
+
+To undo: `devtab update mode auto`.
+
+Usage: devtab update mode <MODE>
+
+Arguments:
+  <MODE>
+          How updates happen from now on
+
+          Possible values:
+          - auto:   Download and check a newer version and install it when nothing is busy (the
+            default)
+          - notify: Download and check a newer version, tell you once, and install it when you say
+            so
+          - off:    Ask nothing unless you run `devtab update` or choose "Check for Updates…"
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Only tell me about new versions:
+  $ devtab update mode notify
+
+  Back to the default:
+  $ devtab update mode auto
+
+Exit codes: 0 set; 1 config.toml could not be written; 2 not a mode; 4 the companion is not running.
+```
+
+### devtab update channel
+
+```text
+stable (the default) offers the released versions. beta will offer beta versions as well; no beta is
+published yet, so until there is one it offers exactly what stable offers, and `devtab update
+status` says so.
+
+What changes on this machine: [update] channel in ~/Library/Application
+Support/DevTab.Dev/config.toml.
+
+To undo: `devtab update channel stable`.
+
+Usage: devtab update channel <CHANNEL>
+
+Arguments:
+  <CHANNEL>
+          Which versions are offered
+
+          Possible values:
+          - stable: The released versions (the default)
+          - beta:   Beta versions too, when there are any; until then the same as stable
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab update channel stable
+
+Exit codes: 0 set; 1 config.toml could not be written; 2 not a channel; 4 the companion is not
+running.
+```
+
+### devtab update source
+
+```text
+auto (the default) asks the release service first, and GitHub Releases when the service does not
+answer; github asks GitHub first, and the service when GitHub does not answer. Both serve the same
+signed statements, and a version from either is checked the same way.
+
+DEVTAB_UPDATE_SOURCE=auto|github in the companion's own environment takes the place of this setting.
+The companion is started by the service manager and does not see your shell's variables, so this
+command is the way to make the choice last.
+
+What changes on this machine: [update] source in ~/Library/Application
+Support/DevTab.Dev/config.toml.
+
+To undo: `devtab update source auto`.
+
+Usage: devtab update source <SOURCE>
+
+Arguments:
+  <SOURCE>
+          Which source is asked first
+
+          Possible values:
+          - auto:   The release service first, GitHub when it does not answer (the default)
+          - github: GitHub first, the release service when GitHub does not answer
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Ask GitHub first:
+  $ devtab update source github
+
+Exit codes: 0 set; 1 config.toml could not be written; 2 not a source; 4 the companion is not
+running.
 ```
 
 ### devtab update apply

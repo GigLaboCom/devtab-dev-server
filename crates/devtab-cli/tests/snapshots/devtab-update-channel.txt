@@ -1,0 +1,28 @@
+stable (the default) offers the released versions. beta will offer beta versions as well; no beta is
+published yet, so until there is one it offers exactly what stable offers, and `devtab update
+status` says so.
+
+What changes on this machine: [update] channel in ~/Library/Application
+Support/DevTab.Dev/config.toml.
+
+To undo: `devtab update channel stable`.
+
+Usage: devtab update channel <CHANNEL>
+
+Arguments:
+  <CHANNEL>
+          Which versions are offered
+
+          Possible values:
+          - stable: The released versions (the default)
+          - beta:   Beta versions too, when there are any; until then the same as stable
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab update channel stable
+
+Exit codes: 0 set; 1 config.toml could not be written; 2 not a channel; 4 the companion is not
+running.

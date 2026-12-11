@@ -1,0 +1,21 @@
+Prints the mode, the channel and the order of the sources, each with where it comes from
+(DEVTAB_UPDATE_SOURCE in the companion's environment, config.toml, or the default); what this build
+was given (a release build or not, the release service's host, the GitHub repository, how many
+update keys); whether a proxy is used (the one `devtab env capture` keeps, when you kept HTTPS_PROXY
+with `devtab env keep`); the highest version an update installed and the versions taken back; when a
+source last answered and which; and the version waiting and what it waits for.
+
+What changes on this machine: nothing.
+
+To undo: nothing to undo.
+
+Usage: devtab update status
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab update status
+
+Exit codes: 0 printed; 4 the companion is not running.

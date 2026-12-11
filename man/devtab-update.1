@@ -2,26 +2,67 @@
 .el .ds Aq '
 .TH devtab-update 1  "devtab-update " 
 .SH NAME
-devtab\-update \- The companion\*(Aqs updates (in this version: the step the companion runs itself)
+devtab\-update \- Check for a new version of the companion, install it, and choose how updates happen
 .SH SYNOPSIS
-\fBdevtab update\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+\fBdevtab update\fR [\fB\-\-check\fR] [\fB\-\-json\fR] [\fB\-\-yes\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIsubcommands\fR]
 .SH DESCRIPTION
-The companion\*(Aqs updates. In this version it holds one command, `devtab update apply`, which the companion runs by itself, apart from itself, to install a version it has downloaded and checked; you do not run it. The commands to check for a new version and to choose how updates happen come in a later version.
+Once a day the companion asks the release service whether a newer version exists, and GitHub when the service does not answer. The request carries nothing about you, your projects or this machine; those services see your IP address. A version is taken only when its statement is signed by a key built into the companion and it is newer than this one.
 .PP
-What changes on this machine: see `devtab help update apply`.
+  devtab update \-\-check       ask now and say what was found (downloads nothing)
+  devtab update               ask now, download and check a newer version, and install it
+  devtab update status        the mode, channel and source and where each comes from, the last check, the version waiting
+  devtab update mode auto|notify|off
+  devtab update channel stable|beta
+  devtab update source auto|github
 .PP
-To undo: see `devtab help update apply`.
+The modes: auto (the default) downloads and checks a newer version and installs it when no terminal session runs a program, no git operation runs, no confirmation waits and nothing was typed or written in the page for ten minutes; notify downloads and checks it, tells you once, and installs it when you run `devtab update` or choose it in the menu bar; off asks nothing unless you do.
+.PP
+Installing restarts the companion: the shells of the page\*(Aqs terminal sessions close, and a session that runs a program is closed only after you say yes (or \-\-yes). If the new version does not answer with its server running within two minutes, the version before comes back and the new one is not installed again by itself. Only a release build installed in the companion\*(Aqs own folder and started by the service manager installs itself; any other (a development build, a package, a companion started by hand) only tells you what it found.
+.PP
+What changes on this machine: `devtab update` replaces the bin folder in ~/Library/Application Support/DevTab.Dev/ (the one before is kept as bin.previous) and restarts the companion; `mode`, `channel` and `source` write [update] in config.toml there.
+.PP
+To undo: `devtab update mode off` stops the checks by the clock; a version taken back stays refused (`devtab update status` lists it), and `devtab update` offers it again only when you ask.
 .SH OPTIONS
+.TP
+\fB\-\-check\fR
+Only ask whether a newer version exists and say what was found; download and install nothing (exit 0: none, 1: there is one, 2: the check failed or was refused)
+.TP
+\fB\-\-json\fR
+With \-\-check: print the answer as JSON
+.TP
+\fB\-\-yes\fR
+Install without asking, even while terminal sessions run programs (they end when the companion restarts)
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .SH SUBCOMMANDS
 .TP
+devtab\-update\-status(1)
+Print the update\*(Aqs mode, channel and source, where each comes from, the last check and the version waiting
+.TP
+devtab\-update\-mode(1)
+Choose how updates happen: auto, notify or off
+.TP
+devtab\-update\-channel(1)
+Choose the channel: stable, or beta (the stable versions until a beta is published)
+.TP
+devtab\-update\-source(1)
+Choose which source is asked first: auto (the release service) or github
+.TP
 devtab\-update\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH EXTRA
 Examples:
-  What the companion runs when it leaves to be updated to 0.2.0:
-  $ devtab update apply 0.2.0
+  Is there a newer version?
+  $ devtab update \-\-check
 
-Exit codes: those of `devtab update apply`.
+  The same, for a script:
+  $ devtab update \-\-check \-\-json
+
+  Install a newer version now, even if terminal sessions run programs:
+  $ devtab update \-\-yes
+
+  Only tell me about new versions:
+  $ devtab update mode notify
+
+Exit codes: \-\-check: 0 nothing newer, 1 a newer version, 2 the check failed or was refused. Without \-\-check: 0 installed (or nothing newer); 2 refused, not installed, or taken back.

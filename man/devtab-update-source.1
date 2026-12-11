@@ -1,0 +1,38 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-update-source 1  "devtab-update-source " 
+.SH NAME
+devtab\-update\-source \- Choose which source is asked first: auto (the release service) or github
+.SH SYNOPSIS
+\fBdevtab update source\fR [\fB\-h\fR|\fB\-\-help\fR] <\fISOURCE\fR> 
+.SH DESCRIPTION
+auto (the default) asks the release service first, and GitHub Releases when the service does not answer; github asks GitHub first, and the service when GitHub does not answer. Both serve the same signed statements, and a version from either is checked the same way.
+.PP
+DEVTAB_UPDATE_SOURCE=auto|github in the companion\*(Aqs own environment takes the place of this setting. The companion is started by the service manager and does not see your shell\*(Aqs variables, so this command is the way to make the choice last.
+.PP
+What changes on this machine: [update] source in ~/Library/Application Support/DevTab.Dev/config.toml.
+.PP
+To undo: `devtab update source auto`.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fISOURCE\fR>
+Which source is asked first
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+auto: The release service first, GitHub when it does not answer (the default)
+.IP \(bu 2
+github: GitHub first, the release service when GitHub does not answer
+.RE
+.SH EXTRA
+Examples:
+  Ask GitHub first:
+  $ devtab update source github
+
+Exit codes: 0 set; 1 config.toml could not be written; 2 not a source; 4 the companion is not running.

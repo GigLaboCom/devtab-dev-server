@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-update-status 1  "devtab-update-status " 
+.SH NAME
+devtab\-update\-status \- Print the update\*(Aqs mode, channel and source, where each comes from, the last check and the version waiting
+.SH SYNOPSIS
+\fBdevtab update status\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints the mode, the channel and the order of the sources, each with where it comes from (DEVTAB_UPDATE_SOURCE in the companion\*(Aqs environment, config.toml, or the default); what this build was given (a release build or not, the release service\*(Aqs host, the GitHub repository, how many update keys); whether a proxy is used (the one `devtab env capture` keeps, when you kept HTTPS_PROXY with `devtab env keep`); the highest version an update installed and the versions taken back; when a source last answered and which; and the version waiting and what it waits for.
+.PP
+What changes on this machine: nothing.
+.PP
+To undo: nothing to undo.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ devtab update status
+
+Exit codes: 0 printed; 4 the companion is not running.

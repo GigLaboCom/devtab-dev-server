@@ -303,6 +303,10 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "terminal lost-after",
             "terminal end",
             "terminal reveal",
+            "update status",
+            "update mode",
+            "update channel",
+            "update source",
             "update apply"
         ]
     );

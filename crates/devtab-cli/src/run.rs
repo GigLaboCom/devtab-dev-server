@@ -67,6 +67,15 @@ fn not_running() -> Fail {
 /// Sends one request on `admin.sock`, answers the confirmation it may ask for on this terminal, and returns the
 /// answer.
 pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
+    admin_coded(layout, request).map_err(|(_, fail)| fail)
+}
+
+/// [`admin`], with the error's code when the supervisor answered one (`None`: it did not answer).
+pub(crate) fn admin_coded(
+    layout: &Layout,
+    request: &AdminRequest,
+) -> Result<Value, (Option<String>, Fail)> {
+    let bare = |fail: Fail| (None, fail);
     // The socket is reached by its name inside its folder (a socket path is short); the current folder is then
     // set back, because the supervisor reads it from the system to tell "this folder" from "another folder".
     let here = std::env::current_dir().ok();
@@ -75,21 +84,21 @@ pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
         let _ = std::env::set_current_dir(here);
     }
     let mut stream = connected.map_err(|e| {
-        if e.kind() == std::io::ErrorKind::PermissionDenied {
+        bare(if e.kind() == std::io::ErrorKind::PermissionDenied {
             fail(
                 EXIT_REFUSED,
                 "this process may not reach the companion's socket (a sandbox?); run devtab from your own terminal",
             )
         } else {
             not_running()
-        }
+        })
     })?;
-    let body = serde_json::to_vec(request).map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
-    write_frame(&mut stream, &body, 1 << 20).map_err(|_| not_running())?;
+    let body = serde_json::to_vec(request).map_err(|e| bare(fail(EXIT_FAILED, e.to_string())))?;
+    write_frame(&mut stream, &body, 1 << 20).map_err(|_| bare(not_running()))?;
     loop {
         let answer = read_frame(&mut stream, 16 << 20)
-            .map_err(|_| not_running())?
-            .ok_or_else(not_running)?;
+            .map_err(|_| bare(not_running()))?
+            .ok_or_else(|| bare(not_running()))?;
         match serde_json::from_slice::<AdminResponse>(&answer) {
             Ok(AdminResponse::Ok { result }) => return Ok(result),
             Ok(AdminResponse::Error { code, message }) => {
@@ -109,26 +118,26 @@ pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
                 } else {
                     EXIT_FAILED
                 };
-                return Err(fail(exit, message));
+                return Err((Some(code), fail(exit, message)));
             }
             Ok(AdminResponse::Confirm { lines, answer }) => {
                 let typed = elevate::ask(&lines, &answer);
                 let reply =
                     serde_json::to_vec(&devtab_companion_api::admin::ConfirmAnswer { typed })
-                        .map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
-                write_frame(&mut stream, &reply, 1 << 20).map_err(|_| not_running())?;
+                        .map_err(|e| bare(fail(EXIT_FAILED, e.to_string())))?;
+                write_frame(&mut stream, &reply, 1 << 20).map_err(|_| bare(not_running()))?;
             }
             Err(_) => {
-                return Err(fail(
+                return Err(bare(fail(
                     EXIT_FAILED,
                     "the companion's answer was not understood; is it the same version? (`devtab about`)",
-                ));
+                )));
             }
         }
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, Fail> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, Fail> {
     serde_json::from_value(v)
         .map_err(|_| fail(EXIT_FAILED, "the companion's answer was not understood"))
 }
@@ -1369,7 +1378,7 @@ fn resume(layout: &Layout) -> Done {
 }
 
 /// A time of day as the person reads it here, "14:05"; with the date when it is not today.
-fn clock_time(ms: u64) -> String {
+pub(crate) fn clock_time(ms: u64) -> String {
     use devtab_log::config::Time;
     let Some(at) = devtab_log::record::at_ms(ms, Time::Local) else {
         return "an unknown time".to_owned();
@@ -1602,6 +1611,13 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
         println!(
             "terminal   {}",
             words.strip_prefix("Terminal: ").unwrap_or(&words)
+        );
+    }
+    if let Some(u) = &s.update {
+        let words = u.words();
+        println!(
+            "updates    {}",
+            words.strip_prefix("Updates: ").unwrap_or(&words)
         );
     }
     match s.browser_log.as_deref() {

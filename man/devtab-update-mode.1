@@ -1,0 +1,47 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-update-mode 1  "devtab-update-mode " 
+.SH NAME
+devtab\-update\-mode \- Choose how updates happen: auto, notify or off
+.SH SYNOPSIS
+\fBdevtab update mode\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIMODE\fR> 
+.SH DESCRIPTION
+auto (the default): once a day the companion asks for a newer version, downloads and checks it, and installs it when no terminal session runs a program, no git operation runs, no confirmation waits and nothing was typed or written in the page for ten minutes. You get one notification after it is installed.
+.PP
+notify: the same up to the installation; you get one notification per version, and it is installed when you run `devtab update` or choose "Update to …" in the menu bar.
+.PP
+off: nothing is asked unless you run `devtab update` or choose "Check for Updates…". A companion that stays on an old version keeps the problems that newer versions fix.
+.PP
+The extension\*(Aqs page cannot change this setting.
+.PP
+What changes on this machine: [update] mode in ~/Library/Application Support/DevTab.Dev/config.toml; the companion follows it within a second.
+.PP
+To undo: `devtab update mode auto`.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIMODE\fR>
+How updates happen from now on
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+auto: Download and check a newer version and install it when nothing is busy (the default)
+.IP \(bu 2
+notify: Download and check a newer version, tell you once, and install it when you say so
+.IP \(bu 2
+off: Ask nothing unless you run `devtab update` or choose "Check for Updates…"
+.RE
+.SH EXTRA
+Examples:
+  Only tell me about new versions:
+  $ devtab update mode notify
+
+  Back to the default:
+  $ devtab update mode auto
+
+Exit codes: 0 set; 1 config.toml could not be written; 2 not a mode; 4 the companion is not running.
