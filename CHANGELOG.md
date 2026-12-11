@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.1.2
+
+The extension from the Chrome Web Store connects without its id being given.
 
 - New: `devtab init` and `devtab install-host` register the browsers for the extension from their stores without
   `--extension-id`, and `devtab open`, the file manager's Open With and the menu bar find it. Run `devtab init` once
