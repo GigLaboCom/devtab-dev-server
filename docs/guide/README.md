@@ -46,4 +46,8 @@
 20. [The terminal's position](terminal.md) — off, watch only or allowed: what the page can do in each, who switches it
     (`devtab terminal`, the menu bar, the page), why allowing it may be refused, where it is kept, who set it last.
 
+21. [Updates](updates.md) — what the companion asks once a day and who sees it, the modes `auto`, `notify` and `off`,
+    the quiet moment, `devtab update` and its commands, the two sources and their order, what is checked before
+    anything is installed, the health check and taking a version back, what never updates itself, the known limits.
+
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

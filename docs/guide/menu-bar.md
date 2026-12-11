@@ -21,6 +21,9 @@ DevTab.Dev…" (⌃⌥⌘O) and "New Scratch…" (⌃⌥⌘N), unless you choose
 | End Page Sessions | while the terminal is on: the same as `devtab terminal end --page`; it can be chosen while the page has sessions |
 | End Sessions Without a View | while the terminal is on: the same as `devtab terminal end --without-view`; it can be chosen while some of the page's sessions have no view ("· 2 without a view" in the line of state) |
 | End Sessions Without a View After | a submenu of 15 Minutes, 1 Hour, 8 Hours, 24 Hours, 1 Week and Never, the setting now marked: the same as `devtab terminal lost-after` ([terminal.md](terminal.md#sessions-without-a-view)) |
+| Check for Updates… | the same as `devtab update --check`; the answer comes as a notification ([updates.md](updates.md)) |
+| Restart to Update to 0.2.1, Update to 0.2.1… | while a newer version is known: in the mode `auto` "Restart to Update to …", otherwise "Update to …", the same as `devtab update`. Greyed with the reason while it cannot be chosen: "(waits for 1 busy terminal session)", "Downloading 0.2.1…", "Updating to 0.2.1…", "0.2.1 Is Available: Install It by Hand" for an installation that never updates itself |
+| Updates | a submenu: Install Updates Automatically, Only Tell Me About Updates, Do Not Check by Itself (the mode in effect marked: `devtab update mode auto`, `notify`, `off`), and Prefer GitHub (`devtab update source github`, again for `auto`) |
 | Open Logs Folder | the companion's logs folder in Finder, the one `devtab log path` prints ([logs.md](logs.md)) |
 | Settings… | the program's own settings: the shortcuts ([below](#settings)) |
 | About DevTab.Dev Companion | the version and the licences |
@@ -133,6 +136,10 @@ send notifications; you can change the answer in System Settings → Notificatio
 Without the menu bar program (`devtab menubar off`) the messages are not shown; each is still a line `browser.notify`
 in `devtab journal`.
 
+The companion's update tells you here too: in the mode `auto` after it installed a version, or took one back; in
+the mode `notify` once per version that it is ready; for an installation that never updates itself, once per version,
+what to do ([updates.md](updates.md)).
+
 The extension's page may also ask for a notification about one of its terminal sessions — a program waits for you, a
 command finished ([terminal.md](terminal.md), "Notifications"). A click on it lets the browser come to the front and
 sends what `devtab terminal reveal` sends: the page that asked shows that session's tab. The program's log has a line
@@ -149,7 +156,8 @@ devtab menubar on       # put it back, now and at every login
 `devtab init` turns it on (`devtab init --no-menubar` does not). `on` writes the launchd agent
 `~/Library/LaunchAgents/dev.devtab.menubar.plist` for the program in the state folder's `bin/helpers.noindex/` and
 loads it; launchd starts it at every login and again if it fails, not after its Quit. After an update
-(`packaging/install-dev.sh`), `devtab menubar on` starts the new one. `off` unloads the agent and removes the file.
+(`packaging/install-dev.sh`), `devtab menubar on` starts the new one; an update the companion installs itself starts
+the new one by itself. `off` unloads the agent and removes the file.
 `packaging/uninstall-dev.sh` takes it away with the rest.
 
 ## What it can never do
@@ -158,9 +166,10 @@ The menu bar program talks to the companion only through the command line's sock
 requests `devtab` sends: the state (`menu-bar`, every three seconds, read-only and not journaled), `browser-open`,
 `pause`, `resume`, `stop`, `terminal-set` and `terminal-end` (the terminal's items; `terminal-set` says it comes from
 the menu bar, its own word, which the journal and `devtab terminal status` show — it grants nothing), for Open File `browser-detect` (which browser to bring in front, read-only) and `open`,
-for New Scratch… `scratch-languages` (read-only), `browser-detect` and `scratch-new`, and in the Settings window `scratch-dir` (the scratches'
-folder, shown and changed as `devtab scratch dir` does). So it can do nothing `devtab` cannot: it adds no project, makes nothing writable,
-trusts no folder, allows no push, and answers no confirmation — anything that needs one is done in your terminal. A
+for New Scratch… `scratch-languages` (read-only), `browser-detect` and `scratch-new`, in the Settings window `scratch-dir` (the scratches'
+folder, shown and changed as `devtab scratch dir` does), and for the update's items `update-check`, `update` and
+`update-set`, as `devtab update` sends them. So it can do nothing `devtab` cannot: it adds no project, makes nothing
+writable, trusts no folder, allows no push, and answers no confirmation — anything that needs one is done in your terminal. A
 sandboxed program cannot reach the socket, as for `devtab`.
 
 ## On Linux and Windows

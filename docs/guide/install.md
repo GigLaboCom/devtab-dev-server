@@ -61,6 +61,13 @@ devtab doctor
 `doctor` checks the agent, the manifests, the binaries, the companion's folders and sockets, the server and that it
 trusts nothing, and each project; every line that is not `ok` says what to do.
 
+## Updates
+
+A development install never updates itself: run `packaging/install-dev.sh` again, as above. A companion installed
+from a release checks once a day for a newer version and installs it when nothing is busy; `devtab update mode off`
+stops that. The first release with the updater is installed by hand; the ones after it come by themselves
+([Updates](updates.md)).
+
 ## Stop and start
 
 `devtab stop` stops the companion until the next login, `devtab start` starts it again. The menu bar's Quit does the

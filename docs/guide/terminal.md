@@ -257,6 +257,11 @@ devtab terminal end --without-view # every session the page opened that no page 
 The menu bar's "End Page Sessions" is the second, "End Sessions Without a View" the third; each can be chosen while
 there are such sessions.
 
+A restart of the companion ends every session, and so does an update it installs. In the mode `auto` it waits for a
+quiet moment — no session running a program, and nothing typed into the page's sessions for 10 minutes — so a shell
+you are using is not closed by the clock; when you ask for the update yourself, sessions that run programs end only
+after you say yes ([Updates](updates.md#the-quiet-moment)).
+
 ## Where it is kept
 
 In `terminal.json` in the companion's state folder (0600): the position, since when and who set it — nothing else.
