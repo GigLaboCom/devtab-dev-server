@@ -308,10 +308,8 @@ jobs:
             ls "dist/devtab-$version-windows-x86_64.zip" >/dev/null 2>&1 ||
               echo "- No Windows archive: its build failed, and the release and its update go out without it."
           } >> "$GITHUB_STEP_SUMMARY"
-      # Not pinned by SHA, unlike every other action here: the commit could not be looked up where this was written.
-      # Pin it as the others are: git ls-remote https://github.com/actions/attest-build-provenance 'refs/tags/v2*'.
       - name: The archives' build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/devtab-*
       # A draft: publish-update publishes it last, once the update is out, so that GitHub never shows the release
