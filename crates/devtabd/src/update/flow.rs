@@ -218,6 +218,13 @@ impl Supervisor {
         let system = self.update_system();
         let settings = self.update_settings();
         self.say_update_settings(&settings);
+        // The helper that installed this process has ended: how it ended is said now.
+        if lock(&self.updates.inner).handed_pending
+            && !devtab_update::install::job::helper_running(&self.layout)
+        {
+            lock(&self.updates.inner).handed_pending = false;
+            self.update_handed_ended(&system.running(), None);
+        }
         let due = lock(&self.updates.inner)
             .schedule
             .due(self.clock.awake_ms(), &|span| system.chance(span));
@@ -735,6 +742,7 @@ impl Supervisor {
             Ok(Recovered::Nothing) => (None, None),
             Ok(Recovered::Underway { version }) => {
                 tracing::info!("update: the helper installing {version} is at work");
+                lock(&self.updates.inner).handed_pending = true;
                 return None;
             }
             Ok(Recovered::NotSwapped { version }) => {

@@ -110,6 +110,9 @@ pub(crate) struct Inner {
     pub said: std::collections::BTreeSet<String>,
     /// The person's check found a version: the clock's thread downloads and prepares it.
     pub follow: bool,
+    /// This process started while the helper that installed it was still at work: how the hand-over ended is said
+    /// once the helper has ended.
+    pub handed_pending: bool,
 }
 
 /// A newer version found, verified.
