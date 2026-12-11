@@ -254,7 +254,7 @@ fn the_other_source_without_the_file_is_said() {
         Response::status(404),
     );
     transport.route(
-        world.endpoints.releases_url(20).as_str(),
+        world.endpoints.releases_url(20).unwrap().as_str(),
         Response::ok("[]"),
     );
     assert_eq!(
@@ -265,7 +265,7 @@ fn the_other_source_without_the_file_is_said() {
         ]))
     );
     transport.route(
-        world.endpoints.releases_url(20).as_str(),
+        world.endpoints.releases_url(20).unwrap().as_str(),
         Response::rate_limited(),
     );
     assert_eq!(
@@ -279,7 +279,7 @@ fn the_other_source_without_the_file_is_said() {
     let mut value: serde_json::Value = serde_json::from_str(&world.release_list()).unwrap();
     value[0]["assets"][0]["browser_download_url"] = "https://evil.example/devtab.tar.gz".into();
     transport.route(
-        world.endpoints.releases_url(20).as_str(),
+        world.endpoints.releases_url(20).unwrap().as_str(),
         Response::ok(value.to_string()),
     );
     assert_eq!(
@@ -351,6 +351,41 @@ fn what_an_earlier_run_left_is_replaced() {
     assert_eq!(fs::read(&landed.path).unwrap(), world.releases[0].bytes);
     assert!(!part_of(&into).exists());
     assert!(transport.was_asked(bytes_url(&world, SourceId::Service).as_str()));
+}
+
+/// A build given one source has no other to fetch the file from: the first's fault is the download's.
+#[test]
+fn a_build_with_one_source_fetches_from_it_alone() {
+    for only in [SourceId::Service, SourceId::Github] {
+        let world = world().only(only);
+        let state = TempDir::new("download-one");
+        let transport = Arc::new(Scripted::of(&world.routes()));
+        let offer = world
+            .updater(Source::Auto, transport.clone())
+            .check(&wanted("0.1.1", Platform::LinuxX64))
+            .offer()
+            .cloned()
+            .expect("an offer");
+        assert_eq!(offer.source, only);
+        transport.route(
+            bytes_url(&world, only).as_str(),
+            Response::ok(vec![1; 300_000]),
+        );
+        assert_eq!(
+            download(&world, Source::Auto, &transport, &offer, state.path()),
+            Err(DownloadError::Failed(vec![(only, Fault::Sha256)]))
+        );
+        assert!(!transport.was_asked(bytes_url(&world, only.other()).as_str()));
+        assert_eq!(
+            transport.asked_host(if only == SourceId::Service {
+                "api.github.example"
+            } else {
+                "releases.example"
+            }),
+            0
+        );
+        nothing_left(state.path(), &offer);
+    }
 }
 
 #[test]

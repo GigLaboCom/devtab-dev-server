@@ -21,19 +21,18 @@ fn world() -> World {
 /// The address of `source`'s first request: the manifest or the release list.
 fn first_request(world: &World, source: SourceId) -> Url {
     match source {
-        SourceId::Service => world.endpoints.manifest_url(),
-        SourceId::Github => world.endpoints.releases_url(Limits::default().per_page),
+        SourceId::Service => world.endpoints.manifest_url().unwrap(),
+        SourceId::Github => world
+            .endpoints
+            .releases_url(Limits::default().per_page)
+            .unwrap(),
     }
 }
 
-fn host(world: &World, source: SourceId) -> String {
-    world.endpoints.host(source).to_owned()
-}
-
 /// How many requests went to `source`'s hosts (GitHub's API, download and object hosts are GitHub's).
-fn asked_of(transport: &Scripted, world: &World, source: SourceId) -> usize {
+fn asked_of(transport: &Scripted, source: SourceId) -> usize {
     match source {
-        SourceId::Service => transport.asked_host(&host(world, SourceId::Service)),
+        SourceId::Service => transport.asked_host("releases.example"),
         SourceId::Github => {
             transport.asked_host("api.github.example")
                 + transport.asked_host("github.example")
@@ -165,7 +164,10 @@ fn a_source_whose_body_is_not_its_shape_is_left_for_the_other() {
     let mut at = br#"{"versions":[]}"#.to_vec();
     at.resize(256 * 1024, b' ');
     let transport = Arc::new(Scripted::of(&world.routes()));
-    transport.route(world.endpoints.manifest_url().as_str(), Response::ok(at));
+    transport.route(
+        world.endpoints.manifest_url().unwrap().as_str(),
+        Response::ok(at),
+    );
     let outcome = check(&world, Source::Auto, &transport);
     assert_eq!(
         outcome.verdict,
@@ -182,7 +184,7 @@ fn a_redirect_of_the_service_is_left_for_the_other() {
     for source in ORDERS {
         let transport = Arc::new(Scripted::of(&world.routes()));
         transport.route(
-            world.endpoints.manifest_url().as_str(),
+            world.endpoints.manifest_url().unwrap().as_str(),
             Response::redirect("https://releases.example/moved"),
         );
         let outcome = check(&world, source, &transport);
@@ -191,7 +193,7 @@ fn a_redirect_of_the_service_is_left_for_the_other() {
         } else {
             // GitHub answered first: the service was never asked.
             assert_eq!(outcome.asked.len(), 1);
-            assert_eq!(asked_of(&transport, &world, SourceId::Service), 0);
+            assert_eq!(asked_of(&transport, SourceId::Service), 0);
         }
         assert!(!transport.was_asked("https://releases.example/moved"));
     }
@@ -226,7 +228,7 @@ fn a_forged_newer_version_is_refused_and_the_other_source_asked() {
                         asset["size"] = 1.into();
                     }
                     transport.route(
-                        world.endpoints.manifest_url().as_str(),
+                        world.endpoints.manifest_url().unwrap().as_str(),
                         Response::ok(value.to_string()),
                     );
                 }
@@ -315,7 +317,7 @@ fn a_forged_version_above_a_verified_one_asks_the_other_and_keeps_the_verified()
                 value["versions"][1]["assets"][0]["sig"] =
                     forger.sign_text(&newest.statement().text().unwrap()).into();
                 transport.route(
-                    world.endpoints.manifest_url().as_str(),
+                    world.endpoints.manifest_url().unwrap().as_str(),
                     Response::ok(value.to_string()),
                 );
             }
@@ -382,7 +384,7 @@ fn nothing_newer_is_the_result_and_the_other_source_is_not_asked() {
                     failed: None
                 }]
             );
-            assert_eq!(asked_of(&transport, &world, second), 0, "{source:?}");
+            assert_eq!(asked_of(&transport, second), 0, "{source:?}");
         }
         // A platform with nothing built in this release is nothing newer too.
         let transport = Arc::new(Scripted::of(&world.routes()));
@@ -390,7 +392,7 @@ fn nothing_newer_is_the_result_and_the_other_source_is_not_asked() {
             .updater(source, transport.clone())
             .check(&wanted("0.1.1", Platform::WindowsX64));
         assert_eq!(outcome.verdict, Verdict::NothingNewer { source: first });
-        assert_eq!(asked_of(&transport, &world, second), 0);
+        assert_eq!(asked_of(&transport, second), 0);
     }
 }
 
@@ -407,13 +409,16 @@ fn an_offer_of_the_first_source_asks_nothing_of_the_other() {
         assert_eq!(offer.fell_over, None);
         assert_eq!(offer.file(), "devtab-0.2.0-linux-x86_64.tar.gz");
         assert_eq!(offer.size(), 20);
-        assert_eq!(asked_of(&transport, &world, second), 0);
+        assert_eq!(asked_of(&transport, second), 0);
         let asked = transport.asked();
         match first {
             SourceId::Service => {
                 assert_eq!(
                     asked,
-                    [(world.endpoints.manifest_url().to_string(), Accept::Json)]
+                    [(
+                        world.endpoints.manifest_url().unwrap().to_string(),
+                        Accept::Json
+                    )]
                 );
                 assert_eq!(offer.location, world.service_url(&world.releases[0]));
             }
@@ -499,7 +504,7 @@ fn when_both_answer_the_newer_offer_wins() {
         .sign_text(&world.releases[2].statement().text().unwrap())
         .into();
     transport.route(
-        world.endpoints.manifest_url().as_str(),
+        world.endpoints.manifest_url().unwrap().as_str(),
         Response::ok(value.to_string()),
     );
     let outcome = check(&world, Source::Auto, &transport);
@@ -532,7 +537,7 @@ fn a_version_below_the_highest_installed_is_held_back() {
                 })
             );
             assert_eq!(outcome.held.as_ref().unwrap().why.code(), "downgrade");
-            assert_eq!(asked_of(&transport, &world, second), 0);
+            assert_eq!(asked_of(&transport, second), 0);
         }
         // Not below it: offered.
         let transport = Arc::new(Scripted::of(&world.routes()));
@@ -606,7 +611,7 @@ fn an_unsigned_github_release_or_another_channel_is_not_a_refusal() {
         .unwrap()
         .retain(|asset| !asset["name"].as_str().unwrap().ends_with(".update"));
     transport.route(
-        world.endpoints.releases_url(20).as_str(),
+        world.endpoints.releases_url(20).unwrap().as_str(),
         Response::ok(value.to_string()),
     );
     let outcome = check(&world, Source::Github, &transport);
@@ -616,7 +621,7 @@ fn an_unsigned_github_release_or_another_channel_is_not_a_refusal() {
     );
     assert!(outcome.refused.is_empty());
     assert_eq!(outcome.asked.len(), 1);
-    assert_eq!(asked_of(&transport, &world, SourceId::Service), 0);
+    assert_eq!(asked_of(&transport, SourceId::Service), 0);
 }
 
 /// An empty key table asks nothing: no updater, no request. Red by checking without a key.
@@ -643,12 +648,17 @@ fn without_a_key_nothing_is_asked() {
     );
 }
 
-/// While the production addresses are not set, a build with a key asks nothing either; a debug build's base that is
-/// not loopback is refused, and one that is goes there only.
+/// A build given no address asks nothing, with a key or without; a debug build's base that is not loopback is
+/// refused, and one that is goes there only. Whatever this test run was built with: the addresses are data here.
 #[test]
 fn without_addresses_nothing_is_asked() {
     let keys = Signer::new().keyring();
-    if crate::endpoints::PRODUCTION.is_none() {
+    assert_eq!(Endpoints::of_built(None, None), Err(Refusal::NoAddresses));
+    assert_eq!(
+        Endpoints::of_built(Some(""), Some("")),
+        Err(Refusal::NoAddresses)
+    );
+    if crate::Built::this().is_empty() {
         assert!(matches!(
             Updater::new(keys.clone(), None, Source::Auto, &Network::default()),
             Err(Refusal::NoAddresses)
@@ -675,4 +685,59 @@ fn without_addresses_nothing_is_asked() {
         assert_eq!(updater.order(), [SourceId::Github, SourceId::Service]);
     }
     assert!(https_endpoints().allows(&Url::parse("https://releases.example/").unwrap()));
+}
+
+/// A build given one source asks that one in either order and has nothing to fall over to: its failure is the check's,
+/// its refusal is said with no offer, the other source's hosts are never asked. Red by falling over to a source the
+/// build was not given.
+#[test]
+fn a_build_with_one_source_asks_it_alone_and_does_not_fall_over() {
+    for only in [SourceId::Service, SourceId::Github] {
+        let other = only.other();
+        for source in ORDERS {
+            // It answers: its offer, the other never asked.
+            let world = world().only(only);
+            let transport = Arc::new(Scripted::of(&world.routes()));
+            let updater = world.updater(source, transport.clone());
+            assert_eq!(updater.order(), [only]);
+            let outcome = updater.check(&wanted("0.1.1", Platform::LinuxX64));
+            assert_eq!(outcome.offer().map(|o| o.source), Some(only));
+            assert_eq!(outcome.fell_over(), None);
+            assert_eq!(asked_of(&transport, other), 0, "{only:?} {source:?}");
+
+            // It fails: the check failed, nothing else asked.
+            let transport = Arc::new(Scripted::of(&world.routes()));
+            transport.fail(
+                first_request(&world, only).as_str(),
+                TransportError::Timeout,
+            );
+            let outcome = world
+                .updater(source, transport.clone())
+                .check(&wanted("0.1.1", Platform::LinuxX64));
+            assert_eq!(outcome.verdict, Verdict::Failed);
+            assert_eq!(
+                outcome.asked,
+                [Asked {
+                    source: only,
+                    failed: Some(Reason::Timeout)
+                }]
+            );
+            assert_eq!(asked_of(&transport, other), 0);
+
+            // Its newer version is forged: refused and said, nothing offered, nothing else asked.
+            let stranger = Signer::new();
+            let mut world = world;
+            let genuine = std::mem::replace(&mut world.signer, stranger);
+            let routes = world.routes();
+            world.signer = genuine;
+            let transport = Arc::new(Scripted::of(&routes));
+            let outcome = world
+                .updater(source, transport.clone())
+                .check(&wanted("0.1.1", Platform::LinuxX64));
+            assert_eq!(outcome.verdict, Verdict::NothingNewer { source: only });
+            assert_eq!(outcome.refused.len(), 1);
+            assert_eq!(outcome.asked[0].failed, Some(Reason::Refused));
+            assert_eq!(asked_of(&transport, other), 0);
+        }
+    }
 }

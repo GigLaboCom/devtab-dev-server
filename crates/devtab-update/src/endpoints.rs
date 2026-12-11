@@ -1,36 +1,32 @@
 //! Where the update asks, and in which order (spec §1, §5.1).
 //!
-//! - **The addresses** ([`Endpoints`]): the release service's origin, the GitHub API's list of this repository's
-//!   releases, and the allow-list of hosts either may send this program to. A request goes only to a host of the list
-//!   and only over https ([`Endpoints::allows`]). A release build has one set, [`PRODUCTION`], and no way to change it;
-//!   a debug build may be pointed at a loopback server through `DEVTAB_UPDATE_BASE` and at nothing else
-//!   ([`Endpoints::chosen`]) — that is how the tests and a live check of a debug build run.
+//! - **The addresses** ([`Endpoints`]): the release service's origin, the GitHub API's list of the companion
+//!   repository's releases, and the allow-list of hosts either may send this program to. A request goes only to a host
+//!   of the list and only over https ([`Endpoints::allows`]).
+//! - **What a release build asks** is what it was built with (the owner's decision of 2026-12-11): the release
+//!   service's base in `DEVTAB_UPDATE_SERVICE_URL` and the repository in `DEVTAB_UPDATE_GITHUB_REPO`, read at compile
+//!   time ([`Built`], checked by the build script: `crate::build_input`). The source names neither. A build with
+//!   neither asks nothing ([`Refusal::NoAddresses`]); a build with one has that source alone. A debug build may instead
+//!   be pointed at a loopback server through `DEVTAB_UPDATE_BASE`, and at nothing else ([`Endpoints::chosen`]).
 //! - **The order** ([`Source`]): `auto` asks the release service first and GitHub when it fails; `github` the other
 //!   way round. `DEVTAB_UPDATE_SOURCE` overrides `[update] source` of `config.toml` ([`SourceSetting::resolve`]).
 //! - **The limits** ([`Limits`]): the most of a body read, how many releases GitHub lists, how many redirects GitHub may
 //!   take.
 
+use crate::build_input;
 use crate::{Platform, Refusal, SLUG, Url};
 
-/// The production addresses, as a release build asks them (spec §1.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Production {
-    /// The release service's origin (`https://<host>`): the manifest is `<origin>/downloads/devtab-companion`, a file
-    /// `<origin>/devtab-companion/<version>/<platform>/<file>`.
-    pub service: &'static str,
-    /// The GitHub API's list of the companion repository's releases (`https://<api host>/repos/<owner>/<repository>/
-    /// releases`), without a query.
-    pub releases: &'static str,
-    /// Every host either source may send this program to: the service's, GitHub's API and download hosts and the
-    /// hosts GitHub redirects a download to.
-    pub hosts: &'static [&'static str],
-}
+/// GitHub's API, where the list of releases is asked.
+pub const GITHUB_API: &str = "api.github.com";
 
-// BEGIN PRODUCTION — the one place the production addresses are set. Not set yet: whether the public repository may
-// name the release service's host and the companion repository's owner is the owner's decision. Until it is set, a
-// release build asks nothing and offers nothing (`Refusal::NoAddresses`), as without a key.
-pub const PRODUCTION: Option<Production> = None;
-// END PRODUCTION
+/// The hosts GitHub may send a request to (spec §1.4): its API, the release download address, and the hosts that
+/// address redirects to.
+pub const GITHUB_HOSTS: [&str; 4] = [
+    GITHUB_API,
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
 
 /// The variable that points a debug build at a loopback server: `http://127.0.0.1:<port>` or `http://localhost:<port>`
 /// (asked as `127.0.0.1`). A release build never reads it.
@@ -41,6 +37,51 @@ pub const SOURCE_VARIABLE: &str = "DEVTAB_UPDATE_SOURCE";
 
 /// The path of the GitHub release list under a loopback base: the test server answers it as GitHub's API would.
 pub const LOOPBACK_RELEASES: &str = "/github/releases";
+
+/// What this build was given for its production addresses: what `devtab update status` and the documents can name
+/// ("the host the build was given") without the source naming it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Built {
+    /// The release service's host (and port, when not 443), from `DEVTAB_UPDATE_SERVICE_URL`; `None`: no service.
+    pub service_host: Option<String>,
+    /// `<owner>/<name>` from `DEVTAB_UPDATE_GITHUB_REPO`; `None`: no GitHub.
+    pub repository: Option<String>,
+}
+
+impl Built {
+    /// What this build was compiled with. The build script refused anything else, so a value here is a good one; one
+    /// that is not would read as absent.
+    pub fn this() -> Built {
+        Built::of(
+            option_env!("DEVTAB_UPDATE_SERVICE_URL"),
+            option_env!("DEVTAB_UPDATE_GITHUB_REPO"),
+        )
+    }
+
+    /// What `service` and `repository` say, each `None` when absent, empty or not good.
+    pub fn of(service: Option<&str>, repository: Option<&str>) -> Built {
+        let service_host = given(service)
+            .and_then(|value| build_input::service_origin(value).ok())
+            .map(|origin| origin.trim_start_matches("https://").to_owned());
+        let repository = given(repository)
+            .and_then(|value| build_input::github_repository(value).ok())
+            .map(str::to_owned);
+        Built {
+            service_host,
+            repository,
+        }
+    }
+
+    /// Whether the build has neither source.
+    pub fn is_empty(&self) -> bool {
+        self.service_host.is_none() && self.repository.is_none()
+    }
+}
+
+/// A value that is set and not empty.
+fn given(value: Option<&str>) -> Option<&str> {
+    value.filter(|value| !value.is_empty())
+}
 
 /// One host of the allow-list: its name and port.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,23 +108,23 @@ impl Host {
     }
 }
 
-/// The addresses a check asks and a download fetches from.
+/// The addresses a check asks and a download fetches from: one source or both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoints {
-    service: Url,
-    releases: Url,
+    service: Option<Url>,
+    releases: Option<Url>,
     hosts: Vec<Host>,
     /// Plain http is allowed: a loopback base only.
     plain: bool,
 }
 
 impl Endpoints {
-    /// The addresses of `service` (an origin), `releases` (the GitHub list, no query) and the allow-list `hosts`.
-    /// `None` unless both addresses are on the list, carry no user, query or fragment, and are https — or, with
-    /// `plain`, http on loopback hosts only.
+    /// The addresses of `service` (an origin), `releases` (the GitHub list, no query) and the allow-list `hosts`; at
+    /// least one of the two. `None` unless each address given is on the list, carries no user, query or fragment, and
+    /// is https — or, with `plain`, http on loopback hosts only.
     pub(crate) fn new(
-        service: &str,
-        releases: &str,
+        service: Option<&str>,
+        releases: Option<&str>,
         hosts: &[&str],
         plain: bool,
     ) -> Option<Endpoints> {
@@ -94,31 +135,68 @@ impl Endpoints {
         if hosts.is_empty() || (plain && !hosts.iter().all(Host::is_loopback)) {
             return None;
         }
+        let parse = |text: Option<&str>| match text {
+            Some(text) => Url::parse(text).ok().map(Some),
+            None => Some(None),
+        };
         let endpoints = Endpoints {
-            service: Url::parse(service).ok()?,
-            releases: Url::parse(releases).ok()?,
+            service: parse(service)?,
+            releases: parse(releases)?,
             hosts,
             plain,
         };
-        let plain_origin = endpoints.service.path() == "/";
-        for url in [&endpoints.service, &endpoints.releases] {
+        if endpoints.service.is_none() && endpoints.releases.is_none() {
+            return None;
+        }
+        let origin = endpoints
+            .service
+            .as_ref()
+            .is_none_or(|url| url.path() == "/");
+        for url in endpoints.service.iter().chain(&endpoints.releases) {
             if !endpoints.allows(url) || url.query().is_some() || url.fragment().is_some() {
                 return None;
             }
         }
-        plain_origin.then_some(endpoints)
+        origin.then_some(endpoints)
     }
 
-    /// The production addresses, or [`Refusal::NoAddresses`] while [`PRODUCTION`] is not set.
+    /// The production addresses: what this build was compiled with ([`Built::this`]), or
+    /// [`Refusal::NoAddresses`] when it has neither.
     pub fn production() -> Result<Endpoints, Refusal> {
-        let production = PRODUCTION.as_ref().ok_or(Refusal::NoAddresses)?;
-        Endpoints::new(
-            production.service,
-            production.releases,
-            production.hosts,
-            false,
+        Endpoints::of_built(
+            option_env!("DEVTAB_UPDATE_SERVICE_URL"),
+            option_env!("DEVTAB_UPDATE_GITHUB_REPO"),
         )
-        .ok_or(Refusal::NoAddresses)
+    }
+
+    /// The addresses of a build given `service` (`DEVTAB_UPDATE_SERVICE_URL`) and `repository`
+    /// (`DEVTAB_UPDATE_GITHUB_REPO`): the service's origin and host; GitHub's API list of the repository's releases
+    /// and GitHub's hosts. Neither: [`Refusal::NoAddresses`]. A value that is not one (which the build script refuses
+    /// before this could run): [`Refusal::BadAddress`].
+    pub fn of_built(service: Option<&str>, repository: Option<&str>) -> Result<Endpoints, Refusal> {
+        let bad = |name: &str, why: &str| Refusal::BadAddress(format!("{name}: {why}"));
+        let origin = given(service)
+            .map(build_input::service_origin)
+            .transpose()
+            .map_err(|why| bad(build_input::SERVICE_VARIABLE, why))?;
+        let repository = given(repository)
+            .map(build_input::github_repository)
+            .transpose()
+            .map_err(|why| bad(build_input::REPOSITORY_VARIABLE, why))?;
+        if origin.is_none() && repository.is_none() {
+            return Err(Refusal::NoAddresses);
+        }
+        let mut hosts: Vec<&str> = Vec::new();
+        if let Some(origin) = &origin {
+            hosts.push(origin.trim_start_matches("https://"));
+        }
+        let releases = repository
+            .map(|repository| format!("https://{GITHUB_API}/repos/{repository}/releases"));
+        if releases.is_some() {
+            hosts.extend(GITHUB_HOSTS);
+        }
+        Endpoints::new(origin.as_deref(), releases.as_deref(), &hosts, false)
+            .ok_or_else(|| bad("the addresses", "not usable"))
     }
 
     /// A server on this machine's loopback address that answers as both sources: the release service at its root,
@@ -126,8 +204,8 @@ impl Endpoints {
     /// points at.
     pub fn loopback(port: u16) -> Endpoints {
         Endpoints {
-            service: loopback_url(port, "/"),
-            releases: loopback_url(port, LOOPBACK_RELEASES),
+            service: Some(loopback_url(port, "/")),
+            releases: Some(loopback_url(port, LOOPBACK_RELEASES)),
             hosts: vec![Host {
                 name: "127.0.0.1".to_owned(),
                 port,
@@ -174,38 +252,45 @@ impl Endpoints {
         self.plain
     }
 
-    /// The release service's manifest: `<service>/downloads/devtab-companion`.
-    pub fn manifest_url(&self) -> Url {
+    /// Whether `source` is one of these addresses'.
+    pub fn has(&self, source: SourceId) -> bool {
+        match source {
+            SourceId::Service => self.service.is_some(),
+            SourceId::Github => self.releases.is_some(),
+        }
+    }
+
+    /// The release service's manifest: `<service>/downloads/devtab-companion`; `None` without the service.
+    pub fn manifest_url(&self) -> Option<Url> {
         self.under_service(&format!("downloads/{SLUG}"))
     }
 
     /// A file's address on the release service, built by this program and never read from the manifest:
-    /// `<service>/devtab-companion/<version>/<platform>/<file>`.
-    pub fn artifact_url(&self, version: &str, platform: Platform, file: &str) -> Url {
+    /// `<service>/devtab-companion/<version>/<platform>/<file>`; `None` without the service.
+    pub fn artifact_url(&self, version: &str, platform: Platform, file: &str) -> Option<Url> {
         self.under_service(&format!("{SLUG}/{version}/{}/{file}", platform.id()))
     }
 
-    /// GitHub's list of releases, the newest first: `<releases>?per_page=<n>`.
-    pub fn releases_url(&self, per_page: u8) -> Url {
-        let mut url = self.releases.clone();
+    /// GitHub's list of releases, the newest first: `<releases>?per_page=<n>`; `None` without GitHub.
+    pub fn releases_url(&self, per_page: u8) -> Option<Url> {
+        let mut url = self.releases.clone()?;
         url.set_query(Some(&format!("per_page={per_page}")));
-        url
+        Some(url)
     }
 
-    /// The host a person is told a source is: the release service's, or GitHub's API's.
-    pub fn host(&self, source: SourceId) -> &str {
-        let url = match source {
-            SourceId::Service => &self.service,
-            SourceId::Github => &self.releases,
-        };
-        url.host_str().unwrap_or_default()
+    /// The host a person is told a source is: the release service's, or GitHub's API's; `None` when it is not one
+    /// of these addresses'.
+    pub fn host(&self, source: SourceId) -> Option<&str> {
+        match source {
+            SourceId::Service => self.service.as_ref(),
+            SourceId::Github => self.releases.as_ref(),
+        }
+        .and_then(Url::host_str)
     }
 
-    fn under_service(&self, path: &str) -> Url {
+    fn under_service(&self, path: &str) -> Option<Url> {
         // The origin ends in `/` (Endpoints::new); a path of plain segments joins under it.
-        self.service
-            .join(path)
-            .unwrap_or_else(|_| self.service.clone())
+        self.service.as_ref()?.join(path).ok()
     }
 }
 
@@ -394,27 +479,13 @@ impl Default for Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn https() -> Endpoints {
-        Endpoints::new(
-            "https://releases.example",
-            "https://api.github.example/repos/owner/companion/releases",
-            &[
-                "releases.example",
-                "api.github.example",
-                "github.example",
-                "objects.github.example",
-            ],
-            false,
-        )
-        .expect("endpoints")
-    }
+    use crate::testing::{https_endpoints, https_endpoints_of};
 
     #[test]
     fn the_addresses_are_the_services_and_githubs_shape() {
-        let endpoints = https();
+        let endpoints = https_endpoints();
         assert_eq!(
-            endpoints.manifest_url().as_str(),
+            endpoints.manifest_url().unwrap().as_str(),
             "https://releases.example/downloads/devtab-companion"
         );
         assert_eq!(
@@ -424,23 +495,40 @@ mod tests {
                     Platform::MacosAarch64,
                     "devtab-0.2.0-macos-arm64.tar.gz"
                 )
+                .unwrap()
                 .as_str(),
             "https://releases.example/devtab-companion/0.2.0/macos-aarch64/devtab-0.2.0-macos-arm64.tar.gz"
         );
         assert_eq!(
-            endpoints.releases_url(20).as_str(),
+            endpoints.releases_url(20).unwrap().as_str(),
             "https://api.github.example/repos/owner/companion/releases?per_page=20"
         );
-        assert_eq!(endpoints.host(SourceId::Service), "releases.example");
-        assert_eq!(endpoints.host(SourceId::Github), "api.github.example");
+        assert_eq!(endpoints.host(SourceId::Service), Some("releases.example"));
+        assert_eq!(endpoints.host(SourceId::Github), Some("api.github.example"));
         let loopback = Endpoints::loopback(8080);
         assert_eq!(
-            loopback.manifest_url().as_str(),
+            loopback.manifest_url().unwrap().as_str(),
             "http://127.0.0.1:8080/downloads/devtab-companion"
         );
         assert_eq!(
-            loopback.releases_url(20).as_str(),
+            loopback.releases_url(20).unwrap().as_str(),
             "http://127.0.0.1:8080/github/releases?per_page=20"
+        );
+        // One source: the other's addresses are none.
+        let service = https_endpoints_of(true, false);
+        assert!(service.has(SourceId::Service) && !service.has(SourceId::Github));
+        assert_eq!(service.releases_url(20), None);
+        assert_eq!(service.host(SourceId::Github), None);
+        let github = https_endpoints_of(false, true);
+        assert!(github.has(SourceId::Github) && !github.has(SourceId::Service));
+        assert_eq!(github.manifest_url(), None);
+        assert_eq!(
+            github.artifact_url(
+                "0.2.0",
+                Platform::LinuxX64,
+                "devtab-0.2.0-linux-x86_64.tar.gz"
+            ),
+            None
         );
     }
 
@@ -448,7 +536,7 @@ mod tests {
     /// comparing the host alone, or by allowing http.
     #[test]
     fn only_the_hosts_of_the_list_over_https_are_opened() {
-        let endpoints = https();
+        let endpoints = https_endpoints();
         for allowed in [
             "https://releases.example/devtab-companion/0.2.0/x",
             "https://github.example/owner/companion/releases/download/v0.2.0/devtab-0.2.0-linux-x86_64.tar.gz",
@@ -482,63 +570,207 @@ mod tests {
     }
 
     /// The addresses must be on their own list, https, and an origin for the service; plain http only for loopback
-    /// hosts.
+    /// hosts; at least one source.
     #[test]
     fn addresses_off_their_own_list_are_refused() {
         let hosts = &["releases.example", "api.github.example"][..];
         let list = "https://api.github.example/repos/owner/companion/releases";
+        let query = format!("{list}?per_page=1");
         for (service, releases, hosts, plain) in [
-            ("https://other.example", list, hosts, false),
+            (Some("https://other.example"), Some(list), hosts, false),
             (
-                "https://releases.example",
-                "https://api.other.example/r",
+                Some("https://releases.example"),
+                Some("https://api.other.example/r"),
                 hosts,
                 false,
             ),
-            ("http://releases.example", list, hosts, false),
-            ("https://releases.example/sub", list, hosts, false),
+            (Some("http://releases.example"), Some(list), hosts, false),
             (
-                "https://releases.example",
-                &format!("{list}?per_page=1"),
+                Some("https://releases.example/sub"),
+                Some(list),
                 hosts,
                 false,
             ),
-            ("https://releases.example", list, &[][..], false),
             (
-                "http://releases.example",
-                "http://api.github.example/r",
+                Some("https://releases.example"),
+                Some(query.as_str()),
+                hosts,
+                false,
+            ),
+            (Some("https://releases.example"), Some(list), &[][..], false),
+            (
+                Some("http://releases.example"),
+                Some("http://api.github.example/r"),
                 hosts,
                 true,
             ),
             (
-                "https://releases.example",
-                list,
+                Some("https://releases.example"),
+                Some(list),
                 &["releases.example/path"][..],
                 false,
             ),
+            (None, None, hosts, false),
         ] {
             assert_eq!(
                 Endpoints::new(service, releases, hosts, plain),
                 None,
-                "{service} {releases} {hosts:?}"
+                "{service:?} {releases:?} {hosts:?}"
             );
         }
-        assert!(Endpoints::new("https://releases.example/", list, hosts, false).is_some());
+        assert!(
+            Endpoints::new(Some("https://releases.example/"), Some(list), hosts, false).is_some()
+        );
+        assert!(Endpoints::new(None, Some(list), hosts, false).is_some());
+        assert!(Endpoints::new(Some("https://releases.example"), None, hosts, false).is_some());
     }
 
-    /// Until the owner sets them, the production addresses are a refusal; once set, they are https and on their own
-    /// list.
+    /// The owner's decision of 2026-12-11: the production addresses are the build's input. Given as data here, never
+    /// read from the test run's environment: neither is a refusal; one is that source alone; both are both; the
+    /// service's host and GitHub's four hosts make the list, nothing else.
     #[test]
-    fn the_production_addresses_are_set_in_one_place() {
-        match PRODUCTION {
-            None => assert_eq!(Endpoints::production(), Err(Refusal::NoAddresses)),
-            Some(production) => {
-                let endpoints = Endpoints::production().expect("the production addresses");
-                assert!(!endpoints.plain());
-                assert!(production.service.starts_with("https://"));
-                assert!(production.releases.starts_with("https://"));
+    fn the_production_addresses_are_what_the_build_was_given() {
+        assert_eq!(Endpoints::of_built(None, None), Err(Refusal::NoAddresses));
+        assert_eq!(
+            Endpoints::of_built(Some(""), None),
+            Err(Refusal::NoAddresses)
+        );
+
+        let service = Endpoints::of_built(Some("https://releases.example"), None).unwrap();
+        assert!(service.has(SourceId::Service) && !service.has(SourceId::Github));
+        assert_eq!(
+            service.manifest_url().unwrap().as_str(),
+            "https://releases.example/downloads/devtab-companion"
+        );
+        assert!(service.allows(&Url::parse("https://releases.example/x").unwrap()));
+        assert!(!service.allows(&Url::parse("https://api.github.com/x").unwrap()));
+
+        let github = Endpoints::of_built(None, Some("owner/companion")).unwrap();
+        assert!(github.has(SourceId::Github) && !github.has(SourceId::Service));
+        assert_eq!(
+            github.releases_url(20).unwrap().as_str(),
+            "https://api.github.com/repos/owner/companion/releases?per_page=20"
+        );
+        for host in GITHUB_HOSTS {
+            assert!(
+                github.allows(&Url::parse(&format!("https://{host}/x")).unwrap()),
+                "{host}"
+            );
+        }
+        assert!(!github.allows(&Url::parse("https://releases.example/x").unwrap()));
+
+        let both = Endpoints::of_built(
+            Some("https://releases.example:8443/"),
+            Some("owner/companion"),
+        )
+        .unwrap();
+        assert!(both.has(SourceId::Service) && both.has(SourceId::Github));
+        assert_eq!(
+            both.manifest_url().unwrap().as_str(),
+            "https://releases.example:8443/downloads/devtab-companion"
+        );
+        assert!(!both.plain());
+        assert_eq!(both.hosts.len(), 1 + GITHUB_HOSTS.len());
+
+        // What the build shows: the host it was given, the repository, or none.
+        assert_eq!(
+            Built::of(
+                Some("https://releases.example:8443/"),
+                Some("owner/companion")
+            ),
+            Built {
+                service_host: Some("releases.example:8443".to_owned()),
+                repository: Some("owner/companion".to_owned()),
+            }
+        );
+        assert!(Built::of(None, Some("")).is_empty());
+        assert!(Built::of(Some("http://releases.example"), Some("no-slash")).is_empty());
+        // This build's own: whatever it was given, it agrees with its production addresses.
+        let built = Built::this();
+        match Endpoints::production() {
+            Ok(endpoints) => {
+                assert_eq!(
+                    endpoints.host(SourceId::Service).is_some(),
+                    built.service_host.is_some()
+                );
+                assert_eq!(endpoints.has(SourceId::Github), built.repository.is_some());
+            }
+            Err(refusal) => {
+                assert_eq!(refusal, Refusal::NoAddresses);
+                assert!(built.is_empty());
             }
         }
+    }
+
+    /// A value that is not a base or a repository is refused by name (the build script refuses it first, with the same
+    /// check). Red by taking any string.
+    #[test]
+    fn a_production_address_that_is_not_one_is_refused() {
+        for service in [
+            "http://releases.example",
+            "releases.example",
+            "https://releases.example/path",
+            "https://releases.example/?q=1",
+            "https://releases.example#x",
+            "https://user@releases.example",
+            "https://user:pass@releases.example",
+            "https://RELEASES.example",
+            "https://releases",
+            "https://releases..example",
+            "https://-releases.example",
+            "https://releases.example:0",
+            "https://releases.example:70000",
+            "https://releases.example:",
+            "https://releases.example:+1",
+            " https://releases.example",
+            "https://releases.example ",
+            "https://releases.example//",
+            "https://releases.example\\x",
+        ] {
+            assert!(
+                matches!(Endpoints::of_built(Some(service), None), Err(Refusal::BadAddress(why)) if why.starts_with("DEVTAB_UPDATE_SERVICE_URL")),
+                "{service:?}"
+            );
+            assert!(build_input::service_origin(service).is_err(), "{service:?}");
+        }
+        for repository in [
+            "companion",
+            "owner/",
+            "/companion",
+            "owner/companion/extra",
+            "-owner/companion",
+            "owner-/companion",
+            "own er/companion",
+            "owner/compa nion",
+            "owner/..",
+            "owner/.",
+            "owner/compan!on",
+            "https://github.com/owner/companion",
+            &"o".repeat(40),
+        ] {
+            assert!(
+                matches!(Endpoints::of_built(None, Some(repository)), Err(Refusal::BadAddress(why)) if why.starts_with("DEVTAB_UPDATE_GITHUB_REPO")),
+                "{repository:?}"
+            );
+        }
+        for (good, origin) in [
+            ("https://releases.example", "https://releases.example"),
+            ("https://releases.example/", "https://releases.example"),
+            (
+                "https://releases.example:8443",
+                "https://releases.example:8443",
+            ),
+            ("https://a-b.c1.example", "https://a-b.c1.example"),
+        ] {
+            assert_eq!(build_input::service_origin(good), Ok(origin.to_owned()));
+        }
+        for good in ["owner/companion", "Own-er1/devtab.dev_server-2", "o/c"] {
+            assert_eq!(build_input::github_repository(good), Ok(good));
+        }
+        assert_eq!(
+            Refusal::BadAddress("x".into()).to_string(),
+            "this build's update address is not one: x"
+        );
     }
 
     /// A release build answers production whatever the variable says; a debug build takes loopback and refuses

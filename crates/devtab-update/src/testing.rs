@@ -93,7 +93,9 @@ impl Signer {
                 "arch": release.platform.arch(),
                 "format": release.platform.format().token(),
                 "filename": release.file(),
-                "url": endpoints.artifact_url(&release.version, release.platform, &release.file()).as_str(),
+                "url": endpoints
+                    .artifact_url(&release.version, release.platform, &release.file())
+                    .map(|url| url.to_string()),
                 "size": release.bytes.len(),
                 "sha256": statement.sha256,
                 "sig": self.sign_text(&statement.text().expect("a statement")),
@@ -175,15 +177,24 @@ impl Release {
 /// Addresses on reserved names, as production's will be shaped: the release service, GitHub's API, its download host
 /// and the host it redirects a download to.
 pub fn https_endpoints() -> Endpoints {
+    https_endpoints_of(true, true)
+}
+
+const TEST_SERVICE: &str = "https://releases.example";
+const TEST_RELEASES: &str = "https://api.github.example/repos/owner/companion/releases";
+const TEST_HOSTS: [&str; 4] = [
+    "releases.example",
+    "api.github.example",
+    "github.example",
+    "objects.github.example",
+];
+
+/// [`https_endpoints`] with the release service, GitHub, or both: a build given one source or both.
+pub fn https_endpoints_of(service: bool, github: bool) -> Endpoints {
     Endpoints::new(
-        "https://releases.example",
-        "https://api.github.example/repos/owner/companion/releases",
-        &[
-            "releases.example",
-            "api.github.example",
-            "github.example",
-            "objects.github.example",
-        ],
+        service.then_some(TEST_SERVICE),
+        github.then_some(TEST_RELEASES),
+        &TEST_HOSTS,
         false,
     )
     .expect("the test's addresses")
@@ -223,6 +234,17 @@ impl World {
         }
     }
 
+    /// This world as a build given `source` alone sees it (for [`World::https`]): the other source's addresses are
+    /// not in its endpoints, though its routes are still served.
+    #[must_use]
+    pub fn only(mut self, source: crate::SourceId) -> World {
+        self.endpoints = https_endpoints_of(
+            source == crate::SourceId::Service,
+            source == crate::SourceId::Github,
+        );
+        self
+    }
+
     /// GitHub's `browser_download_url` of the file `name` of `version`'s release.
     pub fn download_url(&self, version: &str, name: &str) -> Url {
         self.downloads.join(&format!("v{version}/{name}")).unwrap()
@@ -235,8 +257,18 @@ impl World {
 
     /// The release service's file of `release`.
     pub fn service_url(&self, release: &Release) -> Url {
-        self.endpoints
+        self.service_endpoints()
             .artifact_url(&release.version, release.platform, &release.file())
+            .unwrap()
+    }
+
+    /// The addresses that hold the release service even when this world's build does not ask it.
+    fn service_endpoints(&self) -> Endpoints {
+        if self.endpoints.plain() {
+            self.endpoints.clone()
+        } else {
+            https_endpoints()
+        }
     }
 
     /// GitHub's release list of the releases: one release per version, the newest first, each with its archives,
@@ -291,9 +323,10 @@ impl World {
 
     /// The release service's answers: the manifest and each file.
     pub fn service_routes(&self) -> Vec<(Url, Response)> {
+        let service = self.service_endpoints();
         let mut routes = vec![(
-            self.endpoints.manifest_url(),
-            Response::ok(self.signer.manifest(&self.endpoints, &self.releases)),
+            service.manifest_url().unwrap(),
+            Response::ok(self.signer.manifest(&service, &self.releases)),
         )];
         for release in &self.releases {
             routes.push((
@@ -307,7 +340,9 @@ impl World {
     /// GitHub's answers: the release list, and each archive and `.update` file through a redirect.
     pub fn github_routes(&self) -> Vec<(Url, Response)> {
         let mut routes = vec![(
-            self.endpoints.releases_url(Limits::default().per_page),
+            self.service_endpoints()
+                .releases_url(Limits::default().per_page)
+                .unwrap(),
             Response::ok(self.release_list()),
         )];
         for release in &self.releases {

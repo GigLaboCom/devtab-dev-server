@@ -130,7 +130,9 @@ pub(crate) fn verify(
     };
     let text = statement.text().map_err(Rejected::Malformed)?;
     // Built here from the fields the statement covers, and compared with what the manifest says.
-    let location = endpoints.artifact_url(&announced.version, platform, &asset.filename);
+    let location = endpoints
+        .artifact_url(&announced.version, platform, &asset.filename)
+        .ok_or(Rejected::NotOurUrl)?;
     if asset.url.as_deref() != Some(location.as_str()) {
         return Err(Rejected::NotOurUrl);
     }
@@ -280,6 +282,7 @@ mod tests {
                         Platform::MacosAarch64,
                         "devtab-0.2.1-macos-arm64.tar.gz",
                     )
+                    .unwrap()
                     .as_str()
                     .into();
             }),
@@ -292,6 +295,7 @@ mod tests {
                         Platform::MacosAarch64,
                         "devtab-0.2.0-macos-arm64-b.tar.gz",
                     )
+                    .unwrap()
                     .as_str()
                     .into();
             }),
@@ -319,6 +323,7 @@ mod tests {
         value["versions"][0]["assets"][0]["arch"] = "x64".into();
         value["versions"][0]["assets"][0]["url"] = endpoints
             .artifact_url("0.2.0", Platform::MacosX64, &release.file())
+            .unwrap()
             .as_str()
             .into();
         assert_eq!(

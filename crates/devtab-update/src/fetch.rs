@@ -308,12 +308,16 @@ mod tests {
         let limits = Limits::default();
         let transport = Scripted::new();
         transport.route(
-            endpoints.manifest_url().as_str(),
+            endpoints.manifest_url().unwrap().as_str(),
             Response::redirect("https://releases.example/elsewhere"),
         );
         assert_eq!(
             fetch(&transport, &endpoints, &limits)
-                .get(&endpoints.manifest_url(), Accept::Json, Redirects::None)
+                .get(
+                    &endpoints.manifest_url().unwrap(),
+                    Accept::Json,
+                    Redirects::None
+                )
                 .unwrap_err(),
             Reason::Redirect
         );
@@ -342,7 +346,7 @@ mod tests {
     fn statuses_are_named() {
         let endpoints = https_endpoints();
         let limits = Limits::default();
-        let url = endpoints.manifest_url();
+        let url = endpoints.manifest_url().unwrap();
         for (response, reason) in [
             (Response::status(503), Reason::Http(503)),
             (Response::status(500), Reason::Http(500)),
@@ -372,7 +376,7 @@ mod tests {
             body: 10,
             ..Limits::default()
         };
-        let url = endpoints.manifest_url();
+        let url = endpoints.manifest_url().unwrap();
         let transport = Scripted::new();
         for (body, expected) in [
             (vec![b'x'; 10], Ok(vec![b'x'; 10])),

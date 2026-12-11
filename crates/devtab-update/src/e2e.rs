@@ -75,7 +75,7 @@ fn every_request_carries_nothing_but_the_get() {
         let server = Server::start();
         let world = serving(&server);
         server.route(
-            &world.endpoints.manifest_url(),
+            &world.endpoints.manifest_url().unwrap(),
             Response::ok(world.signer.manifest(&world.endpoints, &world.releases))
                 .with_header("Set-Cookie", "visitor=1; Path=/"),
         );
@@ -149,7 +149,10 @@ fn every_request_carries_nothing_but_the_get() {
 fn a_failing_source_is_left_over_a_real_connection() {
     let server = Server::start();
     let world = serving(&server);
-    server.route(&world.endpoints.manifest_url(), Response::status(503));
+    server.route(
+        &world.endpoints.manifest_url().unwrap(),
+        Response::status(503),
+    );
     let outcome = updater(&world, Source::Auto).check(&wanted("0.1.1", Platform::LinuxX64));
     let offer = outcome.offer().expect("GitHub's offer");
     assert_eq!(
@@ -159,7 +162,10 @@ fn a_failing_source_is_left_over_a_real_connection() {
 
     let mut long = b"[".to_vec();
     long.resize(256 * 1024 + 10, b' ');
-    server.route(&world.endpoints.releases_url(20), Response::chunked(long));
+    server.route(
+        &world.endpoints.releases_url(20).unwrap(),
+        Response::chunked(long),
+    );
     server.routes(&world.service_routes());
     let outcome = updater(&world, Source::Github).check(&wanted("0.1.1", Platform::LinuxX64));
     let offer = outcome.offer().expect("the service's offer").clone();
@@ -223,8 +229,8 @@ fn a_secure_connection_that_fails_is_tls() {
         }
     });
     let endpoints = Endpoints::new(
-        &format!("https://127.0.0.1:{port}"),
-        &format!("https://127.0.0.1:{port}/github/releases"),
+        Some(&format!("https://127.0.0.1:{port}")),
+        Some(&format!("https://127.0.0.1:{port}/github/releases")),
         &[&format!("127.0.0.1:{port}")],
         false,
     )

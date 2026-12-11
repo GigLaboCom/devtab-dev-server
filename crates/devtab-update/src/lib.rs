@@ -18,8 +18,9 @@
 //! `update-state.json`.
 //!
 //! Every request is a bare `GET` with `User-Agent: devtab-companion` and `Accept`, to a host of the allow-list over
-//! https ([`Endpoints`]); the production addresses are data set in one place ([`endpoints`]), and until they are set
-//! nothing is asked ([`Refusal::NoAddresses`]), as with no key ([`Refusal::NoKeys`]).
+//! https ([`Endpoints`]). The production addresses are the build's input (`DEVTAB_UPDATE_SERVICE_URL`,
+//! `DEVTAB_UPDATE_GITHUB_REPO`: [`build_input`], [`Built`]); a build given neither asks nothing
+//! ([`Refusal::NoAddresses`]), as a build with no key ([`Refusal::NoKeys`]); a build given one has that source alone.
 //!
 //! # A leaf
 //!
@@ -36,6 +37,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod build_input;
 pub mod check;
 pub mod download;
 pub mod endpoints;
@@ -56,7 +58,7 @@ mod e2e;
 
 pub use check::{Asked, Guard, Held, Offer, Outcome, Refused, Updater, Verdict, Wanted};
 pub use download::{DownloadError, Downloaded, Fault};
-pub use endpoints::{Endpoints, Limits, Source, SourceFrom, SourceId, SourceSetting};
+pub use endpoints::{Built, Endpoints, Limits, Source, SourceFrom, SourceId, SourceSetting};
 pub use fetch::Reason;
 pub use keys::{KeyId, Keyring, PublicKey};
 pub use reqwest::Url;
@@ -208,9 +210,13 @@ pub enum Refusal {
     /// This build carries no public key: it could not tell a signed release from a forged one, so it asks nothing
     /// and offers nothing (spec §2.3).
     NoKeys,
-    /// The production addresses (the release service, the GitHub repository's releases, the hosts they may send
-    /// this program to) are not set in this build ([`endpoints`]): nothing is asked.
+    /// This build was given neither the release service's base (`DEVTAB_UPDATE_SERVICE_URL`) nor the repository
+    /// (`DEVTAB_UPDATE_GITHUB_REPO`): nothing is asked.
     NoAddresses,
+    /// A production address that is not one: not https, a base with a path, query or credentials, a repository
+    /// that is not `<owner>/<name>`. The build script refuses it first; this is the same check where the crate reads
+    /// it.
+    BadAddress(String),
     /// A debug build was pointed through `DEVTAB_UPDATE_BASE` at something other than `http` on a loopback address
     /// with a port: refused, so that a test never reaches a real host by a typo.
     BaseRefused(String),
@@ -226,6 +232,7 @@ impl std::fmt::Display for Refusal {
         match self {
             Refusal::NoKeys => f.write_str("this build carries no update key"),
             Refusal::NoAddresses => f.write_str("this build has no update addresses"),
+            Refusal::BadAddress(why) => write!(f, "this build's update address is not one: {why}"),
             Refusal::BaseRefused(value) => write!(
                 f,
                 "DEVTAB_UPDATE_BASE is not http on a loopback address with a port: {value}"

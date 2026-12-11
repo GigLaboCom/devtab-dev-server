@@ -16,6 +16,11 @@
 //! `highest_installed` is held back and the search ends there; one this installation rolled back is passed over by an
 //! automatic check and offered by one the person asks for. When both sources answer, the newer offer wins, the first
 //! source's on a tie.
+//!
+//! A build given one source only (`DEVTAB_UPDATE_SERVICE_URL` or `DEVTAB_UPDATE_GITHUB_REPO` alone) asks that one
+//! whatever the setting's order: there is nothing to fall over to, so its failure is the check's failure and a
+//! version it announced that did not verify is refused and said, with nothing offered in its place but a lower
+//! verified one of the same source.
 
 use std::sync::Arc;
 
@@ -222,7 +227,8 @@ struct Answer {
 pub struct Updater {
     pub(crate) keyring: Keyring,
     pub(crate) endpoints: Endpoints,
-    pub(crate) order: [SourceId; 2],
+    /// The setting's order, of the sources these addresses have: one or two.
+    pub(crate) order: Vec<SourceId>,
     pub(crate) transport: Arc<dyn Transport>,
     pub(crate) limits: Limits,
 }
@@ -263,10 +269,15 @@ impl Updater {
         if keyring.is_empty() {
             return Err(Refusal::NoKeys);
         }
+        let order = source
+            .order()
+            .into_iter()
+            .filter(|source| endpoints.has(*source))
+            .collect();
         Ok(Updater {
             keyring,
             endpoints,
-            order: source.order(),
+            order,
             transport,
             limits,
         })
@@ -276,9 +287,9 @@ impl Updater {
         &self.endpoints
     }
 
-    /// The sources in the order they are asked.
-    pub fn order(&self) -> [SourceId; 2] {
-        self.order
+    /// The sources in the order they are asked: the setting's, of those the build has.
+    pub fn order(&self) -> &[SourceId] {
+        &self.order
     }
 
     pub(crate) fn fetch(&self) -> Fetch<'_> {
@@ -290,48 +301,41 @@ impl Updater {
     }
 
     /// Ask the sources in order for the newest version verified for `wanted`. Blocking: run it on a thread of its own.
+    ///
+    /// The second source is asked only when the first failed or announced a newer version that did not verify. A build
+    /// with one source has no second: its failure is the check's, and its refusals are said without a fall-over.
     pub fn check(&self, wanted: &Wanted) -> Outcome {
-        let [first, second] = self.order;
-        let answer = match self.ask(first, wanted) {
-            Ok(answer) if answer.refused.is_empty() => {
-                return Outcome {
-                    verdict: match answer.offer {
-                        Some(offer) => Verdict::Offer(Box::new(offer)),
-                        None => Verdict::NothingNewer { source: first },
-                    },
-                    asked: vec![Asked {
-                        source: first,
-                        failed: None,
-                    }],
-                    refused: Vec::new(),
-                    held: answer.held,
-                };
+        let mut answers: Vec<(SourceId, Result<Answer, Reason>)> = Vec::new();
+        for &source in &self.order {
+            let answer = self.ask(source, wanted);
+            let clean = matches!(&answer, Ok(answer) if answer.refused.is_empty());
+            answers.push((source, answer));
+            if clean {
+                break;
             }
-            other => other,
-        };
-        let left = answer.as_ref().err().copied().unwrap_or(Reason::Refused);
-        let other = self.ask(second, wanted);
-        let failed = |answer: &Result<Answer, Reason>| match answer {
-            Err(reason) => Some(*reason),
-            Ok(answer) if !answer.refused.is_empty() => Some(Reason::Refused),
-            Ok(_) => None,
-        };
-        let asked = vec![
-            Asked {
-                source: first,
-                failed: Some(left),
-            },
-            Asked {
-                source: second,
-                failed: failed(&other),
-            },
-        ];
-        let both_failed = answer.is_err() && other.is_err();
-        let second_answered = other.is_ok();
+        }
+        let asked: Vec<Asked> = answers
+            .iter()
+            .map(|(source, answer)| Asked {
+                source: *source,
+                failed: match answer {
+                    Err(reason) => Some(*reason),
+                    Ok(answer) if !answer.refused.is_empty() => Some(Reason::Refused),
+                    Ok(_) => None,
+                },
+            })
+            .collect();
+        let all_failed = answers.iter().all(|(_, answer)| answer.is_err());
+        let answered = answers
+            .iter()
+            .rev()
+            .find(|(_, answer)| answer.is_ok())
+            .map(|(source, _)| *source);
         let mut offer: Option<Offer> = None;
         let mut refused = Vec::new();
         let mut held: Option<Held> = None;
-        for answer in [answer, other].into_iter().flatten() {
+        for (_, answer) in answers {
+            let Ok(answer) = answer else { continue };
             refused.extend(answer.refused);
             if let Some(candidate) = answer.offer
                 && offer
@@ -348,17 +352,16 @@ impl Updater {
                 held = Some(candidate);
             }
         }
-        let verdict = match offer {
-            Some(mut offer) => {
-                if offer.source == second {
-                    offer.fell_over = Some(left);
+        let first = &asked[0];
+        let verdict = match (offer, answered) {
+            (Some(mut offer), _) => {
+                if offer.source != first.source {
+                    offer.fell_over = first.failed;
                 }
                 Verdict::Offer(Box::new(offer))
             }
-            None if both_failed => Verdict::Failed,
-            None => Verdict::NothingNewer {
-                source: if second_answered { second } else { first },
-            },
+            (None, Some(source)) if !all_failed => Verdict::NothingNewer { source },
+            (None, _) => Verdict::Failed,
         };
         Outcome {
             verdict,
@@ -374,11 +377,8 @@ impl Updater {
         let platform = wanted.platform;
         match source {
             SourceId::Service => {
-                let bytes = fetch.small(
-                    &self.endpoints.manifest_url(),
-                    Accept::Json,
-                    Redirects::None,
-                )?;
+                let url = self.endpoints.manifest_url().ok_or(Reason::Host)?;
+                let bytes = fetch.small(&url, Accept::Json, Redirects::None)?;
                 let served = service::parse(&bytes)?;
                 let candidates = service::candidates(&served, platform, &wanted.running);
                 choose(source, wanted, &candidates, |candidate| {
@@ -394,11 +394,11 @@ impl Updater {
                 })
             }
             SourceId::Github => {
-                let bytes = fetch.small(
-                    &self.endpoints.releases_url(self.limits.per_page),
-                    Accept::GithubJson,
-                    Redirects::Listed,
-                )?;
+                let url = self
+                    .endpoints
+                    .releases_url(self.limits.per_page)
+                    .ok_or(Reason::Host)?;
+                let bytes = fetch.small(&url, Accept::GithubJson, Redirects::Listed)?;
                 let releases = github::parse(&bytes)?;
                 let candidates = github::candidates(&releases, platform, &wanted.running);
                 choose(source, wanted, &candidates, |candidate| {

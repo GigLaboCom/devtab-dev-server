@@ -157,7 +157,12 @@ impl Updater {
             .map_err(|error| DownloadError::Write(error.kind()))?;
         let part = part_of(&into);
         let mut failed = Vec::new();
-        for source in [offer.source, offer.source.other()] {
+        // The other source only when the build has it: one source has nothing to fall over to.
+        let sources = [offer.source, offer.source.other()];
+        for source in sources
+            .into_iter()
+            .filter(|source| self.endpoints.has(*source))
+        {
             let location = if source == offer.source {
                 Ok(offer.location.clone())
             } else {
@@ -195,19 +200,18 @@ impl Updater {
     /// address its release list gives for the file of that name, on a host of the list.
     fn locate(&self, source: SourceId, offer: &Offer) -> Result<Url, Fault> {
         match source {
-            SourceId::Service => Ok(self.endpoints.artifact_url(
-                &offer.statement.version,
-                offer.platform,
-                offer.file(),
-            )),
+            SourceId::Service => self
+                .endpoints
+                .artifact_url(&offer.statement.version, offer.platform, offer.file())
+                .ok_or(Fault::Missing),
             SourceId::Github => {
+                let list = self
+                    .endpoints
+                    .releases_url(self.limits.per_page)
+                    .ok_or(Fault::Missing)?;
                 let bytes = self
                     .fetch()
-                    .small(
-                        &self.endpoints.releases_url(self.limits.per_page),
-                        Accept::GithubJson,
-                        Redirects::Listed,
-                    )
+                    .small(&list, Accept::GithubJson, Redirects::Listed)
                     .map_err(Fault::Reason)?;
                 let releases = github::parse(&bytes).map_err(Fault::Reason)?;
                 let url = releases

@@ -380,7 +380,7 @@ mod tests {
             sha256: release.sha256(),
             key: crate::testing::Signer::new().id(),
             source: SourceId::Github,
-            location: https_endpoints().manifest_url(),
+            location: https_endpoints().manifest_url().unwrap(),
             fell_over: Some(Reason::Timeout),
         };
         let asked = vec![
