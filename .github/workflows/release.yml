@@ -1,22 +1,38 @@
-# A tag cuts the release. Push `v0.1.0` (the workspace's version in Cargo.toml) and this builds the companion on each
-# system, packs it with script/package, and opens the GitHub release with the archives, SHA256SUMS, and the notes of
-# that version from CHANGELOG.md.
+# A tag cuts the release. Push `v0.2.0` (the workspace's version in Cargo.toml; `v0.2.0-beta.1` for a pre-release) and
+# this builds the companion on each system, packs it with script/package, opens the GitHub release as a draft with the
+# archives, SHA256SUMS and the notes of that version from CHANGELOG.md, publishes the update, and then the release.
 #
-#   git tag -a v0.1.0 -m "0.1.0" && git push origin v0.1.0
+#   git tag -a v0.2.0 -m "0.2.0" && git push origin v0.2.0
 #
 # Assets: devtab-<version>-<os>-<arch>.<ext>, os macos | linux | windows, arch arm64 | x86_64, ext tar.gz (zip on
-# Windows). Windows is built when it builds: its job may fail without stopping the release.
+# Windows), and with the update published <archive>.update beside each. Windows is built when it builds: its job may
+# fail without stopping the release, which then goes out, and its update too, without it.
+#
+# The build is a release build (DEVTAB_RELEASE=1) given the update's addresses: DEVTAB_UPDATE_GITHUB_REPO, this
+# repository, and DEVTAB_UPDATE_SERVICE_URL, the repository variable of that name (the release service's https base;
+# not set: the builds' update asks GitHub alone). Each archive gets a build provenance attestation.
 #
 # Signing: macOS programs are signed and notarized when the six APPLE_* secrets are set (none: unsigned; some: the
-# job fails). Linux and Windows archives are not signed; SHA256SUMS vouches for every archive.
+# job fails). Linux and Windows archives are not signed; SHA256SUMS and the attestations vouch for every archive.
 #
-# Every action is pinned to a full commit SHA, its tag in the comment.
+# The update, publish-update, runs in the Environment `releases`, which only tags v* may use. With its three secrets
+# (RELEASES_PUBLISH_TOKEN, DEVTAB_UPDATE_SIGNING_KEY, DEVTAB_UPDATE_SIGNING_KEY_PASSWORD) each archive of the draft,
+# held to SHA256SUMS and to its attestation, gets its signed statement (scripts/release/update/): the <archive>.update
+# on the release and, with the variable, the file on the release service; both are read back and verified with the
+# committed public key. Without the secrets nothing is signed or published and no installation is offered the
+# version; with some of them the job fails. A pre-release publishes no update. Last, always, the draft is published.
+# Again by hand: Actions › release › Run workflow, "Use workflow from" the tag: only publish-update runs, and it
+# replaces the .update files and the service's files in place. docs/development.md, "Releasing", says it all.
+#
+# Every action is pinned to a full commit SHA, its tag in the comment, but one, which says so where it is used.
 
 name: release
 
 on:
   push:
     tags: ['v*.*.*']
+  # The update of a release published again: run from the release's tag; only publish-update runs.
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -28,14 +44,18 @@ permissions:
 jobs:
   secrets:
     name: secrets
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: The tag is the workspace's version
+        id: version
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -44,7 +64,52 @@ jobs:
             echo "::error::tag $TAG is not the version in Cargo.toml ($version)"
             exit 1
           fi
+          # A release, or a pre-release of one: the companion reads the channel from the version (stable: no suffix).
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
+            echo "::error::$version is not <major>.<minor>.<patch>, or <major>.<minor>.<patch>-beta.<n> for a pre-release"
+            exit 1
+          fi
           grep -q "^## $version\b" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section ## $version"; exit 1; }
+          prerelease=false
+          [[ $version == *-* ]] && prerelease=true
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+      # Said once for the run: what the builds below are given for the update.
+      - name: What the builds are given
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SERVICE_URL: ${{ vars.DEVTAB_UPDATE_SERVICE_URL }}
+        run: |
+          # crates/devtab-update/build.rs refuses a value that is not https://<host>[:<port>]; said here, before the build.
+          if [[ -n $SERVICE_URL && ! $SERVICE_URL =~ ^https://[a-z0-9.-]+(:[0-9]+)?/?$ ]]; then
+            echo "::error title=DEVTAB_UPDATE_SERVICE_URL::The repository variable is not https://<host>: the build refuses it."
+            exit 1
+          fi
+          shopt -s nullglob
+          keys=(crates/devtab-update/keys/*.pem)
+          {
+            echo "### What the builds are given"
+            echo
+            echo "- \`DEVTAB_RELEASE=1\`: release builds."
+            echo "- \`DEVTAB_UPDATE_GITHUB_REPO=$REPOSITORY\`: the update's GitHub source."
+            if [[ -n $SERVICE_URL ]]; then
+              echo "- \`DEVTAB_UPDATE_SERVICE_URL=$SERVICE_URL\` (the repository variable): the update's release service."
+            else
+              echo "- No \`DEVTAB_UPDATE_SERVICE_URL\` (the repository variable is not set): the builds have no release" \
+                "service; their update asks GitHub alone."
+            fi
+            if [[ ${#keys[@]} -gt 0 ]]; then
+              for key in "${keys[@]}"; do names+=("$(basename "$key" .pem)"); done
+              echo "- The update keys compiled in: ${names[*]}."
+            else
+              echo "- No update key is committed (\`crates/devtab-update/keys/\`): the builds never check for updates."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ -z $SERVICE_URL ]]; then
+            echo "::notice title=No release service::DEVTAB_UPDATE_SERVICE_URL is not set: the builds' update asks GitHub alone."
+          fi
+          if [[ ${#keys[@]} -eq 0 ]]; then
+            echo "::warning title=No update key::No key under crates/devtab-update/keys/: the builds never check for updates."
+          fi
       # No tag ships from a history that carries a secret. The release binary, checked against its published SHA-256.
       - name: Install gitleaks
         env:
@@ -156,12 +221,16 @@ jobs:
           umask 077
           mkdir -p ~/private_keys
           echo -n "$APPLE_API_KEY_CONTENT" > ~/private_keys/AuthKey_"$APPLE_API_KEY".p8
-      # Signs and notarizes on macOS when DEVTAB_SIGN=1 (script/sign).
+      # Signs and notarizes on macOS when DEVTAB_SIGN=1 (script/sign). A release build, given the update's addresses,
+      # which crates/devtab-update/build.rs checks (a value that is not one fails the build).
       - name: Build and pack
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          DEVTAB_RELEASE: '1'
+          DEVTAB_UPDATE_GITHUB_REPO: ${{ github.repository }}
+          DEVTAB_UPDATE_SERVICE_URL: ${{ vars.DEVTAB_UPDATE_SERVICE_URL }}
         run: script/package --out dist
       - name: Forget the certificate and the key
         if: always() && steps.signing.outputs.mode == 'developer-id'
@@ -176,6 +245,9 @@ jobs:
         run: |
           ext=tar.gz; [[ $OS == windows ]] && ext=zip
           ls -l "dist/devtab-${TAG#v}-$OS-$ARCH.$ext"
+      # THE UPDATE GATE goes here, a step added together with `devtab update --check`, which does not exist yet: the
+      # build's `devtab`, asked against a loopback stand-in that serves a manifest and a GitHub release signed by a key
+      # made for the run, finds the newer version in both orders of the sources (exit 1), or the build fails.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: devtab-${{ matrix.os }}-${{ matrix.arch }}
@@ -185,11 +257,15 @@ jobs:
 
   release:
     name: release
-    needs: build
+    needs: [secrets, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      # The build provenance attestations, made here rather than in the build jobs: no build script of a dependency
+      # runs in a job that can mint the repository's identity token.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -218,15 +294,241 @@ jobs:
               echo "Windows (x86_64): a preview, \`devtab-$version-windows-x86_64.zip\`. It is not signed yet, so check it" \
                 "against SHA256SUMS; the steps are in docs/guide/install.md."
             } >> "$RUNNER_TEMP/notes.md"
+          else
+            echo "::warning title=No Windows archive::Its build failed: this release, and its update, go out without Windows."
           fi
           {
             echo
             echo "Verify a download: \`sha256sum --check --ignore-missing SHA256SUMS\` (macOS: \`shasum -a 256 -c\`)."
           } >> "$RUNNER_TEMP/notes.md"
-      - name: Open the GitHub release
+          {
+            echo "### The release's archives"
+            echo
+            for archive in dist/devtab-*; do echo "- \`$(basename "$archive")\`"; done
+            ls "dist/devtab-$version-windows-x86_64.zip" >/dev/null 2>&1 ||
+              echo "- No Windows archive: its build failed, and the release and its update go out without it."
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Not pinned by SHA, unlike every other action here: the commit could not be looked up where this was written.
+      # Pin it as the others are: git ls-remote https://github.com/actions/attest-build-provenance 'refs/tags/v2*'.
+      - name: The archives' build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/devtab-*
+      # A draft: publish-update publishes it last, once the update is out, so that GitHub never shows the release
+      # without its .update files.
+      - name: Open the GitHub release as a draft
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.secrets.outputs.prerelease }}
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --verify-tag \
+          pre=()
+          [[ $PRERELEASE == true ]] && pre=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --verify-tag --draft "${pre[@]}" \
             --notes-file "$RUNNER_TEMP/notes.md" dist/devtab-* dist/SHA256SUMS
+
+  # The update (docs/development.md, "Releasing"): each archive's signed statement as <archive>.update on the release
+  # and on the release service, read back and verified; then the draft is published. After `release`, or by hand from
+  # a tag (workflow_dispatch), when it alone runs.
+  publish-update:
+    name: publish-update
+    needs: release
+    # By hand from a branch it runs too, to refuse in its first step (or the Environment's rule refuses it first).
+    if: >-
+      !cancelled() && (needs.release.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && needs.release.result == 'skipped'))
+    # Its OpenSSL 3 signs and verifies Ed25519 with an encrypted key (scripts/release/update/sign.sh).
+    runs-on: ubuntu-24.04
+    # Only tags v* may use the Environment (its rule): no branch reaches the signing key.
+    environment: releases
+    timeout-minutes: 60
+    permissions:
+      # The draft: its files, the .update files, the draft mark.
+      contents: write
+      # gh attestation verify.
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      DEVTAB_UPDATE_GITHUB_REPO: ${{ github.repository }}
+      DEVTAB_UPDATE_SERVICE_URL: ${{ vars.DEVTAB_UPDATE_SERVICE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag
+        id: tag
+        run: |
+          if [[ ! $TAG =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-beta\.[0-9]+)?$ ]]; then
+            echo "::error::$TAG is not a release's tag: run this from v<major>.<minor>.<patch>"
+            exit 1
+          fi
+          version="${TAG#v}"
+          workspace="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          [[ $version == "$workspace" ]] || { echo "::error::tag $TAG is not the version in Cargo.toml ($workspace)"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          prerelease=false
+          [[ $version == *-* ]] && prerelease=true
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+      # All three or none: none is a notice and nothing signed or published; some is an error naming the missing ones.
+      - name: Update secrets
+        id: secrets
+        env:
+          RELEASES_PUBLISH_TOKEN: ${{ secrets.RELEASES_PUBLISH_TOKEN }}
+          DEVTAB_UPDATE_SIGNING_KEY: ${{ secrets.DEVTAB_UPDATE_SIGNING_KEY }}
+          DEVTAB_UPDATE_SIGNING_KEY_PASSWORD: ${{ secrets.DEVTAB_UPDATE_SIGNING_KEY_PASSWORD }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+        run: |
+          have=(); missing=()
+          for n in RELEASES_PUBLISH_TOKEN DEVTAB_UPDATE_SIGNING_KEY DEVTAB_UPDATE_SIGNING_KEY_PASSWORD; do
+            if [ -n "${!n:-}" ]; then have+=("$n"); else missing+=("$n"); fi
+          done
+          if [[ ${#have[@]} -gt 0 && ${#missing[@]} -gt 0 ]]; then
+            echo "::error title=Update half set up::Set: ${have[*]}. Missing: ${missing[*]}. Set all three or none."
+            exit 1
+          elif [[ ${#have[@]} -eq 0 ]]; then
+            echo "mode=skip" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Update not published::No update secret is set in the Environment 'releases':" \
+              "nothing is signed or published, and no installation is offered $TAG."
+            {
+              echo "### Update not published"
+              echo
+              echo "No update secret is set in the Environment \`releases\`: the release is published without"
+              echo "\`.update\` files and nothing goes to the release service, so no installation is offered $TAG."
+              echo "The secrets: docs/development.md, \"Releasing\"."
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [[ $PRERELEASE == true ]]; then
+            # The companion reads the stable channel alone and passes over every pre-release version; what a
+            # pre-release publishes to the update's sources is not decided yet.
+            echo "mode=skip" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Update not published: a pre-release::$TAG is a pre-release: it publishes nothing to" \
+              "the update's sources, and no installation is offered it."
+            {
+              echo "### Update not published: $TAG is a pre-release"
+              echo
+              echo "**A pre-release publishes no update**: no \`.update\` file on the release, nothing on the release"
+              echo "service. The companion reads the stable channel alone; the beta channel is not decided."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "mode=publish" >> "$GITHUB_OUTPUT"
+            echo "The three update secrets are set: each archive's statement is signed and published."
+            if [[ -z $DEVTAB_UPDATE_SERVICE_URL ]]; then
+              echo "::notice title=No release service::The repository variable DEVTAB_UPDATE_SERVICE_URL is not set:" \
+                "the update goes to GitHub alone (the .update files), as the builds were given."
+            fi
+          fi
+      - name: The reference statement and the committed keys
+        if: steps.secrets.outputs.mode == 'publish'
+        run: |
+          openssl version
+          scripts/release/update/statement.sh stable 0.2.0 macos-aarch64 tar.gz devtab-0.2.0-macos-arm64.tar.gz \
+            41234567 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef |
+            cmp - tests/fixtures/update/statement.txt
+          shopt -s nullglob
+          keys=(crates/devtab-update/keys/*.pem)
+          if [[ ${#keys[@]} -eq 0 ]]; then
+            echo "::error::No public key is committed under crates/devtab-update/keys/: no build of $TAG trusts a" \
+              "signature (scripts/release/update-keys.sh)."
+            exit 1
+          fi
+          ls -l "${keys[@]}"
+      - name: The draft's files
+        if: steps.secrets.outputs.mode == 'publish'
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release \
+            --pattern 'devtab-*.tar.gz' --pattern 'devtab-*.zip' --pattern SHA256SUMS
+          ls -l release
+          for required in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
+            [[ -f release/devtab-$VERSION-$required.tar.gz ]] ||
+              { echo "::error::The release has no devtab-$VERSION-$required.tar.gz."; exit 1; }
+          done
+          if [[ ! -f release/devtab-$VERSION-windows-x86_64.zip ]]; then
+            echo "::warning title=No Windows archive::The release has no Windows archive: no update for windows-x64."
+          fi
+          # Every sum holds, and every archive has its sum.
+          (cd release && sha256sum --check --strict SHA256SUMS)
+          shopt -s nullglob
+          for archive in release/devtab-*.tar.gz release/devtab-*.zip; do
+            grep -q "  $(basename "$archive")\$" release/SHA256SUMS ||
+              { echo "::error::$(basename "$archive") is not in SHA256SUMS."; exit 1; }
+          done
+      # Whoever could replace a file of the release could replace SHA256SUMS too; not this repository's attestation.
+      - name: Build attestations
+        if: steps.secrets.outputs.mode == 'publish'
+        run: |
+          shopt -s nullglob
+          for archive in release/devtab-*.tar.gz release/devtab-*.zip; do
+            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY"
+          done
+      # Every archive is signed before any is published: a signing that fails publishes nothing.
+      - name: Sign each archive's statement
+        if: steps.secrets.outputs.mode == 'publish'
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          DEVTAB_UPDATE_SIGNING_KEY: ${{ secrets.DEVTAB_UPDATE_SIGNING_KEY }}
+          DEVTAB_UPDATE_SIGNING_KEY_PASSWORD: ${{ secrets.DEVTAB_UPDATE_SIGNING_KEY_PASSWORD }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/update-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$DEVTAB_UPDATE_SIGNING_KEY" > "$key"
+          unset DEVTAB_UPDATE_SIGNING_KEY
+          mkdir -p "$RUNNER_TEMP/statements"
+          shopt -s nullglob
+          for archive in release/devtab-*.tar.gz release/devtab-*.zip; do
+            name="$(basename "$archive")"
+            scripts/release/update/statement.sh stable "$VERSION" "$archive" > "$RUNNER_TEMP/statements/$name"
+            sig="$(scripts/release/update/sign.sh "$RUNNER_TEMP/statements/$name" "$key" "$archive.update")"
+            echo "$name: signed by key $(cut -d: -f2 <<< "$sig")"
+          done
+      - name: Publish to the release service
+        if: steps.secrets.outputs.mode == 'publish' && env.DEVTAB_UPDATE_SERVICE_URL != ''
+        env:
+          GIT_SHA: ${{ github.sha }}
+          RELEASES_PUBLISH_TOKEN: ${{ secrets.RELEASES_PUBLISH_TOKEN }}
+        run: |
+          shopt -s nullglob
+          archives=(release/devtab-*.tar.gz release/devtab-*.zip)
+          platforms=()
+          for archive in "${archives[@]}"; do platforms+=("$(sed -n 's/^platform //p' "$archive.update")"); done
+          export EXPECTED_PLATFORMS="${platforms[*]}"
+          for archive in "${archives[@]}"; do
+            scripts/release/update/publish.sh "$archive" "$archive.update"
+          done
+      - name: The .update files on the release
+        if: steps.secrets.outputs.mode == 'publish'
+        run: gh release upload "$TAG" release/*.update --clobber --repo "$GITHUB_REPOSITORY"
+      # What a companion will read, read back from both sources and verified with the committed public key through
+      # OpenSSL, apart from the signer; every archive downloaded and held to its statement.
+      - name: Read back what is served
+        if: steps.secrets.outputs.mode == 'publish'
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          shopt -s nullglob
+          archives=(release/devtab-*.tar.gz release/devtab-*.zip)
+          scripts/release/update/verify-served.sh "$VERSION" "${archives[@]}"
+          {
+            echo "### Update published: $VERSION"
+            echo
+            echo "Each archive's signed statement, read back and verified with the committed public key:"
+            echo
+            for archive in "${archives[@]}"; do
+              echo "- \`$(basename "$archive")\` ($(sed -n 's/^platform //p' "$archive.update"))"
+            done
+            echo
+            echo "- GitHub: the \`.update\` file beside each archive."
+            if [[ -n $DEVTAB_UPDATE_SERVICE_URL ]]; then
+              echo "- The release service: each archive with its signature."
+            else
+              echo "- The release service: not given (the repository variable \`DEVTAB_UPDATE_SERVICE_URL\` is not set)."
+            fi
+            [[ -f release/devtab-$VERSION-windows-x86_64.zip ]] || echo "- Windows: no archive, so no update for it."
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Last, and also when nothing above was signed: the release is published.
+      - name: Publish the release
+        run: |
+          gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+          echo "The release $TAG is published." >> "$GITHUB_STEP_SUMMARY"
