@@ -48,6 +48,7 @@ struct Stand {
     handed: Mutex<Vec<Version>>,
     told: Mutex<Vec<String>>,
     left: Mutex<Vec<u8>>,
+    free: std::sync::atomic::AtomicU64,
 }
 
 impl Stand {
@@ -62,6 +63,7 @@ impl Stand {
             handed: Mutex::new(Vec::new()),
             told: Mutex::new(Vec::new()),
             left: Mutex::new(Vec::new()),
+            free: std::sync::atomic::AtomicU64::new(u64::MAX),
         })
     }
 
@@ -149,7 +151,7 @@ impl UpdateSystem for Stand {
     }
 
     fn free_bytes(&self, _path: &std::path::Path) -> std::io::Result<u64> {
-        Ok(u64::MAX)
+        Ok(self.free.load(Ordering::SeqCst))
     }
 
     fn prepare(
@@ -724,4 +726,27 @@ fn status_and_doctor_carry_the_line() {
         .unwrap()
         .clone();
     assert_eq!(line["detail"], "off — run `devtab update --check` to check");
+}
+
+/// The person's update when no source answers, and when the disk cannot hold the download: refused with their codes,
+/// nothing handed over, the download's line saying why.
+#[test]
+fn the_persons_update_refused_by_the_network_or_the_disk() {
+    let (h, stand) = harness("update-person-refused", &["0.2.0"], None);
+    stand.online.store(false, Ordering::SeqCst);
+    let refused = h.sup.update_now(Asker::via(None), true).unwrap_err();
+    assert_eq!(refused.code(), "update-failed");
+    assert!(refused.sentence().contains("no update source answered"));
+    stand.online.store(true, Ordering::SeqCst);
+    stand.free.store(10, Ordering::SeqCst);
+    let refused = h.sup.update_now(Asker::via(None), true).unwrap_err();
+    assert_eq!(refused.code(), "update-not-ready");
+    assert!(
+        refused.sentence().contains("disk-low"),
+        "{}",
+        refused.sentence()
+    );
+    assert_eq!(lines(&h, "update-download")[0]["outcome"], "disk-low");
+    assert!(stand.handed().is_empty());
+    assert_eq!(h.sup.updates.take_leave(), None);
 }
