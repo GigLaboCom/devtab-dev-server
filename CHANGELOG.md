@@ -6,11 +6,20 @@
   answer, for a newer version signed by its own key, downloads and checks it, and in the mode `auto` restarts into it
   when nothing is busy; a version that does not start with its server running is taken back. `devtab update` checks,
   installs and shows the state; `devtab update mode|channel|source` chooses how; the menu bar has Check for Updates…
-  and an Updates submenu.
+  and an Updates submenu; `devtab init` says which mode is in effect. Versions 0.1.0 and 0.1.1 do not update
+  themselves: the first version with the updater is installed by hand ([docs/guide/updates.md](docs/guide/updates.md)).
+- New (macOS, Linux): an update puts the new `bin` folder in the old one's place in one step and keeps the old one as
+  `bin.previous`; on macOS every new program must be signed by the same Apple developer team as the running one. On a
+  Linux file system that cannot exchange two folders, `bin` becomes a link at the first update.
+- New (Windows): the companion installs its updates too, program by program (each is missing for a moment, and one
+  still running is renamed aside and removed later). The programs are not code-signed yet: an update is held to its
+  signed statement and its version.
 - API (additive, announced in `welcome.methods` and `welcome.events`): `update.status`, `update.check` (at most once
   per `limits.minUpdateCheckIntervalMs` from the pages) and `update.restart` (into the version already ready, once per
   version, `endBusySessions` after the person's yes); the events `companion.restarting` and `update.changed`; the
   error `update-unavailable`. The page never changes the mode, the channel or the source.
+- Changed: the documents say that besides a push and a fetch the companion uses the network for its own update
+  (`docs/security.md`, "Updates"; the README; the guide's pages on pushing and on what it reads).
 - Changed: a release's archives carry a build provenance attestation (`gh attestation verify <archive> --repo
   <owner>/<name>`), and, once the update's keys are set up, a signed `<archive>.update` beside each: the statement the
   companion's own update will check.
