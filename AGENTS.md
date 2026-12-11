@@ -63,7 +63,9 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   `sys::Registrar`); the helper's application bundles: `packaging/app/open/`, `packaging/app/link/` and `crates/devtab-open/src/cocoa.rs`; the menu bar program's: `packaging/app/menubar/`, `crates/devtab-menubar/src/cocoa.rs`, `crates/devtab-menubar/src/win32.rs` and the GPUI side's `crates/devtab-menubar/src/app/system/` (one file per system); paths, the launchd agent and the browsers' host
   manifests: `crates/devtab-companion-api/src/platform/`; the sweep of descriptors: `crates/devtab-fds/src/`; the
   person's terminal under `devtab run` (raw mode, its size, the program's end with its signal):
-  `crates/devtab-cli/src/tty/` (`unix.rs` through `rustix`, `windows.rs` through the console's API). Nothing outside them names a system's paths or calls. Linux and Windows come later
+  `crates/devtab-cli/src/tty/` (`unix.rs` through `rustix`, `windows.rs` through the console's API); what an update's
+  installation needs of the system (the exchange of two folders, links, the helper started apart, `codesign`):
+  `crates/devtab-update/src/install/sys/` (`unix.rs` through `rustix`, no `unsafe`). Nothing outside them names a system's paths or calls. Linux and Windows come later
   as new implementation files (D41).
 - **`unsafe` lives in the supervisor's system files `crates/devtabd/src/sys/macos.rs`, `sys/linux.rs` and
   `sys/windows.rs` (with its modules `sys/windows/registry.rs` and `sys/windows/recycle.rs`; on Windows also the
