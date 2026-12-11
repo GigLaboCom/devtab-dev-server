@@ -67,6 +67,11 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   installation needs of the system (the exchange of two folders, links, the helper started apart, `codesign`):
   `crates/devtab-update/src/install/sys/` (`unix.rs` through `rustix`, no `unsafe`). Nothing outside them names a system's paths or calls. Linux and Windows come later
   as new implementation files (D41).
+- **An update can be taken back, so the state stays readable by the version before.** The small files the
+  supervisor and the menu bar program rewrite at their start (`FILES` of `crates/devtab-update/src/install/state_before.rs`)
+  are kept before an update's swap and put back on a rollback; a new such file goes into that list. The large stores
+  — the history's copies, the scratches, the journal, the logs, the server's folders, `update-state.json` — change
+  their format only by adding, so that the previous released version still reads them.
 - **`unsafe` lives in the supervisor's system files `crates/devtabd/src/sys/macos.rs`, `sys/linux.rs` and
   `sys/windows.rs` (with its modules `sys/windows/registry.rs` and `sys/windows/recycle.rs`; on Windows also the
   supervisor's own console, its stderr and the sign-in a stop names), in the helper's Cocoa module
