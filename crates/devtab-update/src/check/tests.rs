@@ -652,10 +652,13 @@ fn without_a_key_nothing_is_asked() {
         Limits::default(),
     );
     assert!(matches!(updater, Err(Refusal::NoKeys)));
-    assert!(matches!(
-        Updater::new(Keyring::compiled(), None, Source::Auto, &Network::default()),
-        Err(Refusal::NoKeys)
-    ));
+    // This build's own table: empty until the keys are committed (scripts/release/update-keys.sh), and then never
+    // refused for want of a key.
+    let compiled = Updater::new(Keyring::compiled(), None, Source::Auto, &Network::default());
+    assert_eq!(
+        matches!(compiled, Err(Refusal::NoKeys)),
+        Keyring::compiled().is_empty()
+    );
     assert!(transport.asked().is_empty());
     assert_eq!(
         Refusal::NoKeys.to_string(),

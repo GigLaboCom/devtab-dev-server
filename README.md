@@ -123,7 +123,8 @@ pushing and local history, for people: [docs/guide/writes.md](docs/guide/writes.
 
 A release has one archive per system: `devtab-<version>-macos-arm64.tar.gz`, `-macos-x86_64.tar.gz`,
 `-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz`, and the **Windows preview** `-windows-x86_64.zip` (not signed yet),
-with `SHA256SUMS`. There is no installer: unpack the archive, put its `bin/` where the guide says, then run
+with `SHA256SUMS`; beside each archive, `<archive>.update` is its signed statement for the companion's own update,
+nothing to do by hand. There is no installer: unpack the archive, put its `bin/` where the guide says, then run
 `devtab init`. The steps for each system: [docs/guide/install.md](docs/guide/install.md) (the site's
 «Install the companion» page). On Linux use a browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's
 own Chromium and Firefox) cannot start the companion.
