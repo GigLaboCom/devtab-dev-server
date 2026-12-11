@@ -85,6 +85,8 @@ Every command's help, as `devtab <command> --help` prints it.
 - [`devtab about`](#devtab-about)
 - [`devtab completions`](#devtab-completions)
 - [`devtab shell-integration`](#devtab-shell-integration)
+- [`devtab update`](#devtab-update)
+  - [`devtab update apply`](#devtab-update-apply)
 
 ## devtab
 
@@ -3504,5 +3506,74 @@ Examples:
   $ devtab shell-integration bash
 
 Exit codes: 0.
+```
+
+## devtab update
+
+```text
+The companion's updates. In this version it holds one command, `devtab update apply`, which the
+companion runs by itself, apart from itself, to install a version it has downloaded and checked; you
+do not run it. The commands to check for a new version and to choose how updates happen come in a
+later version.
+
+What changes on this machine: see `devtab help update apply`.
+
+To undo: see `devtab help update apply`.
+
+Usage: devtab update
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  What the companion runs when it leaves to be updated to 0.2.0:
+  $ devtab update apply 0.2.0
+
+Exit codes: those of `devtab update apply`.
+```
+
+### devtab update apply
+
+```text
+Run by the companion itself, apart from it, when it leaves to be updated: waits until the companion
+that handed over has ended, checks the downloaded archive's sha256 again, puts the new version's bin
+folder in the place of the companion's own (the old one is kept as bin.previous), starts the
+companion again through the service manager (launchd, systemd --user, the Task Scheduler) and waits
+up to 30 seconds for the new version to answer.
+
+When it answers, update-state.json remembers it as the highest version installed, the menu bar
+program is started again on its new file, and the copies of the "Open With" helpers are renewed, as
+`devtab init` does. When it does not, the old bin folder is put back, the companion is started
+again, and that version is not offered again automatically.
+
+Only a release build that runs from the companion's own bin folder does it, and only for a version
+the companion handed over (updates/VERSION/job.json in the companion's folder); anything else is
+refused and changes nothing.
+
+What changes on this machine: in the companion's folder, bin, bin.previous, versions/, updates/ and
+update-state.json; the companion and the menu bar program are restarted.
+
+To undo: nothing to run. A version that does not answer is taken back by this command itself; the
+version before an update stays in bin.previous until the next update.
+
+Usage: devtab update apply <VERSION>
+
+Arguments:
+  <VERSION>
+          The version the companion handed over (updates/VERSION/job.json in the companion's folder)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  What the companion runs when it leaves to be updated to 0.2.0:
+  $ devtab update apply 0.2.0
+
+Exit codes: 0 installed; 1 the new version did not answer, or the service manager or the swap
+failed, and the old one is back; 2 refused, nothing changed (not a release build, not the
+companion's own bin folder, no version handed over, the archive changed, the companion that handed
+over did not end).
 ```
 

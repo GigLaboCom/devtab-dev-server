@@ -1151,6 +1151,55 @@ fish\:""
 pwsh\:"PowerShell (pwsh, and Windows PowerShell)"))' \
 && ret=0
 ;;
+(update)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+":: :_devtab__subcmd__update_commands" \
+"*::: :->update" \
+&& ret=0
+
+    case $state in
+    (update)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-update-command-$line[1]:"
+        case $line[1] in
+            (apply)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':version -- The version the companion handed over (updates/VERSION/job.json in the companion'\''s folder):_default' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__update__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-update-help-command-$line[1]:"
+        case $line[1] in
+            (apply)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_devtab__subcmd__help_commands" \
@@ -1615,6 +1664,26 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(update)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help__subcmd__update_commands" \
+"*::: :->update" \
+&& ret=0
+
+    case $state in
+    (update)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-update-command-$line[1]:"
+        case $line[1] in
+            (apply)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -1665,6 +1734,7 @@ _devtab_commands() {
 'about:Print versions, licences, and the pinned server'\''s notices' \
 'completions:Print shell completions for devtab' \
 'shell-integration:Print the marks of prompts and commands for your shell'\''s start file (DevTab.Dev'\''s terminal)' \
+'update:The companion'\''s updates (in this version\: the step the companion runs itself)' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab commands' commands "$@"
@@ -1915,6 +1985,7 @@ _devtab__subcmd__help_commands() {
 'about:Print versions, licences, and the pinned server'\''s notices' \
 'completions:Print shell completions for devtab' \
 'shell-integration:Print the marks of prompts and commands for your shell'\''s start file (DevTab.Dev'\''s terminal)' \
+'update:The companion'\''s updates (in this version\: the step the companion runs itself)' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab help commands' commands "$@"
@@ -2380,6 +2451,18 @@ _devtab__subcmd__help__subcmd__trust_commands() {
 _devtab__subcmd__help__subcmd__untrust_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help untrust commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__update_commands] )) ||
+_devtab__subcmd__help__subcmd__update_commands() {
+    local commands; commands=(
+'apply:Install a version the companion downloaded and checked (run by the companion, not by you)' \
+    )
+    _describe -t commands 'devtab help update commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__update__subcmd__apply_commands] )) ||
+_devtab__subcmd__help__subcmd__update__subcmd__apply_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help update apply commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__history_commands] )) ||
 _devtab__subcmd__history_commands() {
@@ -3047,6 +3130,37 @@ _devtab__subcmd__trust_commands() {
 _devtab__subcmd__untrust_commands() {
     local commands; commands=()
     _describe -t commands 'devtab untrust commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update_commands] )) ||
+_devtab__subcmd__update_commands() {
+    local commands; commands=(
+'apply:Install a version the companion downloaded and checked (run by the companion, not by you)' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab update commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__apply_commands] )) ||
+_devtab__subcmd__update__subcmd__apply_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update apply commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__help_commands] )) ||
+_devtab__subcmd__update__subcmd__help_commands() {
+    local commands; commands=(
+'apply:Install a version the companion downloaded and checked (run by the companion, not by you)' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab update help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__help__subcmd__apply_commands] )) ||
+_devtab__subcmd__update__subcmd__help__subcmd__apply_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update help apply commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__update__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__update__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab update help help commands' commands "$@"
 }
 
 if [ "$funcstack[1]" = "_devtab" ]; then

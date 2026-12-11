@@ -1,0 +1,27 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-update 1  "devtab-update " 
+.SH NAME
+devtab\-update \- The companion\*(Aqs updates (in this version: the step the companion runs itself)
+.SH SYNOPSIS
+\fBdevtab update\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+The companion\*(Aqs updates. In this version it holds one command, `devtab update apply`, which the companion runs by itself, apart from itself, to install a version it has downloaded and checked; you do not run it. The commands to check for a new version and to choose how updates happen come in a later version.
+.PP
+What changes on this machine: see `devtab help update apply`.
+.PP
+To undo: see `devtab help update apply`.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH SUBCOMMANDS
+.TP
+devtab\-update\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH EXTRA
+Examples:
+  What the companion runs when it leaves to be updated to 0.2.0:
+  $ devtab update apply 0.2.0
+
+Exit codes: those of `devtab update apply`.
