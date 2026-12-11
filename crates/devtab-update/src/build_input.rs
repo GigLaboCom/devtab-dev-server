@@ -4,6 +4,9 @@
 //! - `DEVTAB_UPDATE_SERVICE_URL`: the release service's base, `https://<host>[:<port>]` with at most a final `/` — no
 //!   path, query, fragment or credentials. The manifest's address is built from it and the slug `devtab-companion`.
 //! - `DEVTAB_UPDATE_GITHUB_REPO`: the companion's repository on GitHub, `<owner>/<name>`.
+//! - `DEVTAB_RELEASE`: `1` in the release workflow's build (spec §8: it turns the updater's installation on); unset,
+//!   empty or `0` in every other build — `packaging/install-dev.*`, `cargo run`, the tests —, which never installs
+//!   itself (spec §4.4).
 //!
 //! Shared, as it stands, by the build script (`build.rs`), which fails the build on a value that is not one, and by
 //! the crate, which reads the values with `option_env!` and checks them again before it uses them. An empty value is
@@ -14,6 +17,18 @@ pub const SERVICE_VARIABLE: &str = "DEVTAB_UPDATE_SERVICE_URL";
 
 /// The companion's repository on GitHub, `<owner>/<name>`.
 pub const REPOSITORY_VARIABLE: &str = "DEVTAB_UPDATE_GITHUB_REPO";
+
+/// Whether this is the release workflow's build.
+pub const RELEASE_VARIABLE: &str = "DEVTAB_RELEASE";
+
+/// Whether `value` of `DEVTAB_RELEASE` makes a release build: `1` yes; empty or `0` no; anything else is not a value.
+pub fn release(value: &str) -> Result<bool, &'static str> {
+    match value {
+        "1" => Ok(true),
+        "" | "0" => Ok(false),
+        _ => Err("not 1 (a release build) or 0 (any other)"),
+    }
+}
 
 /// The service's origin, `https://<host>[:<port>]` (the host in lowercase, no final `/`), or why `value` is not a base.
 pub fn service_origin(value: &str) -> Result<String, &'static str> {

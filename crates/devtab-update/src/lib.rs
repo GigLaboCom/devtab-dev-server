@@ -43,6 +43,7 @@ pub mod download;
 pub mod endpoints;
 pub mod fetch;
 pub mod github;
+pub mod install;
 pub mod keys;
 pub mod service;
 pub mod state;

@@ -1,6 +1,6 @@
 [package]
 name = "devtab-update"
-description = "Whether a newer companion exists, proved: the release service's manifest and GitHub Releases, one signed statement for both, the order of the sources and the fall-over, the download held to its sha256, update-state.json"
+description = "Whether a newer companion exists, proved, and its installation: the release service's manifest and GitHub Releases, one signed statement for both, the order of the sources and the fall-over, the download held to its sha256, the archive unpacked and checked, the bin folder swapped, the health wait and the rollback, update-state.json"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,9 @@ publish.workspace = true
 
 # A leaf: it knows nothing of the supervisor. It is handed the running version, the platform, what
 # update-state.json says, the free space of a folder and the network's settings, and it hands back an outcome in a
-# machine's terms; devtabd and devtab word it. Its one workspace dependency is the API crate, for what depends on the
-# system (files 0600, folders 0700: `platform`) and its base64.
+# machine's terms; devtabd and devtab word it. Its one workspace dependency is the API crate, for the state folder's
+# paths (`layout`), what depends on the system there (files 0600, folders 0700: `platform`) and its base64. What the
+# installation needs of the system is its own boundary, `src/install/sys/`.
 
 [dependencies]
 devtab-companion-api.workspace = true
@@ -22,6 +23,14 @@ rustls.workspace = true
 rustls-platform-verifier.workspace = true
 ring.workspace = true
 semver.workspace = true
+tar.workspace = true
+flate2.workspace = true
+zip.workspace = true
+
+# The atomic exchange of two folders (`renameatx_np(RENAME_SWAP)` on macOS, `renameat2(RENAME_EXCHANGE)` on Linux)
+# without `unsafe`, as `devtab run` takes the terminal (the workspace's version and features, plus `fs`).
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
 
 [features]
 # The loopback server, the key pairs made at run time and the signed manifest, release list and `.update` files of

@@ -31,6 +31,8 @@ use crate::transport::{Accept, Reply, Transport, TransportError};
 use crate::update_file::UpdateFile;
 use crate::{CHANNEL, Platform, Url, Version};
 
+pub mod install;
+
 /// An Ed25519 key pair made for one test.
 pub struct Signer {
     pair: Ed25519KeyPair,

@@ -2099,6 +2099,7 @@ dependencies = [
  "devtab-fds",
  "devtab-log",
  "devtab-server-client",
+ "devtab-update",
  "portable-pty",
  "rustix",
  "serde",
@@ -2230,14 +2231,18 @@ name = "devtab-update"
 version = "0.1.1"
 dependencies = [
  "devtab-companion-api",
+ "flate2",
  "reqwest",
  "ring",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tar",
+ "zip",
 ]
 
 [[package]]
@@ -2249,6 +2254,7 @@ dependencies = [
  "devtab-log",
  "devtab-server",
  "devtab-server-client",
+ "devtab-update",
  "gix",
  "ide-terminal",
  "ide-workspace",
