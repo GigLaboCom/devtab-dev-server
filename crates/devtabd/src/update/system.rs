@@ -214,6 +214,12 @@ impl UpdateSystem for SystemUpdates {
     }
 
     fn leave(&self, sup: &Supervisor, code: u8) {
+        // `companion.restarting` and the last answers reach the pages first.
+        if !sup.hub.written_within(std::time::Duration::from_secs(2)) {
+            tracing::warn!(
+                "update: a page's frames were not all written before the companion left"
+            );
+        }
         crate::leave(sup, code);
     }
 }

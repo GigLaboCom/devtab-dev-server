@@ -520,6 +520,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "minUpdateCheckIntervalMs": {
+            "description": "Least time between two `update.check` of the pages, in milliseconds (`rate-limited` sooner): a page never makes\nthe companion ask the update's sources more often.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "openFileIdleMs": {
             "description": "An open file not opened again by a person for this many milliseconds is dropped from the list.",
             "format": "uint64",
@@ -706,6 +712,7 @@
           "minFetchIntervalMs",
           "minPushIntervalMs",
           "minSaveIntervalMs",
+          "minUpdateCheckIntervalMs",
           "openFileIdleMs",
           "openTokenMs",
           "opensPerTenSeconds",
@@ -1063,6 +1070,11 @@
           {
             "const": "open-unavailable",
             "description": "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type: on Windows, and on Linux when `xdg-open` has no way to open it) or `failed` (it did not start, or said it failed).",
+            "type": "string"
+          },
+          {
+            "const": "update-unavailable",
+            "description": "`update.restart` did not hand over to the update: `reason` is `not-ready` (no newer version is downloaded, unpacked and checked yet), `busy` (terminal sessions run programs, a git operation runs or a confirmation waits; `waitsFor` says which — ask the person in the page's own window, then call again with `endBusySessions`), `never` (this installation does not install updates itself: `devtab update status` says why), `again` (a page already asked to restart into this version) or `failed` (the helper could not be started). Nothing changed.",
             "type": "string"
           },
           {

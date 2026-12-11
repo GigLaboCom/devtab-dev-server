@@ -11,23 +11,17 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use common::Harness;
-use devtab_companion_api::layout::Layout;
-use devtab_companion_api::updates::{UpdateBuilt, UpdateMode};
-use devtab_update::check::Offer;
-use devtab_update::install::apply::{HandOverError, Recovered, Rollback};
-use devtab_update::install::prepare::{self, PrepareError, Prepared};
-use devtab_update::install::{NeverInstalls, Team, unpack};
-use devtab_update::settings::Settings;
+use common::update_stand::{Stand, harness};
+use devtab_companion_api::updates::UpdateMode;
+use devtab_update::Version;
+use devtab_update::install::NeverInstalls;
+use devtab_update::install::apply::{Recovered, Rollback};
 use devtab_update::state::{Handed, UpdateState};
-use devtab_update::testing::install::{FakeChecks, HERE, archive, release_entries};
-use devtab_update::testing::{Release, Scripted, World};
-use devtab_update::{Network, Platform, Refusal, Updater, Version};
-use devtabd::state::Supervisor;
-use devtabd::update::{Asker, UpdateSystem};
+use devtabd::update::Asker;
 use serde_json::{Value, json};
 
 const MINUTE: u64 = 60_000;
@@ -35,174 +29,6 @@ const HOUR: u64 = 60 * MINUTE;
 
 fn v(text: &str) -> Version {
     Version::parse(text).unwrap()
-}
-
-/// The scripted system: what is served, this program's facts, what was handed over, told and left with.
-struct Stand {
-    world: Mutex<World>,
-    online: AtomicBool,
-    release: AtomicBool,
-    running: Mutex<Version>,
-    never: Mutex<Option<NeverInstalls>>,
-    transports: Mutex<Vec<Arc<Scripted>>>,
-    handed: Mutex<Vec<Version>>,
-    told: Mutex<Vec<String>>,
-    left: Mutex<Vec<u8>>,
-    free: std::sync::atomic::AtomicU64,
-}
-
-impl Stand {
-    fn new(versions: &[&str]) -> Arc<Stand> {
-        Arc::new(Stand {
-            world: Mutex::new(World::https(releases(versions))),
-            online: AtomicBool::new(true),
-            release: AtomicBool::new(true),
-            running: Mutex::new(v("0.1.1")),
-            never: Mutex::new(None),
-            transports: Mutex::new(Vec::new()),
-            handed: Mutex::new(Vec::new()),
-            told: Mutex::new(Vec::new()),
-            left: Mutex::new(Vec::new()),
-            free: std::sync::atomic::AtomicU64::new(u64::MAX),
-        })
-    }
-
-    /// The sources serve these versions from now on (signed by the same key).
-    fn serve(&self, versions: &[&str]) {
-        self.world.lock().unwrap().releases = releases(versions);
-    }
-
-    /// How many requests the sources got.
-    fn requests(&self) -> usize {
-        self.transports
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|t| t.asked().len())
-            .sum()
-    }
-
-    fn handed(&self) -> Vec<Version> {
-        self.handed.lock().unwrap().clone()
-    }
-
-    fn told(&self) -> Vec<String> {
-        self.told.lock().unwrap().clone()
-    }
-
-    fn left(&self) -> Vec<u8> {
-        self.left.lock().unwrap().clone()
-    }
-}
-
-fn releases(versions: &[&str]) -> Vec<Release> {
-    versions
-        .iter()
-        .map(|version| {
-            Release::new(
-                version,
-                HERE,
-                &archive(&release_entries(version, HERE), HERE),
-            )
-        })
-        .collect()
-}
-
-impl UpdateSystem for Stand {
-    fn running(&self) -> Version {
-        self.running.lock().unwrap().clone()
-    }
-
-    fn platform(&self) -> Result<Platform, Refusal> {
-        Ok(HERE)
-    }
-
-    fn release(&self) -> bool {
-        self.release.load(Ordering::SeqCst)
-    }
-
-    fn source_variable(&self) -> Option<String> {
-        None
-    }
-
-    fn updater(&self, settings: &Settings, _network: &Network) -> Result<Updater, Refusal> {
-        let world = self.world.lock().unwrap();
-        let transport = Arc::new(if self.online.load(Ordering::SeqCst) {
-            Scripted::of(&world.routes())
-        } else {
-            Scripted::new()
-        });
-        self.transports.lock().unwrap().push(transport.clone());
-        Ok(world.updater(settings.source.source, transport))
-    }
-
-    fn built(&self) -> UpdateBuilt {
-        UpdateBuilt {
-            release: true,
-            service: Some("releases.example".into()),
-            github: Some("owner/companion".into()),
-            keys: 1,
-            loopback: None,
-        }
-    }
-
-    fn never_installs(&self, _layout: &Layout) -> Option<NeverInstalls> {
-        self.never.lock().unwrap().clone()
-    }
-
-    fn free_bytes(&self, _path: &std::path::Path) -> std::io::Result<u64> {
-        Ok(self.free.load(Ordering::SeqCst))
-    }
-
-    fn prepare(
-        &self,
-        layout: &Layout,
-        offer: &Offer,
-        archive: &std::path::Path,
-    ) -> Result<Prepared, PrepareError> {
-        let checks = FakeChecks {
-            signed: std::cell::RefCell::new(Vec::new()),
-            unsigned: Vec::new(),
-        };
-        prepare::prepare(
-            layout,
-            offer,
-            archive,
-            &Team::NotNeeded,
-            &checks,
-            unpack::Limits::default(),
-        )
-    }
-
-    fn hand_over(
-        &self,
-        _layout: &Layout,
-        offer: &Offer,
-        _from: &Version,
-    ) -> Result<u8, HandOverError> {
-        self.handed.lock().unwrap().push(offer.version.clone());
-        Ok(75)
-    }
-
-    fn notify(&self, _title: &str, body: &str) {
-        self.told.lock().unwrap().push(body.to_owned());
-    }
-
-    fn chance(&self, _span: u64) -> u64 {
-        0
-    }
-
-    fn leave(&self, _sup: &Supervisor, code: u8) {
-        self.left.lock().unwrap().push(code);
-    }
-}
-
-/// A harness whose update is the stand's, in `mode`.
-fn harness(label: &str, versions: &[&str], mode: Option<&str>) -> (Harness, Arc<Stand>) {
-    let h = Harness::with_config(label, |c| c.update.mode = mode.map(str::to_owned));
-    let stand = Stand::new(versions);
-    h.sup.set_update_system(stand.clone());
-    (h, stand)
 }
 
 /// The first look sets the first tick (5 minutes on with the stand's chance); this moves to it and looks.

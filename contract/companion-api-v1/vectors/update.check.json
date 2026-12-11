@@ -1,0 +1,44 @@
+[
+  {
+    "request": {
+      "id": 3,
+      "method": "update.check",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "asked": [
+          {
+            "source": "service"
+          }
+        ],
+        "running": "0.1.1",
+        "source": "service",
+        "verdict": "newer",
+        "version": "0.2.0"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "update.check",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "rate-limited",
+        "data": {
+          "retryAfterMs": 300000
+        },
+        "message": "a page asked for a check a moment ago; ask again later"
+      },
+      "id": 4,
+      "type": "error"
+    }
+  }
+]

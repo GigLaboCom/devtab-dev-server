@@ -12332,3 +12332,224 @@ mod terminal_find_path {
         );
     }
 }
+
+/// The page's methods of the companion's update (`update.status`, `update.check`, `update.restart`), on the manual
+/// clock and a scripted update system (`common::update_stand`): what a page may know, each refusal, and that no
+/// method of the page changes the mode, the channel or the source.
+mod update {
+    use super::*;
+    use common::update_stand::harness;
+    use devtab_update::Version;
+    use devtab_update::state::UpdateState;
+    use std::sync::atomic::Ordering;
+
+    /// The first tick of the update's clock, five minutes on: the version served is found, downloaded and prepared.
+    fn ready(h: &Harness) {
+        h.sup.update_tick();
+        h.clock.advance(5 * 60_000);
+        h.sup.update_tick();
+    }
+
+    /// One call's frames up to its answer: the events before it, then the answer.
+    fn call_with_events(
+        h: &Harness,
+        method: &str,
+        params: Value,
+    ) -> (Vec<ServerFrame>, ServerFrame) {
+        h.send(json!({"type": "call", "id": 900, "method": method, "params": params}));
+        let mut events = Vec::new();
+        loop {
+            match h.recv() {
+                event @ ServerFrame::Event { .. } => events.push(event),
+                ServerFrame::Stream { .. } => {}
+                other => return (events, other),
+            }
+        }
+    }
+
+    /// Words, versions and times only: no path, no address, no host the build was given, no file name.
+    #[test]
+    fn the_status_says_what_a_page_may_know_and_nothing_more() {
+        let (h, _stand) = harness("update-page-status", &["0.2.0"], None);
+        h.sup.update_activity();
+        ready(&h);
+        let status = h.result("update.status", json!({}));
+        assert_eq!(status["running"], "0.1.1");
+        assert_eq!(
+            (
+                &status["mode"],
+                &status["modeFrom"],
+                &status["source"],
+                &status["sourceFrom"]
+            ),
+            (
+                &json!("auto"),
+                &json!("default"),
+                &json!("auto"),
+                &json!("default")
+            )
+        );
+        assert_eq!(
+            (
+                &status["state"],
+                &status["version"],
+                &status["versionSource"]
+            ),
+            (&json!("ready"), &json!("0.2.0"), &json!("service"))
+        );
+        assert_eq!(status["waitsFor"]["pageActive"], true);
+        assert_eq!(status["restartable"], true);
+        let text = status.to_string();
+        for private in ["/", "\\\\", ".example", "devtab-0.2.0", "http", "owner"] {
+            assert!(!text.contains(private), "{private} in {text}");
+        }
+        assert_eq!(
+            h.code("update.status", json!({"verbose": true})),
+            "invalid-params"
+        );
+    }
+
+    /// A check now, then `rate-limited` until `limits.minUpdateCheckIntervalMs` has passed (the pages together).
+    #[test]
+    fn a_pages_check_is_limited() {
+        let (h, stand) = harness("update-page-check", &["0.2.0"], Some("off"));
+        let checked = h.result("update.check", json!({}));
+        assert_eq!(
+            (&checked["verdict"], &checked["version"]),
+            (&json!("newer"), &json!("0.2.0"))
+        );
+        let asked = stand.requests();
+        let error = h.error("update.check", json!({}));
+        assert_eq!(error.code, ErrorCode::RateLimited);
+        assert_eq!(error.data.as_ref().unwrap()["retryAfterMs"], 300_000);
+        assert_eq!(stand.requests(), asked, "nothing asked");
+        h.clock.advance(300_000);
+        assert_eq!(h.code("update.check", json!({})), "ok");
+        // The mode `off`: nothing followed the checks.
+        assert!(!h.sup.layout.updates().join("0.2.0").exists());
+    }
+
+    /// Nothing ready; busy without `endBusySessions`; an installation that never installs itself; a version a page
+    /// already asked for — each refused with its reason, nothing handed over.
+    #[test]
+    fn a_restart_is_refused_with_its_reason() {
+        let reason = |h: &Harness, params: Value| {
+            let e = h.error("update.restart", params);
+            assert_eq!(e.code, ErrorCode::UpdateUnavailable, "{e:?}");
+            e.data.unwrap()
+        };
+        let (h, stand) = harness("update-page-restart", &["0.2.0"], Some("notify"));
+        assert_eq!(reason(&h, json!({}))["reason"], "not-ready");
+        ready(&h);
+        let git = h.sup.git_turn(PROJECT).unwrap();
+        let busy = reason(&h, json!({}));
+        assert_eq!(
+            (&busy["reason"], &busy["waitsFor"]["git"]),
+            (&json!("busy"), &json!(1))
+        );
+        drop(git);
+        let mut state = UpdateState::read(&h.sup.layout.root).unwrap();
+        state.page_restarted = Some(Version::new(0, 2, 0));
+        state.write(&h.sup.layout.root).unwrap();
+        assert_eq!(reason(&h, json!({}))["reason"], "again");
+        assert_eq!(h.result("update.status", json!({}))["restartable"], false);
+        assert!(stand.handed().is_empty());
+
+        let (h, stand) = harness("update-page-never", &["0.2.0"], Some("notify"));
+        h.sup.update_tick();
+        *stand.never.lock().unwrap() =
+            Some(devtab_update::install::NeverInstalls::NoServiceManager);
+        h.clock.advance(5 * 60_000);
+        h.sup.update_tick();
+        assert_eq!(reason(&h, json!({}))["reason"], "not-ready");
+        assert_eq!(
+            h.result("update.status", json!({}))["never"],
+            "no-service-manager"
+        );
+        assert!(stand.handed().is_empty());
+    }
+
+    /// The restart into the ready version: every page hears `companion.restarting` before the answer, the
+    /// supervisor leaves after it, and the version is not asked for again.
+    #[test]
+    fn a_restart_hands_over_and_tells_every_page() {
+        let (h, stand) = harness("update-page-go", &["0.2.0"], Some("notify"));
+        ready(&h);
+        let session_like = h.sup.git_turn(PROJECT).unwrap();
+        let (events, answer) =
+            call_with_events(&h, "update.restart", json!({"endBusySessions": true}));
+        drop(session_like);
+        let ServerFrame::Result { result, .. } = answer else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(result, json!({"version": "0.2.0"}));
+        assert!(
+            events.iter().any(|e| matches!(e, ServerFrame::Event { name, data, .. }
+                if name == "companion.restarting" && *data == json!({"reason": "update", "to": "0.2.0"}))),
+            "{events:?}"
+        );
+        assert_eq!(stand.handed(), [Version::new(0, 2, 0)]);
+        assert_eq!(stand.left(), [75], "after the answer");
+        let state = UpdateState::read(&h.sup.layout.root).unwrap();
+        assert_eq!(state.page_restarted, Some(Version::new(0, 2, 0)));
+        assert_eq!(state.handed.unwrap().by, "page");
+    }
+
+    /// `update.changed` carries `update.status`'s answer when it changes, never the same twice.
+    #[test]
+    fn the_pages_hear_each_change_once() {
+        let (h, _stand) = harness("update-page-changed", &["0.2.0"], Some("notify"));
+        h.sup.update_tick();
+        h.sup.update_tick();
+        h.clock.advance(5 * 60_000);
+        h.sup.update_tick();
+        let mut changed = Vec::new();
+        while let Ok(bytes) = h.out.try_recv() {
+            let frame: Value = serde_json::from_slice(&bytes).unwrap();
+            if frame["name"] == "update.changed" {
+                changed.push(frame["data"].clone());
+            }
+        }
+        assert_eq!(changed.len(), 2, "{changed:?}");
+        assert_eq!(changed[1]["state"], "ready");
+        assert_eq!(changed[1], h.result("update.status", json!({})));
+    }
+
+    /// No method of the page changes the mode, the channel or the source: the three methods are all there is of
+    /// the update, and each refuses a setting in its parameters, leaving `config.toml` as it was.
+    #[test]
+    fn no_method_of_the_page_changes_how_the_companion_updates() {
+        let update_methods: Vec<String> = devtabd::policy::allowlist::method_names()
+            .into_iter()
+            .filter(|m| m.starts_with("update."))
+            .collect();
+        assert_eq!(
+            update_methods,
+            ["update.status", "update.check", "update.restart"]
+        );
+        let (h, stand) = harness("update-page-settings", &["0.2.0"], Some("notify"));
+        let before = h.sup.update_settings();
+        for method in &update_methods {
+            for setting in [
+                json!({"mode": "off"}),
+                json!({"channel": "beta"}),
+                json!({"source": "github"}),
+            ] {
+                assert_eq!(
+                    h.code(method, setting.clone()),
+                    "invalid-params",
+                    "{method} {setting}"
+                );
+            }
+        }
+        assert_eq!(h.sup.update_settings(), before);
+        assert!(
+            !h.sup.layout.config().exists() || {
+                let text = std::fs::read_to_string(h.sup.layout.config()).unwrap();
+                !text.contains("[update]")
+            }
+        );
+        assert_eq!(stand.requests(), 0);
+        assert!(stand.online.load(Ordering::SeqCst));
+    }
+}

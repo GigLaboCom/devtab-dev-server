@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- New: the companion updates itself. Once a day it asks the release service, or GitHub when the service does not
+  answer, for a newer version signed by its own key, downloads and checks it, and in the mode `auto` restarts into it
+  when nothing is busy; a version that does not start with its server running is taken back. `devtab update` checks,
+  installs and shows the state; `devtab update mode|channel|source` chooses how; the menu bar has Check for Updates…
+  and an Updates submenu.
+- API (additive, announced in `welcome.methods` and `welcome.events`): `update.status`, `update.check` (at most once
+  per `limits.minUpdateCheckIntervalMs` from the pages) and `update.restart` (into the version already ready, once per
+  version, `endBusySessions` after the person's yes); the events `companion.restarting` and `update.changed`; the
+  error `update-unavailable`. The page never changes the mode, the channel or the source.
 - Changed: a release's archives carry a build provenance attestation (`gh attestation verify <archive> --repo
   <owner>/<name>`), and, once the update's keys are set up, a signed `<archive>.update` beside each: the statement the
   companion's own update will check.

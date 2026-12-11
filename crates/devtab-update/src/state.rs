@@ -56,6 +56,10 @@ pub struct UpdateState {
     /// itself): each version is told once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<Version>,
+    /// The version a page last asked to restart into (`update.restart`): a page asks once per version, across
+    /// restarts too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_restarted: Option<Version>,
     /// Fields of a newer version, kept.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,

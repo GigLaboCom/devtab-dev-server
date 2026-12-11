@@ -1,0 +1,24 @@
+[
+  {
+    "event": {
+      "data": {
+        "channel": "stable",
+        "channelFrom": "default",
+        "checkedMs": 1000000,
+        "checkedSource": "service",
+        "mode": "notify",
+        "modeFrom": "config",
+        "restartable": true,
+        "running": "0.1.1",
+        "source": "auto",
+        "sourceFrom": "default",
+        "state": "ready",
+        "version": "0.2.0",
+        "versionSource": "service"
+      },
+      "name": "update.changed",
+      "project": null,
+      "type": "event"
+    }
+  }
+]

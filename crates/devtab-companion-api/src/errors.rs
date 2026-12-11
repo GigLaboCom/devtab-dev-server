@@ -55,7 +55,7 @@ macro_rules! error_codes {
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
             /// trusted folders and confirmations), `"files"` (writing files), `"git"` (commit, rollback, undo),
-            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), `"fetch"` (fetch and pull), `"scratch"` (scratches on disk), `"graph"` (the git graph), `"terminal"` (the terminal), all sent by this companion;
+            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), `"fetch"` (fetch and pull), `"scratch"` (scratches on disk), `"graph"` (the git graph), `"terminal"` (the terminal), `"update"` (the companion's update), all sent by this companion;
             /// `"write"` for the part of the API not sent yet.
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
@@ -133,6 +133,7 @@ error_codes! {
     RevealUnavailable = "reveal-unavailable", "{reason}", "terminal", "`terminal.openPath` could not show the path in the system's file manager: `reason` is `no-file-manager` (none found: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).";
     BrowserUnavailable = "browser-unavailable", "{reason}", "terminal", "`terminal.openAddress` could not open the address in the system's default browser: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session) or `failed` (it did not start).";
     OpenUnavailable = "open-unavailable", "{reason}", "terminal", "`terminal.openPath` could not hand the file to the system's default program for its type: `reason` is `no-opener` (nothing to open it with: on Linux no `xdg-open`, or no graphical session), `no-association` (no program for the type: on Windows, and on Linux when `xdg-open` has no way to open it) or `failed` (it did not start, or said it failed).";
+    UpdateUnavailable = "update-unavailable", "{reason, waitsFor?}", "update", "`update.restart` did not hand over to the update: `reason` is `not-ready` (no newer version is downloaded, unpacked and checked yet), `busy` (terminal sessions run programs, a git operation runs or a confirmation waits; `waitsFor` says which — ask the person in the page's own window, then call again with `endBusySessions`), `never` (this installation does not install updates itself: `devtab update status` says why), `again` (a page already asked to restart into this version) or `failed` (the helper could not be started). Nothing changed.";
     UnsupportedImage = "unsupported-image", "{format}", "terminal", "An image from a terminal that Chrome does not show, by its first bytes (`format` is `heic` or `tiff`), or, for `terminal.readImage`, a file that is no longer an image the page shows (`format` is then `other` when it is neither).";
     Internal = "internal", "—", "read", "Anything else; details go to the supervisor's debug log only.";
 }

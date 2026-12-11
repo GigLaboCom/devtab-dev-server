@@ -104,6 +104,15 @@ pub struct ScratchChanged {
     pub language: Option<String>,
 }
 
+/// `companion.restarting`: the companion leaves now and starts again (`reason` is `update`: into the version `to`);
+/// the connection closes. After the next `welcome`, `update.status` says whether `to` runs or was taken back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompanionRestarting {
+    pub reason: String,
+    pub to: String,
+}
+
 /// `terminal.changed`: the terminal's position changed, a session started or ended, a session's views went to none
 /// or from none, or the setting of sessions without a view changed. Read `terminal.state` again; a title or `busy`
 /// changing is not told.
@@ -208,6 +217,23 @@ pub const EVENTS: &[EventInfo] = &[
                   when `deleted`. The same state is not sent twice. Its name in `welcome.events` tells the page it \
                   need not ask `scratch.list` on a timer.",
         schema: || schemars::schema_for!(ScratchChanged),
+    },
+    EventInfo {
+        name: "companion.restarting",
+        summary: "Sent to every connection (`project` null) right before the companion leaves to be updated \
+                  (`reason` `update`, into the version `to`; by its clock in the mode `auto`, `devtab update`, the \
+                  menu bar or `update.restart`); the connection then closes. Show that the companion is being \
+                  updated rather than that it was lost; after the next `welcome`, `update.status` says whether `to` \
+                  runs or was taken back.",
+        schema: || schemars::schema_for!(CompanionRestarting),
+    },
+    EventInfo {
+        name: "update.changed",
+        summary: "Sent to every connection (`project` null) when what `update.status` answers changed: a check, a \
+                  version found, downloading or ready, what a ready version waits for, a setting the person \
+                  changed. The data is `update.status`'s answer; the same state is not sent twice. Its name in \
+                  `welcome.events` tells the page it need not ask `update.status` on a timer.",
+        schema: || schemars::schema_for!(crate::updates::UpdatePageStatus),
     },
     EventInfo {
         name: "terminal.changed",

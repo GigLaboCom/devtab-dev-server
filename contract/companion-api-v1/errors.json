@@ -379,6 +379,12 @@
       "since": "terminal"
     },
     {
+      "code": "update-unavailable",
+      "data": "{reason, waitsFor?}",
+      "description": "`update.restart` did not hand over to the update: `reason` is `not-ready` (no newer version is downloaded, unpacked and checked yet), `busy` (terminal sessions run programs, a git operation runs or a confirmation waits; `waitsFor` says which — ask the person in the page's own window, then call again with `endBusySessions`), `never` (this installation does not install updates itself: `devtab update status` says why), `again` (a page already asked to restart into this version) or `failed` (the helper could not be started). Nothing changed.",
+      "since": "update"
+    },
+    {
       "code": "unsupported-image",
       "data": "{format}",
       "description": "An image from a terminal that Chrome does not show, by its first bytes (`format` is `heic` or `tiff`), or, for `terminal.readImage`, a file that is no longer an image the page shows (`format` is then `other` when it is neither).",

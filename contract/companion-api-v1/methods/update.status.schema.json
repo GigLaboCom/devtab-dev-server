@@ -1,0 +1,224 @@
+{
+  "method": "update.status",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "No parameters.",
+    "title": "NoParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "UpdateMode": {
+        "description": "`[update] mode` (`devtab update mode`, the menu bar's submenu Updates).",
+        "oneOf": [
+          {
+            "const": "auto",
+            "description": "Checks once a day, downloads and prepares a newer version, and installs it when no terminal session is busy.",
+            "type": "string"
+          },
+          {
+            "const": "notify",
+            "description": "Checks once a day, downloads and prepares a newer version, tells the person once, and installs it only when\nasked.",
+            "type": "string"
+          },
+          {
+            "const": "off",
+            "description": "Asks nothing unless the person does (`devtab update`, \"Check for Updates…\").",
+            "type": "string"
+          }
+        ]
+      },
+      "UpdateTakenBack": {
+        "additionalProperties": false,
+        "description": "A version this installation took back, as a page sees it.",
+        "properties": {
+          "atMs": {
+            "description": "When, in milliseconds since the epoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "`not-healthy` (it did not answer with its server running in time), `restart-failed`, `swap-failed` or\n`interrupted` (its helper stopped halfway).",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "reason",
+          "atMs"
+        ],
+        "type": "object"
+      },
+      "UpdateWaits": {
+        "description": "What holds an installation back: the quiet moment has not come.",
+        "properties": {
+          "confirmation": {
+            "description": "A confirmation waits for the person's answer.",
+            "type": "boolean"
+          },
+          "git": {
+            "description": "Projects with a git operation running (commit, rollback, undo, push, fetch, pull).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pageActive": {
+            "default": false,
+            "description": "The person typed into a session of the page, or the page asked to write, within the last ten minutes: a\nshell at its prompt is not busy, and the person may be between two commands.",
+            "type": "boolean"
+          },
+          "sessions": {
+            "description": "Terminal sessions whose shell runs another program.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions",
+          "git",
+          "confirmation"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`update.status` and the data of `update.changed`: what a page may know of the companion's update. Words, versions\nand times only — no path, no address, no host the build was given, no file name. Every setting is read-only here:\nthe person changes it with the command beside it (`devtab update mode|channel|source`).",
+    "properties": {
+      "channel": {
+        "description": "`stable` or `beta` (a beta setting offers the stable versions while no beta is published).",
+        "type": "string"
+      },
+      "channelFrom": {
+        "type": "string"
+      },
+      "checkedMs": {
+        "description": "When a source last answered a check, and which.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "checkedSource": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "failedMs": {
+        "description": "When the last check failed, if it failed after the last one a source answered.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "fellOver": {
+        "description": "Why the first source was left for the other at that check (`timeout`, `dns`, `http-503`, `rate-limited`,\n`bad-body`, `refused`, …).",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "mode": {
+        "$ref": "#/$defs/UpdateMode"
+      },
+      "modeFrom": {
+        "description": "Where the mode comes from: `config` (`devtab update mode`) or `default`.",
+        "type": "string"
+      },
+      "never": {
+        "description": "Why this installation never installs a version itself: `development`, `not-this-install`, `not-writable`,\n`no-service-manager`, `not-signed`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "restartable": {
+        "description": "Whether `update.restart` would hand over now: a version is ready, this installation installs itself, and no\npage asked for this version yet (busy sessions aside: `waitsFor`).",
+        "type": "boolean"
+      },
+      "running": {
+        "description": "The running version.",
+        "type": "string"
+      },
+      "source": {
+        "description": "`auto` (the release service first) or `github` (GitHub first).",
+        "type": "string"
+      },
+      "sourceFrom": {
+        "description": "`env` (`DEVTAB_UPDATE_SOURCE` in the companion's environment), `config` or `default`.",
+        "type": "string"
+      },
+      "state": {
+        "description": "What the update does with a newer version: `found` (verified, not downloaded), `downloading`, `ready`\n(downloaded, unpacked and checked), `installing`; absent while no newer version is known.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "takenBack": {
+        "description": "Versions this installation took back; none is installed again by itself.",
+        "items": {
+          "$ref": "#/$defs/UpdateTakenBack"
+        },
+        "type": "array"
+      },
+      "unavailable": {
+        "description": "Why this build checks nothing: `no-keys`, `no-addresses`, `bad-address`, `no-build`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "version": {
+        "description": "The newer version.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "versionSource": {
+        "description": "Where it came from: `service` or `github`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "waitsFor": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/UpdateWaits"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "What a ready version waits for (the mode `auto` installs it once nothing does)."
+      }
+    },
+    "required": [
+      "running",
+      "mode",
+      "modeFrom",
+      "channel",
+      "channelFrom",
+      "source",
+      "sourceFrom",
+      "restartable"
+    ],
+    "title": "UpdatePageStatus",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "The companion's update as a page may know it: the running version, the mode, channel and source with where each comes from (read-only), a newer version and how far it got, what a ready one waits for, the last check, what never installs and why (see Updates)."
+}

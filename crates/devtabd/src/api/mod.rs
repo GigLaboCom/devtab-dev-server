@@ -31,6 +31,7 @@ pub mod search;
 pub mod symbols;
 pub mod terminal;
 pub mod tree;
+pub mod update;
 
 use crate::open_files::FileEntry;
 use crate::policy::allowlist::{self, MethodRule};

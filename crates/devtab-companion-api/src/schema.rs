@@ -775,6 +775,36 @@ pub const METHODS: &[MethodInfo] = &[
         stream: None,
     },
     MethodInfo {
+        name: "update.status",
+        scope: Scope::Companion,
+        summary: "The companion's update as a page may know it: the running version, the mode, channel and source \
+                  with where each comes from (read-only), a newer version and how far it got, what a ready one \
+                  waits for, the last check, what never installs and why (see Updates).",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(crate::updates::UpdatePageStatus),
+        stream: None,
+    },
+    MethodInfo {
+        name: "update.check",
+        scope: Scope::Companion,
+        summary: "Asks the update's sources now, as `devtab update --check` does; at most once per \
+                  `limits.minUpdateCheckIntervalMs` from the pages (`rate-limited` sooner). A version found is \
+                  downloaded and prepared afterwards unless the mode is `off`.",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(crate::updates::UpdateChecked),
+        stream: None,
+    },
+    MethodInfo {
+        name: "update.restart",
+        scope: Scope::Companion,
+        summary: "Restarts the companion into the version already downloaded, unpacked and checked \
+                  (`update.status.restartable`), once per version from the pages; terminal sessions that run \
+                  programs refuse it (`update-unavailable`, `busy`) unless `endBusySessions` (see Updates).",
+        params: || schema_for!(crate::updates::UpdateRestartParams),
+        result: || schema_for!(crate::updates::UpdateRestarting),
+        stream: None,
+    },
+    MethodInfo {
         name: "terminal.state",
         scope: Scope::Companion,
         summary: "The terminal's position, whether the companion knows the caller is not sandboxed, and every session \
@@ -1142,6 +1172,41 @@ fn topic_sections(s: &mut String) {
     pause_section(s);
     log_section(s);
     terminal_section(s);
+    update_section(s);
+}
+
+/// The section of `docs/api.md` about the companion's update (`update.*`).
+fn update_section(s: &mut String) {
+    s.push_str(
+        "## Updates
+
+",
+    );
+    s.push_str(
+        "The companion updates itself: once a day it asks for a newer version, takes one only when its statement is \
+         signed by a key built into it, downloads, unpacks and checks it, and — in the mode `auto` — restarts into it \
+         when no terminal session runs a program, no git operation runs, no confirmation waits and nothing was typed \
+         or written in a page for ten minutes. A version that does not start with its server running is taken back. \
+         The page sees all of it and may ask two things, nothing more:\n\n\
+         - `update.status` (and `update.changed`, which carries the same answer whenever it changes, never the same \
+         twice): the running version, the mode, channel and source with where each comes from, a newer version and \
+         how far it got (`found`, `downloading`, `ready`, `installing`), what a ready one waits for (`waitsFor`), \
+         the last check, why this installation never installs itself (`never`) or why this build checks nothing \
+         (`unavailable`), and the versions taken back. No path, no address, no host of the build, no file name.\n\
+         - `update.check`: the sources asked now, as `devtab update --check` asks them; at most once per \
+         `limits.minUpdateCheckIntervalMs` from the pages together (`rate-limited`, `retryAfterMs`).\n\
+         - `update.restart`: the restart into the version already ready — the same one the mode `auto` would \
+         install, so the page gains no right: at worst it restarts the companion, closing the shells of the page's \
+         terminal sessions. It names no version, address, source or file. Sessions that run programs, a git \
+         operation or a waiting confirmation refuse it (`update-unavailable`, `reason` `busy`, `waitsFor`) unless \
+         `endBusySessions`, which the page sends only after the person said yes in its own window; once per \
+         version from the pages (`again`). The companion answers, tells every connection `companion.restarting` \
+         (`to`), and leaves; after the next `welcome`, `update.status` says whether `to` runs or was taken back.\n\n\
+         The page never changes the mode, the channel or the source: a page that could turn updates off would keep \
+         a vulnerable version. Each setting is shown with the command that changes it (`devtab update \
+         mode|channel|source`). A companion without these methods in `welcome.methods` has no update the page can \
+         see.\n\n",
+    );
 }
 
 /// The section of `docs/api.md` about the limits: every one, as `welcome.limits` announces them, with its default.

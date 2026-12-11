@@ -13,6 +13,8 @@
 )] // test code
 #![allow(dead_code)]
 
+pub mod update_stand;
+
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::layout::Layout;

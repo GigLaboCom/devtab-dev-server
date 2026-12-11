@@ -3,10 +3,11 @@
 //! file of the person's. The page has none of these requests; what it may ask of the update comes later and never
 //! changes the mode, the channel or the source.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// `[update] mode` (`devtab update mode`, the menu bar's submenu Updates).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum UpdateMode {
     /// Checks once a day, downloads and prepares a newer version, and installs it when no terminal session is busy.
@@ -41,7 +42,7 @@ impl UpdateMode {
 }
 
 /// What holds an installation back: the quiet moment has not come.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateWaits {
     /// Terminal sessions whose shell runs another program.
@@ -250,7 +251,7 @@ pub struct UpdateBuilt {
 }
 
 /// One source asked by a check.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateAsked {
     pub source: String,
@@ -260,7 +261,7 @@ pub struct UpdateAsked {
 }
 
 /// A newer version a source announced and the check did not offer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatePassed {
     pub version: String,
@@ -269,8 +270,9 @@ pub struct UpdatePassed {
     pub why: String,
 }
 
-/// `update-check` (`devtab update --check`, "Check for Updates…"): what the sources answered.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `update-check` (`devtab update --check`, "Check for Updates…") and the page's `update.check`: what the sources
+/// answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateChecked {
     /// The running version.
@@ -330,6 +332,95 @@ pub struct UpdateStarted {
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+}
+
+/// A version this installation took back, as a page sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateTakenBack {
+    pub version: String,
+    /// `not-healthy` (it did not answer with its server running in time), `restart-failed`, `swap-failed` or
+    /// `interrupted` (its helper stopped halfway).
+    pub reason: String,
+    /// When, in milliseconds since the epoch.
+    pub at_ms: u64,
+}
+
+/// `update.status` and the data of `update.changed`: what a page may know of the companion's update. Words, versions
+/// and times only — no path, no address, no host the build was given, no file name. Every setting is read-only here:
+/// the person changes it with the command beside it (`devtab update mode|channel|source`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdatePageStatus {
+    /// The running version.
+    pub running: String,
+    pub mode: UpdateMode,
+    /// Where the mode comes from: `config` (`devtab update mode`) or `default`.
+    pub mode_from: String,
+    /// `stable` or `beta` (a beta setting offers the stable versions while no beta is published).
+    pub channel: String,
+    pub channel_from: String,
+    /// `auto` (the release service first) or `github` (GitHub first).
+    pub source: String,
+    /// `env` (`DEVTAB_UPDATE_SOURCE` in the companion's environment), `config` or `default`.
+    pub source_from: String,
+    /// What the update does with a newer version: `found` (verified, not downloaded), `downloading`, `ready`
+    /// (downloaded, unpacked and checked), `installing`; absent while no newer version is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The newer version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Where it came from: `service` or `github`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_source: Option<String>,
+    /// What a ready version waits for (the mode `auto` installs it once nothing does).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<UpdateWaits>,
+    /// When a source last answered a check, and which.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_source: Option<String>,
+    /// Why the first source was left for the other at that check (`timeout`, `dns`, `http-503`, `rate-limited`,
+    /// `bad-body`, `refused`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fell_over: Option<String>,
+    /// When the last check failed, if it failed after the last one a source answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_ms: Option<u64>,
+    /// Why this installation never installs a version itself: `development`, `not-this-install`, `not-writable`,
+    /// `no-service-manager`, `not-signed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never: Option<String>,
+    /// Why this build checks nothing: `no-keys`, `no-addresses`, `bad-address`, `no-build`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+    /// Versions this installation took back; none is installed again by itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken_back: Vec<UpdateTakenBack>,
+    /// Whether `update.restart` would hand over now: a version is ready, this installation installs itself, and no
+    /// page asked for this version yet (busy sessions aside: `waitsFor`).
+    pub restartable: bool,
+}
+
+/// `update.restart`'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateRestartParams {
+    /// End terminal sessions that run programs (and do not wait for a git operation or a confirmation): send it
+    /// only after the person said yes in the page's own window.
+    #[serde(default)]
+    pub end_busy_sessions: bool,
+}
+
+/// `update.restart`'s answer: the companion leaves for its helper after this answer and the event
+/// `companion.restarting`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateRestarting {
+    /// The version it restarts into.
+    pub version: String,
 }
 
 #[cfg(test)]

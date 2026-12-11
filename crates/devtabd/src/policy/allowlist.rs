@@ -5,7 +5,7 @@
 use crate::api::{
     Call, classes, completion, events, files, files_write, git_branch, git_graph, git_history,
     git_push, git_read, git_remote, git_write, history, log, open_files, projects, scratch, search,
-    symbols, terminal, tree,
+    symbols, terminal, tree, update,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -618,6 +618,11 @@ pub const METHODS: &[MethodRule] = &[
     // call may do is the terminal's position (`TerminalWatch`, `TerminalInput`) and a peer the system said is not
     // sandboxed, checked by the dispatcher before the handler. The page may set the position itself (D81); which
     // interface offers that is the extension's business — the companion knows no edition.
+    // The companion's update (spec §5.4): its state, a check now, the restart into the version already ready. None
+    // changes the mode, the channel or the source; the server is never asked anything.
+    row("update.status", Scope::Companion, &[], update::status),
+    waiting("update.check", Scope::Companion, &[], update::check),
+    waiting("update.restart", Scope::Companion, &[], update::restart),
     row("terminal.state", Scope::Companion, &[], terminal::state),
     row(
         "terminal.setPosition",
@@ -795,6 +800,21 @@ pub fn method_names() -> Vec<String> {
 mod tests {
     use super::*;
     use devtab_server_client::Command;
+
+    #[test]
+    fn the_update_asks_the_server_nothing_and_needs_no_project() {
+        for name in ["update.status", "update.check", "update.restart"] {
+            let rule = rule(name).unwrap();
+            assert_eq!(rule.scope, Scope::Companion, "{name}");
+            assert!(rule.commands.is_empty(), "{name}");
+            assert!(
+                !devtab_companion_api::schema::WRITE_METHODS.contains(&name),
+                "{name}"
+            );
+        }
+        // The check and the restart may wait (the sources, the helper): on a thread of their own.
+        assert!(rule("update.check").unwrap().waits && rule("update.restart").unwrap().waits);
+    }
 
     #[test]
     fn the_allowlist_matches_the_contract() {

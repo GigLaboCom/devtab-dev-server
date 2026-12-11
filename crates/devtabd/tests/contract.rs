@@ -35,6 +35,7 @@ use devtab_companion_api::methods::{
     TerminalSessionEnded, TerminalState, TreeList, UndoneCommit, Via, Written,
 };
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
+use devtab_companion_api::updates::{UpdateChecked, UpdatePageStatus, UpdateRestarting};
 use devtab_server_client::setup::ServerEnv;
 use devtabd::api::conn::Conn;
 use devtabd::api::handle_frame;
@@ -235,6 +236,9 @@ fn check_type(method: &str, frame: &Value) {
         "openFile.history" => serde_json::from_value::<FileHistory>(result).is_ok(),
         "openFile.historyContent" => serde_json::from_value::<HistoryContent>(result).is_ok(),
         "openFile.restore" => serde_json::from_value::<FileRestored>(result).is_ok(),
+        "update.status" => serde_json::from_value::<UpdatePageStatus>(result).is_ok(),
+        "update.check" => serde_json::from_value::<UpdateChecked>(result).is_ok(),
+        "update.restart" => serde_json::from_value::<UpdateRestarting>(result).is_ok(),
         "terminal.state" => serde_json::from_value::<TerminalState>(result).is_ok(),
         "terminal.setPosition" => serde_json::from_value::<TerminalPositionSet>(result).is_ok(),
         "terminal.open" => serde_json::from_value::<TerminalOpened>(result).is_ok(),
@@ -2703,12 +2707,83 @@ fn contract_vectors_of_sessions_without_a_view() {
 /// `hello.json` before the terminal, in bytes: the terminal's methods, event and limits add at most 4 KiB to it.
 const HELLO_BEFORE_THE_TERMINAL: usize = 14_612;
 
+/// `hello.json` before the update (within the terminal's budget), in bytes: the update's three methods, two events
+/// and one limit add at most 1 KiB to it.
+const HELLO_BEFORE_THE_UPDATE: usize = 18_602;
+
+/// The vectors of the companion's update, on a harness with a scripted update system (`common::update_stand`) that
+/// serves 0.2.0 to a companion that is 0.1.1, in the mode `notify`: the state before and after a check, a check and
+/// one too soon, a restart with nothing ready, with a git operation running, and the one that hands over (and
+/// `companion.restarting`), a setting in the parameters, and `update.changed`.
+#[test]
+fn contract_vectors_of_the_update() {
+    let (h, _stand) = common::update_stand::harness("contract-update", &["0.2.0"], Some("notify"));
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut next = 1;
+    let mut call =
+        |vectors: &mut BTreeMap<String, Vec<Value>>, method: &str, params: Value| -> Vec<Value> {
+            let request = json!({"type": "call", "id": next, "method": method, "params": params});
+            next += 1;
+            handle_frame(&h.sup, &h.conn, request.to_string().as_bytes());
+            let mut events = Vec::new();
+            loop {
+                let frame: Value =
+                    serde_json::from_slice(&h.out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
+                if frame["type"] == "event" {
+                    events.push(frame);
+                    continue;
+                }
+                check_type(method, &frame);
+                vectors
+                    .entry(method.to_owned())
+                    .or_default()
+                    .push(json!({"request": request, "response": frame}));
+                return events;
+            }
+        };
+    call(&mut vectors, "update.status", json!({}));
+    call(&mut vectors, "update.restart", json!({}));
+    call(&mut vectors, "update.check", json!({}));
+    call(&mut vectors, "update.check", json!({}));
+    // The clock's thread downloads and prepares what the check found; the pages are told.
+    h.sup.update_tick();
+    let changed: Vec<Value> = std::iter::from_fn(|| h.out.try_recv().ok())
+        .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap())
+        .filter(|frame| frame["name"] == "update.changed")
+        .map(|frame| json!({"event": frame}))
+        .collect();
+    assert!(!changed.is_empty());
+    vectors.insert("update.changed".into(), changed);
+    call(&mut vectors, "update.status", json!({}));
+    {
+        let _git = h.sup.git_turn(common::PROJECT).unwrap();
+        call(&mut vectors, "update.restart", json!({}));
+    }
+    call(&mut vectors, "update.restart", json!({"mode": "off"}));
+    let events = call(
+        &mut vectors,
+        "update.restart",
+        json!({"endBusySessions": false}),
+    );
+    vectors.insert(
+        "companion.restarting".into(),
+        events
+            .into_iter()
+            .filter(|e| e["name"] == "companion.restarting")
+            .map(|e| json!({"event": e}))
+            .collect(),
+    );
+    assert_eq!(vectors["companion.restarting"].len(), 1);
+    write_or_compare(&vectors, h.dir.path());
+}
+
 #[test]
 fn welcome_size() {
     let hello =
         std::fs::read(workspace().join("contract/companion-api-v1/vectors/hello.json")).unwrap();
+    const { assert!(HELLO_BEFORE_THE_UPDATE <= HELLO_BEFORE_THE_TERMINAL + 4096) };
     assert!(
-        hello.len() <= HELLO_BEFORE_THE_TERMINAL + 4096,
+        hello.len() <= HELLO_BEFORE_THE_UPDATE + 1024,
         "hello.json is {} bytes",
         hello.len()
     );

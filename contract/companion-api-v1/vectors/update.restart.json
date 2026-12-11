@@ -1,0 +1,84 @@
+[
+  {
+    "request": {
+      "id": 2,
+      "method": "update.restart",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "update-unavailable",
+        "data": {
+          "reason": "not-ready"
+        },
+        "message": "no newer version is downloaded, unpacked and checked yet"
+      },
+      "id": 2,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 6,
+      "method": "update.restart",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "update-unavailable",
+        "data": {
+          "reason": "busy",
+          "waitsFor": {
+            "confirmation": false,
+            "git": 1,
+            "pageActive": false,
+            "sessions": 0
+          }
+        },
+        "message": "the companion waits for a git operation; ask the person, then call again with endBusySessions"
+      },
+      "id": 6,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 7,
+      "method": "update.restart",
+      "params": {
+        "mode": "off"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "mode"
+        },
+        "message": "the parameters do not match the method's schema"
+      },
+      "id": 7,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 8,
+      "method": "update.restart",
+      "params": {
+        "endBusySessions": false
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 8,
+      "result": {
+        "version": "0.2.0"
+      },
+      "type": "result"
+    }
+  }
+]

@@ -39,6 +39,8 @@ pub enum Asker {
     Clock,
     /// The person: `cli` (`devtab update`) or `menu-bar`.
     Person(&'static str),
+    /// A page of the extension (`update.check`, `update.restart`): the person's click there.
+    Page,
 }
 
 impl Asker {
@@ -54,14 +56,16 @@ impl Asker {
         match self {
             Asker::Clock => "companion",
             Asker::Person(_) => "devtab",
+            Asker::Page => "browser",
         }
     }
 
-    /// Who handed over: `companion`, `cli` or `menu-bar`.
+    /// Who handed over: `companion`, `cli`, `menu-bar` or `page`.
     pub fn by(self) -> &'static str {
         match self {
             Asker::Clock => "companion",
             Asker::Person(via) => via,
+            Asker::Page => "page",
         }
     }
 }
@@ -246,6 +250,7 @@ impl Supervisor {
         if follow && settings.mode != Mode::Off {
             let _ = self.update_follow_held(super::Asker::Clock);
         }
+        self.update_tell_pages();
         let ready = lock(&self.updates.inner)
             .found
             .as_ref()
@@ -258,6 +263,7 @@ impl Supervisor {
             && let Ok((_, code)) = self.update_install_held(super::Asker::Clock, false)
         {
             drop(turn);
+            self.update_tell_pages();
             system.leave(self, code);
         }
     }
@@ -522,7 +528,7 @@ impl Supervisor {
             return Ok(());
         }
         let version = found.offer.version.clone();
-        if let Some(never) = system.never_installs(&self.layout) {
+        if let Some(never) = self.update_never_now() {
             if let Some(f) = lock(&self.updates.inner).found.as_mut() {
                 f.never = Some(never.clone());
             }
@@ -593,7 +599,7 @@ impl Supervisor {
             .clone()
             .filter(|f| f.stage == Stage::Ready)
             .ok_or_else(|| InstallRefused::NotReady("not-ready".into()))?;
-        if let Some(never) = system.never_installs(&self.layout) {
+        if let Some(never) = self.update_never_now() {
             return Err(InstallRefused::Never(never));
         }
         // The clock waits for the quiet moment; the person's own request only for what it would cut off.
@@ -621,6 +627,11 @@ impl Supervisor {
             Ok(code) => {
                 self.set_update_stage(&to, Stage::Installing);
                 self.update_journal(asker, "update-install", "handed-over", detail);
+                // Every page hears it before the supervisor leaves (`UpdateSystem::leave` waits for it to be written).
+                self.hub.broadcast(
+                    "companion.restarting",
+                    json!({"reason": "update", "to": to.to_string()}),
+                );
                 Ok((to, code))
             }
             Err(e) => {
@@ -637,9 +648,14 @@ impl Supervisor {
     /// `devtab update --check`, "Check for Updates…": the sources asked now; a version found is downloaded and
     /// prepared by the clock's thread afterwards, unless the mode is `off`.
     pub fn update_check_now(&self, asker: Asker) -> UpdateChecked {
+        let checked = self.update_check_turn(asker);
+        self.update_tell_pages();
+        checked
+    }
+
+    fn update_check_turn(&self, asker: Asker) -> UpdateChecked {
         let _turn = lock(&self.updates.turn);
-        let system = self.update_system();
-        let running = system.running().to_string();
+        let running = self.update_system().running().to_string();
         match self.update_check_held(asker) {
             Err(InstallRefused::Refusal(r)) => UpdateChecked {
                 running,
@@ -658,7 +674,7 @@ impl Supervisor {
             Ok(outcome) => {
                 let mut checked = checked_of(running, &outcome);
                 if outcome.offer().is_some() {
-                    let never = system.never_installs(&self.layout);
+                    let never = self.update_never_now();
                     if let Some(never) = &never {
                         checked.never = Some(never.code().into());
                         checked.never_words =
@@ -676,6 +692,16 @@ impl Supervisor {
     /// `devtab update`, "Restart to Update": a version ready already, or one checked, downloaded and prepared
     /// now, handed over; the supervisor leaves once the answer is written (`sockets`).
     pub fn update_now(
+        &self,
+        asker: Asker,
+        end_busy: bool,
+    ) -> Result<UpdateStarted, InstallRefused> {
+        let started = self.update_now_turn(asker, end_busy);
+        self.update_tell_pages();
+        started
+    }
+
+    fn update_now_turn(
         &self,
         asker: Asker,
         end_busy: bool,

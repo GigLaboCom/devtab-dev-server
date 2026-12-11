@@ -24,6 +24,7 @@
 //! `ManualClock` instead.
 
 pub mod flow;
+pub mod page;
 pub mod schedule;
 pub mod shown;
 pub mod system;
@@ -113,6 +114,12 @@ pub(crate) struct Inner {
     /// This process started while the helper that installed it was still at work: how the hand-over ended is said
     /// once the helper has ended.
     pub handed_pending: bool,
+    /// Why this installation never installs itself, once it was looked at (it does not change while the process
+    /// runs but for the permissions, looked at again at each download and hand-over).
+    /// `Ok`: it installs itself; `Err`: why not; `None`: not looked at yet.
+    pub never_seen: Option<Result<(), devtab_update::install::NeverInstalls>>,
+    /// When a page last asked for a check (`update.check`, `limits.minUpdateCheckIntervalMs`).
+    pub page_checked_ms: Option<u64>,
 }
 
 /// A newer version found, verified.
