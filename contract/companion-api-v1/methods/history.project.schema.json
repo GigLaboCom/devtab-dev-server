@@ -23,6 +23,14 @@
           "null"
         ]
       },
+      "marks": {
+        "default": null,
+        "description": "Also the project's marks (`HistoryProject.marks`). Offered by a companion that announces `limits.maxMarks`.",
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
       "project": {
         "type": "string"
       },
@@ -45,6 +53,103 @@
   },
   "result": {
     "$defs": {
+      "Mark": {
+        "additionalProperties": false,
+        "description": "A named moment of a project's history (\"label\" to the person): one a person put, or the companion's own git\noperation. It holds no file; it goes with the points of its day (retention) and with a purge.",
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commits": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "`m_` and 10 base32 characters.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/MarkKind"
+          },
+          "name": {
+            "description": "The person's name of a user mark; the companion's English description of a system one.",
+            "type": "string"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MarkOperation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "timeMs",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "MarkKind": {
+        "description": "Who put a mark in a project's history.",
+        "oneOf": [
+          {
+            "const": "user",
+            "description": "A person: a label put on the page (`history.putMark`) or with `devtab history label`.",
+            "type": "string"
+          },
+          {
+            "const": "system",
+            "description": "The companion, after its own git operation that the page asked for.",
+            "type": "string"
+          }
+        ]
+      },
+      "MarkOperation": {
+        "description": "The companion's own git operation a system mark stands for.",
+        "enum": [
+          "commit",
+          "undo-commit",
+          "push",
+          "pull",
+          "checkout"
+        ],
+        "type": "string"
+      },
       "PointSource": {
         "oneOf": [
           {
@@ -125,6 +230,16 @@
         },
         "type": "array"
       },
+      "marks": {
+        "description": "With `marks: true`: the marks of this page's window, newest first; absent otherwise.",
+        "items": {
+          "$ref": "#/$defs/Mark"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
       "next": {
         "description": "The cursor of the next page; null on the last one.",
         "type": [
@@ -148,5 +263,5 @@
     "type": "object"
   },
   "scope": "project",
-  "summary": "The history points of the whole project, newest first, page by page; the files that are gone."
+  "summary": "The history points of the whole project, newest first, page by page; the files that are gone; with `marks`, the marks of the page."
 }

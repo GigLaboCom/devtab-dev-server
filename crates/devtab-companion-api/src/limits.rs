@@ -40,6 +40,11 @@ pub struct Limits {
     pub max_search_bytes: u64,
     /// Most points on one page of `history.project`.
     pub max_history_page: u64,
+    /// Most marks of one project's history, of both kinds (a new label above it is `too-many-marks`). A companion
+    /// that announces it serves `marks` in the history's feeds.
+    pub max_marks: u64,
+    /// Longest name of a label, in characters after the spaces around it are trimmed (`invalid-params` above it).
+    pub max_mark_name_chars: u64,
     /// Most paths in one `files.changed` event (`more` above it).
     pub max_changed_paths: u64,
     /// Most browser connections open at once, for the whole supervisor.
@@ -221,6 +226,8 @@ impl Default for Limits {
             max_search_matches: 5000,
             max_search_bytes: 20 * MIB,
             max_history_page: 500,
+            max_marks: 1000,
+            max_mark_name_chars: 100,
             max_changed_paths: 500,
             max_browser_connections: 4,
             reads_per_second: 50,
@@ -351,5 +358,13 @@ mod tests {
         names.sort_unstable();
         assert_eq!(required, names);
         assert!(!schema.to_string().contains("\"default\""), "{schema}");
+    }
+
+    #[test]
+    fn welcome_announces_the_marks_a_project_keeps_and_the_length_of_a_label() {
+        // A page knows that a companion understands `marks` by `maxMarks` in `welcome.limits`.
+        let announced = serde_json::to_value(Limits::default().announced()).unwrap();
+        assert_eq!(announced["maxMarks"], 1000);
+        assert_eq!(announced["maxMarkNameChars"], 100);
     }
 }

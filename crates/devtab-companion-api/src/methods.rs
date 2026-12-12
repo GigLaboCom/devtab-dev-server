@@ -1629,6 +1629,9 @@ pub struct HistoryProjectParams {
     /// At most 500; 500 when absent.
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Also the project's marks (`HistoryProject.marks`). Offered by a companion that announces `limits.maxMarks`.
+    #[serde(default)]
+    pub marks: Option<bool>,
 }
 
 /// One point of `history.project`.
@@ -1665,6 +1668,9 @@ pub struct HistoryProject {
     /// whatever `since`, `cursor` and `limit`. `history.file` of such a file adds its commits; `history.restore` of
     /// a point with `content` creates the file again.
     pub deleted: Vec<RelPath>,
+    /// With `marks: true`: the marks of this page's window, newest first; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marks: Option<Vec<Mark>>,
 }
 
 /// `history.content` parameters.
@@ -1709,6 +1715,52 @@ pub struct Restored {
     pub hash: String,
     /// The rule that marks the file as running code, if one does.
     pub protected: Option<String>,
+}
+
+/// Who put a mark in a project's history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkKind {
+    /// A person: a label put on the page (`history.putMark`) or with `devtab history label`.
+    User,
+    /// The companion, after its own git operation that the page asked for.
+    System,
+}
+
+/// The companion's own git operation a system mark stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkOperation {
+    Commit,
+    UndoCommit,
+    Push,
+    Pull,
+    Checkout,
+}
+
+/// A named moment of a project's history ("label" to the person): one a person put, or the companion's own git
+/// operation. It holds no file; it goes with the points of its day (retention) and with a purge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Mark {
+    /// `m_` and 10 base32 characters.
+    pub id: String,
+    pub time_ms: u64,
+    pub kind: MarkKind,
+    /// The person's name of a user mark; the companion's English description of a system one.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<MarkOperation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commits: Option<u32>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------

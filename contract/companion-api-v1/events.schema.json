@@ -56,6 +56,16 @@
     },
     "summary": "Something under .git changed: branch, index, commits."
   },
+  "history.changed": {
+    "data": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`history.changed`: the project's marks changed — put, renamed, deleted, or put by the companion after its git\noperation; read the feeds again if they are shown. No data.",
+      "title": "HistoryChanged",
+      "type": "object"
+    },
+    "summary": "The project's marks changed (put, renamed, deleted, or put by the companion after its git operation); read the feeds again if they are shown. No data: the event names no mark."
+  },
   "history.gap": {
     "data": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

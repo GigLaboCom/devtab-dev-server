@@ -63,6 +63,8 @@ Chrome accepts at most 1 MiB in one frame from a native host. A message longer t
 | `maxHookOutputBytes` | 65536 |
 | `maxHookStreamBytes` | 1048576 |
 | `maxLogPage` | 200 |
+| `maxMarkNameChars` | 100 |
+| `maxMarks` | 1000 |
 | `maxOpenFiles` | 20 |
 | `maxOutlineItems` | 5000 |
 | `maxPathBytes` | 4096 |
@@ -255,6 +257,8 @@ Every refusal is `branch-unavailable` with `reason` and the same thing for a ter
 
 **`history.requestPurge`** asks the person to delete the project's local history: the server's history folder of the project and the companion's copies; the project is closed in the server and opened again. The page cannot answer: this version has no window, so it answers `confirmation-unavailable` with `data.command` (`devtab history purge <folder>`), which asks on the terminal.
 
+**Marks** ("labels" to the person) name a moment of the project's history: a label a person put (`kind: user`) or the companion's own git operation (`kind: system`, with its `operation`). A mark holds no file. The companion keeps the marks beside its copies: they go with the points of their day (a day with only a mark counts as a working day) and with a purge, and stay when the project is removed. `history.project` with `marks: true` adds `marks`, those of the page's window, newest first: below the time of `cursor` (no bound without one), at or above the time of `next` (every older one when `next` is null) and at or after `since` — each mark comes on exactly one page, and none counts against `limit`. A companion that announces `limits.maxMarks` understands `marks`; an older one answers `invalid-params` (the parameters are strict). A project keeps at most `limits.maxMarks` marks of both kinds (`too-many-marks`); a label's name is at most `limits.maxMarkNameChars` characters. When the marks change, the pages subscribed to the project get `history.changed`, without data.
+
 ## Open files
 
 A person opens one file outside the added projects from their terminal: `devtab open <file> [--line N[:M]] [--read-only]`. The companion keeps it in its list of open files, at most `limits.maxOpenFiles`: opening one more drops the one opened longest ago, a file not opened again for `limits.openFileIdleMs` (30 days) is dropped, and `openFile.forget` or `devtab files forget` drop one at once — the page loses its right to it. For such a file the companion runs no git and no hook, lists no folder, reads no other file (not even an `.editorconfig`), creates, renames and deletes nothing, and does not open the file's folder in its server: it reads and writes the one file itself. A file inside an added project is not an open file: it opens as that project's file.
@@ -389,7 +393,7 @@ The companion keeps terminal sessions of its own: a session of the page (`origin
 | `git.graph.containing` | any project | The branches that hold a row's commit, from a graph snapshot without a filter. |
 | `git.graph.compare` | any project | Two rows of a graph snapshot without a filter against each other: the commits each reaches and the other does not, and their best common ancestor. |
 | `history.file` | any project | The history points of one file (regular, inside the project, or gone): the server's, the companion's copies, commits; and the gaps. |
-| `history.project` | any project | The history points of the whole project, newest first, page by page; the files that are gone. |
+| `history.project` | any project | The history points of the whole project, newest first, page by page; the files that are gone; with `marks`, the marks of the page. |
 | `history.content` | any project | The text of one history point. |
 | `history.restore` | mine project | Writes a history point's version over the file (or creates it again), after a copy "Before restore" of what is there. |
 | `history.requestPurge` | any project | Asks the person to delete the project's local history (the server's and the companion's copies). |
@@ -460,6 +464,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `server.restarted` | Sent once to every connection past `hello` at that moment (`project` null), when the server of a `devtabd` that just started becomes ready: reads answered `server-restarting` until then work now; read again what is shown. A server that fails ends `devtabd` and the connection (`not-running`); a page that connects after the server is ready gets nothing. |
 | `project.changed` | The project's class or state changed (for example, its folder went missing), or — with no data — what `project.state` says changed after the page's `git.fetch` or `git.pull`: read it again. |
 | `history.gap` | The companion did not watch the project for a while (stopped, also when its server failed, or project removed); it reconciled the files on its return: the history may miss versions from `from` to `to`. |
+| `history.changed` | The project's marks changed (put, renamed, deleted, or put by the companion after its git operation); read the feeds again if they are shown. No data: the event names no mark. |
 | `projects.changed` | Sent to every connection (`project` null): a project was added or removed, a class changed, or a trusted folder changed; read `projects.list` and `locations.list` again. |
 | `open.requested` | Sent to one connection (`project` null): a person opened a file, or made or opened a scratch, and this page reported the latest focus (`page.activity`; for a scratch, only a page that named `scratch` in its `opens`); claim `token` with `openFile.claim`. |
 | `companion.paused` | Sent to every connection (`project` null): writing was paused (`devtab pause` or `companion.pause`); every write answers `paused` until `devtab resume`. |
@@ -527,6 +532,7 @@ A method not in this table is answered with `unknown-method`; `welcome.methods` 
 | `peer-not-allowed` | `—` | this version | The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes. |
 | `too-many-connections` | `{limit}` | this version | The supervisor already has as many browser connections as it allows. |
 | `too-many-scratches` | `{limit}` | this version | A new scratch while the companion keeps `limits.maxScratches` already; nothing was made. |
+| `too-many-marks` | `{limit}` | this version | A new label while the project keeps `limits.maxMarks` marks already; nothing was put. |
 | `stale-snapshot` | `{reason}` | this version | The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again. |
 | `terminal-not-allowed` | `{position, needs}` | this version | The terminal's position on this computer does not allow the call: `position` is the current one, `needs` the least it takes (`devtab terminal`). |
 | `terminal-unsafe-peer` | `—` | this version | The companion cannot tell that the caller is not sandboxed, so no terminal method is open to it (`devtab doctor`). |

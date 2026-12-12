@@ -322,6 +322,18 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxMarkNameChars": {
+            "description": "Longest name of a label, in characters after the spaces around it are trimmed (`invalid-params` above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxMarks": {
+            "description": "Most marks of one project's history, of both kinds (a new label above it is `too-many-marks`). A companion\nthat announces it serves `marks` in the history's feeds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxOpenFiles": {
             "description": "Most open files the companion keeps (`openFile.list`); opening one more drops the one opened longest ago,\nand with it the page's right to it.",
             "format": "uint64",
@@ -673,6 +685,8 @@
           "maxHookOutputBytes",
           "maxHookStreamBytes",
           "maxLogPage",
+          "maxMarkNameChars",
+          "maxMarks",
           "maxOpenFiles",
           "maxOutlineItems",
           "maxPathBytes",
@@ -1013,6 +1027,11 @@
           {
             "const": "too-many-scratches",
             "description": "A new scratch while the companion keeps `limits.maxScratches` already; nothing was made.",
+            "type": "string"
+          },
+          {
+            "const": "too-many-marks",
+            "description": "A new label while the project keeps `limits.maxMarks` marks already; nothing was put.",
             "type": "string"
           },
           {

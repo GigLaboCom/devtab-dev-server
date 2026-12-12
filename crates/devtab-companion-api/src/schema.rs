@@ -408,7 +408,8 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "history.project",
         scope: Scope::AnyProject,
-        summary: "The history points of the whole project, newest first, page by page; the files that are gone.",
+        summary: "The history points of the whole project, newest first, page by page; the files that are gone; with \
+                  `marks`, the marks of the page.",
         params: || schema_for!(HistoryProjectParams),
         result: || schema_for!(HistoryProject),
         stream: None,
@@ -1645,7 +1646,18 @@ fn history_section(s: &mut String) {
          **`history.requestPurge`** asks the person to delete the project's local history: the server's history \
          folder of the project and the companion's copies; the project is closed in the server and opened again. \
          The page cannot answer: this version has no window, so it answers `confirmation-unavailable` with \
-         `data.command` (`devtab history purge <folder>`), which asks on the terminal.\n\n",
+         `data.command` (`devtab history purge <folder>`), which asks on the terminal.\n\n\
+         **Marks** (\"labels\" to the person) name a moment of the project's history: a label a person put \
+         (`kind: user`) or the companion's own git operation (`kind: system`, with its `operation`). A mark holds no \
+         file. The companion keeps the marks beside its copies: they go with the points of their day (a day with \
+         only a mark counts as a working day) and with a purge, and stay when the project is removed. \
+         `history.project` with `marks: true` adds `marks`, those of the page's window, newest first: below the time \
+         of `cursor` (no bound without one), at or above the time of `next` (every older one when `next` is null) \
+         and at or after `since` — each mark comes on exactly one page, and none counts against `limit`. A companion \
+         that announces `limits.maxMarks` understands `marks`; an older one answers `invalid-params` (the \
+         parameters are strict). A project keeps at most `limits.maxMarks` marks of both kinds \
+         (`too-many-marks`); a label's name is at most `limits.maxMarkNameChars` characters. When the marks change, \
+         the pages subscribed to the project get `history.changed`, without data.\n\n",
     );
 }
 

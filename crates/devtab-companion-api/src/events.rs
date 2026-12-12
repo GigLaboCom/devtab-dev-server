@@ -62,6 +62,12 @@ pub struct HistoryGap {
     pub paths: u64,
 }
 
+/// `history.changed`: the project's marks changed — put, renamed, deleted, or put by the companion after its git
+/// operation; read the feeds again if they are shown. No data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryChanged {}
+
 /// `open.requested`: a person opened a file (`devtab open`), or made or opened a scratch (`devtab scratch new`, the
 /// menu bar's New Scratch…, `devtab scratch open`; only to a page that named `scratch` in `page.activity.opens`), and
 /// this page was chosen to show it. Claim the token with `openFile.claim`.
@@ -177,6 +183,12 @@ pub const EVENTS: &[EventInfo] = &[
         schema: || schemars::schema_for!(HistoryGap),
     },
     EventInfo {
+        name: "history.changed",
+        summary: "The project's marks changed (put, renamed, deleted, or put by the companion after its git \
+                  operation); read the feeds again if they are shown. No data: the event names no mark.",
+        schema: || schemars::schema_for!(HistoryChanged),
+    },
+    EventInfo {
         name: "projects.changed",
         summary: "Sent to every connection (`project` null): a project was added or removed, a class changed, or a \
                   trusted folder changed; read `projects.list` and `locations.list` again.",
@@ -232,4 +244,23 @@ pub const EVENTS: &[EventInfo] = &[
 /// The names of [`EVENTS`], as `welcome.events` gives them.
 pub fn event_names() -> Vec<String> {
     EVENTS.iter().map(|e| e.name.to_owned()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_of_the_marks_is_told_without_data() {
+        assert!(event_names().contains(&"history.changed".to_owned()));
+        let schema = serde_json::to_value(schemars::schema_for!(HistoryChanged)).unwrap();
+        assert!(
+            schema
+                .get("properties")
+                .is_none_or(|p| p.as_object().is_some_and(serde_json::Map::is_empty)),
+            "{schema}"
+        );
+        assert_eq!(schema["additionalProperties"], false, "{schema}");
+        assert!(serde_json::from_str::<HistoryChanged>(r#"{"mark":"m_aaaaaaaaaa"}"#).is_err());
+    }
 }

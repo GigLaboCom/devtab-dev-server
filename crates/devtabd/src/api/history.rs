@@ -634,6 +634,7 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         points: all,
         next,
         deleted: deleted.into_iter().collect(),
+        marks: None,
     })
 }
 

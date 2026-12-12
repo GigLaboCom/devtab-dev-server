@@ -2704,13 +2704,16 @@ fn contract_vectors_of_sessions_without_a_view() {
 
 /// `hello.json` before the terminal, in bytes: the terminal's methods, event and limits add at most 4 KiB to it.
 const HELLO_BEFORE_THE_TERMINAL: usize = 14_612;
+/// What the marks of the history add to `hello.json`, in bytes, at most: their methods, event and limits in each of
+/// its three welcomes.
+const THE_MARKS: usize = 1024;
 
 #[test]
 fn welcome_size() {
     let hello =
         std::fs::read(workspace().join("contract/companion-api-v1/vectors/hello.json")).unwrap();
     assert!(
-        hello.len() <= HELLO_BEFORE_THE_TERMINAL + 4096,
+        hello.len() <= HELLO_BEFORE_THE_TERMINAL + 4096 + THE_MARKS,
         "hello.json is {} bytes",
         hello.len()
     );
