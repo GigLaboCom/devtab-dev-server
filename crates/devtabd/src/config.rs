@@ -626,6 +626,11 @@ pub fn new_scratch_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("s_", taken)
 }
 
+/// A new id of a mark of a project's history: `m_` and 10 base32 characters.
+pub fn new_mark_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("m_", taken)
+}
+
 /// A new graph snapshot id: `g_` and 10 base32 characters.
 pub fn new_graph_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("g_", taken)

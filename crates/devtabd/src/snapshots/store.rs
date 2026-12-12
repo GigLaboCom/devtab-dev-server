@@ -6,7 +6,8 @@
 //! from the browser records a point first; the baseline, the reconciliation after a stop and the top-up beyond the
 //! server's limits record theirs (`super::baseline`, `super::reconcile`, `super::topup`). Retention rewrites the
 //! index and removes the contents no point refers to any more (`super::retention`); a purge removes the project's
-//! folder (`super::purge`).
+//! folder (`super::purge`). `snapshots/<project id>/marks.jsonl` holds the project's marks ([`super::marks`]), under
+//! the same lock as the points.
 //!
 //! A session is the supervisor's, never the page's: a file's session ends after `limits.editSessionMs` without a
 //! write to it. One copy is taken when a session starts, and another whenever the file on disk is no longer what the
@@ -14,6 +15,7 @@
 //! more copies, and an outside change is never overwritten without a copy.
 
 use super::blob;
+use super::marks::{self, MarkError, MarkLine, StoredMark};
 use crate::dirs::{ensure_private_dir, open_private_append};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -351,6 +353,84 @@ impl Store {
         Ok(retained)
     }
 
+    /// Every mark of a project, oldest first; a line that is not one of this version's marks is left out.
+    pub fn marks(&self, project: &str) -> Vec<StoredMark> {
+        self.mark_lines(project)
+            .into_iter()
+            .filter_map(|l| l.mark)
+            .collect()
+    }
+
+    /// Every line of a project's marks that is a JSON object, of any version, oldest first.
+    pub fn mark_lines(&self, project: &str) -> Vec<MarkLine> {
+        let Ok(dir) = self.project_dir(project) else {
+            return Vec::new();
+        };
+        marks::lines(&std::fs::read(dir.join(marks::FILE)).unwrap_or_default()).0
+    }
+
+    /// Appends a mark made by `make` from a new id, unless the project keeps `max` marks already (`Full`): every line
+    /// with an id counts, whatever its version.
+    pub fn put_mark(
+        &self,
+        project: &str,
+        make: &dyn Fn(String) -> StoredMark,
+        max: u64,
+    ) -> Result<StoredMark, MarkError> {
+        let dir = self.project_dir(project)?;
+        let _guard = lock(&self.write);
+        let used = self.used_bytes();
+        let path = dir.join(marks::FILE);
+        let text = read_or_empty(&path)?;
+        let taken = marks::ids(&text);
+        if taken.len() as u64 >= max {
+            return Err(MarkError::Full { limit: max });
+        }
+        ensure_private_dir(&self.root)?;
+        ensure_private_dir(&dir)?;
+        let id = crate::config::new_mark_id(&|id| taken.iter().any(|t| t == id))?;
+        let mark = make(id);
+        let mut bytes = Vec::new();
+        // A line cut short by a crash ends here, so that the new one stands on a line of its own.
+        if text.last().is_some_and(|b| *b != b'\n') {
+            bytes.push(b'\n');
+        }
+        bytes.extend(serde_json::to_vec(&mark).map_err(io::Error::other)?);
+        bytes.push(b'\n');
+        let mut file = open_private_append(&path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        *lock(&self.used) = Some(used + bytes.len() as u64);
+        Ok(mark)
+    }
+
+    /// Keeps the marks `keep` marks (given oldest first, with the lines of other versions); rewrites only on a change.
+    /// A kept line is written back byte for byte; a line that is not a JSON object is dropped when the file is written.
+    /// The number of lines removed.
+    pub fn retain_marks(
+        &self,
+        project: &str,
+        keep: &dyn Fn(&[MarkLine]) -> Vec<bool>,
+    ) -> io::Result<usize> {
+        let dir = self.project_dir(project)?;
+        let _guard = lock(&self.write);
+        let path = dir.join(marks::FILE);
+        let (lines, _) = marks::lines(&read_or_empty(&path)?);
+        let mask = keep(&lines);
+        let removed = mask.iter().filter(|k| !**k).count();
+        if mask.len() != lines.len() || removed == 0 {
+            return Ok(0);
+        }
+        let kept: Vec<MarkLine> = lines
+            .into_iter()
+            .zip(mask)
+            .filter_map(|(l, k)| k.then_some(l))
+            .collect();
+        write_marks(&path, &kept)?;
+        *lock(&self.used) = None;
+        Ok(removed)
+    }
+
     /// Removes the project's folder: its points, contents and known state. Only the folder named by the project's
     /// id directly in the store is removed, and only when it is a folder (not a symlink).
     pub fn remove_project(&self, project: &str) -> io::Result<()> {
@@ -373,6 +453,25 @@ impl Store {
     pub fn root(&self) -> &Path {
         &self.root
     }
+}
+
+/// A file's bytes; none when it is not there.
+fn read_or_empty(path: &Path) -> io::Result<Vec<u8>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Writes the marks' file anew with these lines, each as it is (a new temporary file renamed over it).
+fn write_marks(path: &Path, lines: &[MarkLine]) -> io::Result<()> {
+    let mut text = Vec::new();
+    for line in lines {
+        text.extend_from_slice(line.text.as_bytes());
+        text.push(b'\n');
+    }
+    crate::dirs::write_private(path, &text)
 }
 
 /// One file's editing session.

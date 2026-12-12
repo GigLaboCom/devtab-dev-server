@@ -6,10 +6,15 @@
 //! never above the hard budget of the whole store, which refuses new copies instead (`disk-low`). Retention judges a
 //! record of the index only by its time, label and content (`timeMs`, `label`, `sha256`): a record without a time is
 //! never removed, and every record it keeps is written back as it was (`Store::retain`).
+//! The project's marks live as long as the points: a day with a mark is a working day, and a mark goes with the
+//! points of its day (`Store::retain_marks`, after the points, by the same first day); the budget does not touch them.
 
-use super::store::{RecordView, Retained};
+use super::marks::MarkLine;
+use super::store::{RecordView, Retained, Store};
 use crate::config::HistorySection;
 use crate::state::Supervisor;
+use std::cell::Cell;
+use std::io;
 
 /// How long a copy taken before a write from the page lives at least.
 pub const BEFORE_KEPT_MS: u64 = 24 * 3600 * 1000;
@@ -94,24 +99,52 @@ fn before_a_write(r: &RecordView) -> bool {
     r.label.as_deref().is_some_and(|l| l.starts_with("Before "))
 }
 
-/// Which records to keep, in the index's order (oldest first): the last `keep.days` working days, then the newest
-/// within `keep.max_bytes`, given the stored size of each content. A record without a time is always kept and counts
-/// no day; a copy taken before a write from the page lives at least [`BEFORE_KEPT_MS`] whatever the term and size.
+/// The days (UTC, since the epoch) of records with a time.
+pub fn days_of(times: impl Iterator<Item = Option<u64>>) -> Vec<u64> {
+    times.flatten().map(|t| t / DAY_MS).collect()
+}
+
+/// The first day kept: working days are the days with a point or a mark (a day with only a mark counts too, as the
+/// server counts its labels); the last `working_days` of them are kept. 0 when there are no more than that.
+pub fn first_day(point_days: &[u64], mark_days: &[u64], working_days: usize) -> u64 {
+    let mut days: Vec<u64> = point_days.iter().chain(mark_days).copied().collect();
+    days.sort_unstable();
+    days.dedup();
+    days.len()
+        .checked_sub(working_days.max(1))
+        .filter(|i| *i > 0)
+        .map_or(0, |i| days[i])
+}
+
+/// The working days `keep` keeps.
+fn working(keep: Keep) -> usize {
+    usize::try_from(keep.days.max(1)).unwrap_or(usize::MAX)
+}
+
+/// Which marks to keep, in the file's order: those of a day kept ([`first_day`]); a line without a time stays.
+pub fn keep_marks(marks: &[MarkLine], first_day: u64) -> Vec<bool> {
+    marks
+        .iter()
+        .map(|m| m.time_ms.is_none_or(|t| t / DAY_MS >= first_day))
+        .collect()
+}
+
+/// Which records to keep, in the index's order (oldest first): the last `keep.days` working days (the days of the
+/// project's marks, `mark_days`, count too), then the newest within `keep.max_bytes`, given the stored size of each
+/// content. A record without a time is always kept and counts no day; a copy taken before a write from the page lives
+/// at least [`BEFORE_KEPT_MS`] whatever the term and size.
 pub fn keep(
     records: &[RecordView],
+    mark_days: &[u64],
     now_ms: u64,
     keep: Keep,
     size_of: &dyn Fn(&str) -> u64,
 ) -> Vec<bool> {
-    let mut days: Vec<u64> = records
-        .iter()
-        .filter_map(|r| r.time_ms)
-        .map(|t| t / DAY_MS)
-        .collect();
-    days.sort_unstable();
-    days.dedup();
-    let working = usize::try_from(keep.days.max(1)).unwrap_or(usize::MAX);
-    let first_day = days.len().checked_sub(working).map_or(0, |i| days[i]);
+    let first_day = first_day(
+        &days_of(records.iter().map(|r| r.time_ms)),
+        mark_days,
+        working(keep),
+    );
     let young = |r: &RecordView| {
         before_a_write(r)
             && r.time_ms
@@ -143,10 +176,15 @@ pub fn keep(
 /// Applies retention to one project's copies (or an open file's) with the values in effect for it, given once by
 /// the caller ([`effective`]).
 pub fn run(sup: &Supervisor, project: &str, values: Keep) -> Retained {
-    let Ok(r) = pass(sup, project, values, true) else {
+    let Ok((r, marks)) = pass(sup, project, values, true) else {
         tracing::warn!("retention {project}: the copies could not be pruned");
         return Retained::default();
     };
+    match marks {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("retention {project}: {n} old mark(s) removed"),
+        Err(_) => tracing::warn!("retention {project}: the marks could not be pruned"),
+    }
     if r.removed > 0 {
         tracing::info!("retention {project}: {} old point(s) removed", r.removed);
     }
@@ -164,28 +202,119 @@ pub fn run(sup: &Supervisor, project: &str, values: Keep) -> Retained {
 
 /// What [`run`] with `values` would remove from one project's copies now; nothing changes.
 pub fn preview(sup: &Supervisor, project: &str, values: Keep) -> Retained {
-    pass(sup, project, values, false).unwrap_or_default()
+    pass(sup, project, values, false).map_or_else(|_| Retained::default(), |(r, _)| r)
 }
 
-fn pass(sup: &Supervisor, project: &str, values: Keep, apply: bool) -> std::io::Result<Retained> {
+fn pass(
+    sup: &Supervisor,
+    project: &str,
+    values: Keep,
+    apply: bool,
+) -> io::Result<(Retained, io::Result<usize>)> {
     let blobs = sup.snapshots.root().join(project).join("blobs");
     let size_of = |sha: &str| {
         std::fs::symlink_metadata(super::blob::path_of(&blobs, sha)).map_or(0, |m| m.len())
     };
-    let now = sup.clock.now_ms();
-    sup.snapshots.retain(
+    prune(
+        &sup.snapshots,
         project,
-        &|records| keep(records, now, values, &size_of),
+        sup.clock.now_ms(),
+        values,
+        &size_of,
         apply,
     )
+}
+
+/// One pass over a project's store: the points first, then — when applied — the marks, both by the same first day.
+/// The marks removed, or why they could not be.
+fn prune(
+    store: &Store,
+    project: &str,
+    now: u64,
+    values: Keep,
+    size_of: &dyn Fn(&str) -> u64,
+    apply: bool,
+) -> io::Result<(Retained, io::Result<usize>)> {
+    let mark_days = days_of(store.mark_lines(project).iter().map(|m| m.time_ms));
+    let first = Cell::new(None);
+    let retained = store.retain(
+        project,
+        &|records| {
+            first.set(Some(first_day(
+                &days_of(records.iter().map(|r| r.time_ms)),
+                &mark_days,
+                working(values),
+            )));
+            keep(records, &mark_days, now, values, size_of)
+        },
+        apply,
+    )?;
+    let marks = match (apply, first.get()) {
+        (true, Some(day)) => store.retain_marks(project, &|lines| keep_marks(lines, day)),
+        _ => Ok(0),
+    };
+    Ok((retained, marks))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::snapshots::store::Store;
+    use crate::snapshots::marks::StoredMark;
 
     const P: &str = "p_abcdefgh23";
+
+    #[test]
+    fn marks_count_as_working_days_and_go_with_their_day() {
+        let dir = std::env::temp_dir().join(format!("devtabd-mark-days-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("snapshots"));
+        // Points on days 1, 2, 10, 11, 12; marks on days 1 and 20: the working days are 1, 2, 10, 11, 12 and 20.
+        for day in [1u64, 2, 10, 11, 12] {
+            let bytes = format!("day {day}\n");
+            store
+                .record(
+                    P,
+                    "a.txt",
+                    "Changed while away",
+                    "reconcile",
+                    &crate::snapshots::store::Before::Bytes(bytes.as_bytes()),
+                    day * DAY_MS + 5,
+                )
+                .unwrap();
+        }
+        let mark = |day: u64| {
+            move |id| StoredMark {
+                id,
+                time_ms: day * DAY_MS + 7,
+                kind: "user".into(),
+                name: format!("day {day}"),
+                operation: None,
+                sha: None,
+                branch: None,
+                from: None,
+                remote: None,
+                commits: None,
+            }
+        };
+        store.put_mark(P, &mark(1), 10).unwrap();
+        store.put_mark(P, &mark(20), 10).unwrap();
+        assert_eq!(first_day(&[1, 2, 10, 11, 12], &[1, 20], 5), 2);
+        assert_eq!(first_day(&[1, 2], &[2], 5), 0);
+        // A dry pass leaves the marks alone.
+        let (dry, marks) = prune(&store, P, 21 * DAY_MS, DEFAULT, &|_| 1, false).unwrap();
+        assert_eq!((dry.removed, marks.unwrap()), (1, 0));
+        assert_eq!(store.marks(P).len(), 2);
+        let (retained, marks) = prune(&store, P, 21 * DAY_MS, DEFAULT, &|_| 1, true).unwrap();
+        // The point of day 1 and the mark of day 1 go; the day of one mark moved the term of the copies.
+        assert_eq!((retained.removed, marks.unwrap()), (1, 1));
+        let days: Vec<u64> = store.points(P).iter().map(|p| p.time_ms / DAY_MS).collect();
+        assert_eq!(days, [2, 10, 11, 12]);
+        let names: Vec<String> = store.marks(P).into_iter().map(|m| m.name).collect();
+        assert_eq!(names, ["day 20"]);
+        // Without that mark, day 1 would have been kept.
+        assert_eq!(first_day(&[1, 2, 10, 11, 12], &[], 5), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn view(time_ms: u64, label: &str, sha: &str) -> RecordView {
         RecordView {
@@ -222,7 +351,7 @@ mod tests {
             .map(|(i, d)| view(d * DAY_MS + 7, &format!("day {d}"), &sha(i)))
             .collect();
         let now = 21 * DAY_MS + 100;
-        let days = |n: u32| keep(&records, now, Keep { days: n, ..DEFAULT }, &|_| 1);
+        let days = |n: u32| keep(&records, &[], now, Keep { days: n, ..DEFAULT }, &|_| 1);
         assert_eq!(days(5), [false, false, true, true, true, true, true]);
         assert_eq!(
             kept_labels(&records, &days(3)),
@@ -236,7 +365,7 @@ mod tests {
             max_bytes: 64 * MIB,
         };
         assert_eq!(
-            kept_labels(&records, &keep(&records, now, budget, &|_| 20 * MIB)),
+            kept_labels(&records, &keep(&records, &[], now, budget, &|_| 20 * MIB)),
             ["day 12", "day 20", "day 21"]
         );
         // A content kept twice counts once.
@@ -244,7 +373,7 @@ mod tests {
         for r in &mut same {
             r.sha256 = Some(sha(0));
         }
-        assert_eq!(keep(&same, now, budget, &|_| 20 * MIB), [true; 7]);
+        assert_eq!(keep(&same, &[], now, budget, &|_| 20 * MIB), [true; 7]);
     }
 
     #[test]
@@ -258,13 +387,13 @@ mod tests {
             view(10 * DAY_MS + 1000, "External change", &sha(3)),
         ];
         assert_eq!(
-            kept_labels(&records, &keep(&records, now, one_day, &|_| 1)),
+            kept_labels(&records, &keep(&records, &[], now, one_day, &|_| 1)),
             ["Before save", "External change"]
         );
         // 25 hours after it, it goes.
         let later = now + 2 * 3600 * 1000;
         assert_eq!(
-            kept_labels(&records, &keep(&records, later, one_day, &|_| 1)),
+            kept_labels(&records, &keep(&records, &[], later, one_day, &|_| 1)),
             ["External change"]
         );
         // Above the budget too, while it is young: each content takes a little over half of it.
@@ -275,13 +404,13 @@ mod tests {
             view(now - 500, "External change", &sha(3)),
         ];
         assert_eq!(
-            kept_labels(&records, &keep(&records, now, DEFAULT, &|_| half)),
+            kept_labels(&records, &keep(&records, &[], now, DEFAULT, &|_| half)),
             ["Before save", "External change"]
         );
         assert_eq!(
             kept_labels(
                 &records,
-                &keep(&records, now + 2 * BEFORE_KEPT_MS, DEFAULT, &|_| half)
+                &keep(&records, &[], now + 2 * BEFORE_KEPT_MS, DEFAULT, &|_| half)
             ),
             ["External change"]
         );
@@ -397,7 +526,7 @@ mod tests {
         let retained = store
             .retain(
                 P,
-                &|records| keep(records, 8 * DAY_MS, DEFAULT, &|_| 1),
+                &|records| keep(records, &[], 8 * DAY_MS, DEFAULT, &|_| 1),
                 true,
             )
             .unwrap();
