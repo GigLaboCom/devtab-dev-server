@@ -22,6 +22,10 @@
 - New: after a commit, an undone commit, a push, a pull that brought commits and a switch of branch made from the page,
   the companion puts a mark of its own in the project's history ("Commit 3f9a1c2 to main", "Push of 2 commits to
   origin/main"); `devtab history labels` lists them. What is done in a terminal is not marked.
+- New: `devtab history report` counts how complete the local history is — working sessions (a project's day with a
+  change), gaps by their cause, batches above 400 and 500 files, batches not looked at — and says whether holes come
+  in more than 1 of 20 sessions; `--json` without paths, `--reset`; one line in `devtab doctor`. The counts stay on
+  this machine in `history-report.json`, which a previous version does not read.
 
 ## 0.1.2
 

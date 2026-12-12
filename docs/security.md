@@ -936,6 +936,9 @@ stopped links), `pause.json` (only while writing is paused: since when, and whet
 `terminal.json` (the terminal's position, since when and who set it; the sessions themselves live only in memory),
 `terminal-lost.json` (after how long a session of the page without a view ends, since when and who set it),
 `server-failures.json` (only once the server failed: how many times in a row, and when last),
+`history-report.json` (the counts of `devtab history report` by project id and day — batches, versions kept, gaps
+by cause, large and dropped batches — and when the companion last started and how it ended: no paths, no names, no
+contents; never sent anywhere),
 `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and
 languages, and deleted ones for 30 days; in the folder the person chose instead, when there is one), `browser.json` (install numbers pages named, and the browser

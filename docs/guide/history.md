@@ -109,7 +109,9 @@ Everything is in `~/Library/Application Support/DevTab.Dev/`, readable only by y
 - `snapshots/<project id>/` — the companion's copies: `points.jsonl` (when, which file, which label),
   `blobs/` (the contents, compressed, named by their SHA-256: the same content is kept once), `known.json` (when the
   companion last watched the project, the gaps, which paths it saw as regular files), `renames.jsonl` (where the
-  page renamed or moved a file or a folder to, one line each; no content).
+  page renamed or moved a file or a folder to, one line each; no content);
+- `history-report.json` — not history: the counts of `devtab history report` (below), by project id and day, no
+  path.
 
 How long: by default five **working days** (days, in UTC, on which a version was kept; days without one do not
 count) and at most 512 MiB per project, **in each of the two stores** — the server's history and the companion's
@@ -193,6 +195,61 @@ those. A file changed and committed meanwhile is in git, and its commit is in th
 
 "When it last watched" is noted every minute and when the companion stops (`devtab stop`); after a crash, the minute
 before it may show up as "Changed while away" too.
+
+## How complete the history is: `devtab history report`
+
+The companion counts, on this machine, how often its history had a hole, so that whether it should watch files
+itself — besides its server — can be decided from numbers: it would when holes come in more than 1 of 20 working
+sessions. `devtab history report` prints the counts and that verdict: met, not met, or too little data (fewer than 20
+working sessions).
+
+- A **working session** is a project's day (UTC) on which the server reported a change to its files, or the
+  companion kept a version of one. Work across midnight UTC counts as two. It is not the working day of the
+  history's term (a day on which something was kept, `devtab history keep`): one says how long to keep, the other
+  whether something could be lost.
+- A **hole** is one of three things, counted on the day the companion noticed it: a gap that found changed files
+  ("While I was away"); a batch of more than 500 changed files (the server keeps a version of the first 500, the
+  companion copies from the 401st on); a batch the companion could not look at because its queue was full. A gap
+  without changed files (nothing could be lost) and the gap of a project you removed and added again are counted, not
+  holes; nor is a batch of 401 to 500 files.
+- A gap's **cause**: the companion's last run ended with `devtab stop` or the menu bar's Quit; it ended because its
+  server failed; it ended without `devtab stop` (the system's shutdown or log out, a crash, a kill — also
+  `systemctl --user stop` and the Task Scheduler stopping it, which send no word the companion hears); before
+  counting began; the project could not be opened (its `.openidea/settings.toml` was refused) and opened later; or
+  it was added again after its removal.
+
+A second number says how many of the sessions with a hole had it **while the companion was running** (a project
+opened late, a large batch, a batch not looked at): a watcher inside the companion would not close the holes of the
+time it did not run either. The verdict follows the condition as it is written; the second number is there for whoever
+decides.
+
+```text
+$ devtab history report
+History report, 2026-12-20 – 2027-01-25 (UTC). Counting began 2026-12-20; the last 90 days are kept.
+
+Working sessions: 37, with a hole: 1 (while the companion was running: 0)
+  A working session is a project's day (UTC) with a change to its files or a version kept.
+  A hole: a gap with changed files, a batch of more than 500 changed files, or a batch not looked at.
+Condition for the companion's own watcher (holes in more than 1 of 20 sessions): not met (1 of 37)
+…
+```
+
+Below come the gaps by cause (how many, how many with changes, their length together and the longest, the versions
+kept and the changed files that could not be kept), the batches above 400 and 500 files with the files left without
+a version of the server and without any, the batches not looked at, the starts of the companion, and each project
+with its own verdict. `--project` shows one project (also a removed one); `--json` prints one JSON object with project
+ids and numbers only, to attach to a discussion; `--reset` starts counting again for every project — the history
+itself is not touched. `devtab doctor` sums the report up in one line.
+
+**Not measurable**, and not counted: how many versions of a file were written and overwritten while nothing watched
+(the reconciliation sees only the last); writes to one file closer than 100 ms, which the server takes as one change;
+what happened between an event and the moment the top-up read the file; events the system itself lost in the server's
+watcher (the server does not say); the moment of the daily reopening of a project; files git ignores.
+
+Nothing leaves this machine. The counts live in `history-report.json` in the state folder — project ids, days and
+numbers, never a path or a file's content — for the last 90 days (UTC), written every minute and when the companion
+stops. A project whose id the companion forgot leaves it. A purge of a project's history does not clear its counts:
+that there were holes stays true.
 
 ## Restoring a version
 

@@ -402,6 +402,10 @@ it happened within some time, and it moves a clock instead of waiting for time t
   never resuming, `devtab status`/`doctor` and the journal, the pause kept across a restart of the supervisor.
   The history's background work runs when a test says so (`Supervisor::run_history_jobs`); `devtabd` runs it on a
   thread of its own.
+- `crates/devtabd/tests/history_report.rs` — the history's report on a fake server and the manual clock: a batch
+  above 500 with the files left without a version, a batch the full queue dropped, a gap's cause after a stop, a run
+  without one and a failed server, a project opened after its settings layer was refused, the answer of `devtab
+  history report` for one project and for all, and a reset.
 - `crates/devtabd/tests/history.rs` — with the pinned server: probe К3 again with the companion stopped in between
   (nothing is lost), a CRLF file restored from an "External change", 700 new files at once all with a point, a purge
   that empties the project's history folders while the server opens the project again, each point's `content`
