@@ -494,3 +494,40 @@ fn a_removed_project_keeps_its_term_until_its_id_is_forgotten() {
     assert_eq!(h.admin_code(&purged), "ok");
     assert!(lock(&h.sup.config).history.is_default());
 }
+
+#[test]
+fn companion_state_says_the_term_size_and_projects_with_their_own() {
+    let h = Harness::new("hk-state");
+    let state = || h.result("companion.state", json!({}))["history"].clone();
+    assert_eq!(
+        state(),
+        json!({"days": 5, "maxBytes": 536_870_912, "ownProjects": 0})
+    );
+    kept(
+        &h,
+        h.admin_no_tty(keep_request(None, Some(10), false), None),
+    );
+    let own = AdminRequest::HistoryKeep {
+        project: Some(PROJECT.into()),
+        all: false,
+        days: None,
+        max_mib: Some(1024),
+        reset: false,
+        yes: true,
+        tty: false,
+    };
+    kept(&h, h.admin_no_tty(own, None));
+    assert_eq!(
+        state(),
+        json!({"days": 10, "maxBytes": 536_870_912, "ownProjects": 1})
+    );
+    // A removed project's own values are not counted.
+    let removed = h.admin_no_tty(
+        AdminRequest::Remove {
+            project: PROJECT.into(),
+        },
+        None,
+    );
+    assert_eq!(h.admin_code(&removed), "ok");
+    assert_eq!(state()["ownProjects"], 0);
+}

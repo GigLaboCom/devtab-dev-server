@@ -74,6 +74,37 @@
           }
         ]
       },
+      "HistoryKeepState": {
+        "additionalProperties": false,
+        "description": "`companion.state.history`: the local history's term and size for every project without its own, and how many\nprojects have their own. Only the person changes them (`devtab history keep`).",
+        "properties": {
+          "days": {
+            "description": "Working days kept: days (UTC) on which something was kept; 1–365.",
+            "format": "uint32",
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxBytes": {
+            "description": "Bytes kept per project in each of the two stores (the server's history and the companion's copies).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ownProjects": {
+            "description": "Added projects with a term or size of their own.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "maxBytes",
+          "ownProjects"
+        ],
+        "type": "object"
+      },
       "LogState": {
         "additionalProperties": false,
         "description": "`companion.state.log`.",
@@ -151,6 +182,10 @@
       "env": {
         "$ref": "#/$defs/EnvState"
       },
+      "history": {
+        "$ref": "#/$defs/HistoryKeepState",
+        "description": "How long and how much local history is kept for every project without its own, and how many projects have\ntheir own. Companions older than the setting do not send it."
+      },
       "log": {
         "$ref": "#/$defs/LogState",
         "description": "Whether the companion takes the page's diagnostics (`log.write`), and at what level. Companions older than\n`log.write` do not send it."
@@ -182,7 +217,8 @@
       "problems",
       "deletePolicy",
       "openFiles",
-      "log"
+      "log",
+      "history"
     ],
     "title": "CompanionState",
     "type": "object"

@@ -67,6 +67,23 @@ pub struct CompanionState {
     /// Whether the companion takes the page's diagnostics (`log.write`), and at what level. Companions older than
     /// `log.write` do not send it.
     pub log: LogState,
+    /// How long and how much local history is kept for every project without its own, and how many projects have
+    /// their own. Companions older than the setting do not send it.
+    pub history: HistoryKeepState,
+}
+
+/// `companion.state.history`: the local history's term and size for every project without its own, and how many
+/// projects have their own. Only the person changes them (`devtab history keep`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryKeepState {
+    /// Working days kept: days (UTC) on which something was kept; 1–365.
+    #[schemars(range(min = 1, max = 365))]
+    pub days: u32,
+    /// Bytes kept per project in each of the two stores (the server's history and the companion's copies).
+    pub max_bytes: u64,
+    /// Added projects with a term or size of their own.
+    pub own_projects: u32,
 }
 
 /// `companion.state.log`.

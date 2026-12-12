@@ -443,6 +443,24 @@ impl Supervisor {
         })
     }
 
+    /// `companion.state.history`: the values of all projects and how many added projects have their own.
+    pub fn history_keep_state(&self) -> devtab_companion_api::methods::HistoryKeepState {
+        let config = lock(&self.config);
+        let all = effective(&config.history, None).keep();
+        devtab_companion_api::methods::HistoryKeepState {
+            days: all.days,
+            max_bytes: all.max_bytes,
+            own_projects: u32::try_from(
+                config
+                    .projects
+                    .iter()
+                    .filter(|p| config.history.projects.contains_key(&p.id))
+                    .count(),
+            )
+            .unwrap_or(u32::MAX),
+        }
+    }
+
     /// `devtab history status`: the values in effect, the room the history takes, every project (added, then
     /// removed) or one in more detail.
     pub fn history_status(&self, key: Option<&str>) -> Result<HistoryStatusShown> {

@@ -1599,9 +1599,10 @@ fn history_section(s: &mut String) {
         "**The feed** merges three sources. `server`: the local history of the companion's server — `External \
          change` (a change on disk, the bytes as they were, when they are UTF-8 text of at most 2 MiB), `Saved` (a \
          save through the document layer: its text, with `\\n` line ends, without a byte order mark), `Deleted`; \
-         kept only while the project is open, at most 500 paths of one batch of file events, five working days and \
-         512 MiB per project. `companion`: the companion's own copies of what the server does not keep — `Before \
-         save`, `Before edit`, `Before rename`, `Before delete`, `Before create`, `Before rollback`, `Before restore` \
+         kept only while the project is open, at most 500 paths of one batch of file events, by default five working \
+         days and 512 MiB per project (`companion.state.history` says the term and size for every project without its \
+         own and how many projects have their own; only the person changes them, `devtab history keep`). \
+         `companion`: the companion's own copies of what the server does not keep — `Before save`, `Before edit`, `Before rename`, `Before delete`, `Before create`, `Before rollback`, `Before restore` \
          (the bytes before each write from the page; `Before create` without content); `Before checkout` (the files \
          a switch with `mode` moved out of its way, see Branches); `Uncommitted when added` and \
          `Uncommitted when made writable` (the files with uncommitted changes when the project was added or made \
