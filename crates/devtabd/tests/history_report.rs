@@ -338,3 +338,42 @@ fn the_report_answers_for_one_project_and_for_all_and_a_reset_starts_again() {
     assert!(journal.contains("history-report-reset"), "{journal}");
     assert!(!journal.contains(&*h.root.to_string_lossy()), "{journal}");
 }
+
+#[test]
+fn doctor_sums_the_report_up_in_one_line() {
+    use devtab_companion_api::admin::{AdminRequest, AdminResponse, Check};
+    let h = Harness::mine("report-doctor");
+    let doctor = |h: &Harness| -> Check {
+        let AdminResponse::Ok { result } = h.admin_no_tty(AdminRequest::Doctor, None) else {
+            panic!("doctor answered no checks");
+        };
+        let checks: Vec<Check> = serde_json::from_value(result).unwrap();
+        let mine: Vec<Check> = checks
+            .into_iter()
+            .filter(|c| c.name == "history report")
+            .collect();
+        assert_eq!(mine.len(), 1, "{mine:?}");
+        mine[0].clone()
+    };
+    let line = doctor(&h);
+    assert_eq!(line.level, "ok");
+    assert_eq!(
+        line.detail,
+        "0 working sessions since 1970-01-01, 0 with a hole; the condition for the companion's own watcher is not \
+         decided: too little data (`devtab history report`)"
+    );
+    // Twenty working days, one with a batch above 500: one in 20 is not more than one in 20.
+    for day in 0..20 {
+        let n = if day == 0 { 501 } else { 1 };
+        h.sup.history_report.batch(PROJECT, h.clock.now_ms(), n, 0);
+        h.clock.advance(24 * 3600 * 1000);
+    }
+    let line = doctor(&h);
+    assert!(
+        line.detail
+            .starts_with("20 working sessions since 1970-01-01, 1 with a hole;")
+            && line.detail.contains("watcher is not met"),
+        "{}",
+        line.detail
+    );
+}

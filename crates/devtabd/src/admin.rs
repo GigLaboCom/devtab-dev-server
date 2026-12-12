@@ -2170,6 +2170,7 @@ fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
             devtab_log::size::exact(u64::from(all.max_mib) * 1024 * 1024)
         ),
     ));
+    history_report_check(sup, checks);
     match sys::free_bytes(&sup.layout.root) {
         Ok(free) if free < limits.disk_floor_bytes => checks.push(check(
             "fail",
@@ -2187,6 +2188,29 @@ fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
         )),
         Err(_) => checks.push(check("warn", "free space", "cannot be read")),
     }
+}
+
+/// The history report in one line (always `ok`: it informs, it is not a problem).
+fn history_report_check(sup: &Supervisor, checks: &mut Vec<Check>) {
+    use crate::snapshots::report::Verdict;
+    let now = sup.clock.now_ms();
+    let all = sup.history_report.tally(None, now);
+    let (_, since, _, _) = sup.history_report.bounds(now);
+    checks.push(check(
+        "ok",
+        "history report",
+        format!(
+            "{} working sessions since {since}, {} with a hole; the condition for the companion's own watcher is {} \
+             (`devtab history report`)",
+            all.sessions,
+            all.hole_sessions,
+            match all.verdict() {
+                Verdict::Met => "met",
+                Verdict::NotMet => "not met",
+                Verdict::TooLittleData => "not decided: too little data",
+            }
+        ),
+    ));
 }
 
 /// The checks of classes, trusted folders, the environment and each project.
