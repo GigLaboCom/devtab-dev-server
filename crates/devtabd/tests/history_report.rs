@@ -235,3 +235,106 @@ fn a_project_opened_after_a_refusal_counts_its_gap_as_not_open() {
     let t = h.sup.history_report.tally(None, h.clock.now_ms());
     assert_eq!((t.hole_sessions, t.running_hole_sessions), (1, 1));
 }
+
+/// The answer of a `devtab history report` request, or its error code.
+fn report(
+    h: &Harness,
+    project: Option<&str>,
+    reset: bool,
+) -> Result<devtab_companion_api::admin::HistoryReportShown, String> {
+    use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+    match h.admin_no_tty(
+        AdminRequest::HistoryReport {
+            project: project.map(str::to_owned),
+            reset,
+        },
+        None,
+    ) {
+        AdminResponse::Ok { result } => Ok(serde_json::from_value(result).unwrap()),
+        other => Err(h.admin_code(&other)),
+    }
+}
+
+#[test]
+fn the_report_answers_for_one_project_and_for_all_and_a_reset_starts_again() {
+    use devtab_companion_api::admin::HistoryVerdict;
+    let h = Harness::mine("report-answer");
+    h.sup.history_run_started();
+    seen_file(&h, "notes.txt", "0\n");
+    let big = files(&h, "many", 501);
+    created(&h, &big);
+    h.sup.run_history_jobs();
+    // All projects: one session with a hole, too little data to decide.
+    let all = report(&h, None, false).unwrap();
+    assert_eq!((all.version, all.sessions, all.hole_sessions), (1, 1, 1));
+    assert_eq!(all.verdict, HistoryVerdict::TooLittleData);
+    assert_eq!(
+        (all.since.as_str(), all.until.as_str()),
+        ("1970-01-01", "1970-01-01")
+    );
+    assert_eq!(
+        (all.rule.min_sessions, all.rule.one_in, all.rule.window_days),
+        (20, 20, 90)
+    );
+    assert_eq!(
+        (all.batches.count, all.batches.over500, all.starts),
+        (2, 1, 1)
+    );
+    assert_eq!(all.projects.len(), 1);
+    let p = &all.projects[0];
+    assert_eq!(p.id, PROJECT);
+    assert_eq!(
+        p.display_path.as_deref(),
+        Some(h.sup.display(&h.root).as_str())
+    );
+    assert!(!p.removed);
+    // One project, by its id and by its folder; the same numbers.
+    let one = report(&h, Some(PROJECT), false).unwrap();
+    assert_eq!(one.sessions, 1);
+    assert_eq!(one.projects.len(), 1);
+    let by_folder = report(&h, Some(&h.root.to_string_lossy()), false).unwrap();
+    assert_eq!(by_folder, one);
+    // Every cause is there, zeros too.
+    let json = serde_json::to_value(&all).unwrap();
+    for cause in [
+        "stopped",
+        "notStopped",
+        "serverFailed",
+        "notOpen",
+        "unknown",
+        "readded",
+    ] {
+        assert_eq!(json["gaps"][cause]["count"], 0, "{cause}");
+    }
+    // No such project; a reset with a project.
+    assert_eq!(
+        report(&h, Some("p_zzzzzzzzzz"), false).unwrap_err(),
+        "not-found"
+    );
+    assert_eq!(
+        report(&h, Some(PROJECT), true).unwrap_err(),
+        "invalid-params"
+    );
+    // A reset: zeros, counting from now, the run kept.
+    h.clock.advance(5 * 24 * 3600 * 1000);
+    let run = h.sup.history_report.file().run;
+    let reset = report(&h, None, true).unwrap();
+    assert_eq!(
+        (reset.sessions, reset.hole_sessions, reset.starts),
+        (0, 0, 0)
+    );
+    assert_eq!(reset.batches.count, 0);
+    assert_eq!(reset.began_ms, h.clock.now_ms());
+    assert_eq!(reset.since, "1970-01-06");
+    assert_eq!(reset.projects[0].sessions, 0);
+    assert_eq!(h.sup.history_report.file().run, run);
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(h.sup.layout.history_report()).unwrap()).unwrap();
+    assert!(written.get("projects").is_none(), "{written}");
+    assert_eq!(written["sinceMs"], h.clock.now_ms());
+    // Journaled: the reset with how many projects' counts went, never a path.
+    assert!(h.journal_has_detail(&json!({"projects": 1})));
+    let journal = h.journal().join("\n");
+    assert!(journal.contains("history-report-reset"), "{journal}");
+    assert!(!journal.contains(&*h.root.to_string_lossy()), "{journal}");
+}

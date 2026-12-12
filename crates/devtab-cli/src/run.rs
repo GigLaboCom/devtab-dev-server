@@ -1319,8 +1319,292 @@ fn history(layout: &Layout, a: &HistoryArgs) -> Done {
         | HistoryCommand::Labels(_)
         | HistoryCommand::Relabel(_)
         | HistoryCommand::Unlabel(_) => history_labels(layout, &a.command)?,
+        HistoryCommand::Report(r) => history_report(layout, r)?,
     }
     Ok(())
+}
+
+/// `devtab history report`: the counts of how complete the local history is, as text, or as one JSON object without
+/// the projects' folders; `--reset` starts counting again.
+fn history_report(layout: &Layout, r: &crate::cli::HistoryReportArgs) -> Done {
+    use devtab_companion_api::admin::HistoryReportShown;
+    if r.reset && (r.project.is_some() || r.json) {
+        return Err(fail(EXIT_USAGE, "--reset takes no --project or --json"));
+    }
+    let key = r.project.as_deref().map(history_key).transpose()?;
+    let mut shown: HistoryReportShown = parse(admin(
+        layout,
+        &AdminRequest::HistoryReport {
+            project: key,
+            reset: r.reset,
+        },
+    )?)?;
+    if r.reset {
+        let at = devtab_log::record::at_ms(shown.began_ms, devtab_log::config::Time::Utc)
+            .and_then(|t| t.get(..16).map(|t| t.replace('T', " ")))
+            .unwrap_or_default();
+        println!(
+            "Counting starts again from now ({at} UTC). Nothing else changed: the history itself is untouched."
+        );
+        return Ok(());
+    }
+    if r.json {
+        for p in &mut shown.projects {
+            p.display_path = None;
+        }
+        let line = serde_json::to_string(&shown).map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
+        println!("{line}");
+        return Ok(());
+    }
+    for line in history_report_lines(&shown, r.project.is_some()) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// A count with a comma between thousands: `4,210`.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A length of time as the report says it: `3 d 2 h`, `14 h 2 m`, `5 m`, `40 s`.
+fn span(ms: u64) -> String {
+    let s = ms / 1000;
+    let (d, h, m) = (s / 86_400, s % 86_400 / 3600, s % 3600 / 60);
+    if d > 0 {
+        format!("{d} d {h} h")
+    } else if h > 0 {
+        format!("{h} h {m} m")
+    } else if m > 0 {
+        format!("{m} m")
+    } else {
+        format!("{s} s")
+    }
+}
+
+/// The verdict in words, with its numbers.
+fn report_verdict(
+    verdict: devtab_companion_api::admin::HistoryVerdict,
+    sessions: u64,
+    holes: u64,
+) -> String {
+    use devtab_companion_api::admin::HistoryVerdict;
+    match verdict {
+        HistoryVerdict::Met => format!("met ({holes} of {sessions})"),
+        HistoryVerdict::NotMet => format!("not met ({holes} of {sessions})"),
+        HistoryVerdict::TooLittleData => {
+            format!("too little data ({sessions} of 20 sessions)")
+        }
+    }
+}
+
+/// Lines of columns: the first left-aligned, the others right-aligned, two spaces apart.
+fn columns(rows: &[Vec<String>]) -> Vec<String> {
+    let n = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let widths: Vec<usize> = (0..n)
+        .map(|i| {
+            rows.iter()
+                .filter_map(|r| r.get(i))
+                .map(|c| c.chars().count())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    rows.iter()
+        .map(|r| {
+            r.iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    if i == 0 {
+                        format!("{c:<w$}", w = widths[0])
+                    } else {
+                        format!("{c:>w$}", w = widths[i])
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("  ")
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// What `devtab history report` prints: every project, or one (`one`).
+fn history_report_lines(
+    shown: &devtab_companion_api::admin::HistoryReportShown,
+    one: bool,
+) -> Vec<String> {
+    let began = devtab_log::record::at_ms(shown.began_ms, devtab_log::config::Time::Utc)
+        .and_then(|t| t.get(..10).map(str::to_owned))
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    let whose = match (one, shown.projects.first()) {
+        (true, Some(p)) => format!(
+            " of {} ({})",
+            p.display_path.as_deref().unwrap_or_default(),
+            p.id
+        ),
+        _ => String::new(),
+    };
+    out.push(format!(
+        "History report{whose}, {} – {} (UTC). Counting began {began}; the last 90 days are kept.",
+        shown.since, shown.until
+    ));
+    out.push(String::new());
+    out.push(format!(
+        "Working sessions: {}, with a hole: {} (while the companion was running: {})",
+        shown.sessions, shown.hole_sessions, shown.running_hole_sessions
+    ));
+    out.push(
+        "  A working session is a project's day (UTC) with a change to its files or a version kept.".to_owned(),
+    );
+    out.push(
+        "  A hole: a gap with changed files, a batch of more than 500 changed files, or a batch not looked at."
+            .to_owned(),
+    );
+    out.push(format!(
+        "Condition for the companion's own watcher (holes in more than 1 of 20 sessions): {}",
+        report_verdict(shown.verdict, shown.sessions, shown.hole_sessions)
+    ));
+    out.push(String::new());
+    out.extend(report_gap_lines(&shown.gaps));
+    let b = &shown.batches;
+    out.push(format!(
+        "Batches of file events: {}. Above 400 files: {}; above 500: {} — {} files without a server version, {} \
+         without any.",
+        thousands(b.count),
+        thousands(b.over400),
+        thousands(b.over500),
+        thousands(b.server_left_out),
+        thousands(b.without_point)
+    ));
+    out.push(if b.dropped_paths > 0 {
+        format!(
+            "Batches not looked at (the history's queue was full): {}, {} files in them.",
+            thousands(b.dropped),
+            thousands(b.dropped_paths)
+        )
+    } else {
+        format!(
+            "Batches not looked at (the history's queue was full): {}.",
+            thousands(b.dropped)
+        )
+    });
+    if !one {
+        out.push(format!(
+            "Starts of the companion: {}.",
+            thousands(shown.starts)
+        ));
+    }
+    out.push(
+        "Not measurable: versions overwritten while nothing watched; writes closer than 100 ms; events the system \
+         lost."
+            .to_owned(),
+    );
+    if !one {
+        out.push(String::new());
+        out.push("By project".to_owned());
+        out.extend(report_project_lines(&shown.projects));
+    }
+    out
+}
+
+/// The report's table of gaps by their cause.
+fn report_gap_lines(g: &devtab_companion_api::admin::HistoryReportGaps) -> Vec<String> {
+    let mut rows = vec![vec![
+        "Gaps (the companion did not watch a project)".to_owned(),
+        "count".to_owned(),
+        "with changes".to_owned(),
+        "total".to_owned(),
+        "longest".to_owned(),
+        "kept".to_owned(),
+        "not kept".to_owned(),
+    ]];
+    for (words, c) in [
+        ("stopped (devtab stop, the menu bar's Quit)", &g.stopped),
+        (
+            "ended without devtab stop (the system's shutdown or log out, a crash, a kill)",
+            &g.not_stopped,
+        ),
+        ("the server failed", &g.server_failed),
+        ("the project could not be opened", &g.not_open),
+        ("before counting began", &g.unknown),
+        ("added again after removal (not a hole)", &g.readded),
+    ] {
+        let time = |ms: u64| {
+            if c.count == 0 {
+                "—".to_owned()
+            } else {
+                span(ms)
+            }
+        };
+        rows.push(vec![
+            format!("  {words}"),
+            thousands(c.count),
+            thousands(c.with_changes),
+            time(c.ms),
+            time(c.longest_ms),
+            thousands(c.paths),
+            thousands(c.not_kept),
+        ]);
+    }
+    columns(&rows)
+}
+
+/// The report's table of projects, after `By project`: every column left-aligned.
+fn report_project_lines(
+    projects: &[devtab_companion_api::admin::HistoryReportProject],
+) -> Vec<String> {
+    if projects.is_empty() {
+        return vec!["  0 projects".to_owned()];
+    }
+    let rows: Vec<[String; 5]> = projects
+        .iter()
+        .map(|p| {
+            let sessions = if p.sessions == 0 {
+                "0 sessions".to_owned()
+            } else {
+                format!(
+                    "{} sessions, {} with a hole",
+                    thousands(p.sessions),
+                    thousands(p.hole_sessions)
+                )
+            };
+            [
+                format!("  {}", p.id),
+                p.display_path.clone().unwrap_or_default(),
+                sessions,
+                report_verdict(p.verdict, p.sessions, p.hole_sessions),
+                if p.removed {
+                    "removed".to_owned()
+                } else {
+                    String::new()
+                },
+            ]
+        })
+        .collect();
+    let widths: Vec<usize> = (0..5)
+        .map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0))
+        .collect();
+    rows.iter()
+        .map(|r| {
+            r.iter()
+                .enumerate()
+                .map(|(i, c)| format!("{c:<w$}", w = widths[i]))
+                .collect::<Vec<_>>()
+                .join("  ")
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
 }
 
 /// When a label was put, in local time.
@@ -4098,4 +4382,148 @@ fn completions(a: &CompletionsArgs) -> Done {
     };
     clap_complete::generate(shell, &mut cmd, "devtab", &mut out);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use devtab_companion_api::admin::{
+        HistoryGapCounts, HistoryReportBatches, HistoryReportGaps, HistoryReportProject,
+        HistoryReportRule, HistoryReportShown, HistoryVerdict,
+    };
+
+    fn project(
+        id: &str,
+        path: &str,
+        sessions: u64,
+        holes: u64,
+        removed: bool,
+    ) -> HistoryReportProject {
+        HistoryReportProject {
+            id: id.to_owned(),
+            display_path: Some(path.to_owned()),
+            removed,
+            sessions,
+            hole_sessions: holes,
+            running_hole_sessions: 0,
+            verdict: if sessions < 20 {
+                HistoryVerdict::TooLittleData
+            } else {
+                HistoryVerdict::NotMet
+            },
+            gaps: HistoryReportGaps::default(),
+            batches: HistoryReportBatches::default(),
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // one example report, whole
+    fn the_history_report_prints_its_counts_in_columns() {
+        let gap = |count, with_changes, ms, longest_ms, paths| HistoryGapCounts {
+            count,
+            with_changes,
+            ms,
+            longest_ms,
+            paths,
+            not_kept: 0,
+            unchecked: 0,
+        };
+        let shown = HistoryReportShown {
+            version: 1,
+            since: "2026-12-20".into(),
+            until: "2027-01-25".into(),
+            began_ms: 1_797_724_800_000,
+            rule: HistoryReportRule {
+                min_sessions: 20,
+                one_in: 20,
+                window_days: 90,
+            },
+            verdict: HistoryVerdict::NotMet,
+            sessions: 37,
+            hole_sessions: 1,
+            running_hole_sessions: 0,
+            starts: 14,
+            gaps: HistoryReportGaps {
+                stopped: gap(9, 0, 266_400_000, 50_520_000, 0),
+                not_stopped: gap(4, 1, 108_000_000, 47_100_000, 3),
+                unknown: gap(1, 0, 7_800_000, 7_800_000, 0),
+                ..HistoryReportGaps::default()
+            },
+            batches: HistoryReportBatches {
+                count: 4210,
+                over400: 3,
+                over500: 1,
+                server_left_out: 120,
+                without_point: 5,
+                dropped: 0,
+                dropped_paths: 0,
+            },
+            projects: vec![
+                project("p_abcdefgh23", "~/code/app", 30, 1, false),
+                project("p_k2m4n6p7q2", "~/code/lib", 7, 0, false),
+                project("p_z5y4x7w6v5", "~/old/tool", 0, 0, true),
+            ],
+        };
+        let lines = history_report_lines(&shown, false);
+        let text = lines.join("\n");
+        for want in [
+            "History report, 2026-12-20 – 2027-01-25 (UTC). Counting began 2026-12-20; the last 90 days are kept.",
+            "Working sessions: 37, with a hole: 1 (while the companion was running: 0)",
+            "Condition for the companion's own watcher (holes in more than 1 of 20 sessions): not met (1 of 37)",
+            "Batches of file events: 4,210. Above 400 files: 3; above 500: 1 — 120 files without a server version, \
+             5 without any.",
+            "Batches not looked at (the history's queue was full): 0.",
+            "Starts of the companion: 14.",
+        ] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+        let row = |start: &str| {
+            lines
+                .iter()
+                .find(|l| l.starts_with(start))
+                .unwrap_or_else(|| panic!("{start}\n{text}"))
+                .split("  ")
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            row("  stopped"),
+            [
+                "stopped (devtab stop, the menu bar's Quit)",
+                "9",
+                "0",
+                "3 d 2 h",
+                "14 h 2 m",
+                "0",
+                "0"
+            ]
+        );
+        assert_eq!(
+            row("  the server failed"),
+            ["the server failed", "0", "0", "—", "—", "0", "0"]
+        );
+        assert_eq!(
+            row("  p_k2m4n6p7q2"),
+            [
+                "p_k2m4n6p7q2",
+                "~/code/lib",
+                "7 sessions, 0 with a hole",
+                "too little data (7 of 20 sessions)"
+            ]
+        );
+        assert_eq!(
+            row("  p_z5y4x7w6v5"),
+            [
+                "p_z5y4x7w6v5",
+                "~/old/tool",
+                "0 sessions",
+                "too little data (0 of 20 sessions)",
+                "removed"
+            ]
+        );
+        assert_eq!(thousands(1_234_567), "1,234,567");
+        assert_eq!(span(45_000), "45 s");
+        assert_eq!(span(7_800_000), "2 h 10 m");
+    }
 }

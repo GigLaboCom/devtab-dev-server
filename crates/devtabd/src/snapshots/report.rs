@@ -15,7 +15,13 @@
 //! companion starts, stops and when its server fails. Only the last 90 days (UTC) are kept, and the projects whose id
 //! is no longer remembered go. A file that does not parse, or of a newer version, is put aside as `.bad`.
 
+use crate::changes::ChangeError;
 use crate::dirs::write_private;
+use devtab_companion_api::admin::{
+    HistoryGapCounts, HistoryReportBatches, HistoryReportGaps, HistoryReportProject,
+    HistoryReportRule, HistoryReportShown, HistoryVerdict,
+};
+use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
@@ -636,6 +642,166 @@ impl Report {
             tally.add_days(&kept);
         }
         tally
+    }
+}
+
+impl Report {
+    /// When counting began, the first and the last day the counts cover on `now_ms`'s day — from the later of that
+    /// beginning and the window's first day, to the later of today and the newest day counted (a clock set back) —
+    /// and the starts in them.
+    pub fn bounds(&self, now_ms: u64) -> (u64, String, String, u64) {
+        let inner = self.lock();
+        let first = first_kept_day(now_ms);
+        let since = day_key(inner.file.since_ms).max(first.clone());
+        let until = inner
+            .file
+            .projects
+            .values()
+            .filter_map(|days| days.keys().next_back())
+            .chain(inner.file.starts.keys().next_back())
+            .max()
+            .cloned()
+            .unwrap_or_default()
+            .max(day_key(now_ms));
+        let starts = inner
+            .file
+            .starts
+            .iter()
+            .filter(|(day, _)| **day >= first)
+            .map(|(_, n)| u64::from(*n))
+            .sum();
+        (inner.file.since_ms, since, until, starts)
+    }
+}
+
+/// The verdict as the answers say it.
+fn shown_verdict(v: Verdict) -> HistoryVerdict {
+    match v {
+        Verdict::Met => HistoryVerdict::Met,
+        Verdict::NotMet => HistoryVerdict::NotMet,
+        Verdict::TooLittleData => HistoryVerdict::TooLittleData,
+    }
+}
+
+/// Every cause's gaps, zeros too.
+fn shown_gaps(d: &DayCounts) -> HistoryReportGaps {
+    let of = |cause: GapCause| {
+        let g = d.gaps.get(cause.key()).copied().unwrap_or_default();
+        HistoryGapCounts {
+            count: g.count,
+            with_changes: g.with_changes,
+            ms: g.ms,
+            longest_ms: g.longest_ms,
+            paths: g.paths,
+            not_kept: g.not_kept,
+            unchecked: g.unchecked,
+        }
+    };
+    HistoryReportGaps {
+        stopped: of(GapCause::Stopped),
+        not_stopped: of(GapCause::NotStopped),
+        server_failed: of(GapCause::ServerFailed),
+        not_open: of(GapCause::NotOpen),
+        unknown: of(GapCause::Unknown),
+        readded: of(GapCause::Readded),
+    }
+}
+
+fn shown_batches(d: &DayCounts) -> HistoryReportBatches {
+    HistoryReportBatches {
+        count: d.batches,
+        over400: d.over400,
+        over500: d.over500,
+        server_left_out: d.server_left_out,
+        without_point: d.without_point,
+        dropped: d.dropped,
+        dropped_paths: d.dropped_paths,
+    }
+}
+
+impl crate::state::Supervisor {
+    /// `devtab history report`: the counts of one project (its root, absolute, or id; also a removed one) or of all,
+    /// with each project (added, then removed ones still remembered). `reset` first starts counting again for every
+    /// project (`project` must be `None`) and writes the file; with it, how many projects' counts went.
+    pub fn history_report_shown(
+        &self,
+        key: Option<&str>,
+        reset: bool,
+    ) -> Result<(HistoryReportShown, usize), ChangeError> {
+        if reset && key.is_some() {
+            return Err(ChangeError::Api(ErrorBody::new(
+                ErrorCode::InvalidParams,
+                "--reset takes no --project or --json",
+            )));
+        }
+        let one = key.map(|k| self.history_project(k)).transpose()?;
+        let now = self.clock.now_ms();
+        let cleared = if reset {
+            let n = self.history_report.reset(now);
+            self.write_history_report(true);
+            n
+        } else {
+            0
+        };
+        let projects: Vec<(String, PathBuf, bool)> = if let Some((id, root, added)) = &one {
+            vec![(id.clone(), root.clone(), !added)]
+        } else {
+            let config = crate::state::lock(&self.config);
+            config
+                .projects
+                .iter()
+                .map(|p| (p.id.clone(), p.root.clone(), false))
+                .chain(
+                    config
+                        .removed
+                        .iter()
+                        .map(|r| (r.id.clone(), r.root.clone(), true)),
+                )
+                .collect()
+        };
+        let lines = projects
+            .into_iter()
+            .map(|(id, root, removed)| {
+                let t = self.history_report.tally(Some(&id), now);
+                HistoryReportProject {
+                    display_path: Some(self.display(&root)),
+                    id,
+                    removed,
+                    sessions: t.sessions,
+                    hole_sessions: t.hole_sessions,
+                    running_hole_sessions: t.running_hole_sessions,
+                    verdict: shown_verdict(t.verdict()),
+                    gaps: shown_gaps(&t.counts),
+                    batches: shown_batches(&t.counts),
+                }
+            })
+            .collect();
+        let total = self
+            .history_report
+            .tally(one.as_ref().map(|(id, _, _)| id.as_str()), now);
+        let (began_ms, since, until, starts) = self.history_report.bounds(now);
+        Ok((
+            HistoryReportShown {
+                version: VERSION,
+                since,
+                until,
+                began_ms,
+                rule: HistoryReportRule {
+                    min_sessions: MIN_SESSIONS,
+                    one_in: ONE_IN,
+                    window_days: WINDOW_DAYS,
+                },
+                verdict: shown_verdict(total.verdict()),
+                sessions: total.sessions,
+                hole_sessions: total.hole_sessions,
+                running_hole_sessions: total.running_hole_sessions,
+                starts,
+                gaps: shown_gaps(&total.counts),
+                batches: shown_batches(&total.counts),
+                projects: lines,
+            },
+            cleared,
+        ))
     }
 }
 

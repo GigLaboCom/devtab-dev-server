@@ -1158,6 +1158,90 @@ fn history_labels_from_the_command_line() {
 }
 
 #[test]
+fn history_report_prints_the_verdict_and_its_json() {
+    let h = Home::new("history-report");
+    let code = |args: &[&str], cwd: &Path| {
+        let out = h.devtab(args, cwd);
+        (out.status.code(), text(&out))
+    };
+    // The companion is not running: 4.
+    assert_eq!(code(&["history", "report"], &h.home()).0, Some(4));
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let project = h.home().join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    assert!(h.devtab(&["add"], &project).status.success());
+    // A new installation: nothing counted yet, too little data.
+    let (exit, said) = code(&["history", "report"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Working sessions: 0, with a hole: 0 (while the companion was running: 0)")
+            && said.contains(
+                "Condition for the companion's own watcher (holes in more than 1 of 20 sessions): too little \
+                 data (0 of 20 sessions)"
+            )
+            && said.contains("Starts of the companion: 1.")
+            && said.contains("By project")
+            && said.contains("~/app"),
+        "{said}"
+    );
+    let (exit, said) = code(&["history", "report", "--project", "."], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(said.starts_with("History report of ~/app (p_"), "{said}");
+    assert!(!said.contains("By project"), "{said}");
+    // As JSON: one object on one line, no folder.
+    let out = h.devtab(&["history", "report", "--json"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(printed.lines().count(), 1, "{printed}");
+    assert!(
+        !printed.contains("displayPath") && !printed.contains("/app"),
+        "{printed}"
+    );
+    let report: serde_json::Value = serde_json::from_str(&printed).unwrap();
+    assert_eq!(report["version"], 1);
+    assert_eq!(report["verdict"], "too-little-data");
+    assert_eq!(report["gaps"]["notStopped"]["count"], 0);
+    assert_eq!(report["projects"].as_array().unwrap().len(), 1);
+    // A reset; wrong usage (2); no such project (1).
+    let (exit, said) = code(&["history", "report", "--reset"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Counting starts again from now (")
+            && said.contains("UTC). Nothing else changed: the history itself is untouched."),
+        "{said}"
+    );
+    for args in [
+        &["history", "report", "--reset", "--project", "."][..],
+        &["history", "report", "--reset", "--json"],
+    ] {
+        let (exit, said) = code(args, &project);
+        assert_eq!(exit, Some(2), "{args:?}: {said}");
+        assert!(
+            said.contains("--reset takes no --project or --json"),
+            "{said}"
+        );
+    }
+    let (exit, said) = code(
+        &["history", "report", "--project", "p_zzzzzzzzzz"],
+        &project,
+    );
+    assert_eq!(exit, Some(1), "{said}");
+    // Stopped: the file says how the run ended; the report needs the companion (4).
+    assert!(h.devtab(&["stop"], &h.home()).status.success());
+    let file = h.state().join("history-report.json");
+    let start = std::time::Instant::now();
+    while !std::fs::read_to_string(&file).is_ok_and(|t| t.contains("\"end\": \"stop\"")) {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(120),
+            "{:?}",
+            std::fs::read_to_string(&file)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(code(&["history", "report"], &project).0, Some(4));
+}
+
+#[test]
 fn history_keep_and_status() {
     let h = Home::new("history-keep");
     let code = |args: &[&str], cwd: &Path| {

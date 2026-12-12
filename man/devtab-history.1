@@ -19,8 +19,9 @@ The companion\*(Aqs copies leave out .git, files git ignores, secrets (.env, key
   devtab history labels    list a project\*(Aqs labels
   devtab history relabel   rename a label
   devtab history unlabel   delete a label
+  devtab history report    count how complete the history is: working sessions, gaps, large batches
 .PP
-What changes on this machine: `purge` deletes the project\*(Aqs history folders and the server\*(Aqs index of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the versions older than it; `label`, `relabel` and `unlabel` write the project\*(Aqs labels in snapshots/<id>/marks.jsonl.
+What changes on this machine: `purge` deletes the project\*(Aqs history folders and the server\*(Aqs index of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the versions older than it; `label`, `relabel` and `unlabel` write the project\*(Aqs labels in snapshots/<id>/marks.jsonl; `report \-\-reset` clears history\-report.json.
 .PP
 To undo: `include` takes back an `exclude`; `keep \-\-reset` takes back a term, not the versions it removed; `unlabel` takes back a `label`; a purge cannot be undone.
 .SH OPTIONS
@@ -56,6 +57,9 @@ Rename a label in a project\*(Aqs local history
 devtab\-history\-unlabel(1)
 Delete a label from a project\*(Aqs local history
 .TP
+devtab\-history\-report(1)
+Count how complete the local history is: working sessions, gaps, large batches; whether the condition for the companion\*(Aqs own watcher is met
+.TP
 devtab\-history\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH EXTRA
@@ -66,5 +70,6 @@ Examples:
   $ devtab history keep \-\-all \-\-days 10
   $ devtab history status
   $ devtab history label "before refactoring"
+  $ devtab history report
 
 Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2 wrong usage; 3 not confirmed, or a label refused; 4 the companion is not running.

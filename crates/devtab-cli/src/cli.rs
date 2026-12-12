@@ -345,6 +345,12 @@ pub enum HistoryCommand {
         after_long_help = h::HISTORY_UNLABEL_AFTER
     )]
     Unlabel(HistoryUnlabelArgs),
+    #[command(
+        about = h::HISTORY_REPORT_ABOUT,
+        long_about = h::HISTORY_REPORT_LONG,
+        after_long_help = h::HISTORY_REPORT_AFTER
+    )]
+    Report(HistoryReportArgs),
 }
 
 #[derive(Debug, Args)]
@@ -437,6 +443,19 @@ pub struct HistoryUnlabelArgs {
     /// Print the companion's answer as one line of JSON
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryReportArgs {
+    /// One project: its folder or its id from `devtab list`; also a removed one (default: all)
+    #[arg(long, value_name = "PATH|ID")]
+    pub project: Option<String>,
+    /// Print the report as one JSON object, with project ids and numbers only (no paths)
+    #[arg(long)]
+    pub json: bool,
+    /// Start counting again for every project (takes no --project)
+    #[arg(long)]
+    pub reset: bool,
 }
 
 #[derive(Debug, Args)]

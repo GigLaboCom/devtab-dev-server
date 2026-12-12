@@ -29,6 +29,7 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab history labels`](#devtab-history-labels)
   - [`devtab history relabel`](#devtab-history-relabel)
   - [`devtab history unlabel`](#devtab-history-unlabel)
+  - [`devtab history report`](#devtab-history-report)
 - [`devtab open`](#devtab-open)
 - [`devtab files`](#devtab-files)
   - [`devtab files list`](#devtab-files-list)
@@ -897,11 +898,12 @@ all copies together.
   devtab history labels    list a project's labels
   devtab history relabel   rename a label
   devtab history unlabel   delete a label
+  devtab history report    count how complete the history is: working sessions, gaps, large batches
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index
 of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the
 versions older than it; `label`, `relabel` and `unlabel` write the project's labels in
-snapshots/<id>/marks.jsonl.
+snapshots/<id>/marks.jsonl; `report --reset` clears history-report.json.
 
 To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it
 removed; `unlabel` takes back a `label`; a purge cannot be undone.
@@ -918,6 +920,8 @@ Commands:
   labels   List the labels in a project's local history, newest first
   relabel  Rename a label in a project's local history
   unlabel  Delete a label from a project's local history
+  report   Count how complete the local history is: working sessions, gaps, large batches; whether
+           the condition for the companion's own watcher is met
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -931,6 +935,7 @@ Examples:
   $ devtab history keep --all --days 10
   $ devtab history status
   $ devtab history label "before refactoring"
+  $ devtab history report
 
 Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2
 wrong usage; 3 not confirmed, or a label refused; 4 the companion is not running.
@@ -1309,6 +1314,65 @@ Examples:
   $ devtab history unlabel --project p_abcdefgh23 m_k3j5h7g9a2
 
 Exit codes: 0 done; 1 no such project or label; 4 the companion is not running.
+```
+
+### devtab history report
+
+```text
+Prints how often the local history had a hole, as the companion counted it on this machine: working
+sessions, the gaps by their cause, batches of file events above 400 and above 500 files, batches not
+looked at, the starts of the companion, and whether the condition for a file watcher of the
+companion's own is met: holes in more than 1 of 20 working sessions (with fewer than 20 sessions
+there is too little data). Each project too; --project for one, also a removed one whose id the
+companion remembers.
+
+A working session is a project's day (UTC) on which its files changed or a version was kept. A hole
+is a gap with changed files (the companion did not watch the project and files changed meanwhile), a
+batch of more than 500 changed files (the server keeps the first 500), or a batch not looked at (the
+history's queue was full). A gap without changed files, and one of a project added again after its
+removal, are counted but are not holes. A gap's cause is how the companion's last run ended — devtab
+stop or the menu bar's Quit, the server failed, or it ended without devtab stop (the system's
+shutdown or log out, a crash, a kill) — or that the project could not be opened. The working session
+is not the working day of the history's term (`devtab history keep`).
+
+Only the last 90 days (UTC) are kept. Nothing leaves this machine: the counts are project ids, days
+and numbers, never a path or a file's content; --json prints them without the folders, to attach to
+a discussion.
+
+What changes on this machine: nothing; --reset clears history-report.json.
+
+To undo: a reset cannot be undone; the history itself is not touched.
+
+Usage: devtab history report [OPTIONS]
+
+Options:
+      --project <PATH|ID>
+          One project: its folder or its id from `devtab list`; also a removed one (default: all)
+
+      --json
+          Print the report as one JSON object, with project ids and numbers only (no paths)
+
+      --reset
+          Start counting again for every project (takes no --project)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Every project, and each one:
+  $ devtab history report
+
+  One project, by its folder:
+  $ devtab history report --project ~/code/app
+
+  As JSON, to attach to a discussion:
+  $ devtab history report --json > report.json
+
+  Start counting again:
+  $ devtab history report --reset
+
+Exit codes: 0 printed (or reset), whether the condition is met or not; 1 no such project; 2 --reset
+with --project or --json; 4 the companion is not running.
 ```
 
 ## devtab open

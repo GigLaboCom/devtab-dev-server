@@ -130,6 +130,15 @@ pub enum AdminRequest {
     },
     /// Delete a mark of an added project's history, of either kind.
     HistoryUnlabel { project: String, mark: String },
+    /// The history report: working sessions, gaps by cause, large and dropped batches, and whether the condition for
+    /// the companion's own watcher is met — of one project (by its root, absolute, or id — also a removed one) or of
+    /// all. `reset` starts counting again for every project (it takes no `project`).
+    HistoryReport {
+        #[serde(default)]
+        project: Option<String>,
+        #[serde(default)]
+        reset: bool,
+    },
     /// Allow the page's pushes of the project in the caller's current folder to a remote (its name; `None`: the
     /// remote a push of the current branch goes to) at the remote's push address as it is now.
     PushAllow {
@@ -1212,6 +1221,126 @@ pub struct HistoryStatusDetail {
     pub copies_folder: String,
     pub server_folders: Vec<String>,
     pub layer_notes: Vec<HistoryLayerNote>,
+}
+
+/// `history-report`: how complete the local history is, counted on this machine (`devtabd`'s `snapshots::report`).
+/// With `devtab history report --json` it is printed as it is, without the projects' `displayPath`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportShown {
+    /// The format of this answer: 1.
+    pub version: u32,
+    /// The first and the last day (UTC, `YYYY-MM-DD`) the counts cover.
+    pub since: String,
+    pub until: String,
+    /// When counting began (ms since the epoch): the first start that counted, or the last reset.
+    pub began_ms: u64,
+    pub rule: HistoryReportRule,
+    pub verdict: HistoryVerdict,
+    /// Working sessions: a project's day (UTC) with a batch of file events or a point recorded.
+    pub sessions: u64,
+    /// Of them, those with a hole, and those with a hole while the companion was running.
+    pub hole_sessions: u64,
+    pub running_hole_sessions: u64,
+    /// Starts of the companion in the days counted.
+    pub starts: u64,
+    pub gaps: HistoryReportGaps,
+    pub batches: HistoryReportBatches,
+    /// Added projects first, then removed ones whose id is remembered; one project when one was asked for.
+    pub projects: Vec<HistoryReportProject>,
+}
+
+/// The condition the verdict follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportRule {
+    /// Fewer working sessions decide nothing.
+    pub min_sessions: u64,
+    /// Holes in more than one of this many sessions: met.
+    pub one_in: u64,
+    /// Days (UTC) kept.
+    pub window_days: u64,
+}
+
+/// Whether the condition for the companion's own watcher is met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HistoryVerdict {
+    Met,
+    NotMet,
+    TooLittleData,
+}
+
+/// The gaps by their cause: every cause, zeros too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportGaps {
+    /// The last run ended with `devtab stop` or the menu bar's Quit.
+    pub stopped: HistoryGapCounts,
+    /// The last run's end was not recorded: the system's shutdown or log out, a crash, a kill.
+    pub not_stopped: HistoryGapCounts,
+    /// The last run ended because its server failed.
+    pub server_failed: HistoryGapCounts,
+    /// The project opened later in a run, after it was refused.
+    pub not_open: HistoryGapCounts,
+    /// No last run was known: before counting began.
+    pub unknown: HistoryGapCounts,
+    /// The project was added again after its removal: not a hole.
+    pub readded: HistoryGapCounts,
+}
+
+/// The gaps of one cause.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryGapCounts {
+    pub count: u64,
+    /// Of them, those whose reconciliation kept something.
+    pub with_changes: u64,
+    /// Their length together, and the longest one.
+    pub ms: u64,
+    pub longest_ms: u64,
+    /// Versions the reconciliations kept ("Changed while away", "Deleted while away").
+    pub paths: u64,
+    /// Changed files that could not be kept (no room, or the copy failed).
+    pub not_kept: u64,
+    /// Files beyond the 5000 a reconciliation looks at.
+    pub unchecked: u64,
+}
+
+/// The batches of file events.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportBatches {
+    /// Batches with at least one path.
+    pub count: u64,
+    /// Batches of more than 400 and more than 500 created and modified files.
+    pub over400: u64,
+    pub over500: u64,
+    /// Files of those batches beyond the 500th, which the server keeps no version of.
+    pub server_left_out: u64,
+    /// Files from the 501st on without any version after the companion's top-up.
+    pub without_point: u64,
+    /// Batches not looked at (the history's queue was full), and their files.
+    pub dropped: u64,
+    pub dropped_paths: u64,
+}
+
+/// One project of `history-report`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportProject {
+    pub id: String,
+    /// The project's folder (`~/…`); `devtab history report --json` leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_path: Option<String>,
+    /// Removed, its id remembered.
+    pub removed: bool,
+    pub sessions: u64,
+    pub hole_sessions: u64,
+    pub running_hole_sessions: u64,
+    pub verdict: HistoryVerdict,
+    pub gaps: HistoryReportGaps,
+    pub batches: HistoryReportBatches,
 }
 
 /// `open`.

@@ -1,6 +1,6 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include, keep,
-//! status, and the labels: label, labels, relabel, unlabel),
+//! status, the labels: label, labels, relabel, unlabel, and the report),
 //! push-allow, push-forget, resume-requests, pause and resume of writing, the terminal's position (status, set,
 //! end; a raise only from a caller the system said is not sandboxed) and the mirror of `devtab run`, doctor (and its dry run of a project's
 //! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
@@ -250,6 +250,21 @@ pub fn handle(
             let answer = history_marks::terminal_unlabel(sup, project, mark);
             note = marked_note(&answer);
             ("history-unlabel", changed(answer))
+        }
+        AdminRequest::HistoryReport { project, reset } => {
+            let answer = sup.history_report_shown(project.as_deref(), *reset);
+            // A reset is journaled with how many projects' counts went; the report itself is a read.
+            if let (true, Ok((_, cleared))) = (*reset, &answer) {
+                note = Some((None, None, json!({ "projects": cleared })));
+            }
+            (
+                if *reset {
+                    "history-report-reset"
+                } else {
+                    "history-report"
+                },
+                changed(answer.map(|(shown, _)| shown)),
+            )
         }
         AdminRequest::PushAllow { remote } => {
             let answer = push_allow(sup, caller, remote.as_deref());
