@@ -58,12 +58,56 @@ pub struct Point {
     pub group: Option<String>,
 }
 
+/// What retention reads of one line of the index: its time, label and content, nothing else. A line it reads this
+/// way is written back as it was read; a field or a kind of record it does not know is kept as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecordView {
+    /// `timeMs`, when it is a number; a record without one is never removed by retention.
+    pub time_ms: Option<u64>,
+    pub label: Option<String>,
+    /// `sha256`: the only way a record refers to a content in `blobs/`.
+    pub sha256: Option<String>,
+}
+
+impl RecordView {
+    fn of(object: &serde_json::Map<String, serde_json::Value>) -> Self {
+        Self {
+            time_ms: object.get("timeMs").and_then(serde_json::Value::as_u64),
+            label: object
+                .get("label")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            sha256: object
+                .get("sha256")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        }
+    }
+}
+
+/// What one pass of retention over a project did (or, not applied, would do).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Retained {
+    /// Records removed.
+    pub removed: usize,
+    /// Bytes of the contents only the removed records referred to.
+    pub removed_bytes: u64,
+    /// Lines that are not a JSON object (cut short by a crash), dropped when the index is written again.
+    pub broken: usize,
+    /// Records without a time, kept.
+    pub untimed: usize,
+}
+
 /// The store, for every project.
 pub struct Store {
     root: PathBuf,
     /// Bytes of the whole store, counted once and then kept up to date.
     used: Mutex<Option<u64>>,
     write: Mutex<()>,
+    /// The projects whose contents no record refers to were removed since this process started: the first
+    /// retention of each removes them even when it removes no record (what a crash between writing the index and
+    /// removing the contents left).
+    swept: Mutex<std::collections::HashSet<String>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -96,6 +140,7 @@ impl Store {
             root,
             used: Mutex::new(None),
             write: Mutex::new(()),
+            swept: Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -224,33 +269,81 @@ impl Store {
         self.project_dir(project).map_or(0, |d| tree_bytes(&d))
     }
 
-    /// Keeps the points `keep` marks (it gets them oldest first) and removes the contents no kept point refers
-    /// to. Nothing changes when every point is kept. Returns how many points went.
-    pub fn retain(&self, project: &str, keep: &dyn Fn(&[Point]) -> Vec<bool>) -> io::Result<usize> {
+    /// Keeps the records `keep` marks (it gets them in the index's order, oldest first) and removes the contents no
+    /// kept record refers to by its `sha256`. The index is read line by line: a line that is a JSON object is seen
+    /// as a [`RecordView`] and, when kept, written back byte for byte as it was read; a line that is not (cut short
+    /// by a crash) is dropped when the index is written again. Nothing is written when no record goes — but the
+    /// first pass over a project after the process started removes the contents no record refers to all the same.
+    /// With `apply` false nothing changes: the answer is what would go.
+    pub fn retain(
+        &self,
+        project: &str,
+        keep: &dyn Fn(&[RecordView]) -> Vec<bool>,
+        apply: bool,
+    ) -> io::Result<Retained> {
         let dir = self.project_dir(project)?;
         let _guard = lock(&self.write);
-        let points = self.points(project);
-        let mask = keep(&points);
-        let removed = mask.iter().filter(|k| !**k).count();
-        if removed == 0 || mask.len() != points.len() {
-            return Ok(0);
+        let text = match std::fs::read(dir.join("points.jsonl")) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let mut lines: Vec<&[u8]> = Vec::new();
+        let mut views = Vec::new();
+        let mut broken = 0;
+        for line in text.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            match serde_json::from_slice::<serde_json::Value>(line) {
+                Ok(serde_json::Value::Object(object)) => {
+                    lines.push(line);
+                    views.push(RecordView::of(&object));
+                }
+                _ => broken += 1,
+            }
         }
-        let kept: Vec<&Point> = points
+        let mask = keep(&views);
+        if mask.len() != views.len() {
+            return Ok(Retained::default());
+        }
+        let removed = mask.iter().filter(|k| !**k).count();
+        let referenced: std::collections::HashSet<&str> = views
             .iter()
             .zip(&mask)
-            .filter_map(|(p, k)| k.then_some(p))
+            .filter_map(|(v, k)| if *k { v.sha256.as_deref() } else { None })
             .collect();
-        let mut text = String::new();
-        for p in &kept {
-            text.push_str(&serde_json::to_string(p).map_err(io::Error::other)?);
-            text.push('\n');
+        let blobs = dir.join("blobs");
+        let gone: std::collections::HashSet<&str> = views
+            .iter()
+            .zip(&mask)
+            .filter_map(|(v, k)| if *k { None } else { v.sha256.as_deref() })
+            .filter(|sha| !referenced.contains(sha) && blob::valid_sha(sha))
+            .collect();
+        let removed_bytes = gone
+            .iter()
+            .map(|sha| std::fs::symlink_metadata(blob::path_of(&blobs, sha)).map_or(0, |m| m.len()))
+            .sum();
+        let retained = Retained {
+            removed,
+            removed_bytes,
+            broken: if removed > 0 { broken } else { 0 },
+            untimed: views.iter().filter(|v| v.time_ms.is_none()).count(),
+        };
+        if !apply {
+            return Ok(retained);
         }
-        crate::dirs::write_private(&dir.join("points.jsonl"), text.as_bytes())?;
-        let referenced: std::collections::HashSet<&str> =
-            kept.iter().filter_map(|p| p.sha256.as_deref()).collect();
-        blob::remove_unreferenced(&dir.join("blobs"), &referenced)?;
-        *lock(&self.used) = None;
-        Ok(removed)
+        let first = lock(&self.swept).insert(project.to_owned());
+        if removed > 0 {
+            let mut kept = Vec::with_capacity(text.len());
+            for (line, _) in lines.iter().zip(&mask).filter(|(_, k)| **k) {
+                kept.extend_from_slice(line);
+                kept.push(b'\n');
+            }
+            crate::dirs::write_private(&dir.join("points.jsonl"), &kept)?;
+        }
+        if removed > 0 || first {
+            blob::remove_unreferenced(&blobs, &referenced)?;
+            *lock(&self.used) = None;
+        }
+        Ok(retained)
     }
 
     /// Removes the project's folder: its points, contents and known state. Only the folder named by the project's
@@ -422,6 +515,46 @@ mod tests {
         );
         assert!(s.needs_copy(P, "a.txt", &disk, 101_000 + 10 * MIN + 2, 10 * MIN));
         assert!(s.end_idle(u64::MAX, 10 * MIN).is_empty());
+    }
+
+    #[test]
+    fn the_first_retention_after_a_start_sweeps_orphaned_contents() {
+        let dir = std::env::temp_dir().join(format!("devtabd-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("snapshots"));
+        let kept = store
+            .record(
+                P,
+                "a.txt",
+                "Before save",
+                "file.save",
+                &Before::Bytes(b"a\n"),
+                5,
+            )
+            .unwrap()
+            .sha256
+            .unwrap();
+        let blobs = dir.join("snapshots").join(P).join("blobs");
+        // Contents no record refers to: what a crash between writing the index and removing them leaves.
+        let orphan = blob::put(&blobs, b"orphan\n").unwrap().sha256;
+        let all = |records: &[RecordView]| vec![true; records.len()];
+        let retained = store.retain(P, &all, true).unwrap();
+        assert_eq!(retained.removed, 0);
+        assert!(blob::path_of(&blobs, &kept).exists());
+        assert!(!blob::path_of(&blobs, &orphan).exists());
+        // Only the first pass after a start sweeps when nothing goes.
+        let later = blob::put(&blobs, b"later\n").unwrap().sha256;
+        store.retain(P, &all, true).unwrap();
+        assert!(blob::path_of(&blobs, &later).exists());
+        // A dry pass changes nothing, even the first.
+        let restarted = Store::new(dir.join("snapshots"));
+        restarted.retain(P, &all, false).unwrap();
+        assert!(blob::path_of(&blobs, &later).exists());
+        restarted.retain(P, &all, true).unwrap();
+        assert!(!blob::path_of(&blobs, &later).exists());
+        assert!(blob::path_of(&blobs, &kept).exists());
+        assert_eq!(store.points(P).len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

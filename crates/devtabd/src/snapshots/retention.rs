@@ -1,9 +1,11 @@
 //! Retention of the companion's own copies (§7.4): as long as the server keeps its history — five working days
 //! (days on which a copy was taken; days without one do not count) and 512 MiB per project, the oldest going first.
 //! Copies taken before a write from the page ("Before …") live at least 24 hours even above the project's budget;
-//! never above the hard budget of the whole store, which refuses new copies instead (`disk-low`).
+//! never above the hard budget of the whole store, which refuses new copies instead (`disk-low`). Retention judges a
+//! record of the index only by its time, label and content (`timeMs`, `label`, `sha256`): a record without a time is
+//! never removed, and every record it keeps is written back as it was (`Store::retain`).
 
-use super::store::Point;
+use super::store::RecordView;
 use crate::state::Supervisor;
 
 /// Working days kept.
@@ -14,107 +16,197 @@ pub const PROJECT_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 pub const BEFORE_KEPT_MS: u64 = 24 * 3600 * 1000;
 const DAY_MS: u64 = 24 * 3600 * 1000;
 
-fn before_a_write(p: &Point) -> bool {
-    p.label.starts_with("Before ")
+fn before_a_write(r: &RecordView) -> bool {
+    r.label.as_deref().is_some_and(|l| l.starts_with("Before "))
 }
 
-/// Which points to keep, oldest first: the last five working days, then the newest within the budget, given the
-/// stored size of each content.
-pub fn keep(points: &[Point], now_ms: u64, size_of: &dyn Fn(&str) -> u64) -> Vec<bool> {
-    let mut days: Vec<u64> = points.iter().map(|p| p.time_ms / DAY_MS).collect();
+/// Which records to keep, in the index's order (oldest first): the last five working days, then the newest within
+/// the budget, given the stored size of each content. A record without a time is always kept and counts no day.
+pub fn keep(records: &[RecordView], now_ms: u64, size_of: &dyn Fn(&str) -> u64) -> Vec<bool> {
+    let mut days: Vec<u64> = records
+        .iter()
+        .filter_map(|r| r.time_ms)
+        .map(|t| t / DAY_MS)
+        .collect();
     days.sort_unstable();
     days.dedup();
     let first_day = days.len().checked_sub(WORKING_DAYS).map_or(0, |i| days[i]);
-    let young = |p: &Point| before_a_write(p) && now_ms.saturating_sub(p.time_ms) < BEFORE_KEPT_MS;
-    let mut mask: Vec<bool> = points
+    let young = |r: &RecordView| {
+        before_a_write(r)
+            && r.time_ms
+                .is_some_and(|t| now_ms.saturating_sub(t) < BEFORE_KEPT_MS)
+    };
+    let mut mask: Vec<bool> = records
         .iter()
-        .map(|p| p.time_ms / DAY_MS >= first_day || young(p))
+        .map(|r| r.time_ms.is_none_or(|t| t / DAY_MS >= first_day) || young(r))
         .collect();
     // The budget, newest first: a content counts once.
     let mut counted = std::collections::HashSet::new();
     let mut total = 0u64;
-    for (i, p) in points.iter().enumerate().rev() {
+    for (i, r) in records.iter().enumerate().rev() {
         if !mask[i] {
             continue;
         }
-        if let Some(sha) = &p.sha256
+        if let Some(sha) = &r.sha256
             && counted.insert(sha.clone())
         {
             total = total.saturating_add(size_of(sha));
         }
-        if total > PROJECT_BUDGET_BYTES && !young(p) {
+        if total > PROJECT_BUDGET_BYTES && !young(r) && r.time_ms.is_some() {
             mask[i] = false;
         }
     }
     mask
 }
 
-/// Applies retention to one project's copies.
-pub fn run(sup: &Supervisor, project: &str) {
+/// Applies retention to one project's copies (or an open file's).
+pub fn run(sup: &Supervisor, project: &str) -> super::store::Retained {
     let blobs = sup.snapshots.root().join(project).join("blobs");
     let size_of = |sha: &str| {
         std::fs::symlink_metadata(super::blob::path_of(&blobs, sha)).map_or(0, |m| m.len())
     };
     let now = sup.clock.now_ms();
-    match sup
+    let Ok(r) = sup
         .snapshots
-        .retain(project, &|points| keep(points, now, &size_of))
-    {
-        Ok(0) => {}
-        Ok(n) => tracing::info!("retention {project}: {n} old point(s) removed"),
-        Err(_) => tracing::warn!("retention {project}: the copies could not be pruned"),
+        .retain(project, &|records| keep(records, now, &size_of), true)
+    else {
+        tracing::warn!("retention {project}: the copies could not be pruned");
+        return super::store::Retained::default();
+    };
+    if r.removed > 0 {
+        tracing::info!("retention {project}: {} old point(s) removed", r.removed);
     }
+    if r.broken > 0 {
+        tracing::info!("retention {project}: {} broken line(s) dropped", r.broken);
+    }
+    if r.untimed > 0 {
+        tracing::info!(
+            "retention {project}: {} record(s) without a time kept",
+            r.untimed
+        );
+    }
+    r
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshots::store::Store;
 
-    fn point(time_ms: u64, label: &str, sha: &str) -> Point {
-        Point {
-            point: format!("c:{sha}@{time_ms}"),
-            time_ms,
-            path: "a.txt".into(),
-            label: label.into(),
-            method: "test".into(),
-            kind: "file".into(),
+    const P: &str = "p_abcdefgh23";
+
+    fn view(time_ms: u64, label: &str, sha: &str) -> RecordView {
+        RecordView {
+            time_ms: Some(time_ms),
+            label: Some(label.into()),
             sha256: Some(sha.into()),
-            size: Some(1),
-            group: None,
         }
+    }
+
+    fn sha(i: usize) -> String {
+        format!("{i:064}")
     }
 
     #[test]
     fn five_working_days_then_the_budget_and_copies_before_a_write_live_a_day() {
         // Points on days 1, 2, 10, 11, 12, 20 (days without points do not count).
-        let points: Vec<Point> = [1u64, 2, 10, 11, 12, 20]
+        let records: Vec<RecordView> = [1u64, 2, 10, 11, 12, 20]
             .iter()
             .enumerate()
-            .map(|(i, d)| point(d * DAY_MS, "Changed while away", &format!("{i:064}")))
+            .map(|(i, d)| view(d * DAY_MS, "Changed while away", &sha(i)))
             .collect();
         let now = 20 * DAY_MS + 1;
         assert_eq!(
-            keep(&points, now, &|_| 1),
+            keep(&records, now, &|_| 1),
             [false, true, true, true, true, true]
         );
         // Over the budget: the oldest go, but a "Before …" copy younger than a day stays.
-        let mut points = points;
-        points[1] = point(now - 1000, "Before save", &"b".repeat(64));
-        points.sort_by_key(|p| p.time_ms);
+        let mut records = records;
+        records[1] = view(now - 1000, "Before save", &"b".repeat(64));
+        records.sort_by_key(|r| r.time_ms);
         // Each content takes a little over half the budget: the newest alone fits, the "Before save" before it
         // stays above the budget, everything older goes.
-        let mask = keep(&points, now, &|_| PROJECT_BUDGET_BYTES / 2 + 1);
-        let kept: Vec<&str> = points
+        let mask = keep(&records, now, &|_| PROJECT_BUDGET_BYTES / 2 + 1);
+        let kept: Vec<&str> = records
             .iter()
             .zip(&mask)
             .filter(|(_, k)| **k)
-            .map(|(p, _)| p.label.as_str())
+            .map(|(r, _)| r.label.as_deref().unwrap())
             .collect();
         assert_eq!(kept, ["Before save", "Changed while away"]);
         // Without it, only the newest.
-        let mask = keep(&points, now + 2 * BEFORE_KEPT_MS, &|_| {
+        let mask = keep(&records, now + 2 * BEFORE_KEPT_MS, &|_| {
             PROJECT_BUDGET_BYTES / 2 + 1
         });
         assert_eq!(mask.iter().filter(|k| **k).count(), 1);
+    }
+
+    #[test]
+    fn records_it_does_not_know_are_judged_by_their_time_and_written_back_unchanged() {
+        let dir = std::env::temp_dir().join(format!("devtabd-unknown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("snapshots"));
+        // Seven days with a copy each: the two oldest go.
+        let mut lines = Vec::new();
+        let mut shas = Vec::new();
+        for day in 1..=7u64 {
+            let bytes = format!("day {day}\n");
+            let p = store
+                .record(
+                    P,
+                    "a.txt",
+                    "Changed while away",
+                    "test",
+                    &crate::snapshots::store::Before::Bytes(bytes.as_bytes()),
+                    day * DAY_MS,
+                )
+                .unwrap();
+            shas.push(p.sha256.unwrap());
+        }
+        let index = dir.join("snapshots").join(P).join("points.jsonl");
+        let known = std::fs::read_to_string(&index).unwrap();
+        lines.extend(known.lines().map(str::to_owned));
+        // A field it does not know, a kind it does not know (no content), a record without a time, a line cut short.
+        let noted = format!(
+            r#"{{"point":"c:{}@{}","timeMs":{},"path":"a.txt","label":"Saved","method":"x","kind":"file","sha256":"{}","size":7,"note":"x"}}"#,
+            shas[6],
+            7 * DAY_MS + 5,
+            7 * DAY_MS + 5,
+            shas[6]
+        );
+        let label = format!(
+            r#"{{"timeMs":{},"kind":"label","label":"Release 1","path":""}}"#,
+            6 * DAY_MS + 9
+        );
+        let untimed = r#"{"kind":"mark","label":"no time","sha256":"zz"}"#.to_owned();
+        let old_label = format!(
+            r#"{{"timeMs":{},"kind":"label","label":"Old"}}"#,
+            DAY_MS + 3
+        );
+        let cut = r#"{"point":"c:abc","timeMs":12"#;
+        let text = format!(
+            "{}\n{old_label}\n{noted}\n{label}\n{untimed}\n{cut}\n",
+            lines.join("\n")
+        );
+        std::fs::write(&index, &text).unwrap();
+        let retained = store
+            .retain(P, &|records| keep(records, 8 * DAY_MS, &|_| 1), true)
+            .unwrap();
+        assert_eq!(retained.removed, 3, "{retained:?}");
+        assert_eq!(retained.broken, 1);
+        assert_eq!(retained.untimed, 1);
+        let expected = format!("{}\n{noted}\n{label}\n{untimed}\n", lines[2..].join("\n"));
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), expected);
+        // The contents of the two oldest days went; the rest are there.
+        let blobs = dir.join("snapshots").join(P).join("blobs");
+        for (i, sha) in shas.iter().enumerate() {
+            assert_eq!(
+                crate::snapshots::blob::path_of(&blobs, sha).exists(),
+                i >= 2,
+                "day {}",
+                i + 1
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

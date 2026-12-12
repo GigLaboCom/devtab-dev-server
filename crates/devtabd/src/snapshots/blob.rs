@@ -13,7 +13,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     devtab_server_client::pin::hex(&Sha256::digest(bytes))
 }
 
-fn valid_sha(sha: &str) -> bool {
+pub fn valid_sha(sha: &str) -> bool {
     sha.len() == 64
         && sha
             .bytes()
