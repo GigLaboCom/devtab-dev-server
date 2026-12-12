@@ -22,6 +22,8 @@
 //! (`retention.rs`) keeps by default five working days and 512 MiB per project — `devtab history keep` changes both,
 //! for every project and per project; copies taken before a write from the page live at least a day. A purge (`purge.rs`) removes a project's history — the server's and the companion's.
 //! The marks of a project's history (`marks.rs`) live beside its points and go with the points of their day.
+//! A rename or move the page made is a link from the old path to the new one (`renames.rs`): a file's history goes on
+//! across it, and the link lives as long as the copy taken before the rename.
 //!
 //! The work after an opening and after a batch of events runs on one thread of its own (`worker.rs`), never on the
 //! thread that reads the server.
@@ -33,6 +35,7 @@ pub mod known;
 pub mod marks;
 pub mod purge;
 pub mod reconcile;
+pub mod renames;
 pub mod retention;
 pub mod store;
 pub mod topup;
