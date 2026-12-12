@@ -656,8 +656,7 @@ fn file_before(call: &Call, abs: &AbsPath) -> Result<(Vec<u8>, bool), ErrorBody>
     Ok((bytes, kept))
 }
 
-/// Keeps a "before" copy of an existing file (its bytes, unless binary or above the text limit). Also used by
-/// `git.rollback`.
+/// Keeps a "before" copy of an existing file (its bytes, unless binary or above the text limit).
 pub fn record_file(
     call: &Call,
     project: &ProjectCtx,
@@ -830,6 +829,17 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let policy = DeletePolicy::from_config(&lock(&sup.config).delete).ok_or_else(internal)?;
     admit(call, project)?;
     let now = sup.clock.now_ms();
+    // A folder's copies are one group of the history (D77), with a time of its own; a file's copy is a point alone.
+    let group = scan.as_ref().map(|_| {
+        (
+            format!("Before deleting the folder {}", target.rel),
+            sup.snapshots.begin_group(&project.id, now),
+        )
+    });
+    let (time, in_group) = match &group {
+        Some((name, time)) => (*time, Some(name.as_str())),
+        None => (now, None),
+    };
     let files: Vec<(String, AbsPath)> = match &scan {
         None => vec![(target.rel.clone(), target.abs.clone())],
         Some(scan) => scan
@@ -845,18 +855,19 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         let regular =
             std::fs::symlink_metadata(abs.as_path()).is_ok_and(|m| m.file_type().is_file());
         if regular {
-            record_file(call, project, rel, abs, "Before delete", now)?;
+            record_file_in(call, project, rel, abs, "Before delete", time, in_group)?;
         }
     }
     if scan.is_some() {
         sup.snapshots
-            .record(
+            .record_in(
                 &project.id,
                 &target.rel,
                 "Before delete",
                 "file.delete",
                 &Before::Folder,
-                now,
+                time,
+                in_group,
             )
             .map_err(|_| store_failed(call))?;
     }
@@ -872,8 +883,11 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .clone()
         .or(scan.as_ref().and_then(|s| s.protected.clone()));
     detail(call, files.len(), protected.as_deref());
+    let (group, group_time_ms) = group.map_or((None, None), |(g, t)| (Some(g), Some(t)));
     to_value(&Deleted {
         trashed: true,
         files: u32::try_from(files.len()).unwrap_or(u32::MAX),
+        group,
+        group_time_ms,
     })
 }

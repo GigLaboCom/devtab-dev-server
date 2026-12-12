@@ -1015,6 +1015,45 @@ fn contract_vectors_of_every_method() {
                 .push(json!({"request": request, "response": normalise(response)}));
         }
     }
+    // A folder deleted from the page, on a connection of its own so that the ids above stay as they were: its copies
+    // are one group of the history, which the answer names. The vectors have no Trash: one that moves into the test's
+    // folder stands in for this call only, so that no other vector changes.
+    let mut grouped = {
+        let (tx, out) = mpsc::sync_channel(4096);
+        let conn = Arc::new(Conn::new(11, tx, 900 * 1024, Some(false)));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let _welcome = out.recv().unwrap();
+        Run {
+            sup: run.sup.clone(),
+            conn,
+            out,
+            next: 1,
+            events: Vec::new(),
+        }
+    };
+    std::fs::create_dir_all(root.join("grouped/deep")).unwrap();
+    std::fs::write(root.join("grouped/a.txt"), "a\n").unwrap();
+    std::fs::write(root.join("grouped/deep/b.txt"), "b\n").unwrap();
+    std::fs::write(root.join("grouped/logo.bin"), b"PNG\x00\x01\x02").unwrap();
+    struct MoveTrash(std::path::PathBuf);
+    impl devtabd::sys::Trash for MoveTrash {
+        fn trash(&self, path: &std::path::Path) -> Result<(), devtabd::sys::TrashError> {
+            std::fs::create_dir_all(&self.0).map_err(|_| devtabd::sys::TrashError::Unavailable)?;
+            std::fs::rename(path, self.0.join(path.file_name().unwrap()))
+                .map_err(|_| devtabd::sys::TrashError::Unavailable)
+        }
+    }
+    run.sup
+        .set_trash(Some(Arc::new(MoveTrash(dir.path().join("trash")))));
+    let (request, response, _) = grouped.call("file.delete", p("grouped"));
+    run.sup.set_trash(None);
+    check_type("file.delete", &response);
+    assert_eq!(response["result"]["files"], 3, "{response}");
+    vectors
+        .entry("file.delete".to_owned())
+        .or_default()
+        .push(json!({"request": request, "response": normalise(response)}));
     // The git writes (the project is writable through `~/fx`): the fixture's pre-commit hook refuses every commit.
     let status =
         |run: &mut Run| run.call("git.status", json!({"project": PROJECT})).1["result"].clone();

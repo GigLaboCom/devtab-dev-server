@@ -1490,6 +1490,86 @@ fn rollback_refuses_what_the_write_policy_refuses_and_deletes_only_through_the_t
     );
 }
 
+/// The companion's copies "Before rollback": (path, group, time, whether the content was kept), by path.
+fn rollback_copies(h: &Harness) -> Vec<(String, Option<String>, u64, bool)> {
+    let mut copies: Vec<_> = h
+        .sup
+        .snapshots
+        .points(PROJECT)
+        .into_iter()
+        .filter(|p| p.label == "Before rollback")
+        .map(|p| (p.path, p.group, p.time_ms, p.sha256.is_some()))
+        .collect();
+    copies.sort();
+    copies
+}
+
+#[test]
+fn a_rollback_of_several_files_is_one_group() {
+    let h = mine();
+    let root = h.root.clone();
+    // Two changed files (one binary) and a new one staged from a terminal.
+    std::fs::write(root.join("added.txt"), "added\n").unwrap();
+    git_ok(&root, &["add", "added.txt"]);
+    std::fs::write(root.join("image.bin"), b"BIN\x00changed\x00").unwrap();
+    let paths = ["src/app.txt", "image.bin", "added.txt"];
+    let files: Vec<Value> = paths.iter().map(|p| expect_file(&root, p)).collect();
+    let r = h.result(
+        "git.rollback",
+        json!({"project": PROJECT, "paths": paths, "deleteAdded": false, "expect": {"files": files}}),
+    );
+    let time = r["groupTimeMs"].as_u64().unwrap();
+    assert_eq!(r["group"], "Before discarding changes");
+    let group = Some("Before discarding changes".to_owned());
+    assert_eq!(
+        rollback_copies(&h),
+        [
+            ("added.txt".to_owned(), group.clone(), time, true),
+            ("image.bin".to_owned(), group.clone(), time, false),
+            ("src/app.txt".to_owned(), group, time, true),
+        ]
+    );
+    // The project's history names the group on each of them.
+    let history = h.result("history.project", json!({"project": PROJECT}));
+    let named: Vec<&Value> = history["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["label"] == "Before rollback")
+        .collect();
+    assert_eq!(named.len(), 3);
+    assert!(
+        named
+            .iter()
+            .all(|p| p["group"] == "Before discarding changes" && p["timeMs"] == time),
+        "{named:?}"
+    );
+}
+
+#[test]
+fn two_groups_of_one_name_stay_two() {
+    let h = mine();
+    let root = h.root.clone();
+    // Two rollbacks one after the other, the clock standing: two keys.
+    let rollback = |path: &str| {
+        h.result(
+            "git.rollback",
+            json!({"project": PROJECT, "paths": [path], "deleteAdded": false,
+                   "expect": {"files": [expect_file(&root, path)]}}),
+        )
+    };
+    let first = rollback("src/app.txt");
+    let second = rollback("gone.txt");
+    assert_eq!(first["group"], second["group"]);
+    let (a, b) = (
+        first["groupTimeMs"].as_u64().unwrap(),
+        second["groupTimeMs"].as_u64().unwrap(),
+    );
+    assert_eq!(b, a + 1);
+    let times: Vec<u64> = rollback_copies(&h).iter().map(|c| c.2).collect();
+    assert_eq!(times, [b, a], "gone.txt, then src/app.txt");
+}
+
 #[test]
 fn a_view_project_refuses_every_git_write_before_anything_runs() {
     let h = Harness::new("gitw-view");

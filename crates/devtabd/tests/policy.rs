@@ -2666,9 +2666,10 @@ mod writes {
         assert_eq!(deleted, json!({"trashed": true, "files": 1}));
         assert!(!h.root.join("src/new.txt").exists());
         assert!(bin.join("new.txt").exists());
+        let folder = h.result("file.delete", params("docs"));
         assert_eq!(
-            h.result("file.delete", params("docs")),
-            json!({"trashed": true, "files": 1})
+            (&folder["trashed"], &folder["files"]),
+            (&json!(true), &json!(1))
         );
         let labels: Vec<String> = h
             .sup
@@ -2696,6 +2697,51 @@ mod writes {
             "too-many-files"
         );
         assert!(h.root.join("docs/f0.txt").exists());
+    }
+
+    #[test]
+    fn deleting_a_folder_keeps_its_copies_as_one_group_and_names_it() {
+        let h = Harness::mine("w-delete-group");
+        with_trash(&h);
+        // A folder of three files, one of them binary.
+        std::fs::write(h.root.join("docs/b.txt"), "b\n").unwrap();
+        std::fs::write(h.root.join("docs/logo.bin"), b"PNG\x00\x01\x02").unwrap();
+        let deleted = h.result("file.delete", params("docs"));
+        let time = deleted["groupTimeMs"].as_u64().unwrap();
+        assert_eq!(
+            deleted,
+            json!({"trashed": true, "files": 3, "group": "Before deleting the folder docs", "groupTimeMs": time})
+        );
+        let points = h.sup.snapshots.points(PROJECT);
+        let mut kept: Vec<(String, String, bool)> = points
+            .iter()
+            .map(|p| {
+                assert_eq!(p.group.as_deref(), Some("Before deleting the folder docs"));
+                assert_eq!((p.time_ms, p.label.as_str()), (time, "Before delete"));
+                (p.path.clone(), p.kind.clone(), p.sha256.is_some())
+            })
+            .collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            [
+                ("docs".to_owned(), "folder".to_owned(), false),
+                ("docs/b.txt".to_owned(), "file".to_owned(), true),
+                ("docs/logo.bin".to_owned(), "file".to_owned(), false),
+                ("docs/readme.md".to_owned(), "file".to_owned(), true),
+            ]
+        );
+        // A file: one copy, no group, and the answer names none.
+        let one = h.result("file.delete", params("src/new.txt"));
+        assert_eq!(one, json!({"trashed": true, "files": 1}));
+        let last = h.sup.snapshots.points(PROJECT).pop().unwrap();
+        assert_eq!((last.path.as_str(), last.group), ("src/new.txt", None));
+        // The next folder's group has a time of its own, even with the clock standing.
+        std::fs::create_dir_all(h.root.join("more")).unwrap();
+        std::fs::write(h.root.join("more/c.txt"), "c\n").unwrap();
+        let next = h.result("file.delete", params("more"));
+        assert_eq!(next["group"], "Before deleting the folder more");
+        assert!(next["groupTimeMs"].as_u64().unwrap() > time, "{next}");
     }
 
     #[test]

@@ -38,6 +38,22 @@
         "minimum": 0,
         "type": "integer"
       },
+      "group": {
+        "description": "A folder's: the group of the local history the copies taken before this went into (D77), `Before deleting the\nfolder <path>`; with `groupTimeMs`, its key for `history.group`. Absent for a file.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "groupTimeMs": {
+        "description": "The time of every point of the group.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
       "trashed": {
         "description": "Always true: a deletion goes to the Trash or does not happen.",
         "type": "boolean"

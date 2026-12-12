@@ -1598,10 +1598,11 @@ pub struct HistoryPoint {
     /// deleted it). Both while the path stays as it was (a symlink there serves no point). Companions older than
     /// this field do not send it.
     pub content: bool,
-    /// The companion's points taken by one action together (D77), named as the history shows it: `Before switching
-    /// init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of
-    /// one action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the
-    /// commits'.
+    /// The companion's points taken by one action together (D77), named as the history shows it: `Before deleting
+    /// the folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before
+    /// switching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The
+    /// points of one action have the same `group` and `timeMs`, and that pair is the group's key, one per action in a
+    /// project; absent for a point of its own and for the server's and the commits'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     /// With `renames: true`: the path the point was taken under, when it is not the file's path now — a point from
@@ -1743,10 +1744,11 @@ pub struct ProjectPoint {
     /// As `history.file`'s `content`: whether `history.content`, `diff.sides` and `history.restore` give the
     /// point's text (true) or answer `not-found` (false).
     pub content: bool,
-    /// The companion's points taken by one action together (D77), named as the history shows it: `Before switching
-    /// init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of
-    /// one action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the
-    /// commits'.
+    /// The companion's points taken by one action together (D77), named as the history shows it: `Before deleting
+    /// the folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before
+    /// switching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The
+    /// points of one action have the same `group` and `timeMs`, and that pair is the group's key, one per action in a
+    /// project; absent for a point of its own and for the server's and the commits'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     /// With `renames: true`, on the companion's `Before rename` copy: where the page renamed or moved the file to
@@ -2066,6 +2068,13 @@ pub struct Deleted {
     pub trashed: bool,
     /// How many files went to the Trash.
     pub files: u32,
+    /// A folder's: the group of the local history the copies taken before this went into (D77), `Before deleting the
+    /// folder <path>`; with `groupTimeMs`, its key for `history.group`. Absent for a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The time of every point of the group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_time_ms: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2169,6 +2178,13 @@ pub struct RolledBack {
     pub rolled_back: Vec<RelPath>,
     /// New files moved to the Trash.
     pub trashed: Vec<RelPath>,
+    /// The group of the local history the copies taken before this went into (D77), `Before discarding changes`;
+    /// with `groupTimeMs`, its key for `history.group`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The time of every point of the group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_time_ms: Option<u64>,
 }
 
 /// `git.undoCommit` parameters.

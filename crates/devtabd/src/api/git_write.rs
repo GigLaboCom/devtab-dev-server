@@ -7,7 +7,7 @@
 
 use super::conn::Cancel;
 use super::files::{Disk, read_bytes, read_disk};
-use super::files_write::{admit, record_file, rules, store_failed, write_text_over};
+use super::files_write::{admit, record_file_in, rules, store_failed, write_text_over};
 use super::git_read::{disk_bytes_hash, disk_text_hash, status_entries};
 use super::{Call, internal, invalid_field, params, text_hash, to_value};
 use crate::git::commit::{Plan, Run};
@@ -31,6 +31,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::PoisonError;
 use std::time::Duration;
+
+/// The group of the history the copies of a rollback go into (D77).
+pub const ROLLBACK_GROUP: &str = "Before discarding changes";
 
 fn stale(paths: Vec<String>) -> ErrorBody {
     let paths = Value::Array(paths.into_iter().map(Value::String).collect());
@@ -586,7 +589,8 @@ pub fn rollback(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         }
     }
     admit(call, project)?;
-    let now = sup.clock.now_ms();
+    // The copies are one group of the history (D77), with a time of its own.
+    let now = sup.snapshots.begin_group(&project.id, sup.clock.now_ms());
     let mut rolled_back = Vec::new();
     let mut trashed = Vec::new();
     let head_sha = head.clone().unwrap_or_default();
@@ -594,16 +598,25 @@ pub fn rollback(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         let abs = devtab_server_client::AbsPath::new(project.root.join(&x.path))
             .ok_or_else(paths::not_found)?;
         if x.meta.as_ref().is_some_and(|m| m.file_type().is_file()) {
-            record_file(call, project, &x.path, &abs, "Before rollback", now)?;
+            record_file_in(
+                call,
+                project,
+                &x.path,
+                &abs,
+                "Before rollback",
+                now,
+                Some(ROLLBACK_GROUP),
+            )?;
         } else {
             sup.snapshots
-                .record(
+                .record_in(
                     &project.id,
                     &x.path,
                     "Before rollback",
                     "git.rollback",
                     &Before::Nothing,
                     now,
+                    Some(ROLLBACK_GROUP),
                 )
                 .map_err(|_| store_failed(call))?;
         }
@@ -680,6 +693,8 @@ pub fn rollback(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     to_value(&RolledBack {
         rolled_back,
         trashed,
+        group: Some(ROLLBACK_GROUP.to_owned()),
+        group_time_ms: Some(now),
     })
 }
 

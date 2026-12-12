@@ -1678,9 +1678,15 @@ fn history_section(s: &mut String) {
          `limits.maxTextBytes`); when false they answer `not-found` — a moment the companion noted without a text \
          (`Before create`, `Deleted while away`, a write's `Before …` of a binary file or of one above the text \
          limit), or a commit that does not hold the file (the commit that deleted it). One rule decides both. \
-         `group` takes the companion's points of one action together (D77), named as the history shows it — \
-         `Before switching init → main` for the copies of a switch with `mode` — with the same `timeMs` on each; it is \
-         absent on a point of its own, and on the server's points and the commits. `history.content` of a companion copy has `\\n` line ends; a copy \
+         `group` takes the companion's points of one action of several files together (D77), named as the history \
+         shows it, with the same `timeMs` on each: `Before deleting the folder src/legacy` (`file.delete` of a \
+         folder: a copy of each regular file in it, and a point of the folder itself, which no feed lists), `Before \
+         discarding changes` (`git.rollback`: a copy of each path, a point without content for a path with no file) \
+         and `Before switching init → main` (the copies of a switch with `mode`). An action keeps its group even for \
+         one file. The pair (`group`, `timeMs`) is the group's key, one per action in a project: a new group takes \
+         the time of now, or the millisecond after the project's latest group when the clock has not moved past it. \
+         The answers of these actions name it (`group`, `groupTimeMs`). `group` is absent on a point of its own, and \
+         on the server's points and the commits. `history.content` of a companion copy has `\\n` line ends; a copy \
          that is not UTF-8 reads as `windows-1252`. `history.project` is newest first, at most \
          `limits.maxHistoryPage` points a page; `next` is the cursor of the next page (stable while new points \
          arrive); `since` keeps points at or after a time; `deleted` lists every file that is gone and has a point \
