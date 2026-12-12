@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Shared rules for coding agents working in this repository. Keep project rules here; `CLAUDE.md` imports this file.
-`README.md` says what the repository is.
+`README.md` says what the repository is; `docs/overview.md` what the companion is made of and what it allows.
 
 ## Repositories
 

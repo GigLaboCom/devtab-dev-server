@@ -1,196 +1,94 @@
-# devtab-dev-server
+<p align="center">
+  <a href="https://devtab.dev"><img src="packaging/icons/mark-128.svg" width="96" height="96" alt="DevTab.Dev logo"></a>
+</p>
 
-The companion of [DevTab.Dev](https://devtab.dev): a program on the developer's Mac that lets the extension's
-**Projects** page look at local git repositories — the file tree, files, search, status, diffs and local history —
-and edit files in the ones you made writable.
+<h1 align="center">DevTab.Dev Companion</h1>
 
-**Status:** reading, classes and trusted folders, writing files, committing, and local history. Projects are
-read-only ("view") or writable ("mine"); in a writable project the page can save, create and rename files, through
-the companion's write policy and with a copy of each file kept before it is written, put earlier versions back, and
-commit what you checked, roll files back and undo the last commit — with your own git, whose commit runs the
-repository's hooks as in your terminal. The companion keeps its own copies of what the server's local history misses
-(what changed while it was stopped, what a restore overwrites). Nothing is run from a read-only project. From a
-writable project the page can push the current branch to its remote with your git and credentials — the first push to
-each remote only after you allowed it (`devtab push-allow`), check for new commits there and fast-forward to them,
-and switch, make, rename and delete local branches; pushing and that check are the only times the companion uses the
-network.
+<p align="center">
+  <b>Your local repositories and a terminal, in the DevTab.Dev extension.</b><br>
+  A small, free program for macOS and Linux (Windows as a preview) that runs on your computer, as you.
+</p>
 
-## What it is
+<p align="center">
+  <a href="https://devtab.dev/docs/companion/install/"><b>Install</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/GigLaboCom/devtab-dev-server/releases/latest">Download</a>
+  &nbsp;·&nbsp;
+  <a href="https://devtab.dev/docs/companion/">Docs</a>
+  &nbsp;·&nbsp;
+  <a href="https://chromewebstore.google.com/detail/devtabdev/mnfcfkpleneokhfpkimoogljdhighhfn">Add DevTab.Dev to Chrome</a>
+  &nbsp;·&nbsp;
+  <a href="https://devtab.dev">Website</a>
+</p>
 
-Five programs, all installed for one user:
+<p align="center">
+  <img src=".github/readme/projects.webp" width="820" alt="The Projects page: a project's files, a side-by-side diff of a change and its git log">
+</p>
 
-- **`devtabd`, the supervisor.** The only process that decides what is allowed. It keeps the list of projects you
-  added with their classes, the folders you trust and the environment captured from your login shell, runs the
-  pinned OpenIDEA server inside itself — always in its restricted mode, trusting nothing — and answers the browser
-  through a small API of its own, never by passing commands or paths through. Before every write it keeps a copy of
-  the file; it also copies what the server's local history misses: uncommitted files when a project is added, what
-  changed while the companion was not running, files beyond the server's limits.
-- **`devtab-host`, the relay.** Chrome starts it for the extension (Native Messaging). It checks the extension's
-  origin and forwards frames to the supervisor; it has no policy of its own. If the supervisor is not running, it
-  asks launchd to start it — it never starts it itself.
-- **`devtab`, the command line.** One-time setup (`devtab init`), adding projects read-only or writable
-  (`devtab add [--write]`, `devtab read-only`, `devtab remove`), trusted folders (`devtab trust`, `devtab untrust`),
-  the environment for git hooks (`devtab env capture|show|path-add|keep`), local history
-  (`devtab history purge|exclude|include`), opening one file outside the projects on the page (`devtab open`,
-  `devtab files list|forget|policy`), the browser it starts when no page is open (`devtab browser
-  detect|set|show|open`, `devtab integrate --when-closed`), the menu bar's icon (`devtab menubar on|off|status`), Finder's Open With and links `devtab://` (`devtab integrate
-  on|off|status open-with|url`), status, diagnosis (`devtab doctor`, `devtab doctor --commit` for a project's hooks).
-- **`devtab-open`, the helper of "Open With" and of links.** A small application without a window or a Dock icon, in
-  two bundles: `DevTab.Dev Open.app`, in Finder's Open With menu for text and source files only after
-  `devtab integrate on open-with` — never the default application; and `DevTab.Dev Link.app`, which takes links
-  `devtab://file/<path>[?line=N[&column=M]]` only after `devtab integrate on url`. It hands the file or the link to
-  the supervisor and lets the browser come forward; it reads nothing itself.
-- **`devtab-menubar`, the menu bar program.** `DevTab.Dev Companion.app`, a GPUI application without a Dock icon,
-  started at login by its launchd agent (`devtab init`, `devtab menubar on|off|status`): the companion's icon in the
-  menu bar — lit while the companion answers, dimmed when not — and its menu: the state in counts (never a project's
-  name or a path), Open DevTab.Dev (`devtab browser open`), Open File in DevTab.Dev… (the system's window to choose a
-  file, then `devtab open`; also the system-wide shortcut ⌃⌥⌘O), Pause or Resume Writing, Open Logs Folder,
-  Settings… (the shortcut, kept in its own `menubar.toml`), About, Quit. It posts the companion's notifications,
-  which on macOS only an application may. It talks to the supervisor through `admin.sock` with the requests `devtab`
-  sends, so it can do nothing `devtab` cannot ([docs/guide/menu-bar.md](docs/guide/menu-bar.md)). Its first
-  implementation, on Cocoa's own loop, stays as a build-time alternative (feature `appkit`). On Linux and Windows the
-  same program is the companion's tray icon (the desktop's tray, the notification area), started by its systemd user
-  unit or its task of the Task Scheduler.
+## What it gives you
 
-Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
-state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in
-all, never secrets), the last commit
-messages of each project (`messages/`), its journal and its debug log (`logs/`, set in `logging.toml`:
-[docs/guide/logs.md](docs/guide/logs.md)),
-and the three sockets (`run/browser.sock`, `run/admin.sock`, `run/open.sock`, mode 0600 in
-a 0700 folder). It opens no network port, and makes no network request of its own: the only traffic is your git's,
-when the page pushes or checks for new commits ([docs/guide/push.md](docs/guide/push.md),
-[docs/guide/fetch-pull.md](docs/guide/fetch-pull.md)).
+[DevTab.Dev](https://devtab.dev) is a Chrome extension with 40+ offline developer tools in every new tab. The
+companion gives it what a browser cannot reach on its own:
 
-## What the browser can and cannot do
+- **Review before you commit.** The [Projects](https://devtab.dev/docs/projects/) page shows your git repositories:
+  the files in a real editor, what changed, side-by-side diffs, commits, branches, the git log, blame and a local
+  history of every file. Commit, push, pull and switch branches from the browser.
+- **A terminal in a browser tab.** Your login shell, next to your tools and projects.
+  [More](https://devtab.dev/docs/terminal/).
+- **Safe by design.** It opens no network port, and only the extension can reach it. It sees only the projects you
+  add, reads them until you make them writable, never touches `.git` or writes secrets, and keeps a copy of every
+  file before changing it. Its only network traffic is your own git's push and fetch.
 
-- It sees only the projects that were added, by id; paths are relative to the project.
-- It reads files — secrets such as `.env` included, marked read-only — the tree (`.git` is never shown or read),
-  search, git status, diffs and local history.
-- It can **ask** to add a project or make one writable: inside a folder you trusted (`devtab trust ~/work`) that is
-  done at once; anywhere else only the companion's own window could allow it, and this version has none — the page
-  shows the command to run in your terminal instead. It can make a project read-only or remove it at once.
-- It can read the list of trusted folders, never change it.
-- In a writable project it can save files (compared first with the version it read: a file changed meanwhile is a
-  `conflict`, never overwritten), create files and folders, and rename them. A save keeps the file's encoding, byte
-  order mark and line ends. Never written: secrets, anything under `.git` at any depth, anything through a symlink.
-  Files that run code (hooks, `package.json`, `.envrc`, tool settings) may be written and are marked and journaled.
-  Deleting goes to the Trash or nowhere — and this version has no Trash, so it deletes nothing.
-- In a writable project it can commit the files and hunks you checked (your index keeps what you staged in a
-  terminal), roll files back to the last commit and undo the last commit that was not pushed. The commit is made by
-  your git with your configuration: its hooks run, with only the environment captured from your login shell (and what
-  you added); "Run Git hooks" unticked skips `pre-commit` and `commit-msg`. Every other git the companion runs runs
-  nothing a repository's configuration names. There is no confirmation before a commit — it can be undone.
-- In a writable project it can restore an earlier version of a file — through the same write policy, after a copy
-  "Before restore" of what is there, so a restore can be undone. A version reached through a symlink is never shown
-  or restored. It can **ask** to delete a project's history; only you decide that (`devtab history purge`).
-- It can read and save one file outside your projects that you opened yourself (`devtab open <file>`, or Open With
-  → DevTab.Dev in Finder once `devtab integrate on open-with` put it there), never by a path of its own: secrets stay read-only, files that run by themselves (`~/.zshrc`, launch agents) are marked and
-  copied before each write (`devtab files policy --executes read` makes them read-only), and the companion writes the
-  file itself — no git, no hooks, no other file of the folder. `devtab files forget` takes it back. When no page is
-  open, the companion starts your browser in the profile that holds the extension, on its page (`devtab browser
-  detect` shows which; `devtab integrate --when-closed notify` only tells you instead); the page cannot choose the
-  browser, the profile or anything in its command line.
-- A link `devtab://file/…` — which any web page, message or program can make — is only a request: once you turned
-  links on (`devtab integrate on url`), it shows a file of an added project, or a file you already opened, on the page;
-  a secret answers as if there were no such file, a file that runs by itself is refused, and any other file is
-  refused (later, the companion's own window will ask you, and such a file opens read-only). A link never makes a file
-  writable and runs nothing; three cancels within ten minutes turn links off.
-- In a writable project it can push the current branch to its upstream (or set one) with your git and your
-  credentials — never forced, never skipping `pre-push`, never tags. The first push of a project to a remote's address
-  waits for you (this version: `devtab push-allow` in the project's folder; later the companion's window); the
-  permission is forgotten when the project is made read-only or removed, or by `devtab push-forget`. Nothing ever asks
-  for a password on the page: a push that needs an answer is refused with the command for your terminal, and
-  credentials in addresses are shown as `***`.
-- It can check for new commits (a fetch) only on a remote it may push to, and pull only by fast-forwarding to what
-  was fetched, when nothing on disk would be overwritten; a fetch and a pull run no hook of the project. It switches
-  branches only when nothing on disk would be overwritten, never stashes, and runs no `post-checkout` hook. It cannot
-  force a push, merge, rebase, or reach the server's commands. In a read-only project it runs nothing at all.
-- Every path is resolved and checked on the canonical file system path, with names compared after Unicode
-  normalisation and case folding: no `..`, no symlink out of the project, no `.git` in any spelling.
-- Only the relay may use the browser socket and only the helper the open socket; sandboxed processes are
-  refused on every socket.
+## Install
 
-The details: [docs/security.md](docs/security.md); the API: [docs/api.md](docs/api.md); writing files, committing,
-pushing and local history, for people: [docs/guide/writes.md](docs/guide/writes.md),
-[docs/guide/committing.md](docs/guide/committing.md), [docs/guide/push.md](docs/guide/push.md),
-[docs/guide/history.md](docs/guide/history.md); opening one file, the browser it starts, Open With and links:
-[docs/guide/open-files.md](docs/guide/open-files.md), [docs/guide/browser.md](docs/guide/browser.md),
-[docs/guide/open-with.md](docs/guide/open-with.md); which files are secrets and how to add your own:
-[docs/guide/secrets.md](docs/guide/secrets.md).
-
-## Install from a release
-
-A release has one archive per system: `devtab-<version>-macos-arm64.tar.gz`, `-macos-x86_64.tar.gz`,
-`-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz`, and the **Windows preview** `-windows-x86_64.zip` (not signed yet),
-with `SHA256SUMS`. There is no installer: unpack the archive, put its `bin/` where the guide says, then run
-`devtab init`. The steps for each system: [docs/guide/install.md](docs/guide/install.md) (the site's
-«Install the companion» page). On Linux use a browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's
-own Chromium and Firefox) cannot start the companion.
-
-## Install (development)
-
-Platform: **macOS** (Apple silicon) and **Linux** (x86_64, arm64; `systemd --user`), Chrome or another Chromium
-browser; **Windows** (x86_64) as a preview, with `packaging/install-dev.ps1`. What depends on the system is kept
-behind one boundary in the code (see [docs/development.md](docs/development.md)). What differs on Linux, and what is not supported there:
-[docs/linux.md](docs/linux.md).
+Download the archive for your system from the [latest release](https://github.com/GigLaboCom/devtab-dev-server/releases/latest)
+— macOS (Apple silicon, Intel; signed and notarized), Linux (x86_64, arm64) or the Windows preview (x86_64, not
+signed yet) — check it against `SHA256SUMS`, put its programs in place and run:
 
 ```sh
-packaging/install-dev.sh
-devtab init --extension-id <the development extension's id, from chrome://extensions>
-cd ~/code/your-project && devtab add            # read-only; `devtab add --write` for writable
-devtab trust ~/work --name Work                 # optional: projects added in ~/work are writable
+devtab init                                # once: starts it at login and lets the extension reach it
+cd ~/code/your-project && devtab add       # read-only; devtab add --write for a writable project
+devtab doctor                              # if something does not work: what is wrong and how to fix it
 ```
 
-`--extension-id` is for the extension you build yourself; with the one from a browser's store `devtab init` is enough,
-once the companion's version knows its id there (`STORE_EXTENSION_IDS` in `crates/devtab-companion-api/src/lib.rs`).
+Every step, for each system: [Install the companion](https://devtab.dev/docs/companion/install/). On Linux, use a
+browser from a deb or rpm package: a Snap or Flatpak browser cannot start the companion.
 
-`devtab init` registers the launchd agent (Linux: the systemd user unit) and the browser host, captures the environment for git hooks from your
-login shell and offers to trust a folder; `devtab help init` says exactly what it writes.
-Remove everything with `packaging/uninstall-dev.sh` (add `--purge` to remove the state too). The guide:
-[docs/guide/](docs/guide/README.md); every command: [docs/commands.md](docs/commands.md).
+## How the pieces fit
 
-## Build and test
+| Repository                                                                 | What it is                                                                                    |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [devtab-dev-extension](https://github.com/GigLaboCom/devtab-dev-extension) | The Chrome extension: the start page, the tools, Compare code, Projects and Terminal          |
+| **devtab-dev-server** (this one)                                           | The companion: `devtabd` and the `devtab` command, the browser's relay and the menu bar icon |
+| [devtab-dev-web](https://github.com/GigLaboCom/devtab-dev-web)             | The website, [devtab.dev](https://devtab.dev), and its backend for accounts, licences and plans |
+
+The extension works without the companion: the tools and Compare code need nothing installed. Only Projects and
+Terminal need it.
+
+## Development
 
 Rust (the version in `rust-toolchain.toml`) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). The first
-build fetches the server's source from GitHub and takes minutes; its build output takes several gigabytes.
+build fetches the server's source and takes minutes.
 
 ```sh
-script/check                                        # what CI runs, the tests against the server included
+packaging/install-dev.sh                   # build and install for your user
+devtab init --extension-id <id>            # the id of your unpacked extension, from chrome://extensions
+script/check                               # what CI runs
 ```
 
-More in [docs/development.md](docs/development.md). `devtab-probe` is a development tool, not part of a release: it
-talks to the companion through the relay as the extension's page does and runs scenarios of probes with a report
-([docs/probe.md](docs/probe.md)).
+What the programs are and what the browser can and cannot ask of them: [docs/overview.md](docs/overview.md). Also
+[docs/development.md](docs/development.md), [docs/security.md](docs/security.md), [docs/api.md](docs/api.md),
+[every command](docs/commands.md) and [the guide](docs/guide/README.md).
 
-## Based on openidea-server
+The companion runs `openidea-server`, the server of [OpenIDEA](https://github.com/l0ng-ai/openidea) (Apache License
+2.0), built from one pinned commit; its licence and notices are in [licenses/openidea-server/](licenses/openidea-server/).
 
-The companion runs `openidea-server`, the server of [OpenIDEA](https://github.com/l0ng-ai/openidea), inside `devtabd`:
-it is built from OpenIDEA's source at one pinned commit (the `rev` of its crates in `Cargo.toml`, version 0.1.44) and
-started by the companion's own code, which talks to it through its protocol as a client would
-([docs/development.md](docs/development.md) says how the commit is raised). It is licensed under the
-[Apache License 2.0](https://github.com/l0ng-ai/openidea/blob/main/LICENSE). Its licence, its notice and its notices
-of the third-party parts it builds in (`THIRD_PARTY_LICENSES.md`) are in
-[licenses/openidea-server/](licenses/openidea-server/), copied from OpenIDEA at the pinned commit, and go with every
-package of the companion (`devtabd` contains the server); `devtab about --licence` prints the licence and the notice
-and names the third-party notices.
+## Licence, privacy, support
 
-## Without the companion
-
-The extension works without it: the New Tab page, the developer tools and comparing code need nothing installed on
-the machine. Only the Projects page needs the companion.
-
-## Licence
-
-The source is available under the [Fair Core License, Version 1.0, ALv2 Future License](LICENSE.md)
-(`FCL-1.0-ALv2`), the same licence as the extension. It is not an open source licence. In short, and the licence
-itself is what counts:
-
-- You may read, build, use and change the code for any purpose except a competing one: you may not offer it, or a
-  product made from it, to others as a commercial product or service that replaces this one or does substantially
-  the same.
-- You may not remove, change or get around a licence key check that protects paid features.
-- Each version becomes available under the Apache License, Version 2.0 two years after it is published.
-
-`devtab about` names this licence and `devtab about --licence` prints it. The name DevTab.Dev is not licensed. `openidea-server` is not part of this source (it is fetched from its own repository when the companion is built) and keeps its own licence
-([above](#based-on-openidea-server)).
+- **Source available** under the [Fair Core License 1.0, ALv2 Future License](LICENSE.md) (`FCL-1.0-ALv2`), the same
+  as the extension: read, build, use and change the code for anything but a competing product; each version becomes
+  Apache 2.0 two years after it is published. It is not an open source licence. The name DevTab.Dev is not licensed.
+- **Privacy:** what the extension, the companion and the site collect — [devtab.dev/privacy](https://devtab.dev/privacy/).
+- **Help:** run `devtab doctor`, see [Troubleshooting](https://devtab.dev/docs/troubleshooting/), and report a problem
+  in [Issues](https://github.com/GigLaboCom/devtab-dev-server/issues) — [Support](https://devtab.dev/support/) says
+  what to include.
