@@ -24,6 +24,16 @@ of one batch, no file above 2 MiB or not in UTF-8, and — most important — **
 on the pinned server: a version written a moment before a restore, and a version written while the server was
 stopped, were lost for good; only the companion's copies keep them now.
 
+## Renamed and moved files
+
+When you rename or move a file or a folder on the Projects page, the companion keeps where it went, and the file's
+history goes on: its versions from before, under the old name, are listed below the line "Renamed from …", and you can
+compare them and restore them into the file as it is named now (the name stays). A folder's files each go on the same
+way; a file made in the folder later starts its own history. A rename made outside — in a terminal, in another
+program — is not followed: the old name shows as deleted and the new one starts anew. The link lives as long as the
+copy taken before the rename; up to 32 renames back are followed (`welcome.limits.maxRenameHops`). A page that does
+not ask for it (`renames`) gets each path's own versions, as before.
+
 ## What the companion's copies leave out
 
 - `.git` (never read), files git ignores, binary files (a NUL byte near the start), files above 5 MiB.
@@ -59,7 +69,8 @@ Everything is in `~/Library/Application Support/DevTab.Dev/`, readable only by y
   is removed and by a purge, and built anew when the project is opened again;
 - `snapshots/<project id>/` — the companion's copies: `points.jsonl` (when, which file, which label),
   `blobs/` (the contents, compressed, named by their SHA-256: the same content is kept once), `known.json` (when the
-  companion last watched the project, the gaps, which paths it saw as regular files).
+  companion last watched the project, the gaps, which paths it saw as regular files), `renames.jsonl` (where the
+  page renamed or moved a file or a folder to, one line each; no content).
 
 How long: by default five **working days** (days, in UTC, on which a version was kept; days without one do not
 count) and at most 512 MiB per project, **in each of the two stores** — the server's history and the companion's

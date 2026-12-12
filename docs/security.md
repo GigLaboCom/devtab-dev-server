@@ -422,6 +422,18 @@ edition of the page. Whatever a name says — a path, a password — stays on th
 method, the project, the outcome and the kind of the mark, never its name, and `history.changed` carries nothing.
 Labels go with the versions of their day and with a purge; a previous version of the companion never opens the file.
 
+**Renames from the page** (`snapshots/<project id>/renames.jsonl`, 0600 in the project's 0700 folder) link an old
+path to a new one: one line each, written only by `file.rename` after the rename happened and checked inside the
+project — never from the server's events, git or a guess about a rename made elsewhere — with the regular files of a
+renamed folder. A file's history across them (`renames: true`) serves each point of an earlier path by S6 of that
+point's own path; the link stands for the companion having seen a regular file at the old path when it renamed it (it
+checked that itself, without following a symlink), and the symlinks of a renamed folder are noted as symlinks, whose
+server points are never served. `diff.sides` and `history.restore` take such a point only for the file it belongs to
+and inside its stretch of time, and a restore writes into the path asked for, through the write policy; nothing is
+restored to the old path. The answers asked without `renames` are as before but for one hint (`renamedFrom`). The
+companion knows no edition: what a page asks for is the page's. A link goes with its copy "Before rename" and with a
+purge, and the journal never names it.
+
 **Purge** removes exactly three folders: the server's history folder of the project (`server-home/data/history/<16 hex
 characters>/`, a folder, not a symlink, whose `project-root` file holds exactly the project's canonical root), the
 server's index of the project (below) and `snapshots/<project id>/`. The page can only ask

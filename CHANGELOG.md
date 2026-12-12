@@ -8,6 +8,12 @@
   and `unlabel` do the same in any added project. Only the companion keeps them (`snapshots/<id>/marks.jsonl`); they
   go with the versions of their day and with a purge, and the pages hear `history.changed`. A previous version leaves
   the labels alone.
+- New: a file renamed or moved on the Projects page keeps its local history: the companion keeps where it went
+  (`snapshots/<id>/renames.jsonl`), and `history.file` with `renames: true` goes on with the versions of the old name,
+  which `diff.sides` and `history.restore` take for the file as it is named now; `history.project` with
+  `renames: true` names where such a file went and no longer lists it as deleted. Up to 32 renames back
+  (`welcome.limits.maxRenameHops`); a rename made outside the page is not followed. Asked without `renames`, the
+  answers are as before, with a hint `renamedFrom`. A previous version leaves the links alone.
 
 ## 0.1.2
 
