@@ -14,9 +14,10 @@ use super::files::{binary, read_bytes, too_large};
 use super::{Call, internal, invalid_field, params, text_hash, to_value};
 use crate::policy::delete::{DeletePolicy, trash_unavailable};
 use crate::policy::write::{
-    Existing, Kind, New, WriteRules, exists, read_only_refused, written_inside,
+    Existing, FolderScan, Kind, New, WriteRules, exists, read_only_refused, written_inside,
 };
-use crate::snapshots::{check_room, store::Before, store::JournalTurn};
+use crate::snapshots::check_room;
+use crate::snapshots::store::{BEFORE_RENAME, Before, JournalTurn, Rename};
 use crate::state::{ProjectCtx, lock};
 use crate::sys::MetadataExt as _;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -718,13 +719,13 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     admit(call, project)?;
     let now = sup.clock.now_ms();
     match from.kind {
-        Kind::File => record_file(call, project, &from.rel, &from.abs, "Before rename", now)?,
+        Kind::File => record_file(call, project, &from.rel, &from.abs, BEFORE_RENAME, now)?,
         Kind::Folder => {
             sup.snapshots
                 .record(
                     &project.id,
                     &from.rel,
-                    "Before rename",
+                    BEFORE_RENAME,
                     "file.rename",
                     &Before::Folder,
                     now,
@@ -742,6 +743,9 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     if !written_inside(&project.root, &to.abs, from.kind) {
         return Err(written_outside(call));
     }
+    if from.rel != to.rel {
+        keep_rename(call, project, &from, &to, scan.as_ref(), now);
+    }
     sup.sessions.forget(&project.id, &from.rel);
     sup.encodings.forget_under(from.abs.as_path());
     let protected = to
@@ -751,6 +755,48 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let files = scan.as_ref().map_or(1, |s| s.files.len());
     detail(call, files, protected.as_deref());
     to_value(&Written { protected })
+}
+
+/// Keeps the link of a rename that happened, with the time of its copy "Before rename" (its anchor): the history of
+/// `to` goes on with the points of `from`. A link that cannot be kept leaves the rename done and the page told so —
+/// the history just does not go on across it.
+fn keep_rename(
+    call: &Call,
+    project: &ProjectCtx,
+    from: &Existing,
+    to: &New,
+    scan: Option<&FolderScan>,
+    now: u64,
+) {
+    let inside = |rel: &String| {
+        rel.strip_prefix(&from.rel)
+            .and_then(|r| r.strip_prefix('/'))
+            .map(str::to_owned)
+    };
+    let (kind, files, symlinks) = match scan {
+        Some(scan) => (
+            "folder",
+            scan.regular.iter().filter_map(inside).collect(),
+            scan.symlinks.iter().filter_map(inside).collect(),
+        ),
+        None => ("file", Vec::new(), Vec::new()),
+    };
+    let link = Rename {
+        time_ms: now,
+        from: from.rel.clone(),
+        to: to.rel.clone(),
+        kind: kind.to_owned(),
+        method: call.rule.name.to_owned(),
+        files,
+    };
+    if call
+        .sup
+        .history
+        .renamed(&call.sup, &project.id, &link, &symlinks)
+        .is_err()
+    {
+        tracing::warn!("file.rename: the rename could not be kept in the history");
+    }
 }
 
 /// `file.delete`: to the Trash through the deletion policy, or nothing (`trash-unavailable`).

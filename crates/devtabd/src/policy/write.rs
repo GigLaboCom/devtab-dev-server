@@ -73,6 +73,10 @@ pub struct New {
 pub struct FolderScan {
     /// Every file (and symlink) inside, relative to the root.
     pub files: Vec<String>,
+    /// Of them, the regular files (by `lstat`).
+    pub regular: Vec<String>,
+    /// Of them, the symlinks.
+    pub symlinks: Vec<String>,
     /// The first rule that marks one of them.
     pub protected: Option<String>,
 }
@@ -295,6 +299,11 @@ impl WriteRules<'_> {
                     }
                     if scan.protected.is_none() {
                         scan.protected = self.marked(&child_rel);
+                    }
+                    if kind.is_file() {
+                        scan.regular.push(child_rel.clone());
+                    } else if kind.is_symlink() {
+                        scan.symlinks.push(child_rel.clone());
                     }
                     scan.files.push(child_rel);
                 }

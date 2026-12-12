@@ -4494,6 +4494,136 @@ mod history {
         assert!(lines.iter().all(|l| !l.contains("secret")), "{lines:?}");
         assert!(h.journal_has_detail(&json!({"kind": "user"})));
     }
+
+    /// The links of the renames the page made in the project, as (from, to, kind).
+    fn links(h: &Harness) -> Vec<(String, String, String)> {
+        h.sup
+            .snapshots
+            .renames(PROJECT)
+            .into_iter()
+            .map(|l| (l.from, l.to, l.kind))
+            .collect()
+    }
+
+    fn rename(h: &Harness, from: &str, to: &str) -> String {
+        h.code(
+            "file.rename",
+            json!({"project": PROJECT, "from": from, "to": to}),
+        )
+    }
+
+    #[test]
+    fn a_rename_that_failed_keeps_no_link() {
+        let h = Harness::mine("h-rename-refused");
+        let server = h.server.clone();
+        h.server.set_answer(move |c| match c {
+            Command::FsRename { .. } => Err(devtab_server_client::ServerError::Ide {
+                kind: "permissionDenied".into(),
+                message: "refused".into(),
+            }),
+            _ => server
+                .write_answer(c)
+                .unwrap_or_else(|| FakeServer::default_answer(c)),
+        });
+        assert_ne!(rename(&h, "src/app.txt", "lib/app.txt"), "ok");
+        assert!(h.root.join("src/app.txt").is_file());
+        // The copy before it was kept, as before; no link.
+        companion_point(&h, "src/app.txt", "Before rename");
+        assert!(links(&h).is_empty());
+        // A rename into itself writes nothing to follow either.
+        let h = Harness::mine("h-rename-itself");
+        assert_eq!(rename(&h, "src/app.txt", "src/app.txt"), "ok");
+        assert!(links(&h).is_empty());
+        // Nor one the write policy refuses before anything is done.
+        assert_eq!(rename(&h, "src/app.txt", ".env"), "secret-file");
+        assert_eq!(rename(&h, "src/app.txt", "link-out/x"), "outside-project");
+        assert!(links(&h).is_empty());
+    }
+
+    #[test]
+    fn a_rename_made_outside_is_not_followed() {
+        let h = Harness::mine("h-rename-outside");
+        // The file goes and another comes, as the server's events tell it: nothing links them.
+        std::fs::rename(h.root.join("src/app.txt"), h.root.join("src/moved.txt")).unwrap();
+        let paths = |rels: &[&str]| -> Vec<String> {
+            rels.iter()
+                .map(|r| h.root.join(r).to_string_lossy().into_owned())
+                .collect()
+        };
+        devtabd::api::events::on_server_event(
+            &h.sup,
+            Some(PROJECT),
+            &json!({"type": "fsChanged", "created": paths(&["src/moved.txt"]), "modified": [],
+                    "removed": paths(&["src/app.txt"])}),
+        );
+        h.sup.run_history_jobs();
+        assert!(links(&h).is_empty());
+        assert!(
+            !devtab_companion_api::layout::Layout::for_home(&h.home())
+                .snapshots()
+                .join(PROJECT)
+                .join("renames.jsonl")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn a_purge_removes_the_links() {
+        let h = Harness::mine("h-rename-purge");
+        let at = h.clock.now_ms();
+        assert_eq!(rename(&h, "src/app.txt", "lib/app.txt"), "ok");
+        assert_eq!(
+            links(&h),
+            [("src/app.txt".into(), "lib/app.txt".into(), "file".into())]
+        );
+        // The link has the time of its copy "Before rename" (its anchor); the known state is not told the old path
+        // was a regular file (the link says it, for the history across the rename only).
+        let link = &h.sup.snapshots.renames(PROJECT)[0];
+        assert_eq!(link.time_ms, at);
+        assert_eq!(link.method, "file.rename");
+        assert!(
+            h.sup
+                .snapshots
+                .points(PROJECT)
+                .iter()
+                .any(|p| p.path == "src/app.txt" && p.label == "Before rename" && p.time_ms == at)
+        );
+        assert_eq!(
+            h.sup.history.known(PROJECT).regular.get("src/app.txt"),
+            None
+        );
+        // Removed and added again: the same id, the links with it.
+        let removed = h.admin_no_tty(
+            AdminRequest::Remove {
+                project: PROJECT.into(),
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&removed), "ok", "{removed:?}");
+        let added = h.admin_no_tty(
+            AdminRequest::Add {
+                path: h.root.to_string_lossy().into_owned(),
+                write: false,
+                tty: false,
+            },
+            Some(&h.root),
+        );
+        assert_eq!(h.admin_code(&added), "ok", "{added:?}");
+        assert_eq!(links(&h).len(), 1);
+        // A purge takes them with the copies.
+        let purged = h.admin_no_tty(
+            AdminRequest::HistoryPurge {
+                project: PROJECT.into(),
+                yes: true,
+                tty: false,
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&purged), "ok", "{purged:?}");
+        assert!(links(&h).is_empty());
+        // The journal names the rename's method and count, never a path.
+        assert!(h.journal().iter().all(|l| !l.contains("lib/app.txt")));
+    }
 }
 
 /// The pause of writing (§3, §9.1): one row per write method — `paused` while paused, nothing reaches the server or

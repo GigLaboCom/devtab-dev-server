@@ -124,6 +124,18 @@ pub trait HistorySource: Send + Sync {
     fn retain(&self, sup: &Supervisor, project: &str, keep: retention::Keep) -> store::Retained;
     /// Removes the project's own history.
     fn purge(&self, sup: &Supervisor, project: &str) -> io::Result<()>;
+    /// The page renamed or moved `rename.from` to `rename.to` (`file.rename`, done): keep the link — which also says
+    /// that the companion saw the old paths as regular files then (`rename.files` under a folder) — and note a folder's
+    /// symlinks (`symlinks`, relative to the folder) as symlinks for S6.
+    fn renamed(
+        &self,
+        sup: &Supervisor,
+        project: &str,
+        rename: &store::Rename,
+        symlinks: &[String],
+    ) -> io::Result<()>;
+    /// The project's links, in the order they were kept.
+    fn renames(&self, sup: &Supervisor, project: &str) -> Vec<store::Rename>;
 }
 
 /// The companion's snapshots: the store of `Supervisor::snapshots` and the known state of each project.
@@ -188,6 +200,30 @@ impl HistorySource for CompanionSnapshots {
         let result = sup.snapshots.remove_project(project);
         self.known.forget(project);
         result
+    }
+
+    fn renamed(
+        &self,
+        sup: &Supervisor,
+        project: &str,
+        rename: &store::Rename,
+        symlinks: &[String],
+    ) -> io::Result<()> {
+        // The companion itself has just seen these paths as they were, without following a symlink. That the old
+        // paths were regular files is the link's to say (S6 of the history across it): noted in the known state, it
+        // would serve more of an old path in the answers that do not ask for the renames.
+        if !symlinks.is_empty() {
+            self.known.update(project, |k| {
+                for l in symlinks {
+                    k.saw_other(&format!("{}/{l}", rename.from));
+                }
+            })?;
+        }
+        sup.snapshots.record_rename(project, rename)
+    }
+
+    fn renames(&self, sup: &Supervisor, project: &str) -> Vec<store::Rename> {
+        sup.snapshots.renames(project)
     }
 }
 

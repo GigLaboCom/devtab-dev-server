@@ -7,7 +7,9 @@
 //! server's limits record theirs (`super::baseline`, `super::reconcile`, `super::topup`). Retention rewrites the
 //! index and removes the contents no point refers to any more (`super::retention`); a purge removes the project's
 //! folder (`super::purge`). `snapshots/<project id>/marks.jsonl` holds the project's marks ([`super::marks`]), under
-//! the same lock as the points.
+//! the same lock as the points. `snapshots/<project id>/renames.jsonl` holds the links of the renames the page made
+//! ([`super::renames`]), one line each, appended under the same lock; a link goes with its anchor, the copy "Before
+//! rename" ([`Store::retain_renames`]).
 //!
 //! A session is the supervisor's, never the page's: a file's session ends after `limits.editSessionMs` without a
 //! write to it. One copy is taken when a session starts, and another whenever the file on disk is no longer what the
@@ -16,12 +18,24 @@
 
 use super::blob;
 use super::marks::{self, MarkError, MarkLine, StoredMark};
+pub use super::renames::Rename;
 use crate::dirs::{ensure_private_dir, open_private_append};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+
+/// The label of the copy taken before a rename from the page: the anchor of the rename's link.
+pub const BEFORE_RENAME: &str = "Before rename";
+/// The file of a project's links of renames, in its folder of the store.
+const RENAMES: &str = "renames.jsonl";
+
+/// A project's links as last read, with the size and time of the file they were read from.
+struct ReadRenames {
+    stamp: (u64, Option<std::time::SystemTime>),
+    links: Vec<Rename>,
+}
 
 /// What was at the path before a write.
 pub enum Before<'a> {
@@ -110,6 +124,9 @@ pub struct Store {
     /// retention of each removes them even when it removes no record (what a crash between writing the index and
     /// removing the contents left).
     swept: Mutex<std::collections::HashSet<String>>,
+    /// The links of each project as last read: every `history.file` reads them, and they are read again only when
+    /// the file changed (its size or time, or a write of this process).
+    renames_read: Mutex<HashMap<String, ReadRenames>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -148,6 +165,7 @@ impl Store {
             used: Mutex::new(None),
             write: Mutex::new(()),
             swept: Mutex::new(std::collections::HashSet::new()),
+            renames_read: Mutex::new(HashMap::new()),
         }
     }
 
@@ -483,11 +501,90 @@ impl Store {
         Ok(Some(changed))
     }
 
+    /// Appends the link of a rename the page made. A project keeps at most [`super::renames::MAX_RENAMES`] links:
+    /// above it, the file is written anew with the newest ones and this one (a new temporary file renamed over it).
+    pub fn record_rename(&self, project: &str, rename: &Rename) -> io::Result<()> {
+        let dir = self.project_dir(project)?;
+        let _guard = lock(&self.write);
+        let used = self.used_bytes();
+        ensure_private_dir(&self.root)?;
+        ensure_private_dir(&dir)?;
+        let path = dir.join(RENAMES);
+        let text = read_or_empty(&path)?;
+        let line = serde_json::to_vec(rename).map_err(io::Error::other)?;
+        let lines = object_lines(&text);
+        let max = super::renames::MAX_RENAMES;
+        if lines.len() >= max {
+            let mut kept = Vec::with_capacity(text.len());
+            for l in &lines[lines.len() + 1 - max..] {
+                kept.extend_from_slice(l);
+                kept.push(b'\n');
+            }
+            kept.extend_from_slice(&line);
+            kept.push(b'\n');
+            crate::dirs::write_private(&path, &kept)?;
+            self.forget_renames(project);
+            *lock(&self.used) = None;
+            return Ok(());
+        }
+        let mut bytes = Vec::with_capacity(line.len() + 2);
+        // A line cut short by a crash ends here, so that the new one stands on a line of its own.
+        if text.last().is_some_and(|b| *b != b'\n') {
+            bytes.push(b'\n');
+        }
+        bytes.extend_from_slice(&line);
+        bytes.push(b'\n');
+        let mut file = open_private_append(&path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        self.forget_renames(project);
+        *lock(&self.used) = Some(used + bytes.len() as u64);
+        Ok(())
+    }
+
+    /// The links of the renames the page made in a project, in the order they were kept; a line that is not one is
+    /// left out. Read again only when the file changed since the last read.
+    pub fn renames(&self, project: &str) -> Vec<Rename> {
+        let Ok(dir) = self.project_dir(project) else {
+            return Vec::new();
+        };
+        let path = dir.join(RENAMES);
+        let mut read = lock(&self.renames_read);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            read.remove(project);
+            return Vec::new();
+        };
+        let stamp = (meta.len(), meta.modified().ok());
+        if let Some(r) = read.get(project)
+            && r.stamp == stamp
+        {
+            return r.links.clone();
+        }
+        let links: Vec<Rename> = object_lines(&std::fs::read(&path).unwrap_or_default())
+            .into_iter()
+            .filter_map(|l| serde_json::from_slice(l).ok())
+            .collect();
+        read.insert(
+            project.to_owned(),
+            ReadRenames {
+                stamp,
+                links: links.clone(),
+            },
+        );
+        links
+    }
+
+    /// Forgets the links read of a project: its file changed.
+    fn forget_renames(&self, project: &str) {
+        lock(&self.renames_read).remove(project);
+    }
+
     /// Removes the project's folder: its points, contents and known state. Only the folder named by the project's
     /// id directly in the store is removed, and only when it is a folder (not a symlink).
     pub fn remove_project(&self, project: &str) -> io::Result<()> {
         let dir = self.project_dir(project)?;
         let _guard = lock(&self.write);
+        self.forget_renames(project);
         let result = match std::fs::symlink_metadata(&dir) {
             Ok(m) if m.file_type().is_dir() => std::fs::remove_dir_all(&dir),
             Ok(_) => Err(io::Error::new(
@@ -514,6 +611,19 @@ fn read_or_empty(path: &Path) -> io::Result<Vec<u8>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e),
     }
+}
+
+/// The lines of a file that are JSON objects, in order; a line cut short by a crash is left out.
+fn object_lines(text: &[u8]) -> Vec<&[u8]> {
+    text.split(|b| *b == b'\n')
+        .filter(|l| {
+            !l.is_empty()
+                && matches!(
+                    serde_json::from_slice::<serde_json::Value>(l),
+                    Ok(serde_json::Value::Object(_))
+                )
+        })
+        .collect()
 }
 
 /// Writes the marks' file anew with these lines, each as it is (a new temporary file renamed over it).
@@ -710,6 +820,147 @@ mod tests {
         assert!(!blob::path_of(&blobs, &later).exists());
         assert!(blob::path_of(&blobs, &kept).exists());
         assert_eq!(store.points(P).len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn link(from: &str, to: &str, time_ms: u64) -> Rename {
+        Rename {
+            time_ms,
+            from: from.into(),
+            to: to.into(),
+            kind: "file".into(),
+            method: "file.rename".into(),
+            files: Vec::new(),
+        }
+    }
+
+    fn temp_store(label: &str) -> (PathBuf, Store) {
+        let dir =
+            std::env::temp_dir().join(format!("devtabd-links-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("snapshots"));
+        (dir, store)
+    }
+
+    #[test]
+    fn links_are_kept_privately_in_order_and_a_broken_line_is_skipped() {
+        let (dir, store) = temp_store("kept");
+        assert!(store.renames(P).is_empty());
+        let file = dir.join("snapshots").join(P).join(RENAMES);
+        let first = link("src/old.txt", "lib/new.txt", 1_765_540_800_123);
+        store.record_rename(P, &first).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "{\"timeMs\":1765540800123,\"from\":\"src/old.txt\",\"to\":\"lib/new.txt\",\"kind\":\"file\",\"method\":\"file.rename\"}\n"
+        );
+        let folder = Rename {
+            kind: "folder".into(),
+            files: vec!["button.ts".into(), "deep/menu.ts".into()],
+            ..link("src/widgets", "src/parts", 1_765_540_900_456)
+        };
+        // A line cut short by a crash: skipped when read; the next link stands on a line of its own.
+        let mut text = std::fs::read(&file).unwrap();
+        text.extend_from_slice(b"{\"timeMs\":12,\"fr");
+        std::fs::write(&file, &text).unwrap();
+        store.record_rename(P, &folder).unwrap();
+        // A newer version's field is read past.
+        let mut text = std::fs::read(&file).unwrap();
+        text.extend_from_slice(
+            b"{\"timeMs\":7,\"from\":\"a\",\"to\":\"b\",\"kind\":\"file\",\"method\":\"file.rename\",\"note\":1}\n",
+        );
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(
+            store.renames(P),
+            [first.clone(), folder.clone(), link("a", "b", 7)]
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("\"files\":[\"button.ts\",\"deep/menu.ts\"]")
+        );
+        let mode = |p: &Path| crate::sys::privacy_mode(p, &std::fs::metadata(p).unwrap());
+        assert_eq!(mode(&dir.join("snapshots").join(P)), 0o700);
+        assert_eq!(mode(&file), 0o600);
+        assert!(store.record_rename("../x", &first).is_err());
+        assert!(store.renames("../x").is_empty());
+        // A purge takes them with the project's folder.
+        store.remove_project(P).unwrap();
+        assert!(store.renames(P).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_cap_keeps_the_newest_links() {
+        let (dir, store) = temp_store("cap");
+        let max = super::super::renames::MAX_RENAMES;
+        store.record_rename(P, &link("a0", "b0", 0)).unwrap();
+        let file = dir.join("snapshots").join(P).join(RENAMES);
+        let mut text = String::new();
+        for i in 0..max {
+            text.push_str(&serde_json::to_string(&link(&format!("a{i}"), "b", i as u64)).unwrap());
+            text.push('\n');
+        }
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(store.renames(P).len(), max);
+        // One more: the oldest goes, the file holds the newest ones and the new link.
+        store.record_rename(P, &link("new", "b", 99_999)).unwrap();
+        let links = store.renames(P);
+        assert_eq!(links.len(), max);
+        assert_eq!(links[0].from, "a1");
+        assert_eq!(links[max - 2].from, format!("a{}", max - 1));
+        assert_eq!(links[max - 1].from, "new");
+        assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), max);
+        let mode = |p: &Path| crate::sys::privacy_mode(p, &std::fs::metadata(p).unwrap());
+        assert_eq!(mode(&file), 0o600);
+        // Below the cap a link is appended.
+        store.record_rename(P, &link("next", "b", 100_000)).unwrap();
+        assert_eq!(store.renames(P).len(), max);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_points_index_keeps_the_format_the_previous_version_reads() {
+        let (dir, store) = temp_store("format");
+        store
+            .record(
+                P,
+                "src/old.txt",
+                BEFORE_RENAME,
+                "file.rename",
+                &Before::Bytes(b"old\n"),
+                5,
+            )
+            .unwrap();
+        store
+            .record(P, "src/w", BEFORE_RENAME, "file.rename", &Before::Folder, 6)
+            .unwrap();
+        store
+            .record_rename(P, &link("src/old.txt", "lib/new.txt", 5))
+            .unwrap();
+        let index =
+            std::fs::read_to_string(dir.join("snapshots").join(P).join("points.jsonl")).unwrap();
+        let keys: Vec<Vec<String>> = index
+            .lines()
+            .map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).unwrap();
+                v.as_object().unwrap().keys().cloned().collect()
+            })
+            .collect();
+        let mut previous = [
+            "point", "timeMs", "path", "label", "method", "kind", "sha256", "size",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        previous.sort_unstable();
+        for mut k in keys {
+            k.sort_unstable();
+            assert_eq!(k, previous);
+        }
+        // The links are not points, and the points are not links.
+        let points = store.points(P);
+        assert_eq!(points.len(), 2);
+        assert!(points.iter().all(|p| p.label == BEFORE_RENAME));
+        assert_eq!(store.renames(P).len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
