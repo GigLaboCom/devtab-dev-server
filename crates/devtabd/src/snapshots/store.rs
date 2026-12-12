@@ -249,6 +249,20 @@ impl Store {
         Ok(point)
     }
 
+    /// The time of a new group of the project's points: `now_ms`, or one millisecond after the latest group's when that
+    /// is not earlier — so that no two groups of a project share a time, and a group's key (`group`, `time_ms`) is one.
+    /// Every copy of the action is then kept with this time ([`Store::record_in`]); the actions that keep a group hold
+    /// the project's one write at a time throughout, so no other group comes in between.
+    pub fn begin_group(&self, project: &str, now_ms: u64) -> u64 {
+        let _guard = lock(&self.write);
+        self.points(project)
+            .iter()
+            .filter(|p| p.group.is_some())
+            .map(|p| p.time_ms)
+            .max()
+            .map_or(now_ms, |last| now_ms.max(last.saturating_add(1)))
+    }
+
     /// Every point of a project, oldest first.
     pub fn points(&self, project: &str) -> Vec<Point> {
         let Ok(dir) = self.project_dir(project) else {
@@ -1056,6 +1070,89 @@ mod tests {
         // A project without links: nothing to do, no file made.
         assert_eq!(store.retain_renames("p_k2m4n6p7q2").unwrap(), 0);
         assert!(!dir.join("snapshots").join("p_k2m4n6p7q2").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_group_s_points_share_one_time_while_the_clock_moves() {
+        use crate::clock::{Clock as _, ManualClock};
+        let (dir, store) = temp_store("group-time");
+        let clock = ManualClock::at(5_000);
+        let time = store.begin_group(P, clock.now_ms());
+        assert_eq!(time, 5_000);
+        // The clock moves while the copies of one action are kept: every copy has the group's time.
+        for (path, text) in [("a.txt", "a\n"), ("b.txt", "b\n"), ("c.bin", "")] {
+            clock.advance(7);
+            let before = if text.is_empty() {
+                Before::NotKept { size: 20 }
+            } else {
+                Before::Bytes(text.as_bytes())
+            };
+            store
+                .record_in(
+                    P,
+                    path,
+                    "Before delete",
+                    "file.delete",
+                    &before,
+                    time,
+                    Some("Before deleting the folder src"),
+                )
+                .unwrap();
+        }
+        let points = store.points(P);
+        assert_eq!(points.len(), 3);
+        assert!(
+            points.iter().all(|p| p.time_ms == 5_000
+                && p.group.as_deref() == Some("Before deleting the folder src")),
+            "{points:?}"
+        );
+        assert_eq!(clock.now_ms(), 5_021);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_group_never_shares_the_time_of_an_older_one() {
+        let (dir, store) = temp_store("group-key");
+        let group = |time: u64| {
+            store
+                .record_in(
+                    P,
+                    "a.txt",
+                    "Before rollback",
+                    "git.rollback",
+                    &Before::Nothing,
+                    time,
+                    Some("Before discarding changes"),
+                )
+                .unwrap();
+        };
+        // The clock stands at 1000: each new group takes the next millisecond.
+        let mut times = Vec::new();
+        for _ in 0..3 {
+            let t = store.begin_group(P, 1_000);
+            group(t);
+            times.push(t);
+        }
+        assert_eq!(times, [1_000, 1_001, 1_002]);
+        // The clock ahead: its time.
+        assert_eq!(store.begin_group(P, 9_000), 9_000);
+        // A point without a group after the last group does not count: the clock's time, or the next millisecond
+        // after the last group's.
+        store
+            .record(
+                P,
+                "b.txt",
+                "Before save",
+                "file.save",
+                &Before::Nothing,
+                1_500,
+            )
+            .unwrap();
+        assert_eq!(store.begin_group(P, 1_500), 1_500);
+        assert_eq!(store.begin_group(P, 1_001), 1_003);
+        // Another project's groups are its own.
+        assert_eq!(store.begin_group("p_k2m4n6p7q2", 1_000), 1_000);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

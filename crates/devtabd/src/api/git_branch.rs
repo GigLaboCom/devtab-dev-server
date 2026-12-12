@@ -216,8 +216,9 @@ fn aside(
 
 /// A "before" copy, as a point of `group`, of every file of the project among `in_the_way` (paths of the
 /// repository): its bytes, or "nothing was there" for a file deleted on disk. A secret by its name gets no copy
-/// (the local history never holds one), so `force` keeps the stash for it. The time of the points (`None` when
-/// none of the files is the project's) and whether every copy kept its file's content.
+/// (the local history never holds one), so `force` keeps the stash for it. The time of the points — the group's own
+/// (`Store::begin_group`); `None` when none of the files is the project's — and whether every copy kept its file's
+/// content.
 fn keep_before(
     call: &Call,
     project: &ProjectCtx,
@@ -226,7 +227,7 @@ fn keep_before(
     group: &str,
 ) -> Result<(Option<u64>, bool), ErrorBody> {
     let sup = &call.sup;
-    let now = sup.clock.now_ms();
+    let now = sup.snapshots.begin_group(&project.id, sup.clock.now_ms());
     let secrets = sup.secret_names();
     let mut any = false;
     let mut all_kept = true;
