@@ -45,6 +45,10 @@ pub struct Limits {
     pub max_marks: u64,
     /// Longest name of a label, in characters after the spaces around it are trimmed (`invalid-params` above it).
     pub max_mark_name_chars: u64,
+    /// Most renames and moves the page made that a file's history is followed back across (`history.file` with
+    /// `renames: true`; older ones are not served). A companion that announces it serves `renames` in the history's
+    /// feeds.
+    pub max_rename_hops: u64,
     /// Most paths in one `files.changed` event (`more` above it).
     pub max_changed_paths: u64,
     /// Most browser connections open at once, for the whole supervisor.
@@ -228,6 +232,7 @@ impl Default for Limits {
             max_history_page: 500,
             max_marks: 1000,
             max_mark_name_chars: 100,
+            max_rename_hops: 32,
             max_changed_paths: 500,
             max_browser_connections: 4,
             reads_per_second: 50,
@@ -366,5 +371,24 @@ mod tests {
         let announced = serde_json::to_value(Limits::default().announced()).unwrap();
         assert_eq!(announced["maxMarks"], 1000);
         assert_eq!(announced["maxMarkNameChars"], 100);
+    }
+
+    #[test]
+    fn welcome_announces_how_many_renames_a_file_s_history_follows() {
+        // A page knows that a companion understands `renames` by `maxRenameHops` in `welcome.limits`.
+        let announced = serde_json::to_value(Limits::default().announced()).unwrap();
+        assert_eq!(announced["maxRenameHops"], 32);
+        // `history.file` takes it; an unknown field is still refused.
+        let file: crate::methods::HistoryFileParams = serde_json::from_value(
+            serde_json::json!({"project": "p_abcdefgh23", "path": "lib/new.txt", "renames": true}),
+        )
+        .unwrap();
+        assert_eq!(file.renames, Some(true));
+        assert!(
+            serde_json::from_value::<crate::methods::HistoryFileParams>(
+                serde_json::json!({"project": "p_abcdefgh23", "path": "a", "follow": true})
+            )
+            .is_err()
+        );
     }
 }

@@ -1603,6 +1603,12 @@ pub struct HistoryPoint {
     /// commits'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// With `renames: true`: the path the point was taken under, when it is not the file's path now — a point from
+    /// before a rename or move the page made (`renames`). Absent for a point of the path asked for. `history.content`
+    /// reads it; `diff.sides` compares it with the file now and `history.restore` writes it into the file now — both
+    /// with the path asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<RelPath>,
 }
 
 /// `history.file`.
@@ -1617,6 +1623,48 @@ pub struct HistoryFile {
     /// first, each with the file's state then; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<Vec<FileMark>>,
+    /// With `renames: true`: where the history crosses a rename or move the page made through the companion
+    /// (`file.rename`), newest first: the points at or after `timeMs` are of `to`, those at or before it of `from`
+    /// (their `oldPath`); empty when there is none. Absent without `renames: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renames: Option<Vec<RenameJunction>>,
+    /// With `renames: true`: the path's earlier points went with a file the page renamed or moved away from it (`to`,
+    /// at `timeMs`): they are in that file's history, not in this one. Absent when that did not happen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_away: Option<RenamedAway>,
+    /// Whatever was asked: the newest rename or move the page made that brought the file to this path — its earlier
+    /// points are served with `renames: true`. Absent when the path was not renamed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_from: Option<RenameJunction>,
+}
+
+/// Where a file's history crosses a rename or move the page made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameJunction {
+    pub time_ms: u64,
+    pub from: RelPath,
+    pub to: RelPath,
+    /// Set when the file moved with its folder: the folder's paths before and after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderRename>,
+}
+
+/// A folder's paths before and after a rename or move the page made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FolderRename {
+    pub from: RelPath,
+    pub to: RelPath,
+}
+
+/// A path whose earlier points went with a file the page renamed or moved away from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenamedAway {
+    pub time_ms: u64,
+    pub from: RelPath,
+    pub to: RelPath,
 }
 
 /// `history.file` parameters. A field added later is optional, as `marks` is.
@@ -1629,6 +1677,11 @@ pub struct HistoryFileParams {
     /// Offered by a companion that announces `limits.maxMarks`.
     #[serde(default)]
     pub marks: Option<bool>,
+    /// Also the file's points from before the renames and moves the page made (`oldPath`), with where the history
+    /// crosses each (`renames`, `renamedAway`). Offered by a companion that announces `limits.maxRenameHops`. Absent
+    /// or false: the points of the path asked for, as before.
+    #[serde(default)]
+    pub renames: Option<bool>,
 }
 
 /// A mark in a file's history: the mark and the file's state at its time.

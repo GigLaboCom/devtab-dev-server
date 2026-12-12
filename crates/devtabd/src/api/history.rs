@@ -22,14 +22,15 @@ use crate::changes::{Caller, ChangeError, Ctx};
 use crate::policy::paths::{self, RelPath, Resolved, not_found};
 use crate::snapshots::known::Known;
 use crate::snapshots::marks::{self as store_marks, mark_of};
+use crate::snapshots::renames::{self, Segment};
 use crate::snapshots::store;
 use crate::state::Supervisor;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::events::HistoryChanged;
 use devtab_companion_api::methods::{
-    Empty, FileMark, Gap, HistoryContent, HistoryFile, HistoryFileParams, HistoryPoint,
-    HistoryProject, HistoryProjectParams, Mark, MarkKind, MarkState, PointParams, PointSource,
-    ProjectParams, ProjectPoint, RestoreParams, Restored,
+    Empty, FileMark, FolderRename, Gap, HistoryContent, HistoryFile, HistoryFileParams,
+    HistoryPoint, HistoryProject, HistoryProjectParams, Mark, MarkKind, MarkState, PointParams,
+    PointSource, ProjectParams, ProjectPoint, RenameJunction, RenamedAway, RestoreParams, Restored,
 };
 use devtab_server_client::commands::{AbsPath, Rev};
 use devtab_server_client::types::{Commit, DirectoryHistory, HistoryEntry};
@@ -219,13 +220,18 @@ pub fn path_now_or_moved(root: &std::path::Path, rel: &RelPath) -> Result<PathNo
 }
 
 /// The server points of a gone path that S6 allows: those up to shortly after the companion last saw a regular
-/// file there, and those with the same content as one of them; none after it saw a symlink there.
+/// file there — `renamed`: when a rename from the page took a file away from it, which it checked first — and those
+/// with the same content as one of them; none after it saw a symlink there.
 fn gone_server_points<'a>(
     known: &Known,
     rel: &str,
+    renamed: Option<u64>,
     entries: impl Iterator<Item = &'a HistoryEntry> + Clone,
 ) -> Vec<&'a HistoryEntry> {
-    let Some(until) = known.deleted_served_until(rel) else {
+    let by_rename = renamed
+        .filter(|_| !known.tainted.contains(rel))
+        .map(|t| t.saturating_add(crate::snapshots::known::SEEN_SLACK_MS));
+    let Some(until) = known.deleted_served_until(rel).max(by_rename) else {
         return Vec::new();
     };
     let ids: BTreeSet<&str> = entries
@@ -305,7 +311,7 @@ pub fn point_content(call: &Call, point: &Point) -> Result<(Content, PathNow), E
                 PathNow::File(_) => of_path,
                 PathNow::Gone(_) => {
                     let known = call.sup.history.known(&project.id);
-                    gone_server_points(&known, &point.rel, of_path.into_iter())
+                    gone_server_points(&known, &point.rel, None, of_path.into_iter())
                 }
             };
             if !allowed.iter().any(|e| {
@@ -379,40 +385,65 @@ fn copy_point(p: &store::Point) -> HistoryPoint {
         time_ms: p.time_ms,
         content: keeps_text(&Held::Copy(p)),
         group: p.group.clone(),
+        old_path: None,
     }
 }
 
-pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
-    let p: HistoryFileParams = params(raw)?;
-    let project = call.project()?;
-    let rel = paths::parse(&p.path, &call.sup.limits)?;
-    let now = path_now(&project.root, &rel)?;
-    let resolved = now.resolved();
+/// One path of a file's feed: where it stands now, the window of time of its points that are the file's (all of them
+/// when `None`), whether it is an earlier path of the file (`oldPath`), and when a rename from the page last took a
+/// file away from it (the companion saw a regular file there then, for S6).
+struct Stretch<'a> {
+    rel: &'a str,
+    at: &'a PathNow,
+    window: Option<&'a Segment>,
+    earlier: bool,
+    renamed: Option<u64>,
+}
+
+/// The points of a file's feed so far, with what each but a commit says about the file (for its state at a mark).
+#[derive(Default)]
+struct Feed {
+    points: Vec<HistoryPoint>,
+    meaning: HashMap<String, (bool, Holds)>,
+}
+
+/// Adds the points of one path to the feed: the server's (as S6 allows), the companion's copies and the commits that
+/// changed it, those in the window only; newest first, after the points already in the feed.
+fn add_stretch(
+    call: &Call,
+    project: &crate::state::ProjectCtx,
+    copies: &[store::Point],
+    s: &Stretch,
+    feed: &mut Feed,
+) -> Result<(), ErrorBody> {
+    let resolved = s.at.resolved();
+    let in_window = |t: u64| s.window.is_none_or(|w| w.holds(t));
+    let old_path = s.earlier.then(|| s.rel.to_owned());
     let entries: Vec<HistoryEntry> = call.invoke_as(&Command::HistoryList {
         path: resolved.abs.clone(),
     })?;
     let of_path = entries
         .iter()
         .filter(|e| snapshot(e) && paths::same_server_path(&e.path, resolved.abs.as_path()));
-    let served: Vec<&HistoryEntry> = match &now {
+    let served: Vec<&HistoryEntry> = match s.at {
         PathNow::File(_) => of_path.collect(),
         PathNow::Gone(_) => {
             let known = call.sup.history.known(&project.id);
-            gone_server_points(&known, &resolved.canonical_rel, of_path)
+            gone_server_points(&known, s.rel, s.renamed, of_path)
         }
     };
-    // What each point but a commit says about the file, for its state at a mark (for one point, the last copy's).
-    let mut meaning: HashMap<String, (bool, Holds)> = HashMap::new();
     let mut points: Vec<HistoryPoint> = served
         .into_iter()
+        .filter(|e| in_window(ms(e.timestamp_ms)))
         .map(|e| {
             let point = Point {
                 source: PointSource::Server,
                 id: e.id.clone(),
                 time_ms: ms(e.timestamp_ms),
-                rel: resolved.canonical_rel.clone(),
+                rel: s.rel.to_owned(),
             };
-            meaning.insert(point.encode(), (true, Holds::of_server(e)));
+            feed.meaning
+                .insert(point.encode(), (true, Holds::of_server(e)));
             HistoryPoint {
                 point: point.encode(),
                 label: e.label.clone(),
@@ -421,18 +452,21 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 time_ms: point.time_ms,
                 content: keeps_text(&Held::Server(e)),
                 group: None,
+                old_path: old_path.clone(),
             }
         })
         .collect();
     points.extend(
-        call.sup
-            .history
-            .points(&call.sup, &project.id)
+        copies
             .iter()
-            .filter(|c| c.path == resolved.canonical_rel && c.kind != "folder")
+            .filter(|c| c.path == s.rel && c.kind != "folder" && in_window(c.time_ms))
             .map(|c| {
-                let h = copy_point(c);
-                meaning.insert(h.point.clone(), (after_a_change(c), Holds::of_copy(c)));
+                let h = HistoryPoint {
+                    old_path: old_path.clone(),
+                    ..copy_point(c)
+                };
+                feed.meaning
+                    .insert(h.point.clone(), (after_a_change(c), Holds::of_copy(c)));
                 h
             }),
     );
@@ -448,8 +482,11 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             source: PointSource::Commit,
             id: c.id.to_ascii_lowercase(),
             time_ms: ms(c.time_ms),
-            rel: resolved.canonical_rel.clone(),
+            rel: s.rel.to_owned(),
         };
+        if !in_window(point.time_ms) {
+            return None;
+        }
         let encoded = point.encode();
         if let Some(rank) = ranks.get(&point.id) {
             commit_rank.insert(encoded.clone(), *rank);
@@ -462,6 +499,7 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             time_ms: point.time_ms,
             content: commit_keeps_text(call, &project.abs_root, &resolved.abs, rev),
             group: None,
+            old_path: old_path.clone(),
         })
     }));
     // Newest first; within one millisecond the companion's copies, then the commits child before parent, then the
@@ -476,14 +514,97 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             })
     });
     points.dedup_by(|a, b| a.point == b.point);
+    feed.points.extend(points);
+    Ok(())
+}
+
+fn junction(j: &renames::Junction) -> RenameJunction {
+    RenameJunction {
+        time_ms: j.time_ms,
+        from: j.from.clone(),
+        to: j.to.clone(),
+        folder: j.folder.as_ref().map(|(from, to)| FolderRename {
+            from: from.clone(),
+            to: to.clone(),
+        }),
+    }
+}
+
+/// `history.file`: the points of the path. With `renames: true` the file's history goes on across the renames the
+/// page made — each earlier path's points in its stretch of time, with `oldPath` — and says where it crosses them;
+/// whatever was asked, the newest rename that brought the file to the path (`renamedFrom`).
+pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: HistoryFileParams = params(raw)?;
+    let project = call.project()?;
+    let rel = paths::parse(&p.path, &call.sup.limits)?;
+    let now = path_now(&project.root, &rel)?;
+    let asked = now.resolved().canonical_rel.clone();
+    let links = call.sup.history.renames(&call.sup, &project.id);
+    let chain = renames::chain(&links, &asked);
+    let follow = p.renames == Some(true);
+    let copies = call.sup.history.points(&call.sup, &project.id);
+    let mut feed = Feed::default();
+    if follow {
+        for (i, segment) in chain.segments.iter().enumerate() {
+            if i == 0 {
+                let s = Stretch {
+                    rel: &asked,
+                    at: &now,
+                    window: Some(segment),
+                    earlier: false,
+                    renamed: None,
+                };
+                add_stretch(call, project, &copies, &s, &mut feed)?;
+                continue;
+            }
+            // An earlier path: gone with its folder, or a file there now (one that came later has its own history,
+            // cut off by the window); a symlink or a folder there serves nothing (S6).
+            let Some(at) = paths::parse(&segment.path, &call.sup.limits)
+                .ok()
+                .and_then(|r| path_now_or_moved(&project.root, &r).ok())
+                .filter(|at| at.resolved().canonical_rel == segment.path)
+            else {
+                continue;
+            };
+            let s = Stretch {
+                rel: &segment.path,
+                at: &at,
+                window: Some(segment),
+                earlier: segment.path != asked,
+                renamed: renames::seen_regular(&links, &segment.path),
+            };
+            add_stretch(call, project, &copies, &s, &mut feed)?;
+        }
+    } else {
+        let s = Stretch {
+            rel: &asked,
+            at: &now,
+            window: None,
+            earlier: false,
+            renamed: None,
+        };
+        add_stretch(call, project, &copies, &s, &mut feed)?;
+    }
     let marks = (p.marks == Some(true)).then(|| {
         let marks = call.sup.snapshots.marks(&project.id);
-        feed_marks(&marks, &points, &meaning, matches!(now, PathNow::File(_)))
+        feed_marks(
+            &marks,
+            &feed.points,
+            &feed.meaning,
+            matches!(now, PathNow::File(_)),
+        )
     });
     to_value(&HistoryFile {
-        points,
+        points: feed.points,
         gaps: gaps(call, &project.id),
         marks,
+        renames: follow.then(|| chain.junctions.iter().map(junction).collect()),
+        renamed_away: chain.away.as_ref().filter(|_| follow).map(|a| RenamedAway {
+            time_ms: a.time_ms,
+            from: a.from.clone(),
+            to: a.to.clone(),
+        }),
+        renamed_from: chain.junctions.first().map(junction),
     })
 }
 
@@ -721,7 +842,7 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         let served: Vec<&HistoryEntry> = match stands(rel) {
             Some(true) => entries.clone(),
             Some(false) => {
-                let served = gone_server_points(&known, rel, entries.iter().copied());
+                let served = gone_server_points(&known, rel, None, entries.iter().copied());
                 if !served.is_empty() {
                     deleted.insert(rel.clone());
                 }
@@ -1174,6 +1295,7 @@ mod tests {
             time_ms,
             content: true,
             group: None,
+            old_path: None,
         };
         // A commit at 50 counts for showing a mark, not for the file's state; a copy before a write at 200.
         let feed = vec![

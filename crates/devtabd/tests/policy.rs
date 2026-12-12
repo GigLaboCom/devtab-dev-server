@@ -4567,6 +4567,333 @@ mod history {
         );
     }
 
+    /// A file with a history, renamed on the page: `src/app.txt` saved (a copy "Before save"), then renamed to
+    /// `lib/app.txt` a second later. The server holds a "Saved" of `src/app.txt` before the rename and its "Deleted"
+    /// after it, and an "External change" of `lib/app.txt` after it. The companion never saw `src/app.txt` in a batch
+    /// of events. The times of the save and of the rename.
+    fn renamed_on_the_page(h: &Harness) -> (u64, u64) {
+        let saved = h.clock.now_ms();
+        let renamed = saved + 1000;
+        let root = h.root.clone();
+        let entry = |id: char, rel: &str, t: u64, label: &str| json!({"id": id.to_string().repeat(64), "path": root.join(rel), "timestampMs": t, "label": label, "size": 5});
+        let old = vec![
+            entry('a', "src/app.txt", saved + 10, "Saved"),
+            entry('a', "src/app.txt", renamed + 50, "Deleted"),
+        ];
+        let new = vec![entry('b', "lib/app.txt", renamed + 100, "External change")];
+        let dir =
+            json!({"entries": [old[0], old[1], new[0]], "deleted": [root.join("src/app.txt")]});
+        with_answers(h, move |c| match c {
+            Command::HistoryList { path } if path.as_path().ends_with("src/app.txt") => {
+                Some(json!(old))
+            }
+            Command::HistoryList { path } if path.as_path().ends_with("lib/app.txt") => {
+                Some(json!(new))
+            }
+            Command::HistoryListDir { .. } => Some(dir.clone()),
+            Command::HistoryContent { id } if id.starts_with('a') => Some(json!("saved before\n")),
+            Command::HistoryContent { .. } => Some(json!("mine\n")),
+            _ => None,
+        });
+        let base = hash(h, "src/app.txt");
+        assert_eq!(
+            h.code(
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": base, "text": "mine\n"}),
+            ),
+            "ok"
+        );
+        h.clock.advance(1000);
+        assert_eq!(rename(h, "src/app.txt", "lib/app.txt"), "ok");
+        (saved, renamed)
+    }
+
+    /// (label, source, oldPath) of each point of an answer of `history.file`.
+    fn rows(file: &Value) -> Vec<(String, String, Option<String>)> {
+        file["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["label"].as_str().unwrap().to_owned(),
+                    p["source"].as_str().unwrap().to_owned(),
+                    p.get("oldPath").map(|o| o.as_str().unwrap().to_owned()),
+                )
+            })
+            .collect()
+    }
+
+    fn row(label: &str, source: &str, old: Option<&str>) -> (String, String, Option<String>) {
+        (label.into(), source.into(), old.map(str::to_owned))
+    }
+
+    #[test]
+    fn without_being_asked_the_feeds_answer_as_before_and_a_file_names_only_where_it_came_from() {
+        let h = Harness::mine("h-rename-unasked");
+        let (_, renamed) = renamed_on_the_page(&h);
+        let ask = |path: &str, renames: Option<bool>| {
+            let mut params = json!({"project": PROJECT, "path": path});
+            if let Some(r) = renames {
+                params["renames"] = json!(r);
+            }
+            h.result("history.file", params)
+        };
+        // The new path: its own points, and the hint where it came from.
+        let new = ask("lib/app.txt", None);
+        assert_eq!(rows(&new), [row("External change", "server", None)]);
+        assert_eq!(
+            new["renamedFrom"],
+            json!({"timeMs": renamed, "from": "src/app.txt", "to": "lib/app.txt"})
+        );
+        for absent in ["renames", "renamedAway", "marks"] {
+            assert!(new.get(absent).is_none(), "{absent}: {new}");
+        }
+        // The old path: every point of its own, as before (the server's only as S6 allowed before: the companion
+        // never saw it in a batch of events), and no hint.
+        let old = ask("src/app.txt", None);
+        assert_eq!(
+            rows(&old),
+            [
+                row("Before rename", "companion", None),
+                row("Before save", "companion", None)
+            ]
+        );
+        for absent in ["renames", "renamedAway", "renamedFrom"] {
+            assert!(old.get(absent).is_none(), "{absent}: {old}");
+        }
+        // `renames: false` is the same as no field.
+        assert_eq!(ask("lib/app.txt", Some(false)), new);
+        assert_eq!(ask("src/app.txt", Some(false)), old);
+        // The project's feed: each point under its own path, the old path among the deleted ones.
+        let project = h.result("history.project", json!({"project": PROJECT}));
+        assert_eq!(project["deleted"], json!(["src/app.txt"]));
+        let points = project["points"].as_array().unwrap();
+        assert_eq!(points.len(), 3, "{project}");
+        assert!(
+            points.iter().all(|p| p.get("renamedTo").is_none()),
+            "{project}"
+        );
+        // The parameters stay strict.
+        assert_eq!(
+            h.code(
+                "history.file",
+                json!({"project": PROJECT, "path": "lib/app.txt", "renames": "yes"})
+            ),
+            "invalid-params"
+        );
+    }
+
+    #[test]
+    fn the_history_goes_on_after_a_rename_from_the_page() {
+        let h = Harness::mine("h-rename-follow");
+        let (saved, renamed) = renamed_on_the_page(&h);
+        // A label between the save and the rename: the file's state at it is a point of the old path.
+        let label_at = saved + 500;
+        h.sup
+            .snapshots
+            .put_mark(
+                PROJECT,
+                &|id| devtabd::snapshots::marks::StoredMark {
+                    id,
+                    time_ms: label_at,
+                    kind: "user".into(),
+                    name: "before the move".into(),
+                    operation: None,
+                    sha: None,
+                    branch: None,
+                    from: None,
+                    remote: None,
+                    commits: None,
+                },
+                1000,
+            )
+            .unwrap();
+        let file = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "lib/app.txt", "renames": true, "marks": true}),
+        );
+        // Newest first: the new path's points, then the old path's up to the rename, each with its old path; the
+        // server's "Deleted" of the old path, after the rename, is not the file's.
+        assert_eq!(
+            rows(&file),
+            [
+                row("External change", "server", None),
+                row("Before rename", "companion", Some("src/app.txt")),
+                row("Saved", "server", Some("src/app.txt")),
+                row("Before save", "companion", Some("src/app.txt")),
+            ],
+            "{file}"
+        );
+        let times: Vec<u64> = file["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["timeMs"].as_u64().unwrap())
+            .collect();
+        assert_eq!(times, [renamed + 100, renamed, saved + 10, saved]);
+        let junction = json!({"timeMs": renamed, "from": "src/app.txt", "to": "lib/app.txt"});
+        assert_eq!(file["renames"], json!([junction]));
+        assert_eq!(file["renamedFrom"], junction);
+        assert!(file.get("renamedAway").is_none());
+        // The point's own path is in its id: history.content reads a copy of the old path (the fixture's text).
+        let text = h.result(
+            "history.content",
+            json!({"project": PROJECT, "point": file["points"][3]["point"]}),
+        )["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(text.starts_with("line 01 of the app\n"), "{text}");
+        // The label is reached through the rename: the file at it is the server's "Saved" of the old path.
+        assert_eq!(file["marks"][0]["at"]["state"], "version");
+        assert_eq!(file["marks"][0]["at"]["point"], file["points"][2]["point"]);
+        // The old path asked with `renames: true`: its points went with the file renamed away.
+        let old = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "src/app.txt", "renames": true}),
+        );
+        assert!(old["points"].as_array().unwrap().is_empty(), "{old}");
+        assert_eq!(old["renames"], json!([]));
+        assert_eq!(
+            old["renamedAway"],
+            json!({"timeMs": renamed, "from": "src/app.txt", "to": "lib/app.txt"})
+        );
+        // A new file at the freed path starts its own history there (after the server's "Deleted" of the file that
+        // went: the path's own point, after the rename).
+        h.clock.advance(1000);
+        assert_eq!(
+            h.code(
+                "file.create",
+                json!({"project": PROJECT, "path": "src/app.txt", "text": "another\n"}),
+            ),
+            "ok"
+        );
+        let freed = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "src/app.txt", "renames": true}),
+        );
+        assert_eq!(
+            rows(&freed),
+            [
+                row("Before create", "companion", None),
+                row("Deleted", "server", None)
+            ],
+            "{freed}"
+        );
+        assert!(
+            freed["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["timeMs"].as_u64().unwrap() > renamed)
+        );
+        assert_eq!(freed["renamedAway"]["to"], "lib/app.txt");
+        // A path never renamed: no junction.
+        let plain = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "docs/readme.md", "renames": true}),
+        );
+        assert_eq!(plain["renames"], json!([]));
+        assert!(plain.get("renamedFrom").is_none() && plain.get("renamedAway").is_none());
+    }
+
+    #[test]
+    fn a_folder_rename_lets_its_old_paths_be_served_and_never_a_link_inside() {
+        let h = Harness::mine("h-rename-folder");
+        common::symlink("app.txt", h.root.join("src/inner-link")).unwrap();
+        let before = h.clock.now_ms() - 500;
+        let root = h.root.clone();
+        with_answers(&h, move |c| match c {
+            Command::HistoryList { path } if path.as_path().ends_with("src/app.txt") => {
+                Some(json!([
+                    {"id": "c".repeat(64), "path": root.join("src/app.txt"), "timestampMs": before, "label": "Saved", "size": 5},
+                ]))
+            }
+            Command::HistoryList { path } if path.as_path().ends_with("src/inner-link") => {
+                Some(json!([
+                    {"id": "d".repeat(64), "path": root.join("src/inner-link"), "timestampMs": before, "label": "Saved", "size": 5},
+                ]))
+            }
+            Command::HistoryContent { .. } => Some(json!("outside\n")),
+            _ => None,
+        });
+        let at = h.clock.now_ms();
+        assert_eq!(rename(&h, "src", "code"), "ok");
+        // One link for the folder, with its regular files; its symlink noted as one.
+        let links = h.sup.snapshots.renames(PROJECT);
+        assert_eq!(links.len(), 1);
+        assert_eq!((links[0].kind.as_str(), links[0].time_ms), ("folder", at));
+        let mut files = links[0].files.clone();
+        files.sort();
+        assert_eq!(files, ["app.txt", "new.txt"]);
+        assert!(
+            h.sup
+                .history
+                .known(PROJECT)
+                .tainted
+                .contains("src/inner-link")
+        );
+        // A file of the folder goes on with its old path, though the old folder is gone.
+        let file = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "code/app.txt", "renames": true}),
+        );
+        assert_eq!(
+            rows(&file),
+            [row("Saved", "server", Some("src/app.txt"))],
+            "{file}"
+        );
+        let junction = json!({"timeMs": at, "from": "src/app.txt", "to": "code/app.txt",
+                              "folder": {"from": "src", "to": "code"}});
+        assert_eq!(file["renames"], json!([junction]));
+        // Unasked: its own points, and the hint with the folder.
+        let unasked = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "code/app.txt"}),
+        );
+        assert!(
+            unasked["points"].as_array().unwrap().is_empty(),
+            "{unasked}"
+        );
+        assert_eq!(unasked["renamedFrom"], junction);
+        // The symlink: never served, under its new path or its old one.
+        assert_eq!(
+            h.code(
+                "history.file",
+                json!({"project": PROJECT, "path": "code/inner-link", "renames": true}),
+            ),
+            "not-found"
+        );
+        let forged = format!(
+            "s:{}@{before}:{}",
+            "d".repeat(64),
+            devtab_server_client::pin::hex(b"src/inner-link")
+        );
+        assert_eq!(
+            h.code(
+                "history.content",
+                json!({"project": PROJECT, "point": forged})
+            ),
+            "not-found"
+        );
+        // A file made in the folder later has no past there.
+        h.clock.advance(1000);
+        assert_eq!(
+            h.code(
+                "file.create",
+                json!({"project": PROJECT, "path": "code/later.txt", "text": "later\n"}),
+            ),
+            "ok"
+        );
+        let later = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "code/later.txt", "renames": true}),
+        );
+        assert_eq!(later["renames"], json!([]));
+        assert_eq!(rows(&later), [row("Before create", "companion", None)]);
+    }
+
     #[test]
     fn a_purge_removes_the_links() {
         let h = Harness::mine("h-rename-purge");

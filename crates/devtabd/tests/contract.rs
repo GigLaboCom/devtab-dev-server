@@ -2871,13 +2871,15 @@ const HELLO_BEFORE_THE_TERMINAL: usize = 14_612;
 /// What the marks of the history add to `hello.json`, in bytes, at most: their methods, event and limits in each of
 /// its three welcomes.
 const THE_MARKS: usize = 1024;
+/// What the history across renames adds to `hello.json`, in bytes, at most: its limit in each of the three welcomes.
+const THE_RENAMES: usize = 128;
 
 #[test]
 fn welcome_size() {
     let hello =
         std::fs::read(workspace().join("contract/companion-api-v1/vectors/hello.json")).unwrap();
     assert!(
-        hello.len() <= HELLO_BEFORE_THE_TERMINAL + 4096 + THE_MARKS,
+        hello.len() <= HELLO_BEFORE_THE_TERMINAL + 4096 + THE_MARKS + THE_RENAMES,
         "hello.json is {} bytes",
         hello.len()
     );

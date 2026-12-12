@@ -18,6 +18,14 @@
       },
       "project": {
         "type": "string"
+      },
+      "renames": {
+        "default": null,
+        "description": "Also the file's points from before the renames and moves the page made (`oldPath`), with where the history\ncrosses each (`renames`, `renamedAway`). Offered by a companion that announces `limits.maxRenameHops`. Absent\nor false: the points of the path asked for, as before.",
+        "type": [
+          "boolean",
+          "null"
+        ]
       }
     },
     "required": [
@@ -43,6 +51,23 @@
         "required": [
           "mark",
           "at"
+        ],
+        "type": "object"
+      },
+      "FolderRename": {
+        "additionalProperties": false,
+        "description": "A folder's paths before and after a rename or move the page made.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
         ],
         "type": "object"
       },
@@ -85,6 +110,13 @@
           "label": {
             "description": "The server's `External change`, `Saved`, `Deleted`; the companion's `Before save`, `Before edit`,\n`Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create`, `Uncommitted when\nadded`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`; a\ncommit's summary.",
             "type": "string"
+          },
+          "oldPath": {
+            "description": "With `renames: true`: the path the point was taken under, when it is not the file's path now — a point from\nbefore a rename or move the page made (`renames`). Absent for a point of the path asked for. `history.content`\nreads it; `diff.sides` compares it with the file now and `history.restore` writes it into the file now — both\nwith the path asked for.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "point": {
             "description": "Opaque to the extension; pass it to `history.content`, `diff.sides` or `history.restore`.",
@@ -294,6 +326,63 @@
             "type": "string"
           }
         ]
+      },
+      "RenameJunction": {
+        "additionalProperties": false,
+        "description": "Where a file's history crosses a rename or move the page made.",
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FolderRename"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the file moved with its folder: the folder's paths before and after."
+          },
+          "from": {
+            "type": "string"
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timeMs",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "RenamedAway": {
+        "additionalProperties": false,
+        "description": "A path whose earlier points went with a file the page renamed or moved away from it.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timeMs",
+          "from",
+          "to"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -323,6 +412,38 @@
           "$ref": "#/$defs/HistoryPoint"
         },
         "type": "array"
+      },
+      "renamedAway": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RenamedAway"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "With `renames: true`: the path's earlier points went with a file the page renamed or moved away from it (`to`,\nat `timeMs`): they are in that file's history, not in this one. Absent when that did not happen."
+      },
+      "renamedFrom": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RenameJunction"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Whatever was asked: the newest rename or move the page made that brought the file to this path — its earlier\npoints are served with `renames: true`. Absent when the path was not renamed to."
+      },
+      "renames": {
+        "description": "With `renames: true`: where the history crosses a rename or move the page made through the companion\n(`file.rename`), newest first: the points at or after `timeMs` are of `to`, those at or before it of `from`\n(their `oldPath`); empty when there is none. Absent without `renames: true`.",
+        "items": {
+          "$ref": "#/$defs/RenameJunction"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
       }
     },
     "required": [

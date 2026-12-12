@@ -218,6 +218,16 @@ pub fn renamed_away(links: &[Rename], rel: &str) -> bool {
     )
 }
 
+/// When a rename from the page last took a file away from `rel`: the companion saw a regular file there then (it
+/// checks the old path, without following a symlink, before it renames).
+pub fn seen_regular(links: &[Rename], rel: &str) -> Option<u64> {
+    links
+        .iter()
+        .filter(|l| matches!(touch(l, rel), Some(Touch::Outgoing(_))))
+        .map(|l| l.time_ms)
+        .max()
+}
+
 /// Where the page renamed or moved `from` to by the link whose anchor (the copy "Before rename") was taken at
 /// `time_ms`.
 pub fn renamed_to<'a>(links: &'a [Rename], from: &str, time_ms: u64) -> Option<&'a str> {
@@ -532,6 +542,26 @@ mod tests {
             "b"
         ));
         assert!(!renamed_away(&[], "a"));
+        // When the companion last saw a regular file at a path it renamed away (a folder's file too).
+        let links = [
+            file("a", "b", 100),
+            file("b", "a", 200),
+            file("a", "c", 300),
+            folder("d", "e", 400, &["x"]),
+        ];
+        assert_eq!(seen_regular(&links, "a"), Some(300));
+        assert_eq!(seen_regular(&links, "b"), Some(200));
+        assert_eq!(seen_regular(&links, "c"), None);
+        assert_eq!(seen_regular(&links, "d/x"), Some(400));
+        assert_eq!(seen_regular(&links, "d/y"), None);
+    }
+
+    #[test]
+    fn the_limit_welcome_announces_is_the_one_the_chain_keeps() {
+        assert_eq!(
+            devtab_companion_api::limits::Limits::default().max_rename_hops,
+            MAX_HOPS as u64
+        );
     }
 
     #[test]

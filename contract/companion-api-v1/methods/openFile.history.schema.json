@@ -36,6 +36,13 @@
             "description": "The server's `External change`, `Saved`, `Deleted`; the companion's `Before save`, `Before edit`,\n`Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create`, `Uncommitted when\nadded`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`; a\ncommit's summary.",
             "type": "string"
           },
+          "oldPath": {
+            "description": "With `renames: true`: the path the point was taken under, when it is not the file's path now — a point from\nbefore a rename or move the page made (`renames`). Absent for a point of the path asked for. `history.content`\nreads it; `diff.sides` compares it with the file now and `history.restore` writes it into the file now — both\nwith the path asked for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "point": {
             "description": "Opaque to the extension; pass it to `history.content`, `diff.sides` or `history.restore`.",
             "type": "string"

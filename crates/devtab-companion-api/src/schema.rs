@@ -1711,7 +1711,19 @@ fn history_section(s: &mut String) {
          when it holds the file after a change, and as after it when it is a copy before a write. The last point \
          before the mark gives the state when it holds the file after a change; otherwise the first point after the \
          mark when it is a copy before a write; otherwise `now` when no point comes after the mark and the file is \
-         there; otherwise `unknown`. A point without a text gives `unknown`.\n\n",
+         there; otherwise `unknown`. A point without a text gives `unknown`.\n\n\
+         **Renamed and moved files.** When `file.rename` renamed or moved a file or a folder, the companion keeps a \
+         link from the old path to the new one (`snapshots/<id>/renames.jsonl`; for a folder, the regular files it \
+         moved). `history.file` with `renames: true` goes on across the links, newest first, at most \
+         `limits.maxRenameHops` of them: each earlier path's points up to the rename, with `oldPath`; `renames` says \
+         where the history crosses each (`timeMs`, `from`, `to`, and `folder` when the file moved with its folder), \
+         and `renamedAway` that the path's earlier points went with a file renamed away from it (a file made at a \
+         freed path does not take them; nor does a file made later in a renamed folder). A point of an earlier path \
+         is served by S6 of that path; the rename itself says the companion saw a regular file there. A rename made \
+         outside (a terminal, another program) has no link and is never guessed. Without `renames: true` the answer \
+         is as before, with one hint: `renamedFrom`, the newest rename that brought the file to the path. A link \
+         lives as long as the copy `Before rename` taken with it, and goes with a purge. A companion that announces \
+         `limits.maxRenameHops` understands `renames`; an older one answers `invalid-params`.\n\n",
     );
 }
 
@@ -2369,6 +2381,11 @@ mod tests {
                 }
                 // The `name` of a label is the person's name of a moment of the history, kept by the companion.
                 if ["history.putMark", "history.renameMark"].contains(&m.name) && name == "name" {
+                    continue;
+                }
+                // The `renames` of the history's feeds is a flag: the history across the renames the page made,
+                // which names no folder.
+                if m.name == "history.file" && name == "renames" {
                     continue;
                 }
                 // The `mode` of `git.checkout` is how changes in a switch's way are moved aside (`smart` or

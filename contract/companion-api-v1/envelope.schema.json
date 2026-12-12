@@ -358,6 +358,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "maxRenameHops": {
+            "description": "Most renames and moves the page made that a file's history is followed back across (`history.file` with\n`renames: true`; older ones are not served). A companion that announces it serves `renames` in the history's\nfeeds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "maxRequestBytes": {
             "description": "Largest request frame from the extension, in bytes (`invalid-params` above it).",
             "format": "uint64",
@@ -691,6 +697,7 @@
           "maxOutlineItems",
           "maxPathBytes",
           "maxPendingOpens",
+          "maxRenameHops",
           "maxRequestBytes",
           "maxScratchBytes",
           "maxScratchLanguageExtensions",
