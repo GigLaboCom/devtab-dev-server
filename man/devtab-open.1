@@ -23,7 +23,7 @@ The companion keeps at most 20 open files: opening one more forgets the one open
 .PP
 No window asks you anything: the command itself is your consent. A program in a sandbox the companion recognises is refused.
 .PP
-What changes on this machine: the file\*(Aqs entry in ~/Library/Application Support/DevTab.Dev/open\-files.json; when the page saves the file, a copy of what was there in snapshots/<file id>/ (five working days); when no page is open, your browser is started (see above).
+What changes on this machine: the file\*(Aqs entry in ~/Library/Application Support/DevTab.Dev/open\-files.json; when the page saves the file, a copy of what was there in snapshots/<file id>/ (five working days by default, `devtab history keep`); when no page is open, your browser is started (see above).
 .PP
 To undo: `devtab files forget <file>` takes the page\*(Aqs right back and deletes the companion\*(Aqs copies of the file.
 .SH OPTIONS

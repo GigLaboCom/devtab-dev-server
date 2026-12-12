@@ -186,9 +186,12 @@ Trash, so every deletion is refused (`trash-unavailable`) and `file.delete` is n
 **EditorConfig is off for the server** (its settings file in its state folder, written at every start): with it on,
 `.editorconfig` files in the project or in any folder above it would decide the line ends of a save. A project's
 `.openidea/settings.toml` that turns it on again — or changes the server's local history (`files.localHistoryDays`,
-`files.localHistoryMaxMb`), exclusions, content roots or encodings of new files — or a
-`.openidea/workspace.json`, keeps the project from being opened or reopened, with the reason in
-`companion.state.problems` and `devtab doctor`; the page may write that file, so the check runs before every opening.
+`files.localHistoryMaxMb` with any value but the one the companion keeps for the project, smaller or larger),
+exclusions, content roots or encodings of new files — or a `.openidea/workspace.json`, keeps the project from being
+opened or reopened, with the reason in `companion.state.problems` and `devtab doctor`; the page may write that file,
+so the check runs before every opening. The term and size the companion keeps reach the server through its own
+settings file, written with the project's values right before each opening, under a lock held until the server
+answered; when that file cannot be written the project is not opened.
 The line ends of new files are the exception (D60): the project's choice (`lf`, `crlf`, `system`) is stronger than the
 companion's setting, as are the project's `.editorconfig` and `.gitattributes` before it — they decide only the line
 ends of a file the server creates or finds empty, never those of a file with text, so the page that writes them gains
@@ -392,8 +395,13 @@ its own for history. The work runs on a thread of its own, never on the thread t
 
 **Budgets** (S16): the copies of all projects share the hard budget of 2 GiB, and less than 2 GiB free on the volume
 of the state or of the project stops them: an automatic copy is skipped (the problems list says so) and a write from
-the page refused (`disk-low`) — older copies are never dropped to make room. Retention keeps five working days and
-512 MiB per project; a copy taken before a write from the page lives at least a day, never above the hard budget.
+the page refused (`disk-low`) — older copies are never dropped to make room. These two are not settings. Retention
+keeps by default five working days and 512 MiB per project in each store; only the person changes them, with
+`devtab history keep` (or by editing `config.toml` while the companion is stopped) — the page has no method for it,
+and a project's settings layer cannot change them for the server (S8 above). A shorter term removes versions, so the
+command asks on the terminal (the folder's name, or `all`) or needs `--yes`, as a purge does. A copy taken before a
+write from the page lives at least a day whatever the term, never above the hard budget. Retention judges a record
+of the index only by its time, label and content, and writes every record it keeps back as it was.
 
 **Restore** (`history.restore`) needs a writable project and goes through the write policy of a save (secrets,
 `.git`, symlinks, read-only files, the check after the write); the file must still be the version the page showed
@@ -878,7 +886,7 @@ as before.
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
 captured environment and what the person added to it, the permissions to push — a remote's name and a hash of its
-address, the browser settings, whether Open With is on and its file
+address, the local history's term and size for every project and per project, the browser settings, whether Open With is on and its file
 types, whether links are on and what they do outside the projects, the scratches' folder when the person chose
 one), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels

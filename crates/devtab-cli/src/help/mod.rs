@@ -1667,7 +1667,8 @@ No window asks you anything: the command itself is your consent. A program in a 
 refused.
 
 What changes on this machine: the file's entry in ~/Library/Application Support/DevTab.Dev/open-files.json; when the \
-page saves the file, a copy of what was there in snapshots/<file id>/ (five working days); when no page is open, your \
+page saves the file, a copy of what was there in snapshots/<file id>/ (five working days by default, `devtab history \
+keep`); when no page is open, your \
 browser is started (see above).
 
 To undo: `devtab files forget <file>` takes the page's right back and deletes the companion's copies of the file.";

@@ -127,7 +127,7 @@ you (0700, files 0600).
   renamed or deleted; renaming moves them unchanged.
 - **Space.** All copies together may take up to 2 GiB; when that is reached, or when less than 2 GiB is free on the
   volume, writes from the page are refused (`disk-low`) rather than older copies thrown away. `devtab doctor` shows
-  how much the copies take. Copies older than five working days, or above 512 MiB per project, go (a copy kept
+  how much the copies take. Copies older than five working days, or above 512 MiB per project, go by default (`devtab history keep`) (a copy kept
   before a write lives at least a day).
 - **They are history.** The copies appear in the file's history on the page next to the server's versions and the
   commits; any of them can be compared with the file and, in a writable project, restored — after a copy "Before

@@ -59,8 +59,8 @@ Five programs, all installed for one user:
   unit or its task of the Task Scheduler.
 
 Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
-state (local history), its own copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in
-all, never secrets), the last commit
+state (local history), its own copies of files (`snapshots/`, by default five working days and 512 MiB a project,
+`devtab history keep`; up to 2 GiB in all, never secrets), the last commit
 messages of each project (`messages/`), its journal and its debug log (`logs/`, set in `logging.toml`:
 [docs/guide/logs.md](guide/logs.md)),
 and the three sockets (`run/browser.sock`, `run/admin.sock`, `run/open.sock`, mode 0600 in

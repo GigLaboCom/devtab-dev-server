@@ -62,6 +62,6 @@ status` says why, and `devtab doctor` says how to repair it (install again) or s
 `~/Library/Application Support/DevTab.Dev/`: the projects list with their classes, the trusted folders, the
 environment captured from your login shell (only `PATH`, `LANG`, `LC_CTYPE`, `GNUPGHOME` and names you kept), the
 last 20 commit messages of each project, the server's local history
-(five working days, up to 512 MB a project — it may contain earlier versions of files, secrets included), its own
-copies of files (`snapshots/`, five working days and 512 MiB a project, up to 2 GiB in all, never secrets), the
+(five working days and 512 MiB a project by default, `devtab history keep` — it may contain earlier versions of files, secrets included), its own
+copies of files (`snapshots/`, the same term and size, up to 2 GiB in all, never secrets), the
 action journal, logs and sockets. `devtab history purge` deletes a project's history ([Local history](history.md)).

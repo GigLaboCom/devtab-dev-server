@@ -139,7 +139,7 @@ id>/`, compressed, readable only by you.
 - **Restoring.** The page can list the copies, show one and put it back; a restore always keeps a copy "Before
   restore" first, so it can be undone the same way.
 - **Secrets are never copied** — they are never written.
-- **When they go.** Copies older than five working days go, as for projects; all the companion's copies together
+- **When they go.** Copies older than five working days by default (`devtab history keep`) go, as for projects; all the companion's copies together
   never take more than 2 GiB (above that, or with less than 2 GiB free on the disk, the page's saves are refused with
   `disk-low` rather than older copies thrown away). And all copies of a file are deleted when the file leaves the
   list: `devtab files forget`, a 21st file, or 30 days without opening it.

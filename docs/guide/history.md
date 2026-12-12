@@ -61,12 +61,64 @@ Everything is in `~/Library/Application Support/DevTab.Dev/`, readable only by y
   `blobs/` (the contents, compressed, named by their SHA-256: the same content is kept once), `known.json` (when the
   companion last watched the project, the gaps, which paths it saw as regular files).
 
-How long: five **working days** (days on which a version was kept; days without one do not count) and at most
-512 MiB per project, for each source; the oldest go first. A copy kept before a write from the page lives at least a
-day, even above the project's 512 MiB. All the companion's copies together never take more than 2 GiB: when that is
-reached — or when less than 2 GiB is free on the disk of the project or of the companion's state — the page's writes
-are refused (`disk-low`) and no new automatic copy is kept; older copies are never thrown away to make room.
-`devtab doctor` shows how much the copies take, and the page's problems list says when the budget is reached.
+How long: by default five **working days** (days, in UTC, on which a version was kept; days without one do not
+count) and at most 512 MiB per project, **in each of the two stores** — the server's history and the companion's
+copies — the oldest going first. Both are a setting (`devtab history keep`, below): a project's own value comes
+first, then the one for all projects, then the default, each value on its own. Each store counts its own working
+days (the server keeps a version when its watcher sees a change, the companion at its own moments), so the oldest
+version of one store may be older than the other's. A copy kept before a write from the page lives at least 24 hours,
+whatever the term and even above the project's size. All the companion's copies together never take more than 2 GiB:
+when that is reached — or when less than 2 GiB is free on the disk of the project or of the companion's state — the
+page's writes are refused (`disk-low`) and no new automatic copy is kept; older copies are never thrown away to make
+room. These two limits protect the disk and are not settings. `devtab history status` and `devtab doctor` show how
+much the copies take, and the page's problems list says when the budget is reached.
+
+### Changing how long
+
+```sh
+cd ~/code/app && devtab history keep --days 30     # this project: 30 working days
+devtab history keep --all --days 10                # every project without its own (and open files)
+devtab history keep --project p_abcdefgh23 --size 1GiB
+devtab history keep --all --reset                  # back to 5 working days and 512 MiB
+devtab history status                              # the values, where they come from, the room taken
+devtab history status ~/code/app                   # one project in more detail
+```
+
+The term is 1 to 365 working days; the size 64 MiB to 2 GiB per store, written with its unit (`512 MiB`, `1 GiB`).
+There is no term without end: the budgets remain, so old versions would go by size anyway. The values are kept in
+`config.toml` (`[history]` and `[history.projects.<id>]`); only you change them — the page shows them in its
+settings and cannot change them.
+
+**A shorter term or a smaller size removes versions at once.** The command lists, store by store, how many versions
+of the companion's copies go and how much room they free, and which open projects it opens again in its server — the
+server prunes its own history by the new value as it opens them — and asks you to type the project's folder name
+(`all` for `--all`); `--yes` skips the question. A longer term removes nothing, and does not bring back versions
+removed before. A removed project keeps its own value while its id is remembered; a purge forgets both.
+
+```text
+$ devtab history keep --all --days 2
+The command line asks to keep less local history.
+Every project without a term of its own will keep 2 working days and 512 MiB per store. Removed now from the companion's copies:
+  ~/code/app  (p_abcdefgh23)    812 versions   96.4 MiB
+  open files                      0 versions
+and, as the companion reopens them in its server, the server's versions older than 2 working days of ~/code/app. This cannot be undone.
+
+Type all to confirm, or press Enter to cancel:
+```
+
+You can also edit `config.toml` while the companion is stopped (`devtab stop`, edit, `devtab start`); it then
+applies the values without asking: its copies at the first retention after the start, the server's history as the
+projects open. A running companion writes the whole file at its next change, so an edit made meanwhile is lost. A
+value out of its bounds makes the whole file unused, as any mistake in it does: the companion starts without projects
+and says why in `devtab doctor` — nothing is deleted then.
+
+A project's `.openidea/settings.toml` may name `files.localHistoryDays` or `files.localHistoryMaxMb` only with the
+values the companion keeps for it: with any other value the companion does not open the project again (see
+"Refusals" below). `devtab history keep` says so when it applies to the project.
+
+**Before installing an older version of the companion over this one**, run `devtab history keep --all --reset` and
+`devtab history keep --project <id> --reset` for each project with its own term: an older companion does not read a
+`config.toml` that has `[history]`, and starts without projects.
 
 Removing a project (`devtab remove`) keeps its history (only the server's index of it is deleted); adding the same
 folder again brings it back with the same id.
@@ -148,7 +200,13 @@ have: the page shows the command above to run in your terminal.
 | "`<pattern>` is not excluded" (exit code 3) | `devtab history include` with a pattern that was not excluded | the message lists the patterns excluded now |
 | "the pattern has an empty, `.`, `..` or `.git` part" and the other pattern messages (exit code 3) | a pattern the companion does not accept | write it as described above |
 | "no such project" (exit code 1) | `devtab history …` for a folder or id the companion does not know | `devtab list` shows the projects |
+| "--days N: a whole number of working days from 1 to 365", "--size …: a whole number of MiB from 64 MiB to 2 GiB" (exit code 1) | `devtab history keep` with a value out of its bounds | choose a value within them |
+| "say --days, --size or --reset", "--project and --all cannot go together", "--reset takes no --days or --size" (exit code 2) | `devtab history keep` without a value, or with options that do not go together | `devtab help history keep` |
+| `confirmation-unavailable` — "removing versions needs your answer on a terminal; … --yes" (exit code 3) | `devtab history keep` with a shorter term without a terminal to ask on | run it in a terminal, or add `--yes` |
+| "project … is not opened: its .openidea/settings.toml sets files.localHistoryDays = …, but the companion keeps … for this project" | the project's settings layer names another term or size than the companion keeps for it | remove the key, or set the same value (`devtab history status <folder>` shows it) |
+| "project … is not opened: the server's settings could not be written before opening it …" | the companion cannot write the server's settings file (`server-home/config/`) | free disk space or fix the folder's permissions; the companion tries again every minute |
 
 The journal (`devtab journal`) has a line for each restore (how many files, the rule when the file runs code), each
-purge (how many server folders) and each change of patterns (how many patterns) — never a path, a pattern or a
-content.
+purge (how many server folders), each change of patterns (how many patterns) and each change of the term
+(`history.keep`: the values, how many versions and bytes went, how many projects were opened again, how it was
+confirmed) — never a path, a pattern or a content.

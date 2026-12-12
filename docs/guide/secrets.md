@@ -112,7 +112,7 @@ A change applies at once, without restarting the companion, to every rule that a
 tree's and `file.read`'s marks, every write, the companion's copies, the files you open, links.
 
 - **A new secret pattern.** Matching files are read-only for the page from now on, also files you have open already.
-  Copies the companion kept of them before stay until they age out (five working days) or `devtab history purge`.
+  Copies the companion kept of them before stay until they age out (five working days by default, `devtab history keep`) or `devtab history purge`.
 - **A new exception.** Matching files can be written in writable projects from now on, and are copied. A file you
   opened read-only as a secret stays read-only until you open it again.
 
