@@ -74,8 +74,8 @@ pub struct Point {
     pub group: Option<String>,
 }
 
-/// What retention reads of one line of the index: its time, label and content, nothing else. A line it reads this
-/// way is written back as it was read; a field or a kind of record it does not know is kept as it is.
+/// What retention reads of one line of the index: its time, label, content and group, nothing else. A line it reads
+/// this way is written back as it was read; a field or a kind of record it does not know is kept as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordView {
     /// `timeMs`, when it is a number; a record without one is never removed by retention.
@@ -83,6 +83,8 @@ pub struct RecordView {
     pub label: Option<String>,
     /// `sha256`: the only way a record refers to a content in `blobs/`.
     pub sha256: Option<String>,
+    /// `group`: with the time, the key of the action whose copies are kept or removed together.
+    pub group: Option<String>,
 }
 
 impl RecordView {
@@ -95,6 +97,10 @@ impl RecordView {
                 .map(str::to_owned),
             sha256: object
                 .get("sha256")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            group: object
+                .get("group")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned),
         }

@@ -4,8 +4,9 @@
 //! [`effective`]), and the server is given the same values (`setup::ServerKeep`).
 //! Copies taken before a write from the page ("Before …") live at least 24 hours even above the project's budget;
 //! never above the hard budget of the whole store, which refuses new copies instead (`disk-low`). Retention judges a
-//! record of the index only by its time, label and content (`timeMs`, `label`, `sha256`): a record without a time is
-//! never removed, and every record it keeps is written back as it was (`Store::retain`).
+//! record of the index only by its time, label, content and group (`timeMs`, `label`, `sha256`, `group`): a record
+//! without a time is never removed, the copies of one action (a group) go or stay together, and every record it keeps
+//! is written back as it was (`Store::retain`).
 //! The links of the renames the page made live as long as their anchor, the copy "Before rename" (`Store::retain_renames`,
 //! right after the points, on every pass). The project's marks live as long as the points: a day with a mark is a
 //! working day, and a mark goes with the points of its day (`Store::retain_marks`, after the links, by the same first
@@ -16,6 +17,7 @@ use super::store::{RecordView, Retained, Store};
 use crate::config::HistorySection;
 use crate::state::Supervisor;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::io;
 
 /// How long a copy taken before a write from the page lives at least.
@@ -134,7 +136,8 @@ pub fn keep_marks(marks: &[MarkLine], first_day: u64) -> Vec<bool> {
 /// Which records to keep, in the index's order (oldest first): the last `keep.days` working days (the days of the
 /// project's marks, `mark_days`, count too), then the newest within `keep.max_bytes`, given the stored size of each
 /// content. A record without a time is always kept and counts no day; a copy taken before a write from the page lives
-/// at least [`BEFORE_KEPT_MS`] whatever the term and size.
+/// at least [`BEFORE_KEPT_MS`] whatever the term and size. The records of one group (the same `group` and time: the
+/// copies of one action) are kept or removed together.
 pub fn keep(
     records: &[RecordView],
     mark_days: &[u64],
@@ -156,11 +159,39 @@ pub fn keep(
         .iter()
         .map(|r| r.time_ms.is_none_or(|t| t / DAY_MS >= first_day) || young(r))
         .collect();
-    // The budget, newest first: a content counts once.
+    // The records of each group (D77), by its key: the copies of one action, kept or removed together.
+    let mut groups: HashMap<(&str, u64), Vec<usize>> = HashMap::new();
+    for (i, r) in records.iter().enumerate() {
+        if let (Some(group), Some(t)) = (r.group.as_deref(), r.time_ms) {
+            groups.entry((group, t)).or_default().push(i);
+        }
+    }
+    // The budget, newest first: a content counts once. A group is decided once, at its newest record, with every
+    // content of it not counted yet; it stays whole while one of its records is young.
     let mut counted = std::collections::HashSet::new();
     let mut total = 0u64;
+    let mut decided: HashMap<(&str, u64), bool> = HashMap::new();
     for (i, r) in records.iter().enumerate().rev() {
         if !mask[i] {
+            continue;
+        }
+        let key = r.group.as_deref().zip(r.time_ms);
+        if let Some(key) = key {
+            if let Some(kept) = decided.get(&key) {
+                mask[i] = *kept;
+                continue;
+            }
+            let members: Vec<usize> = groups[&key].iter().copied().filter(|j| mask[*j]).collect();
+            for j in &members {
+                if let Some(sha) = &records[*j].sha256
+                    && counted.insert(sha.clone())
+                {
+                    total = total.saturating_add(size_of(sha));
+                }
+            }
+            let kept = total <= keep.max_bytes || members.iter().any(|j| young(&records[*j]));
+            decided.insert(key, kept);
+            mask[i] = kept;
             continue;
         }
         if let Some(sha) = &r.sha256
@@ -418,7 +449,77 @@ mod tests {
             time_ms: Some(time_ms),
             label: Some(label.into()),
             sha256: Some(sha.into()),
+            group: None,
         }
+    }
+
+    #[test]
+    fn a_group_is_kept_or_dropped_whole_by_the_budget() {
+        let budget = Keep {
+            days: 365,
+            max_bytes: 64 * MIB,
+        };
+        let in_group = |time_ms: u64, i: usize| RecordView {
+            group: Some("Before deleting the folder src".into()),
+            ..view(time_ms, &format!("Before delete {i}"), &sha(i))
+        };
+        let now = 30 * DAY_MS;
+        // The newest record, then a group of three contents: the budget has room for two of them, not three.
+        let records = vec![
+            in_group(10 * DAY_MS, 1),
+            in_group(10 * DAY_MS, 2),
+            in_group(10 * DAY_MS, 3),
+            view(20 * DAY_MS, "External change", &sha(4)),
+        ];
+        let labels = |mask: Vec<bool>| kept_labels(&records, &mask);
+        assert_eq!(
+            labels(keep(&records, &[], now, budget, &|_| 20 * MIB)),
+            ["External change"]
+        );
+        // Room for all of them: the group stays whole.
+        assert_eq!(keep(&records, &[], now, budget, &|_| 16 * MIB), [true; 4]);
+        // A young group stays whole above the budget.
+        let young_now = 10 * DAY_MS + 1000;
+        let fresh: Vec<RecordView> = records
+            .iter()
+            .map(|r| RecordView {
+                time_ms: r.time_ms.map(|t| t.min(young_now - 500)),
+                label: r.label.as_ref().map(|l| {
+                    if l.starts_with("Before") {
+                        "Before delete".to_owned()
+                    } else {
+                        l.clone()
+                    }
+                }),
+                ..r.clone()
+            })
+            .collect();
+        assert_eq!(
+            keep(&fresh, &[], young_now, budget, &|_| 20 * MIB),
+            [true; 4]
+        );
+        // Without a group the same records go one by one: the newest two of the three stay.
+        let alone: Vec<RecordView> = records
+            .iter()
+            .map(|r| RecordView {
+                group: None,
+                ..r.clone()
+            })
+            .collect();
+        assert_eq!(
+            kept_labels(&alone, &keep(&alone, &[], now, budget, &|_| 20 * MIB)),
+            ["Before delete 2", "Before delete 3", "External change"]
+        );
+        // Two groups of one name at two times are two groups.
+        let two = vec![
+            in_group(10 * DAY_MS, 1),
+            in_group(10 * DAY_MS + 1, 2),
+            view(20 * DAY_MS, "External change", &sha(4)),
+        ];
+        assert_eq!(
+            kept_labels(&two, &keep(&two, &[], now, budget, &|_| 30 * MIB)),
+            ["Before delete 2", "External change"]
+        );
     }
 
     fn sha(i: usize) -> String {
