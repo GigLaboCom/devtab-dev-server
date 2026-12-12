@@ -265,6 +265,10 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "history include",
             "history keep",
             "history status",
+            "history label",
+            "history labels",
+            "history relabel",
+            "history unlabel",
             "files list",
             "files forget",
             "files policy",
@@ -351,6 +355,7 @@ fn every_mode_of_add_trust_init_and_env_has_an_example() {
                 "devtab history purge",
                 "devtab history exclude --project",
                 "devtab history include --project",
+                "devtab history label",
             ][..],
         ),
         (

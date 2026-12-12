@@ -25,6 +25,10 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab history include`](#devtab-history-include)
   - [`devtab history keep`](#devtab-history-keep)
   - [`devtab history status`](#devtab-history-status)
+  - [`devtab history label`](#devtab-history-label)
+  - [`devtab history labels`](#devtab-history-labels)
+  - [`devtab history relabel`](#devtab-history-relabel)
+  - [`devtab history unlabel`](#devtab-history-unlabel)
 - [`devtab open`](#devtab-open)
 - [`devtab files`](#devtab-files)
   - [`devtab files list`](#devtab-files-list)
@@ -160,7 +164,7 @@ Commands:
   env                The environment git and its hooks run with: capture it, show it, add folders
                      and variables
   history            The local history of your projects: how long it is kept, delete a project's,
-                     choose what the companion's copies leave out
+                     choose what the companion's copies leave out, put labels
   open               Open one file on the extension's Projects page, writable unless a rule makes it
                      read-only
   files              The files you opened with `devtab open`: list them, forget them, choose whether
@@ -889,13 +893,18 @@ all copies together.
   devtab history include   take such a pattern back
   devtab history keep      set how long and how much is kept, for a project or for all
   devtab history status    show how long and how much is kept, and the room it takes
+  devtab history label     put a label — a name for this moment — in a project's history
+  devtab history labels    list a project's labels
+  devtab history relabel   rename a label
+  devtab history unlabel   delete a label
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index
 of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the
-versions older than it.
+versions older than it; `label`, `relabel` and `unlabel` write the project's labels in
+snapshots/<id>/marks.jsonl.
 
 To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it
-removed; a purge cannot be undone.
+removed; `unlabel` takes back a `label`; a purge cannot be undone.
 
 Usage: devtab history <COMMAND>
 
@@ -905,6 +914,10 @@ Commands:
   include  Take back a pattern excluded from a project's automatic copies
   keep     Set how long and how much local history the companion keeps, for a project or for all
   status   Show how long and how much local history is kept, and the room it takes
+  label    Put a label — a name for this moment — in a project's local history
+  labels   List the labels in a project's local history, newest first
+  relabel  Rename a label in a project's local history
+  unlabel  Delete a label from a project's local history
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -917,9 +930,10 @@ Examples:
   $ devtab history include --project ~/code/app 'logs/'
   $ devtab history keep --all --days 10
   $ devtab history status
+  $ devtab history label "before refactoring"
 
 Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2
-wrong usage; 3 not confirmed; 4 the companion is not running.
+wrong usage; 3 not confirmed, or a label refused; 4 the companion is not running.
 ```
 
 ### devtab history purge
@@ -1142,6 +1156,159 @@ Examples:
   $ devtab history status ~/code/app
 
 Exit codes: 0; 1 no such project; 4 the companion is not running.
+```
+
+### devtab history label
+
+```text
+Puts a label with the time of now in the history of a project: "before refactoring", "tests pass". A
+label copies nothing and changes nothing in the project; it names a moment. The Projects page shows
+it among the versions of the project and, in a file's history, with the file as it was at that
+moment (once the file has a version from before it); "Changes since" there shows what changed after
+it. It works in any added project, read-only ones too, and while writing is paused (`devtab pause`).
+
+A name is 1 to 100 characters after the spaces around it are trimmed, without a line end, a tab or
+an invisible or bidirectional character; two labels may have the same name. A project keeps at most
+1000 labels. A label lives as long as the versions around it: it goes with the versions of its day,
+and `devtab history purge` deletes it.
+
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+
+To undo: `devtab history unlabel` with the id the command prints.
+
+Usage: devtab history label [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The label's name: 1 to 100 characters, without a line end, a tab or an invisible character
+          (quote it)
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Label this moment of the project you are in:
+  $ cd ~/code/app && devtab history label "before refactoring"
+
+  By the project's id, printing the label as JSON:
+  $ devtab history label --project p_abcdefgh23 --json "tests pass"
+
+Exit codes: 0 done; 1 no such project; 3 refused: the name breaks the rule, or the project keeps
+1000 labels already; 4 the companion is not running.
+```
+
+### devtab history labels
+
+```text
+Prints the labels of a project's history, newest first: when (local time), the id, the kind and the
+name. The kind is `label` for one a person put (on the page or with `devtab history label`), or the
+git operation the companion marked. --json prints the companion's answer as one line of JSON.
+
+Changes nothing.
+
+Usage: devtab history labels [OPTIONS]
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ cd ~/code/app && devtab history labels
+  $ devtab history labels --project p_abcdefgh23 --json
+
+Exit codes: 0; 1 no such project; 4 the companion is not running.
+```
+
+### devtab history relabel
+
+```text
+Gives a label another name, by the label's id (`devtab history labels` lists them). Its time and id
+stay. The name follows the rule of `devtab history label`. Only a label a person put is renamed; one
+the companion put for its git operation is not.
+
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+
+To undo: `devtab history relabel` with the old name, which the command prints.
+
+Usage: devtab history relabel [OPTIONS] <ID> <NAME>
+
+Arguments:
+  <ID>
+          The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+
+  <NAME>
+          The new name: 1 to 100 characters, without a line end, a tab or an invisible character
+          (quote it)
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab history relabel --project p_abcdefgh23 m_k3j5h7g9a2 "before the parser rewrite"
+
+Exit codes: 0 done; 1 no such project or label; 3 refused: the name breaks the rule, or the label is
+the companion's; 4 the companion is not running.
+```
+
+### devtab history unlabel
+
+```text
+Deletes a label, by its id (`devtab history labels` lists them), of either kind. Only the label
+goes: no version of any file is deleted.
+
+What changes on this machine: the label leaves snapshots/<id>/marks.jsonl.
+
+To undo: it cannot be undone as it was; put a label again with `devtab history label` — it gets the
+time of now, not its old time.
+
+Usage: devtab history unlabel [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab history unlabel --project p_abcdefgh23 m_k3j5h7g9a2
+
+Exit codes: 0 done; 1 no such project or label; 4 the companion is not running.
 ```
 
 ## devtab open

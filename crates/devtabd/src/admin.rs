@@ -1,6 +1,6 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
 //! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include, keep,
-//! status),
+//! status, and the labels: label, labels, relabel, unlabel),
 //! push-allow, push-forget, resume-requests, pause and resume of writing, the terminal's position (status, set,
 //! end; a raise only from a caller the system said is not sandboxed) and the mirror of `devtab run`, doctor (and its dry run of a project's
 //! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
@@ -13,6 +13,7 @@
 //! person decided. `open` needs no confirmation: the
 //! person chose the file (a sandboxed caller never reaches this socket).
 
+use crate::api::history_marks;
 use crate::changes::{Caller, ChangeError, Ctx, ProjectOutcome};
 use crate::confirm::Confirmer;
 use crate::dirs::mode;
@@ -62,6 +63,17 @@ fn changed<T: serde::Serialize>(result: Result<T, ChangeError>) -> AdminResponse
             error(&code, message)
         }
     }
+}
+
+/// The journal's note of a label put, renamed or deleted from the terminal: the project and the mark's kind, never
+/// its name.
+fn marked_note(
+    answer: &Result<devtab_companion_api::admin::HistoryMarked, ChangeError>,
+) -> Option<(Option<String>, Option<String>, Value)> {
+    answer
+        .as_ref()
+        .ok()
+        .map(|m| (None, Some(m.id.clone()), json!({ "kind": m.mark.kind })))
 }
 
 pub fn run_state_name(state: ServerRunState) -> &'static str {
@@ -216,6 +228,29 @@ pub fn handle(
             "history-status",
             changed(sup.history_status(project.as_deref())),
         ),
+        AdminRequest::HistoryLabel { project, name } => {
+            let answer = history_marks::terminal_label(sup, project, name);
+            note = marked_note(&answer);
+            ("history-label", changed(answer))
+        }
+        AdminRequest::HistoryLabels { project } => (
+            "history-labels",
+            changed(history_marks::terminal_labels(sup, project)),
+        ),
+        AdminRequest::HistoryRelabel {
+            project,
+            mark,
+            name,
+        } => {
+            let answer = history_marks::terminal_relabel(sup, project, mark, name);
+            note = marked_note(&answer);
+            ("history-relabel", changed(answer))
+        }
+        AdminRequest::HistoryUnlabel { project, mark } => {
+            let answer = history_marks::terminal_unlabel(sup, project, mark);
+            note = marked_note(&answer);
+            ("history-unlabel", changed(answer))
+        }
         AdminRequest::PushAllow { remote } => {
             let answer = push_allow(sup, caller, remote.as_deref());
             if let Ok(a) = &answer {

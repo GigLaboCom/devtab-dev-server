@@ -4333,6 +4333,113 @@ mod history {
     }
 
     #[test]
+    fn the_terminal_labels_any_project_even_while_writing_is_paused() {
+        let h = Harness::new("h-labels-terminal");
+        let page = h.page(
+            7,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        );
+        page.result("events.subscribe", json!({"project": PROJECT}));
+        let ask = |request| h.admin_no_tty(request, None);
+        let ok = |answer: AdminResponse| match answer {
+            AdminResponse::Ok { result } => result,
+            other => panic!("{other:?}"),
+        };
+        h.admin_no_tty(AdminRequest::Pause, None);
+        while page.waiting().is_some() {}
+        // A read-only project, writing paused: the person at the terminal labels it all the same.
+        let put = ok(ask(AdminRequest::HistoryLabel {
+            project: PROJECT.into(),
+            name: " from the terminal ".into(),
+        }));
+        assert_eq!(put["id"], PROJECT);
+        assert_eq!(put["mark"]["name"], "from the terminal");
+        assert_eq!(put["mark"]["kind"], "user");
+        assert!(put["displayPath"].as_str().is_some());
+        match page.waiting() {
+            Some(ServerFrame::Event { name, data, .. }) => {
+                assert_eq!((name.as_str(), data), ("history.changed", json!({})));
+            }
+            other => panic!("{other:?}"),
+        }
+        let label = put["mark"]["id"].as_str().unwrap().to_owned();
+        h.clock.advance(1000);
+        let system = put_mark(&h, "Commit 3f9a1c2 to main", "system");
+        // Both kinds, newest first.
+        let listed = ok(ask(AdminRequest::HistoryLabels {
+            project: PROJECT.into(),
+        }));
+        let kinds: Vec<(&str, &str)> = listed["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["kind"].as_str().unwrap(), m["name"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("system", "Commit 3f9a1c2 to main"),
+                ("user", "from the terminal")
+            ]
+        );
+        // A system mark is not renamed; a person's is, and the answer names the name before.
+        let relabel = |mark: &str, name: &str| AdminRequest::HistoryRelabel {
+            project: PROJECT.into(),
+            mark: mark.into(),
+            name: name.into(),
+        };
+        assert_eq!(h.admin_code(&ask(relabel(&system, "mine"))), "refused");
+        let renamed = ok(ask(relabel(&label, "renamed")));
+        assert_eq!(renamed["mark"]["name"], "renamed");
+        assert_eq!(renamed["previousName"], "from the terminal");
+        // Refusals: the name, no such label, no such project.
+        for name in ["", "a\nb"] {
+            let answer = ask(AdminRequest::HistoryLabel {
+                project: PROJECT.into(),
+                name: name.into(),
+            });
+            assert_eq!(h.admin_code(&answer), "refused", "{name:?}");
+        }
+        for mark in ["m_zzzzzzzzzz", "nonsense"] {
+            let answer = ask(AdminRequest::HistoryUnlabel {
+                project: PROJECT.into(),
+                mark: mark.into(),
+            });
+            assert_eq!(h.admin_code(&answer), "not-found", "{mark}");
+        }
+        let answer = ask(AdminRequest::HistoryLabels {
+            project: "p_k2m4n6p7q2".into(),
+        });
+        assert_eq!(h.admin_code(&answer), "not-found");
+        // Deleted, of either kind: the answer is the mark that went.
+        for mark in [&label, &system] {
+            let gone = ok(ask(AdminRequest::HistoryUnlabel {
+                project: PROJECT.into(),
+                mark: mark.clone(),
+            }));
+            assert_eq!(gone["mark"]["id"], mark.as_str());
+        }
+        assert!(h.sup.snapshots.marks(PROJECT).is_empty());
+        // The journal names the project and the kind, never a label's name.
+        let lines: Vec<String> = h
+            .journal()
+            .into_iter()
+            .filter(|l| l.contains("label"))
+            .collect();
+        assert!(
+            lines.iter().any(|l| l.contains("history-label")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|l| !l.contains("from the terminal") && !l.contains("renamed")),
+            "{lines:?}"
+        );
+        assert!(h.journal_has_detail(&json!({"kind": "system"})));
+    }
+
+    #[test]
     fn a_label_tells_the_subscribed_pages_and_names_nothing() {
         let h = Harness::mine("h-labels-event");
         let page = h.page(

@@ -2,7 +2,7 @@
 .el .ds Aq '
 .TH devtab-history 1  "devtab-history " 
 .SH NAME
-devtab\-history \- The local history of your projects: how long it is kept, delete a project\*(Aqs, choose what the companion\*(Aqs copies leave out
+devtab\-history \- The local history of your projects: how long it is kept, delete a project\*(Aqs, choose what the companion\*(Aqs copies leave out, put labels
 .SH SYNOPSIS
 \fBdevtab history\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
@@ -15,10 +15,14 @@ The companion\*(Aqs copies leave out .git, files git ignores, secrets (.env, key
   devtab history include   take such a pattern back
   devtab history keep      set how long and how much is kept, for a project or for all
   devtab history status    show how long and how much is kept, and the room it takes
+  devtab history label     put a label — a name for this moment — in a project\*(Aqs history
+  devtab history labels    list a project\*(Aqs labels
+  devtab history relabel   rename a label
+  devtab history unlabel   delete a label
 .PP
-What changes on this machine: `purge` deletes the project\*(Aqs history folders and the server\*(Aqs index of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the versions older than it.
+What changes on this machine: `purge` deletes the project\*(Aqs history folders and the server\*(Aqs index of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the versions older than it; `label`, `relabel` and `unlabel` write the project\*(Aqs labels in snapshots/<id>/marks.jsonl.
 .PP
-To undo: `include` takes back an `exclude`; `keep \-\-reset` takes back a term, not the versions it removed; a purge cannot be undone.
+To undo: `include` takes back an `exclude`; `keep \-\-reset` takes back a term, not the versions it removed; `unlabel` takes back a `label`; a purge cannot be undone.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -40,6 +44,18 @@ Set how long and how much local history the companion keeps, for a project or fo
 devtab\-history\-status(1)
 Show how long and how much local history is kept, and the room it takes
 .TP
+devtab\-history\-label(1)
+Put a label — a name for this moment — in a project\*(Aqs local history
+.TP
+devtab\-history\-labels(1)
+List the labels in a project\*(Aqs local history, newest first
+.TP
+devtab\-history\-relabel(1)
+Rename a label in a project\*(Aqs local history
+.TP
+devtab\-history\-unlabel(1)
+Delete a label from a project\*(Aqs local history
+.TP
 devtab\-history\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH EXTRA
@@ -49,5 +65,6 @@ Examples:
   $ devtab history include \-\-project ~/code/app \*(Aqlogs/\*(Aq
   $ devtab history keep \-\-all \-\-days 10
   $ devtab history status
+  $ devtab history label "before refactoring"
 
-Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2 wrong usage; 3 not confirmed; 4 the companion is not running.
+Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2 wrong usage; 3 not confirmed, or a label refused; 4 the companion is not running.

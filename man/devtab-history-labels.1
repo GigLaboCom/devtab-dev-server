@@ -1,0 +1,27 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-history-labels 1  "devtab-history-labels " 
+.SH NAME
+devtab\-history\-labels \- List the labels in a project\*(Aqs local history, newest first
+.SH SYNOPSIS
+\fBdevtab history labels\fR [\fB\-\-project\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Prints the labels of a project\*(Aqs history, newest first: when (local time), the id, the kind and the name. The kind is `label` for one a person put (on the page or with `devtab history label`), or the git operation the companion marked. \-\-json prints the companion\*(Aqs answer as one line of JSON.
+.PP
+Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-\-project\fR \fI<PATH|ID>\fR [default: .]
+The project: its folder or its id from `devtab list` (default: the current folder)
+.TP
+\fB\-\-json\fR
+Print the companion\*(Aqs answer as one line of JSON
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH EXTRA
+Examples:
+  $ cd ~/code/app && devtab history labels
+  $ devtab history labels \-\-project p_abcdefgh23 \-\-json
+
+Exit codes: 0; 1 no such project; 4 the companion is not running.

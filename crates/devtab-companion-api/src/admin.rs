@@ -4,7 +4,7 @@
 //! these. The supervisor takes the caller's current folder and whether it has a terminal from the system, not from
 //! the request; `tty` here only says that `devtab` itself can ask on its terminal.
 
-use crate::methods::{CreatedVia, FileMode, LocationMode};
+use crate::methods::{CreatedVia, FileMode, LocationMode, Mark};
 use serde::{Deserialize, Serialize};
 
 /// A request of `devtab`.
@@ -117,6 +117,19 @@ pub enum AdminRequest {
         #[serde(default)]
         project: Option<String>,
     },
+    /// Put a label — a named moment — in an added project's history now (by its root, absolute, or id), whatever
+    /// its class and the pause of writing.
+    HistoryLabel { project: String, name: String },
+    /// The marks of an added project's history, of both kinds, newest first.
+    HistoryLabels { project: String },
+    /// Rename a label a person put.
+    HistoryRelabel {
+        project: String,
+        mark: String,
+        name: String,
+    },
+    /// Delete a mark of an added project's history, of either kind.
+    HistoryUnlabel { project: String, mark: String },
     /// Allow the page's pushes of the project in the caller's current folder to a remote (its name; `None`: the
     /// remote a push of the current branch goes to) at the remote's push address as it is now.
     PushAllow {
@@ -1047,6 +1060,27 @@ pub struct HistoryPatterns {
     pub display_path: String,
     /// The patterns the project's automatic copies leave out now, besides the defaults.
     pub exclude: Vec<String>,
+}
+
+/// `history-label`, `history-relabel`, `history-unlabel`: the mark put, renamed or deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMarked {
+    pub id: String,
+    pub display_path: String,
+    pub mark: Mark,
+    /// `history-relabel`: the name before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_name: Option<String>,
+}
+
+/// `history-labels`: the marks of a project's history, of both kinds, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMarks {
+    pub id: String,
+    pub display_path: String,
+    pub marks: Vec<Mark>,
 }
 
 /// Where a value of the local history's term or size comes from (`history-keep`, `history-status`).

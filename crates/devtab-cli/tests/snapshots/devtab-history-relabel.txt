@@ -1,0 +1,35 @@
+Gives a label another name, by the label's id (`devtab history labels` lists them). Its time and id
+stay. The name follows the rule of `devtab history label`. Only a label a person put is renamed; one
+the companion put for its git operation is not.
+
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+
+To undo: `devtab history relabel` with the old name, which the command prints.
+
+Usage: devtab history relabel [OPTIONS] <ID> <NAME>
+
+Arguments:
+  <ID>
+          The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+
+  <NAME>
+          The new name: 1 to 100 characters, without a line end, a tab or an invisible character
+          (quote it)
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab history relabel --project p_abcdefgh23 m_k3j5h7g9a2 "before the parser rewrite"
+
+Exit codes: 0 done; 1 no such project or label; 3 refused: the name breaks the rule, or the label is
+the companion's; 4 the companion is not running.

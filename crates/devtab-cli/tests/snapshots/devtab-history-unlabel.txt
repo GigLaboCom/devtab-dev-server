@@ -1,0 +1,30 @@
+Deletes a label, by its id (`devtab history labels` lists them), of either kind. Only the label
+goes: no version of any file is deleted.
+
+What changes on this machine: the label leaves snapshots/<id>/marks.jsonl.
+
+To undo: it cannot be undone as it was; put a label again with `devtab history label` — it gets the
+time of now, not its old time.
+
+Usage: devtab history unlabel [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab history unlabel --project p_abcdefgh23 m_k3j5h7g9a2
+
+Exit codes: 0 done; 1 no such project or label; 4 the companion is not running.

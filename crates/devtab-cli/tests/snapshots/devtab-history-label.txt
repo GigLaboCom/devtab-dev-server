@@ -1,0 +1,43 @@
+Puts a label with the time of now in the history of a project: "before refactoring", "tests pass". A
+label copies nothing and changes nothing in the project; it names a moment. The Projects page shows
+it among the versions of the project and, in a file's history, with the file as it was at that
+moment (once the file has a version from before it); "Changes since" there shows what changed after
+it. It works in any added project, read-only ones too, and while writing is paused (`devtab pause`).
+
+A name is 1 to 100 characters after the spaces around it are trimmed, without a line end, a tab or
+an invisible or bidirectional character; two labels may have the same name. A project keeps at most
+1000 labels. A label lives as long as the versions around it: it goes with the versions of its day,
+and `devtab history purge` deletes it.
+
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+
+To undo: `devtab history unlabel` with the id the command prints.
+
+Usage: devtab history label [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The label's name: 1 to 100 characters, without a line end, a tab or an invisible character
+          (quote it)
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Label this moment of the project you are in:
+  $ cd ~/code/app && devtab history label "before refactoring"
+
+  By the project's id, printing the label as JSON:
+  $ devtab history label --project p_abcdefgh23 --json "tests pass"
+
+Exit codes: 0 done; 1 no such project; 3 refused: the name breaks the rule, or the project keeps
+1000 labels already; 4 the companion is not running.

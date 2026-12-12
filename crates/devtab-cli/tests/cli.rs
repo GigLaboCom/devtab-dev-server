@@ -1077,6 +1077,87 @@ fn history_from_the_command_line() {
 }
 
 #[test]
+fn history_labels_from_the_command_line() {
+    let h = Home::new("labels");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let project = h.home().join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    // A read-only project: the terminal labels it all the same.
+    assert!(h.devtab(&["add"], &project).status.success());
+    let out = h.devtab(&["history", "label", "before refactoring"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    let said = text(&out);
+    assert!(
+        said.contains("Put the label \"before refactoring\" in the history of ~/app (p_"),
+        "{said}"
+    );
+    assert!(
+        said.contains("To undo: devtab history unlabel --project p_"),
+        "{said}"
+    );
+    let out = h.devtab(&["history", "label", "--json", "tests pass"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    let put: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 1);
+    assert_eq!(put["displayPath"], "~/app");
+    assert_eq!(put["mark"]["name"], "tests pass");
+    assert_eq!(put["mark"]["kind"], "user");
+    let id = put["mark"]["id"].as_str().unwrap().to_owned();
+    // The list, newest first; and as JSON.
+    let out = h.devtab(&["history", "labels"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    let listed = text(&out);
+    assert!(listed.contains("Labels of ~/app (p_"), "{listed}");
+    let tests = listed.find("label   tests pass").expect("the newer label");
+    let before = listed
+        .find("label   before refactoring")
+        .expect("the older label");
+    assert!(tests < before, "{listed}");
+    let out = h.devtab(&["history", "labels", "--json"], &project);
+    let listed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(listed["marks"].as_array().unwrap().len(), 2);
+    // Renamed, with the way back.
+    let out = h.devtab(&["history", "relabel", &id, "tests pass again"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("To undo: devtab history relabel --project "),
+        "{}",
+        text(&out)
+    );
+    assert!(text(&out).contains("'tests pass'"), "{}", text(&out));
+    // Refused (3): a name with a line end; no such label (1); no such project (1).
+    let out = h.devtab(&["history", "label", "two\nlines"], &project);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(text(&out).contains("1 to 100 characters"), "{}", text(&out));
+    let out = h.devtab(&["history", "unlabel", "m_zzzzzzzzzz"], &project);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let elsewhere = h.home().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let out = h.devtab(&["history", "labels"], &elsewhere);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    // Deleted.
+    let out = h.devtab(&["history", "unlabel", &id], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("Deleted the label \"tests pass again\""),
+        "{}",
+        text(&out)
+    );
+    let out = h.devtab(&["history", "unlabel", "--json", &id], &project);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    // The labels live in the companion's store of the project.
+    let marks = std::fs::read_dir(h.state().join("snapshots"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path().join("marks.jsonl"))
+        .find(|p| p.exists())
+        .expect("marks.jsonl");
+    let kept = std::fs::read_to_string(marks).unwrap();
+    assert_eq!(kept.lines().count(), 1, "{kept}");
+    assert!(kept.contains("before refactoring"));
+}
+
+#[test]
 fn history_keep_and_status() {
     let h = Home::new("history-keep");
     let code = |args: &[&str], cwd: &Path| {

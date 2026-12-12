@@ -17,13 +17,18 @@ all copies together.
   devtab history include   take such a pattern back
   devtab history keep      set how long and how much is kept, for a project or for all
   devtab history status    show how long and how much is kept, and the room it takes
+  devtab history label     put a label — a name for this moment — in a project's history
+  devtab history labels    list a project's labels
+  devtab history relabel   rename a label
+  devtab history unlabel   delete a label
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index
 of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the
-versions older than it.
+versions older than it; `label`, `relabel` and `unlabel` write the project's labels in
+snapshots/<id>/marks.jsonl.
 
 To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it
-removed; a purge cannot be undone.
+removed; `unlabel` takes back a `label`; a purge cannot be undone.
 
 Usage: devtab history <COMMAND>
 
@@ -33,6 +38,10 @@ Commands:
   include  Take back a pattern excluded from a project's automatic copies
   keep     Set how long and how much local history the companion keeps, for a project or for all
   status   Show how long and how much local history is kept, and the room it takes
+  label    Put a label — a name for this moment — in a project's local history
+  labels   List the labels in a project's local history, newest first
+  relabel  Rename a label in a project's local history
+  unlabel  Delete a label from a project's local history
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -45,6 +54,7 @@ Examples:
   $ devtab history include --project ~/code/app 'logs/'
   $ devtab history keep --all --days 10
   $ devtab history status
+  $ devtab history label "before refactoring"
 
 Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2
-wrong usage; 3 not confirmed; 4 the companion is not running.
+wrong usage; 3 not confirmed, or a label refused; 4 the companion is not running.

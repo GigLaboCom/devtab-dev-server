@@ -321,6 +321,30 @@ pub enum HistoryCommand {
         after_long_help = h::HISTORY_STATUS_AFTER
     )]
     Status(HistoryStatusArgs),
+    #[command(
+        about = h::HISTORY_LABEL_ABOUT,
+        long_about = h::HISTORY_LABEL_LONG,
+        after_long_help = h::HISTORY_LABEL_AFTER
+    )]
+    Label(HistoryLabelArgs),
+    #[command(
+        about = h::HISTORY_LABELS_ABOUT,
+        long_about = h::HISTORY_LABELS_LONG,
+        after_long_help = h::HISTORY_LABELS_AFTER
+    )]
+    Labels(HistoryLabelsArgs),
+    #[command(
+        about = h::HISTORY_RELABEL_ABOUT,
+        long_about = h::HISTORY_RELABEL_LONG,
+        after_long_help = h::HISTORY_RELABEL_AFTER
+    )]
+    Relabel(HistoryRelabelArgs),
+    #[command(
+        about = h::HISTORY_UNLABEL_ABOUT,
+        long_about = h::HISTORY_UNLABEL_LONG,
+        after_long_help = h::HISTORY_UNLABEL_AFTER
+    )]
+    Unlabel(HistoryUnlabelArgs),
 }
 
 #[derive(Debug, Args)]
@@ -361,6 +385,58 @@ pub struct HistoryStatusArgs {
     /// One project: its folder or its id from `devtab list` (default: every project)
     #[arg(value_name = "PATH|ID")]
     pub project: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryLabelArgs {
+    /// The label's name: 1 to 100 characters, without a line end, a tab or an invisible character (quote it)
+    #[arg(value_name = "NAME")]
+    pub name: String,
+    /// The project: its folder or its id from `devtab list` (default: the current folder)
+    #[arg(long, value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
+    /// Print the companion's answer as one line of JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryLabelsArgs {
+    /// The project: its folder or its id from `devtab list` (default: the current folder)
+    #[arg(long, value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
+    /// Print the companion's answer as one line of JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryRelabelArgs {
+    /// The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+    #[arg(value_name = "ID")]
+    pub mark: String,
+    /// The new name: 1 to 100 characters, without a line end, a tab or an invisible character (quote it)
+    #[arg(value_name = "NAME")]
+    pub name: String,
+    /// The project: its folder or its id from `devtab list` (default: the current folder)
+    #[arg(long, value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
+    /// Print the companion's answer as one line of JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryUnlabelArgs {
+    /// The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+    #[arg(value_name = "ID")]
+    pub mark: String,
+    /// The project: its folder or its id from `devtab list` (default: the current folder)
+    #[arg(long, value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
+    /// Print the companion's answer as one line of JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

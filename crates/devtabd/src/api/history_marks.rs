@@ -1,4 +1,6 @@
-//! A person's labels in a project's history (§4.6): `history.putMark`, `history.renameMark`, `history.deleteMark`.
+//! A person's labels in a project's history (§4.6): `history.putMark`, `history.renameMark`, `history.deleteMark`
+//! for the page, and the same for the terminal (`devtab history label | labels | relabel | unlabel`, through
+//! `crate::admin`), which labels any added project at any time, whatever its class and the pause of writing.
 //! A label is a mark of kind `user` (`snapshots::marks`): only the companion keeps it, in
 //! `snapshots/<id>/marks.jsonl`, under the store's lock — the server is never asked, and the project's own lock of
 //! writes is not taken (a label writes nothing in the project). The page labels a writable project only, and not while
@@ -8,13 +10,16 @@
 
 use super::history::tell_history_changed;
 use super::{Call, internal, invalid_field, params, to_value};
+use crate::changes::ChangeError;
 use crate::snapshots::marks::{MarkError, StoredMark, mark_of, valid_id};
-use crate::state::Supervisor;
+use crate::state::{Supervisor, lock};
+use devtab_companion_api::admin::{HistoryMarked, HistoryMarks};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{
-    Empty, HistoryMarkParams, HistoryPutMarkParams, HistoryRenameMarkParams,
+    Empty, HistoryMarkParams, HistoryPutMarkParams, HistoryRenameMarkParams, Mark,
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// The rule of a label's name, as the refusal says it.
 fn name_rule(max: u64) -> String {
@@ -193,6 +198,108 @@ pub fn delete_mark(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     call.journal_detail(json!({ "kind": mark.kind }));
     tell_after_reply(call, &project);
     to_value(&Empty {})
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// The terminal
+
+fn for_terminal(e: &LabelError, max_name: u64) -> ChangeError {
+    match e {
+        LabelError::Name(_) => ChangeError::Refused(name_rule(max_name)),
+        LabelError::Full(limit) => ChangeError::Refused(format!(
+            "this project keeps {limit} labels already; delete some (devtab history unlabel) to put another"
+        )),
+        LabelError::System => ChangeError::Refused(
+            "only a label a person put can be renamed; this one is the companion's".into(),
+        ),
+        LabelError::NotFound => ChangeError::Api(ErrorBody::new(
+            ErrorCode::NotFound,
+            "no such label in this project (devtab history labels lists them)",
+        )),
+        LabelError::Io => ChangeError::Failed("the label could not be written".into()),
+    }
+}
+
+/// An added project by its root (absolute) or id, and how the terminal names it.
+fn terminal_project(sup: &Supervisor, key: &str) -> Result<(String, String), ChangeError> {
+    let id = sup.find_project(key)?;
+    let root = lock(&sup.config)
+        .project(&id)
+        .map(|p| p.root.clone())
+        .ok_or_else(|| ChangeError::Failed("the project went away meanwhile".into()))?;
+    Ok((id, sup.display(&root)))
+}
+
+fn marked(
+    id: String,
+    display_path: String,
+    m: &StoredMark,
+    previous_name: Option<String>,
+) -> Result<HistoryMarked, ChangeError> {
+    Ok(HistoryMarked {
+        id,
+        display_path,
+        mark: mark_of(m)
+            .ok_or_else(|| ChangeError::Failed("the label could not be read back".into()))?,
+        previous_name,
+    })
+}
+
+/// `devtab history label`: a label now, in any added project, whatever its class and the pause.
+pub fn terminal_label(
+    sup: &Arc<Supervisor>,
+    key: &str,
+    name: &str,
+) -> Result<HistoryMarked, ChangeError> {
+    let (id, display_path) = terminal_project(sup, key)?;
+    let max_name = sup.limits.max_mark_name_chars;
+    let mark = put(sup, &id, name).map_err(|e| for_terminal(&e, max_name))?;
+    tell_history_changed(sup, &id);
+    marked(id, display_path, &mark, None)
+}
+
+/// `devtab history labels`: the marks of both kinds, newest first.
+pub fn terminal_labels(sup: &Supervisor, key: &str) -> Result<HistoryMarks, ChangeError> {
+    let (id, display_path) = terminal_project(sup, key)?;
+    let mut marks: Vec<Mark> = sup
+        .snapshots
+        .marks(&id)
+        .iter()
+        .filter_map(mark_of)
+        .collect();
+    marks.sort_by(|a, b| b.time_ms.cmp(&a.time_ms).then_with(|| a.id.cmp(&b.id)));
+    Ok(HistoryMarks {
+        id,
+        display_path,
+        marks,
+    })
+}
+
+/// `devtab history relabel`: a label a person put gets another name.
+pub fn terminal_relabel(
+    sup: &Arc<Supervisor>,
+    key: &str,
+    mark: &str,
+    name: &str,
+) -> Result<HistoryMarked, ChangeError> {
+    let (id, display_path) = terminal_project(sup, key)?;
+    let max_name = sup.limits.max_mark_name_chars;
+    let (before, after) = rename(sup, &id, mark, name).map_err(|e| for_terminal(&e, max_name))?;
+    tell_history_changed(sup, &id);
+    marked(id, display_path, &after, Some(before.name))
+}
+
+/// `devtab history unlabel`: a mark of either kind goes.
+pub fn terminal_unlabel(
+    sup: &Arc<Supervisor>,
+    key: &str,
+    mark: &str,
+) -> Result<HistoryMarked, ChangeError> {
+    let (id, display_path) = terminal_project(sup, key)?;
+    let max_name = sup.limits.max_mark_name_chars;
+    let gone = delete(sup, &id, mark).map_err(|e| for_terminal(&e, max_name))?;
+    tell_history_changed(sup, &id);
+    marked(id, display_path, &gone, None)
 }
 
 #[cfg(test)]

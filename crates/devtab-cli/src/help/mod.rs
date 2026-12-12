@@ -1458,7 +1458,7 @@ Examples:
 
 Exit codes: 0.";
 
-pub const HISTORY_ABOUT: &str = "The local history of your projects: how long it is kept, delete a project's, choose what the companion's copies leave out";
+pub const HISTORY_ABOUT: &str = "The local history of your projects: how long it is kept, delete a project's, choose what the companion's copies leave out, put labels";
 
 pub const HISTORY_LONG: &str = "\
 The Projects page shows every earlier version of a file it can find: the local history of the companion's server \
@@ -1477,12 +1477,17 @@ The companion's copies leave out .git, files git ignores, secrets (.env, keys, �
   devtab history include   take such a pattern back
   devtab history keep      set how long and how much is kept, for a project or for all
   devtab history status    show how long and how much is kept, and the room it takes
+  devtab history label     put a label — a name for this moment — in a project's history
+  devtab history labels    list a project's labels
+  devtab history relabel   rename a label
+  devtab history unlabel   delete a label
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index of it; \
-`exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the versions older than it.
+`exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the versions older than it; \
+`label`, `relabel` and `unlabel` write the project's labels in snapshots/<id>/marks.jsonl.
 
-To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it removed; a purge \
-cannot be undone.";
+To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it removed; \
+`unlabel` takes back a `label`; a purge cannot be undone.";
 
 pub const HISTORY_AFTER: &str = "\
 Examples:
@@ -1491,9 +1496,10 @@ Examples:
   $ devtab history include --project ~/code/app 'logs/'
   $ devtab history keep --all --days 10
   $ devtab history status
+  $ devtab history label \"before refactoring\"
 
 Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2 wrong usage; \
-3 not confirmed; 4 the companion is not running.";
+3 not confirmed, or a label refused; 4 the companion is not running.";
 
 pub const HISTORY_PURGE_ABOUT: &str =
     "Delete a project's local history: the server's and the companion's copies of its files";
@@ -1632,6 +1638,86 @@ Examples:
   $ devtab history status ~/code/app
 
 Exit codes: 0; 1 no such project; 4 the companion is not running.";
+
+pub const HISTORY_LABEL_ABOUT: &str =
+    "Put a label — a name for this moment — in a project's local history";
+
+pub const HISTORY_LABEL_LONG: &str = "\
+Puts a label with the time of now in the history of a project: \"before refactoring\", \"tests pass\". A label \
+copies nothing and changes nothing in the project; it names a moment. The Projects page shows it among the \
+versions of the project and, in a file's history, with the file as it was at that moment (once the file has a \
+version from before it); \"Changes since\" there shows what changed after it. It works in any added project, \
+read-only ones too, and while writing is paused (`devtab pause`).
+
+A name is 1 to 100 characters after the spaces around it are trimmed, without a line end, a tab or an invisible \
+or bidirectional character; two labels may have the same name. A project keeps at most 1000 labels. A label lives \
+as long as the versions around it: it goes with the versions of its day, and `devtab history purge` deletes it.
+
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+
+To undo: `devtab history unlabel` with the id the command prints.";
+
+pub const HISTORY_LABEL_AFTER: &str = "\
+Examples:
+  Label this moment of the project you are in:
+  $ cd ~/code/app && devtab history label \"before refactoring\"
+
+  By the project's id, printing the label as JSON:
+  $ devtab history label --project p_abcdefgh23 --json \"tests pass\"
+
+Exit codes: 0 done; 1 no such project; 3 refused: the name breaks the rule, or the project keeps 1000 labels \
+already; 4 the companion is not running.";
+
+pub const HISTORY_LABELS_ABOUT: &str = "List the labels in a project's local history, newest first";
+
+pub const HISTORY_LABELS_LONG: &str = "\
+Prints the labels of a project's history, newest first: when (local time), the id, the kind and the name. The kind \
+is `label` for one a person put (on the page or with `devtab history label`), or the git operation the companion \
+marked. --json prints the companion's answer as one line of JSON.
+
+Changes nothing.";
+
+pub const HISTORY_LABELS_AFTER: &str = "\
+Examples:
+  $ cd ~/code/app && devtab history labels
+  $ devtab history labels --project p_abcdefgh23 --json
+
+Exit codes: 0; 1 no such project; 4 the companion is not running.";
+
+pub const HISTORY_RELABEL_ABOUT: &str = "Rename a label in a project's local history";
+
+pub const HISTORY_RELABEL_LONG: &str = "\
+Gives a label another name, by the label's id (`devtab history labels` lists them). Its time and id stay. The name \
+follows the rule of `devtab history label`. Only a label a person put is renamed; one the companion put for its git \
+operation is not.
+
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+
+To undo: `devtab history relabel` with the old name, which the command prints.";
+
+pub const HISTORY_RELABEL_AFTER: &str = "\
+Examples:
+  $ devtab history relabel --project p_abcdefgh23 m_k3j5h7g9a2 \"before the parser rewrite\"
+
+Exit codes: 0 done; 1 no such project or label; 3 refused: the name breaks the rule, or the label is the \
+companion's; 4 the companion is not running.";
+
+pub const HISTORY_UNLABEL_ABOUT: &str = "Delete a label from a project's local history";
+
+pub const HISTORY_UNLABEL_LONG: &str = "\
+Deletes a label, by its id (`devtab history labels` lists them), of either kind. Only the label goes: no version of \
+any file is deleted.
+
+What changes on this machine: the label leaves snapshots/<id>/marks.jsonl.
+
+To undo: it cannot be undone as it was; put a label again with `devtab history label` — it gets the time of now, \
+not its old time.";
+
+pub const HISTORY_UNLABEL_AFTER: &str = "\
+Examples:
+  $ devtab history unlabel --project p_abcdefgh23 m_k3j5h7g9a2
+
+Exit codes: 0 done; 1 no such project or label; 4 the companion is not running.";
 
 pub const OPEN_ABOUT: &str =
     "Open one file on the extension's Projects page, writable unless a rule makes it read-only";

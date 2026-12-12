@@ -1315,6 +1315,140 @@ fn history(layout: &Layout, a: &HistoryArgs) -> Done {
         }
         HistoryCommand::Keep(k) => history_keep(layout, k)?,
         HistoryCommand::Status(st) => history_status(layout, st.project.as_deref())?,
+        HistoryCommand::Label(_)
+        | HistoryCommand::Labels(_)
+        | HistoryCommand::Relabel(_)
+        | HistoryCommand::Unlabel(_) => history_labels(layout, &a.command)?,
+    }
+    Ok(())
+}
+
+/// When a label was put, in local time.
+fn label_time(ms: u64) -> String {
+    devtab_log::record::at_ms(ms, devtab_log::config::Time::Local).unwrap_or_else(|| ms.to_string())
+}
+
+/// What `devtab history labels` says of a mark's kind: `label` for a person's, the git operation for the companion's.
+fn label_kind(mark: &devtab_companion_api::methods::Mark) -> String {
+    match mark.operation {
+        Some(op) => serde_json::to_value(op)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default(),
+        None => "label".to_owned(),
+    }
+}
+
+/// What `devtab history labels` prints.
+fn print_labels(shown: &devtab_companion_api::admin::HistoryMarks) {
+    if shown.marks.is_empty() {
+        println!(
+            "No labels in the history of {} ({}).",
+            shown.display_path, shown.id
+        );
+        return;
+    }
+    println!(
+        "Labels of {} ({}), newest first:",
+        shown.display_path, shown.id
+    );
+    for m in &shown.marks {
+        println!(
+            "{}  {}  {:<7} {}",
+            label_time(m.time_ms),
+            m.id,
+            label_kind(m),
+            m.name
+        );
+    }
+}
+
+/// `devtab history label | labels | relabel | unlabel`: a person's labels in a project's history, kept by the
+/// companion. `--json` prints its answer as it is, on one line.
+fn history_labels(layout: &Layout, command: &HistoryCommand) -> Done {
+    use devtab_companion_api::admin::HistoryMarked;
+    let (request, json) = match command {
+        HistoryCommand::Label(l) => (
+            AdminRequest::HistoryLabel {
+                project: project_key(&l.project)?,
+                name: l.name.clone(),
+            },
+            l.json,
+        ),
+        HistoryCommand::Labels(l) => (
+            AdminRequest::HistoryLabels {
+                project: project_key(&l.project)?,
+            },
+            l.json,
+        ),
+        HistoryCommand::Relabel(r) => (
+            AdminRequest::HistoryRelabel {
+                project: project_key(&r.project)?,
+                mark: r.mark.clone(),
+                name: r.name.clone(),
+            },
+            r.json,
+        ),
+        HistoryCommand::Unlabel(u) => (
+            AdminRequest::HistoryUnlabel {
+                project: project_key(&u.project)?,
+                mark: u.mark.clone(),
+            },
+            u.json,
+        ),
+        _ => return Ok(()),
+    };
+    let answer = admin(layout, &request)?;
+    if json {
+        println!("{answer}");
+        return Ok(());
+    }
+    if let HistoryCommand::Labels(_) = command {
+        print_labels(&parse(answer)?);
+        return Ok(());
+    }
+    let m: HistoryMarked = parse(answer)?;
+    let mark = &m.mark;
+    match command {
+        HistoryCommand::Label(_) => {
+            println!(
+                "Put the label \"{}\" in the history of {} ({}) at {} ({}).",
+                mark.name,
+                m.display_path,
+                m.id,
+                label_time(mark.time_ms),
+                mark.id
+            );
+            println!(
+                "To undo: devtab history unlabel --project {} {}",
+                m.id, mark.id
+            );
+        }
+        HistoryCommand::Relabel(_) => {
+            println!(
+                "Renamed the label {} of {} ({}) to \"{}\".",
+                mark.id, m.display_path, m.id, mark.name
+            );
+            if let Some(before) = &m.previous_name {
+                println!(
+                    "To undo: devtab history relabel --project {} {} {}",
+                    m.id,
+                    mark.id,
+                    devtab_companion_api::command::Form::HERE
+                        .word(before)
+                        .unwrap_or_else(|| "<name>".to_owned())
+                );
+            }
+        }
+        _ => {
+            println!(
+                "Deleted the label \"{}\" ({}) of {} ({}).",
+                mark.name, mark.id, m.display_path, m.id
+            );
+            println!(
+                "To undo: put it again with devtab history label — it gets the time of now, not its old time."
+            );
+        }
     }
     Ok(())
 }

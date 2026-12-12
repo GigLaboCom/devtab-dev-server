@@ -1,0 +1,25 @@
+Prints the labels of a project's history, newest first: when (local time), the id, the kind and the
+name. The kind is `label` for one a person put (on the page or with `devtab history label`), or the
+git operation the companion marked. --json prints the companion's answer as one line of JSON.
+
+Changes nothing.
+
+Usage: devtab history labels [OPTIONS]
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ cd ~/code/app && devtab history labels
+  $ devtab history labels --project p_abcdefgh23 --json
+
+Exit codes: 0; 1 no such project; 4 the companion is not running.
