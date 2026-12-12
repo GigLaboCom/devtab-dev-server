@@ -827,6 +827,20 @@ impl Supervisor {
             .collect()
     }
 
+    /// The companion starts (`lib::run`, before its server is ready): the history's report begins a run — the one
+    /// before becomes the last, whose end gives the cause of the gaps found now — and is written at once.
+    pub fn history_run_started(&self) {
+        self.history_report.start(self.clock.now_ms());
+        self.write_history_report(true);
+    }
+
+    /// The companion ends as `end` says (`lib::shutdown`, `lib::fail`): the history's report notes it, written at
+    /// once.
+    pub fn history_run_ended(&self, end: crate::snapshots::report::RunEnd) {
+        self.history_report.end(end, self.clock.now_ms());
+        self.write_history_report(true);
+    }
+
     /// Writes `history-report.json` when its counts changed (every minute), or now (`at_once`).
     pub fn write_history_report(&self, at_once: bool) {
         self.history_report
@@ -1217,7 +1231,7 @@ impl Supervisor {
             let state = lock(&self.runtime).get(&entry.id).map(|r| r.state);
             if refused && state == Some(ProjectRunState::Error) {
                 if self.layer_allows(&entry) {
-                    self.open_project(&entry);
+                    self.open_project_as(&entry, Some(crate::snapshots::Opened::Retried));
                 }
                 continue;
             }

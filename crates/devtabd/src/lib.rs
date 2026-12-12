@@ -190,6 +190,8 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
         // Which projects are remembered is not known: the history's report forgets none of them.
         sup.history_report.keep_every_project();
     }
+    // Before the projects open: their gaps' cause is how the last run ended.
+    sup.history_run_started();
     // The failures in a row, across processes: the pause before this process starts its server, and the record of
     // its failure before it ends.
     let restarts = Arc::new(restarts::Restarts::new(
@@ -261,13 +263,15 @@ fn start_logging(layout: &Layout, echo: bool) -> Option<Arc<logging::Logging>> {
     logging
 }
 
-/// A clean stop: the terminal's sessions ended, the history notes when the companion stopped watching each project,
-/// the server's input closed and waited for, the sockets removed, the process ended.
+/// A clean stop: the terminal's sessions ended, the history notes when the companion stopped watching each project
+/// (and its report that this run ended with a stop), the server's input closed and waited for, the sockets removed,
+/// the process ended.
 pub fn shutdown(sup: &Supervisor) -> ! {
     sup.stopping.store(true, Ordering::SeqCst);
     tracing::info!("stopping");
     sup.terminals.stop_all();
     sup.history_watching();
+    sup.history_run_ended(snapshots::report::RunEnd::Stop);
     sup.server.stop();
     sockets::remove(&sup.layout);
     std::process::exit(0);
@@ -290,6 +294,7 @@ pub fn fail(sup: &Supervisor, failure: Failure) -> ! {
         .record("companion", "stop", None, failure.code(), 0);
     sup.terminals.stop_all();
     sup.history_watching();
+    sup.history_run_ended(snapshots::report::RunEnd::ServerFailed);
     sockets::remove(&sup.layout);
     std::process::exit(i32::from(EXIT_SERVER_FAILED));
 }

@@ -492,6 +492,16 @@ impl Report {
         });
     }
 
+    /// The cause of a gap closed when a project opened for `why`: added again, opened late in this run after a
+    /// refusal, or at the start of this run — then how the last run ended ([`Self::cause_at_start`]).
+    pub fn cause(&self, why: super::Opened) -> GapCause {
+        match why {
+            super::Opened::Added => GapCause::Readded,
+            super::Opened::Retried => GapCause::NotOpen,
+            _ => self.cause_at_start(),
+        }
+    }
+
     /// The cause of a gap closed when a project opened at the start of this run: how the last run ended.
     pub fn cause_at_start(&self) -> GapCause {
         match self.lock().last.as_ref() {
@@ -768,6 +778,49 @@ mod tests {
         r.gap(A, DAY0 + DAY_MS, GapCause::NotStopped, seen(2));
         let t = r.tally(None, DAY0 + DAY_MS);
         assert_eq!((t.hole_sessions, t.running_hole_sessions), (2, 1));
+    }
+
+    #[test]
+    fn the_cause_of_a_gap_follows_why_the_project_opened_and_how_the_last_run_ended() {
+        use super::super::Opened;
+        let dir = std::env::temp_dir().join(format!("devtabd-report-cause-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history-report.json");
+        let ids = remembered(&[A]);
+        // The first start that counts: no last run is known.
+        let mut r = Report::load(path.clone(), DAY0);
+        r.start(DAY0);
+        assert_eq!(r.cause(Opened::Start), GapCause::Unknown);
+        // Each way the last run ended, seen by the next start; then the same for a late opening and a project added
+        // again, whatever the last run.
+        for (i, end, want) in [
+            (1, Some(RunEnd::Stop), GapCause::Stopped),
+            (2, None, GapCause::NotStopped),
+            (3, Some(RunEnd::ServerFailed), GapCause::ServerFailed),
+        ] {
+            if let Some(end) = end {
+                r.end(end, DAY0 + i * 1000);
+            }
+            r.write(DAY0 + i * 1000, &ids, false);
+            r = Report::load(path.clone(), DAY0 + i * 1000 + 500);
+            r.start(DAY0 + i * 1000 + 500);
+            assert_eq!(r.cause(Opened::Start), want, "{i}");
+            assert_eq!(r.cause(Opened::Retried), GapCause::NotOpen, "{i}");
+            assert_eq!(r.cause(Opened::Added), GapCause::Readded, "{i}");
+            r.write(DAY0 + i * 1000 + 500, &ids, false);
+        }
+        let file = Report::load(path.clone(), DAY0).file();
+        assert_eq!(file.starts["2026-12-20"], 4);
+        assert_eq!(file.run.unwrap().started_ms, DAY0 + 3500);
+        // An end this version does not know: not known.
+        let mut newer = serde_json::to_value(Report::load(path.clone(), DAY0).file()).unwrap();
+        newer["run"]["end"] = serde_json::json!("updated");
+        std::fs::write(&path, newer.to_string()).unwrap();
+        let r = Report::load(path.clone(), DAY0);
+        r.start(DAY0 + 5000);
+        assert_eq!(r.cause(Opened::Start), GapCause::Unknown);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

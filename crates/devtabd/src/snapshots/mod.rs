@@ -88,9 +88,11 @@ pub fn check_room(
 /// Why a project was opened, as its history sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opened {
-    /// The companion started, or a project refused before opens now: reconcile (a baseline
-    /// when the companion has never watched the project).
+    /// The companion started: reconcile (a baseline when the companion has never watched the project).
     Start,
+    /// A project refused before in this run (its settings layer, S8) opens now: as `Start`; the gap's cause in the
+    /// history's report is that the project could not be opened, not how the last run ended.
+    Retried,
     /// The project was added (again: reconcile, the stretch since it was removed is a gap).
     Added,
     /// The project was made writable: a baseline of its uncommitted files.
@@ -164,15 +166,11 @@ impl HistorySource for CompanionSnapshots {
             (Opened::MadeWritable, _) => {
                 baseline::run(sup, self, &at, baseline::MADE_WRITABLE);
             }
-            (Opened::Start | Opened::Added, None) => {
+            (Opened::Start | Opened::Retried | Opened::Added, None) => {
                 baseline::run(sup, self, &at, baseline::ADDED);
             }
-            (Opened::Start | Opened::Added, Some(seen)) => {
-                let cause = if why == Opened::Added {
-                    report::GapCause::Readded
-                } else {
-                    sup.history_report.cause_at_start()
-                };
+            (Opened::Start | Opened::Retried | Opened::Added, Some(seen)) => {
+                let cause = sup.history_report.cause(why);
                 reconcile::run(sup, self, &at, seen, cause);
             }
         }
