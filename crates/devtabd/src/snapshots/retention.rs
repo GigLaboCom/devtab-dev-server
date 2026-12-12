@@ -1,18 +1,16 @@
-//! Retention of the companion's own copies (§7.4): as long as the server keeps its history — five working days
-//! (days on which a copy was taken; days without one do not count) and 512 MiB per project, the oldest going first.
+//! Retention of the companion's own copies (§7.4): as long as the server keeps its history — by default five
+//! working days (days on which a copy was taken; days without one do not count) and 512 MiB per project, the oldest
+//! going first; `devtab history keep` changes both, for every project and per project (`[history]` in config.toml,
+//! [`effective`]), and the server is given the same values (`setup::ServerKeep`).
 //! Copies taken before a write from the page ("Before …") live at least 24 hours even above the project's budget;
 //! never above the hard budget of the whole store, which refuses new copies instead (`disk-low`). Retention judges a
 //! record of the index only by its time, label and content (`timeMs`, `label`, `sha256`): a record without a time is
 //! never removed, and every record it keeps is written back as it was (`Store::retain`).
 
-use super::store::RecordView;
+use super::store::{RecordView, Retained};
 use crate::config::HistorySection;
 use crate::state::Supervisor;
 
-/// Working days kept.
-pub const WORKING_DAYS: usize = 5;
-/// Bytes of copies kept per project.
-pub const PROJECT_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 /// How long a copy taken before a write from the page lives at least.
 pub const BEFORE_KEPT_MS: u64 = 24 * 3600 * 1000;
 const DAY_MS: u64 = 24 * 3600 * 1000;
@@ -88,9 +86,15 @@ fn before_a_write(r: &RecordView) -> bool {
     r.label.as_deref().is_some_and(|l| l.starts_with("Before "))
 }
 
-/// Which records to keep, in the index's order (oldest first): the last five working days, then the newest within
-/// the budget, given the stored size of each content. A record without a time is always kept and counts no day.
-pub fn keep(records: &[RecordView], now_ms: u64, size_of: &dyn Fn(&str) -> u64) -> Vec<bool> {
+/// Which records to keep, in the index's order (oldest first): the last `keep.days` working days, then the newest
+/// within `keep.max_bytes`, given the stored size of each content. A record without a time is always kept and counts
+/// no day; a copy taken before a write from the page lives at least [`BEFORE_KEPT_MS`] whatever the term and size.
+pub fn keep(
+    records: &[RecordView],
+    now_ms: u64,
+    keep: Keep,
+    size_of: &dyn Fn(&str) -> u64,
+) -> Vec<bool> {
     let mut days: Vec<u64> = records
         .iter()
         .filter_map(|r| r.time_ms)
@@ -98,7 +102,8 @@ pub fn keep(records: &[RecordView], now_ms: u64, size_of: &dyn Fn(&str) -> u64) 
         .collect();
     days.sort_unstable();
     days.dedup();
-    let first_day = days.len().checked_sub(WORKING_DAYS).map_or(0, |i| days[i]);
+    let working = usize::try_from(keep.days.max(1)).unwrap_or(usize::MAX);
+    let first_day = days.len().checked_sub(working).map_or(0, |i| days[i]);
     let young = |r: &RecordView| {
         before_a_write(r)
             && r.time_ms
@@ -120,26 +125,19 @@ pub fn keep(records: &[RecordView], now_ms: u64, size_of: &dyn Fn(&str) -> u64) 
         {
             total = total.saturating_add(size_of(sha));
         }
-        if total > PROJECT_BUDGET_BYTES && !young(r) && r.time_ms.is_some() {
+        if total > keep.max_bytes && !young(r) && r.time_ms.is_some() {
             mask[i] = false;
         }
     }
     mask
 }
 
-/// Applies retention to one project's copies (or an open file's).
-pub fn run(sup: &Supervisor, project: &str) -> super::store::Retained {
-    let blobs = sup.snapshots.root().join(project).join("blobs");
-    let size_of = |sha: &str| {
-        std::fs::symlink_metadata(super::blob::path_of(&blobs, sha)).map_or(0, |m| m.len())
-    };
-    let now = sup.clock.now_ms();
-    let Ok(r) = sup
-        .snapshots
-        .retain(project, &|records| keep(records, now, &size_of), true)
-    else {
+/// Applies retention to one project's copies (or an open file's) with the values in effect for it, given once by
+/// the caller ([`effective`]).
+pub fn run(sup: &Supervisor, project: &str, values: Keep) -> Retained {
+    let Ok(r) = pass(sup, project, values, true) else {
         tracing::warn!("retention {project}: the copies could not be pruned");
-        return super::store::Retained::default();
+        return Retained::default();
     };
     if r.removed > 0 {
         tracing::info!("retention {project}: {} old point(s) removed", r.removed);
@@ -154,6 +152,24 @@ pub fn run(sup: &Supervisor, project: &str) -> super::store::Retained {
         );
     }
     r
+}
+
+/// What [`run`] with `values` would remove from one project's copies now; nothing changes.
+pub fn preview(sup: &Supervisor, project: &str, values: Keep) -> Retained {
+    pass(sup, project, values, false).unwrap_or_default()
+}
+
+fn pass(sup: &Supervisor, project: &str, values: Keep, apply: bool) -> std::io::Result<Retained> {
+    let blobs = sup.snapshots.root().join(project).join("blobs");
+    let size_of = |sha: &str| {
+        std::fs::symlink_metadata(super::blob::path_of(&blobs, sha)).map_or(0, |m| m.len())
+    };
+    let now = sup.clock.now_ms();
+    sup.snapshots.retain(
+        project,
+        &|records| keep(records, now, values, &size_of),
+        apply,
+    )
 }
 
 #[cfg(test)]
@@ -175,38 +191,92 @@ mod tests {
         format!("{i:064}")
     }
 
+    const DEFAULT: Keep = Keep {
+        days: DEFAULT_DAYS,
+        max_bytes: DEFAULT_MAX_MIB as u64 * MIB,
+    };
+
+    fn kept_labels(records: &[RecordView], mask: &[bool]) -> Vec<String> {
+        records
+            .iter()
+            .zip(mask)
+            .filter(|(_, k)| **k)
+            .map(|(r, _)| r.label.clone().unwrap())
+            .collect()
+    }
+
     #[test]
-    fn five_working_days_then_the_budget_and_copies_before_a_write_live_a_day() {
-        // Points on days 1, 2, 10, 11, 12, 20 (days without points do not count).
-        let records: Vec<RecordView> = [1u64, 2, 10, 11, 12, 20]
+    fn keep_follows_the_days_and_the_budget_it_is_given() {
+        // Points on days 1, 2, 10, 11, 12, 20, 21 (days without points do not count).
+        let records: Vec<RecordView> = [1u64, 2, 10, 11, 12, 20, 21]
             .iter()
             .enumerate()
-            .map(|(i, d)| view(d * DAY_MS, "Changed while away", &sha(i)))
+            .map(|(i, d)| view(d * DAY_MS + 7, &format!("day {d}"), &sha(i)))
             .collect();
-        let now = 20 * DAY_MS + 1;
+        let now = 21 * DAY_MS + 100;
+        let days = |n: u32| keep(&records, now, Keep { days: n, ..DEFAULT }, &|_| 1);
+        assert_eq!(days(5), [false, false, true, true, true, true, true]);
         assert_eq!(
-            keep(&records, now, &|_| 1),
-            [false, true, true, true, true, true]
+            kept_labels(&records, &days(3)),
+            ["day 12", "day 20", "day 21"]
         );
-        // Over the budget: the oldest go, but a "Before …" copy younger than a day stays.
-        let mut records = records;
-        records[1] = view(now - 1000, "Before save", &"b".repeat(64));
-        records.sort_by_key(|r| r.time_ms);
-        // Each content takes a little over half the budget: the newest alone fits, the "Before save" before it
-        // stays above the budget, everything older goes.
-        let mask = keep(&records, now, &|_| PROJECT_BUDGET_BYTES / 2 + 1);
-        let kept: Vec<&str> = records
-            .iter()
-            .zip(&mask)
-            .filter(|(_, k)| **k)
-            .map(|(r, _)| r.label.as_deref().unwrap())
-            .collect();
-        assert_eq!(kept, ["Before save", "Changed while away"]);
-        // Without it, only the newest.
-        let mask = keep(&records, now + 2 * BEFORE_KEPT_MS, &|_| {
-            PROJECT_BUDGET_BYTES / 2 + 1
-        });
-        assert_eq!(mask.iter().filter(|k| **k).count(), 1);
+        assert_eq!(kept_labels(&records, &days(1)), ["day 21"]);
+        assert_eq!(days(365), [true; 7]);
+        // A budget of 64 MiB with contents of 20 MiB each: the newest three fit, the older go.
+        let budget = Keep {
+            days: 365,
+            max_bytes: 64 * MIB,
+        };
+        assert_eq!(
+            kept_labels(&records, &keep(&records, now, budget, &|_| 20 * MIB)),
+            ["day 12", "day 20", "day 21"]
+        );
+        // A content kept twice counts once.
+        let mut same = records.clone();
+        for r in &mut same {
+            r.sha256 = Some(sha(0));
+        }
+        assert_eq!(keep(&same, now, budget, &|_| 20 * MIB), [true; 7]);
+    }
+
+    #[test]
+    fn a_copy_before_a_write_lives_a_day_whatever_the_term() {
+        let one_day = Keep { days: 1, ..DEFAULT };
+        // A "Before save" yesterday evening, 23 hours ago, and copies today: the term is one working day.
+        let now = 10 * DAY_MS + 22 * 3600 * 1000;
+        let records = vec![
+            view(9 * DAY_MS + 3, "Changed while away", &sha(1)),
+            view(now - 23 * 3600 * 1000, "Before save", &sha(2)),
+            view(10 * DAY_MS + 1000, "External change", &sha(3)),
+        ];
+        assert_eq!(
+            kept_labels(&records, &keep(&records, now, one_day, &|_| 1)),
+            ["Before save", "External change"]
+        );
+        // 25 hours after it, it goes.
+        let later = now + 2 * 3600 * 1000;
+        assert_eq!(
+            kept_labels(&records, &keep(&records, later, one_day, &|_| 1)),
+            ["External change"]
+        );
+        // Above the budget too, while it is young: each content takes a little over half of it.
+        let half = DEFAULT.max_bytes / 2 + 1;
+        let records = vec![
+            view(10 * DAY_MS, "Changed while away", &sha(1)),
+            view(now - 1000, "Before save", &sha(2)),
+            view(now - 500, "External change", &sha(3)),
+        ];
+        assert_eq!(
+            kept_labels(&records, &keep(&records, now, DEFAULT, &|_| half)),
+            ["Before save", "External change"]
+        );
+        assert_eq!(
+            kept_labels(
+                &records,
+                &keep(&records, now + 2 * BEFORE_KEPT_MS, DEFAULT, &|_| half)
+            ),
+            ["External change"]
+        );
     }
 
     #[test]
@@ -317,7 +387,11 @@ mod tests {
         );
         std::fs::write(&index, &text).unwrap();
         let retained = store
-            .retain(P, &|records| keep(records, 8 * DAY_MS, &|_| 1), true)
+            .retain(
+                P,
+                &|records| keep(records, 8 * DAY_MS, DEFAULT, &|_| 1),
+                true,
+            )
             .unwrap();
         assert_eq!(retained.removed, 3, "{retained:?}");
         assert_eq!(retained.broken, 1);

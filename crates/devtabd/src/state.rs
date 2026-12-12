@@ -844,28 +844,35 @@ impl Supervisor {
         }
     }
 
-    /// Applies retention to every project's copies, at most once an hour.
+    /// Applies retention to every project's copies, at most once an hour, each by the values in effect for it (open
+    /// files by those of all projects).
     fn history_retention(&self) {
+        use crate::snapshots::retention::{effective, run};
         let now = self.clock.now_ms();
         let last = self.retention_ms.load(Ordering::SeqCst);
         if last != 0 && now.saturating_sub(last) < 3600 * 1000 {
             return;
         }
         self.retention_ms.store(now, Ordering::SeqCst);
-        let ids: Vec<String> = {
+        let (ids, files) = {
             let config = lock(&self.config);
-            config
+            let ids: Vec<_> = config
                 .projects
                 .iter()
                 .map(|p| p.id.clone())
                 .chain(config.removed.iter().map(|r| r.id.clone()))
-                .collect()
+                .map(|id| {
+                    let keep = effective(&config.history, Some(&id)).keep();
+                    (id, keep)
+                })
+                .collect();
+            (ids, effective(&config.history, None).keep())
         };
-        for id in ids {
-            self.history.retain(self, &id);
+        for (id, keep) in ids {
+            self.history.retain(self, &id, keep);
         }
         for f in self.open_files.list() {
-            crate::snapshots::retention::run(self, &f.id);
+            run(self, &f.id, files);
         }
     }
 

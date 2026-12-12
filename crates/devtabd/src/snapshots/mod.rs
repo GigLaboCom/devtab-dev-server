@@ -19,8 +19,8 @@
 //! only when the path, folder by folder, is the path itself inside the project; copies are 0600 in 0700 folders.
 //! Budgets (§7.4, S16): a hard budget for the whole store and a floor of free space; either one refuses a write
 //! from the page (`disk-low`) and skips an automatic copy, and never pushes older copies out. Retention
-//! (`retention.rs`) keeps five working days and 512 MiB per project; copies taken before a write from the page live
-//! at least a day. A purge (`purge.rs`) removes a project's history — the server's and the companion's.
+//! (`retention.rs`) keeps by default five working days and 512 MiB per project — `devtab history keep` changes both,
+//! for every project and per project; copies taken before a write from the page live at least a day. A purge (`purge.rs`) removes a project's history — the server's and the companion's.
 //!
 //! The work after an opening and after a batch of events runs on one thread of its own (`worker.rs`), never on the
 //! thread that reads the server.
@@ -115,8 +115,8 @@ pub trait HistorySource: Send + Sync {
     fn content(&self, sup: &Supervisor, project: &str, sha: &str) -> io::Result<Vec<u8>>;
     /// What the companion itself knows about the project's files and the gaps in its history.
     fn known(&self, project: &str) -> known::Known;
-    /// Applies retention to the project's own points.
-    fn retain(&self, sup: &Supervisor, project: &str);
+    /// Applies retention to the project's own points with the values in effect for it.
+    fn retain(&self, sup: &Supervisor, project: &str, keep: retention::Keep) -> store::Retained;
     /// Removes the project's own history.
     fn purge(&self, sup: &Supervisor, project: &str) -> io::Result<()>;
 }
@@ -175,8 +175,8 @@ impl HistorySource for CompanionSnapshots {
         self.known.get(project).unwrap_or_default()
     }
 
-    fn retain(&self, sup: &Supervisor, project: &str) {
-        retention::run(sup, project);
+    fn retain(&self, sup: &Supervisor, project: &str, keep: retention::Keep) -> store::Retained {
+        retention::run(sup, project, keep)
     }
 
     fn purge(&self, sup: &Supervisor, project: &str) -> io::Result<()> {
