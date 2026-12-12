@@ -207,6 +207,17 @@ pub fn path_now(root: &std::path::Path, rel: &RelPath) -> Result<PathNow, ErrorB
     }
 }
 
+/// Where `rel` stands now, also when a folder on its way is gone (renamed or deleted with it): for the earlier paths
+/// of a file's history and for reading a point, never for the path a page asks about. A symlink or a folder at the
+/// path, or a way out of the root, is still `not-found`.
+pub fn path_now_or_moved(root: &std::path::Path, rel: &RelPath) -> Result<PathNow, ErrorBody> {
+    path_now(root, rel).or_else(|refused| {
+        paths::resolve_gone(root, rel)
+            .map(PathNow::Gone)
+            .map_err(|_| refused)
+    })
+}
+
 /// The server points of a gone path that S6 allows: those up to shortly after the companion last saw a regular
 /// file there, and those with the same content as one of them; none after it saw a symlink there.
 fn gone_server_points<'a>(

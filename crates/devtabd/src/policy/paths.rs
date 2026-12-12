@@ -183,6 +183,42 @@ pub fn resolve_maybe_missing(root: &Path, rel: &RelPath) -> Result<(Resolved, bo
     }
 }
 
+/// A path whose leaf, or a folder on the way, is gone (a folder renamed or deleted): the longest existing part
+/// resolved as [`resolve`] does (inside the root, no `.git`, a folder), the rest joined as text. Not for a path that
+/// exists.
+pub fn resolve_gone(root: &Path, rel: &RelPath) -> Result<Resolved, ErrorBody> {
+    let segments = rel.segments();
+    let mut existing = 0;
+    let mut at = root.to_path_buf();
+    for segment in segments {
+        let next = at.join(segment);
+        match std::fs::symlink_metadata(&next) {
+            Ok(_) => {
+                at = next;
+                existing += 1;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) => return Err(not_found()),
+        }
+    }
+    if existing == segments.len() {
+        return Err(not_found());
+    }
+    let base = resolve(
+        root,
+        &RelPath {
+            segments: segments[..existing].to_vec(),
+        },
+    )?;
+    if !std::fs::symlink_metadata(base.abs.as_path()).is_ok_and(|m| m.is_dir()) {
+        return Err(not_found());
+    }
+    let abs = segments[existing..]
+        .iter()
+        .fold(base.abs.as_path().to_path_buf(), |p, s| p.join(s));
+    contained(root, &abs)
+}
+
 /// History is served only for a regular file inside the root (S6): the parent resolved inside the root, the leaf
 /// itself — by `lstat` — a regular file, not a symlink.
 pub fn regular_file_for_history(root: &Path, rel: &RelPath) -> Result<Resolved, ErrorBody> {
@@ -284,6 +320,60 @@ mod tests {
         ] {
             assert_eq!(p(git), Err(ErrorCode::ProtectedPath), "{git:?}");
         }
+    }
+
+    /// A canonical root with `src/app.txt` in it, and a folder beside it outside the project.
+    fn tree(label: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("devtabd-gone-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("root/src")).unwrap();
+        std::fs::create_dir_all(dir.join("root/.git")).unwrap();
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        std::fs::write(dir.join("root/src/app.txt"), "x\n").unwrap();
+        let root = devtab_companion_api::platform::canonicalize(dir.join("root")).unwrap();
+        (dir, root)
+    }
+
+    fn gone(root: &Path, rel: &str) -> Result<String, ErrorCode> {
+        let rel = parse(rel, &Limits::default()).map_err(|e| e.code)?;
+        resolve_gone(root, &rel)
+            .map(|r| {
+                assert_eq!(r.abs.as_path(), root.join(&r.canonical_rel));
+                r.canonical_rel
+            })
+            .map_err(|e| e.code)
+    }
+
+    #[test]
+    fn a_gone_path_under_a_gone_folder_resolves_inside_the_root() {
+        let (dir, root) = tree("inside");
+        // The folder on the way is gone (renamed or deleted), and so is everything under it.
+        assert_eq!(gone(&root, "src/w/x.ts").as_deref(), Ok("src/w/x.ts"));
+        assert_eq!(gone(&root, "w/deep/y.ts").as_deref(), Ok("w/deep/y.ts"));
+        // Only the leaf is gone.
+        assert_eq!(gone(&root, "src/old.txt").as_deref(), Ok("src/old.txt"));
+        // A path that exists is not for it; nor a path under a file.
+        assert_eq!(gone(&root, "src/app.txt"), Err(ErrorCode::NotFound));
+        assert_eq!(gone(&root, "src"), Err(ErrorCode::NotFound));
+        assert_eq!(gone(&root, "src/app.txt/x"), Err(ErrorCode::NotFound));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_gone_path_never_resolves_through_a_link_out_or_into_git() {
+        let (dir, root) = tree("links");
+        crate::sys::symlink_dir(&dir.join("outside"), &root.join("out")).unwrap();
+        crate::sys::symlink_dir(&root.join(".git"), &root.join("gitlink")).unwrap();
+        crate::sys::symlink_dir(&root.join("src"), &root.join("inner")).unwrap();
+        // Out of the project through a link on the way, gone or not beyond it.
+        assert_eq!(gone(&root, "out/w/x.ts"), Err(ErrorCode::OutsideProject));
+        assert_eq!(gone(&root, "out/x.ts"), Err(ErrorCode::OutsideProject));
+        // Into .git through a link; .git named is refused as text before anything is looked at.
+        assert_eq!(gone(&root, "gitlink/w/x"), Err(ErrorCode::ProtectedPath));
+        assert_eq!(gone(&root, ".git/w/x"), Err(ErrorCode::ProtectedPath));
+        // A link that stays inside resolves to where it leads, as the paths of the history do.
+        assert_eq!(gone(&root, "inner/w/x.ts").as_deref(), Ok("src/w/x.ts"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
