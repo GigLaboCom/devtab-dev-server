@@ -1804,6 +1804,36 @@ pub struct HistoryProject {
     pub groups: Option<Vec<GroupSummary>>,
 }
 
+/// `history.group` parameters: a group by its key, as `history.project` (`groups`) or the answer of the action named
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryGroupParams {
+    pub project: ProjectId,
+    /// The group's name, at most 8192 bytes.
+    pub group: String,
+    /// The time of the group's points.
+    pub group_time_ms: u64,
+    /// `next` of the previous page.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// At most 500; 500 when absent.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// `history.group`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryGroup {
+    /// The group's points served now, as `history.project` serves them, by `path` and then by `point`.
+    pub points: Vec<ProjectPoint>,
+    /// The cursor of the next page (the `point` of the last one of this page); null on the last one.
+    pub next: Option<String>,
+    /// How many points the group serves in all.
+    pub files: u32,
+}
+
 /// `history.content` parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

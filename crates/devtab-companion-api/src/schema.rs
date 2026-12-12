@@ -18,18 +18,19 @@ use crate::methods::{
     GitGraphCompare, GitGraphCompareParams, GitGraphContaining, GitGraphContainingParams,
     GitGraphFind, GitGraphFindParams, GitGraphOpen, GitGraphOpenParams, GitGraphRows,
     GitGraphRowsParams, GitHunks, GitIdentity, GitLog, GitLogParams, GitRefs, GitShow,
-    GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryFileParams, HistoryMarkParams,
-    HistoryProject, HistoryProjectParams, HistoryPutMarkParams, HistoryRenameMarkParams,
-    LocationSummary, LogWriteParams, LogWriteResult, Mark, NoParams, OpenFileSummary, Outgoing,
-    PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult,
-    ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameBranchParams, RenameParams,
-    RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack,
-    SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound,
-    SymbolsOutline, SymbolsStatus, TerminalAckParams, TerminalAttachEnd, TerminalAttachParams,
-    TerminalAttachPart, TerminalEndParams, TerminalInputParams, TerminalNotified,
-    TerminalNotifyParams, TerminalOpenParams, TerminalOpened, TerminalPositionSet,
-    TerminalResizeParams, TerminalResized, TerminalSessionEnded, TerminalSetPositionParams,
-    TerminalState, TreeList, UndoParams, UndoneCommit, Written,
+    GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryFileParams, HistoryGroup,
+    HistoryGroupParams, HistoryMarkParams, HistoryProject, HistoryProjectParams,
+    HistoryPutMarkParams, HistoryRenameMarkParams, LocationSummary, LogWriteParams, LogWriteResult,
+    Mark, NoParams, OpenFileSummary, Outgoing, PageActivityParams, PathParams, PendingOpens,
+    PointParams, ProjectParams, ProjectStateResult, ProjectSummary, Pulled, PushOutput, PushParams,
+    Pushed, RenameBranchParams, RenameParams, RequestAddParams, RequestAdded, RestoreParams,
+    Restored, RollbackParams, RolledBack, SaveParams, Saved, SearchDone, SearchFile, SearchParams,
+    SymbolsFindParams, SymbolsFound, SymbolsOutline, SymbolsStatus, TerminalAckParams,
+    TerminalAttachEnd, TerminalAttachParams, TerminalAttachPart, TerminalEndParams,
+    TerminalInputParams, TerminalNotified, TerminalNotifyParams, TerminalOpenParams,
+    TerminalOpened, TerminalPositionSet, TerminalResizeParams, TerminalResized,
+    TerminalSessionEnded, TerminalSetPositionParams, TerminalState, TreeList, UndoParams,
+    UndoneCommit, Written,
 };
 use crate::methods::{
     TerminalAddressOpened, TerminalFindPathParams, TerminalImage, TerminalOpenAddressParams,
@@ -413,6 +414,14 @@ pub const METHODS: &[MethodInfo] = &[
                   `marks`, the marks of the page; with `groups`, the companion's copies of one action as one entry.",
         params: || schema_for!(HistoryProjectParams),
         result: || schema_for!(HistoryProject),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.group",
+        scope: Scope::AnyProject,
+        summary: "The points of one group of the companion's copies (one action of the page), page by page.",
+        params: || schema_for!(HistoryGroupParams),
+        result: || schema_for!(HistoryGroup),
         stream: None,
     },
     MethodInfo {
@@ -1650,6 +1659,27 @@ fn renames_section(s: &mut String) {
     );
 }
 
+/// The part of the history's section about the groups of copies: the folded feed and `history.group`.
+fn history_groups_section(s: &mut String) {
+    s.push_str(
+        "**Groups.** `history.project` with `groups: true` folds each group of the companion's copies that has two \
+         points or more on the page — the same `group` and `timeMs`, among the points S6 serves — into one entry of \
+         `groups`: `group`, `timeMs`, `label`, `action` (the method that took the copies), `files` (its points \
+         served), `withText` (of them, those with `content`) and the first three `paths` by path; none of its points \
+         is in `points`, and `cursor`, `limit` and `next` count only the points left. A group with one point served \
+         stays that point, with its `group`. `groups` holds the groups of the page's window, as `marks` does, newest \
+         first (by name within a millisecond); without `groups: true` the answer is as before. A file's history does \
+         not fold. `history.group {project, group, groupTimeMs, cursor?, limit?}` lists one group's points — the \
+         same points by the same rule (S6), without the hidden point of a deleted folder — by `path`, then by \
+         `point`, at most `limit` a page (1 to `limits.maxHistoryPage`, that many when absent); `next` is the `point` \
+         of the last one, null on the last page, and `cursor` takes it (any other is `invalid-params` with `field: \
+         cursor`); `files` is how many points the group serves in all. A group with no point served now — gone with \
+         retention or a purge, or never there — is `not-found`; a name above 8192 bytes is `invalid-params`. It \
+         reads only the companion's store, in any project, and asks the server nothing. A companion that offers \
+         `history.group` understands `groups`; an older one answers `invalid-params` (the parameters are strict).\n\n",
+    );
+}
+
 /// The section of `docs/api.md` about the history: the feed, restoring, purging.
 fn history_section(s: &mut String) {
     s.push_str("## History\n\n");
@@ -1691,16 +1721,12 @@ fn history_section(s: &mut String) {
          `limits.maxHistoryPage` points a page; `next` is the cursor of the next page (stable while new points \
          arrive); `since` keeps points at or after a time; `deleted` lists every file that is gone and has a point \
          in the feed, also one whose only point has no content, whatever `since`, `cursor` and `limit` — \
-         `history.file` of such a file adds its commits, from which it can be restored.\n\n\
-         **Groups.** `history.project` with `groups: true` folds each group of the companion's copies that has two \
-         points or more on the page — the same `group` and `timeMs`, among the points S6 serves — into one entry of \
-         `groups`: `group`, `timeMs`, `label`, `action` (the method that took the copies), `files` (its points \
-         served), `withText` (of them, those with `content`) and the first three `paths` by path; none of its points \
-         is in `points`, and `cursor`, `limit` and `next` count only the points left. A group with one point served \
-         stays that point, with its `group`. `groups` holds the groups of the page's window, as `marks` does, newest \
-         first (by name within a millisecond); without `groups: true` the answer is as before. A file's history does \
-         not fold.\n\n\
-         **Gaps.** The companion keeps its history only while it runs. When it starts again (also after its server \
+         `history.file` of such a file adds its commits, from which it can be restored. A copy of the companion's \
+         whose folder is gone too (a folder deleted from the page) is served as a copy of a file that is gone.\n\n",
+    );
+    history_groups_section(s);
+    s.push_str(
+        "**Gaps.** The companion keeps its history only while it runs. When it starts again (also after its server \
          failed) and when a removed project is added again, it reconciles: files changed since it last watched \
          get a copy `Changed while away`, files gone a point `Deleted while away`, and the stretch becomes a gap — \
          the event `history.gap {from, to, paths}` to the pages subscribed to the project, `history.file.gaps` and \

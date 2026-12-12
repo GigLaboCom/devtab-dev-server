@@ -132,5 +132,47 @@
       },
       "type": "result"
     }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "history.project",
+      "params": {
+        "cursor": "<CURSOR>",
+        "groups": true,
+        "project": "p_abcdefgh23",
+        "since": 0
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "deleted": [
+          "grouped/a.txt",
+          "grouped/deep/b.txt",
+          "grouped/logo.bin",
+          "notes/new.txt"
+        ],
+        "groups": [
+          {
+            "action": "file.delete",
+            "files": 3,
+            "group": "Before deleting the folder grouped",
+            "label": "Before delete",
+            "paths": [
+              "grouped/a.txt",
+              "grouped/deep/b.txt",
+              "grouped/logo.bin"
+            ],
+            "timeMs": 0,
+            "withText": 2
+          }
+        ],
+        "next": null,
+        "points": []
+      },
+      "type": "result"
+    }
   }
 ]

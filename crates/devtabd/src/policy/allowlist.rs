@@ -381,6 +381,8 @@ pub const METHODS: &[MethodRule] = &[
         &["history_list_dir"],
         history::project,
     ),
+    // One group of the companion's copies: its store only, the server is not asked.
+    row("history.group", Scope::AnyProject, &[], history::group),
     row(
         "history.content",
         Scope::AnyProject,
@@ -884,6 +886,7 @@ mod tests {
             "git.messages",
             "history.file",
             "history.project",
+            "history.group",
             "history.content",
             "history.requestPurge",
         ] {
@@ -954,6 +957,15 @@ mod tests {
             assert!(paused_write(name), "{name}");
             assert!(!unjournaled(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_group_of_copies_is_read_in_any_project_without_the_server() {
+        let r = rule("history.group").unwrap();
+        assert!(r.commands.is_empty());
+        assert_eq!(r.scope, Scope::AnyProject);
+        assert!(!r.waits && !r.streams);
+        assert!(!paused_write("history.group"));
     }
 
     #[test]

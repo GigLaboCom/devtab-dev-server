@@ -199,6 +199,9 @@ fn check_type(method: &str, frame: &Value) {
         "git.graph.compare" => serde_json::from_value::<GitGraphCompare>(result).is_ok(),
         "history.file" => serde_json::from_value::<HistoryFile>(result).is_ok(),
         "history.project" => serde_json::from_value::<HistoryProject>(result).is_ok(),
+        "history.group" => {
+            serde_json::from_value::<devtab_companion_api::methods::HistoryGroup>(result).is_ok()
+        }
         "history.content" => serde_json::from_value::<HistoryContent>(result).is_ok(),
         "locations.list" => serde_json::from_value::<Vec<LocationSummary>>(result).is_ok(),
         "project.requestAdd" => serde_json::from_value::<RequestAdded>(result).is_ok(),
@@ -1050,10 +1053,52 @@ fn contract_vectors_of_every_method() {
     run.sup.set_trash(None);
     check_type("file.delete", &response);
     assert_eq!(response["result"]["files"], 3, "{response}");
+    let group_time = response["result"]["groupTimeMs"].as_u64().unwrap();
     vectors
         .entry("file.delete".to_owned())
         .or_default()
         .push(json!({"request": request, "response": normalise(response)}));
+    // The group folded in the project's history, and listed page by page. The page of the feed is the group's own
+    // millisecond (`since` it, before the next one), so that no point the server notes on its own comes in; its times
+    // and cursors are written as the other vectors write them.
+    let folder = "Before deleting the folder grouped";
+    let (mut request, response, _) = grouped.call(
+        "history.project",
+        json!({"project": PROJECT, "groups": true, "since": group_time,
+               "cursor": format!("{}:~", group_time + 1)}),
+    );
+    check_type("history.project", &response);
+    assert_eq!(response["result"]["groups"][0]["files"], 3, "{response}");
+    request["params"]["since"] = json!(0);
+    request["params"]["cursor"] = json!("<CURSOR>");
+    vectors
+        .entry("history.project".to_owned())
+        .or_default()
+        .push(json!({"request": request, "response": normalise(response)}));
+    let mut cursor = Value::Null;
+    for params in [
+        json!({"project": PROJECT, "group": folder, "groupTimeMs": group_time, "limit": 2}),
+        json!({"project": PROJECT, "group": folder, "groupTimeMs": group_time, "limit": 2, "cursor": "<NEXT>"}),
+        json!({"project": PROJECT, "group": "Before deleting the folder nowhere", "groupTimeMs": group_time}),
+        json!({"project": PROJECT, "group": folder, "groupTimeMs": group_time, "cursor": "c:none@1:61"}),
+    ] {
+        let mut params = params;
+        if params["cursor"] == "<NEXT>" {
+            params["cursor"] = cursor.clone();
+        }
+        let (mut request, response, _) = grouped.call("history.group", params);
+        check_type("history.group", &response);
+        if let Some(next) = response["result"]["next"].as_str() {
+            cursor = json!(next);
+        }
+        if let Some(c) = request["params"]["cursor"].as_str() {
+            request["params"]["cursor"] = json!(normalise_point(c));
+        }
+        vectors
+            .entry("history.group".to_owned())
+            .or_default()
+            .push(json!({"request": normalise(request), "response": normalise(response)}));
+    }
     // The git writes (the project is writable through `~/fx`): the fixture's pre-commit hook refuses every commit.
     let status =
         |run: &mut Run| run.call("git.status", json!({"project": PROJECT})).1["result"].clone();
@@ -2968,13 +3013,15 @@ const HELLO_BEFORE_THE_TERMINAL: usize = 14_612;
 const THE_MARKS: usize = 1024;
 /// What the history across renames adds to `hello.json`, in bytes, at most: its limit in each of the three welcomes.
 const THE_RENAMES: usize = 128;
+/// What the groups of copies add to `hello.json`, in bytes, at most: their method in each of the three welcomes.
+const THE_GROUPS: usize = 128;
 
 #[test]
 fn welcome_size() {
     let hello =
         std::fs::read(workspace().join("contract/companion-api-v1/vectors/hello.json")).unwrap();
     assert!(
-        hello.len() <= HELLO_BEFORE_THE_TERMINAL + 4096 + THE_MARKS + THE_RENAMES,
+        hello.len() <= HELLO_BEFORE_THE_TERMINAL + 4096 + THE_MARKS + THE_RENAMES + THE_GROUPS,
         "hello.json is {} bytes",
         hello.len()
     );

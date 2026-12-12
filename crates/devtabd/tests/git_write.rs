@@ -1547,7 +1547,7 @@ fn a_rollback_of_several_files_is_one_group() {
 }
 
 #[test]
-fn two_groups_of_one_name_stay_two() {
+fn two_rollbacks_with_the_clock_standing_are_two_groups() {
     let h = mine();
     let root = h.root.clone();
     // Two rollbacks one after the other, the clock standing: two keys.

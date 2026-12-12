@@ -1,5 +1,5 @@
-//! The history (§4.6, §7.5, §7.6): `history.file`, `history.project`, `history.content`, `history.restore`,
-//! `history.requestPurge`. The feed merges three sources: the server's local history (`source: server`), the
+//! The history (§4.6, §7.5, §7.6): `history.file`, `history.project`, `history.group`, `history.content`,
+//! `history.restore`, `history.requestPurge`. The feed merges three sources: the server's local history (`source: server`), the
 //! companion's own copies (`companion`, see `snapshots`) and the commits that changed the file (`commit`).
 //!
 //! S6: the server snapshots the *target* of a symlink into its history (a symlink inside the project to a file
@@ -27,10 +27,12 @@ use crate::snapshots::store;
 use crate::state::Supervisor;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::events::HistoryChanged;
+use devtab_companion_api::limits::Limits;
 use devtab_companion_api::methods::{
-    Empty, FileMark, FolderRename, Gap, HistoryContent, HistoryFile, HistoryFileParams,
-    HistoryPoint, HistoryProject, HistoryProjectParams, Mark, MarkKind, MarkState, PointParams,
-    PointSource, ProjectParams, ProjectPoint, RenameJunction, RenamedAway, RestoreParams, Restored,
+    Empty, FileMark, FolderRename, Gap, GroupSummary, HistoryContent, HistoryFile,
+    HistoryFileParams, HistoryGroup, HistoryGroupParams, HistoryPoint, HistoryProject,
+    HistoryProjectParams, Mark, MarkKind, MarkState, PointParams, PointSource, ProjectParams,
+    ProjectPoint, RenameJunction, RenamedAway, RestoreParams, Restored,
 };
 use devtab_server_client::commands::{AbsPath, Rev};
 use devtab_server_client::types::{Commit, DirectoryHistory, HistoryEntry};
@@ -829,15 +831,12 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         Vec::new()
     };
     // S6 for every path, once: a regular file, gone, or neither.
-    let mut standing: HashMap<String, Option<bool>> = HashMap::new();
-    let mut stands = |rel: &str| -> Option<bool> {
-        *standing.entry(rel.to_owned()).or_insert_with(|| {
-            let parsed: RelPath = paths::parse(rel, &call.sup.limits).ok()?;
-            match path_now(&project.root, &parsed).ok()? {
-                PathNow::File(r) => (r.canonical_rel == rel).then_some(true),
-                PathNow::Gone(r) => (r.canonical_rel == rel).then_some(false),
-            }
-        })
+    // The companion's copies also of a file whose folder is gone too (`moved`).
+    let mut standing: HashMap<(String, bool), Option<bool>> = HashMap::new();
+    let mut stands = |rel: &str, moved: bool| -> Option<bool> {
+        *standing
+            .entry((rel.to_owned(), moved))
+            .or_insert_with(|| stands_now(&project.root, &call.sup.limits, rel, moved))
     };
     let mut by_path: HashMap<String, Vec<&HistoryEntry>> = HashMap::new();
     for e in dir.entries.iter().filter(|e| snapshot(e)) {
@@ -846,9 +845,11 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         }
     }
     let mut all: Vec<ProjectPoint> = Vec::new();
+    // The method that took each of the companion's points, for the groups.
+    let mut methods: HashMap<String, String> = HashMap::new();
     let mut deleted: BTreeSet<String> = BTreeSet::new();
     for (rel, entries) in &by_path {
-        let served: Vec<&HistoryEntry> = match stands(rel) {
+        let served: Vec<&HistoryEntry> = match stands(rel, false) {
             Some(true) => entries.clone(),
             Some(false) => {
                 let served = gone_server_points(&known, rel, None, entries.iter().copied());
@@ -883,7 +884,7 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         if c.kind == "folder" {
             continue;
         }
-        match stands(&c.path) {
+        match stands(&c.path, true) {
             Some(true) => {}
             // A gone file is listed with any point of the companion's, also one without content ("Deleted while
             // away"): its commits may still hold a version to restore.
@@ -892,23 +893,17 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             }
             None => continue,
         }
-        let h = copy_point(&c);
         let renamed_to = if follow && c.label == store::BEFORE_RENAME {
             renames::renamed_to(&links, &c.path, c.time_ms).map(str::to_owned)
         } else {
             None
         };
-        all.push(ProjectPoint {
-            point: h.point,
-            path: c.path.clone(),
-            label: h.label,
-            source: PointSource::Companion,
-            size: h.size,
-            time_ms: h.time_ms,
-            content: h.content,
-            group: h.group,
+        let point = ProjectPoint {
             renamed_to,
-        });
+            ..copy_project_point(&c)
+        };
+        methods.insert(point.point.clone(), c.method.clone());
+        all.push(point);
     }
     // A file the page renamed or moved away is not gone: its points are in the history of its new path.
     if follow {
@@ -917,6 +912,11 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     all.retain(|pt| p.since.is_none_or(|s| pt.time_ms >= s));
     all.sort_by(|a, b| b.time_ms.cmp(&a.time_ms).then(a.point.cmp(&b.point)));
     all.dedup_by(|a, b| a.point == b.point);
+    let fold = p.groups == Some(true);
+    let mut groups = Vec::new();
+    if fold {
+        (all, groups) = fold_groups(all, &methods);
+    }
     if let Some((t, point)) = &after {
         all.retain(|pt| pt.time_ms < *t || (pt.time_ms == *t && pt.point > *point));
     }
@@ -927,8 +927,14 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     } else {
         None
     };
+    let (lo, hi) = window(p.cursor.as_deref(), next.as_deref());
+    let groups = fold.then(|| {
+        groups
+            .into_iter()
+            .filter(|g| g.time_ms >= lo && hi.is_none_or(|hi| g.time_ms < hi))
+            .collect()
+    });
     let marks = (p.marks == Some(true)).then(|| {
-        let (lo, hi) = window(p.cursor.as_deref(), next.as_deref());
         let mut marks: Vec<Mark> = call
             .sup
             .snapshots
@@ -949,7 +955,161 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         next,
         deleted: deleted.into_iter().collect(),
         marks,
-        groups: None,
+        groups,
+    })
+}
+
+/// Whether S6 serves the points of `rel` now: `Some(true)` for a regular file inside the root, `Some(false)` for a
+/// path that is gone, `None` for neither (a symlink, a folder, a way out of the root, a path not in its canonical form).
+/// With `moved` (for the companion's copies, which never hold a symlink's target), a path whose folder is gone too —
+/// a folder deleted or renamed with its files — is gone; otherwise the folders on its way must be there.
+fn stands_now(root: &std::path::Path, limits: &Limits, rel: &str, moved: bool) -> Option<bool> {
+    let parsed: RelPath = paths::parse(rel, limits).ok()?;
+    let now = if moved {
+        path_now_or_moved(root, &parsed)
+    } else {
+        path_now(root, &parsed)
+    };
+    match now.ok()? {
+        PathNow::File(r) => (r.canonical_rel == rel).then_some(true),
+        PathNow::Gone(r) => (r.canonical_rel == rel).then_some(false),
+    }
+}
+
+/// A point of the project's feed of one of the companion's copies.
+fn copy_project_point(c: &store::Point) -> ProjectPoint {
+    let h = copy_point(c);
+    ProjectPoint {
+        point: h.point,
+        path: c.path.clone(),
+        label: h.label,
+        source: PointSource::Companion,
+        size: h.size,
+        time_ms: h.time_ms,
+        content: h.content,
+        group: h.group,
+        renamed_to: None,
+    }
+}
+
+/// The groups a page of `history.project` folds (`groups: true`): the companion's points of one action (the same
+/// `group` and time) with two served points or more become one entry, and none of them stays among the points; a
+/// group with one stays a point. `methods` names the method that took each of the companion's points. The points left,
+/// in their order, and the groups, newest first (by name within a millisecond).
+fn fold_groups(
+    points: Vec<ProjectPoint>,
+    methods: &HashMap<String, String>,
+) -> (Vec<ProjectPoint>, Vec<GroupSummary>) {
+    let mut members: HashMap<(String, u64), Vec<&ProjectPoint>> = HashMap::new();
+    for p in &points {
+        if let (PointSource::Companion, Some(group)) = (p.source, &p.group) {
+            members
+                .entry((group.clone(), p.time_ms))
+                .or_default()
+                .push(p);
+        }
+    }
+    members.retain(|_, m| m.len() >= 2);
+    let mut groups: Vec<GroupSummary> = members
+        .iter()
+        .map(|((group, time_ms), m)| {
+            let mut m = m.clone();
+            m.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.point.cmp(&b.point)));
+            let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+            GroupSummary {
+                group: group.clone(),
+                time_ms: *time_ms,
+                label: m[0].label.clone(),
+                action: methods.get(&m[0].point).cloned().unwrap_or_default(),
+                files: count(m.len()),
+                with_text: count(m.iter().filter(|p| p.content).count()),
+                paths: m.iter().take(3).map(|p| p.path.clone()).collect(),
+            }
+        })
+        .collect();
+    groups.sort_by(|a, b| {
+        b.time_ms
+            .cmp(&a.time_ms)
+            .then_with(|| a.group.cmp(&b.group))
+    });
+    let folded: std::collections::HashSet<(String, u64)> = members.into_keys().collect();
+    let left = points
+        .into_iter()
+        .filter(|p| {
+            p.source != PointSource::Companion
+                || p.group
+                    .as_ref()
+                    .is_none_or(|g| !folded.contains(&(g.clone(), p.time_ms)))
+        })
+        .collect();
+    (left, groups)
+}
+
+/// The longest name of a group `history.group` takes, in bytes.
+const MAX_GROUP_BYTES: usize = 8192;
+
+/// `history.group`: the points of one group of the companion's copies, as `history.project` serves them (S6), by path
+/// and then by point, page by page. Only the companion's store is read; the server is not asked.
+pub fn group(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: HistoryGroupParams = params(raw)?;
+    if p.group.len() > MAX_GROUP_BYTES {
+        return Err(invalid_field(
+            "group",
+            "a group's name is at most 8192 bytes",
+        ));
+    }
+    let project = call.project()?;
+    let max = u32::try_from(call.sup.limits.max_history_page).unwrap_or(500);
+    let limit = p.limit.unwrap_or(max);
+    if limit == 0 || limit > max {
+        return Err(invalid_field("limit", "limit must be between 1 and 500"));
+    }
+    let mut points: Vec<ProjectPoint> = call
+        .sup
+        .history
+        .points(&call.sup, &project.id)
+        .iter()
+        .filter(|c| {
+            c.kind != "folder"
+                && c.time_ms == p.group_time_ms
+                && c.group.as_deref() == Some(p.group.as_str())
+                && stands_now(&project.root, &call.sup.limits, &c.path, true).is_some()
+        })
+        .map(copy_project_point)
+        .collect();
+    points.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.point.cmp(&b.point)));
+    points.dedup_by(|a, b| a.point == b.point);
+    if points.is_empty() {
+        return Err(ErrorBody::new(
+            ErrorCode::NotFound,
+            "no such group of copies in the project's history",
+        ));
+    }
+    let start = match &p.cursor {
+        None => 0,
+        Some(c) => {
+            points
+                .iter()
+                .position(|x| &x.point == c)
+                .ok_or_else(|| invalid_field("cursor", "not a cursor of this group"))?
+                + 1
+        }
+    };
+    let files = u32::try_from(points.len()).unwrap_or(u32::MAX);
+    let page: Vec<ProjectPoint> = points
+        .into_iter()
+        .skip(start)
+        .take(limit as usize)
+        .collect();
+    let next = if start + page.len() < files as usize {
+        page.last().map(|x| x.point.clone())
+    } else {
+        None
+    };
+    to_value(&HistoryGroup {
+        points: page,
+        next,
+        files,
     })
 }
 
@@ -1360,6 +1520,77 @@ mod tests {
         );
         // No point at all: no mark.
         assert!(file_marks(&marks, &[], &[], true).is_empty());
+    }
+
+    #[test]
+    fn a_group_with_two_served_points_folds_and_one_with_one_stays_a_point() {
+        let point = |name: &str, path: &str, time_ms: u64, group: Option<&str>| ProjectPoint {
+            point: format!("c:{name}"),
+            path: path.into(),
+            label: "Before delete".into(),
+            source: PointSource::Companion,
+            size: 1,
+            time_ms,
+            content: name != "bin",
+            group: group.map(str::to_owned),
+            renamed_to: None,
+        };
+        let folder = "Before deleting the folder src";
+        let rollback = "Before discarding changes";
+        let points = vec![
+            point("save", "a.txt", 900, None),
+            point("c", "src/c.txt", 500, Some(folder)),
+            point("bin", "src/b.bin", 500, Some(folder)),
+            point("a", "src/a.txt", 500, Some(folder)),
+            point("d", "src/d.txt", 500, Some(folder)),
+            // A group with one point served (its other paths are symlinks now, say).
+            point("one", "x.txt", 400, Some(rollback)),
+            // The same name at another time is another group.
+            point("y1", "y.txt", 300, Some(rollback)),
+            point("y2", "z.txt", 300, Some(rollback)),
+            // The server's points never fold.
+            ProjectPoint {
+                source: PointSource::Server,
+                ..point("s", "src/a.txt", 500, None)
+            },
+        ];
+        let methods: HashMap<String, String> = points
+            .iter()
+            .map(|p| {
+                let method = if p.group.as_deref() == Some(folder) {
+                    "file.delete"
+                } else {
+                    "git.rollback"
+                };
+                (p.point.clone(), method.to_owned())
+            })
+            .collect();
+        let (left, groups) = fold_groups(points, &methods);
+        let left: Vec<&str> = left.iter().map(|p| p.point.as_str()).collect();
+        assert_eq!(left, ["c:save", "c:one", "c:s"]);
+        assert_eq!(
+            groups,
+            [
+                GroupSummary {
+                    group: folder.into(),
+                    time_ms: 500,
+                    label: "Before delete".into(),
+                    action: "file.delete".into(),
+                    files: 4,
+                    with_text: 3,
+                    paths: vec!["src/a.txt".into(), "src/b.bin".into(), "src/c.txt".into()],
+                },
+                GroupSummary {
+                    group: rollback.into(),
+                    time_ms: 300,
+                    label: "Before delete".into(),
+                    action: "git.rollback".into(),
+                    files: 2,
+                    with_text: 2,
+                    paths: vec!["y.txt".into(), "z.txt".into()],
+                },
+            ]
+        );
     }
 
     #[test]

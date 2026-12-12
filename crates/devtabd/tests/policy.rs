@@ -2731,6 +2731,29 @@ mod writes {
                 ("docs/readme.md".to_owned(), "file".to_owned(), true),
             ]
         );
+        // The project's history serves the copies of the folder's files though the folder is gone: one entry folded,
+        // its files among the deleted ones, its hidden point of the folder never listed.
+        let feed = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true}),
+        );
+        assert_eq!(
+            feed["groups"],
+            json!([{"group": "Before deleting the folder docs", "timeMs": time, "label": "Before delete",
+                    "action": "file.delete", "files": 3, "withText": 2,
+                    "paths": ["docs/b.txt", "docs/logo.bin", "docs/readme.md"]}])
+        );
+        assert_eq!(
+            feed["deleted"],
+            json!(["docs/b.txt", "docs/logo.bin", "docs/readme.md"])
+        );
+        assert_eq!(
+            h.result(
+                "history.group",
+                json!({"project": PROJECT, "group": "Before deleting the folder docs", "groupTimeMs": time}),
+            )["files"],
+            3
+        );
         // A file: one copy, no group, and the answer names none.
         let one = h.result("file.delete", params("src/new.txt"));
         assert_eq!(one, json!({"trashed": true, "files": 1}));
@@ -3936,6 +3959,257 @@ mod history {
                 json!({"project": PROJECT, "marks": "yes"})
             ),
             "invalid-params"
+        );
+    }
+
+    /// A copy of `path` kept by the action `group` at `time_ms` (a folder deleted from the page), with its text or
+    /// without (a binary file).
+    fn group_copy(h: &Harness, path: &str, time_ms: u64, group: &str, text: Option<&str>) {
+        use devtabd::snapshots::store::Before;
+        let before = match text {
+            Some(t) => Before::Bytes(t.as_bytes()),
+            None => Before::NotKept { size: 9 },
+        };
+        h.sup
+            .snapshots
+            .record_in(
+                PROJECT,
+                path,
+                "Before delete",
+                "file.delete",
+                &before,
+                time_ms,
+                Some(group),
+            )
+            .unwrap();
+    }
+
+    /// `history.group` of `group` at `time_ms`, with `more` parameters.
+    fn group_page(h: &Harness, group: &str, time_ms: u64, more: &Value) -> ServerFrame {
+        let mut p = json!({"project": PROJECT, "group": group, "groupTimeMs": time_ms});
+        for (k, v) in more.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        h.call("history.group", p)
+    }
+
+    fn page_paths(page: &Value) -> Vec<String> {
+        page["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["path"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_project_s_history_folds_each_group_and_history_group_lists_it_page_by_page() {
+        let h = Harness::new("h-groups");
+        let folder = "Before deleting the folder notes";
+        let t = h.sup.snapshots.begin_group(PROJECT, h.clock.now_ms());
+        group_copy(&h, "src/app.txt", t, folder, Some("app\n"));
+        group_copy(&h, "crlf.txt", t, folder, Some("crlf\n"));
+        group_copy(&h, "image.bin", t, folder, None);
+        // The hidden point of the folder itself.
+        h.sup
+            .snapshots
+            .record_in(
+                PROJECT,
+                "notes",
+                "Before delete",
+                "file.delete",
+                &devtabd::snapshots::store::Before::Folder,
+                t,
+                Some(folder),
+            )
+            .unwrap();
+        h.clock.advance(100);
+        copy_at(&h, "later\n", h.clock.now_ms());
+        // Folded: one entry, none of its points.
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true}),
+        );
+        assert_eq!(
+            page["groups"],
+            json!([{"group": folder, "timeMs": t, "label": "Before delete", "action": "file.delete", "files": 3,
+                    "withText": 2, "paths": ["crlf.txt", "image.bin", "src/app.txt"]}])
+        );
+        let labels: Vec<&str> = page["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["Before save"]);
+        // The folded points do not count against `limit`; the group comes in the window its time falls in.
+        let first = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true, "limit": 1, "since": t}),
+        );
+        assert_eq!(first["groups"].as_array().unwrap().len(), 1);
+        assert!(first["next"].is_null());
+        let later = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true, "since": t + 1}),
+        );
+        assert_eq!(later["groups"], json!([]));
+        // Without `groups`: every point as before, with its group, and no `groups`.
+        let plain = h.result("history.project", json!({"project": PROJECT}));
+        assert!(plain.get("groups").is_none(), "{plain}");
+        let grouped = plain["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["group"] == folder)
+            .count();
+        assert_eq!(grouped, 3);
+        // history.group, two a page, by path; the server is not asked.
+        h.server.clear();
+        let one = h.result(
+            "history.group",
+            json!({"project": PROJECT, "group": folder, "groupTimeMs": t, "limit": 2}),
+        );
+        assert_eq!(page_paths(&one), ["crlf.txt", "image.bin"]);
+        assert_eq!(one["files"], 3);
+        assert_eq!(one["points"][1]["content"], false);
+        assert_eq!(one["points"][0]["group"], folder);
+        assert_eq!(one["next"], one["points"][1]["point"]);
+        let two = match group_page(&h, folder, t, &json!({"limit": 2, "cursor": one["next"]})) {
+            ServerFrame::Result { result, .. } => result,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(page_paths(&two), ["src/app.txt"]);
+        assert!(two["next"].is_null());
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+        // Refusals: a cursor of another group, a group that is not there, a limit and a name out of bounds.
+        let save = plain["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["label"] == "Before save")
+            .unwrap()["point"]
+            .clone();
+        let refused = |more: Value| match group_page(&h, folder, t, &more) {
+            ServerFrame::Error { error, .. } => (
+                error.code.as_str().to_owned(),
+                error.data.unwrap_or_default()["field"].clone(),
+            ),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            refused(json!({"cursor": save})),
+            ("invalid-params".to_owned(), json!("cursor"))
+        );
+        assert_eq!(
+            refused(json!({"limit": 0})),
+            ("invalid-params".to_owned(), json!("limit"))
+        );
+        assert_eq!(
+            refused(json!({"limit": 501})),
+            ("invalid-params".to_owned(), json!("limit"))
+        );
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": PROJECT, "group": folder, "groupTimeMs": t + 1})
+            ),
+            "not-found"
+        );
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": PROJECT, "group": "x".repeat(8193), "groupTimeMs": t})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": "p_zzzzzzzzzz", "group": folder, "groupTimeMs": t})
+            ),
+            "not-found"
+        );
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": PROJECT, "group": folder, "groupTimeMs": t, "path": "x"})
+            ),
+            "invalid-params"
+        );
+    }
+
+    #[test]
+    fn two_groups_of_one_name_stay_two() {
+        let h = Harness::new("h-groups-two");
+        let name = "Before discarding changes";
+        // Two actions one after the other, the clock standing.
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let t = h.sup.snapshots.begin_group(PROJECT, h.clock.now_ms());
+            group_copy(&h, "src/app.txt", t, name, Some("app\n"));
+            group_copy(&h, "crlf.txt", t, name, Some("crlf\n"));
+            times.push(t);
+        }
+        assert_eq!(times[1], times[0] + 1);
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true}),
+        );
+        let keys: Vec<(String, u64)> = page["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| {
+                (
+                    g["group"].as_str().unwrap().to_owned(),
+                    g["timeMs"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [(name.to_owned(), times[1]), (name.to_owned(), times[0])]
+        );
+        assert!(page["points"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_group_folds_only_the_points_s6_serves() {
+        let h = Harness::new("h-groups-s6");
+        let name = "Before deleting the folder x";
+        let t = h.sup.snapshots.begin_group(PROJECT, h.clock.now_ms());
+        group_copy(&h, "crlf.txt", t, name, Some("crlf\n"));
+        group_copy(&h, "bom.txt", t, name, Some("bom\n"));
+        // bom.txt is a symlink now: its point is not served, and one point is left.
+        std::fs::remove_file(h.root.join("bom.txt")).unwrap();
+        common::symlink("crlf.txt", h.root.join("bom.txt")).unwrap();
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true}),
+        );
+        assert_eq!(page["groups"], json!([]));
+        let points = page["points"].as_array().unwrap();
+        assert_eq!(points.len(), 1);
+        assert_eq!(
+            (&points[0]["path"], &points[0]["group"]),
+            (&json!("crlf.txt"), &json!(name))
+        );
+        let listed = h.result(
+            "history.group",
+            json!({"project": PROJECT, "group": name, "groupTimeMs": t}),
+        );
+        assert_eq!(page_paths(&listed), ["crlf.txt"]);
+        assert_eq!(listed["files"], 1);
+        // Not one point served: not found.
+        std::fs::remove_file(h.root.join("crlf.txt")).unwrap();
+        common::symlink("bom.txt", h.root.join("crlf.txt")).unwrap();
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": PROJECT, "group": name, "groupTimeMs": t})
+            ),
+            "not-found"
         );
     }
 
