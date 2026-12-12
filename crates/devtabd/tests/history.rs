@@ -685,3 +685,136 @@ fn the_pinned_server_prunes_its_history_by_the_companion_s_term() {
     }
     live.stop();
 }
+
+/// A rename from the page with the pinned server (`file.save` twice, `file.rename`, `file.save`): the file's history
+/// with `renames: true` goes on with the old path's points — the copy "Before rename", the server's own points and
+/// the commits — and leaves out the server's "Deleted" of the old path, taken after the rename; a point of the old
+/// path is restored into the file as it is named now.
+#[test]
+fn a_page_rename_keeps_the_history_with_the_pinned_server() {
+    let binary = common::test_server();
+    let dir = TempDir::new("history-rename");
+    let root = common::fixture(&dir.path().join("fx"));
+    let mut live = Live::start(&binary, dir.path(), &root);
+    live.wait_idle();
+    let save = |live: &mut Live, path: &str, text: &str| {
+        let read = live.result("file.read", json!({"project": PROJECT, "path": path}));
+        let r = live.call(
+            "file.save",
+            json!({"project": PROJECT, "path": path, "baseHash": read["hash"], "text": text}),
+        );
+        assert_eq!(r["type"], "result", "{r}");
+    };
+    // Each save is in the server's history before the next one.
+    for text in ["v1\n", "v2\n"] {
+        save(&mut live, "docs/readme.md", text);
+        let deadline = Instant::now() + LIMIT;
+        while server_point_with(&live.feed("docs/readme.md"), &mut live, text).is_none() {
+            assert!(Instant::now() < deadline, "no server point of {text:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let r = live.call(
+        "file.rename",
+        json!({"project": PROJECT, "from": "docs/readme.md", "to": "notes/readme.md"}),
+    );
+    assert_eq!(r["type"], "result", "{r}");
+    save(&mut live, "notes/readme.md", "v3\n");
+    let across = |live: &mut Live| {
+        live.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "notes/readme.md", "renames": true}),
+        )
+    };
+    // The save of the new path in the server's history.
+    let deadline = Instant::now() + LIMIT;
+    let file = loop {
+        let file = across(&mut live);
+        let texts: Vec<String> = file["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["source"] == "server" && p.get("oldPath").is_none())
+            .filter_map(|p| p["point"].as_str().map(|p| live.content(p)))
+            .collect();
+        if texts.iter().any(|t| t == "v3\n") {
+            break file;
+        }
+        assert!(Instant::now() < deadline, "no server point of v3: {file}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let points = file["points"].as_array().unwrap();
+    let junction = &file["renames"][0];
+    assert_eq!(file["renames"].as_array().unwrap().len(), 1, "{file}");
+    assert_eq!(
+        (&junction["from"], &junction["to"]),
+        (&json!("docs/readme.md"), &json!("notes/readme.md"))
+    );
+    let at = junction["timeMs"].as_u64().unwrap();
+    let old: Vec<&Value> = points
+        .iter()
+        .filter(|p| p["oldPath"] == "docs/readme.md")
+        .collect();
+    // Newer points first, all at or after the rename; then the old path's, all at or before it.
+    let split = points
+        .iter()
+        .position(|p| p.get("oldPath").is_some())
+        .unwrap();
+    assert!(points[..split].iter().all(|p| p.get("oldPath").is_none()));
+    assert!(
+        points[..split]
+            .iter()
+            .all(|p| p["timeMs"].as_u64().unwrap() >= at)
+    );
+    assert!(old.iter().all(|p| p["timeMs"].as_u64().unwrap() <= at));
+    assert_eq!(old.len(), points.len() - split, "{file}");
+    // The copy before the rename holds v2; the server's points of the old path hold v1 and v2; its commits come too.
+    let before_rename = old
+        .iter()
+        .find(|p| p["source"] == "companion" && p["label"] == "Before rename")
+        .unwrap_or_else(|| panic!("no copy before the rename: {file}"));
+    assert_eq!(
+        live.content(before_rename["point"].as_str().unwrap()),
+        "v2\n"
+    );
+    let mut old_server: Vec<String> = old
+        .iter()
+        .filter(|p| p["source"] == "server")
+        .map(|p| live.content(p["point"].as_str().unwrap()))
+        .collect();
+    old_server.sort();
+    old_server.dedup();
+    assert!(
+        old_server.contains(&"v1\n".to_owned()) && old_server.contains(&"v2\n".to_owned()),
+        "{old_server:?}"
+    );
+    assert!(old.iter().any(|p| p["source"] == "commit"), "{file}");
+    // The server's "Deleted" of the old path is not the file's.
+    assert!(old.iter().all(|p| p["label"] != "Deleted"), "{file}");
+    // Whether the server noted the new path when its watcher saw it (not relied on).
+    let noted = points[..split]
+        .iter()
+        .any(|p| p["source"] == "server" && p["label"] == "External change");
+    eprintln!("the server noted the renamed path as an External change: {noted}");
+    // A version of the old path goes back into the file as it is named now; the old path is not made again.
+    let v1 = old
+        .iter()
+        .filter(|p| p["source"] == "server")
+        .find(|p| live.content(p["point"].as_str().unwrap()) == "v1\n")
+        .unwrap()["point"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let r = live.restore("notes/readme.md", &v1, &text_hash("v3\n"));
+    assert_eq!(r["type"], "result", "{r}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes/readme.md")).unwrap(),
+        "v1\n"
+    );
+    assert!(!root.join("docs/readme.md").exists());
+    assert_eq!(
+        live.content(r["result"]["before"].as_str().unwrap()),
+        "v3\n"
+    );
+    live.stop();
+}
