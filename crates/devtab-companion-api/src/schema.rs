@@ -1170,6 +1170,7 @@ fn topic_sections(s: &mut String) {
     git_graph_section(s);
     push_section(s);
     history_section(s);
+    renames_section(s);
     open_files_section(s);
     scratch_section(s);
     pause_section(s);
@@ -1625,6 +1626,27 @@ fn branches_section(s: &mut String) {
     );
 }
 
+/// The part of the history's section of `docs/api.md` about the history across the renames the page made.
+fn renames_section(s: &mut String) {
+    s.push_str(
+        "**Renamed and moved files.** When `file.rename` renamed or moved a file or a folder, the companion keeps a \
+         link from the old path to the new one (`snapshots/<id>/renames.jsonl`; for a folder, the regular files it \
+         moved). `history.file` with `renames: true` goes on across the links, newest first, at most \
+         `limits.maxRenameHops` of them: each earlier path's points up to the rename, with `oldPath`; `renames` says \
+         where the history crosses each (`timeMs`, `from`, `to`, and `folder` when the file moved with its folder), \
+         and `renamedAway` that the path's earlier points went with a file renamed away from it (a file made at a \
+         freed path does not take them; nor does a file made later in a renamed folder). A point of an earlier path \
+         is served by S6 of that path; the rename itself says the companion saw a regular file there. A rename made \
+         outside (a terminal, another program) has no link and is never guessed. Without `renames: true` the answer \
+         is as before, with one hint: `renamedFrom`, the newest rename that brought the file to the path. Whatever \
+         was asked, `history.content` reads a point of an earlier path, and `diff.sides` compares it with the file \
+         and `history.restore` writes it into the file as it is named now (the name stays) when the point is in the \
+         stretch of the file's history (`invalid-params` and `not-found` for another file's point, as before). A link \
+         lives as long as the copy `Before rename` taken with it, and goes with a purge. A companion that announces \
+         `limits.maxRenameHops` understands `renames`; an older one answers `invalid-params`.\n\n",
+    );
+}
+
 /// The section of `docs/api.md` about the history: the feed, restoring, purging.
 fn history_section(s: &mut String) {
     s.push_str("## History\n\n");
@@ -1711,19 +1733,7 @@ fn history_section(s: &mut String) {
          when it holds the file after a change, and as after it when it is a copy before a write. The last point \
          before the mark gives the state when it holds the file after a change; otherwise the first point after the \
          mark when it is a copy before a write; otherwise `now` when no point comes after the mark and the file is \
-         there; otherwise `unknown`. A point without a text gives `unknown`.\n\n\
-         **Renamed and moved files.** When `file.rename` renamed or moved a file or a folder, the companion keeps a \
-         link from the old path to the new one (`snapshots/<id>/renames.jsonl`; for a folder, the regular files it \
-         moved). `history.file` with `renames: true` goes on across the links, newest first, at most \
-         `limits.maxRenameHops` of them: each earlier path's points up to the rename, with `oldPath`; `renames` says \
-         where the history crosses each (`timeMs`, `from`, `to`, and `folder` when the file moved with its folder), \
-         and `renamedAway` that the path's earlier points went with a file renamed away from it (a file made at a \
-         freed path does not take them; nor does a file made later in a renamed folder). A point of an earlier path \
-         is served by S6 of that path; the rename itself says the companion saw a regular file there. A rename made \
-         outside (a terminal, another program) has no link and is never guessed. Without `renames: true` the answer \
-         is as before, with one hint: `renamedFrom`, the newest rename that brought the file to the path. A link \
-         lives as long as the copy `Before rename` taken with it, and goes with a purge. A companion that announces \
-         `limits.maxRenameHops` understands `renames`; an older one answers `invalid-params`.\n\n",
+         there; otherwise `unknown`. A point without a text gives `unknown`.\n\n",
     );
 }
 

@@ -4593,6 +4593,9 @@ mod history {
             Command::HistoryListDir { .. } => Some(dir.clone()),
             Command::HistoryContent { id } if id.starts_with('a') => Some(json!("saved before\n")),
             Command::HistoryContent { .. } => Some(json!("mine\n")),
+            Command::VcsDiffHunks { .. } => {
+                Some(json!([{"oldStart": 0, "oldLines": 1, "start": 0, "lines": 1}]))
+            }
             _ => None,
         });
         let base = hash(h, "src/app.txt");
@@ -4892,6 +4895,166 @@ mod history {
         );
         assert_eq!(later["renames"], json!([]));
         assert_eq!(rows(&later), [row("Before create", "companion", None)]);
+    }
+
+    /// The points of `lib/app.txt` across its rename, by label.
+    fn across(h: &Harness) -> std::collections::HashMap<String, String> {
+        h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "lib/app.txt", "renames": true}),
+        )["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["label"].as_str().unwrap().to_owned(),
+                    p["point"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_point_from_before_the_rename_is_compared_with_the_file_now() {
+        let h = Harness::mine("h-rename-compare");
+        renamed_on_the_page(&h);
+        let points = across(&h);
+        // The server's point of the old path: read, and compared with the file as it is named now.
+        let saved = &points["Saved"];
+        assert_eq!(
+            h.result(
+                "history.content",
+                json!({"project": PROJECT, "point": saved})
+            )["text"],
+            "saved before\n"
+        );
+        let sides = h.result(
+            "diff.sides",
+            json!({"project": PROJECT, "path": "lib/app.txt", "base": {"point": saved}}),
+        );
+        assert_eq!(sides["old"]["text"], "saved before\n");
+        assert_eq!(sides["new"]["text"], "mine\n");
+        // The companion's copies of the old path, the copy before the rename too.
+        for label in ["Before save", "Before rename"] {
+            let sides = h.result(
+                "diff.sides",
+                json!({"project": PROJECT, "path": "lib/app.txt", "base": {"point": points[label]}}),
+            );
+            assert_eq!(sides["new"]["text"], "mine\n", "{label}");
+            assert!(sides["old"]["text"].is_string(), "{label}: {sides}");
+        }
+        assert_eq!(
+            h.result(
+                "diff.sides",
+                json!({"project": PROJECT, "path": "lib/app.txt", "base": {"point": points["Before rename"]}}),
+            )["old"]["text"],
+            "mine\n"
+        );
+    }
+
+    #[test]
+    fn a_point_from_before_the_rename_is_restored_into_the_file_now() {
+        let h = Harness::mine("h-rename-restore");
+        renamed_on_the_page(&h);
+        let points = across(&h);
+        let original = h.result(
+            "history.content",
+            json!({"project": PROJECT, "point": points["Before save"]}),
+        )["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        h.clock.advance(1000);
+        let current = hash(&h, "lib/app.txt");
+        let r = h.result(
+            "history.restore",
+            json!({"project": PROJECT, "path": "lib/app.txt", "point": points["Before save"], "currentHash": current}),
+        );
+        // Written into the file as it is named now; the name stays; the old path is not made again.
+        assert_eq!(
+            std::fs::read_to_string(h.root.join("lib/app.txt")).unwrap(),
+            original
+        );
+        assert!(!h.root.join("src/app.txt").exists());
+        // "Before restore" is of the file now, and restoring it undoes the restore.
+        let before = r["before"].as_str().unwrap().to_owned();
+        assert_eq!(before, companion_point(&h, "lib/app.txt", "Before restore"));
+        assert_eq!(
+            h.result(
+                "history.content",
+                json!({"project": PROJECT, "point": before})
+            )["text"],
+            "mine\n"
+        );
+        // The server's point of the old path too.
+        h.clock.advance(1000);
+        let current = hash(&h, "lib/app.txt");
+        assert_eq!(
+            code_of(&restore(
+                &h,
+                "lib/app.txt",
+                &points["Saved"],
+                Some(&current)
+            )),
+            "ok"
+        );
+        assert_eq!(
+            std::fs::read_to_string(h.root.join("lib/app.txt")).unwrap(),
+            "saved before\n"
+        );
+        assert!(!h.root.join("src/app.txt").exists());
+    }
+
+    #[test]
+    fn a_point_of_another_file_is_still_refused() {
+        let h = Harness::mine("h-rename-another");
+        let (_, renamed) = renamed_on_the_page(&h);
+        let point = |id: char, rel: &str, t: u64| {
+            format!(
+                "s:{}@{t}:{}",
+                id.to_string().repeat(64),
+                devtab_server_client::pin::hex(rel.as_bytes())
+            )
+        };
+        let base_field = |path: &str, point: &str| {
+            let e = h.error(
+                "diff.sides",
+                json!({"project": PROJECT, "path": path, "base": {"point": point}}),
+            );
+            (
+                e.code.as_str().to_owned(),
+                e.data.map_or(Value::Null, |d| d["field"].clone()),
+            )
+        };
+        let refused = ("invalid-params".to_owned(), json!("base"));
+        let current = hash(&h, "lib/app.txt");
+        // A point of a file the history never crossed to.
+        let readme = point('a', "docs/readme.md", renamed - 500);
+        assert_eq!(base_field("lib/app.txt", &readme), refused);
+        assert_eq!(
+            code_of(&restore(&h, "lib/app.txt", &readme, Some(&current))),
+            "not-found"
+        );
+        // A point of the old path after the rename (the server's "Deleted"): not the file's any more.
+        let after = point('a', "src/app.txt", renamed + 50);
+        assert_eq!(base_field("lib/app.txt", &after), refused);
+        assert_eq!(
+            code_of(&restore(&h, "lib/app.txt", &after, Some(&current))),
+            "not-found"
+        );
+        // The old path's point, for a file that did not come from it.
+        let before = point('a', "src/app.txt", renamed - 990);
+        let readme_hash = hash(&h, "docs/readme.md");
+        assert_eq!(base_field("docs/readme.md", &before), refused);
+        assert_eq!(
+            code_of(&restore(&h, "docs/readme.md", &before, Some(&readme_hash))),
+            "not-found"
+        );
+        assert_eq!(
+            std::fs::read_to_string(h.root.join("lib/app.txt")).unwrap(),
+            "mine\n"
+        );
     }
 
     #[test]

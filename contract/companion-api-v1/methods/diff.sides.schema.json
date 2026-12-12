@@ -21,7 +21,7 @@
             "type": "object"
           },
           {
-            "description": "A history point from `history.file` / `history.project`.",
+            "description": "A history point from `history.file` / `history.project` of this file, also from before a rename the page\nmade (`oldPath`).",
             "properties": {
               "point": {
                 "type": "string"

@@ -276,11 +276,12 @@ fn windows_1252(b: u8) -> char {
     }
 }
 
-/// The content of a point after the S6 checks on its path; `not-found` when S6 or the store does not have it.
+/// The content of a point after the S6 checks on its path — also an earlier path of a file renamed with its folder;
+/// `not-found` when S6 or the store does not have it.
 pub fn point_content(call: &Call, point: &Point) -> Result<(Content, PathNow), ErrorBody> {
     let project = call.project()?;
     let rel = paths::parse(&point.rel, &call.sup.limits).map_err(|_| not_found())?;
-    let now = path_now(&project.root, &rel)?;
+    let now = path_now_or_moved(&project.root, &rel)?;
     let file = now.resolved();
     if file.canonical_rel != point.rel {
         return Err(not_found());
@@ -311,7 +312,9 @@ pub fn point_content(call: &Call, point: &Point) -> Result<(Content, PathNow), E
                 PathNow::File(_) => of_path,
                 PathNow::Gone(_) => {
                     let known = call.sup.history.known(&project.id);
-                    gone_server_points(&known, &point.rel, None, of_path.into_iter())
+                    let links = call.sup.history.renames(&call.sup, &project.id);
+                    let renamed = renames::seen_regular(&links, &point.rel);
+                    gone_server_points(&known, &point.rel, renamed, of_path.into_iter())
                 }
             };
             if !allowed.iter().any(|e| {
@@ -990,7 +993,14 @@ pub fn restore(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let _one = crate::state::lock(&sup.write_lock);
     let rel = paths::parse(&p.path, &sup.limits)?;
     let target_now = path_now(&project.root, &rel)?;
-    if target_now.resolved().canonical_rel != point.rel {
+    // The file's own point, or one of an earlier path of it (written into the file as it is named now).
+    let links = sup.history.renames(sup, &project.id);
+    if !renames::belongs(
+        &links,
+        &target_now.resolved().canonical_rel,
+        &point.rel,
+        point.time_ms,
+    ) {
         return Err(ErrorBody::new(
             ErrorCode::NotFound,
             "the point is not one of this file's",

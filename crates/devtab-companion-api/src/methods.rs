@@ -801,7 +801,8 @@ pub enum DiffBase {
     Named(NamedBase),
     /// A commit: 7 to 64 hexadecimal characters.
     Rev { rev: String },
-    /// A history point from `history.file` / `history.project`.
+    /// A history point from `history.file` / `history.project` of this file, also from before a rename the page
+    /// made (`oldPath`).
     Point { point: String },
 }
 
@@ -1787,7 +1788,8 @@ pub struct HistoryContent {
 pub struct RestoreParams {
     pub project: ProjectId,
     pub path: RelPath,
-    /// A point of this file from `history.file` or `history.project`.
+    /// A point of this file from `history.file` or `history.project`, also one from before a rename the page made;
+    /// it is written into `path`.
     pub point: String,
     /// The hash of the file's text as the page showed it (`file.read.hash`); null when the file does not exist.
     pub current_hash: Option<String>,
