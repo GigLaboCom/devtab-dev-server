@@ -6,8 +6,10 @@
 //! never above the hard budget of the whole store, which refuses new copies instead (`disk-low`). Retention judges a
 //! record of the index only by its time, label and content (`timeMs`, `label`, `sha256`): a record without a time is
 //! never removed, and every record it keeps is written back as it was (`Store::retain`).
-//! The project's marks live as long as the points: a day with a mark is a working day, and a mark goes with the
-//! points of its day (`Store::retain_marks`, after the points, by the same first day); the budget does not touch them.
+//! The links of the renames the page made live as long as their anchor, the copy "Before rename" (`Store::retain_renames`,
+//! right after the points, on every pass). The project's marks live as long as the points: a day with a mark is a
+//! working day, and a mark goes with the points of its day (`Store::retain_marks`, after the links, by the same first
+//! day); the budget does not touch them.
 
 use super::marks::MarkLine;
 use super::store::{RecordView, Retained, Store};
@@ -176,10 +178,20 @@ pub fn keep(
 /// Applies retention to one project's copies (or an open file's) with the values in effect for it, given once by
 /// the caller ([`effective`]).
 pub fn run(sup: &Supervisor, project: &str, values: Keep) -> Retained {
-    let Ok((r, marks)) = pass(sup, project, values, true) else {
+    let Ok(Pass {
+        retained: r,
+        renames,
+        marks,
+    }) = pass(sup, project, values, true)
+    else {
         tracing::warn!("retention {project}: the copies could not be pruned");
         return Retained::default();
     };
+    match renames {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("retention {project}: {n} link(s) of renames removed"),
+        Err(_) => tracing::warn!("retention {project}: the links of renames could not be pruned"),
+    }
     match marks {
         Ok(0) => {}
         Ok(n) => tracing::info!("retention {project}: {n} old mark(s) removed"),
@@ -202,15 +214,18 @@ pub fn run(sup: &Supervisor, project: &str, values: Keep) -> Retained {
 
 /// What [`run`] with `values` would remove from one project's copies now; nothing changes.
 pub fn preview(sup: &Supervisor, project: &str, values: Keep) -> Retained {
-    pass(sup, project, values, false).map_or_else(|_| Retained::default(), |(r, _)| r)
+    pass(sup, project, values, false).map_or_else(|_| Retained::default(), |p| p.retained)
 }
 
-fn pass(
-    sup: &Supervisor,
-    project: &str,
-    values: Keep,
-    apply: bool,
-) -> io::Result<(Retained, io::Result<usize>)> {
+/// What one pass over a project's store did: the points, then — when applied — the links of renames and the marks
+/// removed, or why they could not be.
+struct Pass {
+    retained: Retained,
+    renames: io::Result<usize>,
+    marks: io::Result<usize>,
+}
+
+fn pass(sup: &Supervisor, project: &str, values: Keep, apply: bool) -> io::Result<Pass> {
     let blobs = sup.snapshots.root().join(project).join("blobs");
     let size_of = |sha: &str| {
         std::fs::symlink_metadata(super::blob::path_of(&blobs, sha)).map_or(0, |m| m.len())
@@ -225,8 +240,8 @@ fn pass(
     )
 }
 
-/// One pass over a project's store: the points first, then — when applied — the marks, both by the same first day.
-/// The marks removed, or why they could not be.
+/// One pass over a project's store: the points first, then — when applied — the links of renames whose anchor is gone
+/// (always: a previous version's retention may have removed one) and the marks, by the same first day as the points.
 fn prune(
     store: &Store,
     project: &str,
@@ -234,7 +249,7 @@ fn prune(
     values: Keep,
     size_of: &dyn Fn(&str) -> u64,
     apply: bool,
-) -> io::Result<(Retained, io::Result<usize>)> {
+) -> io::Result<Pass> {
     let mark_days = days_of(store.mark_lines(project).iter().map(|m| m.time_ms));
     let first = Cell::new(None);
     let retained = store.retain(
@@ -249,11 +264,20 @@ fn prune(
         },
         apply,
     )?;
+    let renames = if apply {
+        store.retain_renames(project)
+    } else {
+        Ok(0)
+    };
     let marks = match (apply, first.get()) {
         (true, Some(day)) => store.retain_marks(project, &|lines| keep_marks(lines, day)),
         _ => Ok(0),
     };
-    Ok((retained, marks))
+    Ok(Pass {
+        retained,
+        renames,
+        marks,
+    })
 }
 
 #[cfg(test)]
@@ -301,18 +325,91 @@ mod tests {
         assert_eq!(first_day(&[1, 2, 10, 11, 12], &[1, 20], 5), 2);
         assert_eq!(first_day(&[1, 2], &[2], 5), 0);
         // A dry pass leaves the marks alone.
-        let (dry, marks) = prune(&store, P, 21 * DAY_MS, DEFAULT, &|_| 1, false).unwrap();
-        assert_eq!((dry.removed, marks.unwrap()), (1, 0));
+        let dry = prune(&store, P, 21 * DAY_MS, DEFAULT, &|_| 1, false).unwrap();
+        assert_eq!((dry.retained.removed, dry.marks.unwrap()), (1, 0));
         assert_eq!(store.marks(P).len(), 2);
-        let (retained, marks) = prune(&store, P, 21 * DAY_MS, DEFAULT, &|_| 1, true).unwrap();
+        let applied = prune(&store, P, 21 * DAY_MS, DEFAULT, &|_| 1, true).unwrap();
         // The point of day 1 and the mark of day 1 go; the day of one mark moved the term of the copies.
-        assert_eq!((retained.removed, marks.unwrap()), (1, 1));
+        assert_eq!((applied.retained.removed, applied.marks.unwrap()), (1, 1));
         let days: Vec<u64> = store.points(P).iter().map(|p| p.time_ms / DAY_MS).collect();
         assert_eq!(days, [2, 10, 11, 12]);
         let names: Vec<String> = store.marks(P).into_iter().map(|m| m.name).collect();
         assert_eq!(names, ["day 20"]);
         // Without that mark, day 1 would have been kept.
         assert_eq!(first_day(&[1, 2, 10, 11, 12], &[], 5), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn retention_drops_a_link_with_its_anchor() {
+        use crate::snapshots::store::{BEFORE_RENAME, Before, Rename};
+        let dir = std::env::temp_dir().join(format!("devtabd-link-anchor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("snapshots"));
+        let link = |from: &str, to: &str, time_ms: u64| Rename {
+            time_ms,
+            from: from.into(),
+            to: to.into(),
+            kind: "file".into(),
+            method: "file.rename".into(),
+            files: Vec::new(),
+        };
+        // Renames on days 1 and 10, each with its copy "Before rename"; copies on days 11 to 14.
+        for (day, from, to) in [(1u64, "a.txt", "b.txt"), (10, "b.txt", "c.txt")] {
+            let at = day * DAY_MS + 5;
+            store
+                .record(
+                    P,
+                    from,
+                    BEFORE_RENAME,
+                    "file.rename",
+                    &Before::Bytes(b"x\n"),
+                    at,
+                )
+                .unwrap();
+            store.record_rename(P, &link(from, to, at)).unwrap();
+        }
+        for day in 11..=14u64 {
+            let bytes = format!("day {day}\n");
+            store
+                .record(
+                    P,
+                    "c.txt",
+                    "Before save",
+                    "file.save",
+                    &Before::Bytes(bytes.as_bytes()),
+                    day * DAY_MS,
+                )
+                .unwrap();
+        }
+        // A link of another version without `from` stays.
+        let file = dir.join("snapshots").join(P).join("renames.jsonl");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str("{\"kind\":\"split\",\"timeMs\":3}\n");
+        std::fs::write(&file, &text).unwrap();
+        // A dry pass changes nothing.
+        let dry = prune(&store, P, 15 * DAY_MS, DEFAULT, &|_| 1, false).unwrap();
+        assert_eq!((dry.retained.removed, dry.renames.unwrap()), (1, 0));
+        assert_eq!(store.renames(P).len(), 2);
+        // Five working days: day 1 goes, its anchor with it, and so its link; the link of day 10 stays.
+        let applied = prune(&store, P, 15 * DAY_MS, DEFAULT, &|_| 1, true).unwrap();
+        assert_eq!((applied.retained.removed, applied.renames.unwrap()), (1, 1));
+        let left: Vec<String> = store.renames(P).into_iter().map(|l| l.from).collect();
+        assert_eq!(left, ["b.txt"]);
+        let lines: Vec<String> = std::fs::read_to_string(&file)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1], "{\"kind\":\"split\",\"timeMs\":3}");
+        // Nothing more to drop: nothing written.
+        let before = std::fs::metadata(&file).unwrap().modified().unwrap();
+        assert_eq!(store.retain_renames(P).unwrap(), 0);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            before
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

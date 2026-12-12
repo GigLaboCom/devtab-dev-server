@@ -574,6 +574,50 @@ impl Store {
         links
     }
 
+    /// Keeps the links whose anchor — the copy "Before rename" of `from` at the link's time — is still among the
+    /// points, and drops the others (retention or a previous version removed their anchor). A line without `from` and
+    /// `timeMs` (another version's) stays; a kept line is written back byte for byte, a line that is not a JSON object
+    /// is dropped; nothing is written when no link goes. The number of links removed.
+    pub fn retain_renames(&self, project: &str) -> io::Result<usize> {
+        let dir = self.project_dir(project)?;
+        let _guard = lock(&self.write);
+        let path = dir.join(RENAMES);
+        let text = read_or_empty(&path)?;
+        if text.is_empty() {
+            return Ok(0);
+        }
+        let anchors: std::collections::HashSet<(String, u64)> = self
+            .points(project)
+            .into_iter()
+            .filter(|p| p.label == BEFORE_RENAME)
+            .map(|p| (p.path, p.time_ms))
+            .collect();
+        let mut kept = Vec::with_capacity(text.len());
+        let mut removed = 0;
+        for line in object_lines(&text) {
+            let anchor = serde_json::from_slice::<serde_json::Value>(line)
+                .ok()
+                .and_then(|v| {
+                    Some((
+                        v.get("from")?.as_str()?.to_owned(),
+                        v.get("timeMs")?.as_u64()?,
+                    ))
+                });
+            if anchor.is_some_and(|a| !anchors.contains(&a)) {
+                removed += 1;
+            } else {
+                kept.extend_from_slice(line);
+                kept.push(b'\n');
+            }
+        }
+        if removed > 0 {
+            crate::dirs::write_private(&path, &kept)?;
+            self.forget_renames(project);
+            *lock(&self.used) = None;
+        }
+        Ok(removed)
+    }
+
     /// Forgets the links read of a project: its file changed.
     fn forget_renames(&self, project: &str) {
         lock(&self.renames_read).remove(project);
@@ -961,6 +1005,57 @@ mod tests {
         assert_eq!(points.len(), 2);
         assert!(points.iter().all(|p| p.label == BEFORE_RENAME));
         assert_eq!(store.renames(P).len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn retention_drops_links_whose_anchor_an_earlier_version_removed() {
+        let (dir, store) = temp_store("orphans");
+        // Two renames with their anchors; a previous version's retention then removed one anchor (its index rewritten
+        // without the line), and nothing else is left to remove.
+        for (path, at) in [("a.txt", 5u64), ("b.txt", 9)] {
+            store
+                .record(
+                    P,
+                    path,
+                    BEFORE_RENAME,
+                    "file.rename",
+                    &Before::Bytes(b"x\n"),
+                    at,
+                )
+                .unwrap();
+            store.record_rename(P, &link(path, "c.txt", at)).unwrap();
+        }
+        let index = dir.join("snapshots").join(P).join("points.jsonl");
+        let kept: Vec<String> = std::fs::read_to_string(&index)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.contains("\"a.txt\""))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(&index, kept.concat()).unwrap();
+        // A copy of the same path and time with another label is no anchor.
+        store
+            .record(
+                P,
+                "a.txt",
+                "Before save",
+                "file.save",
+                &Before::Bytes(b"y\n"),
+                5,
+            )
+            .unwrap();
+        // The pass over the points removes none; the link without its anchor goes all the same.
+        let all = |records: &[RecordView]| vec![true; records.len()];
+        assert_eq!(store.retain(P, &all, true).unwrap().removed, 0);
+        assert_eq!(store.retain_renames(P).unwrap(), 1);
+        let left: Vec<String> = store.renames(P).into_iter().map(|l| l.from).collect();
+        assert_eq!(left, ["b.txt"]);
+        let mode = |p: &Path| crate::sys::privacy_mode(p, &std::fs::metadata(p).unwrap());
+        assert_eq!(mode(&dir.join("snapshots").join(P).join(RENAMES)), 0o600);
+        // A project without links: nothing to do, no file made.
+        assert_eq!(store.retain_renames("p_k2m4n6p7q2").unwrap(), 0);
+        assert!(!dir.join("snapshots").join("p_k2m4n6p7q2").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
