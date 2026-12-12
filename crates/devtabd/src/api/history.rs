@@ -822,6 +822,12 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         path: project.abs_root.clone(),
     })?;
     let known = call.sup.history.known(&project.id);
+    let follow = p.renames == Some(true);
+    let links = if follow {
+        call.sup.history.renames(&call.sup, &project.id)
+    } else {
+        Vec::new()
+    };
     // S6 for every path, once: a regular file, gone, or neither.
     let mut standing: HashMap<String, Option<bool>> = HashMap::new();
     let mut stands = |rel: &str| -> Option<bool> {
@@ -869,6 +875,7 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 time_ms: point.time_ms,
                 content: keeps_text(&Held::Server(e)),
                 group: None,
+                renamed_to: None,
             });
         }
     }
@@ -886,6 +893,11 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             None => continue,
         }
         let h = copy_point(&c);
+        let renamed_to = if follow && c.label == store::BEFORE_RENAME {
+            renames::renamed_to(&links, &c.path, c.time_ms).map(str::to_owned)
+        } else {
+            None
+        };
         all.push(ProjectPoint {
             point: h.point,
             path: c.path.clone(),
@@ -895,7 +907,12 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             time_ms: h.time_ms,
             content: h.content,
             group: h.group,
+            renamed_to,
         });
+    }
+    // A file the page renamed or moved away is not gone: its points are in the history of its new path.
+    if follow {
+        deleted.retain(|rel| !renames::renamed_away(&links, rel));
     }
     all.retain(|pt| p.since.is_none_or(|s| pt.time_ms >= s));
     all.sort_by(|a, b| b.time_ms.cmp(&a.time_ms).then(a.point.cmp(&b.point)));

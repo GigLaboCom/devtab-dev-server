@@ -1638,7 +1638,10 @@ fn renames_section(s: &mut String) {
          freed path does not take them; nor does a file made later in a renamed folder). A point of an earlier path \
          is served by S6 of that path; the rename itself says the companion saw a regular file there. A rename made \
          outside (a terminal, another program) has no link and is never guessed. Without `renames: true` the answer \
-         is as before, with one hint: `renamedFrom`, the newest rename that brought the file to the path. Whatever \
+         is as before, with one hint: `renamedFrom`, the newest rename that brought the file to the path. \
+         `history.project` with `renames: true` adds `renamedTo` to the copy `Before rename` of a file the page \
+         renamed or moved (where it went), and leaves such a file out of `deleted` (its points are in the history of \
+         its new path); without it the answer is as before. Whatever \
          was asked, `history.content` reads a point of an earlier path, and `diff.sides` compares it with the file \
          and `history.restore` writes it into the file as it is named now (the name stays) when the point is in the \
          stretch of the file's history (`invalid-params` and `not-found` for another file's point, as before). A link \
@@ -2395,7 +2398,7 @@ mod tests {
                 }
                 // The `renames` of the history's feeds is a flag: the history across the renames the page made,
                 // which names no folder.
-                if m.name == "history.file" && name == "renames" {
+                if ["history.file", "history.project"].contains(&m.name) && name == "renames" {
                     continue;
                 }
                 // The `mode` of `git.checkout` is how changes in a switch's way are moved aside (`smart` or

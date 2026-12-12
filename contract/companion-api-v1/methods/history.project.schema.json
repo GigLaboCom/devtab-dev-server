@@ -34,6 +34,14 @@
       "project": {
         "type": "string"
       },
+      "renames": {
+        "default": null,
+        "description": "Also where the page renamed or moved a file to (`renamedTo`), and `deleted` without the files it renamed or moved\naway. Offered by a companion that announces `limits.maxRenameHops`. Absent or false: as before.",
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
       "since": {
         "default": null,
         "description": "Only points at or after this time (ms since the epoch).",
@@ -193,6 +201,13 @@
           "point": {
             "type": "string"
           },
+          "renamedTo": {
+            "description": "With `renames: true`, on the companion's `Before rename` copy: where the page renamed or moved the file to\n(`file.rename`). Absent elsewhere.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "size": {
             "format": "uint64",
             "minimum": 0,
@@ -224,7 +239,7 @@
     "description": "`history.project`.",
     "properties": {
       "deleted": {
-        "description": "Files that no longer exist on disk and have at least one point in this feed: the server's (as S6 allows) or\nthe companion's, with or without content (so also a file whose only point is `Deleted while away`). Listed\nwhatever `since`, `cursor` and `limit`. `history.file` of such a file adds its commits; `history.restore` of\na point with `content` creates the file again.",
+        "description": "Files that no longer exist on disk and have at least one point in this feed: the server's (as S6 allows) or\nthe companion's, with or without content (so also a file whose only point is `Deleted while away`). Listed\nwhatever `since`, `cursor` and `limit`. `history.file` of such a file adds its commits; `history.restore` of\na point with `content` creates the file again. With `renames: true`, except a file the page renamed or moved\naway through the companion: its points are in the history of its new path (`history.file` `renames`).",
         "items": {
           "type": "string"
         },

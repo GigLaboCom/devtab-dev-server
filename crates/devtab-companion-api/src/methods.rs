@@ -1724,6 +1724,10 @@ pub struct HistoryProjectParams {
     /// Also the project's marks (`HistoryProject.marks`). Offered by a companion that announces `limits.maxMarks`.
     #[serde(default)]
     pub marks: Option<bool>,
+    /// Also where the page renamed or moved a file to (`renamedTo`), and `deleted` without the files it renamed or moved
+    /// away. Offered by a companion that announces `limits.maxRenameHops`. Absent or false: as before.
+    #[serde(default)]
+    pub renames: Option<bool>,
 }
 
 /// One point of `history.project`.
@@ -1745,6 +1749,10 @@ pub struct ProjectPoint {
     /// commits'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// With `renames: true`, on the companion's `Before rename` copy: where the page renamed or moved the file to
+    /// (`file.rename`). Absent elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_to: Option<RelPath>,
 }
 
 /// `history.project`.
@@ -1758,7 +1766,8 @@ pub struct HistoryProject {
     /// Files that no longer exist on disk and have at least one point in this feed: the server's (as S6 allows) or
     /// the companion's, with or without content (so also a file whose only point is `Deleted while away`). Listed
     /// whatever `since`, `cursor` and `limit`. `history.file` of such a file adds its commits; `history.restore` of
-    /// a point with `content` creates the file again.
+    /// a point with `content` creates the file again. With `renames: true`, except a file the page renamed or moved
+    /// away through the companion: its points are in the history of its new path (`history.file` `renames`).
     pub deleted: Vec<RelPath>,
     /// With `marks: true`: the marks of this page's window, newest first; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]

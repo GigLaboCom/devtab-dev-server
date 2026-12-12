@@ -5058,6 +5058,74 @@ mod history {
     }
 
     #[test]
+    fn the_project_feed_names_where_a_file_went_and_does_not_list_it_as_deleted() {
+        let h = Harness::mine("h-rename-project");
+        let (_, renamed) = renamed_on_the_page(&h);
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "renames": true}),
+        );
+        // The copy before the rename says where the file went; no other point does.
+        let named: Vec<(String, Value)> = page["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["label"].as_str().unwrap().to_owned(),
+                    p.get("renamedTo").cloned().unwrap_or(Value::Null),
+                )
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("External change".to_owned(), Value::Null),
+                ("Before rename".to_owned(), json!("lib/app.txt")),
+                ("Before save".to_owned(), Value::Null),
+            ],
+            "{page}"
+        );
+        assert_eq!(page["points"][1]["path"], "src/app.txt");
+        assert_eq!(page["points"][1]["timeMs"], renamed);
+        // The old path is not among the deleted files, whatever `since` keeps.
+        assert_eq!(page["deleted"], json!([]));
+        let later = h.result(
+            "history.project",
+            json!({"project": PROJECT, "renames": true, "since": renamed + 60_000}),
+        );
+        assert_eq!(later["deleted"], json!([]));
+        // Not asked: as before.
+        let unasked = h.result("history.project", json!({"project": PROJECT}));
+        assert_eq!(unasked["deleted"], json!(["src/app.txt"]));
+        assert!(
+            unasked["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p.get("renamedTo").is_none())
+        );
+        // A file deleted without a rename stays among the deleted ones.
+        std::fs::remove_file(h.root.join("crlf.txt")).unwrap();
+        h.sup
+            .snapshots
+            .record(
+                PROJECT,
+                "crlf.txt",
+                "Deleted while away",
+                "reconcile",
+                &devtabd::snapshots::store::Before::Nothing,
+                h.clock.now_ms(),
+            )
+            .unwrap();
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "renames": true}),
+        );
+        assert_eq!(page["deleted"], json!(["crlf.txt"]));
+    }
+
+    #[test]
     fn a_purge_removes_the_links() {
         let h = Harness::mine("h-rename-purge");
         let at = h.clock.now_ms();

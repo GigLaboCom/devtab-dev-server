@@ -378,12 +378,17 @@ mod tests {
         // A page knows that a companion understands `renames` by `maxRenameHops` in `welcome.limits`.
         let announced = serde_json::to_value(Limits::default().announced()).unwrap();
         assert_eq!(announced["maxRenameHops"], 32);
-        // `history.file` takes it; an unknown field is still refused.
+        // `history.file` and `history.project` take it; an unknown field is still refused.
         let file: crate::methods::HistoryFileParams = serde_json::from_value(
             serde_json::json!({"project": "p_abcdefgh23", "path": "lib/new.txt", "renames": true}),
         )
         .unwrap();
         assert_eq!(file.renames, Some(true));
+        let project: crate::methods::HistoryProjectParams = serde_json::from_value(
+            serde_json::json!({"project": "p_abcdefgh23", "renames": false}),
+        )
+        .unwrap();
+        assert_eq!(project.renames, Some(false));
         assert!(
             serde_json::from_value::<crate::methods::HistoryFileParams>(
                 serde_json::json!({"project": "p_abcdefgh23", "path": "a", "follow": true})
