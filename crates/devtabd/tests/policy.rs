@@ -3613,6 +3613,101 @@ mod history {
     }
 
     #[test]
+    fn automatic_copies_leave_out_the_server_s_names_and_never_open_a_file_a_rule_leaves_out() {
+        let h = Harness::mine("h-left-out");
+        let real = devtabd::clock::SystemClock.now_ms();
+        h.clock.advance(real - 1_000_000 - 120_000);
+        // Files the server's status names, none of them UTF-8: the top-up copies each one it may.
+        let left_out = [
+            "node_modules/m.js",
+            "web/target/out.txt",
+            "a.pyc",
+            "pkg/__pycache__/m.txt",
+            ".a.txt.openidea-tmp-1-0",
+        ];
+        let kept = ["targets/t.txt", "a.pyc.txt"];
+        let write_all = |h: &Harness, prefix: &[u8]| {
+            for rel in left_out.iter().chain(&kept) {
+                let path = h.root.join(rel);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, [prefix, rel.as_bytes()].concat()).unwrap();
+            }
+        };
+        write_all(&h, b"caf\xe9 ");
+        // A secret nobody may read: had it been opened, it would be noted as no regular file.
+        std::fs::write(h.root.join(".env"), "TOKEN=x\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(h.root.join(".env"), std::fs::Permissions::from_mode(0o000))
+                .unwrap();
+        }
+        let named: Vec<String> = left_out
+            .iter()
+            .chain(&kept)
+            .chain(&[".env"])
+            .map(|r| (*r).to_owned())
+            .collect();
+        let root = h.root.clone();
+        let status = named.clone();
+        with_answers(&h, move |c| match c {
+            Command::VcsStatus => Some(Value::Array(
+                status
+                    .iter()
+                    .map(|r| json!({"path": root.join(r), "unstaged": "untracked"}))
+                    .collect(),
+            )),
+            _ => None,
+        });
+        let copied = |h: &Harness, label: &str| -> Vec<String> {
+            let mut paths: Vec<String> = h
+                .sup
+                .snapshots
+                .points(PROJECT)
+                .into_iter()
+                .filter(|p| p.label == label)
+                .map(|p| p.path)
+                .collect();
+            paths.sort_unstable();
+            paths
+        };
+        let unread = |h: &Harness| {
+            let known = h.sup.history.known(PROJECT);
+            assert!(known.regular.contains_key(".env"), "{known:?}");
+            assert!(!known.tainted.contains(".env"), "{known:?}");
+        };
+        // The baseline.
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        assert_eq!(
+            copied(&h, "Uncommitted when added"),
+            ["a.pyc.txt", "targets/t.txt"]
+        );
+        unread(&h);
+        // The top-up.
+        write_all(&h, b"th\xe9 ");
+        let batch: Vec<&str> = named.iter().map(String::as_str).collect();
+        created(&h, &batch);
+        h.sup.run_history_jobs();
+        assert_eq!(
+            copied(&h, "External change"),
+            ["a.pyc.txt", "targets/t.txt"]
+        );
+        unread(&h);
+        // The reconciliation after a stop.
+        h.sup.history_watching();
+        h.clock.advance(120_000);
+        write_all(&h, b"away ");
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        assert_eq!(
+            copied(&h, "Changed while away"),
+            ["a.pyc.txt", "targets/t.txt"]
+        );
+        unread(&h);
+    }
+
+    #[test]
     fn automatic_copies_stop_at_the_budget_and_say_so() {
         let h = Harness::mine_with("h-budget", |c| c.limits.snapshot_budget_bytes = 1);
         std::fs::write(h.root.join("big-enough.txt"), b"caf\xe9\n").unwrap();

@@ -2,7 +2,7 @@
 //! uncommitted changes — what git does not hold. The server's status names them (tracked files changed, files git
 //! does not ignore and does not track); deleted files have nothing to copy. What is left out: `exclude.rs`.
 
-use super::{At, CompanionSnapshots, Counts, OnDisk, copy, exclude, read_for_copy, status_paths};
+use super::{At, CompanionSnapshots, Counts, OnDisk, copy, read_unless_left_out, status_paths};
 use crate::state::Supervisor;
 
 /// The label of a baseline copy taken when the project was added.
@@ -21,11 +21,10 @@ pub fn run(sup: &Supervisor, source: &CompanionSnapshots, at: &At, label: &str) 
         if deleted {
             continue;
         }
-        match read_for_copy(&at.root, &rel, &sup.limits) {
+        // A path a rule leaves out is never opened.
+        match read_unless_left_out(at, &rel, &sup.limits) {
             OnDisk::File { bytes, .. } => {
-                if exclude::left_out(&rel, &at.patterns, &at.secrets).is_none() {
-                    counts.add(copy(sup, at, &rel, &bytes, label, "baseline", &mut last));
-                }
+                counts.add(copy(sup, at, &rel, &bytes, label, "baseline", &mut last));
                 regular.push(rel);
             }
             OnDisk::Left(_) => regular.push(rel),

@@ -11,7 +11,9 @@
 
 use super::known::GapEntry;
 use super::report::{GapCause, GapSeen};
-use super::{At, CompanionSnapshots, Counts, OnDisk, copy, exclude, read_for_copy, status_paths};
+use super::{
+    At, CompanionSnapshots, Counts, OnDisk, copy, exclude, read_unless_left_out, status_paths,
+};
 use crate::state::Supervisor;
 use devtab_companion_api::events::HistoryGap;
 use std::collections::BTreeSet;
@@ -45,11 +47,10 @@ pub fn run(
     let mut gone = Vec::new();
     let mut paths = 0u64;
     for rel in candidates.into_iter().take(super::MAX_AUTOMATIC_FILES) {
-        match read_for_copy(&at.root, &rel, &sup.limits) {
+        // A path a rule leaves out is never opened.
+        match read_unless_left_out(at, &rel, &sup.limits) {
             OnDisk::File { bytes, mtime_ms } => {
-                if mtime_ms >= seen_ms
-                    && exclude::left_out(&rel, &at.patterns, &at.secrets).is_none()
-                {
+                if mtime_ms >= seen_ms {
                     let c = copy(sup, at, &rel, &bytes, CHANGED, "reconcile", &mut last);
                     if c == super::Copied::Kept {
                         paths += 1;

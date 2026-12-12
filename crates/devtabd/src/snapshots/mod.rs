@@ -267,7 +267,7 @@ impl At {
 pub enum OnDisk {
     /// A regular file inside the project, read without following a symlink: its bytes and modification time.
     File { bytes: Vec<u8>, mtime_ms: u64 },
-    /// A regular file whose content is not copied: `binary` or `too-large`.
+    /// A regular file whose content is not copied: `binary`, `too-large`, or [`LEFT_OUT`] (seen by [`look`]).
     Left(&'static str),
     /// Nothing at the path.
     Missing,
@@ -277,15 +277,15 @@ pub enum OnDisk {
     Folder,
 }
 
-/// Reads `rel` (canonical, relative to the canonical root) for a copy: every folder on the way must be the folder
-/// itself (no symlink), the file is opened with `O_NOFOLLOW` and must be the one `lstat` saw.
-pub fn read_for_copy(root: &Path, rel: &str, limits: &Limits) -> OnDisk {
+/// The regular file at `rel` and its `lstat`, or what else is there: every folder on the way must be the folder itself
+/// (no symlink). Nothing is opened.
+fn regular_file(root: &Path, rel: &str) -> Result<(PathBuf, std::fs::Metadata), OnDisk> {
     if rel.is_empty()
         || rel
             .split('/')
             .any(|s| s.is_empty() || s == "." || s == "..")
     {
-        return OnDisk::Other;
+        return Err(OnDisk::Other);
     }
     let path = root.join(rel);
     if let Some(parent) = path.parent()
@@ -294,23 +294,55 @@ pub fn read_for_copy(root: &Path, rel: &str, limits: &Limits) -> OnDisk {
             .as_deref()
             != Some(parent)
     {
-        return if parent.exists() {
+        return Err(if parent.exists() {
             OnDisk::Other
         } else {
             OnDisk::Missing
-        };
+        });
     }
     let meta = match std::fs::symlink_metadata(&path) {
         Ok(m) => m,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return OnDisk::Missing,
-        Err(_) => return OnDisk::Other,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(OnDisk::Missing),
+        Err(_) => return Err(OnDisk::Other),
     };
     if meta.file_type().is_dir() {
-        return OnDisk::Folder;
+        return Err(OnDisk::Folder);
     }
     if !meta.file_type().is_file() {
-        return OnDisk::Other;
+        return Err(OnDisk::Other);
     }
+    Ok((path, meta))
+}
+
+/// What [`look`] calls a regular file whose path an automatic copy leaves out.
+pub const LEFT_OUT: &str = "left-out";
+
+/// What is at `rel` as [`read_for_copy`] sees it, without opening a file: for a path an automatic copy leaves out by
+/// rule (`exclude::left_out`), whose content is never read. A regular file is `Left(LEFT_OUT)`.
+pub fn look(root: &Path, rel: &str) -> OnDisk {
+    match regular_file(root, rel) {
+        Ok(_) => OnDisk::Left(LEFT_OUT),
+        Err(other) => other,
+    }
+}
+
+/// What an automatic copy of `rel` sees: [`look`] when a rule leaves the path out (`exclude::left_out`: the file is
+/// not opened), [`read_for_copy`] otherwise.
+pub fn read_unless_left_out(at: &At, rel: &str, limits: &Limits) -> OnDisk {
+    if exclude::left_out(rel, &at.patterns, &at.secrets).is_some() {
+        look(&at.root, rel)
+    } else {
+        read_for_copy(&at.root, rel, limits)
+    }
+}
+
+/// Reads `rel` (canonical, relative to the canonical root) for a copy: every folder on the way must be the folder
+/// itself (no symlink), the file is opened with `O_NOFOLLOW` and must be the one `lstat` saw.
+pub fn read_for_copy(root: &Path, rel: &str, limits: &Limits) -> OnDisk {
+    let (path, meta) = match regular_file(root, rel) {
+        Ok(found) => found,
+        Err(other) => return other,
+    };
     if meta.len() > limits.max_text_bytes {
         return OnDisk::Left("too-large");
     }

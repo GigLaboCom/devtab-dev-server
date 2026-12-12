@@ -6,7 +6,7 @@
 //! history's report, the paths from the 501st on that are left without any point.
 
 use super::report::{PathFate, SERVER_BATCH, without_point};
-use super::{At, Batch, CompanionSnapshots, Copied, Counts, OnDisk, copy, exclude, read_for_copy};
+use super::{At, Batch, CompanionSnapshots, Copied, Counts, OnDisk, copy, read_unless_left_out};
 use crate::policy::paths::server_path_to_rel;
 use crate::state::Supervisor;
 
@@ -43,11 +43,10 @@ pub fn run(sup: &Supervisor, source: &CompanionSnapshots, at: &At, batch: &Batch
         let Some(rel) = server_path_to_rel(&at.root, abs) else {
             continue;
         };
-        let fate = match read_for_copy(&at.root, &rel, &sup.limits) {
+        // A path a rule leaves out is never opened.
+        let fate = match read_unless_left_out(at, &rel, &sup.limits) {
             OnDisk::File { bytes, .. } => {
-                let fate = if server_leaves_out(index, len, &bytes)
-                    && exclude::left_out(&rel, &at.patterns, &at.secrets).is_none()
-                {
+                let fate = if server_leaves_out(index, len, &bytes) {
                     let last = last.get_or_insert_with(|| sup.snapshots.last_contents(&at.id));
                     let copied = copy(sup, at, &rel, &bytes, LABEL, "top-up", last);
                     counts.add(copied);

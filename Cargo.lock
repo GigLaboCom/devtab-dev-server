@@ -2248,6 +2248,7 @@ dependencies = [
  "devtab-log",
  "devtab-server",
  "devtab-server-client",
+ "devtab-watch",
  "gix",
  "ide-terminal",
  "ide-workspace",
