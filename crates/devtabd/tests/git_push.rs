@@ -994,3 +994,74 @@ fn git_outgoing_runs_nothing_a_repository_s_configuration_names() {
     assert_eq!(code(&push(&h).0), "ok");
     assert!(marks.join("pre-push").exists());
 }
+
+/// The marks of the companion's pushes: (name, sha, branch, from, remote, commits), oldest first.
+type PushMark = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<u32>,
+);
+
+fn push_marks(h: &Harness) -> Vec<PushMark> {
+    h.sup
+        .snapshots
+        .marks(PROJECT)
+        .into_iter()
+        .filter(|m| m.kind == "system" && m.operation.as_deref() == Some("push"))
+        .map(|m| (m.name, m.sha, m.branch, m.from, m.remote, m.commits))
+        .collect()
+}
+
+#[test]
+fn a_push_leaves_a_mark_with_its_count() {
+    let h = mine("push-mark");
+    let (remote, url) = bare(&h, "remote.git");
+    git_ok(&h.root, &["remote", "add", "origin", &url]);
+    assert_eq!(allow(&h, None), "ok");
+    // The first push: the fixture's two commits.
+    let first = result(push(&h).0);
+    let head = rev(&h.root, "HEAD");
+    assert_eq!(first["pushed"], 2);
+    let main = || Some("main".to_owned());
+    let origin = || Some("origin".to_owned());
+    assert_eq!(
+        push_marks(&h),
+        [(
+            "Push of 2 commits to origin/main".to_owned(),
+            head.clone(),
+            main(),
+            main(),
+            origin(),
+            Some(2)
+        )]
+    );
+    // One more commit: "Push of 1 commit".
+    std::fs::write(h.root.join("mine.txt"), "mine\n").unwrap();
+    git_ok(&h.root, &["add", "mine.txt"]);
+    git_ok(&h.root, &["commit", "-q", "-m", "Mine"]);
+    h.clock.advance(10_000);
+    assert_eq!(code(&push(&h).0), "ok");
+    let marks = push_marks(&h);
+    assert_eq!(marks.len(), 2);
+    assert_eq!(marks[1].0, "Push of 1 commit to origin/main");
+    assert_eq!(marks[1].1, rev(&h.root, "HEAD"));
+    // Rejected (someone else pushed first): no mark.
+    git_ok(h.dir.path(), &["clone", "-q", "-b", "main", &url, "other"]);
+    let other = h.dir.path().join("other");
+    std::fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
+    git_ok(&other, &["add", "theirs.txt"]);
+    git_ok(&other, &["commit", "-q", "-m", "Theirs"]);
+    git_ok(&other, &["push", "-q", "origin", "main"]);
+    std::fs::write(h.root.join("again.txt"), "again\n").unwrap();
+    git_ok(&h.root, &["add", "again.txt"]);
+    git_ok(&h.root, &["commit", "-q", "-m", "Again"]);
+    h.clock.advance(10_000);
+    assert_eq!(code(&push(&h).0), "push-rejected");
+    assert_eq!(push_marks(&h).len(), 2);
+    assert!(rev(&remote, "refs/heads/main").is_some());
+    // The journal names no remote's branch for the marks: only the push lines' own fields.
+    assert!(h.journal().iter().all(|l| !l.contains("Push of")));
+}

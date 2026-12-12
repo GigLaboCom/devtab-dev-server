@@ -305,6 +305,64 @@ impl Run {
     }
 }
 
+/// The marks the page's own git operations left in the project's history, on a connection of their own so that the
+/// ids of the other vectors stay as they were: after the commit and its undo, a branch made and checked out and a
+/// switch back to main, all at HEAD — no file changes, so the page of the feed `since` the commit holds no point. The
+/// switches leave HEAD's reflog as it was, so that the recent branches of the later vectors do not change. `since` is
+/// written as times are.
+fn operation_marks(
+    run: &Run,
+    vectors: &mut BTreeMap<String, Vec<Value>>,
+    root: &std::path::Path,
+    relay: &Value,
+    hello: &Value,
+    since: u64,
+) {
+    let (tx, out) = mpsc::sync_channel(4096);
+    let conn = Arc::new(Conn::new(12, tx, 900 * 1024, Some(false)));
+    handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+    handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+    let _welcome = out.recv().unwrap();
+    let mut marked = Run {
+        sup: run.sup.clone(),
+        conn,
+        out,
+        next: 1,
+        events: Vec::new(),
+    };
+    let made = marked.call(
+        "git.createBranch",
+        json!({"project": PROJECT, "name": "marked", "checkout": true}),
+    );
+    assert!(made.1["result"]["checkedOut"] == true, "{}", made.1);
+    let back = marked.call(
+        "git.checkout",
+        json!({"project": PROJECT, "branch": "main"}),
+    );
+    assert!(back.1["result"]["branch"] == "main", "{}", back.1);
+    common::git_ok(root, &["branch", "-q", "-D", "marked"]);
+    for _ in 0..2 {
+        common::git_ok(root, &["reflog", "delete", "HEAD@{0}"]);
+    }
+    let (mut request, response, _) = marked.call(
+        "history.project",
+        json!({"project": PROJECT, "since": since, "marks": true}),
+    );
+    check_type("history.project", &response);
+    let names: Vec<&str> = response["result"]["marks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(names.len(), 4, "{response}");
+    request["params"]["since"] = json!(0);
+    vectors
+        .entry("history.project".to_owned())
+        .or_default()
+        .push(json!({"request": request, "response": normalise(response)}));
+}
+
 #[test]
 fn contract_vectors_of_every_method() {
     let binary = common::test_server();
@@ -1167,6 +1225,8 @@ fn contract_vectors_of_every_method() {
     let st = status(&mut run);
     let head2 = st["headSha"].clone();
     let new = disk_hash(&st, "src/new.txt");
+    // From here the page's own git operations leave marks in the project's history (shown below).
+    let marks_since = run.sup.clock.now_ms();
     let (request, response, stream) = run.call(
         "git.commit",
         commit(
@@ -1215,6 +1275,9 @@ fn contract_vectors_of_every_method() {
         ),
     ];
     for (method, params) in git_calls {
+        if method == "git.rollback" && params["paths"][0] == "src/app.txt" {
+            operation_marks(&run, &mut vectors, &root, &relay, &hello, marks_since);
+        }
         let (request, response, _) = run.call(method, params);
         check_type(method, &response);
         vectors

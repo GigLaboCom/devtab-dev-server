@@ -880,3 +880,61 @@ fn fetch_and_pull_stop_while_writing_is_paused() {
     }
     assert!(!h.root.join(".git/FETCH_HEAD").exists());
 }
+
+/// A mark of a pull: (name, sha, branch, from, commits).
+type PullMark = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<u32>,
+);
+
+/// The marks of the companion's pulls, oldest first.
+fn pull_marks(h: &Harness) -> Vec<PullMark> {
+    h.sup
+        .snapshots
+        .marks(PROJECT)
+        .into_iter()
+        .filter(|m| m.kind == "system")
+        .map(|m| {
+            assert_eq!(m.operation.as_deref(), Some("pull"), "{m:?}");
+            (m.name, m.sha, m.branch, m.from, m.commits)
+        })
+        .collect()
+}
+
+#[test]
+fn a_pull_that_brings_commits_leaves_a_mark_and_one_that_brings_none_does_not() {
+    let h = mine("cf-pull-mark");
+    let other = with_upstream(&h);
+    colleague_commits(&other, "One", &[("incoming.txt", Some("new\n"))]);
+    colleague_commits(&other, "Two", &[("second.txt", Some("two\n"))]);
+    // Up to date before a fetch: no mark; a fetch brings nothing to the files: no mark.
+    assert_eq!(result(pull(&h))["pulled"], 0);
+    assert_eq!(allow(&h), "ok");
+    assert_eq!(result(fetch(&h))["behind"], 2);
+    assert!(pull_marks(&h).is_empty());
+    let pulled = result(pull(&h));
+    assert_eq!(pulled["pulled"], 2);
+    assert_eq!(
+        pull_marks(&h),
+        [(
+            "Pull of 2 commits from origin/main".to_owned(),
+            rev(&h.root, "HEAD"),
+            Some("main".to_owned()),
+            Some("origin/main".to_owned()),
+            Some(2)
+        )]
+    );
+    // Nothing more to bring: no mark.
+    assert_eq!(result(pull(&h))["pulled"], 0);
+    // One commit: "Pull of 1 commit".
+    colleague_commits(&other, "Three", &[("third.txt", Some("three\n"))]);
+    h.clock.advance(60_000);
+    assert_eq!(result(fetch(&h))["behind"], 1);
+    assert_eq!(result(pull(&h))["pulled"], 1);
+    let marks = pull_marks(&h);
+    assert_eq!(marks.len(), 2);
+    assert_eq!(marks[1].0, "Pull of 1 commit from origin/main");
+}

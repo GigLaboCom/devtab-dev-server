@@ -1570,6 +1570,187 @@ fn two_rollbacks_with_the_clock_standing_are_two_groups() {
     assert_eq!(times, [b, a], "gone.txt, then src/app.txt");
 }
 
+/// The marks the companion put after its own git operations: (operation, name, sha, branch), oldest first.
+fn operation_marks(h: &Harness) -> Vec<(String, String, Option<String>, Option<String>)> {
+    h.sup
+        .snapshots
+        .marks(PROJECT)
+        .into_iter()
+        .filter(|m| m.kind == "system")
+        .map(|m| (m.operation.unwrap_or_default(), m.name, m.sha, m.branch))
+        .collect()
+}
+
+#[test]
+fn the_page_s_commit_and_undo_leave_marks() {
+    let h = mine();
+    let root = h.root.clone();
+    // A commit on main: "Commit <sha7> to main".
+    let r = h.result(
+        "git.commit",
+        commit_params(&h, "Add new.txt", json!([{"path": "src/new.txt"}]), true),
+    );
+    let sha = r["sha"].as_str().unwrap().to_owned();
+    let short = &sha[..7];
+    let main = Some("main".to_owned());
+    assert_eq!(
+        operation_marks(&h),
+        [(
+            "commit".to_owned(),
+            format!("Commit {short} to main"),
+            Some(sha.clone()),
+            main.clone()
+        )]
+    );
+    // Undone: "Undo commit <sha7>" on the same branch.
+    h.result(
+        "git.undoCommit",
+        json!({"project": PROJECT, "headSha": sha}),
+    );
+    let marks = operation_marks(&h);
+    assert_eq!(marks.len(), 2);
+    assert_eq!(
+        marks[1],
+        (
+            "undo-commit".to_owned(),
+            format!("Undo commit {short}"),
+            Some(sha.clone()),
+            main
+        )
+    );
+    // A hook that refuses: nothing committed, no mark.
+    hook(&root, "pre-commit", "exit 1");
+    assert_eq!(
+        h.code(
+            "git.commit",
+            commit_params(&h, "Refused", json!([{"path": "src/new.txt"}]), true)
+        ),
+        "hook-failed"
+    );
+    assert_eq!(operation_marks(&h).len(), 2);
+    no_hooks(&root);
+    // On a detached HEAD: no branch.
+    git_ok(&root, &["checkout", "-q", "--detach"]);
+    let r = h.result(
+        "git.commit",
+        commit_params(&h, "Detached", json!([{"path": "src/new.txt"}]), true),
+    );
+    let detached = r["sha"].as_str().unwrap().to_owned();
+    let last = operation_marks(&h).pop().unwrap();
+    assert_eq!(
+        last,
+        (
+            "commit".to_owned(),
+            format!("Commit {}", &detached[..7]),
+            Some(detached.clone()),
+            None
+        )
+    );
+    // The page sees them in the project's history, newest first; the journal names no branch for them.
+    let page = h.result(
+        "history.project",
+        json!({"project": PROJECT, "marks": true}),
+    );
+    let names: Vec<&str> = page["marks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(
+        page["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["kind"] == "system")
+    );
+    assert!(h.journal().iter().all(|l| !l.contains("Commit ")));
+}
+
+#[test]
+fn a_mark_of_an_operation_is_skipped_at_the_limit_and_the_operation_goes_on() {
+    let h = Harness::mine_with("gitw-limit", |c| c.limits.max_marks = 2);
+    h.git_isolated(true);
+    no_hooks(&h.root);
+    for name in ["one", "two"] {
+        h.sup
+            .snapshots
+            .put_mark(
+                PROJECT,
+                &|id| devtabd::snapshots::marks::StoredMark {
+                    id,
+                    time_ms: 1,
+                    kind: "user".into(),
+                    name: name.into(),
+                    operation: None,
+                    sha: None,
+                    branch: None,
+                    from: None,
+                    remote: None,
+                    commits: None,
+                },
+                2,
+            )
+            .unwrap();
+    }
+    let page = h.page(
+        7,
+        Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+    );
+    page.result("events.subscribe", json!({"project": PROJECT}));
+    // The commit is made; its mark is not.
+    let r = h.result(
+        "git.commit",
+        commit_params(&h, "Add new.txt", json!([{"path": "src/new.txt"}]), true),
+    );
+    assert_eq!(head(&h.root).as_deref(), r["sha"].as_str());
+    assert!(operation_marks(&h).is_empty());
+    assert_eq!(h.sup.snapshots.marks(PROJECT).len(), 2);
+    // The next change of the marks is the first the page hears of: the commit told it nothing.
+    let gone = h.sup.snapshots.marks(PROJECT)[0].id.clone();
+    h.result(
+        "history.deleteMark",
+        json!({"project": PROJECT, "mark": gone}),
+    );
+    let mut heard = Vec::new();
+    while let Some(frame) = page.waiting() {
+        if let ServerFrame::Event { name, .. } = frame {
+            heard.push(name);
+        }
+    }
+    assert_eq!(heard, ["history.changed"]);
+}
+
+#[test]
+fn an_operation_s_mark_tells_the_subscribed_pages() {
+    let h = mine();
+    let page = h.page(
+        7,
+        Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+    );
+    page.result("events.subscribe", json!({"project": PROJECT}));
+    h.result(
+        "git.commit",
+        commit_params(&h, "Add new.txt", json!([{"path": "src/new.txt"}]), true),
+    );
+    // Told after the answer, without data.
+    let told = loop {
+        match page.recv() {
+            ServerFrame::Event {
+                name,
+                project,
+                data,
+                ..
+            } if name == "history.changed" => break (project, data),
+            ServerFrame::Event { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(told, (Some(PROJECT.to_owned()), json!({})));
+    assert_eq!(operation_marks(&h).len(), 1);
+}
+
 #[test]
 fn a_view_project_refuses_every_git_write_before_anything_runs() {
     let h = Harness::new("gitw-view");

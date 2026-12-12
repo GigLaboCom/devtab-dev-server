@@ -1680,6 +1680,26 @@ fn history_groups_section(s: &mut String) {
     );
 }
 
+/// The part of the history's section about the marks the companion puts after its own git operations.
+fn history_operation_marks_section(s: &mut String) {
+    s.push_str(
+        "**Marks of git operations.** After each of its own git operations the page asked for has succeeded, the \
+         companion puts a mark of kind `system` in that project, with the time of after the operation: `commit` \
+         (`git.commit`: `sha` the commit, `branch` the current branch, absent on a detached HEAD; name `Commit \
+         3f9a1c2 to main`), `undo-commit` (`git.undoCommit`: `sha` the commit taken back, `branch`; `Undo commit \
+         3f9a1c2`), `push` (`git.push`: `sha` HEAD, `branch` the branch on the remote, `from` the local branch, \
+         `remote`, `commits`; `Push of 2 commits to origin/main`, `Push to origin/main` with none), `pull` \
+         (`git.pull` that brought commits: `sha` HEAD after, `branch`, `from` the upstream, `commits`; `Pull of 3 \
+         commits from origin/main`) and `checkout` (`git.checkout`, and `git.createBranch` with `checkout`, that \
+         switched: `sha` HEAD after, `branch` the branch now, `from` the branch left or HEAD's short commit; \
+         `Checkout main → feature`, after the group of its copies with `mode`). `name` is English, for a client that \
+         does not know the operation; a page says it in its own words from the fields. A fetch, a branch renamed or \
+         deleted, a rollback (its copies are a group), an operation that failed, was refused or changed nothing, and \
+         anything done outside the page leave no mark. A mark beyond `limits.maxMarks` is not put and the operation \
+         goes on; one put is told with `history.changed` after the operation's answer.\n\n",
+    );
+}
+
 /// The section of `docs/api.md` about the history: the feed, restoring, purging.
 fn history_section(s: &mut String) {
     s.push_str("## History\n\n");
@@ -1778,6 +1798,7 @@ fn history_section(s: &mut String) {
          mark when it is a copy before a write; otherwise `now` when no point comes after the mark and the file is \
          there; otherwise `unknown`. A point without a text gives `unknown`.\n\n",
     );
+    history_operation_marks_section(s);
 }
 
 /// The section of `docs/api.md` about open files: one file outside the added projects.

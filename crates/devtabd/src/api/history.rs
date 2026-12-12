@@ -1128,6 +1128,142 @@ pub fn tell_history_changed(sup: &Arc<Supervisor>, project: &str) {
     }
 }
 
+/// The companion's own git operation the page asked for, as a mark of kind `system` (§4.5): its operation, the
+/// English words `devtab history labels` and a page that does not know the operation show, and what it was done on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemMark {
+    pub operation: &'static str,
+    pub name: String,
+    pub sha: Option<String>,
+    pub branch: Option<String>,
+    pub from: Option<String>,
+    pub remote: Option<String>,
+    pub commits: Option<u32>,
+}
+
+/// A commit's short id: its first 7 characters.
+fn short_sha(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
+}
+
+/// "commit" for one, "commits" for any other number.
+fn commits_word(n: u32) -> &'static str {
+    if n == 1 { "commit" } else { "commits" }
+}
+
+impl SystemMark {
+    fn of(operation: &'static str, name: String) -> Self {
+        Self {
+            operation,
+            name,
+            sha: None,
+            branch: None,
+            from: None,
+            remote: None,
+            commits: None,
+        }
+    }
+
+    /// A commit made (`sha`), on `branch` (none on a detached HEAD).
+    pub fn commit(sha: &str, branch: Option<String>) -> Self {
+        let name = match &branch {
+            Some(b) => format!("Commit {} to {b}", short_sha(sha)),
+            None => format!("Commit {}", short_sha(sha)),
+        };
+        Self {
+            sha: Some(sha.to_owned()),
+            branch,
+            ..Self::of("commit", name)
+        }
+    }
+
+    /// The commit `sha` taken back, on `branch`.
+    pub fn undo_commit(sha: &str, branch: Option<String>) -> Self {
+        Self {
+            sha: Some(sha.to_owned()),
+            branch,
+            ..Self::of("undo-commit", format!("Undo commit {}", short_sha(sha)))
+        }
+    }
+
+    /// `commits` commits of the branch `from` pushed to `target` on `remote`; HEAD was `sha`.
+    pub fn push(sha: Option<String>, remote: &str, target: &str, from: &str, commits: u32) -> Self {
+        let name = if commits == 0 {
+            format!("Push to {remote}/{target}")
+        } else {
+            format!(
+                "Push of {commits} {} to {remote}/{target}",
+                commits_word(commits)
+            )
+        };
+        Self {
+            sha,
+            branch: Some(target.to_owned()),
+            from: Some(from.to_owned()),
+            remote: Some(remote.to_owned()),
+            commits: Some(commits),
+            ..Self::of("push", name)
+        }
+    }
+
+    /// `commits` commits of `upstream` brought to `branch`, now at `sha`.
+    pub fn pull(sha: &str, branch: &str, upstream: &str, commits: u32) -> Self {
+        let name = format!(
+            "Pull of {commits} {} from {upstream}",
+            commits_word(commits)
+        );
+        Self {
+            sha: Some(sha.to_owned()),
+            branch: Some(branch.to_owned()),
+            from: Some(upstream.to_owned()),
+            commits: Some(commits),
+            ..Self::of("pull", name)
+        }
+    }
+
+    /// A switch from `from` (the branch left, or HEAD's short commit) to the branch `to`, now at `sha`.
+    pub fn checkout(sha: Option<String>, from: &str, to: &str) -> Self {
+        Self {
+            sha,
+            branch: Some(to.to_owned()),
+            from: Some(from.to_owned()),
+            ..Self::of("checkout", format!("Checkout {from} \u{2192} {to}"))
+        }
+    }
+}
+
+/// Puts the mark of the companion's own git operation, which succeeded, in the project's history, with the time of
+/// now (after the operation). The operation's answer does not change: a mark the project's limit leaves out, or that
+/// cannot be written, is skipped and logged without a name. A mark put is told to the subscribed pages after the
+/// answer (`history.changed`). The journal is not touched: the operation's own line is there.
+pub fn mark_operation(call: &Call, project: &crate::state::ProjectCtx, mark: &SystemMark) {
+    let sup = &call.sup;
+    let time_ms = sup.clock.now_ms();
+    let make = |id| store_marks::StoredMark {
+        id,
+        time_ms,
+        kind: "system".into(),
+        name: mark.name.clone(),
+        operation: Some(mark.operation.to_owned()),
+        sha: mark.sha.clone().filter(|s| !s.is_empty()),
+        branch: mark.branch.clone(),
+        from: mark.from.clone(),
+        remote: mark.remote.clone(),
+        commits: mark.commits,
+    };
+    if sup
+        .snapshots
+        .put_mark(&project.id, &make, sup.limits.max_marks)
+        .is_ok()
+    {
+        let sup = sup.clone();
+        let id = project.id.clone();
+        call.after_reply(move || tell_history_changed(&sup, &id));
+    } else {
+        tracing::warn!("{}: the mark of the operation was not kept", call.rule.name);
+    }
+}
+
 pub fn content(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: PointParams = params(raw)?;
     let point =

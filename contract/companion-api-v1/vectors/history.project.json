@@ -174,5 +174,71 @@
       },
       "type": "result"
     }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "history.project",
+      "params": {
+        "marks": true,
+        "project": "p_abcdefgh23",
+        "since": 0
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "deleted": [
+          "grouped/a.txt",
+          "grouped/deep/b.txt",
+          "grouped/logo.bin",
+          "notes/new.txt"
+        ],
+        "marks": [
+          {
+            "branch": "main",
+            "from": "marked",
+            "id": "m_<ID>",
+            "kind": "system",
+            "name": "Checkout marked → main",
+            "operation": "checkout",
+            "sha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+            "timeMs": 0
+          },
+          {
+            "branch": "marked",
+            "from": "main",
+            "id": "m_<ID>",
+            "kind": "system",
+            "name": "Checkout main → marked",
+            "operation": "checkout",
+            "sha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+            "timeMs": 0
+          },
+          {
+            "branch": "main",
+            "id": "m_<ID>",
+            "kind": "system",
+            "name": "Undo commit 1816495",
+            "operation": "undo-commit",
+            "sha": "18164950badb5dbbf3f6ed43a694fbc95b0916d1",
+            "timeMs": 0
+          },
+          {
+            "branch": "main",
+            "id": "m_<ID>",
+            "kind": "system",
+            "name": "Commit 1816495 to main",
+            "operation": "commit",
+            "sha": "18164950badb5dbbf3f6ed43a694fbc95b0916d1",
+            "timeMs": 0
+          }
+        ],
+        "next": null,
+        "points": []
+      },
+      "type": "result"
+    }
   }
 ]

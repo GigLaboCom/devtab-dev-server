@@ -14,7 +14,8 @@
 //!
 //! Both tell the connections subscribed to the project `project.changed` (no data) after their answer: what
 //! `project.state` says changed. The journal gets the remote's name, `behind` and `received`, or the numbers of
-//! commits and files — never a path, an address or an output.
+//! commits and files — never a path, an address or an output. A pull that brought commits leaves a mark of the
+//! companion's own in the project's history (`history::mark_operation`); a fetch does not.
 
 use super::conn::Cancel;
 use super::files_write::admit;
@@ -283,6 +284,13 @@ pub fn pull(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let files = u32::try_from(plan.paths.len()).unwrap_or(u32::MAX);
     call.journal_detail(json!({"commits": plan.pulled, "files": files}));
     tell_changed(call, project);
+    if plan.pulled > 0 {
+        super::history::mark_operation(
+            call,
+            project,
+            &super::history::SystemMark::pull(&head, &plan.branch, &plan.upstream, plan.pulled),
+        );
+    }
     to_value(&Pulled {
         branch: plan.branch,
         upstream: plan.upstream,

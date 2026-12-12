@@ -3,12 +3,14 @@
 //! the person's own git (`crate::git`). In every method, in this order: the parameters; the write rate; the
 //! project's single git turn; the paths through the policy; what the page saw (`expect`) against the repository and
 //! the disk (`stale-selection`); then git. The journal gets counts, the commit's id and whether hooks were skipped
-//! — never a path, a message, an output or an identity (§5.7).
+//! — never a path, a message, an output or an identity (§5.7). A commit made and a commit undone leave a mark of the
+//! companion's own in the project's history (`history::mark_operation`); a rollback's copies are a group instead.
 
 use super::conn::Cancel;
 use super::files::{Disk, read_bytes, read_disk};
 use super::files_write::{admit, record_file_in, rules, store_failed, write_text_over};
 use super::git_read::{disk_bytes_hash, disk_text_hash, status_entries};
+use super::history::{SystemMark, mark_operation};
 use super::{Call, internal, invalid_field, params, text_hash, to_value};
 use crate::git::commit::{Plan, Run};
 use crate::git::errors::SKIPPED_BY_NO_VERIFY;
@@ -458,6 +460,8 @@ pub fn commit(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         "hooksSkipped": !hooks_skipped.is_empty(),
         "indexKept": committed.index_kept.len(),
     }));
+    let branch = crate::upstream::current_branch(&project.root);
+    mark_operation(call, project, &SystemMark::commit(&committed.sha, branch));
     to_value(&CommitResult {
         sha: committed.sha,
         hook_changed_commit: committed.hook_changed_commit,
@@ -709,6 +713,8 @@ pub fn undo_commit(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let (git, _) = sup.git_for(project)?;
     let undone = crate::git::undo::undo(&git, &p.head_sha)?;
     call.journal_detail(json!({"files": undone.paths.len()}));
+    let branch = crate::upstream::current_branch(&project.root);
+    mark_operation(call, project, &SystemMark::undo_commit(&p.head_sha, branch));
     to_value(&UndoneCommit {
         message: undone.message,
         paths: undone.paths,
