@@ -690,7 +690,7 @@ impl EventFilter {
     }
 
     /// Fast path when `dir`'s parent directory is already known to be watchable.
-    fn should_watch_child_dir(&self, dir: &Path) -> bool {
+    pub(crate) fn should_watch_child_dir(&self, dir: &Path) -> bool {
         self.should_watch_dir_inner(dir, true)
     }
 
@@ -718,7 +718,7 @@ impl EventFilter {
     }
 
     /// Whether a path found by scanning a new directory would be reported.
-    fn is_reported(&self, path: &Path, is_dir: bool) -> bool {
+    pub(crate) fn is_reported(&self, path: &Path, is_dir: bool) -> bool {
         let Ok(rel) = path.strip_prefix(&self.root) else { return false };
         Self::git_internal(rel).is_none()
             && !self.excludes.read().is_excluded(rel)
