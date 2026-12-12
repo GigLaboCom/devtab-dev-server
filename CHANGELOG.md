@@ -14,6 +14,14 @@
   `renames: true` names where such a file went and no longer lists it as deleted. Up to 32 renames back
   (`welcome.limits.maxRenameHops`); a rename made outside the page is not followed. Asked without `renames`, the
   answers are as before, with a hint `renamedFrom`. A previous version leaves the links alone.
+- New: the copies of one action of the page that writes several files are one group of the local history: deleting a
+  folder ("Before deleting the folder …"), discarding changes ("Before discarding changes"), and Smart and Force
+  Checkout as before, each group with a time of its own; `file.delete` and `git.rollback` name it (`group`,
+  `groupTimeMs`). `history.project` with `groups: true` gives a group as one entry, and `history.group` lists its
+  points page by page. Retention keeps or removes a group whole.
+- New: after a commit, an undone commit, a push, a pull that brought commits and a switch of branch made from the page,
+  the companion puts a mark of its own in the project's history ("Commit 3f9a1c2 to main", "Push of 2 commits to
+  origin/main"); `devtab history labels` lists them. What is done in a terminal is not marked.
 
 ## 0.1.2
 

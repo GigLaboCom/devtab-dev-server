@@ -40,7 +40,8 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   decides nothing alone (below, "Classes and confirmations").
 - **Reading:** the tree (`ignored` files marked, `.git` never shown), files, search (ignored files left out by
   default), git status, diffs, hunks, git identity (name, email, whether commits are signed — nothing else from the
-  git configuration), local history.
+  git configuration), local history (with `history.group`, the copies one action of the page kept together: read
+  only, served as the project's history serves them).
 - **Secrets** (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …; not templates such as `.env.example`)
   are readable and marked; nothing writes them. A compromised page can read them — that is the price of showing
   them, accepted on purpose. A secret is known by its file name only: the built-in list
@@ -404,7 +405,8 @@ keeps by default five working days and 512 MiB per project in each store; only t
 and a project's settings layer cannot change them for the server (S8 above). A shorter term removes versions, so the
 command asks on the terminal (the folder's name, or `all`) or needs `--yes`, as a purge does. A copy taken before a
 write from the page lives at least a day whatever the term, never above the hard budget. Retention judges a record
-of the index only by its time, label and content, and writes every record it keeps back as it was.
+of the index only by its time, label, content and group, and writes every record it keeps back as it was; the copies
+of one action (a group) are kept or removed together.
 
 **Restore** (`history.restore`) needs a writable project and goes through the write policy of a save (secrets,
 `.git`, symlinks, read-only files, the check after the write); the file must still be the version the page showed
@@ -421,6 +423,21 @@ labels from the terminal (`devtab history label`) in any added project, read-onl
 edition of the page. Whatever a name says — a path, a password — stays on this machine: the journal records only the
 method, the project, the outcome and the kind of the mark, never its name, and `history.changed` carries nothing.
 Labels go with the versions of their day and with a purge; a previous version of the companion never opens the file.
+
+**Groups and the marks of git operations.** The copies the companion keeps for one action of the page that writes
+several files — a folder deleted (`file.delete`), changes discarded (`git.rollback`), Smart or Force Checkout — carry
+one group: a name the companion writes (`Before deleting the folder <path>`, `Before discarding changes`, `Before
+switching <from> → <to>`) and one time, the project's own for that group. The page cannot name a group or choose its
+time; `history.group` only reads a group's points, by the same rules (S6) as the project's feed, and asks the server
+nothing. A group copies nothing the single copies did not: a folder holding a secret is not deleted and a secret is
+not rolled back, before any copy; Smart and Force Checkout keep no copy of a secret. After a commit, an undone commit,
+a push, a pull that brought commits and a switch of branch made from the page — never what is done in a terminal —
+the companion puts a mark of kind `system` in that project's history: the operation, the commit, the branch, the branch
+it came from, the remote and the number of commits. The page has no method that puts one. Group names hold a folder's
+path and marks hold branch and remote names: both stay in the project's 0700 folder on this machine; the journal adds
+nothing for them (the operation's own line is as before, without names), a mark that could not be written is logged
+without names, and `history.changed` carries nothing. A mark beyond the project's limit (`limits.maxMarks`) is not
+written, and the operation goes on.
 
 **Renames from the page** (`snapshots/<project id>/renames.jsonl`, 0600 in the project's 0700 folder) link an old
 path to a new one: one line each, written only by `file.rename` after the rename happened and checked inside the

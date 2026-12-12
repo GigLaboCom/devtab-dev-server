@@ -2754,6 +2754,24 @@ mod writes {
             )["files"],
             3
         );
+        // A copy of such a file is read; its path, whose folder is gone, has no file history and takes no restore
+        // (`not-found`) until the folder is there again.
+        let listed = h.result(
+            "history.group",
+            json!({"project": PROJECT, "group": "Before deleting the folder docs", "groupTimeMs": time}),
+        );
+        let b = listed["points"][0].clone();
+        assert_eq!(b["path"], "docs/b.txt");
+        assert_eq!(
+            h.result(
+                "history.content",
+                json!({"project": PROJECT, "point": b["point"]})
+            )["text"],
+            "b\n"
+        );
+        assert_eq!(h.code("history.file", params("docs/b.txt")), "not-found");
+        let restore = json!({"project": PROJECT, "path": "docs/b.txt", "point": b["point"], "currentHash": null});
+        assert_eq!(h.code("history.restore", restore), "not-found");
         // A file: one copy, no group, and the answer names none.
         let one = h.result("file.delete", params("src/new.txt"));
         assert_eq!(one, json!({"trashed": true, "files": 1}));

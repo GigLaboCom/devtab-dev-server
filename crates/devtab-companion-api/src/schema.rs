@@ -1742,7 +1742,9 @@ fn history_section(s: &mut String) {
          arrive); `since` keeps points at or after a time; `deleted` lists every file that is gone and has a point \
          in the feed, also one whose only point has no content, whatever `since`, `cursor` and `limit` — \
          `history.file` of such a file adds its commits, from which it can be restored. A copy of the companion's \
-         whose folder is gone too (a folder deleted from the page) is served as a copy of a file that is gone.\n\n",
+         whose folder is gone too (a folder deleted from the page) is served as a copy of a file that is gone: \
+         listed and read (`history.content`); `history.file`, `diff.sides` and `history.restore` of its path answer \
+         `not-found` until the folder is there again.\n\n",
     );
     history_groups_section(s);
     s.push_str(

@@ -12,7 +12,8 @@ The feed of a file (and of the project, page by page) merges three sources:
 | Source | Labels | When a version is kept |
 |---|---|---|
 | The server's local history (`server`) | `External change`, `Saved`, `Deleted` | while the companion runs and the project is open: a change on disk (the file as it was, if it is UTF-8 text of at most 2 MiB), a save from the page (its text, with LF line ends, without a byte order mark), a deletion |
-| The companion's own copies (`companion`) | `Before save`, `Before edit`, `Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create` | before every write from the page: the bytes that were there (`Before create` has no content) |
+| The companion's own copies (`companion`) | `Before save`, `Before edit`, `Before restore`, `Before rename`, `Before delete`, `Before create` | before every write from the page: the bytes that were there (`Before create` has no content) |
+| | `Before delete`, `Before rollback` | one group per action: deleting a folder keeps a copy of each of its files, one group named "Before deleting the folder src/legacy"; discarding changes keeps a copy of each file, one group named "Before discarding changes" (below) |
 | | `Before checkout` | before Smart or Force Checkout: the files with changes in the switch's way, one group named "Before switching main → feature" (a plain switch keeps no copies: it writes only committed files) |
 | | `Uncommitted when added`, `Uncommitted when made writable` | when you add a project, and when you make it writable: every file with uncommitted changes (what git does not hold) |
 | | `Changed while away`, `Deleted while away` | when the companion starts again: what changed or went while it was not running (see below) |
@@ -33,6 +34,44 @@ way; a file made in the folder later starts its own history. A rename made outsi
 program — is not followed: the old name shows as deleted and the new one starts anew. The link lives as long as the
 copy taken before the rename; up to 32 renames back are followed (`welcome.limits.maxRenameHops`). A page that does
 not ask for it (`renames`) gets each path's own versions, as before.
+
+## Actions of several files, and your git operations
+
+When the Projects page writes several files in one action, the companion keeps a copy of each file as before, and puts
+the copies together in one **group**: one name and one time on every copy. The project's feed shows a group as one row
+with the number of files — "Before deleting the folder src/legacy · 37 files" — and lists its files when you open it;
+each file's copy is compared and restored as any other. A file of a deleted folder is the exception: its copy can be
+opened and its text copied, but comparing it with the file or restoring it needs the folder there again (create the
+folder first; until then the page is told `not-found`).
+
+| Action on the page | Group | What is in it |
+|---|---|---|
+| deleting a folder | "Before deleting the folder src/legacy" | a copy of each file of the folder (a binary file, or one above 5 MiB, is noted without its content) |
+| Discard changes (the Commit panel) | "Before discarding changes" | a copy of each file, and a note for each path that had no file |
+| Smart or Force Checkout | "Before switching main → feature" | the files in the switch's way |
+
+An action keeps its group even for one file. Deleting one file, a save, a rename (of a folder too: its files move with
+it, nothing is copied) and a restore keep one copy without a group; a pull and a plain switch keep none (they write
+only committed files). A group lives
+and goes as a whole: when the project's size runs out, the whole group goes or stays. Two actions never share a group,
+even with the same name in the same millisecond.
+
+The companion also marks **your git operations on the Projects page** in the project's feed, after each succeeded:
+
+| Operation | Mark |
+|---|---|
+| a commit | "Commit 3f9a1c2 to main" ("Commit 3f9a1c2" on a detached HEAD) |
+| undoing the last commit | "Undo commit 3f9a1c2" |
+| a push | "Push of 2 commits to origin/main" |
+| a pull that brought commits | "Pull of 3 commits from origin/main" |
+| a switch of branch | "Checkout main → feature" (after Smart or Force Checkout, above the group of its copies) |
+
+Only what is done on the page is marked: what you do with git in a terminal or another program is not, nor a fetch, a
+branch renamed or deleted, discarded changes (their group is the record), or an operation that failed, was refused or
+changed nothing (a pull with nothing new, a switch to the branch you are on). These marks are labels the companion
+puts: `devtab history labels` lists them with the operation as their kind, `devtab history unlabel` deletes one, and
+they cannot be renamed. They count against the 1000 marks a project keeps; at the limit the operation goes on and no
+mark is put.
 
 ## What the companion's copies leave out
 
@@ -192,8 +231,8 @@ devtab history unlabel --project p_abcdefgh23 m_k3j5h7g9a2      # delete one
 
 A name is 1 to 100 characters after the spaces around it are trimmed, without a line end, a tab or an invisible or
 bidirectional character; two labels may have the same name (their times and ids tell them apart). A project keeps at
-most 1000 labels. Only the companion keeps them, in `snapshots/<id>/marks.jsonl` next to its copies, readable only by
-you; the server's history has none.
+most 1000 labels, the marks of your git operations among them. Only the companion keeps them, in
+`snapshots/<id>/marks.jsonl` next to its copies, readable only by you; the server's history has none.
 
 **Where they show.** In the project's feed, among the versions, by their time. "Changes since" on a label shows only
 what changed after it. In a file's feed a label shows once the file has a version from before it, with the file as it
@@ -267,4 +306,4 @@ The journal (`devtab journal`) has a line for each restore (how many files, the 
 purge (how many server folders), each change of patterns (how many patterns), each change of the term
 (`history.keep`: the values, how many versions and bytes went, how many projects were opened again, how it was
 confirmed) and each label put, renamed or deleted (its kind) — never a path, a pattern, a label's name or a
-content.
+content. A group of copies and a mark of a git operation add no line of their own: the action's line is there already.
