@@ -1,11 +1,11 @@
 //! Ignore rules shared by directory listing, walking and watching:
-//! user exclude globs plus layered `.gitignore` / `.ignore` files.
+//! user exclude globs plus layered `.gitignore` files.
 
 // Derived from OpenIDEA (https://github.com/l0ng-ai/openidea), crates/ide-vfs/src/rules.rs at commit
 // bf36cc08019a1be78c151245c67dcd872a9c37b5. Copyright 2026 OpenIDEA contributors. Licensed under the Apache
 // License, Version 2.0: licenses/openidea-server/LICENSE and NOTICE in this repository.
-// Changed for the DevTab.Dev companion: the layered rules handed out (`GitignoreStack` is public), no paths in the
-// log.
+// Changed for the DevTab.Dev companion: `.ignore` files not read, the layered rules handed out (`GitignoreStack` is
+// public), no paths in the log.
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use ignore::Match;
@@ -92,7 +92,7 @@ struct NestedRepos {
     by_root: HashMap<PathBuf, Arc<GitignoreStack>>,
 }
 
-/// Layered gitignore matching: per-directory `.gitignore` / `.ignore` from the
+/// Layered gitignore matching: per-directory `.gitignore` from the
 /// path's directory up to the repository root (or the file system root when
 /// not in a repository), then `.git/info/exclude` and the global excludes file.
 pub struct GitignoreStack {
@@ -136,7 +136,7 @@ impl GitignoreStack {
     /// [`new`](Self::new) for listing a directory over and over (expanding a tree, a slow share):
     /// the walk up to the repository root and the repository discovery are reused for
     /// [`REPO_LEVEL_TTL`]. An edit of `.git/info/exclude` is still seen at once (its mtime and size
-    /// are checked), as is any `.gitignore` / `.ignore`, which are read fresh. Only a repository
+    /// are checked), as is any `.gitignore`, which are read fresh. Only a repository
     /// created in the directory, or a change of the global excludes file, can lag by the TTL.
     pub fn cached(near: &Path) -> Self {
         let now = Instant::now();
@@ -289,13 +289,13 @@ impl GitignoreStack {
         }
         let mut builder = GitignoreBuilder::new(dir);
         let mut any = false;
-        for name in [".gitignore", ".ignore"] {
-            let file = dir.join(name);
-            if file.is_file() {
-                any = true;
-                if let Some(err) = builder.add(&file) {
-                    tracing::debug!("a rules file: {}", kind_of(&err));
-                }
+        // What git ignores, and only that: `.ignore` is another program's convention, which git's
+        // own status does not know.
+        let file = dir.join(".gitignore");
+        if file.is_file() {
+            any = true;
+            if let Some(err) = builder.add(&file) {
+                tracing::debug!("a rules file: {}", kind_of(&err));
             }
         }
         let matcher = if any {

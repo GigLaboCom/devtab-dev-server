@@ -14,7 +14,7 @@
 // bf36cc08019a1be78c151245c67dcd872a9c37b5. Copyright 2026 OpenIDEA contributors. Licensed under the Apache
 // License, Version 2.0: licenses/openidea-server/LICENSE and NOTICE in this repository.
 // Changed for the DevTab.Dev companion: no IDE events, a batch type of its own, lost events and a full queue
-// reported as a rescan, the pauses as parameters, no paths in the log.
+// reported as a rescan, the pauses as parameters, `.ignore` files not read, no paths in the log.
 
 use crate::rules::{ExcludeMatcher, GitignoreStack};
 use crate::{Batch, FsBatch, Timing, WatchError};
@@ -794,7 +794,7 @@ impl EventFilter {
             .filter(|e| matches!(e.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)));
         for path in rule_events.clone().flat_map(|e| &e.paths) {
             let name = path.file_name().and_then(|n| n.to_str());
-            if matches!(name, Some(".gitignore" | ".ignore"))
+            if matches!(name, Some(".gitignore"))
                 && let Some(dir) = path.parent()
             {
                 self.gitignore.invalidate(dir);
@@ -1184,10 +1184,11 @@ mod tests {
         std::fs::create_dir_all(root.join(".git/info")).unwrap();
         std::fs::create_dir(root.join("pkg")).unwrap();
         let filter = EventFilter::new(root.clone(), &[]);
+        // `.ignore` is not read, so its changes rebuild nothing.
         for (rel, dir) in [
-            (".git/info/exclude", root.clone()),
-            ("pkg/.gitignore", root.join("pkg")),
-            ("pkg/.ignore", root.join("pkg")),
+            (".git/info/exclude", Some(root.clone())),
+            ("pkg/.gitignore", Some(root.join("pkg"))),
+            ("pkg/.ignore", None),
         ] {
             let path = root.join(rel);
             std::fs::write(&path, "").unwrap();
@@ -1206,7 +1207,7 @@ mod tests {
                     vec![path.clone()]
                 };
                 let batch = filter.batch(&[ev(kind, paths)]);
-                assert_eq!(batch.ignore_rules.as_slice(), std::slice::from_ref(&dir), "{kind:?} on {rel}");
+                assert_eq!(batch.ignore_rules.as_slice(), dir.as_slice(), "{kind:?} on {rel}");
                 assert!(!batch.is_empty());
             }
         }
@@ -1243,7 +1244,7 @@ mod tests {
                     vec![path.clone()],
                 )]);
                 match rel {
-                    ".git/info/exclude" | ".gitignore" | ".ignore" => {
+                    ".git/info/exclude" | ".gitignore" => {
                         assert_eq!(rules, vec![root.clone()], "{rel}");
                         assert!(!filter.should_watch_dir(&root.join("generated")), "{rel} did not reload rules");
                     }
@@ -1921,5 +1922,31 @@ mod tests {
         assert!(batches[0].rescan, "{batches:?}");
         let kept: Vec<_> = (16..20).map(|i| root.join(format!("f{i:02}.txt"))).collect();
         assert_eq!(batches[0].created, kept);
+    }
+
+    #[test]
+    fn a_dot_ignore_file_is_not_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("pkg/generated")).unwrap();
+        std::fs::write(root.join(".ignore"), "notes.txt\n").unwrap();
+        std::fs::write(root.join("pkg/.ignore"), "generated/\n").unwrap();
+        std::fs::write(root.join(".gitignore"), "build.log\n").unwrap();
+        for f in ["notes.txt", "pkg/generated/out.rs", "build.log"] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        let filter = EventFilter::new(root.clone(), &[]);
+        let modify = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+        let batch = filter.batch(&[
+            ev(modify, vec![root.join("notes.txt")]),
+            ev(modify, vec![root.join("pkg/generated/out.rs")]),
+            ev(modify, vec![root.join("build.log")]),
+        ]);
+        // Named only in `.ignore`: reported, and its folder watched.
+        assert_eq!(batch.modified, vec![root.join("notes.txt"), root.join("pkg/generated/out.rs")]);
+        assert!(filter.should_watch_dir(&root.join("pkg/generated")));
+        // Named in `.gitignore`: left out, as before.
+        assert_eq!(batch.ignored, vec![root.join("build.log")]);
     }
 }
